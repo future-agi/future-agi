@@ -11,6 +11,7 @@ import shutil
 import socket
 import subprocess
 import threading
+import urllib.request
 import uuid
 from pathlib import Path
 from types import SimpleNamespace
@@ -1101,17 +1102,47 @@ def test_real_django_add_gateway_probe_call_and_ledger_tavily_and_brave_search(
                 "MANAGED_TEST_ORG_CONFIG_JSON": json.dumps(org_payload),
             }
         )
+        # Two cold starts used to be charged to the one 120 s run below, and both
+        # failed shard 11 of Backend Tests on branches that never touched agentcc:
+        # 1. Compiling the gateway's test binary takes minutes on a loaded runner,
+        #    so `go test` itself timed out. Compile it once, with its own bound.
+        # 2. The Go test refreshes price cards from this server with a 5 s client
+        #    timeout. Django's first request in a fresh process (URLconf, view
+        #    imports) takes longer than that, so it timed out awaiting headers.
+        #    Pay that cost here, then forget the request so the assertions on
+        #    `hit_paths` below still prove the gateway's own calls.
+        test_binary = tmp_path / "agentcc-gateway.test"
+        built = subprocess.run(
+            [go_bin, "test", "-c", "-o", str(test_binary), "./cmd/agentcc"],
+            cwd=gateway_dir,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=900,
+            check=False,
+        )
+        assert built.returncode == 0, (
+            f"Gateway test binary did not compile (rc={built.returncode}):\n"
+            f"STDOUT:\n{built.stdout}\nSTDERR:\n{built.stderr}"
+        )
+        warm = urllib.request.Request(
+            f"{django_url}/agentcc/internal/mcp/tool-price-cards/",
+            headers={"X-Agentcc-MCP-Internal": secret},
+        )
+        with urllib.request.urlopen(warm, timeout=120) as warmed:
+            assert warmed.status == 200
+        hit_paths.clear()
+
         proc = subprocess.run(
             [
-                go_bin,
-                "test",
-                "-v",
-                "-count=1",
-                "-run",
+                str(test_binary),
+                "-test.v",
+                "-test.count=1",
+                "-test.run",
                 "TestManagedConnectorsEndToEnd_DjangoAddProbeCallAndLedger",
-                "./cmd/agentcc",
             ],
-            cwd=gateway_dir,
+            # `go test` runs the binary in the package directory.
+            cwd=gateway_dir / "cmd" / "agentcc",
             env=env,
             capture_output=True,
             text=True,

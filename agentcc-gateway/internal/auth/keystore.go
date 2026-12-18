@@ -45,7 +45,7 @@ type APIKey struct {
 	Owner               string            `json:"owner"`
 	Status              string            `json:"status"`   // active, revoked, expired
 	KeyType             string            `json:"key_type"` // "byok" or "managed"
-	Source              string            `json:"source"`   // "config", "sync" (control plane), or "delegated" (in-process only)
+	Source              string            `json:"source"`   // "config", "sync" (control plane), "ephemeral", or "delegated" (in-process only)
 	AllowedModels       []string          `json:"allowed_models,omitempty"`
 	AllowedProviders    []string          `json:"allowed_providers,omitempty"`
 	AllowedIPs          []string          `json:"allowed_ips,omitempty"`
@@ -810,7 +810,8 @@ func AuthorityMetadataKeys() []string {
 // and on every sync, since they only narrow a key and the sync rebuilds each
 // key from its payload. The only such mint in this build is Simulate's sandbox
 // key (simulate/services/sandbox_ephemeral_key.py): it sets budget_limit_usd
-// and budget_period from settings no tenant can write, never scopes or billing.
+// and budget_period from settings no tenant can write, org_id and, on a
+// platform-org key, billing from the platform's own records, never scopes.
 // The sync clause does not apply to it: the control plane never lists a
 // sandbox key, so the sync never rebuilds it; it is held as minted until it
 // expires or is revoked (APIKey.heldUntilExpiry).
