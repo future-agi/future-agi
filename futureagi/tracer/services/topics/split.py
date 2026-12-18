@@ -1151,8 +1151,8 @@ def _joined_rows(
     under}, rows)``, the same units and values ``_fact_topics`` and the
     reads of their facts by id give. None when the scope holds more than
     ``limit`` units: only the newest are read then, which that path does.
-    The join is scoped on the facts' side too (``store.with_fact_scope``),
-    so they are read from their window index."""
+    The facts are scoped as that path reads them (the project, live, the
+    unit kind, started in the window: ``store.with_fact_scope``)."""
     from django.db.models import F
 
     from tracer.services.topics import store
