@@ -362,8 +362,8 @@ def _scan_blocked(
 ) -> dict[str, dict[str, _BlockedStats]]:
     """Per cause and task, the blocked rows updated after each cause's bound.
 
-    Reads each task's rows in ``eval_logger_task_updated_idx`` order, a page
-    at a time, from the earliest bound on.
+    Reads each task's rows from the earliest bound on, in ``(updated_at, id)``
+    order a page at a time, over ``eval_logger_task_updated_idx``.
     """
     since = min(bound for bound, _ in bounds.values())
     blocked: dict[str, dict[str, _BlockedStats]] = defaultdict(dict)
@@ -391,7 +391,9 @@ def _scan_blocked(
             page_q = rows
             if after is not None:
                 page_q = rows.filter(
-                    Q(updated_at__gt=after[0]) | Q(updated_at=after[0], id__gt=after[1])
+                    Q(updated_at__gt=after[0])
+                    | Q(updated_at=after[0], id__gt=after[1]),
+                    updated_at__gte=after[0],
                 )
             page = list(page_q[:SCAN_PAGE_SIZE])
             for entry in page:

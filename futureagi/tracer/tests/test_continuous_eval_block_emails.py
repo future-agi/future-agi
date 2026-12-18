@@ -622,7 +622,7 @@ class TestDedupeCooldownAndCutoff:
         now = timezone.now()
         org, ws, _ = _make_org_and_workspace(name="Acme Paging", ws_name="Main")
         t = _make_task(_make_project(org, ws))
-        for minutes in (4, 3, 2):
+        for minutes in (4, 3, 3):
             _make_eval_log(t, updated_at=now - timedelta(minutes=minutes))
         requeued = _make_eval_log(t, updated_at=now - timedelta(minutes=1))
         EvalLogger.no_workspace_objects.filter(pk=requeued.pk).update(
