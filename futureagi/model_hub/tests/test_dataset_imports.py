@@ -693,10 +693,10 @@ REFUSED_SHEET_BODIES = [
         ),
         {"source": ["session_ids"]},
     ),
-    # The traces dedupe value.
+    # A mismatched dedupe mode (session dedupe on a traces source).
     (
         lambda a, p: _declared(
-            a, {"kind": "traces", "project_id": p}, dedupe="source_trace_id"
+            a, {"kind": "traces", "project_id": p}, dedupe="source_session_id"
         ),
         {"dedupe": []},
     ),

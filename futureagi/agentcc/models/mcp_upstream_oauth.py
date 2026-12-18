@@ -44,15 +44,34 @@ class AgentccMCPConnectState(EncryptedAtRestModel):
         # account an Owner or Admin signs in (scope shared, CN24).
         USER = "user"
         SHARED = "shared"
+        # An app's own end user, from the hosted connect page.
+        END_USER = "end_user"
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     organization = models.ForeignKey(
         Organization, on_delete=models.CASCADE, related_name="+"
     )
+    # NULL exactly when the connect is an end user's (``end_user`` is set).
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.CASCADE,
         related_name="+",
+        null=True,
+        blank=True,
+    )
+    end_user = models.ForeignKey(
+        "prism.AgentccEndUser",
+        on_delete=models.CASCADE,
+        related_name="+",
+        null=True,
+        blank=True,
+    )
+    link = models.ForeignKey(
+        "prism.AgentccEndUserConnectLink",
+        on_delete=models.CASCADE,
+        related_name="+",
+        null=True,
+        blank=True,
     )
     server_id = models.CharField(max_length=64)
     state_hash = models.CharField(max_length=64, unique=True)
@@ -86,8 +105,23 @@ class AgentccMCPConnectState(EncryptedAtRestModel):
         db_table = "agentcc_mcp_connect_state"
         constraints = [
             models.CheckConstraint(
-                condition=models.Q(mode__in=["user", "shared"]),
-                name="agentcc_mcp_connect_state_mode",
+                condition=(
+                    models.Q(
+                        mode="end_user",
+                        user__isnull=True,
+                        end_user__isnull=False,
+                        link__isnull=False,
+                    )
+                    | (
+                        ~models.Q(mode="end_user")
+                        & models.Q(
+                            user__isnull=False,
+                            end_user__isnull=True,
+                            link__isnull=True,
+                        )
+                    )
+                ),
+                name="agentcc_mcp_connect_state_principal",
             )
         ]
 

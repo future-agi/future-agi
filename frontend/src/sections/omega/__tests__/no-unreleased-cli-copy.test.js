@@ -29,6 +29,7 @@ const CLI_WORDS = [
 
 const HUB_CLI = "OMEGA_PART.HUB_CLI";
 const DEPLOY_CLI = "OMEGA_PART.DEPLOY_CLI";
+const SDK_PYTHON = "OMEGA_PART.SDK_PYTHON";
 
 // File -> how it is gated. `self`: text its own code must contain.
 // `importers`: text every file that imports it must contain. `lines`: how
@@ -60,7 +61,7 @@ const GATED = {
     lines: 1,
   },
   "sandboxes/components/SandboxSdkModal.jsx": {
-    importers: DEPLOY_CLI,
+    importers: SDK_PYTHON,
     lines: 2,
   },
 };

@@ -917,9 +917,18 @@ def _apply_workspace_access(
         if revoking and also_keep_ws_id is None and not kept.exists():
             raise MemberRoleUpdateError("CANNOT_REMOVE_LAST_WS")
 
+    revoked_ws_ids = list(revoke_qs.values_list("workspace_id", flat=True))
     revoked = revoke_qs.update(is_active=False, deleted=True, deleted_at=timezone.now())
     if revoked:
         changes["revoked_workspaces"] = revoked
+        if revoked_ws_ids:
+            from accounts.signals.membership_signals import (
+                schedule_virtual_bundle_group_resync,
+            )
+
+            schedule_virtual_bundle_group_resync(
+                organization.id, workspace_ids=revoked_ws_ids
+            )
 
 
 def _revocable_workspace_ids(

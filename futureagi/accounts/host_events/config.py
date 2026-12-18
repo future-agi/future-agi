@@ -136,3 +136,22 @@ def load_config(environ=None):
         secret=secret,
         ca_file=ca_file,
     )
+
+
+def load_shared_secret(environ=None) -> tuple[str, bytes] | None:
+    """Return ``(key_id, secret)`` from ``OMEGA_HOST_EVENTS_KEY_ID`` /
+    ``OMEGA_HOST_EVENTS_SECRET_FILE``, or ``None`` if unset or invalid.
+
+    Used by internal gateway-to-Django HMAC checks without requiring the
+    outbound EE ``OMEGA_HOST_EVENTS_URL`` channel to be configured.
+    """
+    environ = os.environ if environ is None else environ
+    key_id = environ.get("OMEGA_HOST_EVENTS_KEY_ID", "").strip()
+    secret_path = environ.get("OMEGA_HOST_EVENTS_SECRET_FILE", "").strip()
+    if not key_id or not secret_path or not KEY_ID.fullmatch(key_id):
+        return None
+    try:
+        secret = _read_secret(secret_path)
+    except ValueError:
+        return None
+    return key_id, secret
