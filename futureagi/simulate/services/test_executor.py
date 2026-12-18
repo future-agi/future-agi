@@ -7313,7 +7313,7 @@ def run_new_evals_on_call_executions_task(call_execution_ids, eval_config_ids):
         dict: Summary of dispatched tasks
     """
 
-    results = {
+    results: dict[str, Any] = {
         "dispatched_tasks": [],
         "total_call_executions": 0,
         "total_eval_configs": len(eval_config_ids),

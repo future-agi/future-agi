@@ -337,6 +337,10 @@ def _mark_call_fairness_waiting(
     """Stamp ``eval_fairness_waiting_at`` so deferred calls don't prematurely start_timeout."""
     from django.db import DatabaseError, transaction
 
+    db_errors: tuple[type[BaseException], ...] = (
+        DatabaseError,
+        *_BEST_EFFORT_DB_ERRORS,
+    )
     try:
         from django.utils import timezone
 
@@ -356,7 +360,7 @@ def _mark_call_fairness_waiting(
             meta[EVAL_FAIRNESS_WAITING_KEY] = now_iso
             call.call_metadata = meta
             call.save(update_fields=["call_metadata"])
-    except (DatabaseError, *_BEST_EFFORT_DB_ERRORS) as exc:
+    except db_errors as exc:
         logger.warning(
             "eval_grading_fairness_mark_waiting_failed for %s: %s",
             call_execution_id,
@@ -371,6 +375,10 @@ def _mark_call_fairness_admitted(
     """Clear fairness waiting marker and refresh ``eval_queued_at`` upon real admission."""
     from django.db import DatabaseError, transaction
 
+    db_errors: tuple[type[BaseException], ...] = (
+        DatabaseError,
+        *_BEST_EFFORT_DB_ERRORS,
+    )
     try:
         from django.utils import timezone
 
@@ -396,7 +404,7 @@ def _mark_call_fairness_admitted(
                 meta[EVAL_QUEUED_KEY] = stamps
             call.call_metadata = meta
             call.save(update_fields=["call_metadata"])
-    except (DatabaseError, *_BEST_EFFORT_DB_ERRORS) as exc:
+    except db_errors as exc:
         logger.warning(
             "eval_grading_fairness_mark_admitted_failed for %s: %s",
             call_execution_id,
