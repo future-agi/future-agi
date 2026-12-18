@@ -518,11 +518,12 @@ describe("AgentNextSteps", () => {
     );
   });
 
-  it("keeps Build environment for an agent whose only environments failed or were cancelled", async () => {
+  it("keeps Build environment for an agent whose only environments failed, were cancelled or expired", async () => {
     environments.current = {
       results: [
         ["e1", "failed"],
         ["e2", "cancelled"],
+        ["e3", "expired"],
       ].map(([id, status]) => ({
         id,
         name: id,
@@ -533,7 +534,7 @@ describe("AgentNextSteps", () => {
       })),
     };
     const { container } = renderCard(
-      codeAgent({ environment_count: 2, observe_project: PRODUCTION }),
+      codeAgent({ environment_count: 3, observe_project: PRODUCTION }),
     );
     expect(await findBuild()).toBeEnabled();
     expect(environment()).toHaveTextContent("Build an environment");
