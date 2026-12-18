@@ -898,6 +898,84 @@ def test_a_batch_split_equals_the_split_of_each_property(observe_project):
             assert together["blocked"]["suggestions"] == []
 
 
+def test_the_joined_read_equals_the_newest_units_read(observe_project, monkeypatch):
+    """A scope within the limit is read in one join; a larger one by its
+    newest assignments, then their facts. With the limit at the scope's
+    size, both read every unit: the splits are the same."""
+    refunds = topic(observe_project, "Refund status")
+    login = topic(observe_project, "Login")
+    for i in range(60):
+        live_fact(
+            observe_project,
+            refunds if i % 2 else login,
+            attrs={"plan_tier": ["free", "business", "team"][i % 3], "retries": i % 4},
+            outcome="resolved" if i % 3 else "unresolved",
+            metrics={"cost_usd": 0.01 * (i + 1)},
+        )
+    joined = live_split(observe_project, "plan_tier")
+    joined_cost = live_split(observe_project, "plan_tier", measure="cost_per_session")
+    joined_batch = split_service.read_batch(
+        observe_project,
+        lens="want",
+        props=BATCH_PROPS,
+        measure_id="resolution_rate",
+        window=WINDOW,
+        unit_ids=None,
+        topic_ids=[str(refunds.id)],
+    )
+
+    calls = []
+    real = split_service._fact_topics
+
+    def counted(*args, **kwargs):
+        calls.append(kwargs["limit"])
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(split_service, "_joined_rows", lambda *a, **k: None)
+    monkeypatch.setattr(split_service, "_fact_topics", counted)
+    assert live_split(observe_project, "plan_tier") == joined
+    assert (
+        live_split(observe_project, "plan_tier", measure="cost_per_session")
+        == joined_cost
+    )
+    by_assignments = split_service.read_batch(
+        observe_project,
+        lens="want",
+        props=BATCH_PROPS,
+        measure_id="resolution_rate",
+        window=WINDOW,
+        unit_ids=None,
+        topic_ids=[str(refunds.id)],
+    )
+    assert calls, "the newest-units path was read"
+    assert len(joined_batch.units) == len(by_assignments.units) == 30
+
+    def keyed(batch):
+        return sorted(
+            (unit["unit_id"], unit["topic_id"], unit["m"]) for unit in batch.units
+        )
+
+    assert keyed(joined_batch) == keyed(by_assignments)
+    for prop in BATCH_PROPS:
+        assert split_service.split_batch(
+            joined_batch, prop=prop, filters=[]
+        ) == split_service.split_batch(by_assignments, prop=prop, filters=[])
+
+
+def test_a_scope_over_the_limit_reads_its_newest_units(observe_project, monkeypatch):
+    refunds = topic(observe_project, "Refund status")
+    for i in range(12):
+        live_fact(
+            observe_project,
+            refunds,
+            attrs={"plan_tier": "free" if i % 2 else "team"},
+            started_at=NOW - timedelta(hours=1 + i),
+        )
+    monkeypatch.setattr(split_service, "SPLIT_MAX_UNITS", 5)
+    result = live_split(observe_project, "plan_tier")
+    assert result["sessions_total"] == 5
+
+
 def test_a_batch_refuses_a_property_it_did_not_read(observe_project):
     batch = split_service.read_batch(
         observe_project,

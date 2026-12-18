@@ -698,6 +698,41 @@ def build_grid(
     }
 
 
+_ENTRY_SOURCES = ("attrs", "metrics", "evals")
+
+
+def _entry_reads(measure: str, props: list[dict]) -> dict:
+    """``{alias: KeyTransform}`` for each stored entry ``hit_of`` and
+    ``raw_value`` read: a prop's attribute or eval result, the measure's eval
+    result or attribute, and the error count."""
+    from django.db.models.fields.json import KeyTransform
+
+    wanted: list[tuple[str, str]] = []
+    for prop in props:
+        wanted.append(("evals" if prop["type"] == "eval" else "attrs", prop["key"]))
+    if measure == "error_share":
+        wanted.append(("metrics", "error_count"))
+    elif measure.startswith("eval:"):
+        wanted.append(("evals", measure[len("eval:") :]))
+    elif measure.startswith("attr:"):
+        wanted.append(("attrs", measure[len("attr:") :]))
+    return {
+        f"entry{index}": (source, key, KeyTransform(key, source))
+        for index, (source, key) in enumerate(dict.fromkeys(wanted))
+    }
+
+
+def _entries(row: dict, reads: dict) -> tuple[dict, dict, dict]:
+    """The (attrs, metrics, evals) a fact's row gives, holding the entries
+    read: what ``hit_of`` and ``raw_value`` look up in the whole columns."""
+    found: dict[str, dict] = {source: {} for source in _ENTRY_SOURCES}
+    for alias, (source, key, _expr) in reads.items():
+        value = row.get(alias)
+        if value is not None:
+            found[source][key] = value
+    return found["attrs"], found["metrics"], found["evals"]
+
+
 def grid_for(
     project,
     *,
@@ -746,16 +781,24 @@ def grid_for(
     total = qs.count()
     keep = MAX_FACTS / total if total > MAX_FACTS else 1.0
     facts: list[dict] = []
-    rows = qs.values_list("id", "unit_id", "outcome", "attrs", "metrics", "evals")
-    for fact_id, unit_id, outcome, attrs, metrics, evals in rows.iterator(
-        chunk_size=5000
-    ):
-        if keep < 1 and not stable_sample(canon(unit_id), keep):
+    # Only the entries the measure and the attributes read, not each fact's
+    # whole attributes, metrics and evals: the same values, a fraction of
+    # the rows to read and decode.
+    reads = _entry_reads(measure, props)
+    rows = qs.values(
+        "id",
+        "unit_id",
+        "outcome",
+        **{alias: spec[2] for alias, spec in reads.items()},
+    )
+    for row in rows.iterator(chunk_size=5000):
+        if keep < 1 and not stable_sample(canon(row["unit_id"]), keep):
             continue
+        attrs, metrics, evals = _entries(row, reads)
         facts.append(
             {
-                "topic_id": topic_of.get(str(fact_id)),
-                "hit": hit_of(measure, outcome, metrics, evals, attrs),
+                "topic_id": topic_of.get(str(row["id"])),
+                "hit": hit_of(measure, row["outcome"], metrics, evals, attrs),
                 "values": {p["key"]: raw_value(p, attrs, evals) for p in props},
             }
         )

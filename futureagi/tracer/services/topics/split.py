@@ -1112,6 +1112,62 @@ def _fact_topics(
     return fact_topic, truncated
 
 
+def _joined_rows(
+    project, *, lens: str, unit: str, window, unit_ids, topic_ids, limit, fields, exprs
+) -> tuple[dict, list[dict]] | None:
+    """The scope's units with their facts' ``fields`` and ``exprs`` (on the
+    fact) in one joined read: ``({fact id: the live topic it counts
+    under}, rows)``, the same units and values ``_fact_topics`` and the
+    reads of their facts by id give. None when the scope holds more than
+    ``limit`` units: only the newest are read then, which that path does.
+    The join is scoped on the facts' side too (``store.with_fact_scope``),
+    so they are read from their window index."""
+    from django.db.models import F
+
+    from tracer.services.topics import store
+
+    assignments = store.with_fact_scope(
+        store.assignments(
+            project,
+            lens,
+            window=window,
+            topic_ids=topic_ids,
+            unit_ids=unit_ids,
+            include_other=False,
+        ),
+        project,
+        window,
+    ).filter(fact__unit=unit)
+    named = {f"f_{name}": F(f"fact__{name}") for name in fields}
+    rows = list(
+        assignments.order_by().values(
+            "fact_id", "topic_id", "sub_topic_id", **named, **exprs
+        )[: limit + 1]
+    )
+    if len(rows) > limit:
+        return None
+    wanted = {str(t) for t in topic_ids or []}
+    topic_of = _live_topics(
+        project,
+        {r["topic_id"] for r in rows} | {r["sub_topic_id"] for r in rows},
+    )
+    fact_topic = {}
+    kept = []
+    for row in rows:
+        target = topic_of.get(str(row["topic_id"]))
+        if wanted and target not in wanted:
+            sub = row["sub_topic_id"]
+            sub_target = topic_of.get(str(sub)) if sub else None
+            target = sub_target if sub_target in wanted else None
+        if target is None:
+            continue
+        fact_topic[row["fact_id"]] = target
+        fact = {name: row[f"f_{name}"] for name in fields}
+        fact.update({key: row[key] for key in exprs})
+        kept.append(fact)
+    return fact_topic, kept
+
+
 # The fact fields every live split reads (the measure's per-unit reading).
 FACT_FIELDS = (
     "id",
@@ -1142,6 +1198,47 @@ def _load_live(
 
     from tracer.services.topics import store
 
+    fields = list(FACT_FIELDS)
+    if with_attrs:
+        fields.append("attrs")
+
+    def exprs(prefix: str) -> dict:
+        out = {
+            f"raw{i}": KeyTransform(key, prefix + read.source)
+            for i, key in enumerate(read.keys)
+        }
+        if measure.needs:
+            out["mraw"] = KeyTransform(measure.needs[1], prefix + measure.needs[0])
+        return out
+
+    def unit_of(row, fact_topic) -> dict:
+        entries = [row.get(f"raw{i}") for i in range(len(read.keys))]
+        return {
+            "fact_id": row["id"],
+            "unit_id": _canon(row["unit_id"]),
+            "topic_id": fact_topic[row["id"]],
+            "raw": _read_value(read, entries) if read.keys else None,
+            "m": measure.per_unit(row),
+            "attrs": row.get("attrs") if with_attrs else None,
+        }
+
+    # One joined read when the scope fits the limit, as it mostly does.
+    joined = _joined_rows(
+        project,
+        lens=lens,
+        unit=unit,
+        window=window,
+        unit_ids=unit_ids,
+        topic_ids=topic_ids,
+        limit=limit,
+        fields=fields,
+        exprs=exprs("fact__"),
+    )
+    if joined is not None:
+        fact_topic, rows = joined
+        return _Loaded([unit_of(row, fact_topic) for row in rows], False)
+
+    # More units than the limit: the newest, by their assignments.
     fact_topic, truncated = _fact_topics(
         project,
         lens=lens,
@@ -1150,31 +1247,11 @@ def _load_live(
         topic_ids=topic_ids,
         limit=limit,
     )
-
-    fields = list(FACT_FIELDS)
-    if with_attrs:
-        fields.append("attrs")
-    expressions = {
-        f"raw{i}": KeyTransform(key, read.source) for i, key in enumerate(read.keys)
-    }
-    if measure.needs:
-        expressions["mraw"] = KeyTransform(measure.needs[1], measure.needs[0])
-
     units = []
     for chunk in _chunks(list(fact_topic), FACT_CHUNK):
         facts = store.facts(project, unit=unit, window=window).filter(id__in=chunk)
-        for row in facts.values(*fields, **expressions):
-            entries = [row.get(f"raw{i}") for i in range(len(read.keys))]
-            units.append(
-                {
-                    "fact_id": row["id"],
-                    "unit_id": _canon(row["unit_id"]),
-                    "topic_id": fact_topic[row["id"]],
-                    "raw": _read_value(read, entries) if read.keys else None,
-                    "m": measure.per_unit(row),
-                    "attrs": row.get("attrs") if with_attrs else None,
-                }
-            )
+        for row in facts.values(*fields, **exprs("")):
+            units.append(unit_of(row, fact_topic))
     return _Loaded(units, truncated)
 
 
@@ -1738,40 +1815,67 @@ def read_batch(
         if read.keys and _read_id(read) not in seen:
             seen.add(_read_id(read))
             reads.append(read)
-    fact_topic, truncated = _fact_topics(
+
+    def exprs(prefix: str) -> dict:
+        out = {
+            f"raw{j}_{i}": KeyTransform(key, prefix + read.source)
+            for j, read in enumerate(reads)
+            for i, key in enumerate(read.keys)
+        }
+        if measure.needs:
+            out["mraw"] = KeyTransform(measure.needs[1], prefix + measure.needs[0])
+        return out
+
+    units: list[dict] = []
+    raws: dict[tuple, list] = {_read_id(read): [] for read in reads}
+
+    def add(row, fact_topic) -> None:
+        for j, read in enumerate(reads):
+            entries = [row.get(f"raw{j}_{i}") for i in range(len(read.keys))]
+            raws[_read_id(read)].append(_read_value(read, entries))
+        units.append(
+            {
+                "fact_id": row["id"],
+                "unit_id": _canon(row["unit_id"]),
+                "topic_id": fact_topic[row["id"]],
+                "raw": None,
+                "m": measure.per_unit(row),
+                "attrs": None,
+            }
+        )
+
+    # One joined read when the scope fits the limit, as it mostly does.
+    joined = _joined_rows(
         project,
         lens=lens,
+        unit=unit,
         window=window,
         unit_ids=unit_ids,
         topic_ids=topic_ids,
         limit=SPLIT_MAX_UNITS,
+        fields=FACT_FIELDS,
+        exprs=exprs("fact__"),
     )
-    expressions = {
-        f"raw{j}_{i}": KeyTransform(key, read.source)
-        for j, read in enumerate(reads)
-        for i, key in enumerate(read.keys)
-    }
-    if measure.needs:
-        expressions["mraw"] = KeyTransform(measure.needs[1], measure.needs[0])
-
-    units: list[dict] = []
-    raws: dict[tuple, list] = {_read_id(read): [] for read in reads}
-    for chunk in _chunks(list(fact_topic), FACT_CHUNK):
-        facts = store.facts(project, unit=unit, window=window).filter(id__in=chunk)
-        for row in facts.values(*FACT_FIELDS, **expressions):
-            for j, read in enumerate(reads):
-                entries = [row.get(f"raw{j}_{i}") for i in range(len(read.keys))]
-                raws[_read_id(read)].append(_read_value(read, entries))
-            units.append(
-                {
-                    "fact_id": row["id"],
-                    "unit_id": _canon(row["unit_id"]),
-                    "topic_id": fact_topic[row["id"]],
-                    "raw": None,
-                    "m": measure.per_unit(row),
-                    "attrs": None,
-                }
+    truncated = False
+    if joined is not None:
+        fact_topic, rows = joined
+        for row in rows:
+            add(row, fact_topic)
+    else:
+        fact_topic, truncated = _fact_topics(
+            project,
+            lens=lens,
+            window=window,
+            unit_ids=unit_ids,
+            topic_ids=topic_ids,
+            limit=SPLIT_MAX_UNITS,
+        )
+        for chunk in _chunks(list(fact_topic), FACT_CHUNK):
+            facts = store.facts(project, unit=unit, window=window).filter(
+                id__in=chunk
             )
+            for row in facts.values(*FACT_FIELDS, **exprs("")):
+                add(row, fact_topic)
     return Batch(
         project=project,
         unit=unit,
