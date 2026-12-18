@@ -3406,6 +3406,19 @@ describe("Revert eval", () => {
     }
   });
 
+  it("names the version it goes back to when the change says which", () => {
+    const named = evalChanged();
+    const tone = named.result.events.find((event) => event.id === EVAL_EVENT);
+    tone.diff = { ...tone.diff, old_version: 3 };
+    state.query = loaded(named);
+    renderPage();
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    expect(
+      screen.getByRole("menuitem", { name: "Revert to v3" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: "Revert eval" })).toBeNull();
+  });
+
   it("is not offered for a change the eval did not make, or to a Viewer", async () => {
     renderPage();
     fireEvent.click(screen.getByRole("button", { name: "More actions" }));

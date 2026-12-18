@@ -551,6 +551,7 @@ function PageMenu({
   alertOffer = null,
   promptLink = null,
   onRevert = null,
+  revertLabel = "Revert eval",
   guard = null,
 }) {
   const [anchorEl, setAnchorEl] = useState(null);
@@ -597,7 +598,7 @@ function PageMenu({
             <ListItemIcon>
               <Iconify icon="solar:restart-linear" width={16} />
             </ListItemIcon>
-            Revert eval
+            {revertLabel}
           </MenuItem>
         )}
         {guard && (
@@ -676,6 +677,8 @@ PageMenu.propTypes = {
   }),
   promptLink: PropTypes.string,
   onRevert: PropTypes.func,
+  /** The revert's words: "Revert to v3", or "Revert eval". */
+  revertLabel: PropTypes.string,
   guard: PropTypes.shape({
     label: PropTypes.string.isRequired,
     tip: PropTypes.string,
@@ -1582,6 +1585,7 @@ export default function WhyPage() {
               }
             : null
         }
+        revertLabel={revertOffer?.action}
         guard={guardMenu}
       />
     </Stack>
