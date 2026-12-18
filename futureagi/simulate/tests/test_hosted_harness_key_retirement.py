@@ -10,8 +10,9 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-_SERVICES_DIR = Path(__file__).resolve().parents[1] / "services"
-_TASKS_DIR = Path(__file__).resolve().parents[1] / "tasks"
+_SIMULATE_DIR = Path(__file__).resolve().parents[1]
+_SERVICES_DIR = _SIMULATE_DIR / "services"
+_TASKS_DIR = _SIMULATE_DIR / "tasks"
 _REGISTRY_PATH = (
     Path(__file__).resolve().parents[2] / "tfc" / "temporal" / "common" / "registry.py"
 )
@@ -38,25 +39,29 @@ class TestEveryHostedJobEndingRetiresSandboxKeys:
     @pytest.mark.parametrize(
         ("rel_path", "func_name"),
         [
-            ("hosted_harness.py", "_settle_job"),
-            ("hosted_harness.py", "request_cancellation"),
-            ("hosted_harness.py", "_close_unstarted"),
-            ("hosted_harness.py", "_launch_hosted_rerun_workflow"),
-            ("hosted_harness.py", "fail_unscheduled"),
-            ("harness_releases.py", "_settle_adaptation"),
-            ("harness_releases.py", "_settle_customization"),
-            ("harness_build_questions.py", "expire_parked_builds"),
-            ("harness_designs.py", "complete_design"),
-            ("harness_design_review.py", "_close_reading"),
-            ("harness_build_checkpoint.py", "_fail_locked_for_rounds"),
-            ("harness_held_builds.py", "_fail"),
-            ("harness_reviewed_builds.py", "complete"),
+            ("services/hosted_harness.py", "_settle_job"),
+            ("services/hosted_harness.py", "request_cancellation"),
+            ("services/hosted_harness.py", "_close_unstarted"),
+            ("services/hosted_harness.py", "_launch_hosted_rerun_workflow"),
+            ("services/hosted_harness.py", "fail_unscheduled"),
+            ("services/hosted_harness_gateway.py", "cancel"),
+            ("temporal/activities/hosted_harness_gateway.py", "_fail"),
+            ("services/public_benchmark_runtime/e2b_jobs.py", "record_benchmark_job"),
+            ("services/harness_source_reviews.py", "_end_design_reviewed_owner"),
+            ("services/harness_releases.py", "_settle_adaptation"),
+            ("services/harness_releases.py", "_settle_customization"),
+            ("services/harness_build_questions.py", "expire_parked_builds"),
+            ("services/harness_designs.py", "complete_design"),
+            ("services/harness_design_review.py", "_close_reading"),
+            ("services/harness_build_checkpoint.py", "_fail_locked_for_rounds"),
+            ("services/harness_held_builds.py", "_fail"),
+            ("services/harness_reviewed_builds.py", "complete"),
         ],
     )
     def test_ending_schedules_sandbox_key_retirement(
         self, rel_path: str, func_name: str
     ) -> None:
-        calls = _function_calls(_SERVICES_DIR / rel_path, func_name)
+        calls = _function_calls(_SIMULATE_DIR / rel_path, func_name)
         assert "schedule_job_sandbox_key_retirement" in calls, (
             f"{rel_path}:{func_name} ends a hosted job without calling "
             "schedule_job_sandbox_key_retirement"

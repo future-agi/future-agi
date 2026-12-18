@@ -24,6 +24,12 @@ def retry_hosted_harness_sandbox_key_revoke(
 
     revoked = revoke_ephemeral_sandbox_key(run_id, key_id=key_id)
     if not revoked:
+        logger.error(
+            "hosted_harness_sandbox_key_revoke_retry_failed",
+            job_id=job_id,
+            run_id=run_id,
+            key_id=key_id,
+        )
         raise SandboxKeyRevokeFailed(
             f"failed to revoke sandbox key {key_id} for {run_id}"
         )
