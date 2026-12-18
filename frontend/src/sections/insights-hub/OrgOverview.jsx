@@ -101,7 +101,13 @@ Spark.propTypes = {
   tone: PropTypes.string,
 };
 
-export default function OrgOverview({ data, range, kinds = null }) {
+export default function OrgOverview({
+  data,
+  range,
+  kinds = null,
+  filtered = false,
+  chips = null,
+}) {
   const navigate = useNavigate();
   const { currentWorkspaceId } = useWorkspace() ?? {};
   const projects = data?.projects ?? [];
@@ -109,6 +115,11 @@ export default function OrgOverview({ data, range, kinds = null }) {
   const kindOf = (row) =>
     projectKindLabel(kinds?.get(String(row.project_id)), row.source);
   const total = data?.total?.sessions ?? 0;
+  // With filters, what they keep of every project's week, added up.
+  const matched = filtered ? data?.total?.matched_sessions : null;
+  const counted = Number.isFinite(matched)
+    ? `${compactCount(matched)} of ${compactCount(total)} this week`
+    : `${compactCount(total)} this week`;
   // Every shared topic's part, for the outcome key beside the section.
   const sharedParts = (data?.shared_topics ?? [])
     .flatMap((shared) => shared.per_project ?? [])
@@ -129,6 +140,7 @@ export default function OrgOverview({ data, range, kinds = null }) {
   };
   return (
     <Stack gap={4} sx={{ px: { xs: 1.5, sm: 3 }, py: 2.5 }}>
+      {chips}
       <Box component="section" aria-labelledby="org-projects">
         <Stack direction="row" alignItems="center" gap={1} sx={{ mb: 1.5 }}>
           <Typography id="org-projects" component="h2" sx={title}>
@@ -155,7 +167,7 @@ export default function OrgOverview({ data, range, kinds = null }) {
                 }}
               />
               <Typography variant="s1" color="text.secondary">
-                {`${compactCount(total)} this week`}
+                {counted}
               </Typography>
             </Stack>
           </Tooltip>
@@ -493,4 +505,8 @@ OrgOverview.propTypes = {
   range: PropTypes.shape({ start: PropTypes.string, end: PropTypes.string }),
   // Project id -> its kind ("chat", "agent", "voice"), from the project list.
   kinds: PropTypes.instanceOf(Map),
+  // Whether All projects' filters narrow the read.
+  filtered: PropTypes.bool,
+  // The applied filters' chips, shown above the projects.
+  chips: PropTypes.node,
 };

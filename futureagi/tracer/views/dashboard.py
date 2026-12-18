@@ -85,6 +85,10 @@ from tracer.services.clickhouse.dashboard_read_density import (
     observe_completed_read,
     probe_candidate_estimates,
 )
+from tracer.services.clickhouse.filter_value_counts import (
+    count_system_filter_values,
+    with_value_counts,
+)
 from tracer.services.clickhouse.filter_value_reads import (
     SYSTEM_FILTER_VALUE_METRICS,
     gate_end_user_filter_values,
@@ -4017,7 +4021,19 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
                             }
                             for value in raw_values
                         ]
-                    return [{"value": value, "label": value} for value in raw_values]
+                    options = [{"value": value, "label": value} for value in raw_values]
+                    # Beside each value, the sessions that carried it this
+                    # week (fields read straight from spans; none on failure).
+                    return with_value_counts(
+                        options,
+                        count_system_filter_values(
+                            analytics,
+                            project_ids=project_ids,
+                            metric_name=metric_name,
+                            values=raw_values,
+                            deadline=filter_value_deadline,
+                        ),
+                    )
 
                 label_backed_system_metric = metric_name in {"project", "session"}
 

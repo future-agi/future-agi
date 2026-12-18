@@ -1,4 +1,4 @@
-import React, { useId } from "react";
+import React, { useId, useMemo, useState } from "react";
 import PropTypes from "prop-types";
 import {
   Navigate,
@@ -30,7 +30,10 @@ import {
 import { CAPABILITY, useFeatureAllowed } from "src/hooks/useCapabilities";
 import { headlineWindow, useOrgHeadlines } from "./orgHeadlines";
 import OrgOverview from "./OrgOverview";
+import OrgScope from "./OrgScope";
 import { useOrgOverview } from "src/sections/topics/explore/live/customize/customizeApi";
+import { buildApiFilterFromPanelRow } from "src/api/contracts/filter-contract";
+import { ScopeChips } from "src/sections/topics/explore/TopicsScope";
 import RecentQuestions from "./RecentQuestions.jsx";
 import { useTopicsTabFlag } from "src/sections/topics/topicsTabFlag";
 
@@ -393,6 +396,19 @@ Content.propTypes = {
   measuring: PropTypes.bool,
 };
 
+// The Filter panel's count over every project: what the filters keep of the
+// week's sessions, runs and calls, once the filtered read is in.
+function orgMatchCount(filters, org) {
+  if (!filters.length) return null;
+  if (org.isPlaceholderData || org.isFetching) return { pending: true };
+  const total = org.data?.total;
+  return {
+    matched: total?.matched_sessions,
+    total: total?.sessions,
+    many: "sessions",
+  };
+}
+
 function PickFrame({ tab, topics }) {
   const { state, projects } = usePickState();
   // Each card's headline measure is Topics', so it needs Topics on, and it is
@@ -405,9 +421,15 @@ function PickFrame({ tab, topics }) {
   // has Topics on; until then (or while it loads) the pick cards show. It is
   // Insights data too, read only once Insights is known to be on.
   const range = headlineWindow();
+  // All projects' filters (System fields only), kept while the page is open.
+  const [rows, setRows] = useState([]);
+  const [filterAnchor, setFilterAnchor] = useState(null);
+  const filters = useMemo(() => rows.map(buildApiFilterFromPanelRow), [rows]);
   const org = useOrgOverview(
     range,
     topics && tab === HUB_TABS.TOPICS && insightsOn,
+    undefined,
+    filters,
   );
   const overview = org.data?.projects?.some((p) => p.topics_live);
   // No first-visit strip here: with no project its links could open
@@ -419,7 +441,32 @@ function PickFrame({ tab, topics }) {
   );
   let body = null;
   if (overview)
-    body = <OrgOverview data={org.data} range={range} kinds={kinds} />;
+    body = (
+      <>
+        <OrgScope
+          range={range}
+          rows={rows}
+          onApply={setRows}
+          matchCount={orgMatchCount(filters, org)}
+          anchor={filterAnchor}
+          onAnchor={setFilterAnchor}
+        />
+        <OrgOverview
+          data={org.data}
+          range={range}
+          kinds={kinds}
+          filtered={filters.length > 0}
+          chips={
+            <ScopeChips
+              rows={rows}
+              filters={filters}
+              onApply={setRows}
+              onAnchor={setFilterAnchor}
+            />
+          }
+        />
+      </>
+    );
   else if (org.isLoading)
     body = <ContentSkeleton variant="page" label="Loading All projects" />;
   return (

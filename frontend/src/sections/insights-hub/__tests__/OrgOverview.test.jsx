@@ -233,6 +233,37 @@ describe("All projects", () => {
     expect(voice).not.toHaveTextContent("voice-cliniccalls");
   });
 
+  it("counts what All projects' filters keep of every project, with their chips above", () => {
+    const data = {
+      ...DATA,
+      total: { sessions: 1500, matched_sessions: 320 },
+      projects: [
+        DATA.projects[0],
+        { ...DATA.projects[1], matched: false, worth_a_look: null },
+      ],
+    };
+    render(
+      <MemoryRouter>
+        <ThemeProvider theme={theme}>
+          <OrgOverview
+            data={data}
+            range={RANGE}
+            filtered
+            chips={<div data-testid="chips">Model is gpt-5.1</div>}
+          />
+        </ThemeProvider>
+      </MemoryRouter>,
+    );
+    expect(screen.getByTestId("org-total")).toHaveTextContent(
+      "320 of 1.5k this week",
+    );
+    expect(screen.getByTestId("chips")).toBeVisible();
+    // A project the filters match nothing in says so.
+    expect(
+      screen.getByRole("row", { name: "Open Topics for voice-clinic" }),
+    ).toHaveTextContent("No match");
+  });
+
   it("opens a project's Topics from its row, and says it switched", () => {
     setup();
     fireEvent.click(
