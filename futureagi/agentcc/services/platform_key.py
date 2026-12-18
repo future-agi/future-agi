@@ -291,10 +291,15 @@ def _extract_gateway_error_fields(err: BaseException) -> tuple[int | None, str, 
 
 
 def is_gateway_policy_refusal(err: BaseException) -> bool:
-    """Return True ONLY for genuine gateway guardrail (403) or budget/rate-limit (429) refusals.
+    """Return True ONLY for genuine gateway policy refusals.
+
+    Includes guardrail refusals (403), budget/rate-limit refusals (429), and
+    fail-closed gateway policy refusals (``503 guardrail_unavailable``,
+    ``402 call_cap_unenforceable``).
 
     Never treats ``403 org_mismatch``, ``403 provider_key_header_not_allowed``,
-    ``403 key_scope_denied``, or generic permission errors as guardrail refusals.
+    ``403 key_scope_denied``, or generic permission/upstream errors as policy
+    refusals.
     """
     status, err_type, err_code = _extract_gateway_error_fields(err)
     if status == 403:
@@ -311,4 +316,8 @@ def is_gateway_policy_refusal(err: BaseException) -> bool:
             "budget_error",
             "rate_limit_error",
         )
+    if status == 503:
+        return err_code == "guardrail_unavailable"
+    if status == 402:
+        return err_code == "call_cap_unenforceable"
     return False

@@ -195,10 +195,22 @@ class LLMHandler(BaseModelHandler):
             "response_format",
             "tools",
             "tool_choice",
+            "reasoning_effort",
         )
         kwargs: dict[str, Any] = {
             k: payload[k] for k in allowed if k in payload and payload[k] is not None
         }
+        existing_extra_body = payload.get("extra_body")
+        thinking = payload.get("thinking")
+        extra_body: dict[str, Any] = (
+            dict(existing_extra_body) if isinstance(existing_extra_body, dict) else {}
+        )
+        if thinking is not None:
+            extra_body["thinking"] = (
+                dict(thinking) if isinstance(thinking, dict) else thinking
+            )
+        if extra_body:
+            kwargs["extra_body"] = extra_body
         if stream:
             kwargs["stream"] = True
             kwargs["stream_options"] = {"include_usage": True}
@@ -604,7 +616,9 @@ class LLMHandler(BaseModelHandler):
             response = await self._try_gateway_completion_async(payload, stream=True)
             if response is None:
                 client_kwargs = await guard_stack.enter_async_context(
-                    async_guarded_litellm_client(payload, provider=self.context.provider)
+                    async_guarded_litellm_client(
+                        payload, provider=self.context.provider
+                    )
                 )
                 response = await litellm.acompletion(
                     **payload, drop_params=True, **client_kwargs

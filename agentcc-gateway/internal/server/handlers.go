@@ -1501,7 +1501,6 @@ func (h *Handlers) ChatCompletion(w http.ResponseWriter, r *http.Request) {
 	// Caller dimensions, from the x-agentcc-metadata header and the body's
 	// own metadata field (with security key blocklist).
 	applyCallerMetadata(rc, r, req.Extra["metadata"])
-	applyPlatformMetadataHeaders(rc, r)
 	applyCallerExtras(rc, req.Extra)
 	if pck := extractPromptCacheKeyFromExtra(r, req.Extra); pck != "" {
 		rc.Metadata[metaPromptCacheKey] = pck
@@ -1559,6 +1558,9 @@ func (h *Handlers) ChatCompletion(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	// Platform execution metadata headers are trusted only after chatPreRoute
+	// has peeked the caller key and stamped key_auth_platform_byok == "true".
+	applyPlatformMetadataHeaders(rc, r)
 
 	// The effective config's timeout (header > its model timeout > the
 	// node's) bounds everything from routing on; steps 1 to 10 ran on

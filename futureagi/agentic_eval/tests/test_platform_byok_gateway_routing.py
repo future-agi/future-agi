@@ -209,8 +209,12 @@ def test_llm_handler_all_four_paths_route_via_org_gateway(
             "agentcc.services.platform_key.get_org_gateway_client",
             side_effect=_fake_get_client,
         ),
-        patch("litellm.completion", side_effect=AssertionError("must not call litellm")),
-        patch("litellm.acompletion", side_effect=AssertionError("must not call litellm")),
+        patch(
+            "litellm.completion", side_effect=AssertionError("must not call litellm")
+        ),
+        patch(
+            "litellm.acompletion", side_effect=AssertionError("must not call litellm")
+        ),
     ):
         r_sync = handler.execute_sync(streaming=False)
         r_stream = handler.execute_sync(streaming=True)
@@ -299,7 +303,10 @@ def test_llm_eval_judge_byok_routing_and_non_byok_fallback_preserved():
         gw_client.chat.completions.create.side_effect = err_403
         assert (
             llm_byok._try_gateway_completion(
-                {"model": "gpt-4o-mini", "messages": [{"role": "user", "content": "hi"}]}
+                {
+                    "model": "gpt-4o-mini",
+                    "messages": [{"role": "user", "content": "hi"}],
+                }
             )
             is None
         )
@@ -311,18 +318,176 @@ def test_llm_eval_judge_byok_routing_and_non_byok_fallback_preserved():
         gw_client.chat.completions.create.side_effect = err_gr
         with pytest.raises(RuntimeError, match="blocked by guardrail"):
             llm_byok._try_gateway_completion(
-                {"model": "gpt-4o-mini", "messages": [{"role": "user", "content": "hi"}]}
+                {
+                    "model": "gpt-4o-mini",
+                    "messages": [{"role": "user", "content": "hi"}],
+                }
             )
 
         # 429 org_budget_exceeded -> MUST propagate
         err_budget = RuntimeError("budget exceeded")
         err_budget.status_code = 429
-        err_budget.body = {"error": {"type": "rate_limit_error", "code": "org_budget_exceeded"}}
+        err_budget.body = {
+            "error": {"type": "rate_limit_error", "code": "org_budget_exceeded"}
+        }
         gw_client.chat.completions.create.side_effect = err_budget
         with pytest.raises(RuntimeError, match="budget exceeded"):
             llm_byok._try_gateway_completion(
-                {"model": "gpt-4o-mini", "messages": [{"role": "user", "content": "hi"}]}
+                {
+                    "model": "gpt-4o-mini",
+                    "messages": [{"role": "user", "content": "hi"}],
+                }
             )
+
+
+def test_llm_handler_and_provider_policy_forward_reasoning_effort_and_thinking():
+    """Both LLMHandler and provider_policy.guarded_completion forward reasoning_effort
+    and thinking (via extra_body) without mutating caller dicts.
+    """
+    ctx = _make_ctx(
+        model="claude-3-7-sonnet-20250219",
+        provider="anthropic",
+        reasoning_effort="high",
+        thinking_budget=2048,
+    )
+    handler = LLMHandler(ctx)
+
+    # 1. LLMHandler.execute_sync forwards both reasoning_effort and thinking via extra_body.
+    gw_client = MagicMock()
+    gw_client.chat.completions.create.return_value = _fake_completion(
+        "reasoned-ok", model="claude-3-7-sonnet-20250219"
+    )
+    with (
+        patch(
+            "agentcc.services.platform_key.get_org_gateway_client",
+            return_value=(gw_client, MagicMock()),
+        ),
+        patch(
+            "litellm.completion", side_effect=AssertionError("must not call litellm")
+        ),
+    ):
+        resp = handler.execute_sync(streaming=False)
+
+    assert resp.response == "reasoned-ok"
+    gw_client.chat.completions.create.assert_called_once()
+    llm_kwargs = gw_client.chat.completions.create.call_args.kwargs
+    assert llm_kwargs["reasoning_effort"] == "high"
+    assert llm_kwargs["extra_body"] == {
+        "thinking": {"type": "enabled", "budget_tokens": 2048}
+    }
+
+    # 2. LLMHandler._build_gateway_kwargs merges thinking into existing extra_body without mutating caller dicts.
+    caller_extra = {"provider_opt": "keep-me"}
+    caller_thinking = {"type": "enabled", "budget_tokens": 1024}
+    payload = {
+        "model": "claude-3-7-sonnet-20250219",
+        "messages": [{"role": "user", "content": "hi"}],
+        "reasoning_effort": "medium",
+        "thinking": caller_thinking,
+        "extra_body": caller_extra,
+    }
+    built = handler._build_gateway_kwargs(payload, stream=False)
+    assert built["reasoning_effort"] == "medium"
+    assert built["extra_body"] == {
+        "provider_opt": "keep-me",
+        "thinking": {"type": "enabled", "budget_tokens": 1024},
+    }
+    assert caller_extra == {"provider_opt": "keep-me"}
+    built["extra_body"]["thinking"]["budget_tokens"] = 9999
+    assert caller_thinking == {"type": "enabled", "budget_tokens": 1024}
+
+    # 3. provider_policy.guarded_completion forwards reasoning_effort and thinking (merging extra_body safely).
+    exp_client = MagicMock()
+    exp_client.chat.completions.create.return_value = _fake_completion(
+        "exp-reasoned-ok", model="claude-3-7-sonnet-20250219"
+    )
+    exp_caller_extra = {"custom_flag": True}
+    exp_caller_thinking = {"type": "enabled", "budget_tokens": 4096}
+    exp_payload = {
+        "model": "claude-3-7-sonnet-20250219",
+        "messages": [{"role": "user", "content": "solve"}],
+        "organization_id": "00000000-0000-0000-0000-000000000001",
+        "api_key": "sk-exp-settings-key",
+        "provider": "anthropic",
+        "reasoning_effort": "high",
+        "thinking": exp_caller_thinking,
+        "extra_body": exp_caller_extra,
+    }
+    with (
+        patch(
+            "agentcc.services.platform_key.get_org_gateway_client",
+            return_value=(exp_client, MagicMock()),
+        ),
+        patch(
+            "model_hub.utils.model_endpoints.guarded_completion",
+            side_effect=AssertionError("must not fall back to direct provider"),
+            create=True,
+        ),
+    ):
+        exp_resp = provider_policy.guarded_completion(exp_payload)
+
+    assert exp_resp.choices[0].message.content == "exp-reasoned-ok"
+    exp_client.chat.completions.create.assert_called_once()
+    exp_kwargs = exp_client.chat.completions.create.call_args.kwargs
+    assert exp_kwargs["reasoning_effort"] == "high"
+    assert exp_kwargs["extra_body"] == {
+        "custom_flag": True,
+        "thinking": {"type": "enabled", "budget_tokens": 4096},
+    }
+    assert exp_caller_extra == {"custom_flag": True}
+    exp_kwargs["extra_body"]["thinking"]["budget_tokens"] = 1
+    assert exp_caller_thinking == {"type": "enabled", "budget_tokens": 4096}
+
+
+@pytest.mark.parametrize(
+    "status_code,err_type,err_code",
+    [
+        (503, "guardrail", "guardrail_unavailable"),
+        (402, "invalid_request_error", "call_cap_unenforceable"),
+    ],
+)
+def test_fail_closed_gateway_policy_refusals_do_not_fall_back(
+    status_code, err_type, err_code
+):
+    """503 guardrail_unavailable and 402 call_cap_unenforceable MUST propagate without direct fallback."""
+    err = RuntimeError(f"fail-closed {err_code}")
+    err.status_code = status_code
+    err.body = {"error": {"type": err_type, "code": err_code}}
+
+    gw_client = MagicMock()
+    gw_client.chat.completions.create.side_effect = err
+
+    handler = LLMHandler(_make_ctx())
+    with (
+        patch(
+            "agentcc.services.platform_key.get_org_gateway_client",
+            return_value=(gw_client, MagicMock()),
+        ),
+        patch("litellm.completion", side_effect=AssertionError("must not fall back")),
+    ):
+        with pytest.raises(RuntimeError, match=err_code):
+            handler.execute_sync(streaming=False)
+
+    exp_payload = {
+        "model": "gpt-4o-mini",
+        "messages": [{"role": "user", "content": "hi"}],
+        "organization_id": "00000000-0000-0000-0000-000000000001",
+        "api_key": "sk-exp-key",
+        "provider": "openai",
+    }
+    with (
+        patch(
+            "agentcc.services.platform_key.get_org_gateway_client",
+            return_value=(gw_client, MagicMock()),
+        ),
+        patch(
+            "model_hub.utils.model_endpoints.guarded_completion",
+            side_effect=AssertionError("must not fall back"),
+            create=True,
+        ),
+    ):
+        with pytest.raises(RuntimeError, match=err_code):
+            provider_policy.guarded_completion(exp_payload)
 
 
 # ---------------------------------------------------------------------------
@@ -386,7 +551,10 @@ def _start_stub_upstream():
                     "choices": [
                         {
                             "index": 0,
-                            "delta": {"role": "assistant", "content": "playground-stream-ok"},
+                            "delta": {
+                                "role": "assistant",
+                                "content": "playground-stream-ok",
+                            },
                             "finish_reason": None,
                         }
                     ],
@@ -417,7 +585,10 @@ def _start_stub_upstream():
                 "choices": [
                     {
                         "index": 0,
-                        "message": {"role": "assistant", "content": f"echo:{prompt_text}"},
+                        "message": {
+                            "role": "assistant",
+                            "content": f"echo:{prompt_text}",
+                        },
                         "finish_reason": "stop",
                     }
                 ],
@@ -682,7 +853,9 @@ providers:
         assert plat_b.is_platform_key is True
 
         # --- AC1a: 25-row Run prompt column on Gateway BYOK key ---
-        with patch("litellm.completion", side_effect=AssertionError("must use gateway")):
+        with patch(
+            "litellm.completion", side_effect=AssertionError("must use gateway")
+        ):
             for row_i in range(25):
                 ctx = ModelHandlerContext(
                     model="gpt-4o-mini",
@@ -706,7 +879,9 @@ providers:
         assert all(a == f"Bearer {org_a_gw_key}" for a in byok_auths)
 
         # --- AC1b: 25-row Run prompt column on Settings > AI Providers key ---
-        with patch("litellm.completion", side_effect=AssertionError("must use gateway")):
+        with patch(
+            "litellm.completion", side_effect=AssertionError("must use gateway")
+        ):
             for row_i in range(25):
                 ctx = ModelHandlerContext(
                     model="gpt-4o-mini",
@@ -751,14 +926,20 @@ providers:
             return_value=(None, None),
         ):
             j_sync = judge._try_gateway_completion(
-                {"model": "gpt-4o-mini", "messages": [{"role": "user", "content": "judge-sync"}]}
+                {
+                    "model": "gpt-4o-mini",
+                    "messages": [{"role": "user", "content": "judge-sync"}],
+                }
             )
             assert j_sync is not None
             assert j_sync.choices[0].message.content == "echo:judge-sync"
 
             j_async = asyncio.run(
                 judge._try_gateway_completion_async(
-                    {"model": "gpt-4o-mini", "messages": [{"role": "user", "content": "judge-async"}]}
+                    {
+                        "model": "gpt-4o-mini",
+                        "messages": [{"role": "user", "content": "judge-async"}],
+                    }
                 )
             )
             assert j_async is not None
@@ -795,7 +976,9 @@ providers:
             source="prompt_playground",
             ws_manager=MagicMock(is_streaming_stopped=MagicMock(return_value=False)),
         )
-        with patch("litellm.completion", side_effect=AssertionError("must use gateway")):
+        with patch(
+            "litellm.completion", side_effect=AssertionError("must use gateway")
+        ):
             pg_resp = LLMHandler(pg_ctx).execute_sync(streaming=True)
         assert pg_resp.response == "playground-stream-ok"
 
@@ -813,7 +996,9 @@ providers:
             run_id="run-byok-25",
             source="run_prompt",
         )
-        with patch("litellm.completion", side_effect=AssertionError("must not fall back")):
+        with patch(
+            "litellm.completion", side_effect=AssertionError("must not fall back")
+        ):
             with pytest.raises(Exception) as gr_exc:
                 LLMHandler(blocked_ctx).execute_sync(streaming=False)
         assert getattr(gr_exc.value, "status_code", None) == 403
@@ -832,7 +1017,9 @@ providers:
             run_id="run-budget",
             source="run_prompt",
         )
-        with patch("litellm.completion", side_effect=AssertionError("must not fall back")):
+        with patch(
+            "litellm.completion", side_effect=AssertionError("must not fall back")
+        ):
             # First call spends > $0.0001; subsequent call is refused with 429 org_budget_exceeded!
             first = LLMHandler(budget_ctx).execute_sync(streaming=False)
             assert first.response == "echo:BUDGET_HEAVY call"
@@ -848,7 +1035,10 @@ providers:
                 "X-Org-Id": str(org_b.id),
                 PROVIDER_KEY_HEADER: org_a_settings_key,
             },
-            json={"model": "gpt-4o-mini", "messages": [{"role": "user", "content": "cross"}]},
+            json={
+                "model": "gpt-4o-mini",
+                "messages": [{"role": "user", "content": "cross"}],
+            },
             timeout=5.0,
         )
         assert r_cross.status_code == 403
@@ -861,7 +1051,10 @@ providers:
                 "X-Org-Id": str(org_a.id),
                 PROVIDER_KEY_HEADER: org_a_settings_key,
             },
-            json={"model": "gpt-4o-mini", "messages": [{"role": "user", "content": "pub"}]},
+            json={
+                "model": "gpt-4o-mini",
+                "messages": [{"role": "user", "content": "pub"}],
+            },
             timeout=5.0,
         )
         assert r_pub.status_code == 400
@@ -895,11 +1088,25 @@ providers:
 
         # Verify 25 Gateway BYOK rows + 25 Settings rows + judge + experiment + playground rows in AgentccRequestLog!
         org_a_logs = list(AgentccRequestLog.objects.filter(organization=org_a))
-        byok_rows = [r for r in org_a_logs if (r.metadata or {}).get("dataset_id") == "ds-byok-25"]
-        settings_rows = [r for r in org_a_logs if (r.metadata or {}).get("dataset_id") == "ds-settings-25"]
-        judge_rows = [r for r in org_a_logs if (r.metadata or {}).get("dataset_id") == "ds-judge"]
-        exp_rows = [r for r in org_a_logs if (r.metadata or {}).get("dataset_id") == "ds-exp"]
-        pg_rows = [r for r in org_a_logs if (r.metadata or {}).get("template_id") == "tpl-pg-1"]
+        byok_rows = [
+            r
+            for r in org_a_logs
+            if (r.metadata or {}).get("dataset_id") == "ds-byok-25"
+        ]
+        settings_rows = [
+            r
+            for r in org_a_logs
+            if (r.metadata or {}).get("dataset_id") == "ds-settings-25"
+        ]
+        judge_rows = [
+            r for r in org_a_logs if (r.metadata or {}).get("dataset_id") == "ds-judge"
+        ]
+        exp_rows = [
+            r for r in org_a_logs if (r.metadata or {}).get("dataset_id") == "ds-exp"
+        ]
+        pg_rows = [
+            r for r in org_a_logs if (r.metadata or {}).get("template_id") == "tpl-pg-1"
+        ]
 
         assert len(byok_rows) >= 25
         assert len(settings_rows) == 25
@@ -907,7 +1114,9 @@ providers:
         assert len(exp_rows) == 1
         assert len(pg_rows) == 1
         assert all((r.metadata or {}).get("run_id") == "run-byok-25" for r in byok_rows)
-        assert all((r.metadata or {}).get("run_id") == "run-settings-25" for r in settings_rows)
+        assert all(
+            (r.metadata or {}).get("run_id") == "run-settings-25" for r in settings_rows
+        )
 
         # Verify ZERO provider key leakage in gateway stdout/stderr, flushed payloads, or DB rows!
         all_gw_stdout = "".join(gw_logs)

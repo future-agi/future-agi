@@ -76,7 +76,9 @@ class AgentccAPIKeyViewSet(
         every key of the organization, and anyone else reads none.
         """
         request = getattr(self, "request", None)
-        qs = AgentccAPIKey.no_workspace_objects.filter(deleted=False, is_platform_key=False)
+        qs = AgentccAPIKey.no_workspace_objects.filter(
+            deleted=False, is_platform_key=False
+        )
         qs = for_request_organization(qs, request)
         qs = scope_api_keys_for_request(
             qs,

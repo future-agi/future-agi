@@ -253,9 +253,6 @@ func TestPlatformByokHeader_AuthorizedAndMetadataAndNoLeak(t *testing.T) {
 }
 
 func TestApplyPlatformMetadataHeaders(t *testing.T) {
-	rc := models.AcquireRequestContext()
-	defer rc.Release()
-
 	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
 	req.Header.Set("X-Fi-Source", "experiment")
 	req.Header.Set("Run-Type", "prompt_column")
@@ -265,9 +262,6 @@ func TestApplyPlatformMetadataHeaders(t *testing.T) {
 	req.Header.Set("Workspace-Id", "ws-4")
 	req.Header.Set(models.ProviderKeyHeader, "sk-must-not-appear-in-metadata")
 
-	rc.RequestHeaders = cloneRequestHeaders(req)
-	applyPlatformMetadataHeaders(rc, req)
-
 	want := map[string]string{
 		"fi_source":    "experiment",
 		"run_type":     "prompt_column",
@@ -276,6 +270,30 @@ func TestApplyPlatformMetadataHeaders(t *testing.T) {
 		"run_id":       "run-3",
 		"workspace_id": "ws-4",
 	}
+
+	// Non-platform caller (missing or non-"true" marker) must NOT inject any metadata.
+	for _, marker := range []string{"", "false"} {
+		rcNonPlat := models.AcquireRequestContext()
+		if marker != "" {
+			rcNonPlat.Metadata[platformByokMetadata] = marker
+		}
+		applyPlatformMetadataHeaders(rcNonPlat, req)
+		for k := range want {
+			if got := rcNonPlat.Metadata[k]; got != "" {
+				t.Errorf("non-platform (marker=%q) injected rc.Metadata[%q] = %q, want empty", marker, k, got)
+			}
+		}
+		rcNonPlat.Release()
+	}
+
+	// Platform BYOK caller (key_auth_platform_byok == "true") populates metadata cleanly.
+	rc := models.AcquireRequestContext()
+	defer rc.Release()
+
+	rc.Metadata[platformByokMetadata] = "true"
+	rc.RequestHeaders = cloneRequestHeaders(req)
+	applyPlatformMetadataHeaders(rc, req)
+
 	for k, v := range want {
 		if got := rc.Metadata[k]; got != v {
 			t.Errorf("rc.Metadata[%q] = %q, want %q", k, got, v)

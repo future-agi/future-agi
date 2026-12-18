@@ -693,18 +693,32 @@ class LLM:
         provider = getattr(self, "provider", None)
         if provider:
             try:
+                from django.core.exceptions import ImproperlyConfigured
+                from django.db import DatabaseError
+
                 from model_hub.services.gateway_provider_keys import (
                     lookup_gateway_provider_credential,
                 )
-
-                gw_plain_key, gw_cfg = lookup_gateway_provider_credential(
-                    org_id,
-                    provider,
-                    workspace_id=getattr(self, "workspace_id", None),
-                )
-                has_gw_byok = bool(gw_plain_key or gw_cfg)
-            except Exception:
+            except ImportError:
                 has_gw_byok = False
+            else:
+                try:
+                    gw_plain_key, gw_cfg = lookup_gateway_provider_credential(
+                        org_id,
+                        provider,
+                        workspace_id=getattr(self, "workspace_id", None),
+                    )
+                    has_gw_byok = bool(gw_plain_key or gw_cfg)
+                except (
+                    ImproperlyConfigured,
+                    DatabaseError,
+                    LookupError,
+                    ValueError,
+                    TypeError,
+                    RuntimeError,
+                    OSError,
+                ):
+                    has_gw_byok = False
 
         if not has_gw_byok and not plain_key:
             return None
@@ -712,11 +726,16 @@ class LLM:
         # Send the per-request provider key header when using a Settings/direct key
         # (not already backed by an identical Gateway BYOK provider row).
         header_provider_key: str | None = None
-        if plain_key and (not has_gw_byok or (gw_plain_key and plain_key != gw_plain_key)):
+        if plain_key and (
+            not has_gw_byok or (gw_plain_key and plain_key != gw_plain_key)
+        ):
             header_provider_key = plain_key
 
         cfg = self.config if isinstance(getattr(self, "config", None), dict) else {}
-        source = str(cfg.get("source") or ("eval_judge" if getattr(self, "is_judge", False) else "platform_llm"))
+        source = str(
+            cfg.get("source")
+            or ("eval_judge" if getattr(self, "is_judge", False) else "platform_llm")
+        )
         return build_platform_gateway_headers(
             organization_id=org_id,
             source=source,

@@ -140,12 +140,26 @@ def guarded_completion(payload):
                 "response_format",
                 "tools",
                 "tool_choice",
+                "reasoning_effort",
             )
-            gw_kwargs = {
+            gw_kwargs: dict[str, Any] = {
                 k: payload[k]
                 for k in allowed
                 if k in payload and payload[k] is not None
             }
+            existing_extra_body = payload.get("extra_body")
+            thinking = payload.get("thinking")
+            extra_body: dict[str, Any] = (
+                dict(existing_extra_body)
+                if isinstance(existing_extra_body, dict)
+                else {}
+            )
+            if thinking is not None:
+                extra_body["thinking"] = (
+                    dict(thinking) if isinstance(thinking, dict) else thinking
+                )
+            if extra_body:
+                gw_kwargs["extra_body"] = extra_body
             gw_kwargs["extra_headers"] = headers
             try:
                 return gw_client.chat.completions.create(**gw_kwargs)
@@ -201,7 +215,9 @@ def prompt_response(run_prompt, experiment, row_id, column_id):
         # No key can be saved for this model's provider: only an experiment
         # without limits runs it, so the refusal never asks for one.
         raise credit_ledger.ManagedRowLimitsUnsupportedModelError()
-    if not getattr(run_prompt, "dataset_id", None) and getattr(experiment, "dataset_id", None):
+    if not getattr(run_prompt, "dataset_id", None) and getattr(
+        experiment, "dataset_id", None
+    ):
         run_prompt.dataset_id = str(experiment.dataset_id)
     if not getattr(run_prompt, "run_id", None) and getattr(experiment, "id", None):
         run_prompt.run_id = str(experiment.id)

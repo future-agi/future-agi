@@ -70,8 +70,11 @@ func sanitizePlatformMetaValue(raw string) string {
 // applyPlatformMetadataHeaders copies platform execution metadata headers
 // (source, run type, template, dataset, run, workspace) into rc.Metadata so
 // they are recorded in TraceRecord.Metadata and persisted in request logs.
+// Only org-bound platform BYOK keys (key_auth_platform_byok == "true") may
+// populate these fields from request headers so public non-platform callers
+// cannot inject run_* or workspace metadata.
 func applyPlatformMetadataHeaders(rc *models.RequestContext, r *http.Request) {
-	if rc == nil || r == nil {
+	if rc == nil || r == nil || rc.Metadata[platformByokMetadata] != "true" {
 		return
 	}
 	for _, spec := range platformMetadataHeaderSpecs {

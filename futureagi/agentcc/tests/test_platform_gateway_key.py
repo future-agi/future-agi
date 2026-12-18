@@ -210,18 +210,57 @@ def test_is_gateway_policy_refusal_never_maps_org_mismatch_to_guardrail():
         exc.body = {"error": {"type": err_type, "code": err_code}}
         return exc
 
-    # Genuine guardrail & budget refusals propagate.
-    assert is_gateway_policy_refusal(_err(403, "guardrail_error", "content_blocked")) is True
+    # Genuine guardrail, budget, and fail-closed policy refusals propagate.
+    assert (
+        is_gateway_policy_refusal(_err(403, "guardrail_error", "content_blocked"))
+        is True
+    )
     assert is_gateway_policy_refusal(_err(403, "", "guardrail_blocked")) is True
-    assert is_gateway_policy_refusal(_err(429, "rate_limit_error", "org_budget_exceeded")) is True
+    assert (
+        is_gateway_policy_refusal(_err(429, "rate_limit_error", "org_budget_exceeded"))
+        is True
+    )
     assert is_gateway_policy_refusal(_err(429, "", "budget_exceeded")) is True
+    assert (
+        is_gateway_policy_refusal(_err(503, "guardrail", "guardrail_unavailable"))
+        is True
+    )
+    assert (
+        is_gateway_policy_refusal(
+            _err(402, "invalid_request_error", "call_cap_unenforceable")
+        )
+        is True
+    )
 
-    # 403 org_mismatch and header/scope/auth errors MUST NEVER be treated as guardrail refusals.
-    assert is_gateway_policy_refusal(_err(403, "permission_error", "org_mismatch")) is False
-    assert is_gateway_policy_refusal(_err(403, "permission_error", "key_scope_denied")) is False
-    assert is_gateway_policy_refusal(_err(403, "invalid_request_error", "provider_key_header_not_allowed")) is False
-    assert is_gateway_policy_refusal(_err(403, "permission_error", "forbidden")) is False
-    assert is_gateway_policy_refusal(_err(502, "upstream_error", "provider_502")) is False
+    # 403 org_mismatch, header/scope/auth, and generic 5xx/402 errors MUST NOT be treated as policy refusals.
+    assert (
+        is_gateway_policy_refusal(_err(403, "permission_error", "org_mismatch"))
+        is False
+    )
+    assert (
+        is_gateway_policy_refusal(_err(403, "permission_error", "key_scope_denied"))
+        is False
+    )
+    assert (
+        is_gateway_policy_refusal(
+            _err(403, "invalid_request_error", "provider_key_header_not_allowed")
+        )
+        is False
+    )
+    assert (
+        is_gateway_policy_refusal(_err(403, "permission_error", "forbidden")) is False
+    )
+    assert (
+        is_gateway_policy_refusal(_err(502, "upstream_error", "provider_502")) is False
+    )
+    assert (
+        is_gateway_policy_refusal(_err(503, "upstream_error", "service_unavailable"))
+        is False
+    )
+    assert (
+        is_gateway_policy_refusal(_err(402, "billing_error", "payment_required"))
+        is False
+    )
 
 
 def test_build_headers_and_extract_plain_key():
@@ -248,10 +287,17 @@ def test_build_headers_and_extract_plain_key():
 
     assert extract_plain_provider_key("sk-abc") == "sk-abc"
     assert extract_plain_provider_key({"api_key": "sk-dict"}) == "sk-dict"
-    assert extract_plain_provider_key({"api_key": "sk-az", "api_base": "https://az.example"}) is None
+    assert (
+        extract_plain_provider_key(
+            {"api_key": "sk-az", "api_base": "https://az.example"}
+        )
+        is None
+    )
     assert extract_plain_provider_key({"aws_access_key_id": "AKIA..."}) is None
 
     # Reserved auth_platform_byok is stripped when caller supplies it directly.
-    cleaned = platform_key_metadata({PLATFORM_BYOK_RELAY: "true", "env": "prod"}, "org-1")
+    cleaned = platform_key_metadata(
+        {PLATFORM_BYOK_RELAY: "true", "env": "prod"}, "org-1"
+    )
     assert PLATFORM_BYOK_RELAY not in cleaned
     assert cleaned["env"] == "prod"

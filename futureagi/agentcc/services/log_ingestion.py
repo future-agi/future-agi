@@ -970,7 +970,9 @@ def _ingest_unstored_logs(org, logs):
         compute_cost=_compute_cost,
         key_id_of=lambda e: _entry_key_id(e) or "",
     )
-    metering_keys = _non_billed_platform_key_ids(_entry_key_id(e) or "" for e in entries)
+    metering_keys = _non_billed_platform_key_ids(
+        _entry_key_id(e) or "" for e in entries
+    )
     billed_entries = [
         e for e in entries if (_entry_key_id(e) or "") not in metering_keys
     ]
