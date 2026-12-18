@@ -6481,8 +6481,12 @@ class TestExecutor:
                             f"Error triggering error localization for evaluation {eval_config.id}: {str(e)}"
                         )
 
-                # Per-call results live in call_execution.eval_outputs; avoid
-                # writing the shared SimulateEvalConfig row on every verdict.
+                if getattr(eval_config, "status", None) != StatusType.COMPLETED.value:
+                    eval_config.status = StatusType.COMPLETED.value
+                    # Only the status: this instance was loaded before grading
+                    # began, so a full save would write back a removal or rename
+                    # made while the eval was running.
+                    eval_config.save(update_fields=["status", "updated_at"])
 
                 logger.info(f"Successfully completed evaluation {eval_config.id}")
             else:
@@ -6564,7 +6568,7 @@ class TestExecutor:
             if not stored_err and expected_reset is not None:
                 return
 
-            if eval_config.status != StatusType.FAILED.value:
+            if getattr(eval_config, "status", None) != StatusType.FAILED.value:
                 eval_config.status = StatusType.FAILED.value
                 eval_config.save(update_fields=["status", "updated_at"])
 

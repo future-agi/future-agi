@@ -27,18 +27,35 @@ def _is_eval_config_attr(node: ast.AST, attr: str) -> bool:
     )
 
 
-def _is_status_type_value(node: ast.AST, member: str) -> bool:
-    return (
+def _status_type_member(node: ast.AST) -> str | None:
+    if (
         isinstance(node, ast.Attribute)
         and node.attr == "value"
         and isinstance(node.value, ast.Attribute)
-        and node.value.attr == member
         and isinstance(node.value.value, ast.Name)
         and node.value.value.id == "StatusType"
+    ):
+        return node.value.attr
+    return None
+
+
+def _is_getattr_eval_config_status(node: ast.AST) -> bool:
+    return (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "getattr"
+        and len(node.args) == 3
+        and isinstance(node.args[0], ast.Name)
+        and node.args[0].id == "eval_config"
+        and isinstance(node.args[1], ast.Constant)
+        and node.args[1].value == "status"
+        and isinstance(node.args[2], ast.Constant)
+        and node.args[2].value is None
+        and not node.keywords
     )
 
 
-def _is_failed_status_guard(node: ast.If) -> bool:
+def _guarded_status_member(node: ast.If) -> str | None:
     test = node.test
     if not (
         isinstance(test, ast.Compare)
@@ -46,10 +63,10 @@ def _is_failed_status_guard(node: ast.If) -> bool:
         and isinstance(test.ops[0], ast.NotEq)
         and len(test.comparators) == 1
     ):
-        return False
-    return _is_eval_config_attr(test.left, "status") and _is_status_type_value(
-        test.comparators[0], "FAILED"
-    )
+        return None
+    if not _is_getattr_eval_config_status(test.left):
+        return None
+    return _status_type_member(test.comparators[0])
 
 
 def _extract_update_fields(call: ast.Call) -> list[str] | None:
@@ -64,46 +81,49 @@ def _extract_update_fields(call: ast.Call) -> list[str] | None:
     return None
 
 
-def _inspect_eval_config_writes(path: Path) -> tuple[list[int], list[int], list[int]]:
-    """Return (happy_path_or_unguarded_lines, bad_update_fields_lines, guarded_failed_save_lines)."""
+def _inspect_eval_config_writes(
+    path: Path,
+) -> tuple[list[int], list[int], dict[str, list[ast.If]]]:
+    """Return (unguarded_lines, bad_update_fields_lines, guarded_if_nodes_by_member)."""
     tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
     parent_map: dict[ast.AST, ast.AST] = {}
     for parent in ast.walk(tree):
         for child in ast.iter_child_nodes(parent):
             parent_map[child] = parent
 
-    def _inside_failed_guard(node: ast.AST) -> bool:
+    def _enclosing_status_guard(node: ast.AST) -> tuple[ast.If, str] | None:
         cur: ast.AST | None = node
         while cur is not None:
             parent = parent_map.get(cur)
-            if isinstance(parent, ast.If) and _is_failed_status_guard(parent):
-                if cur in parent.body:
-                    return True
+            if isinstance(parent, ast.If):
+                member = _guarded_status_member(parent)
+                if member is not None and cur in parent.body:
+                    return parent, member
             cur = parent
-        return False
+        return None
 
     unguarded: list[int] = []
     bad_update_fields: list[int] = []
-    guarded_failed_saves: list[int] = []
+    guarded_nodes: dict[str, list[ast.If]] = {"COMPLETED": [], "FAILED": []}
 
     for node in ast.walk(tree):
         if isinstance(node, ast.Call) and _is_eval_config_attr(node.func, "save"):
-            if not _inside_failed_guard(node):
+            guard = _enclosing_status_guard(node)
+            if guard is None:
                 unguarded.append(node.lineno)
             elif _extract_update_fields(node) != ["status", "updated_at"]:
                 bad_update_fields.append(node.lineno)
             else:
-                guarded_failed_saves.append(node.lineno)
+                if_node, member = guard
+                guarded_nodes.setdefault(member, []).append(if_node)
         elif isinstance(node, ast.Assign):
             for target in node.targets:
                 if _is_eval_config_attr(target, "status"):
-                    if not (
-                        _inside_failed_guard(node)
-                        and _is_status_type_value(node.value, "FAILED")
-                    ):
+                    guard = _enclosing_status_guard(node)
+                    if guard is None or _status_type_member(node.value) != guard[1]:
                         unguarded.append(node.lineno)
 
-    return unguarded, bad_update_fields, guarded_failed_saves
+    return unguarded, bad_update_fields, guarded_nodes
 
 
 def _load_accrue_run_eval_cost(extra_ns: dict[str, Any]):
@@ -127,22 +147,67 @@ def _load_accrue_run_eval_cost(extra_ns: dict[str, Any]):
     return ns["accrue_run_eval_cost"]
 
 
-def test_test_executor_per_call_eval_avoids_happy_path_eval_config_writes() -> None:
-    unguarded, bad_fields, guarded_failed = _inspect_eval_config_writes(
-        _TEST_EXECUTOR_PATH
-    )
+def test_test_executor_per_call_eval_guards_all_eval_config_status_writes() -> None:
+    unguarded, bad_fields, guarded = _inspect_eval_config_writes(_TEST_EXECUTOR_PATH)
     assert unguarded == []
     assert bad_fields == []
-    assert len(guarded_failed) == 1
+    assert len(guarded["COMPLETED"]) == 1
+    assert len(guarded["FAILED"]) == 1
 
 
-def test_xl_activity_per_call_eval_avoids_happy_path_eval_config_writes() -> None:
-    unguarded, bad_fields, guarded_failed = _inspect_eval_config_writes(
-        _XL_ACTIVITY_PATH
-    )
+def test_xl_activity_per_call_eval_guards_all_eval_config_status_writes() -> None:
+    unguarded, bad_fields, guarded = _inspect_eval_config_writes(_XL_ACTIVITY_PATH)
     assert unguarded == []
     assert bad_fields == []
-    assert len(guarded_failed) == 2
+    assert len(guarded["COMPLETED"]) == 1
+    assert len(guarded["FAILED"]) == 2
+
+
+def test_guarded_eval_config_status_writes_handle_transitions_noop_and_missing_attr() -> (
+    None
+):
+    status_type = SimpleNamespace(
+        QUEUED=SimpleNamespace(value="Queued"),
+        COMPLETED=SimpleNamespace(value="Completed"),
+        FAILED=SimpleNamespace(value="Failed"),
+    )
+
+    for path in (_TEST_EXECUTOR_PATH, _XL_ACTIVITY_PATH):
+        unguarded, bad_fields, guarded = _inspect_eval_config_writes(path)
+        assert unguarded == []
+        assert bad_fields == []
+        for member, target_value in (("COMPLETED", "Completed"), ("FAILED", "Failed")):
+            assert guarded[member], f"missing {member} guard in {path.name}"
+            for if_node in guarded[member]:
+                code = compile(
+                    ast.fix_missing_locations(
+                        ast.Module(body=[if_node], type_ignores=[])
+                    ),
+                    str(path),
+                    "exec",
+                )
+
+                # 1. Initial transition from Queued -> target writes once.
+                queued_cfg = SimpleNamespace(status="Queued", save=MagicMock())
+                exec(code, {"eval_config": queued_cfg, "StatusType": status_type})
+                assert queued_cfg.status == target_value
+                queued_cfg.save.assert_called_once_with(
+                    update_fields=["status", "updated_at"]
+                )
+
+                # 2. Already in target status -> zero DB writes on subsequent calls.
+                already_cfg = SimpleNamespace(status=target_value, save=MagicMock())
+                exec(code, {"eval_config": already_cfg, "StatusType": status_type})
+                assert already_cfg.status == target_value
+                already_cfg.save.assert_not_called()
+
+                # 3. Stub without a .status attribute -> does not raise AttributeError.
+                stub_cfg = SimpleNamespace(save=MagicMock())
+                exec(code, {"eval_config": stub_cfg, "StatusType": status_type})
+                assert stub_cfg.status == target_value
+                stub_cfg.save.assert_called_once_with(
+                    update_fields=["status", "updated_at"]
+                )
 
 
 def test_accrue_run_eval_cost_skips_db_lock_when_credits_non_positive() -> None:
