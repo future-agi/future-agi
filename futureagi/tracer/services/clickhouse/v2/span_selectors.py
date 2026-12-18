@@ -101,9 +101,14 @@ def flatten_span_attributes_into_entry(
     payloads are skipped/truncated. ``attrs``, when given, are the row's
     attributes as the caller serves them (``merged_row_span_attributes``,
     then any withholding); otherwise they are merged from the row here.
+    Attachment references are never surfaced as columns
+    (``without_attachment_attributes``).
     """
+    from simulate.utils.recording_visibility import without_attachment_attributes
+
     if attrs is None:
         attrs = merged_row_span_attributes(row)
+    attrs = without_attachment_attributes(attrs)
     # Span-list rows use canonical identity keys. Their optional detail aliases
     # must not be fabricated from custom attributes: a conflicting `id`, for
     # example, makes the client's exact physical reference unverifiable.

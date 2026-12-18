@@ -1130,6 +1130,8 @@ CREATE TABLE IF NOT EXISTS model_hub_dataset (
     eval_reasons String DEFAULT '{}',
     eval_reason_last_updated Nullable(DateTime64(3)),
     eval_reason_status Nullable(String),
+    status String,
+    failure_reason Nullable(String),
     created_at DateTime64(6),
     updated_at DateTime64(6),
     deleted UInt8 DEFAULT 0,

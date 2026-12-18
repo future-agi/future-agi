@@ -1733,6 +1733,94 @@ def test_prompt_default_version_is_exclusive_for_set_default_and_commit(
 
 
 @pytest.mark.django_db
+def test_set_default_by_version_id_reaches_a_version_named_outside_v_number(
+    auth_client, organization, workspace, user
+):
+    template, version_v1 = _create_prompt_template(
+        organization, workspace, user, "Prompt default by id contract"
+    )
+    version_v1.is_default = True
+    version_v1.is_draft = False
+    version_v1.save(update_fields=["is_default", "is_draft"])
+    named = _create_prompt_version(template, "v2.3", is_draft=False)
+    path = f"/model-hub/prompt-templates/{template.id}/set_default/"
+
+    # The name check refuses "v2.3"; the version's id reaches it.
+    by_name = auth_client.post(path, {"version_name": "v2.3"}, format="json")
+    assert by_name.status_code == 400
+    by_id = auth_client.post(path, {"version_id": str(named.id)}, format="json")
+    assert by_id.status_code == 200, by_id.content
+
+    version_v1.refresh_from_db()
+    named.refresh_from_db()
+    assert version_v1.is_default is False
+    assert named.is_default is True
+    defaults = PromptVersion.no_workspace_objects.filter(
+        original_template=template, is_default=True
+    ).values_list("template_version", flat=True)
+    assert list(defaults) == ["v2.3"]
+
+
+@pytest.mark.django_db
+def test_set_default_by_version_id_refuses_another_templates_version(
+    auth_client, organization, workspace, user
+):
+    template, version_v1 = _create_prompt_template(
+        organization, workspace, user, "Prompt default by id owner"
+    )
+    _, foreign = _create_prompt_template(
+        organization, workspace, user, "Prompt default by id elsewhere"
+    )
+
+    response = auth_client.post(
+        f"/model-hub/prompt-templates/{template.id}/set_default/",
+        {"version_id": str(foreign.id)},
+        format="json",
+    )
+
+    assert response.status_code == 400
+    foreign.refresh_from_db()
+    version_v1.refresh_from_db()
+    assert foreign.is_default is False
+    assert version_v1.is_default is False
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "body",
+    [
+        {},
+        {"version_name": "v1", "version_id": "__version__"},
+        {"version_name": "2"},
+        {"version_name": "v2.3"},
+        {"version_id": "not-a-uuid"},
+    ],
+)
+def test_set_default_needs_exactly_one_valid_version_field(
+    auth_client, organization, workspace, user, body
+):
+    template, version_v1 = _create_prompt_template(
+        organization, workspace, user, "Prompt default fields contract"
+    )
+    version_v1.is_draft = False
+    version_v1.save(update_fields=["is_draft"])
+    sent = {
+        key: str(version_v1.id) if value == "__version__" else value
+        for key, value in body.items()
+    }
+
+    response = auth_client.post(
+        f"/model-hub/prompt-templates/{template.id}/set_default/",
+        sent,
+        format="json",
+    )
+
+    assert response.status_code == 400
+    version_v1.refresh_from_db()
+    assert version_v1.is_default is False
+
+
+@pytest.mark.django_db
 @pytest.mark.parametrize("initial_default", ["v1", "v2", None])
 def test_commit_without_default_request_preserves_default(
     auth_client, prompt_template, initial_default
