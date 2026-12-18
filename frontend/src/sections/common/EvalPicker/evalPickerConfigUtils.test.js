@@ -6,6 +6,7 @@ import {
   buildDataInjection,
   contextOptionsForRowType,
   extractCodeEvaluateParams,
+  splitCodeEvaluateParams,
   getSourceModeVariables,
   hostContextDefaults,
   sendableContextOptions,
@@ -384,5 +385,46 @@ describe("host context defaults", () => {
     expect(sendableContextOptions(options, null, "code", "turing_large")).toBe(
       options,
     );
+  });
+});
+
+describe("splitCodeEvaluateParams", () => {
+  it("splits Python standard mapping vars from configurable parameters", () => {
+    const code =
+      'def evaluate(output: str, max_words_length: int = 100, ratio: float = 0.5, strict: bool = True, context=None, **kwargs):\n    return True';
+    expect(splitCodeEvaluateParams(code, "python")).toEqual({
+      mappingVars: ["output"],
+      configParams: ["max_words_length", "ratio", "strict"],
+      functionParamsSchema: {
+        max_words_length: { type: "integer", default: 100 },
+        ratio: { type: "number", default: 0.5 },
+        strict: { type: "boolean", default: true },
+      },
+    });
+  });
+
+  it("marks configurable params without defaults as required", () => {
+    const code = "def evaluate(input, output, max_words_length, note=None):\n    return True";
+    expect(splitCodeEvaluateParams(code, "python")).toEqual({
+      mappingVars: ["input", "output"],
+      configParams: ["max_words_length", "note"],
+      functionParamsSchema: {
+        max_words_length: { default: null, required: true },
+        note: { default: null, nullable: true },
+      },
+    });
+  });
+
+  it("splits JavaScript destructured evaluate params", () => {
+    const code =
+      "function evaluate({ output, max_words_length = 100, tag, ...kwargs }) { return { score: 1 }; }";
+    expect(splitCodeEvaluateParams(code, "javascript")).toEqual({
+      mappingVars: ["output"],
+      configParams: ["max_words_length", "tag"],
+      functionParamsSchema: {
+        max_words_length: { type: "integer", default: 100 },
+        tag: { default: null, required: true },
+      },
+    });
   });
 });

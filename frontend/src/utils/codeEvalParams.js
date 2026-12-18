@@ -65,6 +65,96 @@ export const extractCodeEvaluateParams = (code, language) => {
   return names;
 };
 
+export const STANDARD_MAPPING_VARS = new Set(["input", "output", "expected"]);
+
+const parseDefaultLiteral = (raw) => {
+  const text = (raw || "").trim();
+  if (!text) return { hasDefault: false, value: null };
+  if (text === "None" || text === "null") return { hasDefault: true, value: null };
+  if (text === "True" || text === "true") return { hasDefault: true, value: true };
+  if (text === "False" || text === "false") return { hasDefault: true, value: false };
+  if (
+    (text.startsWith('"') && text.endsWith('"')) ||
+    (text.startsWith("'") && text.endsWith("'"))
+  ) {
+    return { hasDefault: true, value: text.slice(1, -1) };
+  }
+  if (/^-?\d+$/.test(text)) {
+    return { hasDefault: true, value: Number.parseInt(text, 10), isInt: true };
+  }
+  if (/^-?\d+\.\d+$/.test(text)) {
+    return { hasDefault: true, value: Number.parseFloat(text), isInt: false };
+  }
+  return { hasDefault: true, value: null };
+};
+
+// Split an `evaluate(...)` signature into row-mapped variables (`input`, `output`,
+// `expected`) and static configurable parameters (`functionParamsSchema`).
+export const splitCodeEvaluateParams = (code, language) => {
+  if (!code) {
+    return { mappingVars: [], configParams: [], functionParamsSchema: {} };
+  }
+
+  let raw;
+  if (!language || language === "python") {
+    const m = code.match(/def\s+evaluate\s*\(([\s\S]*?)\)/);
+    if (!m) {
+      return { mappingVars: [], configParams: [], functionParamsSchema: {} };
+    }
+    raw = m[1].replace(/#[^\n]*/g, "");
+  } else if (language === "javascript") {
+    const m = code.match(/function\s+evaluate\s*\(\s*\{([\s\S]*?)\}\s*\)/);
+    if (!m) {
+      return { mappingVars: [], configParams: [], functionParamsSchema: {} };
+    }
+    raw = m[1].replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "");
+  } else {
+    return { mappingVars: [], configParams: [], functionParamsSchema: {} };
+  }
+
+  const mappingVars = [];
+  const configParams = [];
+  const functionParamsSchema = {};
+  const seen = new Set();
+
+  for (const part of splitTopLevelCommas(raw)) {
+    const trimmed = part.trim();
+    if (!trimmed) continue;
+    if (trimmed.startsWith("*") || trimmed.startsWith("...")) continue;
+    const eqIdx = trimmed.indexOf("=");
+    const left = eqIdx >= 0 ? trimmed.slice(0, eqIdx) : trimmed;
+    const right = eqIdx >= 0 ? trimmed.slice(eqIdx + 1) : "";
+    const name = left.split(":")[0].trim();
+    if (!name || RESERVED_CODE_PARAMS.has(name) || seen.has(name)) continue;
+    seen.add(name);
+    if (STANDARD_MAPPING_VARS.has(name)) {
+      mappingVars.push(name);
+      continue;
+    }
+    configParams.push(name);
+    const parsed = eqIdx >= 0 ? parseDefaultLiteral(right) : { hasDefault: false, value: null };
+    const entry = {};
+    if (parsed.hasDefault) {
+      entry.default = parsed.value;
+      if (parsed.value === null) {
+        entry.nullable = true;
+      } else if (typeof parsed.value === "boolean") {
+        entry.type = "boolean";
+      } else if (typeof parsed.value === "number") {
+        entry.type = parsed.isInt ? "integer" : "number";
+      } else if (typeof parsed.value === "string") {
+        entry.type = "string";
+      }
+    } else {
+      entry.default = null;
+      entry.required = true;
+    }
+    functionParamsSchema[name] = entry;
+  }
+
+  return { mappingVars, configParams, functionParamsSchema };
+};
+
 // Task bindings must distinguish a verified empty entry point from code we
 // can't describe. Mask comments and string contents before reading syntax;
 // neither a docstring nor a commented example is an executable definition.
