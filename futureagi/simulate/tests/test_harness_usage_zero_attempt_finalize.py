@@ -81,19 +81,19 @@ def _run_finalize(
             side_effect=lambda *a, **kw: nullcontext(),
         ),
         patch.object(
-            harness_usage.HostedHarnessJob,
-            "_base_manager",
-            _FakeJobManager(job),
+            harness_usage,
+            "HostedHarnessJob",
+            SimpleNamespace(_base_manager=_FakeJobManager(job)),
         ),
         patch.object(
-            harness_usage.HostedHarnessAttempt,
-            "no_workspace_objects",
-            _FakeCountQuery(attempt_ids),
+            harness_usage,
+            "HostedHarnessAttempt",
+            SimpleNamespace(no_workspace_objects=_FakeCountQuery(attempt_ids)),
         ),
         patch.object(
-            harness_usage.HostedHarnessCleanupReceipt,
-            "no_workspace_objects",
-            _FakeCountQuery(sealed_receipt_ids),
+            harness_usage,
+            "HostedHarnessCleanupReceipt",
+            SimpleNamespace(no_workspace_objects=_FakeCountQuery(sealed_receipt_ids)),
         ),
     ):
         return harness_usage.finalize_run_cost(job.id)
