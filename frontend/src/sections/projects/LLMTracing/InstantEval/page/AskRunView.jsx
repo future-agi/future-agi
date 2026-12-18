@@ -88,6 +88,7 @@ import { AskCrossTab, AskHeatmap, AskPatterns, AskTimeline } from "./viz";
 import { formatShares } from "./viz/askAnswers";
 import { InfoTip } from "./viz/vizParts";
 import AskWhyLink from "src/sections/topics/why/AskWhyLink";
+import { problemAnswer } from "src/sections/topics/explore/track/problemAnswer";
 import AskChartBoundary from "./AskChartBoundary";
 import AskRowsTable from "./AskRowsTable";
 import { runScopeWords, runTime } from "./askFormat";
@@ -1063,12 +1064,23 @@ export default function AskRunView({
   const askedTopic = summary?.scope?.topic || null;
   const focusAnswer =
     question && focus.configId === question.configId ? focus.answer : null;
-  const focused = split?.labels.find((entry) => entry.label === focusAnswer);
+  // Only the problem answer becomes a topic: the one in focus, else the one
+  // the run's origin names, else the one the question's words point to
+  // ("Yes" to "Did the agent say … while the tool said pending?").
+  const trackAnswer =
+    question && question.answerType !== ANSWER_TYPES.CATEGORY
+      ? problemAnswer({
+          focus: focusAnswer,
+          origin: summary?.scope?.origin?.problem,
+          question: question.question,
+        })
+      : focusAnswer;
+  const focused = split?.labels.find((entry) => entry.label === trackAnswer);
   const trackTask = question
     ? {
         ...question,
-        problem: focusAnswer
-          ? { answer: focusAnswer, count: focused?.count || 0 }
+        problem: trackAnswer
+          ? { answer: trackAnswer, count: focused?.count || 0 }
           : undefined,
         topic: askedTopic
           ? {
