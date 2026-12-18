@@ -87,6 +87,13 @@ def accrue_run_eval_cost(test_execution_id, credits, *, top_up_for=None) -> None
                 is_cloud_billing_active,
             )
 
+            if not is_cloud_billing_active() and not (
+                TestExecution.no_workspace_objects.filter(
+                    id=test_execution_id,
+                    execution_metadata__has_key=NATIVE_RUN_BUDGET_KEY,
+                ).exists()
+            ):
+                return
             with transaction.atomic():
                 execution = (
                     TestExecution.no_workspace_objects.select_for_update()

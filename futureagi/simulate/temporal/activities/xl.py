@@ -1132,8 +1132,6 @@ def _run_single_evaluation(
                 ):
                     call_execution.save(update_fields=["eval_outputs"])
 
-                eval_config.status = StatusType.FAILED.value
-                eval_config.save(update_fields=["status", "updated_at"])
                 raise EvalConfigError(error_message)
 
         # A recording variable that resolved empty (e.g. stereo on a
@@ -1278,8 +1276,8 @@ def _run_single_evaluation(
                         f"Error triggering error localization for evaluation {eval_config.id}: {str(e)}"
                     )
 
-            eval_config.status = StatusType.COMPLETED.value
-            eval_config.save(update_fields=["status", "updated_at"])
+            # Per-call results live in call_execution.eval_outputs; avoid
+            # writing the shared SimulateEvalConfig row on every verdict.
 
     except EvaluationDenied as denial:
         record_evaluation_denial(call_execution, eval_config, denial)
@@ -1319,8 +1317,6 @@ def _run_single_evaluation(
         ):
             call_execution.save(update_fields=["eval_outputs"])
 
-        eval_config.status = StatusType.FAILED.value
-        eval_config.save(update_fields=["status", "updated_at"])
         raise
 
 
