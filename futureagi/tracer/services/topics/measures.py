@@ -279,8 +279,7 @@ UNIT_WORDS: dict[str, dict[str, dict[str, str]]] = {
         },
         "escalation_rate": {"label": "Transfer rate", "hint": "Handed to staff"},
         "unresolved_rate": {
-            "hint": "Ended without what the caller came for, or the caller "
-            "hung up",
+            "hint": "Ended without what the caller came for, or the caller hung up",
         },
         "signal_reasked": {
             "hint": "The caller asked for the same thing again in the call",

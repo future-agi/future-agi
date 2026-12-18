@@ -1871,9 +1871,7 @@ def read_batch(
             limit=SPLIT_MAX_UNITS,
         )
         for chunk in _chunks(list(fact_topic), FACT_CHUNK):
-            facts = store.facts(project, unit=unit, window=window).filter(
-                id__in=chunk
-            )
+            facts = store.facts(project, unit=unit, window=window).filter(id__in=chunk)
             for row in facts.values(*FACT_FIELDS, **exprs("")):
                 add(row, fact_topic)
     return Batch(

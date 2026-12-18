@@ -383,9 +383,7 @@ def with_fact_scope(qs, project, window: Window | None = None):
     fact of every project."""
     qs = qs.filter(fact__project_id=_pid(project), fact__deleted=False)
     if window is not None:
-        qs = qs.filter(
-            fact__started_at__gte=window[0], fact__started_at__lt=window[1]
-        )
+        qs = qs.filter(fact__started_at__gte=window[0], fact__started_at__lt=window[1])
     return qs
 
 
