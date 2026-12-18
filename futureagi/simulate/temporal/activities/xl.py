@@ -422,7 +422,8 @@ def _build_transcript_data(call_execution):
                 from simulate.utils.speaker_roles import SpeakerRoleResolver
 
                 provider = SpeakerRoleResolver.detect_provider(
-                    call_execution.provider_call_data
+                    call_execution.provider_call_data,
+                    call_metadata=call_metadata,
                 )
                 # Use the resolver's own direction detection, which defaults to
                 # outbound on missing metadata. The prior inline check defaulted

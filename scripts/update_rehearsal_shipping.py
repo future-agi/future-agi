@@ -79,6 +79,21 @@ def require_rehearsal_telemetry(model):
         raise ValueError('retained app must disable telemetry and use the loopback URL')
 
 
+# Each product witness signs up its own account, before and after the update.
+# Once the first owner exists, self-hosted OSS closes sign-up (403
+# SIGNUP_CLOSED) unless the operator sets SIGNUP_MODE=open.
+REHEARSAL_SIGNUP = {
+    'SIGNUP_MODE': 'open',
+}
+
+
+def require_rehearsal_signup_open(model):
+    # As for telemetry, a retained Compose definition may drop or override it.
+    environment = model['services']['app'].get('environment') or {}
+    if any(environment.get(key) != value for key, value in REHEARSAL_SIGNUP.items()):
+        raise ValueError('retained app must keep sign-up open for the product witnesses')
+
+
 def producer():
     # The CLI installs its __main__ module at this canonical name before calling
     # us. Imports from tests/library callers already have that identity.
@@ -1264,7 +1279,7 @@ class ShippingRehearsal:
         finally:
             for sock in sockets: sock.close()
         values.update(self.ports,COMPOSE_PROJECT_NAME=self.project,COMPOSE_PROFILES='',GOOGLE_APPLICATION_CREDENTIALS='/dev/null',
-            FUTURE_AGI_VERSION=self.row.release.manifest['version'], **REHEARSAL_TELEMETRY)
+            FUTURE_AGI_VERSION=self.row.release.manifest['version'], **REHEARSAL_TELEMETRY, **REHEARSAL_SIGNUP)
         values['INTEGRATION_ENCRYPTION_KEY']=base64.urlsafe_b64encode(secrets.token_bytes(32)).decode()
         for key in ('SECRET_KEY','REDIS_PASSWORD','PG_PASSWORD','CH_PASSWORD','MINIO_ROOT_PASSWORD','AGENTCC_INTERNAL_API_KEY','AGENTCC_ADMIN_TOKEN'):
             values[key]=secrets.token_hex(32)
@@ -1290,6 +1305,7 @@ class ShippingRehearsal:
         model=self.installation.config(refresh=True)
         p.need(set(model['services'])=={'app','postgres','clickhouse'} and set(model['volumes'])==set(p.VOLUME_ROLES),'unsupported rehearsal model')
         require_rehearsal_telemetry(model)
+        require_rehearsal_signup_open(model)
         for service in model['services'].values():
             p.need(not service.get('build') and service.get('restart','no') in ('no','unless-stopped') and not service.get('privileged'),'unsupported rehearsal model')
             for mount in service.get('volumes',[]):
