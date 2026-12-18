@@ -75401,6 +75401,7 @@ export interface TopicTranscriptApi {
   turns: TopicTranscriptTurnApi[];
   links: TopicTranscriptLinksApi;
   text_missing?: boolean;
+  content_unavailable?: boolean;
   reading?: TopicTranscriptReadingApi;
 }
 

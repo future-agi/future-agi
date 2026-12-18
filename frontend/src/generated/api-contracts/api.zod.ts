@@ -178097,6 +178097,7 @@ export const TracerTopicsTranscriptListResponse = zod.object({
       trace_url: zod.string().min(1),
     }),
     text_missing: zod.boolean().optional(),
+    content_unavailable: zod.boolean().optional(),
     reading: zod
       .object({
         asked: zod.string(),

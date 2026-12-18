@@ -352850,6 +352850,10 @@
                     "title": "Text missing",
                     "type": "boolean"
                 },
+                "content_unavailable": {
+                    "title": "Content unavailable",
+                    "type": "boolean"
+                },
                 "reading": {
                     "$ref": "#/definitions/TopicTranscriptReading"
                 }
