@@ -739,14 +739,27 @@ def inspect_source(
         total_files += 1
         basename_lower = rel_path.rsplit("/", 1)[-1].lower()
         if not _in_folder(rel_path, folder):
-            # Track root/ancestor supported manifests for monorepo subfolders that
-            # hold config/code relying on a parent pyproject.toml or package.json.
+            rel_parent = rel_path.rsplit("/", 1)[0] if "/" in rel_path else ""
+            is_ancestor = (
+                not rel_parent
+                or folder == rel_parent
+                or (folder is not None and folder.startswith(f"{rel_parent}/"))
+            )
+            # Track root/ancestor manifests for monorepo subfolders that rely on
+            # parent manifests/lockfiles.
             if basename_lower in _PYTHON_MANIFESTS or (
                 basename_lower.startswith("requirements")
                 and basename_lower.endswith(".txt")
             ):
                 ancestor_supported_languages.add("python")
+            elif is_ancestor and basename_lower in _BUN_MANIFESTS:
+                has_bun_manifest = True
+                unsupported_labels.setdefault("bun", "Bun")
+                if len(unsupported_evidence) < MAX_EVIDENCE_ITEMS:
+                    unsupported_evidence.append((rel_path, 0))
             elif basename_lower in _NODE_MANIFESTS:
+                if is_ancestor and basename_lower in _NODE_LOCKFILES:
+                    has_node_lockfile = True
                 ancestor_supported_languages.add("node")
             return
         scoped_path = rel_path[len(folder) + 1 :] if folder else rel_path

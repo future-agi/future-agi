@@ -34,11 +34,11 @@ def test_alk_supported_languages_excludes_bun() -> None:
     "files",
     [
         {
-            "repo/bun.lock": b"# bun lock\n",
+            "bun.lock": b"# bun lock\n",
             "repo/bunfig.toml": b"[install]\n",
         },
         {
-            "repo/bun.lock": b"# bun lock\n",
+            "bun.lock": b"# bun lock\n",
             "repo/package.json": b'{"name": "bun-agent", "scripts": {"start": "bun run index.ts"}}\n',
             "repo/index.ts": b"console.log('hello');\n",
         },
@@ -72,7 +72,7 @@ def test_bun_only_repo_blocks_preflight_source_language(
         (
             {
                 "repo/package.json": b'{"name": "node-agent"}\n',
-                "repo/package-lock.json": b"{}\n",
+                "package-lock.json": b"{}\n",
                 "repo/index.js": b"console.log('ok');\n",
             },
             "node",
@@ -93,8 +93,8 @@ def test_python_and_node_repos_pass_preflight_source_language(
 def test_dual_node_lockfile_and_bun_lock_repo_passes_preflight() -> None:
     files = {
         "repo/package.json": b'{"name": "dual-agent"}\n',
-        "repo/package-lock.json": b"{}\n",
-        "repo/bun.lock": b"# bun lock\n",
+        "package-lock.json": b"{}\n",
+        "bun.lock": b"# bun lock\n",
         "repo/index.ts": b"console.log('ok');\n",
     }
     inspection = inspect_source(_tar_gz_bytes(files))
@@ -132,3 +132,31 @@ def test_runtime_unsupported_diagnoses_as_environment_not_agent_code() -> None:
     assert diagnosis["owner"] == "environment"
     assert diagnosis["code"] == "runtime_unsupported"
     assert "unsupported" in diagnosis["title"].lower()
+
+
+def test_nested_subfolder_with_root_bun_lock_blocks_source_language() -> None:
+    archive = _tar_gz_bytes(
+        {
+            "bun.lock": b"# bun lock\n",
+            "agent/index.ts": b"console.log('hi');\n",
+        }
+    )
+    inspection = inspect_source(archive, subfolder="agent")
+    lang_finding = next(f for f in inspection.findings if f.id == "source.language")
+    assert lang_finding.status == "block"
+    assert lang_finding.reason_code == "language_unsupported"
+    assert lang_finding.fields.get("language") == "Bun"
+
+
+def test_nested_subfolder_with_root_bun_and_node_lockfile_passes() -> None:
+    archive = _tar_gz_bytes(
+        {
+            "bun.lock": b"# bun lock\n",
+            "package-lock.json": b"{}\n",
+            "agent/index.ts": b"console.log('hi');\n",
+        }
+    )
+    inspection = inspect_source(archive, subfolder="agent")
+    lang_finding = next(f for f in inspection.findings if f.id == "source.language")
+    assert lang_finding.status == "pass"
+    assert "node" in lang_finding.fields["languages"]
