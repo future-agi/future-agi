@@ -46,8 +46,6 @@ SPLIT_MAX_UNITS = 200_000
 SUGGEST_MAX_UNITS = 20_000
 SUGGEST_MAX_KEYS = 40
 SUGGEST_LIMIT = 3
-# The keys a sample names to rank again over every unit (``_suggest``).
-SUGGEST_VERIFY = 6
 FACT_CHUNK = 5_000
 UNIT_DATA_CHUNK = 500
 UNIT_VALUES_DAYS = 30
@@ -1432,16 +1430,8 @@ def _group_text(name: str, value: dict) -> str:
     return f"{name} = {label}"
 
 
-def _rank(
-    units,
-    measure: _Measure,
-    value_of,
-    names: dict,
-    exclude: set,
-    limit: int = SUGGEST_LIMIT,
-) -> list[dict]:
-    """The keys whose values explain the biggest gaps, best first (at most
-    ``limit``, 3 by default)."""
+def _rank(units, measure: _Measure, value_of, names: dict, exclude: set) -> list[dict]:
+    """The keys whose values explain the biggest gaps, best first (≤3)."""
     coverage: Counter = Counter()
     observed: dict[str, set] = defaultdict(set)
     for u in units:
@@ -1498,7 +1488,7 @@ def _rank(
     direction = "lower" if measure.hib else "higher"
     arrow = "↓" if measure.hib else "↑"
     items = []
-    for index, entry in enumerate(scored[:limit]):
+    for index, entry in enumerate(scored[:SUGGEST_LIMIT]):
         gap, topic_id, value = entry["best"]
         key = entry["key"]
         # The reason names the key as the label does ("Plan tier").
@@ -1532,12 +1522,7 @@ def _suggest(
     run,
     topic_ids,
     exclude: set,
-    verify: bool = False,
 ) -> list[dict]:
-    """Ranked over the scope's newest SUGGEST_MAX_UNITS units. With
-    ``verify``, a live scope larger than that has its leading keys ranked
-    again over every unit a split reads, so each suggestion's gap, sentence
-    and order are the split's own."""
     if measure.fallback:
         # Only measures.value() reads it: one query per cell per key is too
         # many for a picker.
@@ -1575,57 +1560,7 @@ def _suggest(
     if not units:
         return []
     names = _topic_names(project, run, {u["topic_id"] for u in units})
-    if not (verify and source != BRIDGE and loaded.truncated):
-        return _rank(units, measure, _value_fn(measure), names, exclude)
-    # The sample names the candidates; every unit the split reads ranks them.
-    leading = _rank(
-        units, measure, _value_fn(measure), names, exclude, limit=SUGGEST_VERIFY
-    )
-    return _ranked_in_full(
-        project,
-        lens=lens,
-        measure=measure,
-        window=window,
-        unit_ids=unit_ids,
-        topic_ids=topic_ids,
-        candidates=leading,
-        exclude=exclude,
-    )
-
-
-def _ranked_in_full(
-    project, *, lens, measure, window, unit_ids, topic_ids, candidates, exclude
-) -> list[dict]:
-    """``_rank`` of the candidate keys over every unit of the scope a split
-    reads (``read_batch``), each unit holding only those keys' values."""
-    if not candidates:
-        return []
-    props = [
-        {"key": c["key"], "type": c["type"], "value_type": c["value_type"]}
-        for c in candidates
-    ]
-    batch = read_batch(
-        project,
-        lens=lens,
-        props=props,
-        measure_id=measure.id,
-        window=window,
-        unit_ids=unit_ids,
-        topic_ids=topic_ids,
-    )
-    reads = [
-        (prop["key"], batch.raws[_read_id(_read_spec(prop))])
-        for prop in props
-        if _read_id(_read_spec(prop)) in batch.raws
-    ]
-    units = [
-        {**unit, "attrs": {key: values[i] for key, values in reads}}
-        for i, unit in enumerate(batch.units)
-    ]
-    if not units:
-        return []
-    names = _topic_names(project, None, {u["topic_id"] for u in units})
-    return _rank(units, batch.measure, _value_fn(batch.measure), names, exclude)
+    return _rank(units, measure, _value_fn(measure), names, exclude)
 
 
 def suggest(
@@ -1638,12 +1573,9 @@ def suggest(
     source: str,
     run_id,
     topic_id,
-    verify: bool = True,
 ) -> list[dict]:
     """The properties whose values explain the biggest gaps on the measure,
-    best first (≤3; E15 items). Deterministic; no model. Each one's gap is
-    the one its split shows (``_suggest``'s ``verify``); a caller that
-    splits the suggested keys itself may skip that."""
+    best first (≤3; E15 items). Deterministic; no model."""
     run = _run(project, run_id) if source == BRIDGE else None
     return _suggest(
         project,
@@ -1655,7 +1587,6 @@ def suggest(
         run=run,
         topic_ids=[str(topic_id)] if topic_id else None,
         exclude=set(),
-        verify=verify,
     )
 
 

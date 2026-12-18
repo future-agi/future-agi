@@ -2085,8 +2085,6 @@ def _suggested_props(ctx) -> list[dict]:
         source="live",
         run_id=None,
         topic_id=ctx.tid,
-        # Each card splits its key over the topic's every unit itself.
-        verify=False,
     )
     props, seen = [], set()
     for item in items or []:

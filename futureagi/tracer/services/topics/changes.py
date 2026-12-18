@@ -313,9 +313,6 @@ def _concentration(project, lens, topic_id, window, measure_id, unit_ids):
             source="live",
             run_id=None,
             topic_id=topic_id,
-            # A card's gap is read as before (no second read of a large
-            # topic's every unit on a read QA already found slow).
-            verify=False,
         )
     except (LookupError, TypeError, ValueError):
         logger.warning("topics_changes_suggest_failed", topic_id=str(topic_id))

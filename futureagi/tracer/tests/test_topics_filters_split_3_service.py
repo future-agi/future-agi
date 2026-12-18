@@ -976,54 +976,6 @@ def test_a_scope_over_the_limit_reads_its_newest_units(observe_project, monkeypa
     assert result["sessions_total"] == 5
 
 
-def test_a_suggestion_from_a_sample_says_what_its_split_shows(
-    observe_project, monkeypatch
-):
-    """A scope larger than the suggestions' sample is ranked again over
-    every unit: the newest units make free look worse, the week makes team
-    worse, and the suggestion names what the split by the key flags."""
-    refunds = topic(observe_project, "Refund status")
-    for i in range(80):  # the newest: free fails, team is fine
-        live_fact(
-            observe_project,
-            refunds,
-            attrs={"plan_tier": "free" if i % 2 else "team"},
-            outcome="unresolved" if i % 2 else "resolved",
-            started_at=NOW - timedelta(hours=1),
-        )
-    for i in range(200):  # earlier in the week: the other way round
-        live_fact(
-            observe_project,
-            refunds,
-            attrs={"plan_tier": "free" if i % 2 else "team"},
-            outcome="resolved" if i % 2 else "unresolved",
-            started_at=NOW - timedelta(days=3),
-        )
-    monkeypatch.setattr(split_service, "SUGGEST_MAX_UNITS", 80)
-
-    def suggested(**kwargs):
-        return split_service.suggest(
-            observe_project,
-            lens="want",
-            measure_id="resolution_rate",
-            window=WINDOW,
-            unit_ids=None,
-            source="live",
-            run_id=None,
-            topic_id=None,
-            **kwargs,
-        )
-
-    sampled = suggested(verify=False)
-    assert sampled[0]["why"].startswith("Plan tier = free")
-    verified = suggested()
-    assert verified[0]["why"].startswith("Plan tier = team")
-    row = row_of(live_split(observe_project, "plan_tier"), str(refunds.id))
-    worst = min((c for c in row["cells"] if c["worse"]), key=lambda c: c["value"])
-    assert worst["v"] == "team"
-    assert verified[0]["gap"] == row["gap"]
-
-
 def test_a_batch_refuses_a_property_it_did_not_read(observe_project):
     batch = split_service.read_batch(
         observe_project,
