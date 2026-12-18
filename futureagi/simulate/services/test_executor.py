@@ -5875,7 +5875,9 @@ class TestExecutor:
                         execution_metadata=exec_meta,
                     )
                     if dyn_prompt:
-                        context_info.append(f"SIMULATOR AGENT PROMPT USED: {dyn_prompt}")
+                        context_info.append(
+                            f"SIMULATOR AGENT PROMPT USED: {dyn_prompt}"
+                        )
                     if call_execution.call_metadata.get("language"):
                         context_info.append(
                             f"LANGUAGE REQUESTED: {call_execution.call_metadata.get('language')}"
