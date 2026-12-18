@@ -281,7 +281,7 @@ func (p *Plugin) tableCard(rc *models.RequestContext, a *models.Attempt, model s
 	if table == "" || table == a.Provider || model == "" || strings.HasPrefix(model, table+"/") {
 		return models.PriceCard{}, false
 	}
-	prices, ok := p.pricer().modelDB().Prices(table, model)
+	prices, ok := p.pricer().modelDB().PricesAt(table, model, billingTime(rc))
 	if !ok {
 		return models.PriceCard{}, false
 	}
