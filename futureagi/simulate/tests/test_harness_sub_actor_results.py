@@ -596,6 +596,10 @@ def _ingested_trial(monkeypatch, job, *, tool_calls, looked_up, trial_index=0):
     monkeypatch.setattr(
         alk_simulate_ingestion, "_apply_harness_evaluation_outputs", lambda _: None
     )
+    # The stand-in call has no transcript tables to count agent messages in.
+    monkeypatch.setattr(
+        alk_simulate_ingestion, "_skip_harness_evals_without_agent", lambda _: False
+    )
     monkeypatch.setattr(ingestion.transaction, "on_commit", lambda *_, **__: None)
     monkeypatch.setattr(
         ingestion,
