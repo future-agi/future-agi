@@ -383,16 +383,28 @@ def test_corpus_roster_handles_12m_scale_lazily() -> None:
 
 def test_fixtures_contain_zero_non_commercial_or_forbidden_corpus_samples() -> None:
     simulate_root = Path(__file__).resolve().parent.parent
-    # Exclude canonical SPDX digest lookup tables (which list CC-BY-NC-4.0's hash
-    # strictly so the license validator can recognize and reject NC licenses).
-    scanned = [
-        p
-        for p in sorted(simulate_root.rglob("*.json"))
-        if p.name != "license_text_sha256.json"
-    ]
+    scanned = sorted(simulate_root.rglob("*.json"))
     assert VECTORS_PATH in scanned
     assert len(scanned) >= 2
     for path in scanned:
+        # Canonical SPDX digest lookup tables intentionally list CC-BY-NC-4.0's
+        # hash so the license validator can recognize and reject NC licenses.
+        if path.name == "license_text_sha256.json":
+            continue
+        # The catalog manifest documents BYO-only non-commercial entries with
+        # strictly zero hosted bytes / zero sealed tasks.
+        if path.name == "rl_catalog_manifest.json":
+            manifest = json.loads(path.read_text(encoding="utf-8"))
+            for bundle in manifest.get("bundles", []):
+                spdx = str(bundle.get("spdx", "")).lower()
+                name = str(bundle.get("name", "")).lower()
+                if "nc" in spdx or "nayana" in name or bundle.get("commercial_use") is False:
+                    assert bundle.get("commercial_use") is False, bundle
+                    assert bundle.get("sealed") is False, bundle
+                    assert bundle.get("backed_task_count") == 0, bundle
+                    assert bundle.get("manifest_sha256") is None, bundle
+                    assert bundle.get("split_counts") == {"train": 0, "test": 0}, bundle
+            continue
         content = path.read_text(encoding="utf-8", errors="ignore").lower()
         assert "nayana" not in content, f"Forbidden sample reference in {path}"
         assert "cc-by-nc" not in content, f"Non-commercial license found in {path}"
