@@ -8,8 +8,6 @@ import { DEPLOYMENT_TIER_LIMITS } from "src/sections/settings/PricingV3/constant
 import ScalingControlsSection from "../components/ScalingControlsSection";
 import {
   DEFAULT_SCALING,
-  DEFAULT_UNKNOWN_DEPLOYMENT_PLAN,
-  PLAN_LABELS,
   PLAN_MAX_REPLICAS,
   clampReplicaCountToCap,
   defaultScalingForPlan,
@@ -297,92 +295,5 @@ describe("Deployment replica caps aligned with DEPLOYMENT_TIER_LIMITS", () => {
     expect(onSave).toHaveBeenCalledWith(
       expect.objectContaining({ minReplicas: 0, maxReplicas: 25 }),
     );
-  });
-
-  it("normalizes all canonical and legacy tier aliases matching server-side limits", () => {
-    const aliasMatrix = [
-      ["dev", "developer", 2, "Developer"],
-      ["developer", "developer", 2, "Developer"],
-      ["free", "developer", 2, "Developer"],
-      ["pro", "team", 10, "Team"],
-      ["payg", "team", 10, "Team"],
-      ["startup", "team", 10, "Team"],
-      ["team", "team", 10, "Team"],
-      ["pro_plus", "business", 50, "Business"],
-      ["boost", "business", 50, "Business"],
-      ["scale", "business", 50, "Business"],
-      ["business", "business", 50, "Business"],
-      ["business_security", "business", 50, "Business"],
-      ["enterprise", "enterprise", "unlimited", "Enterprise"],
-      ["contract", "enterprise", "unlimited", "Enterprise"],
-      ["byoc", "enterprise", "unlimited", "Enterprise"],
-      ["custom", "enterprise", "unlimited", "Enterprise"],
-    ];
-
-    for (const [raw, canonical, cap, label] of aliasMatrix) {
-      expect(normalizeDeploymentPlan(raw)).toBe(canonical);
-      expect(normalizeDeploymentPlan(`  ${raw.toUpperCase()}  `)).toBe(canonical);
-      expect(planMaxReplicasFor(raw)).toBe(cap);
-      expect(PLAN_LABELS[canonical]).toBe(label);
-    }
-    expect(PLAN_MAX_REPLICAS.pro).toBe(10);
-    expect(PLAN_MAX_REPLICAS.pro_plus).toBe(50);
-    expect(PLAN_MAX_REPLICAS.contract).toBe("unlimited");
-    expect(PLAN_MAX_REPLICAS.byoc).toBe("unlimited");
-  });
-
-  it("fails safe to developer (2 replicas) instead of team on missing or unknown plans", () => {
-    expect(DEFAULT_UNKNOWN_DEPLOYMENT_PLAN).toBe("developer");
-
-    for (const unknown of [undefined, null, "", "   ", "mystery-tier", "legacy_v0", 123]) {
-      expect(normalizeDeploymentPlan(unknown)).toBe("developer");
-      expect(planMaxReplicasFor(unknown)).toBe(2);
-      expect(defaultScalingForPlan(unknown)).toMatchObject({
-        minReplicas: 0,
-        maxReplicas: 2,
-      });
-      expect(
-        scalingProblems({ ...DEFAULT_SCALING, maxReplicas: 3 }, { plan: unknown }),
-      ).toEqual({ maxReplicas: "Exceeds plan cap of 2 replicas." });
-      expect(
-        scalingProblems({ ...DEFAULT_SCALING, maxReplicas: 2 }, { plan: unknown }),
-      ).toEqual({});
-    }
-
-    // Omitting plan entirely also fails safe to developer (2), never team (10)
-    expect(scalingProblems({ ...DEFAULT_SCALING, maxReplicas: 3 })).toEqual({
-      maxReplicas: "Exceeds plan cap of 2 replicas.",
-    });
-    expect(scalingProblems({ ...DEFAULT_SCALING, maxReplicas: 2 })).toEqual({});
-
-    const { rerender } = renderScaling({
-      value: undefined,
-      onChange: vi.fn(),
-    });
-    expect(screen.getByTestId("scaling-max-replicas")).toHaveValue(2);
-    expect(screen.getByTestId("scaling-max-replicas")).toHaveAttribute("max", "2");
-    expect(
-      screen.getByText("Up to 2 replicas for this workspace"),
-    ).toBeInTheDocument();
-
-    rerender(
-      <ThemeProvider theme={theme}>
-        <ScalingControlsSection
-          value={{ ...DEFAULT_SCALING, minReplicas: 0, maxReplicas: 3 }}
-          plan="unknown-tier"
-          onChange={vi.fn()}
-        />
-      </ThemeProvider>,
-    );
-    expect(screen.getByTestId("scaling-max-replicas")).toHaveAttribute("max", "2");
-    expect(
-      screen.getByText("Exceeds plan cap of 2 replicas."),
-    ).toBeInTheDocument();
-  });
-
-  it("extracts tier fallback field in extractWorkspacePlan", () => {
-    expect(extractWorkspacePlan({ tier: "team" })).toBe("team");
-    expect(extractWorkspacePlan({ plan: "enterprise" })).toBe("enterprise");
-    expect(extractWorkspacePlan({})).toBeNull();
   });
 });

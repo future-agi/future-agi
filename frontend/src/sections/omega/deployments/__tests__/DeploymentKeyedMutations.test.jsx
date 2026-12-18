@@ -291,10 +291,9 @@ describe("Keyed deployment mutations and conflict handling", () => {
       return [404, { error: { code: "not_found", message: "Not found" } }];
     });
 
-    renderDeployments(
-      <DeploymentEnvSecretsPane deployment={initial} plan="team" />,
-      { api },
-    );
+    renderDeployments(<DeploymentEnvSecretsPane deployment={initial} />, {
+      api,
+    });
 
     expect(screen.getByTestId("scaling-min-replicas")).toHaveValue(1);
     expect(screen.getByTestId("scaling-max-replicas")).toHaveValue(4);

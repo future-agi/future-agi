@@ -6,29 +6,14 @@ import {
   PLAN_ALIAS_MAP,
 } from "src/sections/settings/PricingV3/constants";
 
-/** Fail-safe default tier when a workspace plan is unknown or missing (never assumes Team). */
-export const DEFAULT_UNKNOWN_DEPLOYMENT_PLAN = "developer";
-
-const EXTRA_PLAN_ALIASES = Object.freeze({
-  dev: "developer",
-  pro: "team",
-  pro_plus: "business",
-  contract: "enterprise",
-  byoc: "enterprise",
-});
-
 export const PLAN_MAX_REPLICAS = Object.freeze({
   dev: DEPLOYMENT_TIER_LIMITS.developer.maxReplicas,
   developer: DEPLOYMENT_TIER_LIMITS.developer.maxReplicas,
   free: DEPLOYMENT_TIER_LIMITS.developer.maxReplicas,
-  pro: DEPLOYMENT_TIER_LIMITS.team.maxReplicas,
   startup: DEPLOYMENT_TIER_LIMITS.team.maxReplicas,
   team: DEPLOYMENT_TIER_LIMITS.team.maxReplicas,
-  pro_plus: DEPLOYMENT_TIER_LIMITS.business.maxReplicas,
   business: DEPLOYMENT_TIER_LIMITS.business.maxReplicas,
   enterprise: DEPLOYMENT_TIER_LIMITS.enterprise.maxReplicas,
-  contract: DEPLOYMENT_TIER_LIMITS.enterprise.maxReplicas,
-  byoc: DEPLOYMENT_TIER_LIMITS.enterprise.maxReplicas,
   custom: DEPLOYMENT_TIER_LIMITS.enterprise.maxReplicas,
 });
 
@@ -36,25 +21,18 @@ export const PLAN_LABELS = Object.freeze({
   dev: DEPLOYMENT_TIER_LIMITS.developer.label,
   developer: DEPLOYMENT_TIER_LIMITS.developer.label,
   free: DEPLOYMENT_TIER_LIMITS.developer.label,
-  pro: DEPLOYMENT_TIER_LIMITS.team.label,
   startup: DEPLOYMENT_TIER_LIMITS.team.label,
   team: DEPLOYMENT_TIER_LIMITS.team.label,
-  pro_plus: DEPLOYMENT_TIER_LIMITS.business.label,
   business: DEPLOYMENT_TIER_LIMITS.business.label,
   enterprise: DEPLOYMENT_TIER_LIMITS.enterprise.label,
-  contract: DEPLOYMENT_TIER_LIMITS.enterprise.label,
-  byoc: DEPLOYMENT_TIER_LIMITS.enterprise.label,
   custom: DEPLOYMENT_TIER_LIMITS.enterprise.label,
 });
 
-export function normalizeDeploymentPlan(
-  rawPlan,
-  fallback = DEFAULT_UNKNOWN_DEPLOYMENT_PLAN,
-) {
+export function normalizeDeploymentPlan(rawPlan, fallback = "team") {
   if (typeof rawPlan !== "string") return fallback;
   const key = rawPlan.trim().toLowerCase();
   if (!key) return fallback;
-  if (Object.hasOwn(EXTRA_PLAN_ALIASES, key)) return EXTRA_PLAN_ALIASES[key];
+  if (key === "dev") return "developer";
   if (Object.hasOwn(PLAN_ALIAS_MAP, key)) return PLAN_ALIAS_MAP[key];
   if (Object.hasOwn(DEPLOYMENT_TIER_LIMITS, key)) return key;
   return fallback;
@@ -65,14 +43,11 @@ export function isUnlimitedReplicaCap(cap) {
   return typeof cap === "string" && cap.trim().toLowerCase() === "unlimited";
 }
 
-export function planMaxReplicasFor(
-  plan,
-  fallback = DEFAULT_UNKNOWN_DEPLOYMENT_PLAN,
-) {
+export function planMaxReplicasFor(plan, fallback = "team") {
   const tier = normalizeDeploymentPlan(plan, fallback);
   return (
     DEPLOYMENT_TIER_LIMITS[tier]?.maxReplicas ??
-    DEPLOYMENT_TIER_LIMITS[DEFAULT_UNKNOWN_DEPLOYMENT_PLAN].maxReplicas
+    DEPLOYMENT_TIER_LIMITS.team.maxReplicas
   );
 }
 
@@ -300,7 +275,7 @@ export function scalingProblems(
       ? planCap
       : plan !== undefined
         ? planMaxReplicasFor(plan)
-        : PLAN_MAX_REPLICAS[DEFAULT_UNKNOWN_DEPLOYMENT_PLAN];
+        : PLAN_MAX_REPLICAS.team;
   const numericCap =
     !isUnlimitedReplicaCap(resolvedCap) &&
     typeof resolvedCap === "number" &&

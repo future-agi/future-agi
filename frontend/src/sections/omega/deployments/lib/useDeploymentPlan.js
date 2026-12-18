@@ -3,10 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { PLANS_QUERY_KEY } from "src/hooks/use-plans-and-addons";
 import axios, { endpoints } from "src/utils/axios";
 
-import {
-  DEFAULT_UNKNOWN_DEPLOYMENT_PLAN,
-  normalizeDeploymentPlan,
-} from "./scalingTracing";
+import { normalizeDeploymentPlan } from "./scalingTracing";
 
 export function extractWorkspacePlan(data) {
   if (!data || typeof data !== "object") return null;
@@ -21,7 +18,6 @@ export function extractWorkspacePlan(data) {
     data.plan ||
     data.plan_tier ||
     data.planTier ||
-    data.tier ||
     null
   );
 }
@@ -29,15 +25,11 @@ export function extractWorkspacePlan(data) {
 /**
  * Resolve the active workspace plan tier for deployment scaling limits.
  * An explicit plan override wins without issuing a network request; otherwise
- * shares the cached plans-and-addons query and fails safe to `"developer"`
- * when the plan is loading, unavailable, or unrecognized (matching server-side
- * replica cap enforcement instead of silently assuming `"team"`).
+ * shares the cached plans-and-addons query and falls back to `"team"`.
  */
 export function useDeploymentPlan(overridePlan = null) {
   const endpoint = endpoints?.settings?.v2?.plansAndAddons;
-  const trimmedOverride =
-    typeof overridePlan === "string" ? overridePlan.trim() : "";
-  const shouldFetch = !trimmedOverride && Boolean(endpoint);
+  const shouldFetch = !overridePlan && Boolean(endpoint);
   const { data } = useQuery({
     queryKey: PLANS_QUERY_KEY,
     queryFn: () => axios.get(endpoint),
@@ -46,6 +38,6 @@ export function useDeploymentPlan(overridePlan = null) {
     staleTime: 60_000,
     meta: { errorHandled: true },
   });
-  const rawPlan = trimmedOverride || extractWorkspacePlan(data);
-  return normalizeDeploymentPlan(rawPlan, DEFAULT_UNKNOWN_DEPLOYMENT_PLAN);
+  const rawPlan = overridePlan || extractWorkspacePlan(data);
+  return normalizeDeploymentPlan(rawPlan, "team");
 }
