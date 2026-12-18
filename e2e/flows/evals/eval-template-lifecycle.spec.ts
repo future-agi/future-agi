@@ -40,8 +40,8 @@ test('EVAL-E2E-028: portable evaluator export/import, composite jury config/repo
       'verify sibling workspace and distinct organization callers receive 404 across export, jury config GET/PUT, jury report, agreement, improve, and version preview routes, then clean up',
     ],
     backendChecks: [
-      'imported evaluator persists in model_hub_evaltemplate and model_hub_evaltemplateversion under ownerA organization and workspace without leaking source ids',
-      'PUT /composite/jury/config/ creates a new default version in model_hub_evaltemplateversion snapshotting the jury seats and refuses cross-workspace/other-org callers with 404',
+      'imported evaluator persists in model_hub_evaltemplate and model_hub_eval_template_version under ownerA organization and workspace without leaking source ids',
+      'PUT /composite/jury/config/ creates a new default version in model_hub_eval_template_version snapshotting the jury seats and refuses cross-workspace/other-org callers with 404',
     ],
   }),
 }, async ({ scopeActors: scopes, scopeProbe: probe }, testInfo) => {
@@ -139,7 +139,7 @@ test('EVAL-E2E-028: portable evaluator export/import, composite jury config/repo
 
     const verRows = await probe.pg<{ is_default: boolean; seat_count: number }>(
       `SELECT is_default, jsonb_array_length(config_snapshot->'jury'->'seats') AS seat_count
-       FROM model_hub_evaltemplateversion
+       FROM model_hub_eval_template_version
        WHERE eval_template_id = $1 AND is_default AND NOT deleted`,
       [compId],
     );
