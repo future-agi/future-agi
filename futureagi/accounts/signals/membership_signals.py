@@ -219,3 +219,53 @@ def workspace_post_save_audit(sender, instance, created, **kwargs):
             )
     except Exception:
         logger.exception("Error creating audit log in workspace_post_save_audit")
+
+
+def _schedule_virtual_bundle_group_resync(org_id, workspace_id):
+    if not org_id or not workspace_id:
+        return
+    from django.db import transaction
+
+    oid = str(org_id)
+    wid = str(workspace_id)
+
+    def _resync() -> None:
+        from agentcc.services.connector_virtual_bundles import (
+            sync_virtual_bundle_group_access,
+        )
+
+        sync_virtual_bundle_group_access(oid, workspace_id=wid)
+
+    transaction.on_commit(_resync)
+
+
+@receiver(post_save, sender="accounts.WorkspaceMembership")
+@receiver(post_delete, sender="accounts.WorkspaceMembership")
+def ws_membership_virtual_bundle_group_sync(sender, instance, **kwargs):
+    """Keep gateway virtual-bundle group access aligned when workspace seats change."""
+    workspace_id = getattr(instance, "workspace_id", None)
+    if not workspace_id:
+        return
+    org_id = None
+    state = getattr(instance, "_state", None)
+    if state is not None and "workspace" in getattr(state, "fields_cache", {}):
+        org_id = getattr(state.fields_cache["workspace"], "organization_id", None)
+    if org_id is None:
+        from accounts.models.workspace import Workspace
+
+        org_id = (
+            Workspace.no_workspace_objects.filter(pk=workspace_id)
+            .values_list("organization_id", flat=True)
+            .first()
+        )
+    _schedule_virtual_bundle_group_resync(org_id, workspace_id)
+
+
+@receiver(post_save, sender="accounts.Workspace")
+@receiver(post_delete, sender="accounts.Workspace")
+def workspace_virtual_bundle_group_sync(sender, instance, **kwargs):
+    """Keep gateway virtual-bundle group access aligned when a workspace changes."""
+    _schedule_virtual_bundle_group_resync(
+        getattr(instance, "organization_id", None),
+        getattr(instance, "pk", None),
+    )

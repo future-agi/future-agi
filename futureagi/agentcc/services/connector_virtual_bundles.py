@@ -3,27 +3,32 @@
 from __future__ import annotations
 
 import copy
+import logging
 import os
 import re
 import secrets
 import time
+import uuid
 from collections.abc import Iterable, Mapping
 from typing import Any
 
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Max
+from django.db.models import Max, Q
 
 from agentcc.models.org_config import AgentccOrgConfig
 from agentcc.org_config_defaults import (
     default_cost_tracking_config,
     normalize_cost_tracking_config,
 )
+from agentcc.permissions import may_change_gateway
 from agentcc.services.config_push import (
     OrgConfigRejected,
     push_org_config,
     validate_org_config,
 )
+
+logger = logging.getLogger(__name__)
 
 VIRTUAL_SERVERS_FLAG = "AGENTCC_MCP_VIRTUAL_SERVERS_ENABLED"
 MCP_VIRTUAL_SERVERS_DISABLED_CODE = "mcp_virtual_servers_disabled"
@@ -179,7 +184,7 @@ def _collect_member_policies(
     return merged_excludes, merged_approval_tools, merged_deny_tools
 
 
-def normalize_allowed_groups(groups: Iterable[str] | None) -> list[str]:
+def normalize_allowed_groups(groups: Iterable[Any] | None) -> list[str]:
     """Normalize workspace group/team IDs (stripping any group: prefix, deduplicating)."""
     if groups is None:
         return []
@@ -198,6 +203,28 @@ def normalize_allowed_groups(groups: Iterable[str] | None) -> list[str]:
     return normalized
 
 
+def _parse_uuid(value: Any) -> uuid.UUID | None:
+    if isinstance(value, uuid.UUID):
+        return value
+    if not value:
+        return None
+    try:
+        return uuid.UUID(str(value).strip())
+    except (ValueError, TypeError, AttributeError):
+        return None
+
+
+def _extract_group_principals(entries: Any) -> list[str]:
+    if not isinstance(entries, list):
+        return []
+    groups = [
+        entry.strip()[len(GROUP_PRINCIPAL_PREFIX) :].strip()
+        for entry in entries
+        if isinstance(entry, str) and entry.strip().startswith(GROUP_PRINCIPAL_PREFIX)
+    ]
+    return normalize_allowed_groups(groups)
+
+
 def extract_allowed_groups(virtual_server: Mapping[str, Any] | None) -> list[str]:
     """Return workspace group/team IDs persisted under ``access.users``."""
     if not isinstance(virtual_server, Mapping):
@@ -205,15 +232,177 @@ def extract_allowed_groups(virtual_server: Mapping[str, Any] | None) -> list[str
     access = virtual_server.get("access")
     if not isinstance(access, Mapping):
         return []
-    raw_users = access.get("users")
-    if not isinstance(raw_users, list):
+    return _extract_group_principals(access.get("users"))
+
+
+def active_user_group_ids(org_id: Any, user_id: Any) -> list[str]:
+    """Return active workspace group IDs for ``user_id`` within ``org_id``."""
+    org_uuid = _parse_uuid(org_id)
+    user_uuid = _parse_uuid(user_id)
+    if org_uuid is None or user_uuid is None:
         return []
-    groups = [
-        entry[len(GROUP_PRINCIPAL_PREFIX) :].strip()
-        for entry in raw_users
-        if isinstance(entry, str) and entry.strip().startswith(GROUP_PRINCIPAL_PREFIX)
-    ]
-    return normalize_allowed_groups(groups)
+    from accounts.models.workspace import WorkspaceMembership
+
+    rows = (
+        WorkspaceMembership.no_workspace_objects.filter(
+            workspace__organization_id=org_uuid,
+            workspace__is_active=True,
+            workspace__deleted=False,
+            user_id=user_uuid,
+            is_active=True,
+            deleted=False,
+            user__is_active=True,
+        )
+        .filter(
+            Q(organization_membership__isnull=True)
+            | Q(
+                organization_membership__is_active=True,
+                organization_membership__deleted=False,
+            )
+        )
+        .values_list("workspace_id", flat=True)
+        .distinct()
+    )
+    return sorted(str(wid) for wid in rows)
+
+
+def resolve_group_member_user_ids(
+    org_id: Any, group_ids: Iterable[str]
+) -> dict[str, list[str]]:
+    """Resolve active member user IDs per workspace group within ``org_id``."""
+    org_uuid = _parse_uuid(org_id)
+    normalized = normalize_allowed_groups(group_ids)
+    if org_uuid is None or not normalized:
+        return {}
+    valid_uuids = [u for gid in normalized if (u := _parse_uuid(gid)) is not None]
+    if not valid_uuids:
+        return {}
+
+    from accounts.models.workspace import WorkspaceMembership
+
+    rows = (
+        WorkspaceMembership.no_workspace_objects.filter(
+            workspace__organization_id=org_uuid,
+            workspace_id__in=valid_uuids,
+            workspace__is_active=True,
+            workspace__deleted=False,
+            is_active=True,
+            deleted=False,
+            user__is_active=True,
+        )
+        .filter(
+            Q(organization_membership__isnull=True)
+            | Q(
+                organization_membership__is_active=True,
+                organization_membership__deleted=False,
+            )
+        )
+        .values_list("workspace_id", "user_id")
+        .distinct()
+    )
+    members_by_group: dict[str, set[str]] = {}
+    for workspace_id, member_user_id in rows:
+        members_by_group.setdefault(str(workspace_id), set()).add(str(member_user_id))
+    return {gid: sorted(uids) for gid, uids in members_by_group.items()}
+
+
+def _collect_mcp_group_ids(mcp: Mapping[str, Any] | None) -> list[str]:
+    if not isinstance(mcp, Mapping):
+        return []
+    vservers = mcp.get("virtual_servers")
+    if not isinstance(vservers, Mapping):
+        return []
+    collected: list[str] = []
+    for vs in vservers.values():
+        if not isinstance(vs, Mapping):
+            continue
+        access = vs.get("access")
+        if not isinstance(access, Mapping):
+            continue
+        collected.extend(_extract_group_principals(access.get("users")))
+        rules = access.get("rules")
+        if isinstance(rules, list):
+            for rule in rules:
+                if not isinstance(rule, Mapping):
+                    continue
+                match = rule.get("match")
+                if isinstance(match, Mapping):
+                    collected.extend(_extract_group_principals(match.get("user_ids")))
+    return normalize_allowed_groups(collected)
+
+
+def has_virtual_server_group_principals(mcp: Mapping[str, Any] | None) -> bool:
+    """Return True when any virtual server references ``group:<id>`` principals."""
+    return bool(_collect_mcp_group_ids(mcp))
+
+
+def _expand_principal_list(
+    entries: list[Any], members_by_group: Mapping[str, list[str]]
+) -> list[Any]:
+    expanded: list[Any] = []
+    seen: set[str] = set()
+    for raw in entries:
+        if not isinstance(raw, str):
+            expanded.append(raw)
+            continue
+        cleaned = raw.strip()
+        if not cleaned:
+            continue
+        if cleaned not in seen:
+            seen.add(cleaned)
+            expanded.append(cleaned)
+    for gid in _extract_group_principals(entries):
+        for uid in members_by_group.get(gid, ()):
+            if uid not in seen:
+                seen.add(uid)
+                expanded.append(uid)
+    return expanded
+
+
+def expand_virtual_server_group_access(
+    org_id: Any, mcp: Mapping[str, Any] | None
+) -> dict[str, Any]:
+    """Return a copy of ``mcp`` with ``group:<ws_id>`` expanded to active org member IDs.
+
+    The canonical ``group:<ws_id>`` entries are preserved alongside resolved
+    member user IDs so an empty or unknown group remains restricted (never
+    falling back to an empty ``access.users`` list that allows the whole org).
+    """
+    if not isinstance(mcp, Mapping):
+        return {}
+    result = copy.deepcopy(dict(mcp))
+    group_ids = _collect_mcp_group_ids(result)
+    if not group_ids:
+        return result
+    members_by_group = resolve_group_member_user_ids(org_id, group_ids)
+    vservers = result.get("virtual_servers")
+    if not isinstance(vservers, dict):
+        return result
+    for vs in vservers.values():
+        if not isinstance(vs, dict):
+            continue
+        access = vs.get("access")
+        if not isinstance(access, dict):
+            continue
+        if isinstance(access.get("users"), list) and _extract_group_principals(
+            access.get("users")
+        ):
+            access["users"] = _expand_principal_list(access["users"], members_by_group)
+        rules = access.get("rules")
+        if isinstance(rules, list):
+            for rule in rules:
+                if not isinstance(rule, dict):
+                    continue
+                match = rule.get("match")
+                if (
+                    isinstance(match, dict)
+                    and isinstance(match.get("user_ids"), list)
+                    and _extract_group_principals(match.get("user_ids"))
+                ):
+                    match["user_ids"] = _expand_principal_list(
+                        match["user_ids"], members_by_group
+                    )
+    return result
 
 
 def _extract_direct_users(access: Mapping[str, Any] | None) -> list[str]:
@@ -286,8 +475,15 @@ def can_teammate_access_bundle(
     return False
 
 
-def list_virtual_bundles(org) -> list[dict[str, Any]]:
-    """List persisted multi-connector Virtual MCP bundles for ``org``."""
+def list_virtual_bundles(
+    org, *, user=None, is_admin: bool | None = None
+) -> list[dict[str, Any]]:
+    """List persisted multi-connector Virtual MCP bundles for ``org``.
+
+    When ``user`` is provided and is not an organization gateway admin, bundles
+    are filtered through ``can_teammate_access_bundle`` against the caller's
+    direct user ID and active workspace group memberships in ``org``.
+    """
     config = _active_org_config(org)
     mcp = config.mcp if config and isinstance(config.mcp, Mapping) else {}
     raw_servers = mcp.get("servers")
@@ -296,12 +492,27 @@ def list_virtual_bundles(org) -> list[dict[str, Any]]:
     vservers: Mapping[str, Any] = (
         raw_vservers if isinstance(raw_vservers, Mapping) else {}
     )
+    enforce_access = user is not None and not (
+        is_admin if is_admin is not None else may_change_gateway(user, org)
+    )
+    caller_user_id = (
+        str(user.pk) if enforce_access and getattr(user, "pk", None) else None
+    )
+    caller_groups = (
+        active_user_group_ids(getattr(org, "id", None), getattr(user, "pk", None))
+        if enforce_access
+        else []
+    )
     bundles: list[dict[str, Any]] = []
     for slug in sorted(vservers):
         if slug in servers:
             continue
         vs = vservers[slug]
         if not isinstance(vs, Mapping):
+            continue
+        if enforce_access and not can_teammate_access_bundle(
+            vs, user_id=caller_user_id, user_group_ids=caller_groups
+        ):
             continue
         members = [m for m in (vs.get("members") or []) if isinstance(m, str) and m]
         if not members:
@@ -541,23 +752,126 @@ def save_virtual_bundle(
     return result
 
 
+def sync_virtual_bundle_group_access(org_id: Any, *, workspace_id: Any = None) -> bool:
+    """Re-push active org gateway config when a referenced workspace group changes."""
+    org_uuid = _parse_uuid(org_id)
+    if org_uuid is None:
+        return False
+    active = (
+        AgentccOrgConfig.no_workspace_objects.filter(
+            organization_id=org_uuid, is_active=True, deleted=False
+        )
+        .order_by("-version")
+        .first()
+    )
+    if active is None or not isinstance(active.mcp, dict):
+        return False
+    referenced_groups = _collect_mcp_group_ids(active.mcp)
+    if not referenced_groups:
+        return False
+    if workspace_id is not None and str(workspace_id) not in referenced_groups:
+        return False
+    try:
+        return bool(push_org_config(str(org_uuid), active))
+    except Exception:
+        logger.warning(
+            "virtual_bundle_group_resync_failed",
+            extra={"org_id": str(org_uuid), "workspace_id": str(workspace_id or "")},
+            exc_info=True,
+        )
+        return False
+
+
+def _schedule_group_resync(org_id: Any, workspace_id: Any) -> None:
+    if not org_id or not workspace_id:
+        return
+    oid = str(org_id)
+    wid = str(workspace_id)
+
+    def _resync() -> None:
+        sync_virtual_bundle_group_access(oid, workspace_id=wid)
+
+    transaction.on_commit(_resync)
+
+
+def _on_workspace_membership_changed(sender, instance, **kwargs) -> None:
+    workspace_id = getattr(instance, "workspace_id", None)
+    if not workspace_id:
+        return
+    org_id = None
+    workspace_cache = getattr(instance, "_state", None)
+    if workspace_cache is not None and "workspace" in getattr(
+        workspace_cache, "fields_cache", {}
+    ):
+        ws_obj = workspace_cache.fields_cache["workspace"]
+        org_id = getattr(ws_obj, "organization_id", None)
+    if org_id is None:
+        from accounts.models.workspace import Workspace
+
+        org_id = (
+            Workspace.no_workspace_objects.filter(pk=workspace_id)
+            .values_list("organization_id", flat=True)
+            .first()
+        )
+    _schedule_group_resync(org_id, workspace_id)
+
+
+def _on_workspace_changed(sender, instance, **kwargs) -> None:
+    _schedule_group_resync(
+        getattr(instance, "organization_id", None),
+        getattr(instance, "pk", None),
+    )
+
+
+def register_workspace_group_sync_signals() -> None:
+    """Register signal handlers to keep gateway virtual-bundle group access in sync."""
+    from django.db.models.signals import post_delete, post_save
+
+    post_save.connect(
+        _on_workspace_membership_changed,
+        sender="accounts.WorkspaceMembership",
+        dispatch_uid="agentcc_virtual_bundle_ws_membership_post_save",
+    )
+    post_delete.connect(
+        _on_workspace_membership_changed,
+        sender="accounts.WorkspaceMembership",
+        dispatch_uid="agentcc_virtual_bundle_ws_membership_post_delete",
+    )
+    post_save.connect(
+        _on_workspace_changed,
+        sender="accounts.Workspace",
+        dispatch_uid="agentcc_virtual_bundle_ws_post_save",
+    )
+    post_delete.connect(
+        _on_workspace_changed,
+        sender="accounts.Workspace",
+        dispatch_uid="agentcc_virtual_bundle_ws_post_delete",
+    )
+
+
 __all__ = [
     "BUNDLE_CONNECTORS_INVALID",
     "BUNDLE_CONNECTOR_NOT_CONNECTED",
     "BUNDLE_SLUG_CONFLICT",
     "BUNDLE_SLUG_INVALID",
     "GATEWAY_SYNC_FAILED_MESSAGE",
+    "GROUP_PRINCIPAL_PREFIX",
     "MCP_VIRTUAL_SERVERS_DISABLED_CODE",
     "OrgConfigRejected",
     "VirtualBundleConflictError",
     "VirtualBundleError",
     "VirtualBundleInvalidError",
     "VirtualServersDisabledError",
-    "GROUP_PRINCIPAL_PREFIX",
+    "active_user_group_ids",
     "can_teammate_access_bundle",
+    "expand_virtual_server_group_access",
     "extract_allowed_groups",
+    "has_virtual_server_group_principals",
     "list_virtual_bundles",
     "normalize_allowed_groups",
+    "register_workspace_group_sync_signals",
+    "resolve_group_member_user_ids",
     "save_virtual_bundle",
+    "sync_virtual_bundle_group_access",
     "virtual_servers_enabled",
 ]

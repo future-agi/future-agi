@@ -34,7 +34,7 @@ from agentcc.org_config_defaults import (
     default_cost_tracking_config,
     normalize_cost_tracking_config,
 )
-from agentcc.permissions import IsOrgGatewayAdmin
+from agentcc.permissions import IsOrgGatewayAdmin, may_change_gateway
 from agentcc.serializers.contracts import AgentccErrorResponseSerializer
 from agentcc.services import connector_catalog_parts as catalog_parts_svc
 from agentcc.services import connector_virtual_bundles as virtual_bundles
@@ -580,6 +580,12 @@ class ConnectorVirtualBundleRequestSerializer(serializers.Serializer):
         required=False, allow_null=True, default=None
     )
     approval_policy = serializers.DictField(required=False)
+    allowed_groups = serializers.ListField(
+        child=serializers.CharField(min_length=1, max_length=128),
+        required=False,
+        allow_empty=True,
+        max_length=64,
+    )
 
 
 class ConnectorVirtualBundleSummarySerializer(serializers.Serializer):
@@ -592,6 +598,9 @@ class ConnectorVirtualBundleSummarySerializer(serializers.Serializer):
     mode = serializers.CharField()
     require_approval_for_write = serializers.BooleanField()
     approval = serializers.DictField(required=False)
+    allowed_groups = serializers.ListField(
+        child=serializers.CharField(), required=False
+    )
 
 
 class ConnectorVirtualBundleResultSerializer(ConnectorVirtualBundleSummarySerializer):
@@ -633,7 +642,13 @@ class ConnectorVirtualBundleView(_ConnectorCatalogBaseView):
         if err is not None:
             return err
         return self.gm.success_response(
-            {"bundles": virtual_bundles.list_virtual_bundles(org)}
+            {
+                "bundles": virtual_bundles.list_virtual_bundles(
+                    org,
+                    user=request.user,
+                    is_admin=may_change_gateway(request.user, org),
+                )
+            }
         )
 
     @validated_request(
@@ -669,6 +684,7 @@ class ConnectorVirtualBundleView(_ConnectorCatalogBaseView):
                 connectors=data["connectors"],
                 mode=data.get("mode", "search"),
                 require_approval_for_write=bool(req_write),
+                allowed_groups=data.get("allowed_groups"),
                 actor=request.user,
             )
         except virtual_bundles.VirtualBundleError as exc:
