@@ -863,99 +863,45 @@ class TestWhoReadsIt:
         assert _on(version) == _fingerprint_of(OTHER)
 
 
-class TestUploadSubfolderResolution:
-    """Verify upload_version preserves or detects a single wrapper subfolder."""
-
-    def test_preserves_parent_subfolder_when_present_in_new_archive(self, monkeypatch):
-        from simulate.services import agent_versions
-
-        monkeypatch.setattr(
-            agent_versions,
-            "_upload_digests",
-            lambda _org, _art: {
-                "my-agent/agent.py": ("a", 10),
-                "my-agent/requirements.txt": ("b", 20),
-            },
-        )
-        assert (
-            agent_versions._upload_subfolder(
-                uuid.uuid4(), uuid.uuid4(), parent_subfolder="my-agent"
-            )
-            == "my-agent"
-        )
-
-    def test_detects_sole_wrapper_directory_when_parent_had_no_subfolder(
-        self, monkeypatch
+class TestANewUploadsFolder:
+    @pytest.mark.parametrize(
+        ("connected", "uploaded"),
+        [
+            (
+                {"support_agent/__init__.py": b"", "support_agent/agent.py": b"1"},
+                {"support_agent/__init__.py": b"", "support_agent/agent.py": b"2"},
+            ),
+            ({"src/agent.py": b"print(1)"}, {"src/agent.py": b"print(2)"}),
+        ],
+        ids=["package-layout", "only-src"],
+    )
+    def test_an_agent_connected_at_the_archive_root_stays_there(
+        self, agent, connected, uploaded
     ):
-        from simulate.services import agent_versions
+        _version(agent, _upload(agent.organization, connected))
+        archive = _upload(agent.organization, uploaded)
 
-        monkeypatch.setattr(
-            agent_versions,
-            "_upload_digests",
-            lambda _org, _art: {
-                "my-agent-v2/agent.py": ("a", 10),
-                "my-agent-v2/tools.py": ("b", 20),
-            },
-        )
-        assert (
-            agent_versions._upload_subfolder(
-                uuid.uuid4(), uuid.uuid4(), parent_subfolder=""
-            )
-            == "my-agent-v2"
-        )
+        second = upload_version(agent, archive_artifact_id=uuid.UUID(archive))
 
-    def test_returns_none_for_flat_archive_even_if_parent_had_subfolder(
-        self, monkeypatch
-    ):
-        from simulate.services import agent_versions
+        assert _runtime(second).source == {"archive_artifact_id": archive}
 
-        monkeypatch.setattr(
-            agent_versions,
-            "_upload_digests",
-            lambda _org, _art: {
-                "agent.py": ("a", 10),
-                "requirements.txt": ("b", 20),
-            },
-        )
-        assert (
-            agent_versions._upload_subfolder(
-                uuid.uuid4(), uuid.uuid4(), parent_subfolder="my-agent"
-            )
-            is None
-        )
-
-    def test_falls_back_to_parent_subfolder_when_archive_unreadable(self, monkeypatch):
-        from simulate.services import agent_versions
-
-        monkeypatch.setattr(agent_versions, "_upload_digests", lambda _org, _art: None)
-        assert (
-            agent_versions._upload_subfolder(
-                uuid.uuid4(), uuid.uuid4(), parent_subfolder="my-agent"
-            )
-            == "my-agent"
-        )
-
-    def test_a_new_upload_keeps_the_parents_subfolder_on_its_version(self, agent):
+    def test_a_repository_folder_is_not_carried_onto_an_upload(self, agent):
         create_agent_version(
             agent,
             parent=None,
             env=None,
             source={
-                "kind": "archive",
-                "archive_artifact_id": _upload(
-                    agent.organization, {"my-agent/agent.py": b"print(1)"}
-                ),
-                "subfolder": "my-agent",
+                "kind": "github",
+                "repository": "acme/agents",
+                "ref": "main",
+                "commit_sha": "c" * 40,
+                "subfolder": "support",
             },
             agent_payload={"connector": "auto", "config": {}},
             trigger=Trigger.CONNECT,
         )
+        archive = _upload(agent.organization, {"support/agent.py": b"print(2)"})
 
-        second = upload_version(
-            agent,
-            archive_artifact_id=uuid.UUID(
-                _upload(agent.organization, {"my-agent/agent.py": b"print(2)"})
-            ),
-        )
+        second = upload_version(agent, archive_artifact_id=uuid.UUID(archive))
 
-        assert _runtime(second).source["subfolder"] == "my-agent"
+        assert _runtime(second).source == {"archive_artifact_id": archive}

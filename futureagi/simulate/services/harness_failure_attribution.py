@@ -499,24 +499,27 @@ _REJECTED_STATUS_RE = re.compile(
 # Provider API-key rejection wording in LLM SDK errors (matched on text, not "401",
 # because short-value redaction can turn "401" into "40<redacted>").
 _LLM_KEY_REJECTED_RE = re.compile(
-    r"Incorrect API key provided|\binvalid_api_key\b|invalid x-api-key|"
-    r"model\s+[\"']?[^\s\"']+[\"']?\s+is not available for this API key|"
+    r"Incorrect API key provided|\binvalid_api_key\b|invalid x-api-key", re.IGNORECASE
+)
+_LLM_MODEL_REFUSED_RE = re.compile(
+    r"model [\"']?[^\s\"']+[\"']? is not available for this API key|"
     r"does not have access to model",
     re.IGNORECASE,
 )
 _LLM_ENDPOINT_NOT_FOUND_RE = re.compile(
-    r"Unknown endpoint:\s*/(?:chat/completions|completions|responses|messages)\b|"
-    r"OpenAIModelNotFoundError:\s*Error code:\s*404\b",
+    r"Unknown endpoint:[ \t]*/(?:chat/completions|completions|responses|messages)\b|"
+    r"OpenAIModelNotFoundError:[ \t]*Error code:[ \t]*404\b",
     re.IGNORECASE,
 )
 _RUNTIME_MISSING_ENV_RE = re.compile(
-    r"(?:also set\s+|missing required environment variable[:\s]+|environment variable not set[:\s]+)"
+    r"(?:also set[ \t]+|missing required environment variable[: \t]+|"
+    r"environment variable not set[: \t]+)"
     r"[\"']?([A-Z][A-Z0-9_]{2,})[\"']?\b"
 )
-_AGENT_IMPORT_ERROR_RE = re.compile(
-    r"submitted command exited 1:.*?\b(?:ImportError|ModuleNotFoundError):\s+",
-    re.DOTALL,
-)
+_AGENT_IMPORT_ERROR_RE = re.compile(r"\b(?:ImportError|ModuleNotFoundError):[ \t]")
+_SUBMITTED_COMMAND_EXITED_RE = re.compile(r"\bsubmitted command exited \d+: ")
+_GUEST_CAUSE_AGENT_SUFFIX = "; agent: "
+_ESCAPED_OR_REAL_NEWLINE_RE = re.compile(r"\n|\\n")
 
 # Processes added and owned by ALK itself (from ALK bundle_v2.DOOR_PROCESSES).
 _HARNESS_OWNED_PROCESSES: frozenset[str] = frozenset(
@@ -592,43 +595,74 @@ def agent_build_failure(message: str, log_tail: str | None = None) -> bool:
     if match is None:
         return False
     process = match.group(1).strip()
-    if not process:
-        return False
-    from simulate.services.harness_versioning.validation import _OWNED_PROCESSES
-
-    if process in _OWNED_PROCESSES or process in _HARNESS_OWNED_PROCESSES:
+    if not process or _harness_process(process):
         return False
     combined = f"{message}\n{log_tail}" if log_tail else message
     return _SANDBOX_NETWORK_ERROR_RE.search(combined) is None
+
+
+def _harness_process(name: str) -> bool:
+    from simulate.services.harness_versioning.validation import _OWNED_PROCESSES
+
+    return name in _OWNED_PROCESSES or name in _HARNESS_OWNED_PROCESSES
+
+
+def _customer_output(text: str) -> tuple[list[str], list[str]]:
+    commands: list[str] = []
+    builds: list[str] = []
+    for raw in text.splitlines():
+        line = raw.split(_GUEST_CAUSE_AGENT_SUFFIX, 1)[0]
+        command = _SUBMITTED_COMMAND_EXITED_RE.search(line)
+        if command is not None:
+            commands.append(line[command.end() :])
+            continue
+        build = _BUILD_FAILED_PROCESS_RE.search(line)
+        process = build.group(1).strip() if build is not None else ""
+        if build is not None and process and not _harness_process(process):
+            builds.append(line[build.end() :])
+    return commands, builds
 
 
 def provider_config_failure(
     message: str, log_tail: str | None = None
 ) -> tuple[str, dict[str, Any]] | None:
     """The public code and fields of an ALK provider configuration error in
-    ``message`` (or ``log_tail``), or None."""
-    combined = f"{message}\n{log_tail}" if log_tail else message
-    if not combined:
+    ``message``, or of an LLM, configuration or import error the customer's own
+    process printed in ``message`` or ``log_tail``, or None."""
+    if not message and not log_tail:
         return None
     for alk_code, public_code in _PROVIDER_CONFIG_CODES.items():
-        if f"{alk_code}:" not in combined:
+        if f"{alk_code}:" not in message:
             continue
         fields: dict[str, Any] = {}
-        found = _CAPABILITY_CANDIDATES_RE.search(combined)
+        found = _CAPABILITY_CANDIDATES_RE.search(message)
         if public_code == "entrypoint_ambiguous" and found:
             names = (name.strip().strip("'\"") for name in found.group(1).split(","))
             fields["options"] = [name for name in names if name]
         return public_code, validate_public_fields(fields)
-    if _PROVIDER_REQUEST_RE.search(combined) and _REJECTED_STATUS_RE.search(combined):
+    if any(
+        _PROVIDER_REQUEST_RE.search(line) and _REJECTED_STATUS_RE.search(line)
+        for line in _ESCAPED_OR_REAL_NEWLINE_RE.split(message)
+    ):
         return "credentials_rejected", {}
-    if _LLM_KEY_REJECTED_RE.search(combined):
+    if _LLM_KEY_REJECTED_RE.search(message):
         return "credentials_rejected", {}
-    if _LLM_ENDPOINT_NOT_FOUND_RE.search(combined):
+    commands, builds = _customer_output(f"{message}\n{log_tail or ''}")
+    customer = [*commands, *builds]
+    if any(
+        _LLM_KEY_REJECTED_RE.search(part) or _LLM_MODEL_REFUSED_RE.search(part)
+        for part in customer
+    ):
+        return "credentials_rejected", {}
+    if any(_LLM_ENDPOINT_NOT_FOUND_RE.search(part) for part in customer):
         return "provider_endpoint_invalid", {}
-    env_match = _RUNTIME_MISSING_ENV_RE.search(combined)
-    if env_match and _is_valid_env_name(env_match.group(1)):
-        return "env_var_missing", validate_public_fields({"name": env_match.group(1)})
-    if _AGENT_IMPORT_ERROR_RE.search(combined):
+    for part in customer:
+        env_match = _RUNTIME_MISSING_ENV_RE.search(part)
+        if env_match and _is_valid_env_name(env_match.group(1)):
+            return "env_var_missing", validate_public_fields(
+                {"name": env_match.group(1)}
+            )
+    if any(_AGENT_IMPORT_ERROR_RE.search(part) for part in commands):
         return "agent_crashed_on_start", {}
     return None
 
