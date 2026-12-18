@@ -218,6 +218,7 @@ from model_hub.views.performance_report import (
     PerformanceReportApiView,
     PerformanceReportDetailApiView,
 )
+from model_hub.views.project_automation import ProjectAutomationRuleViewSet
 from model_hub.views.prompt_base_template import PromptBaseTemplateViewSet
 from model_hub.views.prompt_folder import PromptFolderViewSet
 from model_hub.views.prompt_labels import PromptLabelViewSet
@@ -395,6 +396,11 @@ router.register(
 )
 router.register(
     r"annotation-queues", AnnotationQueueViewSet, basename="annotation-queues"
+)
+router.register(
+    r"projects/(?P<project_id>[^/.]+)/automation-rules",
+    ProjectAutomationRuleViewSet,
+    basename="project-automation-rules",
 )
 router.register(r"scores", ScoreViewSet, basename="scores")
 router.register(
