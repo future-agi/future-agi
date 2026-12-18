@@ -1100,10 +1100,6 @@ def _cards_body(
                 marker = None
             elif marker and hib:
                 title = f"{row['name']} dropped after {_short_marker(marker['name'])}"
-        elif kind == "regression" and unit_ids is None:
-            # A count that jumped (falls short) marks the release it jumped
-            # at, as a drop does.
-            marker = _attributed_marker(project, lens, tid, release_span, measure_id)
         # Only a drop's card draws the goal: the other kinds' numbers are not
         # the measure the goal is set on.
         goal = fr["goal"] if kind in ("regression", "mix_changed") else None
