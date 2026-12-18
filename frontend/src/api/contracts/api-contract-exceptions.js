@@ -83,7 +83,6 @@ export const API_CONTRACT_EXCEPTIONS = Object.freeze({
     MODEL_HUB_EXPERIMENTS,
   "/model-hub/experiments/v2/{experiment_id}/frozen-results/{snapshot_id}/":
     MODEL_HUB_EXPERIMENTS,
-  "/model-hub/experiment-runs/{run_id}/traces/": MODEL_HUB_EXPERIMENTS,
   "/model-hub/datasets/{dataset_id}/trace-runs/": MODEL_HUB_DATASETS,
   "/model-hub/datasets/{dataset_id}/schema/": MODEL_HUB_DATASETS,
   "/model-hub/datasets/{dataset_id}/rows/{row_id}/": MODEL_HUB_DATASETS,

@@ -47,7 +47,10 @@ import TracesView from "src/sections/experiment-detail/traces/TracesView";
 
 let queryClient;
 
-function TestProviders({ children, initialEntries = ["/dashboard/develop/experiment/exp-1/paths"] }) {
+function TestProviders({
+  children,
+  initialEntries = ["/dashboard/develop/experiment/exp-1/paths"],
+}) {
   return (
     <QueryClientProvider client={queryClient}>
       <MemoryRouter initialEntries={initialEntries}>{children}</MemoryRouter>
@@ -81,7 +84,9 @@ describe("Unmocked PathsView + r4.js + axios endpoints", () => {
     expect(endpoints.develop.r4.runPaths).toBeUndefined();
 
     render(
-      <TestProviders initialEntries={["/dashboard/develop/experiment/exp-1/paths"]}>
+      <TestProviders
+        initialEntries={["/dashboard/develop/experiment/exp-1/paths"]}
+      >
         <PathsView
           datasetId="ds-1"
           experimentId="exp-1"
@@ -95,7 +100,9 @@ describe("Unmocked PathsView + r4.js + axios endpoints", () => {
     expect(screen.getByTestId("paths-not-in-release")).toHaveTextContent(
       /Not available in this release/i,
     );
-    expect(screen.getByRole("link", { name: /Open Matrix/i })).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: /Open Matrix/i }),
+    ).toBeInTheDocument();
 
     const pathsCalls = mockGet.mock.calls.filter(([url]) =>
       String(url).includes("/paths"),
@@ -118,7 +125,9 @@ describe("Unmocked PathsView + r4.js + axios endpoints", () => {
 
     try {
       render(
-        <TestProviders initialEntries={["/dashboard/develop/experiment/exp-1/paths"]}>
+        <TestProviders
+          initialEntries={["/dashboard/develop/experiment/exp-1/paths"]}
+        >
           <PathsView
             datasetId="ds-1"
             experimentId="exp-1"
@@ -140,8 +149,8 @@ describe("Unmocked PathsView + r4.js + axios endpoints", () => {
 });
 
 describe("Unmocked TracesView + experiment-run-traces.js + axios endpoints", () => {
-  it("invokes real /model-hub/experiment-runs/{run_id}/traces/ fallback and renders empty and unjoined states cleanly", async () => {
-    expect(generatedApi.experimentRunTracesList).toBeUndefined();
+  it("invokes real generated /model-hub/experiment-runs/{run_id}/traces/ client and renders empty and unjoined states cleanly", async () => {
+    expect(typeof generatedApi.experimentRunTracesList).toBe("function");
     expect(generatedApi.experimentRunRead).toBeUndefined();
 
     mockGet.mockResolvedValueOnce({
@@ -160,7 +169,9 @@ describe("Unmocked TracesView + experiment-run-traces.js + axios endpoints", () 
     });
 
     render(
-      <TestProviders initialEntries={["/dashboard/develop/experiment/exp-1/traces"]}>
+      <TestProviders
+        initialEntries={["/dashboard/develop/experiment/exp-1/traces"]}
+      >
         <TracesView experimentId="exp-1" runId="run-1" />
       </TestProviders>,
     );
@@ -171,9 +182,9 @@ describe("Unmocked TracesView + experiment-run-traces.js + axios endpoints", () 
       ),
     );
     expect(mockGet).toHaveBeenCalledWith(
-      "/model-hub/experiment-runs/run-1/traces/",
+      "/model-hub/experiment-runs/run-1/traces/?limit=100&offset=0",
       expect.objectContaining({
-        params: { limit: 100, offset: 0 },
+        signal: expect.any(AbortSignal),
       }),
     );
 
@@ -199,7 +210,9 @@ describe("Unmocked TracesView + experiment-run-traces.js + axios endpoints", () 
     });
 
     render(
-      <TestProviders initialEntries={["/dashboard/develop/experiment/exp-1/traces"]}>
+      <TestProviders
+        initialEntries={["/dashboard/develop/experiment/exp-1/traces"]}
+      >
         <TracesView experimentId="exp-1" runId="run-2" />
       </TestProviders>,
     );
@@ -253,7 +266,9 @@ describe("Unmocked TracesView + experiment-run-traces.js + axios endpoints", () 
     });
 
     render(
-      <TestProviders initialEntries={["/dashboard/develop/experiment/exp-1/traces"]}>
+      <TestProviders
+        initialEntries={["/dashboard/develop/experiment/exp-1/traces"]}
+      >
         <TracesView experimentId="exp-1" runId="run-3" />
       </TestProviders>,
     );
@@ -288,12 +303,14 @@ describe("Unmocked TracesView + experiment-run-traces.js + axios endpoints", () 
 describe("Unmocked ExperimentRunTracesPanel + experiment-run-traces.js + axios endpoints", () => {
   it("never calls unserved /model-hub/experiment-runs/{run_id}/ and renders empty, unjoined, and populated states without 404 load-error", async () => {
     expect(generatedApi.experimentRunRead).toBeUndefined();
-    expect(generatedApi.experimentRunTracesList).toBeUndefined();
+    expect(typeof generatedApi.experimentRunTracesList).toBe("function");
     expect(endpoints.develop.experimentRuns.detail).toBeUndefined();
 
     // 1. Empty state
     mockGet.mockImplementation((url) => {
-      if (url === "/model-hub/experiment-runs/run-empty/traces/") {
+      if (
+        url === "/model-hub/experiment-runs/run-empty/traces/?limit=50&offset=0"
+      ) {
         return Promise.resolve({
           data: {
             status: true,
@@ -334,9 +351,9 @@ describe("Unmocked ExperimentRunTracesPanel + experiment-run-traces.js + axios e
     ).not.toBeInTheDocument();
     expect(mockGet).toHaveBeenCalledTimes(1);
     expect(mockGet).toHaveBeenCalledWith(
-      "/model-hub/experiment-runs/run-empty/traces/",
+      "/model-hub/experiment-runs/run-empty/traces/?limit=50&offset=0",
       expect.objectContaining({
-        params: { limit: 50, offset: 0 },
+        signal: expect.any(AbortSignal),
       }),
     );
 
@@ -346,7 +363,10 @@ describe("Unmocked ExperimentRunTracesPanel + experiment-run-traces.js + axios e
 
     // 2. Unjoined state
     mockGet.mockImplementation((url) => {
-      if (url === "/model-hub/experiment-runs/run-unjoined/traces/") {
+      if (
+        url ===
+        "/model-hub/experiment-runs/run-unjoined/traces/?limit=50&offset=0"
+      ) {
         return Promise.resolve({
           data: {
             status: true,
@@ -405,9 +425,9 @@ describe("Unmocked ExperimentRunTracesPanel + experiment-run-traces.js + axios e
     ).not.toBeInTheDocument();
     expect(mockGet).toHaveBeenCalledTimes(1);
     expect(mockGet).toHaveBeenCalledWith(
-      "/model-hub/experiment-runs/run-unjoined/traces/",
+      "/model-hub/experiment-runs/run-unjoined/traces/?limit=50&offset=0",
       expect.objectContaining({
-        params: { limit: 50, offset: 0 },
+        signal: expect.any(AbortSignal),
       }),
     );
 
@@ -417,7 +437,9 @@ describe("Unmocked ExperimentRunTracesPanel + experiment-run-traces.js + axios e
 
     // 3. Populated state
     mockGet.mockImplementation((url) => {
-      if (url === "/model-hub/experiment-runs/run-pop/traces/") {
+      if (
+        url === "/model-hub/experiment-runs/run-pop/traces/?limit=50&offset=0"
+      ) {
         return Promise.resolve({
           data: {
             status: true,
@@ -469,9 +491,9 @@ describe("Unmocked ExperimentRunTracesPanel + experiment-run-traces.js + axios e
     ).not.toBeInTheDocument();
     expect(mockGet).toHaveBeenCalledTimes(1);
     expect(mockGet).toHaveBeenCalledWith(
-      "/model-hub/experiment-runs/run-pop/traces/",
+      "/model-hub/experiment-runs/run-pop/traces/?limit=50&offset=0",
       expect.objectContaining({
-        params: { limit: 50, offset: 0 },
+        signal: expect.any(AbortSignal),
       }),
     );
   });
@@ -496,9 +518,9 @@ describe("Unmocked ExperimentRunTracesPanel + experiment-run-traces.js + axios e
     );
     expect(mockGet).toHaveBeenCalledTimes(1);
     expect(mockGet).toHaveBeenCalledWith(
-      "/model-hub/experiment-runs/run-err/traces/",
+      "/model-hub/experiment-runs/run-err/traces/?limit=50&offset=0",
       expect.objectContaining({
-        params: { limit: 50, offset: 0 },
+        signal: expect.any(AbortSignal),
       }),
     );
   });

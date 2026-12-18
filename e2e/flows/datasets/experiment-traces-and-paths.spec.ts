@@ -10,50 +10,99 @@ const UI_READY = 60_000;
 type Envelope<T> = { result: T };
 
 const SEED_SCRIPT = `
-import hashlib, json, os
+import json, os, uuid
 os.environ.setdefault("DJANGO_SETTINGS_MODULE", "tfc.settings.settings")
 import django
 django.setup()
-from model_hub.models.choices import StatusType
-from model_hub.models.dataset_versions import DatasetVersion, DatasetVersionItem
-from model_hub.models.develop_dataset import Dataset
-from model_hub.models.experiments import ExperimentRun, ExperimentsTable
+from accounts.models.user import User
+from model_hub.models.choices import SourceChoices, StatusType
+from model_hub.models.develop_dataset import Column, Dataset
+from model_hub.models.experiments import (
+    ExperimentDatasetTable,
+    ExperimentPromptConfig,
+    ExperimentRun,
+    ExperimentsTable,
+)
+from model_hub.models.run_prompt import PromptTemplate, PromptVersion
+from model_hub.services.dataset_snapshot import create_dataset_snapshot
+from model_hub.services.native_run_binding import bind_native_run
+from tfc.middleware.workspace_context import workspace_context
 
 args = json.loads(os.environ["SEED_ARGS"])
-dataset = Dataset.no_workspace_objects.get(id=args["datasetId"])
-version = DatasetVersion.no_workspace_objects.create(
-    dataset=dataset,
-    organization_id=args["organizationId"],
-    workspace_id=args["workspaceId"],
-)
-example = DatasetVersionItem.no_workspace_objects.create(
-    dataset_version=version,
-    input={"prompt": "hello"},
-)
-experiment = ExperimentsTable.no_workspace_objects.create(
-    name="e2e-traces-paths-" + args["suffix"],
-    dataset=dataset,
-    user_id=dataset.user_id,
-    status=StatusType.COMPLETED.value,
-)
-identities = [{"example_id": str(example.example_id), "trial_number": 1}]
-plan_hash = hashlib.sha256(
-    json.dumps(identities, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
-).hexdigest()
-run = ExperimentRun.no_workspace_objects.create(
-    experiment=experiment,
-    dataset_version=version,
-    task_kind="prompt",
-    status=ExperimentRun.Status.COMPLETED,
-    metadata={
-        "name": "Traceable Run",
-        "_futureagi_run_write": {"plan": {"identities": identities, "plan_hash": plan_hash}},
-    },
-)
+dataset = Dataset.no_workspace_objects.select_related("organization", "workspace").get(id=args["datasetId"])
+user = User.objects.get(id=dataset.user_id)
+with workspace_context(dataset.workspace, organization=dataset.organization, user=user):
+    prompt_template = PromptTemplate.no_workspace_objects.create(
+        name="e2e-traces-paths-tpl-" + args["suffix"],
+        organization=dataset.organization,
+        workspace=dataset.workspace,
+    )
+    prompt_version = PromptVersion.no_workspace_objects.create(
+        original_template=prompt_template,
+        template_version="v1",
+        prompt_config_snapshot={
+            "messages": [{"role": "user", "content": [{"type": "text", "text": "Hello"}]}],
+            "configuration": {},
+        },
+        variable_names={},
+    )
+    experiment = ExperimentsTable.no_workspace_objects.create(
+        name="e2e-traces-paths-" + args["suffix"],
+        dataset=dataset,
+        user_id=dataset.user_id,
+        status=StatusType.COMPLETED.value,
+    )
+    snapshot, _columns, _row_map = create_dataset_snapshot(
+        dataset, experiment, native_identity=True
+    )
+    variant = ExperimentDatasetTable.no_workspace_objects.create(
+        name="Traceable Run",
+        experiment=experiment,
+    )
+    ExperimentPromptConfig.no_workspace_objects.create(
+        experiment_dataset=variant,
+        prompt_version=prompt_version,
+        prompt_template=prompt_template,
+        name="Traceable Run",
+        model="gpt-4o-mini",
+        model_params={"temperature": 0.2},
+    )
+    output_column = Column.no_workspace_objects.create(
+        dataset=snapshot,
+        name="output-traceable",
+        data_type="text",
+        source=SourceChoices.EXPERIMENT.value,
+        source_id=str(variant.id),
+    )
+    variant.columns.add(output_column)
+    run = bind_native_run(
+        dataset=dataset,
+        experiment=experiment,
+        variant=variant,
+        output_column=output_column,
+        created_by=user,
+        execution_id=uuid.uuid4(),
+        effective_settings={"trials": 1, "concurrency": 1},
+    )
+    ExperimentRun.no_workspace_objects.filter(pk=run.id).update(
+        status=ExperimentRun.Status.COMPLETED
+    )
 print(json.dumps({
     "experimentId": str(experiment.id),
     "runId": str(run.id),
+    "promptTemplateId": str(prompt_template.id),
 }))
+`;
+
+const CLEANUP_TEMPLATE_SCRIPT = `
+import json, os
+os.environ.setdefault("DJANGO_SETTINGS_MODULE", "tfc.settings.settings")
+import django
+django.setup()
+from model_hub.models.run_prompt import PromptTemplate
+
+args = json.loads(os.environ["CLEANUP_ARGS"])
+PromptTemplate.no_workspace_objects.filter(id=args["promptTemplateId"]).update(deleted=True)
 `;
 
 test('DATA-E2E-013: experiment Traces and Paths routes load the canonical run catalog and render honest empty states', {
@@ -63,7 +112,7 @@ test('DATA-E2E-013: experiment Traces and Paths routes load the canonical run ca
     area: 'datasets',
     userGoal: 'A user who opens the Traces and Paths tabs of a V2 experiment sees the experiment run catalog load cleanly, selects the run on Traces with an honest unrecorded-trace empty state, and opens Paths with no catalog-unavailable error.',
     steps: [
-      'seed a dataset via create-dataset-manually and a completed V2 experiment with a persisted ExperimentRun in the actor organization and workspace',
+      'seed a dataset via create-dataset-manually and a completed V2 native experiment with a bound NativeRunBinding and ExperimentRun in the actor organization and workspace',
       'sign in through the sign-in page',
       'open /dashboard/develop/experiment/<experimentId>/traces and verify GET /model-hub/experiments/v2/<experimentId>/, GET /model-hub/datasets/<datasetId>/runs/, and GET /model-hub/experiment-runs/<runId>/traces/ answer 200',
       'verify the run selector (traces-run-select) is populated with the seeded run and the honest unrecorded-trace empty state (run-traces-empty) is visible',
@@ -71,7 +120,7 @@ test('DATA-E2E-013: experiment Traces and Paths routes load the canonical run ca
       'delete the seeded dataset and confirm cleanup in Postgres',
     ],
     backendChecks: [
-      'model_hub_experiments_table and model_hub_experimentrun rows exist in Postgres for the seeded dataset before opening the routes',
+      'model_hub_experiments_table, model_hub_experimentrun, and model_hub_native_run_binding rows exist in Postgres for the seeded dataset before opening the routes',
       'GET /model-hub/experiments/v2/<experimentId>/, GET /model-hub/datasets/<datasetId>/runs/, and GET /model-hub/experiment-runs/<runId>/traces/ return HTTP 200',
       'delete_dataset marks the seeded model_hub_dataset row deleted=true after the route checks',
     ],
@@ -89,7 +138,7 @@ test('DATA-E2E-013: experiment Traces and Paths routes load the canonical run ca
   });
   const datasetId = created.result.dataset_id;
   const container = resolveBackendContainer();
-  const stdout = runDocker(`Seed experiment and run in ${container}`, [
+  const stdout = runDocker(`Seed experiment and bound native run in ${container}`, [
     'exec',
     '-e',
     `SEED_ARGS=${JSON.stringify({
@@ -103,9 +152,10 @@ test('DATA-E2E-013: experiment Traces and Paths routes load the canonical run ca
     '-c',
     `cd /app/backend && PYTHONPATH=/app/backend python -c '${SEED_SCRIPT}'`,
   ]);
-  const { experimentId, runId } = JSON.parse(stdout.trim().split('\n').pop() ?? '') as {
+  const { experimentId, runId, promptTemplateId } = JSON.parse(stdout.trim().split('\n').pop() ?? '') as {
     experimentId: string;
     runId: string;
+    promptTemplateId: string;
   };
 
   try {
@@ -150,6 +200,15 @@ test('DATA-E2E-013: experiment Traces and Paths routes load the canonical run ca
     await expect(page.getByTestId('error-state')).toHaveCount(0);
   } finally {
     await actor.api.request('delete', DELETE_DATASET, { data: { dataset_ids: [datasetId] } });
+    runDocker(`Clean up seeded prompt template in ${container}`, [
+      'exec',
+      '-e',
+      `CLEANUP_ARGS=${JSON.stringify({ promptTemplateId })}`,
+      container,
+      'sh',
+      '-c',
+      `cd /app/backend && PYTHONPATH=/app/backend python -c '${CLEANUP_TEMPLATE_SCRIPT}'`,
+    ]);
     const remaining = await probe.pg<{ id: string }>(
       'SELECT id FROM model_hub_dataset WHERE id = $1 AND NOT deleted',
       [datasetId],

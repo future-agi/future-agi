@@ -685,3 +685,126 @@ def test_experiment_run_traces_url_route_resolves_and_serves_run_traces(
     assert body["traces"] == []
     assert body["not_joined"] == []
     assert body["items_with_trace"] == 0
+
+
+@pytest.mark.django_db
+def test_bound_native_prompt_run_on_manual_dataset_serves_detail_runs_and_traces(
+    auth_client,
+    user,
+):
+    from model_hub.models.choices import SourceChoices, StatusType
+    from model_hub.models.develop_dataset import Column, Dataset
+    from model_hub.models.experiments import (
+        ExperimentDatasetTable,
+        ExperimentPromptConfig,
+        ExperimentRun,
+        ExperimentsTable,
+    )
+    from model_hub.models.run_prompt import PromptTemplate, PromptVersion
+    from model_hub.services.dataset_snapshot import create_dataset_snapshot
+    from model_hub.services.native_run_binding import bind_native_run
+    from tfc.middleware.workspace_context import workspace_context
+
+    created = auth_client.post(
+        "/model-hub/develops/create-dataset-manually/",
+        {
+            "dataset_name": f"manual-traces-catalog-{uuid.uuid4().hex[:8]}",
+            "number_of_rows": 1,
+            "number_of_columns": 1,
+        },
+        format="json",
+    )
+    assert created.status_code == 200, created.content
+    dataset_id = created.json()["result"]["dataset_id"]
+
+    dataset = Dataset.no_workspace_objects.select_related(
+        "organization", "workspace"
+    ).get(id=dataset_id)
+    with workspace_context(
+        dataset.workspace, organization=dataset.organization, user=user
+    ):
+        prompt_template = PromptTemplate.no_workspace_objects.create(
+            name=f"manual-traces-tpl-{uuid.uuid4().hex[:8]}",
+            organization=dataset.organization,
+            workspace=dataset.workspace,
+        )
+        prompt_version = PromptVersion.no_workspace_objects.create(
+            original_template=prompt_template,
+            template_version="v1",
+            prompt_config_snapshot={
+                "messages": [
+                    {"role": "user", "content": [{"type": "text", "text": "Hello"}]}
+                ],
+                "configuration": {},
+            },
+            variable_names={},
+        )
+        experiment = ExperimentsTable.no_workspace_objects.create(
+            name=f"manual-traces-exp-{uuid.uuid4().hex[:8]}",
+            dataset=dataset,
+            user_id=dataset.user_id,
+            status=StatusType.COMPLETED.value,
+        )
+        snapshot, _columns, _row_map = create_dataset_snapshot(
+            dataset, experiment, native_identity=True
+        )
+        variant = ExperimentDatasetTable.no_workspace_objects.create(
+            name="Traceable Run",
+            experiment=experiment,
+        )
+        ExperimentPromptConfig.no_workspace_objects.create(
+            experiment_dataset=variant,
+            prompt_version=prompt_version,
+            prompt_template=prompt_template,
+            name="Traceable Run",
+            model="gpt-4o-mini",
+            model_params={"temperature": 0.2},
+        )
+        output_column = Column.no_workspace_objects.create(
+            dataset=snapshot,
+            name="output-traceable",
+            data_type="text",
+            source=SourceChoices.EXPERIMENT.value,
+            source_id=str(variant.id),
+        )
+        variant.columns.add(output_column)
+        run = bind_native_run(
+            dataset=dataset,
+            experiment=experiment,
+            variant=variant,
+            output_column=output_column,
+            created_by=user,
+            execution_id=uuid.uuid4(),
+            effective_settings={"trials": 1, "concurrency": 1},
+        )
+        ExperimentRun.no_workspace_objects.filter(pk=run.id).update(
+            status=ExperimentRun.Status.COMPLETED
+        )
+
+    detail_resp = auth_client.get(f"/model-hub/experiments/v2/{experiment.id}/")
+    assert detail_resp.status_code == 200, detail_resp.content
+    assert detail_resp.json()["result"]["dataset_id"] == str(dataset.id)
+
+    runs_resp = auth_client.get(
+        f"/model-hub/datasets/{dataset.id}/runs/",
+        {
+            "limit": 500,
+            "include": "config,lineage",
+            "experiment_id": str(experiment.id),
+            "offset": 0,
+        },
+    )
+    assert runs_resp.status_code == 200, runs_resp.content
+    runs_result = runs_resp.json()["result"]
+    assert runs_result["count"] == 1
+    assert runs_result["results"][0]["run_id"] == str(run.id)
+
+    traces_resp = auth_client.get(
+        f"/model-hub/experiment-runs/{run.id}/traces/",
+        {"limit": 100, "offset": 0},
+    )
+    assert traces_resp.status_code == 200, traces_resp.content
+    traces_result = traces_resp.json()["result"]
+    assert traces_result["run_id"] == str(run.id)
+    assert traces_result["traces"] == []
+    assert traces_result["items_with_trace"] == 0
