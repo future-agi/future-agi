@@ -156,9 +156,10 @@ describe("Run prompt drawer on a phone", () => {
     expect(cssPx(form.style.width, 390)).toBeLessThanOrEqual(390);
     expect(cssPx(form.style.width, 900)).toBe(650);
     expect(cssPx(form.style.width, 1440)).toBe(650);
-    // Nothing else on the paper holds it wider on a phone.
+    // Nothing else on the paper holds it wider on a phone (SideDrawer
+    // sets a fixed size by default, so RunPrompt explicitly overrides to auto).
     const rules = rulesOf(paper);
     expect(rules.base["min-width"]).toBeUndefined();
-    expect(rules.base.width).toBeUndefined();
+    expect(rules.base.width).toBe("auto");
   });
 });

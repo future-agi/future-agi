@@ -6,10 +6,10 @@ export function tooltip(theme) {
         tooltip: {
           backgroundColor: theme.palette.background.inverse,
           color: theme.palette.mode === "dark" ? "#18181B" : "#FAFAFA",
-          fontSize: 9,
-          lineHeight: "14px",
+          fontSize: 11,
+          lineHeight: "16px",
           fontWeight: 400,
-          padding: "2px 6px",
+          padding: "4px 8px",
           borderRadius: 4,
           maxWidth: 240,
           // Hover card: rich content (breakdowns, previews, small tables) on the
@@ -21,7 +21,7 @@ export function tooltip(theme) {
             border: `1px solid ${theme.palette.border?.default || theme.palette.divider}`,
             boxShadow: theme.customShadows?.dropdown,
             borderRadius: 8,
-            padding: 8,
+            padding: 12,
             maxWidth: 400,
             "& .MuiTooltip-arrow": {
               color: theme.palette.background.paper,

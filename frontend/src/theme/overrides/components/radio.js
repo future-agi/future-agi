@@ -6,8 +6,8 @@ export function radio(theme) {
     MuiFormControlLabel: {
       styleOverrides: {
         label: {
-          fontSize: 10,
-          lineHeight: "15px",
+          fontSize: 12,
+          lineHeight: "18px",
         },
       },
     },
@@ -18,7 +18,7 @@ export function radio(theme) {
           padding: theme.spacing(1),
           // Same unchecked outline as the checkbox: 3:1 on every surface.
           color: theme.palette.action.active,
-          "& .MuiSvgIcon-root": { fontSize: 15 },
+          "& .MuiSvgIcon-root": { fontSize: 18 },
           "&.Mui-checked": {
             color: theme.palette.control.checked,
           },

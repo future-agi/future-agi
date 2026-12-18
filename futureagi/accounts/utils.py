@@ -15,7 +15,7 @@ import structlog
 from django.conf import settings
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
-from django.db import close_old_connections, transaction
+from django.db import DatabaseError, close_old_connections, transaction
 from django.db.models import Q
 from django.db.models.functions import Lower
 from django.utils import timezone
@@ -478,6 +478,17 @@ def first_signup(data, mode=None, telemetry_source="web", *, seed_demo_data=True
             seed_selfhost_defaults()
         except Exception:  # noqa: BLE001 - rollout seeding must not block signup
             logger.warning("omega_rollout_signup_seed_failed", exc_info=True)
+        from agentcc.services.config_push import OrgConfigRejected
+        from agentcc.services.org_config_service import seed_selfhost_mcp_default
+
+        try:
+            seed_selfhost_mcp_default(organization)
+        except (DatabaseError, OrgConfigRejected, ValueError):
+            logger.warning(
+                "agentcc_selfhost_mcp_seed_failed",
+                org_id=str(organization.id),
+                exc_info=True,
+            )
         user.save()
 
         # Create OrganizationMembership for RBAC (1-user-1-org invariant)
@@ -504,23 +515,6 @@ def first_signup(data, mode=None, telemetry_source="web", *, seed_demo_data=True
             create_organization_subscription_if_not_exists(organization)
         except ImportError:
             pass
-
-        # Seed MCP enabled by default on self-hosted org signup so tool
-        # servers start usable without manual intervention.
-        if not is_cloud:
-            try:
-                from agentcc.models.org_config import AgentccOrgConfig
-
-                with transaction.atomic():
-                    if not AgentccOrgConfig.no_workspace_objects.filter(
-                        organization=organization
-                    ).exists():
-                        AgentccOrgConfig.no_workspace_objects.create(
-                            organization=organization,
-                            mcp={"enabled": True},
-                        )
-            except Exception:  # noqa: BLE001 - MCP default seeding must not block signup
-                logger.warning("selfhost_mcp_signup_seed_failed", exc_info=True)
     else:
         raise DRFValidationError(serializer.errors)
 

@@ -49,8 +49,8 @@ export default function InertNavItem({ title, icon, info, mini = false }) {
             alignItems: "center",
             justifyContent: "center",
             flexShrink: 0,
-            width: 16,
-            height: 16,
+            width: 20,
+            height: 20,
           }}
         >
           {icon}
@@ -87,9 +87,9 @@ export default function InertNavItem({ title, icon, info, mini = false }) {
                 }
               : {
                   // One line, like every other sidebar row.
-                  fontSize: 10,
+                  fontSize: 12,
                   fontWeight: 400,
-                  lineHeight: "16px",
+                  lineHeight: "20px",
                   whiteSpace: "nowrap",
                   overflow: "hidden",
                   textOverflow: "ellipsis",
@@ -105,9 +105,9 @@ export default function InertNavItem({ title, icon, info, mini = false }) {
             sx={{
               display: "block",
               maxWidth: "100%",
-              fontSize: mini ? 11 : 9,
+              fontSize: 11,
               fontWeight: 400,
-              lineHeight: "14px",
+              lineHeight: mini ? "14px" : "16px",
               textAlign: mini ? "center" : "left",
               textTransform: "none",
               // Readable in full: the line wraps, never clips or truncates.

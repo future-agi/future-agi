@@ -168,7 +168,7 @@ describe("console off page", () => {
       within(gateway).getByRole("link", { name: "gateway setup guide" }),
     ).toHaveAttribute(
       "href",
-      "https://github.com/future-agi/future-agi/blob/main/INSTALLATION.md#omega-gateway-optional",
+      "https://github.com/future-agi/future-agi/blob/main/INSTALLATION.md#sandboxes-on-omega-ee-optional",
     );
     expect(admission).toHaveTextContent(
       'Then admit your organization to each product. In the API container, staff holding omega_rollout.operate_rollout runs python manage.py omega_rollout allow sandboxes --org <organization id> --cohort staff --actor <their email> --reason "...". Until then, Sandboxes says the organization isn\'t admitted.',

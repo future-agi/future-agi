@@ -5,8 +5,8 @@ export function svgIcon() {
     MuiSvgIcon: {
       styleOverrides: {
         fontSizeLarge: {
-          width: 28,
-          height: 28,
+          width: 32,
+          height: 32,
           fontSize: "inherit",
         },
       },

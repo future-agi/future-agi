@@ -9,7 +9,6 @@ import Typography from "@mui/material/Typography";
 import { alpha, useTheme } from "@mui/material/styles";
 import { enqueueSnackbar } from "notistack";
 
-import axios, { endpoints } from "src/utils/axios";
 import { useResponsive } from "src/hooks/use-responsive";
 import { typography } from "src/theme/typography";
 import { DIRECT_PROVIDER_CALL_NOTICE } from "src/components/custom-model-dropdown/KeysHelper";
@@ -33,6 +32,11 @@ import {
   isSavedButNotApplied,
   useRemoveProvider,
 } from "./hooks/useGatewayConfig";
+import {
+  formatProviderTestError,
+  summarizeProviderRowTestResult,
+  useTestProviderCredential,
+} from "./hooks/useTestProviderCredential";
 import { fromControl } from "./grid-events";
 import FaIcon from "./ui/FaIcon";
 import { maskedKey } from "./maskedKey";
@@ -110,7 +114,9 @@ function ProviderCell({ data }) {
           lineHeight: 1.2,
         }}
       >
-        <Box sx={{ display: "flex", alignItems: "center", gap: 0.75, minWidth: 0 }}>
+        <Box
+          sx={{ display: "flex", alignItems: "center", gap: 0.75, minWidth: 0 }}
+        >
           <Typography
             typography="s1"
             fontWeight="fontWeightMedium"
@@ -137,7 +143,14 @@ function ProviderCell({ data }) {
             {preview}
           </Typography>
         </Box>
-        <Box sx={{ display: "flex", alignItems: "center", gap: 0.5, overflow: "hidden" }}>
+        <Box
+          sx={{
+            display: "flex",
+            alignItems: "center",
+            gap: 0.5,
+            overflow: "hidden",
+          }}
+        >
           {SHARED_BYOK_SURFACES.map((surface) => (
             <Box
               key={surface}
@@ -168,7 +181,7 @@ function ProviderCell({ data }) {
 ProviderCell.propTypes = { data: PropTypes.object.isRequired };
 
 // The status the providers read derives from the org's own requests, plus any
-// live connectivity probe result (200 OK · XXms).
+// live connectivity probe result (e.g. Connected · XXms or Refused · XXms).
 function StatusCell({ data, context }) {
   const theme = useTheme();
   const isDark = theme.palette.mode === "dark";
@@ -211,7 +224,7 @@ function StatusCell({ data, context }) {
           }}
           title={testResult.detail}
         >
-          {testResult.ok ? `200 OK · ${testResult.ms}ms` : testResult.label}
+          {testResult.label}
         </Box>
       ) : (
         <GatewayStatusChip tone={status.tone} label={status.label} />
@@ -244,6 +257,27 @@ function ActionsCell({ data, context }) {
   };
   const { canWrite, testingId, onTest, onOpen, onEdit, onRemove } = context;
   const testing = testingId === data.name;
+  const credentialId = canWrite ? data?.config?.id : null;
+  const testButton = (
+    <Button
+      size="small"
+      variant="outlined"
+      color="inherit"
+      aria-label={`Test provider ${data.name}`}
+      data-testid={`test-provider-${data.name}`}
+      disabled={!canWrite || !credentialId || testing}
+      onClick={stop(onTest)}
+      sx={{
+        minWidth: 0,
+        px: 1,
+        py: 0.25,
+        lineHeight: 1.4,
+        borderColor: "divider",
+      }}
+    >
+      {testing ? <CircularProgress size={12} /> : "Test"}
+    </Button>
+  );
 
   const adminIcon = (label, icon, onClick) => {
     const button = (
@@ -267,26 +301,19 @@ function ActionsCell({ data, context }) {
     <Box
       sx={{ display: "flex", alignItems: "center", height: "100%", gap: 0.5 }}
     >
-      <Tooltip title="Verify live provider connectivity">
-        <Button
-          size="small"
-          variant="outlined"
-          color="inherit"
-          aria-label={`Test provider ${data.name}`}
-          data-testid={`test-provider-${data.name}`}
-          disabled={testing}
-          onClick={stop(onTest)}
-          sx={{
-            minWidth: 0,
-            px: 1,
-            py: 0.25,
-            lineHeight: 1.4,
-            borderColor: "divider",
-          }}
+      {canWrite ? (
+        <Tooltip
+          title={
+            credentialId
+              ? "Verify live provider connectivity"
+              : "Saved credential ID unavailable"
+          }
         >
-          {testing ? <CircularProgress size={12} /> : "Test"}
-        </Button>
-      </Tooltip>
+          <span>{testButton}</span>
+        </Tooltip>
+      ) : (
+        <GatewayAdminOnly allowed={false}>{testButton}</GatewayAdminOnly>
+      )}
       <Tooltip title="Details">
         <IconButton
           size="small"
@@ -333,6 +360,7 @@ export default function ProviderList({
   const [testingId, setTestingId] = useState(null);
   const [testResults, setTestResults] = useState({});
   const removeProvider = useRemoveProvider();
+  const { mutateAsync: testCredential } = useTestProviderCredential();
   const isPhone = useResponsive("down", "sm");
   const stacked = useCardLayout();
 
@@ -357,40 +385,29 @@ export default function ProviderList({
 
   const handleTest = useCallback(
     async (row) => {
-      if (testingId) return;
+      const credentialId = canWrite ? row?.config?.id : null;
+      if (!credentialId || testingId) return;
       setTestingId(row.name);
       const started = performance.now();
       try {
-        const { data } = await axios.post(
-          endpoints.gateway.providerCredentials.fetchModels,
-          {
-            provider_name: row.name,
-            ...(row.baseUrl ? { base_url: row.baseUrl } : {}),
-            ...(row.apiFormat ? { api_format: row.apiFormat } : {}),
-          },
-          { timeout: 30000 },
-        );
-        const res = data?.result;
+        const result = await testCredential(credentialId);
         const ms = Math.max(1, Math.round(performance.now() - started));
-        const count = Array.isArray(res?.models)
-          ? res.models.length
-          : row.models?.length ?? 0;
+        const summary = summarizeProviderRowTestResult(result, ms);
         setTestResults((prev) => ({
           ...prev,
           [row.name]: {
-            ok: true,
+            ok: summary.ok,
             ms,
-            label: `200 OK · ${ms}ms`,
-            detail: `Connected (${count} models reachable)`,
+            label: summary.label,
+            detail: summary.detail,
           },
         }));
-        enqueueSnackbar(
-          `${row.displayName}: 200 OK (${ms}ms · ${count} models)`,
-          { variant: "success" },
-        );
+        enqueueSnackbar(`${row.displayName}: ${summary.snackbar}`, {
+          variant: summary.variant,
+        });
       } catch (err) {
         const ms = Math.max(1, Math.round(performance.now() - started));
-        const detail = err?.message || "Connection check failed";
+        const detail = formatProviderTestError(err);
         setTestResults((prev) => ({
           ...prev,
           [row.name]: {
@@ -400,12 +417,14 @@ export default function ProviderList({
             detail,
           },
         }));
-        enqueueSnackbar(`${row.displayName}: ${detail}`, { variant: "warning" });
+        enqueueSnackbar(`${row.displayName}: ${detail}`, {
+          variant: "warning",
+        });
       } finally {
         setTestingId(null);
       }
     },
-    [testingId],
+    [canWrite, testingId, testCredential],
   );
 
   const columnDefs = useMemo(

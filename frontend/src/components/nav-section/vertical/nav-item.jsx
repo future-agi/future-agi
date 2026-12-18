@@ -36,6 +36,7 @@ const NavItem = forwardRef(
       disabled,
       disabledTooltip,
       caption,
+      tooltip,
       roles,
       //
       open,
@@ -60,7 +61,25 @@ const NavItem = forwardRef(
     const inLink = !hasChild && !disabled;
     // A row is 24 px in the desktop sidebar; the phone drawer asks for a
     // taller row (rowHeight) so each one is a full tap target.
-    const linkHeight = rowHeight ? `${rowHeight}px` : "20px";
+    const linkHeight = rowHeight ? `${rowHeight}px` : "24px";
+
+    // `tooltip`: what the item opens, on hover only (no caption line). It
+    // describes the link, which keeps its title as its name. A title the row
+    // cuts off leads it, whole.
+    const withTooltip = (link) =>
+      tooltip ? (
+        <CustomTooltip
+          show
+          describeChild
+          title={titleTooltip ? `${titleTooltip} · ${tooltip}` : tooltip}
+          placement="right"
+          arrow
+        >
+          {link}
+        </CustomTooltip>
+      ) : (
+        link
+      );
 
     const renderContent = (
       <StyledNavItem
@@ -239,7 +258,9 @@ const NavItem = forwardRef(
         </Link>,
       );
 
-    return withTitleTooltip(
+    // The link takes one tooltip, never two nested: what it opens when the
+    // item has a `tooltip`, else its whole title while the row cuts it off.
+    return (tooltip ? withTooltip : withTitleTooltip)(
       <Link
         component={RouterLink}
         href={path}
@@ -276,6 +297,7 @@ NavItem.propTypes = {
   disabledTooltip: PropTypes.string,
   hasChild: PropTypes.bool,
   caption: PropTypes.string,
+  tooltip: PropTypes.string,
   externalLink: PropTypes.bool,
   currentRole: PropTypes.string,
   roles: PropTypes.arrayOf(PropTypes.string),
@@ -321,15 +343,15 @@ const StyledNavItem = styled(ListItemButton, {
       }),
     },
     icon: {
-      width: 12,
-      height: 12,
+      width: 14,
+      height: 14,
       flexShrink: 0,
       color: active ? theme.palette.text.primary : theme.palette.action.active,
     },
     label: {
       ...noWrapStyles,
-      fontSize: "10px",
-      lineHeight: "16px",
+      fontSize: "12px",
+      lineHeight: "20px",
       fontWeight: 400,
       textTransform: "none",
     },
@@ -361,16 +383,16 @@ const StyledNavItem = styled(ListItemButton, {
     // Root item
     ...(!subItem && {
       ...baseStyles.item,
-      minHeight: 20,
+      minHeight: 24,
       "& .icon": {
         ...baseStyles.icon,
         "& > span": {
-          height: "12px",
-          width: "12px",
+          height: "14px",
+          width: "14px",
         },
         "& svg": {
-          width: "12px",
-          height: "12px",
+          width: "14px",
+          height: "14px",
         },
       },
       "& .sub-icon": {
@@ -412,7 +434,7 @@ const StyledNavItem = styled(ListItemButton, {
     // Sub item
     ...(subItem && {
       ...baseStyles.item,
-      minHeight: 20,
+      minHeight: 24,
       "& .icon": {
         ...baseStyles.icon,
 

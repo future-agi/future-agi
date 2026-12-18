@@ -60,10 +60,10 @@ export function dsFoundation(theme) {
         }),
         input: {
           ...type.body_sm,
-          padding: "4px 8px",
+          padding: "6px 12px",
           "&::placeholder": placeholder,
         },
-        inputSizeSmall: { padding: "4px 8px" },
+        inputSizeSmall: { padding: "6px 10px" },
       },
     },
     MuiInputLabel: { styleOverrides: { outlined: { "&&&": type.label_md } } },
@@ -93,13 +93,13 @@ export function dsFoundation(theme) {
         root: {
           ...type.body_sm,
           height: dsSize.row.default,
-          paddingTop: 4,
-          paddingBottom: 4,
+          paddingTop: 6,
+          paddingBottom: 7,
         },
         sizeSmall: {
           height: dsSize.row.compact,
-          paddingTop: 2,
-          paddingBottom: 4,
+          paddingTop: 4,
+          paddingBottom: 5,
         },
         head: {
           ...type.label_md,
@@ -107,7 +107,7 @@ export function dsFoundation(theme) {
           paddingTop: 0,
           paddingBottom: 0,
         },
-        paddingCheckbox: { "& .MuiCheckbox-root": { padding: 2 } },
+        paddingCheckbox: { "& .MuiCheckbox-root": { padding: 4 } },
       },
     },
     MuiDataGrid: {
@@ -121,7 +121,7 @@ export function dsFoundation(theme) {
       styleOverrides: {
         root: {
           minHeight: dsSize.control.lg,
-          padding: "2px 8px",
+          padding: "4px 12px",
           borderBottom: `1px solid ${p.border.default}`,
         },
         title: type.title_xs,
@@ -130,7 +130,7 @@ export function dsFoundation(theme) {
     },
     MuiCardContent: {
       styleOverrides: {
-        root: { padding: 8, "&:last-child": { paddingBottom: 8 } },
+        root: { padding: 12, "&:last-child": { paddingBottom: 12 } },
       },
     },
     MuiDialogTitle: { styleOverrides: { root: type.title_sm } },

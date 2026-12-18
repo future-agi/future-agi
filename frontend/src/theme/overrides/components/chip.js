@@ -79,30 +79,30 @@ export function chip(theme) {
     const size =
       ownerState.size === "small"
         ? {
-            height: 17,
-            [`& .${chipClasses.label}`]: { paddingLeft: 4, paddingRight: 4 },
-          }
-        : {
             height: 20,
             [`& .${chipClasses.label}`]: { paddingLeft: 6, paddingRight: 6 },
+          }
+        : {
+            height: 24,
+            [`& .${chipClasses.label}`]: { paddingLeft: 8, paddingRight: 8 },
           };
 
     return [
       {
-        fontSize: 9,
-        lineHeight: "14px",
+        fontSize: 11,
+        lineHeight: "16px",
         fontWeight: 500,
         borderRadius: 4,
         [`& .${chipClasses.icon}`]: {
-          width: 10,
-          height: 10,
-          marginLeft: 4,
+          width: 12,
+          height: 12,
+          marginLeft: 6,
           marginRight: -2,
         },
         [`& .${chipClasses.deleteIcon}`]: {
-          width: 12,
-          height: 12,
-          marginRight: 2,
+          width: 14,
+          height: 14,
+          marginRight: 4,
           opacity: 0.6,
           color: "currentColor",
           "&:hover": { opacity: 1, color: "currentColor" },

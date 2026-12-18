@@ -29,7 +29,7 @@ const endpointRegistryPath = path.join(
 const MAX_UNMARKED_UNCONTRACTED_REGISTRY_PATHS = 0;
 const MAX_RAW_REGISTRY_PATHS = 0;
 const MAX_CONTRACT_EXCEPTION_REGISTRY_PATHS = 34;
-const MAX_CONTRACT_EXCEPTION_SURFACE_PATHS = 72;
+const MAX_CONTRACT_EXCEPTION_SURFACE_PATHS = 69;
 const MANAGEMENT_API_GROUPS = Object.keys(API_SURFACE_CONTRACT.groups)
   .filter((groupName) => groupName !== "root")
   .sort();

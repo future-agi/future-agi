@@ -79,6 +79,7 @@ from simulate.models.test_execution import (
 )
 from simulate.selectors.debug_failures import (
     connected_call_count,
+    current_optimiser,
     failing_call_count,
     has_debug_failures_analysis,
 )
@@ -176,6 +177,7 @@ from simulate.serializers.test_execution import (
     TestExecutionStatusSerializer,
 )
 from simulate.services.agent_definition import resolve_api_key_for_version
+from simulate.services.alk_simulate_ingestion import _HARNESS_EVAL_NAMESPACE
 from simulate.services.call_provider import (
     call_agent_provider_expression,
     execution_agent_provider,
@@ -194,6 +196,7 @@ from simulate.services.call_rerun import (
 from simulate.services.eval_analytics import kpi_eval_rows
 from simulate.services.eval_config_edit import (
     EvalConfigEditRefused,
+    has_own_mapping,
     resolve_eval_groups,
     resolve_eval_templates,
     update_eval_config,
@@ -316,6 +319,7 @@ from tracer.services.clickhouse.span_attribute_lookups import (
 from tracer.services.simulation_investigation import (
     SimulationInvestigationConflict,
     debug_failures_refusal,
+    retire_call_investigations,
 )
 
 logger = structlog.get_logger(__name__)
@@ -5963,6 +5967,29 @@ class GetEvalConfigStructureView(APIView):
             )
 
 
+def _is_harness_owned_eval_config(eval_config: SimulateEvalConfig) -> bool:
+    """Whether ``eval_config`` is a harness-filled result column on a harness run.
+
+    User-created eval configs on hosted runs (such as agent evals configured for
+    Ask) may also leave ``mapping`` empty, so an empty mapping alone is not
+    sufficient: a harness-owned column either carries the deterministic harness
+    UUID5 primary key or has at least one ``source="harness"`` verdict recorded
+    under its ID on this run test.
+    """
+    if has_own_mapping(eval_config):
+        return False
+    expected_id = uuid.uuid5(
+        _HARNESS_EVAL_NAMESPACE,
+        f"{eval_config.run_test_id}:{eval_config.eval_template_id}:{eval_config.name}",
+    )
+    if eval_config.id == expected_id:
+        return True
+    return CallExecution.objects.filter(
+        test_execution__run_test_id=eval_config.run_test_id,
+        eval_outputs__contains={str(eval_config.id): {"source": "harness"}},
+    ).exists()
+
+
 class UpdateEvalConfigView(APIView):
     """
     API View to update an evaluation config with optional rerun
@@ -6031,8 +6058,18 @@ class UpdateEvalConfigView(APIView):
             # it. Asked before the save, so a refusal writes nothing.
             artifact_level = harness_artifact_level(run_test.id)
             eval_name = eval_config.name or "This evaluation"
+            harness_run = is_harness_run_test(run_test.id)
+            had_own_mapping = has_own_mapping(eval_config)
+            if harness_run and _is_harness_owned_eval_config(eval_config):
+                return self._gm.bad_request(
+                    f"{eval_name} is set by the harness and can't be edited here."
+                )
 
             def keeps_what_it_reads(edited):
+                if harness_run and had_own_mapping and not has_own_mapping(edited):
+                    raise EvalConfigEditRefused(
+                        f"{eval_name} needs at least one input mapped"
+                    )
                 if run or "mapping" in validated:
                     require_recording_if_mapped(
                         eval_name, edited.mapping, artifact_level
@@ -7367,8 +7404,8 @@ class TestExecutionOptimiserAnalysisView(APIView):
                 run_test__deleted=False,
             )
 
-            optimiser = test_execution.agent_optimiser
-            if optimiser is None or optimiser.latest_run is None:
+            optimiser = current_optimiser(test_execution)
+            if optimiser is None:
                 # A run Debug failures' rule refuses says why on opening, so no
                 # refresh is offered that would be refused. Counting its calls
                 # starts nothing.
@@ -7449,7 +7486,7 @@ class TestExecutionOptimiserAnalysisRefreshView(APIView):
                 test_execution = TestExecution.all_objects.select_for_update().get(
                     pk=test_execution.pk
                 )
-                waiting = analysis_on_its_way(test_execution.agent_optimiser)
+                waiting = analysis_on_its_way(current_optimiser(test_execution))
                 if waiting is not None:
                     # Each analysis is a chain of paid model calls: a second
                     # press starts nothing and says how the first one stands.
@@ -9001,6 +9038,7 @@ class TestExecutionRerunView(APIView):
                             strip_recordings=strip_recordings,
                             recording_urls=urls,
                         )
+                    retire_call_investigations(call_ids_to_delete_transcripts)
                     CallExecution.objects.bulk_update(
                         call_executions_to_update,
                         [*CallExecution.RESET_FIELDS, "call_metadata"],

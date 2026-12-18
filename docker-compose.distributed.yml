@@ -82,6 +82,8 @@ x-backend-env: &backend-env
   FUTURE_AGI_TELEMETRY_INTERVAL_HOURS: ${FUTURE_AGI_TELEMETRY_INTERVAL_HOURS:-6}
   FUTURE_AGI_TELEMETRY_TIMEOUT_SECONDS: ${FUTURE_AGI_TELEMETRY_TIMEOUT_SECONDS:-5}
   ALK_RUNNER_API_URL: ${ALK_RUNNER_API_URL:-http://backend}
+  OMEGA_EE_INTERNAL_URL: ${OMEGA_EE_INTERNAL_URL:-}
+  OMEGA_EE_INTERNAL_TOKEN: ${OMEGA_EE_INTERNAL_TOKEN:-}
   ALK_HARNESS_SANDBOX_URL: ${ALK_HARNESS_SANDBOX_URL:-}
   ALK_HARNESS_SANDBOX_TOKEN: ${ALK_HARNESS_SANDBOX_TOKEN:-}
 
@@ -1060,6 +1062,9 @@ services:
       FI_AUTH_REDIS_ADDR: redis:6379
       # Billing usage events: only Future AGI Cloud drains usage:events.
       USAGE_EVENTS_ENABLED: ${USAGE_EVENTS_ENABLED:-false}
+      # Attachments: the same switch the backend reads from .env, so LiveKit
+      # calls map to Voice exactly when the backend serves their recordings.
+      FI_ATTACHMENTS_ENABLED: ${FI_ATTACHMENTS_ENABLED:-false}
       FI_GRPC_ADDR: ":4317"
       # OTLP/HTTP receiver — needed by browser SDKs + lightweight clients.
       # `FI_HTTP_ADDR=disable` turns the listener off if you front the

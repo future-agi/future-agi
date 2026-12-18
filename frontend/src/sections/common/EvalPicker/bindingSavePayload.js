@@ -1,6 +1,7 @@
 import isEqual from "lodash/isEqual";
 import isPlainObject from "lodash/isPlainObject";
 import juryBindingPayload from "src/sections/evals/jury/juryBindingPayload";
+import { configDescriptionField } from "src/sections/develop-detail/Common/EvaluationConfigure/instanceDescription";
 import { getDecisionRunConfigOverrides } from "./serializeEvalConfig";
 
 // The raw binding wins over the list endpoint's lossy run_config view (which
@@ -89,10 +90,9 @@ export function buildBindingSavePayload(selection) {
     config: {
       mapping: selection.mapping || {},
       config: composite ? {} : selection.config || {},
-      // Instance note (dataset bindings): stored on UserEvalMetric.config.
-      ...(typeof selection.description === "string"
-        ? { description: selection.description }
-        : {}),
+      // Present only when the dataset editor included a string. Other hosts
+      // omit it, so this does not invent a blank description key.
+      ...configDescriptionField(selection.description),
       ...(Object.keys(params).length ? { params } : {}),
       ...(Object.keys(runConfig).length ? { run_config: runConfig } : {}),
     },

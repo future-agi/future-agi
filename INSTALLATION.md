@@ -467,6 +467,34 @@ host details and opt-outs (note Compose `fa-code-executor-relaxed` keeps
 seccomp enabled, whereas Helm `codeExecutor.confinement=relaxed` sets both
 AppArmor `unconfined` and seccomp `Unconfined` while staying non-privileged).
 
+#### Sizing and trace throughput
+
+In Standalone mode, `fi-collector` runs with conservative defaults sized for a single shared container:
+
+- `FI_COLLECTOR_GOMEMLIMIT=512MiB` (derives a ~216 MiB ingest byte budget: ~72 MiB wire pool, ~144 MiB work pool)
+- `FI_INSERT_CONCURRENCY=3` concurrent ClickHouse inserts
+- `FI_INGEST_BATCH_SIZE=5000` max rows per insert batch
+- `FI_INGEST_MAX_WAIT=2s` max wait for ingest budget before returning HTTP `503` (`"server busy"`) with `Retry-After: 1`
+
+On an `n2d-standard-32` Standalone host over HTTP/JSON, the default settings sustain roughly **3,200–4,100 spans/s** before shedding bursts with `503 server busy`. Tuned throughput above the default ceiling is unmeasured and depends on host CPU/RAM and ClickHouse write capacity.
+
+To raise the ceiling on larger Standalone hosts, set the following overrides in `.env` and apply them with `docker compose up -d` (note: `docker compose restart` does not reload changed `.env` values):
+
+```bash
+FI_COLLECTOR_GOMEMLIMIT=2GiB
+FI_INGEST_BUDGET_MIB=768
+FI_INSERT_CONCURRENCY=8
+FI_INGEST_BATCH_SIZE=5000
+FI_INGEST_MAX_WAIT=5s
+```
+
+To inspect busy refusals on Standalone, scrape the collector's loopback admin endpoint inside the container:
+
+```bash
+docker compose exec app curl -sf http://127.0.0.1:9464/metrics | grep -E 'fi_collector_(busy_refusals|ingest_rejected)_total'
+docker compose exec app curl -sf http://127.0.0.1:9464/healthz
+```
+
 ### Distributed (at scale)
 
 `docker-compose.distributed.yml` runs every service in its own container:
