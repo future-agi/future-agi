@@ -108,24 +108,28 @@ def test_replay_harness_usage_emits_only_unemitted_record_ids() -> None:
         },
     )
 
-    # First replay emits full batch (r1, r2) and records them as emitted.
-    ns["replay_harness_usage"](attempt)
+    # First incremental replay emits full batch (r1, r2) and records them as emitted.
+    ns["replay_harness_usage"](attempt, incremental=True)
     assert emit_calls == [None]
 
-    # Second replay after r3 arrives emits ONLY r3.
+    # Second incremental replay after r3 arrives emits ONLY r3.
     attempt.usage_report["records"].append(
         {"id": "r3", "scenario_key": "s3", "action": "text_call", "amount": 30}
     )
-    ns["replay_harness_usage"](attempt)
+    ns["replay_harness_usage"](attempt, incremental=True)
     assert emit_calls == [None, frozenset({"r3"})]
 
-    # Third replay with no new records skips emit_harness_usage completely.
-    ns["replay_harness_usage"](attempt)
+    # Third incremental replay with no new records skips emit_harness_usage completely.
+    ns["replay_harness_usage"](attempt, incremental=True)
     assert emit_calls == [None, frozenset({"r3"})]
 
-    # Explicit force_full_replay bypasses the emitted cache.
-    ns["replay_harness_usage"](attempt, force_full_replay=True)
+    # Default replay (incremental=False) performs a full idempotent replay.
+    ns["replay_harness_usage"](attempt)
     assert emit_calls == [None, frozenset({"r3"}), None]
+
+    # Explicit force_full_replay also bypasses the emitted cache even with incremental=True.
+    ns["replay_harness_usage"](attempt, incremental=True, force_full_replay=True)
+    assert emit_calls == [None, frozenset({"r3"}), None, None]
 
 
 def test_billable_records_with_receipts_narrows_receipt_query_when_record_ids_given() -> (

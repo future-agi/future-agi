@@ -2137,7 +2137,10 @@ def record_agent_reading_usage(
 
 
 def replay_harness_usage(
-    attempt: HostedHarnessAttempt, *, force_full_replay: bool = False
+    attempt: HostedHarnessAttempt,
+    *,
+    incremental: bool = False,
+    force_full_replay: bool = False,
 ) -> None:
     try:
         from simulate.services.harness_failure_attribution import attribution_enabled
@@ -2153,7 +2156,7 @@ def replay_harness_usage(
     if report is None:
         report = (metadata.get(_REPORT_KEY) or {}).get(str(current.id))
     if report is not None:
-        if force_full_replay:
+        if not incremental or force_full_replay:
             emit_harness_usage(current, report)
         else:
             already_emitted = _get_emitted_record_ids(current.id)
