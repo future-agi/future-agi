@@ -24,7 +24,7 @@ ROOT = Path(__file__).resolve().parents[2]
 # Programs the libraries may start. Any other program is not on PATH, so a
 # new external call fails the run instead of going unrecorded.
 TOOLS = (
-    "awk", "base64", "cat", "cut", "grep", "head", "mktemp", "mv", "openssl",
+    "awk", "base64", "cat", "cmp", "cut", "grep", "head", "iconv", "mktemp", "mv", "openssl",
     "python3", "rm", "sed", "tail", "tr", "uname", "wc",
 )
 
@@ -36,6 +36,8 @@ GENERATED = (
     "REDIS_PASSWORD",
     "SQL_WORKBENCH_CH_PASSWORD",
     "FI_API_SECRET_PEPPER",
+    "AGENTCC_MCP_STATE_KEYS",
+    "FI_COLLECTOR_MEDIA_SECRET",
 )
 
 FRESH_ENV = (
@@ -57,6 +59,8 @@ FRESH_ENV = (
     "SQL_WORKBENCH_CH_PASSWORD=\n"
     "FI_API_SECRET_PEPPER=\n"
     "FI_API_SECRET_PEPPERS_RETIRED=\n"
+    "AGENTCC_MCP_STATE_KEYS=\n"
+    "FI_COLLECTOR_MEDIA_SECRET=\n"
     "LITERAL_LINE=  spaced \\ value | & / $HOME #  \n"
 )
 

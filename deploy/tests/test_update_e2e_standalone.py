@@ -2049,6 +2049,49 @@ class StandaloneRoundFiveE2E(StandaloneE2EHelpers, unittest.TestCase):
         self.assertRuns(co, V52)
         self.assertEqual(co.receipts()[-1]["status"], "succeeded")
 
+    def test_34_staged_legacy_install_without_mcp_or_media_keys_retries_without_fingerprint_drift(self):
+        assert H is not None
+        registry = self.own_registry("legacy-stage", V51, V52)
+        r52 = release(V52, registry=registry.host)
+        image52 = H.image_ref(V52, registry=registry.host)
+        co = self.checkout("legacy-stage", registry=registry.host)
+        legacy_env = re.sub(
+            r"(?m)^(?:AGENTCC_MCP_STATE_KEYS|FI_COLLECTOR_MEDIA_SECRET)=.*\n",
+            "",
+            co.env_text(),
+        )
+        self.assertNotIn("AGENTCC_MCP_STATE_KEYS", legacy_env)
+        self.assertNotIn("FI_COLLECTOR_MEDIA_SECRET", legacy_env)
+        co.env_path.write_text(legacy_env, encoding="utf-8")
+        co.install()
+
+        result = co.bin_update("apply", "--stage", *self.manifest_args(r52), "--allow-no-backup")
+        self.assertExit(result, 0, f"Staged {V52}")
+
+        registry.stop()
+        keep = H.image_ref(f"keep-{os.urandom(4).hex()}", registry=registry.host)
+        H.track_tag(keep)
+        e2e.run(["docker", "tag", image52, keep])
+        self.addCleanup(e2e.run, ["docker", "rmi", keep], check=False)
+        e2e.run(["docker", "tag", e2e.BASE_IMAGE, image52])
+        try:
+            failed = co.bin_update(
+                "apply", *self.manifest_args(r52), "--allow-no-backup", "--acknowledge-stale-stage"
+            )
+        finally:
+            e2e.run(["docker", "tag", keep, image52])
+        self.assertExit(failed, 4, "apply stopped before restarting anything: ")
+
+        retried = co.bin_update(
+            "apply", *self.manifest_args(r52), "--allow-no-backup", "--acknowledge-stale-stage"
+        )
+        self.assertNotIn("configuration changed since this update was staged", retried.stderr)
+        self.assertExit(retried, 0, f"Updated to {V52}. Receipt: ")
+        self.assertRuns(co, V52)
+        self.assertRegex((co.env_value("AGENTCC_MCP_STATE_KEYS") or "").strip("'\""), r"^[0-9a-f]{64}$")
+        self.assertRegex((co.env_value("FI_COLLECTOR_MEDIA_SECRET") or "").strip("'\""), r"^[0-9a-f]{64}$")
+
+
 class StandaloneRecoveryOwnershipE2E(StandaloneE2EHelpers, unittest.TestCase):
     """Real Docker provenance and a genuinely SIGKILLed transaction; no application mocks."""
 

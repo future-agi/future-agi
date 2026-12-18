@@ -179,7 +179,7 @@ def create_fixture(base):
     (root / fixtures.PRODUCTION_OVERLAY).write_text('services: {}\n')
     original = (b'FUTURE_AGI_VERSION=v1.0.0\nFRONTEND_VERSION=v1.0.0\n'
                 b'PG_PASSWORD=synthetic-preview-test\n'
-                b'FI_API_SECRET_PEPPER=operator-test-pepper-0123456789abcdef0123456789\n'
+                b'FI_API_SECRET_PEPPER=operator-test-pepper-0123456789abcdef0123456789\nAGENTCC_MCP_STATE_KEYS=synthetic-configured-mcp-state-key\nFI_COLLECTOR_MEDIA_SECRET=synthetic-configured-media-secret-0123456789\n'
                 b'PRESERVE=no-final-newline')
     (root / fixtures.PRODUCTION_ENV).write_bytes(original)
     components = {}
