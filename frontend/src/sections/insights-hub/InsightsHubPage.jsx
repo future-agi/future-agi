@@ -100,7 +100,11 @@ export default function InsightsHubPage() {
     error,
     isError,
     refetch,
-  } = useGetProjectDetails(observeId, Boolean(observeId));
+    // The page says itself when the project can't be read (its
+    // unavailable page), so no app-wide toast repeats it.
+  } = useGetProjectDetails(observeId, Boolean(observeId), false, {
+    errorHandled: true,
+  });
 
   // The legacy 400 can also mean a transient failure: keep cached content
   // then, but honour a definitive refusal even after a successful load. A

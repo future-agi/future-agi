@@ -18,6 +18,9 @@ export const useGetProjectDetails = (
   projectId,
   enabled = true,
   keepPrevious = false,
+  // `errorHandled`: the caller shows its own page for a failed read (the
+  // Insights hub's "unavailable" page), so no app-wide toast repeats it.
+  { errorHandled = false } = {},
 ) => {
   return useQuery({
     queryKey: projectDetailQueryKey(projectId),
@@ -29,6 +32,7 @@ export const useGetProjectDetails = (
     // undefined. Off by default — callers whose projectId is user-switchable
     // rely on undefined-while-fetching to gate project-kind resolution.
     ...(keepPrevious ? { placeholderData: keepPreviousData } : {}),
+    ...(errorHandled ? { meta: { errorHandled: true } } : {}),
   });
 };
 
