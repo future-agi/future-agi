@@ -427,6 +427,10 @@ class TopicSpec:
     handoff: bool = False
     # The fewest units a week, so the story holds at a small --scale.
     floor: int = 0
+    # The fewest units a week a Why story needs to read clearly; units added
+    # for it come on top of the project's total, so Other (and the
+    # suggestions it holds) keeps its share.
+    room: int = 0
     broke: str = ""
     failure: str = ""
     failure_summary: str = ""
@@ -1108,10 +1112,11 @@ CODING = ProjectSpec(
             ),
             share=0.09,
             prev_rates=(0.66, 0.13, 0.07, 0.14),
+            floor=140,
             # Enough runs on each release, every day, for the explainer to
             # tell Agent 1.9 from 1.8 at the QA org's scale, and to read the
             # runs left on 1.8 falling by more than their own range.
-            floor=600,
+            room=600,
         ),
         _t(
             "unit-tests",
@@ -1251,7 +1256,7 @@ VOICE = ProjectSpec(
             share=0.31,
             # Enough calls a day on both sides of the cache release for the
             # explainer to compare them at the QA org's scale.
-            floor=420,
+            room=420,
         ),
         _t(
             "reschedule",
@@ -2359,12 +2364,22 @@ def daily_volumes(spec: ProjectSpec, scale: float) -> dict[str, list[int]]:
             continue
         days = _topic_days(topic, spec.total, factor, weights)
         volumes[topic.key] = days
-        used += sum(days[WEEK:])
+        # Units a story's room added come on top: Other keeps its share.
+        used += sum(days[WEEK:]) - _room_added(topic, spec.total, factor)
     for topic, weights in absorbing:
         this = max(0, week_total - used)
         before = allocate(round(this / topic.growth), weights[:WEEK])
         volumes[topic.key] = before + allocate(this, weights[WEEK:])
     return {topic.key: volumes[topic.key] for topic in spec.want}
+
+
+def _room_added(topic: TopicSpec, total: int, factor: float) -> int:
+    """The units this week a topic's ``room`` adds beyond its own volume
+    (and its floor): none for a topic with fixed daily volumes."""
+    if topic.daily is not None or not topic.room:
+        return 0
+    base = topic.count if topic.count is not None else topic.share * total
+    return max(0, topic.room - max(round(base * factor), topic.floor))
 
 
 def _topic_days(topic: TopicSpec, total: int, factor: float, weights) -> list[int]:
@@ -2377,7 +2392,7 @@ def _topic_days(topic: TopicSpec, total: int, factor: float, weights) -> list[in
                 days[k] = max(days[k], least)
         return days
     base = topic.count if topic.count is not None else topic.share * total
-    this = max(round(base * factor), topic.floor)
+    this = max(round(base * factor), topic.floor, topic.room)
     prev = 0
     if topic.new_since is None:
         prev = max(round(this / topic.growth), topic.floor)

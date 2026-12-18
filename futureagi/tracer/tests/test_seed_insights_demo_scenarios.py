@@ -4,6 +4,7 @@ release's rollout ramp, the falls-short topic's sub-topics, the tool the
 release's explanation rules out, and the release topic's sessions spanned
 over the whole week."""
 
+import dataclasses
 from datetime import UTC, datetime, timedelta
 from io import StringIO
 
@@ -167,6 +168,26 @@ def test_cost_steps_apply_from_their_time_to_their_topics():
     assert better("voice", 1, "escalated", live - HOUR, line) == "escalated"
     assert better("coding", 1, "escalated", live, line) == "escalated"
     assert better("voice", 1, "resolved", live, line) == "resolved"
+
+
+@pytest.mark.parametrize("key", ["coding", "voice"])
+@pytest.mark.parametrize("scale", [1.0, 0.3, STORY_SCALE])
+def test_a_storys_room_comes_on_top_of_other(key, scale):
+    spec = next(spec for spec in seed.PROJECTS if spec.key == key)
+    volumes = seed.daily_volumes(spec, scale)
+    roomy = next(topic for topic in spec.want if topic.room)
+    assert sum(volumes[roomy.key][seed.WEEK :]) >= roomy.room
+    # Other, and the suggestions it holds, keeps what it would have had.
+    other = next(topic for topic in spec.want if topic.absorb)
+    natural = seed.daily_volumes(
+        dataclasses.replace(
+            spec,
+            want=tuple(dataclasses.replace(t, room=0) for t in spec.want),
+        ),
+        scale,
+    )
+    assert volumes[other.key] == natural[other.key]
+    assert sum(volumes[other.key][seed.WEEK :]) > 0
 
 
 def test_the_stories_ask_about_seeded_topics_and_measures():
