@@ -1099,7 +1099,7 @@ CODING = ProjectSpec(
         _t(
             "upgrade-dep",
             "Upgrade a dependency",
-            (0.45, 0.14, 0.08, 0.33),
+            (0.40, 0.14, 0.08, 0.38),
             "Bumping a library and fixing what breaks.",
             ("Major version bump", "Security patch", "Replace a deprecated API"),
             (
@@ -1109,8 +1109,9 @@ CODING = ProjectSpec(
             share=0.09,
             prev_rates=(0.66, 0.13, 0.07, 0.14),
             # Enough runs on each release, every day, for the explainer to
-            # tell Agent 1.9 from 1.8 at the QA org's scale.
-            floor=840,
+            # tell Agent 1.9 from 1.8 at the QA org's scale, and to read the
+            # runs left on 1.8 falling by more than their own range.
+            floor=600,
         ),
         _t(
             "unit-tests",
@@ -1200,7 +1201,8 @@ CODING = ProjectSpec(
         short_boost=3.0,
         broke="Upgraded. I also switched to client.Pipeline().ExecAll(), the new API.",
         failure="Called an API the library does not have",
-        drift=0.09,
+        # Of the 26-point drop, 8 is on 1.8 too: 1.9 holds about two thirds.
+        drift=0.08,
         tools_added="code_search",
         tools_removed="docs_lookup",
     ),
@@ -2888,6 +2890,11 @@ class ProjectSeed:
                 attrs["service_version"] = (
                     release.name if on_release else release.previous
                 )
+        # A project's quiet release (voice-concierge's response cache): the
+        # release the unit ran, and what it did to its cost.
+        quiet, cheaper = scenarios.unit_release(spec.key, i, started, timeline)
+        if quiet is not None:
+            attrs["service_version"] = quiet
 
         subs = self.sub_ids.get(topic.key) or []
         sub = None
@@ -2947,6 +2954,7 @@ class ProjectSeed:
         cost = spec.cost * topic.cost * spread * self._route_cost(topic, attrs)
         # The changes that made some units dearer or cheaper from a time on.
         cost *= scenarios.cost_factor(spec.key, topic.key, started, timeline)
+        cost *= cheaper
         latency = rng.randint(*spec.latency) + (1400 if failed else 0)
         duration = steps * turn_ms
         metrics = {

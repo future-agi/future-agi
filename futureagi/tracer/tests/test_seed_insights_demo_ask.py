@@ -322,9 +322,7 @@ def test_history_lists_both_runs_with_the_fact_derived_split(
     # live question is not a run, so History leaves it out.
     check = seed.ask_id(support, demo_ask.REFUND_CHECK.key, "task")
     every = seed.ask_id(support, demo_ask.RESOLVE_REFUND.key, "task")
-    assert set(by_task) == {
-        str(task_id) for task_id in [*tasks.values(), check, every]
-    }
+    assert set(by_task) == {str(task_id) for task_id in [*tasks.values(), check, every]}
     for key, task_id in tasks.items():
         line = by_task[str(task_id)]
         stored = InstantEvalRow.objects.filter(task_id=task_id)

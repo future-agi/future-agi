@@ -91,8 +91,8 @@ def release_story(observe_project):
     return {"project": project, "metric": metric}
 
 
-def _release(origin=agent.FROM_MARKERS, label="Agent 1.9"):
-    return lanes.event("agent", f"{label}:abcd", LANDED, label, origin, ref="m-1")
+def _release(origin=agent.FROM_MARKERS, label="Agent 1.9", ref="m-1"):
+    return lanes.event("agent", f"{label}:abcd", LANDED, label, origin, ref=ref)
 
 
 def _stored(project, metric, events, claimed):
@@ -152,7 +152,7 @@ def test_a_release_splits_the_topics_sessions_by_the_release_they_ran(
 
 def test_only_a_named_release_is_a_topic_candidate():
     release = _release()
-    spans = _release(origin=agent.FROM_SPANS, label="1.9.0")
+    spans = _release(origin=agent.FROM_SPANS, label="1.9.0", ref="1.9.0")
     marked = lanes.event(
         "agent", "marked-1", LANDED, "Hotfix", "from marked changes", ref=""
     )

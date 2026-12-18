@@ -175,7 +175,8 @@ EVALS = {
                 "cancel-sub": (0.96, 0.29),
                 "change-address": (0.96, 0.27),
             },
-            release=0.86,
+            # The design's "eval 89% vs resolved 61%" on Refund status.
+            release=0.81,
             default=True,
         ),
         EvalSpec(
@@ -554,15 +555,26 @@ def tool_event(seed):
 # ── Changes marked by hand, and what they moved ─────────────────────────────
 @dataclass(frozen=True)
 class MarkedChange:
-    """A change someone recorded with "Mark a change": its lane, name and
-    when it landed (a day of the data and an hour of it, UTC)."""
+    """A change someone recorded: with "Mark a change" (its lane, name and
+    when it landed, a day of the data and an hour of it, UTC), or a release
+    CI sent with its notes (``kind`` "release", ``metadata``)."""
 
     project: str
     kind: str
     name: str
     day: int
     hour: float
+    metadata: tuple = ()
 
+
+# A release of voice-concierge that answers repeated questions from the
+# gateway's response cache: it rolls out over three days and each call on
+# it costs 15% less (``unit_release``).
+CACHE_RELEASE = "Concierge 3.2"
+CACHE_PREVIOUS = "Concierge 3.1"
+CACHE_DAY, CACHE_HOUR = 8, 9.0
+CACHE_RAMP = (0.5, 0.8, 0.9)
+CACHE_COST = 0.85
 
 MARKED = (
     # Landed the evening before coding-agent's Agent 1.9 and never checked.
@@ -570,10 +582,37 @@ MARKED = (
     # Two changes to how coding-agent fixes tests, twenty minutes apart.
     MarkedChange("coding", "model", "gpt-5.2-codex for test fixes", 8, 9.0),
     MarkedChange("coding", "prompt", "Test-fix prompt v7", 8, 9 + 1 / 3),
-    # voice-concierge's gateway started answering repeated questions from
-    # its cache.
-    MarkedChange("voice", "gateway", "Response cache on", 10, 9.0),
+    MarkedChange(
+        "voice",
+        "release",
+        CACHE_RELEASE,
+        CACHE_DAY,
+        CACHE_HOUR,
+        (
+            ("component", "agent"),
+            ("previous", CACHE_PREVIOUS),
+            ("current", CACHE_RELEASE),
+            ("summary", "Answers repeated questions from the response cache."),
+        ),
+    ),
 )
+
+
+def unit_release(project_key: str, index: int, started, timeline):
+    """``(release, cost factor)`` of a unit of a project with a quiet
+    release: the release it ran (the one before until it went live, then
+    more of the calls each day), and what its cost is multiplied by. ``(None,
+    1.0)`` for any other project."""
+    if project_key != "voice":
+        return None, 1.0
+    live = _at(timeline, CACHE_DAY, CACHE_HOUR)
+    if started < live:
+        return CACHE_PREVIOUS, 1.0
+    days = (started.date() - live.date()).days
+    share = CACHE_RAMP[min(days, len(CACHE_RAMP) - 1)]
+    if draw(project_key, index, "cache-release") < share:
+        return CACHE_RELEASE, CACHE_COST
+    return CACHE_PREVIOUS, 1.0
 
 
 @dataclass(frozen=True)
@@ -591,8 +630,6 @@ class CostStep:
 COST_STEPS = (
     # The two test-fix changes made those runs a quarter dearer.
     CostStep("coding", "fix-test", 8, 9.0, 1.25),
-    # Cached answers cost less: every call from then on, 15% less.
-    CostStep("voice", "", 10, 9.0, 0.85),
 )
 
 
@@ -630,8 +667,8 @@ def seed_marked(seed) -> int:
             kind=change.kind,
             name=change.name,
             at=_at(timeline, change.day, change.hour),
-            source="ui",
-            metadata={},
+            source="api" if change.kind == "release" else "ui",
+            metadata=dict(change.metadata),
         )
     return len(mine)
 
@@ -649,13 +686,16 @@ def marked_ids(projects_by_key: dict) -> list:
 class Story:
     """A saved explanation of one topic's measure, run through the
     explainer's own stages over the seeded data: ``measure`` is a measure id,
-    or ``eval:<eval key>`` for one of the project's seeded evals."""
+    or ``eval:<eval key>`` for one of the project's seeded evals. ``kinds``
+    are the verdicts the story is written for; another one is reported
+    loudly."""
 
     key: str
     project: str
     topic: str
     measure: str
     about: str
+    kinds: tuple
 
 
 STORIES = (
@@ -665,6 +705,7 @@ STORIES = (
         "upgrade-dep",
         "resolution_rate",
         "Agent 1.9 caused most of the drop; runs on 1.8 fell too",
+        ("cause", "partial"),
     ),
     Story(
         "overlap",
@@ -672,6 +713,7 @@ STORIES = (
         "fix-test",
         "cost_per_session",
         "two changes landed together",
+        ("overlap",),
     ),
     Story(
         "eval-changed",
@@ -679,15 +721,19 @@ STORIES = (
         "track-order",
         "eval:tone",
         "the eval changed, not the agent",
+        ("eval_changed",),
     ),
     Story(
         "good-news",
         "voice",
         "book",
         "cost_per_session",
-        "a change for the better",
+        "a change for the better: the response cache release",
+        ("cause", "partial"),
     ),
 )
+# The line a story whose verdict is not the one it is written for prints.
+STORY_MISMATCH = "NOT AS WRITTEN"
 
 
 def story_id(project_pk, key: str):
@@ -789,8 +835,10 @@ def seed_stories(seeds, only=None) -> list[str]:
             lines.append(f"{name}: not written ({reason})")
             continue
         verdict = (saved.result or {}).get("verdict") or {}
+        kind = verdict.get("kind")
+        mark = "" if kind in story.kinds else f"{STORY_MISMATCH}, "
         lines.append(
-            f"{name}: {saved.status}, {verdict.get('kind')}: "
+            f"{name}: {mark}{saved.status}, {kind}: "
             f"{verdict.get('headline', '')} ({story.about})"
         )
     return lines

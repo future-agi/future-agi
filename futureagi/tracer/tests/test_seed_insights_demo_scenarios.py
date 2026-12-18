@@ -119,7 +119,7 @@ def test_eval_shares_follow_the_story():
     before = line.day_start(5)
     share = scenarios.eval_share
     # The eval passes most of the refunds the release broke.
-    assert share(task, "refund-status", False, True, before, line) == 0.86
+    assert share(task, "refund-status", False, True, before, line) == 0.81
     assert share(task, "refund-status", False, False, before, line) == 0.22
     assert share(task, "cancel-sub", False, False, before, line) == 0.29
     # Tone v4 scores the same replies 12 points lower from when it went live.
@@ -135,7 +135,7 @@ def test_drift_moves_resolved_units_to_unresolved():
         (0.61, 0.13, 0.07, 0.19)
     )
     assert scenarios.drifted((0.5, 0.2, 0.2, 0.1), 0.0) == (0.5, 0.2, 0.2, 0.1)
-    assert seed.CODING.release.drift == 0.09
+    assert seed.CODING.release.drift == 0.08
     assert seed.SUPPORT.release.drift == 0.0
 
 
@@ -146,11 +146,17 @@ def test_cost_steps_apply_from_their_time_to_their_topics():
     assert factor("coding", "fix-test", fixes - HOUR, line) == 1.0
     assert factor("coding", "fix-test", fixes, line) == 1.25
     assert factor("coding", "refactor", fixes, line) == 1.0
-    cache = line.day_start(10) + timedelta(hours=9)
-    assert factor("voice", "book", cache - HOUR, line) == 1.0
-    assert factor("voice", "book", cache, line) == 0.85
-    assert factor("voice", "refill", cache, line) == 0.85
-    assert factor("support", "refund-status", cache, line) == 1.0
+    assert factor("support", "refund-status", fixes, line) == 1.0
+    # voice-concierge's calls on its cache release cost 15% less; it
+    # reaches more of the calls each day after it went live.
+    live = line.day_start(scenarios.CACHE_DAY) + timedelta(hours=9)
+    release = scenarios.unit_release
+    assert release("voice", 1, live - HOUR, line) == (scenarios.CACHE_PREVIOUS, 1.0)
+    assert release("coding", 1, live, line) == (None, 1.0)
+    later = [release("voice", i, live + timedelta(days=2), line) for i in range(400)]
+    on = [cost for name, cost in later if name == scenarios.CACHE_RELEASE]
+    assert set(on) == {scenarios.CACHE_COST}
+    assert 0.8 < len(on) / len(later) < 0.97
 
 
 def test_the_stories_ask_about_seeded_topics_and_measures():
@@ -283,6 +289,63 @@ def test_the_falls_short_topic_has_subtopics(organization, workspace):
 
 
 @pytest.mark.django_db
+def test_the_release_and_eval_stories_read_as_written(
+    organization, workspace, settings, monkeypatch
+):
+    from types import SimpleNamespace
+
+    from tracer.services.why import events
+
+    settings.WHY_EXPLAINER = True
+    # The span lanes read nothing here, as for a project with no spans.
+    monkeypatch.setattr(events, "clickhouse_rows", lambda *args, **kwargs: [])
+    end = _end()
+    _run(organization, workspace, end)
+    by_key = {story.key: story for story in scenarios.STORIES}
+    for key in ("release", "eval-changed"):
+        story = by_key[key]
+        project = _project(organization, workspace, story.project)
+        WhyExplanation._base_manager.filter(
+            pk=scenarios.story_id(project.id, key)
+        ).delete()
+        topic = seed.seed_id(project.id, "topic", "want", story.topic)
+        writer = SimpleNamespace(
+            spec=next(spec for spec in seed.PROJECTS if spec.key == story.project),
+            project=project,
+            timeline=seed.Timeline(end),
+            user=None,
+            topic_ids={("want", story.topic): topic},
+        )
+        saved = scenarios.seed_story(writer, story)
+        result = saved.result
+        assert saved.status == "completed"
+        assert result["verdict"]["kind"] in story.kinds, result["verdict"]
+        events = {event["id"]: event for event in result["events"]}
+        if key == "eval-changed":
+            cause = events[result["cause_event_id"]]
+            assert cause["label"] == "Tone v4"
+            assert cause["diff"]["old_version"] == 3
+            continue
+        # Agent 1.9 is compared over the topic's runs: its notes and tools,
+        # what else moved, and the part it does not explain, whose open lead
+        # is the model change nobody checked.
+        step = next(
+            step
+            for step in result["waterfall"]
+            if step["kind"] == "step" and step["source"] == "agent"
+        )
+        release = events[step["event_id"]]
+        assert release["metadata"]["tools_added"] == "code_search"
+        compared = result["comparisons"][release["id"]]
+        assert compared["with"]["value"] < compared["without"]["value"]
+        assert compared["also_moved"]
+        rest = next(step for step in result["waterfall"] if step["kind"] == "rest")
+        assert abs(rest["d"]) >= 0.15 * abs(result["change"]["onset"]["delta"])
+        assert rest["leads"]["state"] == "not_tested"
+        assert "model" in rest["leads"]["sources"]
+
+
+@pytest.mark.django_db
 def test_the_marked_changes_and_the_release_tools(organization, workspace):
     from tracer.models.why import ChangeMarker
 
@@ -301,7 +364,14 @@ def test_the_marked_changes_and_the_release_tools(organization, workspace):
     assert release.metadata["tools_added"] == "code_search"
     assert release.metadata["tools_removed"] == "docs_lookup"
     cache = ChangeMarker.no_workspace_objects.get(project=voice)
-    assert (cache.kind, cache.name) == ("gateway", "Response cache on")
+    assert (cache.kind, cache.name) == ("release", scenarios.CACHE_RELEASE)
+    assert cache.metadata["previous"] == scenarios.CACHE_PREVIOUS
+    versions = set(
+        TopicSessionFact.no_workspace_objects.filter(project=voice).values_list(
+            "attrs__service_version", flat=True
+        )
+    )
+    assert versions == {scenarios.CACHE_PREVIOUS, scenarios.CACHE_RELEASE}
 
 
 @pytest.mark.django_db
