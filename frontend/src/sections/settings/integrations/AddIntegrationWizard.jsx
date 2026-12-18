@@ -22,24 +22,16 @@ import StepProjectMapping from "./AddIntegrationWizard/StepProjectMapping";
 import StepSyncSettings from "./AddIntegrationWizard/StepSyncSettings";
 import {
   DEFAULT_LANGFUSE_HOST,
-  LANGFUSE_UNSUPPORTED_NOTICE,
   SKIP_PROJECT_MAPPING_PLATFORMS,
   SKIP_SYNC_SETTINGS_PLATFORMS,
 } from "./constants";
-import useLangfuseImportCapability from "./useLangfuseImportCapability";
 import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
 
 const FULL_STEPS = ["Platform", "Credentials", "Project", "Sync Settings"];
 const SHORT_STEPS = ["Platform", "Credentials", "Sync Settings"];
 const MINIMAL_STEPS = ["Platform", "Credentials"];
 
-function WizardContent({
-  onClose,
-  initialPlatform,
-  onSelectInstall,
-  langfuseImportSupported,
-  langfuseImportLoading,
-}) {
+function WizardContent({ onClose, initialPlatform, onSelectInstall }) {
   const theme = useTheme();
   const navigate = useNavigate();
   const [activeStep, setActiveStep] = useState(initialPlatform ? 1 : 0);
@@ -140,33 +132,17 @@ function WizardContent({
             onUpdate={updateData}
             onNext={handleNext}
             onSelectInstall={onSelectInstall}
-            langfuseImportSupported={langfuseImportSupported}
-            langfuseImportLoading={langfuseImportLoading}
           />
         )}
-        {activeStep === 1 &&
-          (wizardData.platform === "langfuse" &&
-          !langfuseImportLoading &&
-          langfuseImportSupported === false ? (
-            <Box display="flex" flexDirection="column" gap={theme.spacing(2)}>
-              <Alert severity="info" data-testid="langfuse-unsupported-notice">
-                {LANGFUSE_UNSUPPORTED_NOTICE}
-              </Alert>
-              <Box>
-                <Button size="small" variant="outlined" onClick={handleBack}>
-                  Choose another platform
-                </Button>
-              </Box>
-            </Box>
-          ) : (
-            <StepCredentials
-              data={wizardData}
-              onUpdate={updateData}
-              onNext={handleNext}
-              onBack={handleBack}
-              onSuccess={skipSyncSettings ? handleSuccess : undefined}
-            />
-          ))}
+        {activeStep === 1 && (
+          <StepCredentials
+            data={wizardData}
+            onUpdate={updateData}
+            onNext={handleNext}
+            onBack={handleBack}
+            onSuccess={skipSyncSettings ? handleSuccess : undefined}
+          />
+        )}
         {!skipProjectMapping && activeStep === 2 && (
           <StepProjectMapping
             data={wizardData}
@@ -262,8 +238,6 @@ WizardContent.propTypes = {
   onClose: PropTypes.func.isRequired,
   initialPlatform: PropTypes.string,
   onSelectInstall: PropTypes.func.isRequired,
-  langfuseImportSupported: PropTypes.bool,
-  langfuseImportLoading: PropTypes.bool,
 };
 
 export default function AddIntegrationWizard({
@@ -271,27 +245,10 @@ export default function AddIntegrationWizard({
   onClose,
   initialPlatform,
   onSelectInstall,
-  langfuseImportSupported,
 }) {
   const theme = useTheme();
 
   const covered = useDrawerCovered(open);
-  const needsLangfuseCheck = Boolean(
-    open &&
-      typeof langfuseImportSupported !== "boolean" &&
-      (!initialPlatform || initialPlatform === "langfuse"),
-  );
-  const probedLangfuse = useLangfuseImportCapability({
-    enabled: needsLangfuseCheck,
-  });
-  const resolvedLangfuseImportSupported =
-    typeof langfuseImportSupported === "boolean"
-      ? langfuseImportSupported
-      : probedLangfuse.supported;
-  const resolvedLangfuseImportLoading =
-    typeof langfuseImportSupported === "boolean"
-      ? false
-      : probedLangfuse.isLoading;
 
   return (
     <Drawer
@@ -320,13 +277,7 @@ export default function AddIntegrationWizard({
         },
       }}
     >
-      <WizardContent
-        onClose={onClose}
-        initialPlatform={initialPlatform}
-        onSelectInstall={onSelectInstall}
-        langfuseImportSupported={resolvedLangfuseImportSupported}
-        langfuseImportLoading={resolvedLangfuseImportLoading}
-      />
+      <WizardContent onClose={onClose} initialPlatform={initialPlatform} onSelectInstall={onSelectInstall} />
     </Drawer>
   );
 }
@@ -336,5 +287,4 @@ AddIntegrationWizard.propTypes = {
   onClose: PropTypes.func.isRequired,
   initialPlatform: PropTypes.string,
   onSelectInstall: PropTypes.func.isRequired,
-  langfuseImportSupported: PropTypes.bool,
 };
