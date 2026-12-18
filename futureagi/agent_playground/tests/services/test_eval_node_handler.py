@@ -282,6 +282,7 @@ class TestEvalHandlerCreate:
                 other_ws,
             )
 
+        graph = graph_version.graph
         node, _ = node_crud.create_node(
             graph_version,
             {
@@ -292,8 +293,8 @@ class TestEvalHandlerCreate:
                 "config": {"evaluators": [_spec(user_eval_template)]},
             },
             user,
-            other_org,
-            other_ws,
+            graph.organization,
+            graph.workspace,
         )
         node.refresh_from_db()
         assert node.config["evaluators"][0]["version_number"] == 2
@@ -303,8 +304,8 @@ class TestEvalHandlerCreate:
                 node,
                 {"config": {"evaluators": [_spec(other_org_template)]}},
                 user,
-                other_org,
-                other_ws,
+                graph.organization,
+                graph.workspace,
             )
 
 
