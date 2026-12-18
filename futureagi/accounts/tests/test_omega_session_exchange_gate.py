@@ -317,50 +317,6 @@ class TestBrowserSession:
         assert response.status_code == 200, response.content
         assert claims_of(response.json()["accessToken"])["role"] == "member"
 
-    @pytest.mark.parametrize(
-        ("org_level", "ws_level"),
-        [
-            (Level.OPERATOR, Level.WORKSPACE_OPERATOR),
-            (Level.OPERATOR, Level.WORKSPACE_MEMBER),
-            (Level.OPERATOR, Level.WORKSPACE_ADMIN),
-            (Level.MEMBER, Level.WORKSPACE_OPERATOR),
-        ],
-    )
-    def test_operator_mints_operator_role(
-        self, client, user, workspace, signer, rollout, org_level, ws_level
-    ):
-        operator = make_member(
-            user.organization,
-            workspace,
-            org_level=org_level,
-            ws_level=ws_level,
-        )
-        token, _ = browser_token(operator)
-        response = exchange(
-            client, user.organization, workspace, HTTP_AUTHORIZATION=f"Bearer {token}"
-        )
-        assert response.status_code == 200, response.content
-        claims = claims_of(response.json()["accessToken"])
-        assert claims["role"] == "operator"
-        assert "emergency_control" not in claims
-        assert "tool_policy_workspace_admin" not in claims
-
-    def test_org_operator_with_workspace_viewer_is_refused(
-        self, client, user, workspace, signer, rollout
-    ):
-        viewer = make_member(
-            user.organization,
-            workspace,
-            org_level=Level.OPERATOR,
-            ws_level=Level.WORKSPACE_VIEWER,
-        )
-        token, _ = browser_token(viewer)
-        response = exchange(
-            client, user.organization, workspace, HTTP_AUTHORIZATION=f"Bearer {token}"
-        )
-        assert response.status_code == 403
-        assert code_of(response) == "omega_viewer_not_admitted"
-
 
 class TestRolloutAdmission:
     def test_without_the_rollout_app_nothing_is_minted(

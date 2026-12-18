@@ -761,7 +761,6 @@ class User(AbstractBaseUser, PermissionsMixin):
                 _level_to_role = {
                     Level.WORKSPACE_ADMIN: OrganizationRoles.WORKSPACE_ADMIN,
                     Level.WORKSPACE_MEMBER: OrganizationRoles.WORKSPACE_MEMBER,
-                    Level.WORKSPACE_OPERATOR: OrganizationRoles.WORKSPACE_OPERATOR,
                     Level.WORKSPACE_VIEWER: OrganizationRoles.WORKSPACE_VIEWER,
                 }
                 return _level_to_role.get(membership.level, membership.role)
