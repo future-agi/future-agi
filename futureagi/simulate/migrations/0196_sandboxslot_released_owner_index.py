@@ -10,7 +10,7 @@ class Migration(migrations.Migration):
     atomic = False
 
     dependencies = [
-        ("simulate", "0190_sandboxslot_stale_wait_alerted_for"),
+        ("simulate", "0195_sandboxslot_stale_wait_alerted_for"),
     ]
 
     operations = [
