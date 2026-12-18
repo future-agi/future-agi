@@ -26,6 +26,7 @@ from tfc.middleware.workspace_context import (
 )
 from tfc.permissions.utils import get_effective_workspace_level
 from tfc.utils.api_contracts import validated_request
+from tfc.utils.api_errors import build_error_envelope
 
 
 def _scope(request):
@@ -163,7 +164,10 @@ class DatasetSavedViewsView(APIView):
                     )
         except IntegrityError:
             return Response(
-                {"status": False, "message": "A view with that name already exists."},
+                build_error_envelope(
+                    "A view with that name already exists.",
+                    status_code=409,
+                ),
                 status=409,
             )
         return _success(_result(request, view))

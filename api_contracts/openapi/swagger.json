@@ -32648,6 +32648,71 @@
                 }
             ]
         },
+        "/model-hub/datasets/{dataset_id}/comments/": {
+            "get": {
+                "operationId": "dataset_comments_summary",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "run_id",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "maxLength": 80
+                    },
+                    {
+                        "name": "status",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "default": "open",
+                        "maxLength": 20,
+                        "minLength": 1
+                    },
+                    {
+                        "name": "mentions",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "maxLength": 80,
+                        "minLength": 1
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/CommentSummaryResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/CommentErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "dataset_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/model-hub/datasets/{dataset_id}/compare-datasets/": {
             "post": {
                 "operationId": "model-hub_datasets_compare-datasets_create",
@@ -33419,6 +33484,224 @@
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/DatasetLimitCheckFailedError"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "dataset_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/model-hub/datasets/{dataset_id}/experiment-trend/": {
+            "get": {
+                "operationId": "dataset_experiment_trend",
+                "description": "Each evaluator's score across a dataset's finished runs, from the stored run summaries: the mean for a numeric evaluator, the pass rate for a pass/fail one, one point per finished run, oldest first. Covers at most the newest 200 runs (truncated says whether older ones were left out). Quick tests and runs the lists hide are excluded; the baseline run is marked. A dataset outside the caller's organization or workspace, or deleted, is a 404. Nothing is re-scored; no writes.",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ExperimentTrendResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "dataset_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/model-hub/datasets/{dataset_id}/external-metrics/": {
+            "get": {
+                "operationId": "dataset_external_metrics_list",
+                "description": "List the dataset's external metrics, oldest first, with the evaluator version each one resolves to now. name filters by exact name. limit is 1-500 (default 100). Performs no writes.",
+                "parameters": [
+                    {
+                        "name": "name",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "maxLength": 255,
+                        "minLength": 1
+                    },
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "default": 100,
+                        "maximum": 500,
+                        "minimum": 1
+                    },
+                    {
+                        "name": "offset",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "default": 0,
+                        "maximum": 2147483647,
+                        "minimum": 0
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ExternalMetricListResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "post": {
+                "operationId": "dataset_external_metrics_create",
+                "description": "Create, or reuse, a dataset metric whose scores the caller computes (an external metric) and return its metric_id and the evaluator_version_id to pin when creating an external run; score_refs on that run's results then name this pair. The same dataset, name, source_hash, output_type, higher_is_better and pass_threshold always return the same metric (created false); any change returns a new metric, so a run's pinned binding never moves. Only the sha256 of the evaluator source is accepted and stored, never the source. The server never executes an external metric: the metric model refuses any executing status for it and the evaluation engine refuses its template. A non-external metric with the same name on the dataset is a 409; an invalid definition is a 400; a dataset outside the caller's organization or workspace, or deleted, is a 404. Requires workspace write access; body at most 16384 bytes.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/ExternalMetricCreateRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ExternalMetricCreateResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
                         }
                     },
                     "default": {
@@ -34627,6 +34910,87 @@
                 }
             ]
         },
+        "/model-hub/datasets/{dataset_id}/rows/{row_id}/": {
+            "get": {
+                "operationId": "model-hub_datasets_rows_read",
+                "description": "Read-only GET of one row of a dataset the caller can read.",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/DatasetRowReadResponse"
+                        }
+                    },
+                    "413": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "dataset_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                },
+                {
+                    "name": "row_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/model-hub/datasets/{dataset_id}/rows/{row_id}/activity/": {
             "get": {
                 "operationId": "model-hub_datasets_rows_activity_list",
@@ -34721,6 +35085,196 @@
                 },
                 {
                     "name": "row_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/model-hub/datasets/{dataset_id}/rows/{row_id}/comments/": {
+            "get": {
+                "operationId": "dataset_row_comments_list",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "run_id",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "maxLength": 80
+                    },
+                    {
+                        "name": "version",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "minimum": 1
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/RowCommentsResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/CommentErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "post": {
+                "operationId": "dataset_row_comments_create",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/CommentCreate"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/CommentResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/CommentErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "dataset_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                },
+                {
+                    "name": "row_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/model-hub/datasets/{dataset_id}/rows/{row_id}/comments/{comment_id}/": {
+            "patch": {
+                "operationId": "dataset_row_comments_update",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/CommentPatch"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/CommentResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/CommentErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "delete": {
+                "operationId": "dataset_row_comments_delete",
+                "description": "",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/CommentDeletedResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/CommentErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "dataset_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                },
+                {
+                    "name": "row_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                },
+                {
+                    "name": "comment_id",
                     "in": "path",
                     "required": true,
                     "type": "string"
@@ -34943,6 +35497,72 @@
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "dataset_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/model-hub/datasets/{dataset_id}/schema/": {
+            "get": {
+                "operationId": "model-hub_datasets_schema_list",
+                "description": "",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/DatasetSchemaResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "put": {
+                "operationId": "model-hub_datasets_schema_update",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/DatasetSchemaWrite"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/DatasetSchemaResponse"
                         }
                     },
                     "default": {
@@ -40593,6 +41213,75 @@
                 }
             ]
         },
+        "/model-hub/develops/{dataset_id}/user-evals/{user_eval_id}/status/": {
+            "get": {
+                "operationId": "model-hub_develops_user-evals_status_list",
+                "description": "",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/UserEvalStatusResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "dataset_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                },
+                {
+                    "name": "user_eval_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/model-hub/develops/{exp_dataset_id}/create-dataset/": {
             "post": {
                 "operationId": "model-hub_develops_create-dataset_create",
@@ -41249,6 +41938,42 @@
                     "type": "string"
                 }
             ]
+        },
+        "/model-hub/eval-mapping-preview/": {
+            "post": {
+                "operationId": "model-hub_eval-mapping-preview_create",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/EvalMappingPreviewRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/EvalMappingPreviewResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
         },
         "/model-hub/eval-playground/": {
             "post": {
@@ -43855,6 +44580,36 @@
                         "schema": {
                             "$ref": "#/definitions/ModelHubErrorResponse"
                         }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ]
+            },
+            "parameters": [
+                {
+                    "name": "template_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/model-hub/eval-templates/{template_id}/versions/compare/": {
+            "get": {
+                "operationId": "model-hub_eval-templates_versions_compare_list",
+                "summary": "GET /model-hub/eval-templates/<id>/versions/compare/?a=1&b=2",
+                "description": "Compare two versions of an eval template.",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": ""
                     },
                     "default": {
                         "description": "Default error response",
@@ -58612,6 +59367,132 @@
             },
             "parameters": []
         },
+        "/model-hub/r3/saved-views/": {
+            "get": {
+                "operationId": "model-hub_r3_saved-views_list",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "surface",
+                        "in": "query",
+                        "required": true,
+                        "type": "string",
+                        "enum": [
+                            "grid"
+                        ]
+                    },
+                    {
+                        "name": "scope",
+                        "in": "query",
+                        "required": true,
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    {
+                        "name": "page_size",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "default": 100,
+                        "maximum": 100,
+                        "minimum": 1
+                    },
+                    {
+                        "name": "after",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "format": "uuid"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/DatasetViewListResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "post": {
+                "operationId": "model-hub_r3_saved-views_create",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/DatasetViewWrite"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/DatasetViewResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/model-hub/r3/saved-views/{view_id}/": {
+            "delete": {
+                "operationId": "model-hub_r3_saved-views_delete",
+                "description": "",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/DatasetViewDeletedResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "view_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/model-hub/r4/connect/machines/": {
             "get": {
                 "operationId": "runners_machines_list",
@@ -58671,6 +59552,207 @@
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/model-hub/r4/datasets/{dataset_id}/voice-summary/": {
+            "get": {
+                "operationId": "dataset_voice_summary_read",
+                "description": "Stored call facts and voice metrics. Read-only.",
+                "parameters": [
+                    {
+                        "name": "runs",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "default": "",
+                        "maxLength": 19000
+                    },
+                    {
+                        "name": "baseline",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "default": "none",
+                        "maxLength": 36
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/DatasetVoiceSummaryResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "dataset_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/model-hub/r4/endpoints/test/": {
+            "post": {
+                "operationId": "model-hub_r4_endpoints_test_create",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/HttpEndpointTestRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/HttpEndpointTestResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/model-hub/r4/mcp/call/": {
+            "post": {
+                "operationId": "model-hub_r4_mcp_call_create",
+                "description": "POST ``/model-hub/r4/mcp/call/`` — execute one test ``tools/call`` against a Streamable HTTP MCP server.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/McpToolCallRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/McpToolCallResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/model-hub/r4/mcp/list-tools/": {
+            "post": {
+                "operationId": "model-hub_r4_mcp_list-tools_create",
+                "description": "POST ``/model-hub/r4/mcp/list-tools/`` — discover tools from a Streamable HTTP MCP server.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/McpServerSpec"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/McpToolListResponse"
                         }
                     },
                     "default": {
@@ -58790,6 +59872,78 @@
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/RunnerActivityResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "run_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/model-hub/r4/runs/{run_id}/paths/": {
+            "get": {
+                "operationId": "run_paths_read",
+                "description": "Aggregate persisted run paths, repeated steps, failure shares, examples and graph metrics. Reads only traces joined to the run in authorized projects. Optional compare returns a second visible run on the same dataset. Unknown/unscored tries are excluded; incomplete trace reads return 503, never partial path distributions. No writes.",
+                "parameters": [
+                    {
+                        "name": "compare",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "format": "uuid"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/RunPathsResponse"
                         }
                     },
                     "400": {
@@ -195168,6 +196322,136 @@
                 }
             }
         },
+        "CommentSummaryRow": {
+            "required": [
+                "row_id",
+                "n",
+                "open",
+                "resolved",
+                "total",
+                "latest_at"
+            ],
+            "type": "object",
+            "properties": {
+                "row_id": {
+                    "title": "Row id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "n": {
+                    "title": "N",
+                    "type": "integer"
+                },
+                "open": {
+                    "title": "Open",
+                    "type": "integer"
+                },
+                "resolved": {
+                    "title": "Resolved",
+                    "type": "integer"
+                },
+                "total": {
+                    "title": "Total",
+                    "type": "integer"
+                },
+                "latest_at": {
+                    "title": "Latest at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                }
+            }
+        },
+        "CommentSummaryResult": {
+            "required": [
+                "rows",
+                "row_ids",
+                "total_open",
+                "open_rows",
+                "mentions_of_me",
+                "mention_row_ids"
+            ],
+            "type": "object",
+            "properties": {
+                "rows": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/CommentSummaryRow"
+                    }
+                },
+                "row_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    }
+                },
+                "total_open": {
+                    "title": "Total open",
+                    "type": "integer"
+                },
+                "open_rows": {
+                    "title": "Open rows",
+                    "type": "integer"
+                },
+                "mentions_of_me": {
+                    "title": "Mentions of me",
+                    "type": "integer"
+                },
+                "mention_row_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    }
+                }
+            }
+        },
+        "CommentSummaryResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/CommentSummaryResult"
+                }
+            }
+        },
+        "CommentErrorResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "title": "Result",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "details": {
+                    "title": "Details",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "array",
+                        "items": {
+                            "type": "string",
+                            "minLength": 1
+                        }
+                    }
+                }
+            }
+        },
         "CompareDataset": {
             "required": [
                 "base_column_name",
@@ -195907,6 +197191,451 @@
                             "minLength": 1
                         }
                     }
+                }
+            }
+        },
+        "ExperimentTrendRun": {
+            "required": [
+                "run_id",
+                "label",
+                "name",
+                "experiment_id",
+                "experiment_name",
+                "completed_at",
+                "is_baseline"
+            ],
+            "type": "object",
+            "properties": {
+                "run_id": {
+                    "title": "Run id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "label": {
+                    "title": "Label",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "experiment_id": {
+                    "title": "Experiment id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "experiment_name": {
+                    "title": "Experiment name",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "completed_at": {
+                    "title": "Completed at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "is_baseline": {
+                    "title": "Is baseline",
+                    "type": "boolean"
+                }
+            }
+        },
+        "ExperimentTrendPoint": {
+            "required": [
+                "run_id",
+                "value",
+                "n"
+            ],
+            "type": "object",
+            "properties": {
+                "run_id": {
+                    "title": "Run id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "value": {
+                    "title": "Value",
+                    "type": "number"
+                },
+                "n": {
+                    "title": "N",
+                    "type": "integer"
+                }
+            }
+        },
+        "ExperimentTrendEvaluator": {
+            "required": [
+                "key",
+                "name",
+                "kind",
+                "output_type",
+                "higher_is_better",
+                "points"
+            ],
+            "type": "object",
+            "properties": {
+                "key": {
+                    "title": "Key",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "enum": [
+                        "mean",
+                        "pass_rate"
+                    ]
+                },
+                "output_type": {
+                    "title": "Output type",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "higher_is_better": {
+                    "title": "Higher is better",
+                    "type": "boolean",
+                    "x-nullable": true
+                },
+                "points": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ExperimentTrendPoint"
+                    }
+                }
+            }
+        },
+        "ExperimentTrendResult": {
+            "required": [
+                "dataset_id",
+                "baseline_run_id",
+                "truncated",
+                "runs",
+                "evaluators"
+            ],
+            "type": "object",
+            "properties": {
+                "dataset_id": {
+                    "title": "Dataset id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "baseline_run_id": {
+                    "title": "Baseline run id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "truncated": {
+                    "title": "Truncated",
+                    "type": "boolean"
+                },
+                "runs": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ExperimentTrendRun"
+                    }
+                },
+                "evaluators": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ExperimentTrendEvaluator"
+                    }
+                }
+            }
+        },
+        "ExperimentTrendResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/ExperimentTrendResult"
+                }
+            }
+        },
+        "ExternalMetric": {
+            "required": [
+                "metric_id",
+                "evaluator_version_id",
+                "template_id",
+                "version_number",
+                "dataset_id",
+                "name",
+                "output_type",
+                "higher_is_better",
+                "pass_threshold",
+                "source_hash",
+                "created_at"
+            ],
+            "type": "object",
+            "properties": {
+                "metric_id": {
+                    "title": "Metric id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "evaluator_version_id": {
+                    "title": "Evaluator version id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "template_id": {
+                    "title": "Template id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "version_number": {
+                    "title": "Version number",
+                    "type": "integer"
+                },
+                "dataset_id": {
+                    "title": "Dataset id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "output_type": {
+                    "title": "Output type",
+                    "type": "string",
+                    "enum": [
+                        "pass_fail",
+                        "percentage",
+                        "numeric"
+                    ]
+                },
+                "higher_is_better": {
+                    "title": "Higher is better",
+                    "type": "boolean"
+                },
+                "pass_threshold": {
+                    "title": "Pass threshold",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "source_hash": {
+                    "title": "Source hash",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "created_at": {
+                    "title": "Created at",
+                    "type": "string",
+                    "format": "date-time"
+                }
+            }
+        },
+        "ExternalMetricListResult": {
+            "required": [
+                "dataset_id",
+                "metrics",
+                "limit",
+                "offset",
+                "has_more"
+            ],
+            "type": "object",
+            "properties": {
+                "dataset_id": {
+                    "title": "Dataset id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "metrics": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ExternalMetric"
+                    }
+                },
+                "limit": {
+                    "title": "Limit",
+                    "type": "integer"
+                },
+                "offset": {
+                    "title": "Offset",
+                    "type": "integer"
+                },
+                "has_more": {
+                    "title": "Has more",
+                    "type": "boolean"
+                }
+            }
+        },
+        "ExternalMetricListResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/ExternalMetricListResult"
+                }
+            }
+        },
+        "ExternalMetricCreateRequest": {
+            "required": [
+                "name",
+                "output_type",
+                "source_hash"
+            ],
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                },
+                "output_type": {
+                    "title": "Output type",
+                    "type": "string",
+                    "enum": [
+                        "pass_fail",
+                        "percentage",
+                        "numeric"
+                    ]
+                },
+                "higher_is_better": {
+                    "title": "Higher is better",
+                    "type": "boolean",
+                    "default": true
+                },
+                "pass_threshold": {
+                    "title": "Pass threshold",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "source_hash": {
+                    "title": "Source hash",
+                    "description": "Lowercase sha256 hex digest of the evaluator source. The source itself is never sent or stored.",
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$",
+                    "minLength": 1
+                }
+            },
+            "additionalProperties": false
+        },
+        "ExternalMetricCreateResult": {
+            "required": [
+                "metric_id",
+                "evaluator_version_id",
+                "template_id",
+                "version_number",
+                "dataset_id",
+                "name",
+                "output_type",
+                "higher_is_better",
+                "pass_threshold",
+                "source_hash",
+                "created_at",
+                "created"
+            ],
+            "type": "object",
+            "properties": {
+                "metric_id": {
+                    "title": "Metric id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "evaluator_version_id": {
+                    "title": "Evaluator version id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "template_id": {
+                    "title": "Template id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "version_number": {
+                    "title": "Version number",
+                    "type": "integer"
+                },
+                "dataset_id": {
+                    "title": "Dataset id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "output_type": {
+                    "title": "Output type",
+                    "type": "string",
+                    "enum": [
+                        "pass_fail",
+                        "percentage",
+                        "numeric"
+                    ]
+                },
+                "higher_is_better": {
+                    "title": "Higher is better",
+                    "type": "boolean"
+                },
+                "pass_threshold": {
+                    "title": "Pass threshold",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "source_hash": {
+                    "title": "Source hash",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "created_at": {
+                    "title": "Created at",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "created": {
+                    "title": "Created",
+                    "description": "True when this request created the metric; false when it reused one.",
+                    "type": "boolean"
+                }
+            }
+        },
+        "ExternalMetricCreateResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/ExternalMetricCreateResult"
                 }
             }
         },
@@ -197506,6 +199235,257 @@
                 }
             }
         },
+        "DatasetRowReadSource": {
+            "required": [
+                "type",
+                "label"
+            ],
+            "type": "object",
+            "properties": {
+                "type": {
+                    "title": "Type",
+                    "type": "string",
+                    "enum": [
+                        "trace",
+                        "span",
+                        "session",
+                        "file",
+                        "huggingface",
+                        "generated",
+                        "copied"
+                    ]
+                },
+                "label": {
+                    "title": "Label",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "project_id": {
+                    "title": "Project id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "trace_id": {
+                    "title": "Trace id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "span_id": {
+                    "title": "Span id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "session_id": {
+                    "title": "Session id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "file_name": {
+                    "title": "File name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "expired": {
+                    "title": "Expired",
+                    "type": "boolean"
+                }
+            }
+        },
+        "DatasetRowReadMeta": {
+            "type": "object",
+            "properties": {
+                "production": {
+                    "title": "Production",
+                    "description": "Imported failure context; not trusted source provenance.",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "x-nullable": true,
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
+                    },
+                    "x-nullable": true
+                },
+                "source": {
+                    "$ref": "#/definitions/DatasetRowReadSource"
+                },
+                "metadata": {
+                    "title": "Metadata",
+                    "description": "User metadata, including tags; never trusted provenance.",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "x-nullable": true,
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
+                    }
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "enum": [
+                        "draft",
+                        "needs_review",
+                        "approved",
+                        "archived"
+                    ]
+                },
+                "status_reason": {
+                    "title": "Status reason",
+                    "type": "string",
+                    "x-nullable": true
+                }
+            }
+        },
+        "DatasetRowReadCellMetadata": {
+            "required": [
+                "response_time_ms",
+                "token_count",
+                "annotation"
+            ],
+            "type": "object",
+            "properties": {
+                "response_time_ms": {
+                    "title": "Response time ms",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "token_count": {
+                    "title": "Token count",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "annotation": {
+                    "title": "Annotation",
+                    "type": "string",
+                    "enum": [
+                        "auto",
+                        "verified",
+                        "human"
+                    ],
+                    "x-nullable": true
+                }
+            }
+        },
+        "DatasetRowReadCell": {
+            "required": [
+                "cell_id",
+                "cell_value",
+                "metadata",
+                "status",
+                "value_infos",
+                "feedback_info"
+            ],
+            "type": "object",
+            "properties": {
+                "cell_id": {
+                    "title": "Cell id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "cell_value": {
+                    "title": "Cell value",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "metadata": {
+                    "$ref": "#/definitions/DatasetRowReadCellMetadata"
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string"
+                },
+                "value_infos": {
+                    "title": "Value infos",
+                    "type": "object",
+                    "x-nullable": true,
+                    "x-json-value": true,
+                    "description": "Any valid JSON value."
+                },
+                "feedback_info": {
+                    "title": "Feedback info",
+                    "type": "object",
+                    "x-nullable": true,
+                    "x-json-value": true,
+                    "description": "Any valid JSON value."
+                }
+            }
+        },
+        "DatasetRowReadResult": {
+            "required": [
+                "row_id",
+                "order",
+                "row_meta",
+                "cells"
+            ],
+            "type": "object",
+            "properties": {
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "maxLength": 64,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "expected_source": {
+                    "title": "Expected source",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "x-nullable": true,
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
+                    },
+                    "x-nullable": true
+                },
+                "content": {
+                    "title": "Content",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "x-nullable": true,
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
+                    },
+                    "x-nullable": true
+                },
+                "row_id": {
+                    "title": "Row id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "order": {
+                    "title": "Order",
+                    "type": "integer"
+                },
+                "row_meta": {
+                    "$ref": "#/definitions/DatasetRowReadMeta"
+                },
+                "cells": {
+                    "title": "Cells",
+                    "type": "object",
+                    "additionalProperties": {
+                        "$ref": "#/definitions/DatasetRowReadCell"
+                    }
+                }
+            }
+        },
+        "DatasetRowReadResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/DatasetRowReadResult"
+                }
+            }
+        },
         "RowActivitySource": {
             "required": [
                 "type"
@@ -197685,6 +199665,429 @@
                 },
                 "result": {
                     "$ref": "#/definitions/RowActivityResult"
+                }
+            }
+        },
+        "CommentPerson": {
+            "required": [
+                "id",
+                "name"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string"
+                }
+            }
+        },
+        "CommentMention": {
+            "required": [
+                "id",
+                "name",
+                "can_view"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string"
+                },
+                "can_view": {
+                    "title": "Can view",
+                    "type": "boolean"
+                }
+            }
+        },
+        "Comment": {
+            "required": [
+                "id",
+                "dataset_id",
+                "row_id",
+                "run_id",
+                "parent_id",
+                "author",
+                "anchor",
+                "body",
+                "mentions",
+                "reactions",
+                "resolved",
+                "resolved_by",
+                "resolved_at",
+                "created_at",
+                "edited_at",
+                "deleted"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "dataset_id": {
+                    "title": "Dataset id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "row_id": {
+                    "title": "Row id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "run_id": {
+                    "title": "Run id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "parent_id": {
+                    "title": "Parent id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "author": {
+                    "$ref": "#/definitions/CommentPerson"
+                },
+                "anchor": {
+                    "title": "Anchor",
+                    "type": "object"
+                },
+                "body": {
+                    "title": "Body",
+                    "type": "string"
+                },
+                "mentions": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/CommentMention"
+                    }
+                },
+                "reactions": {
+                    "title": "Reactions",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "array",
+                        "items": {
+                            "type": "string",
+                            "format": "uuid"
+                        }
+                    }
+                },
+                "resolved": {
+                    "title": "Resolved",
+                    "type": "boolean"
+                },
+                "resolved_by": {
+                    "$ref": "#/definitions/CommentPerson"
+                },
+                "resolved_at": {
+                    "title": "Resolved at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "created_at": {
+                    "title": "Created at",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "edited_at": {
+                    "title": "Edited at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "deleted": {
+                    "title": "Deleted",
+                    "type": "boolean"
+                }
+            }
+        },
+        "CommentThread": {
+            "required": [
+                "root",
+                "replies",
+                "can_resolve",
+                "mention_ids",
+                "run_label"
+            ],
+            "type": "object",
+            "properties": {
+                "root": {
+                    "$ref": "#/definitions/Comment"
+                },
+                "replies": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/Comment"
+                    }
+                },
+                "can_resolve": {
+                    "title": "Can resolve",
+                    "type": "boolean"
+                },
+                "mention_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    }
+                },
+                "run_label": {
+                    "title": "Run label",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                }
+            }
+        },
+        "CommentLimits": {
+            "required": [
+                "body_max",
+                "warn_from",
+                "reactions",
+                "excerpt"
+            ],
+            "type": "object",
+            "properties": {
+                "body_max": {
+                    "title": "Body max",
+                    "type": "integer"
+                },
+                "warn_from": {
+                    "title": "Warn from",
+                    "type": "integer"
+                },
+                "reactions": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "excerpt": {
+                    "title": "Excerpt",
+                    "type": "integer"
+                }
+            }
+        },
+        "CommentPermissions": {
+            "required": [
+                "view",
+                "edit"
+            ],
+            "type": "object",
+            "properties": {
+                "view": {
+                    "title": "View",
+                    "type": "boolean"
+                },
+                "edit": {
+                    "title": "Edit",
+                    "type": "boolean"
+                }
+            }
+        },
+        "CommentMe": {
+            "required": [
+                "id",
+                "name",
+                "is_admin",
+                "perms"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string"
+                },
+                "is_admin": {
+                    "title": "Is admin",
+                    "type": "boolean"
+                },
+                "perms": {
+                    "$ref": "#/definitions/CommentPermissions"
+                }
+            }
+        },
+        "RowCommentsResult": {
+            "required": [
+                "threads",
+                "open",
+                "limits",
+                "access",
+                "me",
+                "run_id",
+                "run_label"
+            ],
+            "type": "object",
+            "properties": {
+                "threads": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/CommentThread"
+                    }
+                },
+                "open": {
+                    "title": "Open",
+                    "type": "integer"
+                },
+                "limits": {
+                    "$ref": "#/definitions/CommentLimits"
+                },
+                "access": {
+                    "title": "Access",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "boolean"
+                    }
+                },
+                "me": {
+                    "$ref": "#/definitions/CommentMe"
+                },
+                "run_id": {
+                    "title": "Run id",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "run_label": {
+                    "title": "Run label",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "read_only": {
+                    "title": "Read only",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "RowCommentsResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/RowCommentsResult"
+                }
+            }
+        },
+        "CommentCreate": {
+            "required": [
+                "body"
+            ],
+            "type": "object",
+            "properties": {
+                "body": {
+                    "title": "Body",
+                    "type": "string",
+                    "maxLength": 2000,
+                    "minLength": 1
+                },
+                "anchor": {
+                    "title": "Anchor",
+                    "type": "object",
+                    "x-nullable": true
+                },
+                "run_id": {
+                    "title": "Run id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "parent_id": {
+                    "title": "Parent id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                }
+            }
+        },
+        "CommentResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/Comment"
+                }
+            }
+        },
+        "CommentPatch": {
+            "type": "object",
+            "properties": {
+                "body": {
+                    "title": "Body",
+                    "type": "string",
+                    "maxLength": 2000,
+                    "minLength": 1
+                },
+                "resolved": {
+                    "title": "Resolved",
+                    "type": "boolean"
+                },
+                "react": {
+                    "title": "React",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "CommentDeletedResult": {
+            "required": [
+                "deleted"
+            ],
+            "type": "object",
+            "properties": {
+                "deleted": {
+                    "title": "Deleted",
+                    "type": "boolean"
+                }
+            }
+        },
+        "CommentDeletedResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/CommentDeletedResult"
                 }
             }
         },
@@ -198448,6 +200851,117 @@
                 },
                 "result": {
                     "$ref": "#/definitions/ResultsRunsResult"
+                }
+            }
+        },
+        "DatasetSchemaTransform": {
+            "required": [
+                "column",
+                "kind"
+            ],
+            "type": "object",
+            "properties": {
+                "column": {
+                    "title": "Column",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                },
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "enum": [
+                        "remove_system_messages",
+                        "to_openai_messages",
+                        "to_openai_tools",
+                        "drop_unknown_fields",
+                        "trim_whitespace"
+                    ]
+                }
+            }
+        },
+        "DatasetSchemaResult": {
+            "required": [
+                "declared",
+                "enforce",
+                "preset"
+            ],
+            "type": "object",
+            "properties": {
+                "declared": {
+                    "title": "Declared",
+                    "description": "Empty until a row schema is declared.",
+                    "type": "object"
+                },
+                "enforce": {
+                    "title": "Enforce",
+                    "type": "string",
+                    "enum": [
+                        "off",
+                        "check",
+                        "reject"
+                    ]
+                },
+                "preset": {
+                    "title": "Preset",
+                    "type": "string"
+                },
+                "transforms": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/DatasetSchemaTransform"
+                    }
+                }
+            }
+        },
+        "DatasetSchemaResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/DatasetSchemaResult"
+                }
+            }
+        },
+        "DatasetSchemaWrite": {
+            "required": [
+                "declared",
+                "enforce"
+            ],
+            "type": "object",
+            "properties": {
+                "declared": {
+                    "title": "Declared",
+                    "type": "object"
+                },
+                "enforce": {
+                    "title": "Enforce",
+                    "type": "string",
+                    "enum": [
+                        "off",
+                        "check",
+                        "reject"
+                    ]
+                },
+                "preset": {
+                    "title": "Preset",
+                    "type": "string",
+                    "default": "",
+                    "maxLength": 100
+                },
+                "transforms": {
+                    "description": "Transformations run on rows as they are added. Omit to keep the stored list.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/DatasetSchemaTransform"
+                    }
                 }
             }
         },
@@ -203788,6 +206302,77 @@
                 }
             }
         },
+        "UserEvalStatusCells": {
+            "required": [
+                "total",
+                "error",
+                "running",
+                "pass"
+            ],
+            "type": "object",
+            "properties": {
+                "total": {
+                    "title": "Total",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "error": {
+                    "title": "Error",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "running": {
+                    "title": "Running",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "pass": {
+                    "title": "Pass",
+                    "type": "integer",
+                    "minimum": 0
+                }
+            }
+        },
+        "UserEvalStatusResult": {
+            "required": [
+                "status",
+                "cells",
+                "updated_at"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "cells": {
+                    "$ref": "#/definitions/UserEvalStatusCells"
+                },
+                "updated_at": {
+                    "title": "Updated at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                }
+            }
+        },
+        "UserEvalStatusResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/UserEvalStatusResult"
+                }
+            }
+        },
         "CreateDatasetFromExperimentRequest": {
             "type": "object",
             "properties": {
@@ -204005,6 +206590,103 @@
                     "title": "Is sample",
                     "type": "boolean",
                     "readOnly": true
+                }
+            }
+        },
+        "EvalMappingPreviewRequest": {
+            "required": [
+                "dataset_id",
+                "template_id",
+                "row_ids"
+            ],
+            "type": "object",
+            "properties": {
+                "dataset_id": {
+                    "title": "Dataset id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "template_id": {
+                    "title": "Template id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "row_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "maxItems": 10,
+                    "minItems": 1
+                },
+                "config": {
+                    "title": "Config",
+                    "type": "object",
+                    "default": {}
+                },
+                "pinned_version_id": {
+                    "title": "Pinned version id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                }
+            }
+        },
+        "EvalMappingPreviewRow": {
+            "required": [
+                "row_id",
+                "inputs_used"
+            ],
+            "type": "object",
+            "properties": {
+                "row_id": {
+                    "title": "Row id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "inputs_used": {
+                    "title": "Inputs used",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object"
+                    }
+                }
+            }
+        },
+        "EvalMappingPreviewResult": {
+            "required": [
+                "version_number",
+                "rows"
+            ],
+            "type": "object",
+            "properties": {
+                "version_number": {
+                    "title": "Version number",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "rows": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/EvalMappingPreviewRow"
+                    }
+                }
+            }
+        },
+        "EvalMappingPreviewResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/EvalMappingPreviewResult"
                 }
             }
         },
@@ -218596,6 +221278,193 @@
                 }
             }
         },
+        "DatasetView": {
+            "required": [
+                "id",
+                "surface",
+                "scope",
+                "name",
+                "state",
+                "shared",
+                "mine",
+                "can_delete",
+                "created_by",
+                "created_at"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "surface": {
+                    "title": "Surface",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "scope": {
+                    "title": "Scope",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "state": {
+                    "title": "State",
+                    "type": "object"
+                },
+                "shared": {
+                    "title": "Shared",
+                    "type": "boolean"
+                },
+                "mine": {
+                    "title": "Mine",
+                    "type": "boolean"
+                },
+                "can_delete": {
+                    "title": "Can delete",
+                    "type": "boolean"
+                },
+                "created_by": {
+                    "title": "Created by",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "created_at": {
+                    "title": "Created at",
+                    "type": "string",
+                    "format": "date-time"
+                }
+            }
+        },
+        "DatasetViewListResult": {
+            "required": [
+                "results",
+                "next"
+            ],
+            "type": "object",
+            "properties": {
+                "results": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/DatasetView"
+                    }
+                },
+                "next": {
+                    "title": "Next",
+                    "description": "Continuation view ID, or null on the final page.",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                }
+            }
+        },
+        "DatasetViewListResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/DatasetViewListResult"
+                }
+            }
+        },
+        "DatasetViewWrite": {
+            "required": [
+                "surface",
+                "scope"
+            ],
+            "type": "object",
+            "properties": {
+                "surface": {
+                    "title": "Surface",
+                    "type": "string",
+                    "enum": [
+                        "grid"
+                    ]
+                },
+                "scope": {
+                    "title": "Scope",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "restore_id": {
+                    "title": "Restore id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "maxLength": 120,
+                    "minLength": 1
+                },
+                "state": {
+                    "title": "State",
+                    "type": "object"
+                },
+                "shared": {
+                    "title": "Shared",
+                    "type": "boolean",
+                    "default": false
+                }
+            }
+        },
+        "DatasetViewResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/DatasetView"
+                }
+            }
+        },
+        "DatasetViewDeletedResult": {
+            "required": [
+                "id"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                }
+            }
+        },
+        "DatasetViewDeletedResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/DatasetViewDeletedResult"
+                }
+            }
+        },
         "RunnerOwner": {
             "required": [
                 "id",
@@ -218724,6 +221593,1145 @@
                 },
                 "result": {
                     "$ref": "#/definitions/RunnerMachinePage"
+                }
+            }
+        },
+        "VoiceThresholds": {
+            "required": [
+                "latency_p90_ms",
+                "kept_talking_ms",
+                "wer",
+                "talk_ratio"
+            ],
+            "type": "object",
+            "properties": {
+                "latency_p90_ms": {
+                    "title": "Latency p90 ms",
+                    "type": "integer"
+                },
+                "kept_talking_ms": {
+                    "title": "Kept talking ms",
+                    "type": "integer"
+                },
+                "wer": {
+                    "title": "Wer",
+                    "type": "number"
+                },
+                "talk_ratio": {
+                    "type": "array",
+                    "items": {
+                        "type": "number"
+                    }
+                }
+            }
+        },
+        "VoicePersona": {
+            "required": [
+                "key",
+                "p",
+                "label",
+                "short"
+            ],
+            "type": "object",
+            "properties": {
+                "key": {
+                    "title": "Key",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "p": {
+                    "title": "P",
+                    "type": "integer"
+                },
+                "label": {
+                    "title": "Label",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "short": {
+                    "title": "Short",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "VoiceSha": {
+            "required": [
+                "sha",
+                "n"
+            ],
+            "type": "object",
+            "properties": {
+                "sha": {
+                    "title": "Sha",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "n": {
+                    "title": "N",
+                    "type": "integer"
+                }
+            }
+        },
+        "VoiceTries": {
+            "required": [
+                "total",
+                "by_sha"
+            ],
+            "type": "object",
+            "properties": {
+                "total": {
+                    "title": "Total",
+                    "type": "integer"
+                },
+                "by_sha": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/VoiceSha"
+                    }
+                }
+            }
+        },
+        "VoiceProviderSource": {
+            "required": [
+                "text",
+                "preview"
+            ],
+            "type": "object",
+            "properties": {
+                "text": {
+                    "title": "Text",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "preview": {
+                    "title": "Preview",
+                    "type": "boolean"
+                }
+            },
+            "x-nullable": true
+        },
+        "VoiceCompletion": {
+            "required": [
+                "k",
+                "n"
+            ],
+            "type": "object",
+            "properties": {
+                "k": {
+                    "title": "K",
+                    "type": "integer"
+                },
+                "n": {
+                    "title": "N",
+                    "type": "integer"
+                }
+            }
+        },
+        "VoiceLatency": {
+            "required": [
+                "p50",
+                "p90",
+                "p99",
+                "n"
+            ],
+            "type": "object",
+            "properties": {
+                "p50": {
+                    "title": "P50",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "p90": {
+                    "title": "P90",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "p99": {
+                    "title": "P99",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "n": {
+                    "title": "N",
+                    "type": "integer"
+                }
+            },
+            "x-nullable": true
+        },
+        "VoiceSources": {
+            "required": [
+                "recording",
+                "provider"
+            ],
+            "type": "object",
+            "properties": {
+                "recording": {
+                    "title": "Recording",
+                    "type": "integer"
+                },
+                "provider": {
+                    "title": "Provider",
+                    "type": "integer"
+                }
+            }
+        },
+        "VoiceStages": {
+            "required": [
+                "stt",
+                "llm",
+                "tts"
+            ],
+            "type": "object",
+            "properties": {
+                "stt": {
+                    "title": "Stt",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "llm": {
+                    "title": "Llm",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "tts": {
+                    "title": "Tts",
+                    "type": "number",
+                    "x-nullable": true
+                }
+            },
+            "x-nullable": true
+        },
+        "VoiceInterruptions": {
+            "required": [
+                "caller_barge_ins",
+                "agent_kept_talking",
+                "avg_stop_ms"
+            ],
+            "type": "object",
+            "properties": {
+                "caller_barge_ins": {
+                    "title": "Caller barge ins",
+                    "type": "integer"
+                },
+                "agent_kept_talking": {
+                    "title": "Agent kept talking",
+                    "type": "integer"
+                },
+                "avg_stop_ms": {
+                    "title": "Avg stop ms",
+                    "type": "number",
+                    "x-nullable": true
+                }
+            },
+            "x-nullable": true
+        },
+        "VoiceGap": {
+            "required": [
+                "stt",
+                "llm",
+                "tts",
+                "ms",
+                "tool",
+                "turn"
+            ],
+            "type": "object",
+            "properties": {
+                "stt": {
+                    "title": "Stt",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "llm": {
+                    "title": "Llm",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "tts": {
+                    "title": "Tts",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "ms": {
+                    "title": "Ms",
+                    "type": "number"
+                },
+                "tool": {
+                    "title": "Tool",
+                    "type": "boolean"
+                },
+                "turn": {
+                    "title": "Turn",
+                    "type": "integer",
+                    "x-nullable": true
+                }
+            }
+        },
+        "VoiceCost": {
+            "required": [
+                "stt",
+                "llm",
+                "tts",
+                "total",
+                "telephony"
+            ],
+            "type": "object",
+            "properties": {
+                "stt": {
+                    "title": "Stt",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "llm": {
+                    "title": "Llm",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "tts": {
+                    "title": "Tts",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "total": {
+                    "title": "Total",
+                    "type": "number"
+                },
+                "telephony": {
+                    "title": "Telephony",
+                    "type": "number",
+                    "x-nullable": true
+                }
+            }
+        },
+        "VoiceCall": {
+            "required": [
+                "row_id",
+                "row_no",
+                "trial",
+                "scenario",
+                "persona",
+                "call_id",
+                "depth",
+                "acoustic_available",
+                "trials",
+                "gaps",
+                "barge_in_stops_ms",
+                "wer_words",
+                "wer_edits",
+                "cost_usd",
+                "duration_ms",
+                "talk_agent",
+                "ended_reason",
+                "recording_status",
+                "latency_source",
+                "failed_tool"
+            ],
+            "type": "object",
+            "properties": {
+                "row_id": {
+                    "title": "Row id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "row_no": {
+                    "title": "Row no",
+                    "type": "integer"
+                },
+                "trial": {
+                    "title": "Trial",
+                    "type": "integer"
+                },
+                "scenario": {
+                    "title": "Scenario",
+                    "type": "object",
+                    "x-nullable": true
+                },
+                "persona": {
+                    "title": "Persona",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "call_id": {
+                    "title": "Call id",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "depth": {
+                    "title": "Depth",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "acoustic_available": {
+                    "title": "Acoustic available",
+                    "type": "boolean"
+                },
+                "trials": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "x-nullable": true
+                    }
+                },
+                "gaps": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/VoiceGap"
+                    }
+                },
+                "barge_in_stops_ms": {
+                    "type": "array",
+                    "items": {
+                        "type": "number",
+                        "x-nullable": true
+                    }
+                },
+                "wer_words": {
+                    "title": "Wer words",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "wer_edits": {
+                    "title": "Wer edits",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "cost_usd": {
+                    "$ref": "#/definitions/VoiceCost"
+                },
+                "duration_ms": {
+                    "title": "Duration ms",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "talk_agent": {
+                    "title": "Talk agent",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "ended_reason": {
+                    "title": "Ended reason",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "recording_status": {
+                    "title": "Recording status",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "latency_source": {
+                    "title": "Latency source",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "failed_tool": {
+                    "title": "Failed tool",
+                    "type": "boolean"
+                }
+            }
+        },
+        "VoiceRun": {
+            "required": [
+                "run_id",
+                "label",
+                "name",
+                "tries",
+                "voice"
+            ],
+            "type": "object",
+            "properties": {
+                "run_id": {
+                    "title": "Run id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "label": {
+                    "title": "Label",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "tries": {
+                    "$ref": "#/definitions/VoiceTries"
+                },
+                "voice": {
+                    "title": "Voice",
+                    "type": "boolean"
+                },
+                "depth": {
+                    "title": "Depth",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "provider": {
+                    "title": "Provider",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "provider_source": {
+                    "$ref": "#/definitions/VoiceProviderSource"
+                },
+                "task_completion": {
+                    "$ref": "#/definitions/VoiceCompletion"
+                },
+                "latency_ms": {
+                    "$ref": "#/definitions/VoiceLatency"
+                },
+                "latency_source": {
+                    "title": "Latency source",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "latency_sources": {
+                    "$ref": "#/definitions/VoiceSources"
+                },
+                "stage_p50_ms": {
+                    "$ref": "#/definitions/VoiceStages"
+                },
+                "interruptions": {
+                    "$ref": "#/definitions/VoiceInterruptions"
+                },
+                "wer": {
+                    "title": "Wer",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "cost_per_call": {
+                    "title": "Cost per call",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "duration_p50_ms": {
+                    "title": "Duration p50 ms",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "calls": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/VoiceCall"
+                    }
+                }
+            }
+        },
+        "DatasetVoiceSummaryResult": {
+            "required": [
+                "dataset_id",
+                "voice",
+                "thresholds",
+                "personas",
+                "runs",
+                "sources"
+            ],
+            "type": "object",
+            "properties": {
+                "dataset_id": {
+                    "title": "Dataset id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "voice": {
+                    "title": "Voice",
+                    "type": "boolean"
+                },
+                "thresholds": {
+                    "$ref": "#/definitions/VoiceThresholds"
+                },
+                "personas": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/VoicePersona"
+                    }
+                },
+                "runs": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/VoiceRun"
+                    }
+                },
+                "sources": {
+                    "$ref": "#/definitions/VoiceSources"
+                }
+            }
+        },
+        "DatasetVoiceSummaryResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/DatasetVoiceSummaryResult"
+                }
+            }
+        },
+        "HttpEndpointHeader": {
+            "required": [
+                "name"
+            ],
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "pattern": "^[!#$%&'*+.^_`|~0-9A-Za-z-]+$",
+                    "maxLength": 256,
+                    "minLength": 1
+                },
+                "value": {
+                    "title": "Value",
+                    "type": "string",
+                    "default": "",
+                    "maxLength": 16384
+                },
+                "secret_ref": {
+                    "title": "Secret ref",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                },
+                "scheme": {
+                    "title": "Scheme",
+                    "description": "bearer sends the secret's value as 'Bearer <value>'. Needs secret_ref.",
+                    "type": "string",
+                    "enum": [
+                        "bearer"
+                    ]
+                }
+            }
+        },
+        "HttpPreparedRequest": {
+            "description": "URL, method, header references and exact body bytes from requestModel.buildRequest.",
+            "required": [
+                "url",
+                "method",
+                "headers",
+                "body"
+            ],
+            "type": "object",
+            "properties": {
+                "url": {
+                    "title": "Url",
+                    "type": "string",
+                    "maxLength": 8192,
+                    "minLength": 1
+                },
+                "method": {
+                    "title": "Method",
+                    "type": "string",
+                    "enum": [
+                        "GET",
+                        "POST",
+                        "PUT",
+                        "PATCH",
+                        "DELETE",
+                        "HEAD",
+                        "OPTIONS"
+                    ]
+                },
+                "headers": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/HttpEndpointHeader"
+                    }
+                },
+                "body": {
+                    "title": "Body",
+                    "type": "string",
+                    "maxLength": 2097152
+                }
+            }
+        },
+        "HttpEndpointTestRequest": {
+            "required": [
+                "prepared_request"
+            ],
+            "type": "object",
+            "properties": {
+                "prepared_request": {
+                    "$ref": "#/definitions/HttpPreparedRequest"
+                },
+                "url": {
+                    "title": "Url",
+                    "type": "string",
+                    "maxLength": 8192,
+                    "minLength": 1
+                },
+                "method": {
+                    "title": "Method",
+                    "type": "string",
+                    "maxLength": 16,
+                    "minLength": 1
+                },
+                "headers": {
+                    "type": "array",
+                    "items": {
+                        "type": "object"
+                    },
+                    "maxItems": 64
+                },
+                "body_template": {
+                    "title": "Body template",
+                    "type": "string"
+                },
+                "output_path": {
+                    "title": "Output path",
+                    "type": "string"
+                },
+                "transform": {
+                    "title": "Transform",
+                    "type": "object",
+                    "x-nullable": true
+                },
+                "mapping": {
+                    "title": "Mapping",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    }
+                },
+                "dataset_id": {
+                    "title": "Dataset id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "row_id": {
+                    "title": "Row id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "trace_context": {
+                    "title": "Trace context",
+                    "type": "object",
+                    "x-nullable": true
+                }
+            }
+        },
+        "HttpEndpointDisplayedRequest": {
+            "required": [
+                "url",
+                "method",
+                "headers",
+                "body"
+            ],
+            "type": "object",
+            "properties": {
+                "url": {
+                    "title": "Url",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "method": {
+                    "title": "Method",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "headers": {
+                    "title": "Headers",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
+                "body": {
+                    "title": "Body",
+                    "type": "string"
+                }
+            }
+        },
+        "HttpEndpointTestResult": {
+            "required": [
+                "simulated",
+                "provenance",
+                "host",
+                "status",
+                "latency_ms",
+                "request",
+                "traceparent",
+                "echoed",
+                "response",
+                "response_is_json",
+                "error"
+            ],
+            "type": "object",
+            "properties": {
+                "simulated": {
+                    "title": "Simulated",
+                    "type": "boolean"
+                },
+                "provenance": {
+                    "title": "Provenance",
+                    "type": "string",
+                    "enum": [
+                        "upstream"
+                    ]
+                },
+                "host": {
+                    "title": "Host",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "latency_ms": {
+                    "title": "Latency ms",
+                    "type": "number"
+                },
+                "request": {
+                    "$ref": "#/definitions/HttpEndpointDisplayedRequest"
+                },
+                "traceparent": {
+                    "title": "Traceparent",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "echoed": {
+                    "title": "Echoed",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "response": {
+                    "title": "Response",
+                    "type": "object",
+                    "x-nullable": true
+                },
+                "response_is_json": {
+                    "title": "Response is json",
+                    "type": "boolean"
+                },
+                "error": {
+                    "title": "Error",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                }
+            }
+        },
+        "HttpEndpointTestResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/HttpEndpointTestResult"
+                }
+            }
+        },
+        "McpServerSpec": {
+            "type": "object",
+            "properties": {
+                "transport": {
+                    "title": "Transport",
+                    "type": "string",
+                    "default": "http",
+                    "maxLength": 32,
+                    "minLength": 1
+                },
+                "url": {
+                    "title": "Url",
+                    "type": "string",
+                    "default": "",
+                    "maxLength": 8192
+                },
+                "command": {
+                    "title": "Command",
+                    "type": "string",
+                    "default": "",
+                    "maxLength": 1024
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "default": "",
+                    "maxLength": 256,
+                    "x-nullable": true
+                },
+                "known": {
+                    "title": "Known",
+                    "type": "boolean",
+                    "x-nullable": true
+                },
+                "env_secret": {
+                    "title": "Env secret",
+                    "type": "string",
+                    "default": "",
+                    "maxLength": 255,
+                    "x-nullable": true
+                },
+                "headers": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/HttpEndpointHeader"
+                    }
+                }
+            }
+        },
+        "McpToolCallRequest": {
+            "required": [
+                "server",
+                "tool"
+            ],
+            "type": "object",
+            "properties": {
+                "server": {
+                    "$ref": "#/definitions/McpServerSpec"
+                },
+                "tool": {
+                    "title": "Tool",
+                    "type": "string",
+                    "maxLength": 256,
+                    "minLength": 1
+                },
+                "arguments": {
+                    "title": "Arguments",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    },
+                    "default": {}
+                },
+                "side_effects": {
+                    "title": "Side effects",
+                    "type": "string",
+                    "default": "stubs",
+                    "maxLength": 32
+                },
+                "dataset_id": {
+                    "title": "Dataset id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "row_id": {
+                    "title": "Row id",
+                    "type": "string",
+                    "maxLength": 128,
+                    "x-nullable": true
+                }
+            }
+        },
+        "McpToolCallResult": {
+            "required": [
+                "simulated",
+                "provenance",
+                "host",
+                "tool",
+                "status",
+                "output",
+                "raw",
+                "error",
+                "latency_ms"
+            ],
+            "type": "object",
+            "properties": {
+                "simulated": {
+                    "title": "Simulated",
+                    "type": "boolean"
+                },
+                "provenance": {
+                    "title": "Provenance",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "host": {
+                    "title": "Host",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "tool": {
+                    "title": "Tool",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "output": {
+                    "title": "Output",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "raw": {
+                    "title": "Raw",
+                    "type": "object",
+                    "x-nullable": true
+                },
+                "error": {
+                    "title": "Error",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "latency_ms": {
+                    "title": "Latency ms",
+                    "type": "number"
+                }
+            }
+        },
+        "McpToolCallResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/McpToolCallResult"
+                }
+            }
+        },
+        "McpDiscoveredServer": {
+            "required": [
+                "name",
+                "known",
+                "url",
+                "transport"
+            ],
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "known": {
+                    "title": "Known",
+                    "type": "boolean"
+                },
+                "url": {
+                    "title": "Url",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "transport": {
+                    "title": "Transport",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "McpDiscoveredTool": {
+            "required": [
+                "name",
+                "description",
+                "inputSchema"
+            ],
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "description": {
+                    "title": "Description",
+                    "type": "string"
+                },
+                "inputSchema": {
+                    "title": "Inputschema",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    }
+                },
+                "annotations": {
+                    "title": "Annotations",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    }
+                }
+            }
+        },
+        "McpToolListResult": {
+            "required": [
+                "simulated",
+                "provenance",
+                "server",
+                "tools",
+                "latency_ms"
+            ],
+            "type": "object",
+            "properties": {
+                "simulated": {
+                    "title": "Simulated",
+                    "type": "boolean"
+                },
+                "provenance": {
+                    "title": "Provenance",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "server": {
+                    "$ref": "#/definitions/McpDiscoveredServer"
+                },
+                "tools": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/McpDiscoveredTool"
+                    }
+                },
+                "latency_ms": {
+                    "title": "Latency ms",
+                    "type": "number"
+                }
+            }
+        },
+        "McpToolListResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/McpToolListResult"
                 }
             }
         },
@@ -218918,6 +222926,403 @@
                         "stop",
                         "resume"
                     ]
+                }
+            }
+        },
+        "PathStep": {
+            "required": [
+                "name",
+                "repeat"
+            ],
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "repeat": {
+                    "title": "Repeat",
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "failing_checks": {
+                    "title": "Failing checks",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "integer",
+                        "minimum": 0
+                    }
+                }
+            }
+        },
+        "ExecutionPath": {
+            "required": [
+                "id",
+                "key",
+                "steps",
+                "attempts",
+                "failed",
+                "share",
+                "fail_share",
+                "example_rows",
+                "example_labels",
+                "example_count"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "key": {
+                    "title": "Key",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "steps": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/PathStep"
+                    }
+                },
+                "attempts": {
+                    "title": "Attempts",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "failed": {
+                    "title": "Failed",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "share": {
+                    "title": "Share",
+                    "type": "number",
+                    "maximum": 1,
+                    "minimum": 0
+                },
+                "fail_share": {
+                    "title": "Fail share",
+                    "type": "number",
+                    "maximum": 1,
+                    "minimum": 0
+                },
+                "example_rows": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "maxItems": 6
+                },
+                "example_labels": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "x-nullable": true
+                    },
+                    "maxItems": 6
+                },
+                "example_count": {
+                    "title": "Example count",
+                    "type": "integer",
+                    "minimum": 0
+                }
+            }
+        },
+        "PathNode": {
+            "required": [
+                "id",
+                "name",
+                "type",
+                "span_count",
+                "avg_latency_ms",
+                "total_tokens",
+                "total_cost",
+                "error_count",
+                "trace_count",
+                "failing_checks"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "type": {
+                    "title": "Type",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "span_count": {
+                    "title": "Span count",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "avg_latency_ms": {
+                    "title": "Avg latency ms",
+                    "type": "number",
+                    "minimum": 0
+                },
+                "total_tokens": {
+                    "title": "Total tokens",
+                    "type": "number",
+                    "minimum": 0
+                },
+                "total_cost": {
+                    "title": "Total cost",
+                    "type": "number",
+                    "minimum": 0
+                },
+                "error_count": {
+                    "title": "Error count",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "trace_count": {
+                    "title": "Trace count",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "failing_checks": {
+                    "title": "Failing checks",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "integer",
+                        "minimum": 0
+                    }
+                }
+            }
+        },
+        "PathEdge": {
+            "required": [
+                "source",
+                "target",
+                "transition_count",
+                "avg_latency_ms",
+                "total_tokens",
+                "total_cost",
+                "error_count",
+                "trace_count",
+                "is_self_loop"
+            ],
+            "type": "object",
+            "properties": {
+                "source": {
+                    "title": "Source",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "target": {
+                    "title": "Target",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "transition_count": {
+                    "title": "Transition count",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "avg_latency_ms": {
+                    "title": "Avg latency ms",
+                    "type": "number",
+                    "minimum": 0
+                },
+                "total_tokens": {
+                    "title": "Total tokens",
+                    "type": "number",
+                    "minimum": 0
+                },
+                "total_cost": {
+                    "title": "Total cost",
+                    "type": "number",
+                    "minimum": 0
+                },
+                "error_count": {
+                    "title": "Error count",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "trace_count": {
+                    "title": "Trace count",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "is_self_loop": {
+                    "title": "Is self loop",
+                    "type": "boolean"
+                }
+            }
+        },
+        "PathGraph": {
+            "required": [
+                "nodes",
+                "edges",
+                "path_edges"
+            ],
+            "type": "object",
+            "properties": {
+                "nodes": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/PathNode"
+                    }
+                },
+                "edges": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/PathEdge"
+                    }
+                },
+                "path_edges": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/PathEdge"
+                    }
+                }
+            }
+        },
+        "PathAggregate": {
+            "required": [
+                "run_id",
+                "label",
+                "scored",
+                "attempts",
+                "failed",
+                "node_source",
+                "paths",
+                "graph"
+            ],
+            "type": "object",
+            "properties": {
+                "run_id": {
+                    "title": "Run id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "label": {
+                    "title": "Label",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "scored": {
+                    "title": "Scored",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "attempts": {
+                    "title": "Attempts",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "failed": {
+                    "title": "Failed",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "node_source": {
+                    "title": "Node source",
+                    "type": "string",
+                    "enum": [
+                        "graph_nodes",
+                        "span_names"
+                    ]
+                },
+                "paths": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ExecutionPath"
+                    }
+                },
+                "graph": {
+                    "$ref": "#/definitions/PathGraph"
+                }
+            }
+        },
+        "RunPathsResult": {
+            "required": [
+                "run_id",
+                "label",
+                "scored",
+                "attempts",
+                "failed",
+                "node_source",
+                "paths",
+                "graph"
+            ],
+            "type": "object",
+            "properties": {
+                "run_id": {
+                    "title": "Run id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "label": {
+                    "title": "Label",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "scored": {
+                    "title": "Scored",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "attempts": {
+                    "title": "Attempts",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "failed": {
+                    "title": "Failed",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "node_source": {
+                    "title": "Node source",
+                    "type": "string",
+                    "enum": [
+                        "graph_nodes",
+                        "span_names"
+                    ]
+                },
+                "paths": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ExecutionPath"
+                    }
+                },
+                "graph": {
+                    "$ref": "#/definitions/PathGraph"
+                },
+                "compare": {
+                    "$ref": "#/definitions/PathAggregate"
+                }
+            }
+        },
+        "RunPathsResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/RunPathsResult"
                 }
             }
         },

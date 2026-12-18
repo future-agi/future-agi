@@ -126,9 +126,31 @@ class McpServerSpecSerializer(serializers.Serializer):
         return data
 
 
+class McpDiscoveredServerSerializer(serializers.Serializer):
+    name = serializers.CharField()
+    known = serializers.BooleanField()
+    url = serializers.CharField()
+    transport = serializers.CharField()
+
+
+class McpDiscoveredToolSerializer(serializers.Serializer):
+    name = serializers.CharField()
+    description = serializers.CharField(allow_blank=True)
+    inputSchema = serializers.DictField()
+    annotations = serializers.DictField(required=False)
+
+
+class McpToolListResultSerializer(serializers.Serializer):
+    simulated = serializers.BooleanField()
+    provenance = serializers.CharField()
+    server = McpDiscoveredServerSerializer()
+    tools = McpDiscoveredToolSerializer(many=True)
+    latency_ms = serializers.FloatField()
+
+
 class McpToolListResponseSerializer(serializers.Serializer):
     status = serializers.BooleanField()
-    result = serializers.JSONField()
+    result = McpToolListResultSerializer()
 
 
 class McpToolCallRequestSerializer(serializers.Serializer):
@@ -150,9 +172,21 @@ class McpToolCallRequestSerializer(serializers.Serializer):
         return cleaned
 
 
+class McpToolCallResultSerializer(serializers.Serializer):
+    simulated = serializers.BooleanField()
+    provenance = serializers.CharField()
+    host = serializers.CharField(allow_null=True)
+    tool = serializers.CharField()
+    status = serializers.IntegerField(allow_null=True)
+    output = serializers.CharField(allow_null=True)
+    raw = serializers.JSONField(allow_null=True)
+    error = serializers.CharField(allow_null=True)
+    latency_ms = serializers.FloatField()
+
+
 class McpToolCallResponseSerializer(serializers.Serializer):
     status = serializers.BooleanField()
-    result = serializers.JSONField()
+    result = McpToolCallResultSerializer()
 
 
 def _make_workspace_secret_resolver(request):
