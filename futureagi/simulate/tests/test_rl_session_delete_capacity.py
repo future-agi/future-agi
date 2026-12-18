@@ -300,3 +300,30 @@ def test_sweep_single_session_delete_failure_updates_retry_timestamp():
     assert counts["sandboxes_deleted"] == 0
     assert counts["delete_failures"] == 1
     assert updated_ids == ["sess-single"]
+
+
+def test_delete_session_sandbox_fetches_episode_log_before_deleting_sandbox():
+    calls: list[tuple[Any, dict[str, Any]]] = []
+    updated: list[dict[str, Any]] = []
+
+    class _FakeQS:
+        def filter(self, **_kw):
+            return self
+
+        def update(self, **kw):
+            updated.append(kw)
+            return 1
+
+    ns = _extract_functions(
+        _SERVICE_PATH,
+        {"delete_session_sandbox"},
+        {
+            "_delete_sandbox": lambda sid, **kw: calls.append((sid, kw)) or True,
+            "RlSession": SimpleNamespace(no_workspace_objects=_FakeQS()),
+            "timezone": SimpleNamespace(now=lambda: datetime(2026, 12, 18, tzinfo=UTC)),
+        },
+    )
+
+    assert ns["delete_session_sandbox"]("sess-log-1") is True
+    assert calls == [("sess-log-1", {"fetch_log": True, "wait": False})]
+    assert updated == []

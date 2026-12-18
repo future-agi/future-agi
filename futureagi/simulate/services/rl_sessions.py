@@ -2180,7 +2180,7 @@ def _schedule_sandbox_delete(session_id) -> None:
 
 def delete_session_sandbox(session_id) -> bool:
     """Delete an ended session's sandbox asynchronously, recording a failed attempt for sweep."""
-    if _delete_sandbox(session_id, fetch_log=False, wait=False):
+    if _delete_sandbox(session_id, fetch_log=True, wait=False):
         return True
     RlSession.no_workspace_objects.filter(id=session_id).update(
         sandbox_delete_tried_at=timezone.now()
