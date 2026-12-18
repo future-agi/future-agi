@@ -1,13 +1,13 @@
 """One ACL decision at dataset HTTP boundaries, including indirect/bulk ids."""
 
 import json
+from collections.abc import Callable
 from functools import wraps
+from typing import Any
 from uuid import UUID
 
 from django.apps import apps
 from django.db.models import Q
-
-from model_hub.services import dataset_share as sharing
 from model_hub.utils.workspace_scope import (
     request_organization,
     request_workspace,
@@ -15,6 +15,8 @@ from model_hub.utils.workspace_scope import (
 )
 from tfc.constants.levels import Level
 from tfc.permissions.utils import get_effective_workspace_level
+
+from model_hub.services import dataset_share as sharing
 
 
 def _is_persisted_user(user) -> bool:
@@ -217,13 +219,16 @@ def operation_permission(request, view):
     if declared:
         return declared
     if name == "ExpressionColumnView" and request.method == "POST":
+        preview_check: Callable[[Any], bool] | None = None
         try:
             from model_hub.views.expression_columns import is_expression_preview
+
+            preview_check = is_expression_preview
         except ImportError:
-            is_expression_preview = None
+            pass
 
         # Share the handler's strict validation, not raw dry_run truthiness.
-        if is_expression_preview is not None and is_expression_preview(request):
+        if preview_check is not None and preview_check(request):
             return "view"
     if name in DOWNLOAD_ACTIONS:
         return "download"
@@ -253,7 +258,6 @@ _SCORE_SOURCE_PROJECT_FIELDS = (
 def _scores_in_their_own_organization(queryset):
     """Exclude scores whose source project belongs to another organization."""
     from django.db.models import Exists, OuterRef
-
     from tracer.models.project import Project
 
     return queryset.filter(

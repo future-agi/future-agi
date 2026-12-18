@@ -1,6 +1,4 @@
 from django.urls import include, path
-from rest_framework.routers import DefaultRouter
-
 from model_hub.views.ai_eval_writer import AIEvalWriterView
 from model_hub.views.ai_filter import AIFilterView
 from model_hub.views.annotation_queues import (
@@ -9,6 +7,10 @@ from model_hub.views.annotation_queues import (
     QueueItemViewSet,
 )
 from model_hub.views.best_of import DatasetBestOfView
+from model_hub.views.composite_jury import (
+    CompositeJuryConfigView,
+    CompositeJuryReportView,
+)
 from model_hub.views.custom_model import (
     CustomAIModelCreateView,
     CustomAIModelDetailsView,
@@ -107,25 +109,14 @@ from model_hub.views.dynamic_columns import (
     PreviewDatasetOperationView,
     RerunOperationView,
 )
-from model_hub.views.eval_group import EvalGroupView
-from model_hub.views.composite_jury import (
-    CompositeJuryConfigView,
-    CompositeJuryReportView,
-)
 from model_hub.views.eval_agreement import EvalAgreementView
+from model_hub.views.eval_group import EvalGroupView
 from model_hub.views.eval_improve import EvalImproveView
-from model_hub.views.eval_version_impact import EvalVersionImpactView
-from model_hub.views.eval_runner import (
-    CustomEvalTemplateCreateView,
-    DatasetEvalStatsView,
-    EvalTemplateCreateView,
-    EvalUserTemplateCreateView,
-)
-from model_hub.views.expression_columns import ExpressionColumnView
 from model_hub.views.eval_summary_templates import (
     EvalSummaryTemplateDetailView,
     EvalSummaryTemplateListView,
 )
+from model_hub.views.eval_version_impact import EvalVersionImpactView
 from model_hub.views.experiment_ci_summary import (
     ExperimentCICommentView,
     ExperimentCISummaryView,
@@ -140,6 +131,7 @@ from model_hub.views.experiment_frozen_results import (
     ExperimentFrozenResultsDetailView,
     ExperimentFrozenResultsListView,
 )
+from model_hub.views.experiment_run_traces import ExperimentRunTracesView
 from model_hub.views.experiment_schedules import ExperimentScheduleView
 from model_hub.views.experiment_summary import SummaryBindingView, SummaryScoresView
 from model_hub.views.experiments import (
@@ -173,6 +165,7 @@ from model_hub.views.experiments import (
     GetRowDiffView,
     RunAdditionalEvaluationsView,
 )
+from model_hub.views.expression_columns import ExpressionColumnView
 from model_hub.views.judge_agreement import JudgeAgreementView
 from model_hub.views.kb import KnowledgeBaseViewSet
 from model_hub.views.leaderboards import (
@@ -253,6 +246,26 @@ from model_hub.views.run_prompt import (
 )
 from model_hub.views.scores import ScoreViewSet
 from model_hub.views.secrets import SecretViewSet
+from model_hub.views.task_comparison import (
+    ResultsMatchView,
+    TaskCompareView,
+    TaskReviewView,
+)
+from model_hub.views.tools import ToolsViewSet
+from model_hub.views.tts_voices import TTSVoiceViewSet
+from model_hub.views.workspace_tags import (
+    ExperimentTagsView,
+    WorkspaceTagDetailView,
+    WorkspaceTagsView,
+)
+from rest_framework.routers import DefaultRouter
+
+from model_hub.views.eval_runner import (
+    CustomEvalTemplateCreateView,
+    DatasetEvalStatsView,
+    EvalTemplateCreateView,
+    EvalUserTemplateCreateView,
+)
 from model_hub.views.separate_evals import (
     CellErrorLocalizerView,
     CompositeEvalAdhocExecuteView,
@@ -268,9 +281,9 @@ from model_hub.views.separate_evals import (
     EvalPlayGroundFeedbackAPIView,
     EvalTemplateBulkDeleteView,
     EvalTemplateCreateV2View,
+    EvalTemplateDetailView,
     EvalTemplateExportView,
     EvalTemplateImportView,
-    EvalTemplateDetailView,
     EvalTemplateListChartsView,
     EvalTemplateListView,
     EvalTemplateVersionCreateView,
@@ -295,20 +308,6 @@ from model_hub.views.separate_evals import (
 from model_hub.views.separate_evals import (
     EvalTemplateUpdateView as EvalTemplateUpdateViewV2,
 )
-from model_hub.views.experiment_run_traces import ExperimentRunTracesView
-from model_hub.views.task_comparison import (
-    ResultsMatchView,
-    TaskCompareView,
-    TaskReviewView,
-)
-from model_hub.views.tools import ToolsViewSet
-from model_hub.views.tts_voices import TTSVoiceViewSet
-from model_hub.views.workspace_tags import (
-    ExperimentTagsView,
-    WorkspaceTagDetailView,
-    WorkspaceTagsView,
-)
-
 
 # isort: split
 
@@ -317,21 +316,6 @@ from model_hub.views.dataset_collab_comments import (
     DatasetRowCommentsView,
     DatasetRowCommentView,
 )
-from model_hub.views.dataset_row_read import DatasetRowReadView
-from model_hub.views.dataset_schema import DatasetSchemaView
-from model_hub.views.dataset_views import (
-    DatasetSavedViewDetailView,
-    DatasetSavedViewsView,
-)
-from model_hub.views.dataset_voice_summary import DatasetVoiceSummaryView
-from model_hub.views.develop_dataset import UserEvalStatusView
-from model_hub.views.eval_mapping_preview import EvalMappingPreviewView
-from model_hub.views.experiment_trend import ExperimentTrendView
-from model_hub.views.external_metrics import ExternalMetricsView
-from model_hub.views.http_endpoint_test import HttpEndpointTestView
-from model_hub.views.mcp_tool_test import McpToolCallView, McpToolListView
-from model_hub.views.run_paths import RunPathsView
-from model_hub.views.separate_evals import VersionCompareView
 from model_hub.views.dataset_quick_tests import DatasetQuickTestsView
 from model_hub.views.dataset_result_reviews import (
     DatasetResultReviewsView,
@@ -340,7 +324,16 @@ from model_hub.views.dataset_result_reviews import (
     QueueReviewInviteDetailView,
     QueueReviewInvitesView,
 )
+from model_hub.views.dataset_row_read import DatasetRowReadView
 from model_hub.views.dataset_runs import DatasetExperimentRunsView
+from model_hub.views.dataset_schema import DatasetSchemaView
+from model_hub.views.dataset_views import (
+    DatasetSavedViewDetailView,
+    DatasetSavedViewsView,
+)
+from model_hub.views.dataset_voice_summary import DatasetVoiceSummaryView
+from model_hub.views.develop_dataset import UserEvalStatusView
+from model_hub.views.eval_mapping_preview import EvalMappingPreviewView
 from model_hub.views.execute_code import SandboxedExecutePythonCodeView
 from model_hub.views.experiment_iterate import IterateRunsView, IterateSessionView
 from model_hub.views.experiment_recording import ExperimentRunRecordView
@@ -356,6 +349,11 @@ from model_hub.views.experiment_run_control import (
     ExperimentRunControlView,
 )
 from model_hub.views.experiment_run_trace_source import TraceRunCreateView
+from model_hub.views.experiment_trend import ExperimentTrendView
+from model_hub.views.external_metrics import ExternalMetricsView
+from model_hub.views.http_endpoint_test import HttpEndpointTestView
+from model_hub.views.mcp_tool_test import McpToolCallView, McpToolListView
+from model_hub.views.run_paths import RunPathsView
 from model_hub.views.version_evaluations import (
     EndpointOriginView,
     VersionEvaluationCancelView,
@@ -363,6 +361,8 @@ from model_hub.views.version_evaluations import (
     VersionEvaluationDetailView,
     VersionEvaluationVerdictsView,
 )
+
+from model_hub.views.separate_evals import VersionCompareView
 
 router = DefaultRouter()
 router.register(r"kb", KnowledgeBaseViewSet, basename="knowledge-base")

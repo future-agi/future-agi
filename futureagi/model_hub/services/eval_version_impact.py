@@ -1,14 +1,12 @@
-from typing import Any
-
 """Preview immutable scores and optionally score up to 20 stored outputs without writes."""
 
 import json
 import re
 from copy import deepcopy
+from typing import Any
 from uuid import UUID
 
 from django.db.models import Q
-
 from model_hub.models.dataset_versions import DatasetVersionItem
 from model_hub.models.evals_metric import (
     EvalTemplate,
@@ -190,6 +188,7 @@ def _build_preview_runner(
     """Build an in-memory StoredEvaluationRunner bound to ``target`` with zero writes."""
     from evaluations.constants import FUTUREAGI_EVAL_TYPES
     from model_hub.services.external_run_evaluations import StoredEvaluationRunner
+
     from model_hub.views.eval_runner import EvaluationRunner
 
     mapping = deepcopy((before.get("binding_config") or {}).get("mapping") or {})

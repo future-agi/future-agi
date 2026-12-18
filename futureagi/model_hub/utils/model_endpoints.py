@@ -115,8 +115,8 @@ except ImportError:
     mark_paid_dispatch = _noop_mark_paid_dispatch
 
 
-from model_hub.utils.run_prompt_errors import endpoint_status_message
-from tfc.utils.ssrf_guard import (
+from model_hub.utils.run_prompt_errors import endpoint_status_message  # noqa: E402
+from tfc.utils.ssrf_guard import (  # noqa: E402
     ENDPOINT_ERROR_MESSAGES,
     AsyncGuardedHTTPTransport,
     EndpointBlocked,
@@ -1553,7 +1553,6 @@ def guarded_completion(**kwargs):
         managed_binding_in,
         managed_chat_completion,
     )
-
     from tfc.temporal.experiments.provider_policy import (
         OWN_KEY_ONLY,
         active_budget,
@@ -1594,7 +1593,6 @@ async def guarded_acompletion(**kwargs):
         managed_binding_in,
         managed_chat_completion_async,
     )
-
     from tfc.temporal.experiments.provider_policy import (
         OWN_KEY_ONLY,
         abounded_call,
@@ -1628,7 +1626,6 @@ async def _acompletion(kwargs):
 def guarded_image_generation(**kwargs):
     """``litellm.image_generation``, guarded like ``guarded_completion``."""
     import litellm
-
     from model_hub.services.model_route import (
         ManagedRouteUnsupported,
         managed_binding_in,
@@ -1699,7 +1696,6 @@ def audio_model_kwargs(provider, configuration):
 def guarded_transcription(**kwargs):
     """Audio transcription under the same final guard and scope as chat."""
     import litellm
-
     from model_hub.services.model_route import (
         ManagedRouteUnsupported,
         managed_binding_in,
@@ -1717,7 +1713,6 @@ def guarded_transcription(**kwargs):
 def guarded_speech(**kwargs):
     """Audio speech under the same final guard and scope as chat."""
     import litellm
-
     from model_hub.services.model_route import (
         ManagedRouteUnsupported,
         managed_binding_in,
@@ -1735,7 +1730,6 @@ def guarded_speech(**kwargs):
 async def guarded_aspeech(**kwargs):
     """Async speech with an async guarded client and the tenant scope."""
     import litellm
-
     from model_hub.services.model_route import (
         ManagedRouteUnsupported,
         managed_binding_in,

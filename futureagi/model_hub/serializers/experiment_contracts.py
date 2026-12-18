@@ -1,10 +1,9 @@
-from rest_framework import serializers
-
 from model_hub.serializers.contracts import JsonColumnSchemaEntrySerializer
 from model_hub.serializers.experiments import (
     ExperimentDetailV2Serializer,
     ExperimentsTableSerializer,
 )
+from rest_framework import serializers
 
 
 class ExperimentStringResultResponseSerializer(serializers.Serializer):
@@ -477,20 +476,3 @@ class ExperimentFeedbackSubmitResultSerializer(serializers.Serializer):
 class ExperimentFeedbackSubmitResponseSerializer(serializers.Serializer):
     status = serializers.BooleanField()
     result = ExperimentFeedbackSubmitResultSerializer()
-
-
-class ExperimentCarryOverVariantSerializer(serializers.Serializer):
-    variant_id = serializers.UUIDField()
-    carried = serializers.IntegerField()
-    to_run = serializers.IntegerField()
-    reason = serializers.CharField(allow_null=True)
-
-
-class ExperimentCarryOverSerializer(serializers.Serializer):
-    carried = serializers.IntegerField()
-    to_run = serializers.IntegerField()
-    variants = ExperimentCarryOverVariantSerializer(many=True)
-
-
-class ExperimentCarryOverPreviewResultSerializer(serializers.Serializer):
-    carry_over = ExperimentCarryOverSerializer()

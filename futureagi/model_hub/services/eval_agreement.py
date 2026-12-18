@@ -1,21 +1,20 @@
-from typing import Any
-
 """Bounded, tenant-scoped join of saved eval cells and unified human scores."""
 
 import json
 import math
 import random
 from collections import defaultdict
+from typing import Any
 
 from django.db.models import F, Q
 from django.db.models.functions import Coalesce
-from rest_framework.exceptions import APIException, NotFound, ValidationError
-
 from model_hub.models.choices import OwnerChoices
 from model_hub.models.develop_annotations import AnnotationsLabels
 from model_hub.models.develop_dataset import Cell, Column, Dataset
 from model_hub.models.evals_metric import EvalTemplate, UserEvalMetric
 from model_hub.models.score import Score
+from rest_framework.exceptions import APIException, NotFound, ValidationError
+
 from model_hub.services.eval_agreement_stats import (
     consensus,
     statistics,
