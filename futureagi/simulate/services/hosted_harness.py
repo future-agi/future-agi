@@ -14,7 +14,15 @@ from typing import TYPE_CHECKING, Any, TypeGuard
 import structlog
 from django.conf import settings
 from django.db import transaction
-from django.db.models import BooleanField, ExpressionWrapper, Q, QuerySet
+from django.db.models import (
+    BooleanField,
+    Case,
+    ExpressionWrapper,
+    Q,
+    QuerySet,
+    Value,
+    When,
+)
 from django.utils import timezone
 
 from simulate.constants.hosted_harness import EGRESS_BLOCKED
@@ -68,6 +76,7 @@ from simulate.services.scoring_status import (
 )
 from simulate.tasks.alk_sim import dispatch_worker_read
 from simulate.types import is_worker_subject
+from simulate.utils.processing_outcomes import HARNESS_VERDICT_WITHHELD_KEY
 from tracer.services.observability_switch import (
     ObservabilityRefused,
     refusal_body,
@@ -7067,7 +7076,28 @@ def update_execution_counts(job: HostedHarnessJob) -> None:
         # counters answer "did the call transport complete?". Keep those dimensions separate so a
         # completed, playable call with a failed behavioural/evidence verdict is not reported as a
         # failed call.
-        scenario_completed = receipts.filter(status="passed").count()
+        withheld_q = Q(
+            **{
+                f"execution__call_execution__call_metadata__{HARNESS_VERDICT_WITHHELD_KEY}": True
+            }
+        ) | Q(
+            execution__isnull=True,
+            **{
+                f"scenario__call_execution__call_metadata__{HARNESS_VERDICT_WITHHELD_KEY}": True
+            },
+        )
+        scenario_completed = (
+            receipts.filter(status="passed")
+            .annotate(
+                _withheld=Case(
+                    When(withheld_q, then=Value(True)),
+                    default=Value(False),
+                    output_field=BooleanField(),
+                )
+            )
+            .filter(_withheld=False)
+            .count()
+        )
         scenario_failed = receipts.filter(status__in=("failed", "errored")).count()
         # A run's calls hang off its executions, a build's off its scenarios. The calls
         # counted are those of the receipts counted above: a narrowed retry keeps the
