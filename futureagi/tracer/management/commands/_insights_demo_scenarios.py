@@ -46,9 +46,10 @@ SCENARIO_MARK = "seed_insights_demo:scenarios"
 
 # ── The rollout ─────────────────────────────────────────────────────────────
 # The release's share of each day's units this week, before scaling to the
-# release's weekly share: most of the first day still runs the version
-# before, and nearly everything runs it from the fourth day on.
-RAMP = (0.45, 0.75, 0.92, 0.96, 0.97, 0.97, 0.98)
+# release's weekly share: it reaches more of the traffic each of the first
+# four days, and from then on all but about one unit in eight, so the
+# version before keeps units on every day of the same-days check.
+RAMP = (0.62, 0.72, 0.80, 0.85, 0.86, 0.87, 0.87)
 
 
 def ramp_news(counts: list[int], share: float) -> list[int]:

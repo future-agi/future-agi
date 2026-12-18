@@ -67,9 +67,10 @@ def test_the_rollout_ramps_up_and_keeps_its_weekly_share(scale):
     assert sum(news) == round(sum(counts) * seed.SUPPORT.release.share)
     assert all(0 <= new <= n for new, n in zip(news, counts, strict=True))
     shares = [new / n for new, n in zip(news, counts, strict=True)]
-    # Part of the way rolled out at first, nearly all of it by the end.
-    assert shares[0] < 0.6 < shares[1] < shares[2]
-    assert shares[-1] > 0.9
+    # Part of the way rolled out at first, more each day, and the version
+    # before keeps about one unit in eight at the end.
+    assert shares[0] < 0.7 < shares[1] < shares[2] < shares[3]
+    assert 0.8 < shares[-1] < 0.9
     # The dose chart needs three shares at least 5 points apart.
     levels = []
     for share in sorted(shares):
@@ -93,7 +94,7 @@ def test_the_refund_split_holds_under_the_ramp():
     days = writer._week(refund, 1)
     after = [item for day in days for item in day]
     on = [item for item in after if item[1]]
-    assert len(on) / len(after) == pytest.approx(0.85, abs=0.002)
+    assert len(on) / len(after) == pytest.approx(0.80, abs=0.002)
     shares = [sum(flag for _, flag in day) / len(day) for day in days]
     assert shares[0] < shares[2] < shares[-1]
 
@@ -134,7 +135,7 @@ def test_drift_moves_resolved_units_to_unresolved():
         (0.61, 0.13, 0.07, 0.19)
     )
     assert scenarios.drifted((0.5, 0.2, 0.2, 0.1), 0.0) == (0.5, 0.2, 0.2, 0.1)
-    assert seed.CODING.release.drift == 0.05
+    assert seed.CODING.release.drift == 0.09
     assert seed.SUPPORT.release.drift == 0.0
 
 
@@ -272,8 +273,13 @@ def test_the_falls_short_topic_has_subtopics(organization, workspace):
     )
     assert assigned.exists()
     assert not assigned.filter(sub_topic__isnull=True).exists()
-    refund = seed.seed_id(project.id, "subtopic", "short", "tool-failed", 0)
-    assert assigned.filter(sub_topic_id=refund).count() > assigned.count() / 2
+    # Most of what the release broke was a refund left pending.
+    subs = [
+        seed.seed_id(project.id, "subtopic", "short", "tool-failed", j)
+        for j in (0, 1, 2)
+    ]
+    counts = [assigned.filter(sub_topic_id=sub).count() for sub in subs]
+    assert counts[0] == max(counts) and sum(counts) == assigned.count()
 
 
 @pytest.mark.django_db
@@ -318,4 +324,4 @@ def test_the_release_explanation_rules_out_the_slower_tool(organization, workspa
     # The release reached the traffic over the week's first days.
     cause = next(e for e in result["events"] if e["id"] == result["cause_event_id"])
     shares = [point["share"] for point in cause["ramp"]]
-    assert shares[0] < 0.6 < shares[-1]
+    assert shares[0] < 0.7 < shares[-1]

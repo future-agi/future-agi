@@ -18,6 +18,7 @@ from django.core.management.base import CommandError
 from model_hub.models.evals_metric import EvalTemplate, EvalTemplateVersion
 from model_hub.utils.jev_templates import validate_jev_template_save
 from tracer.management.commands import _insights_demo_ask as demo_ask
+from tracer.management.commands import _insights_demo_scenarios as scenarios
 from tracer.management.commands import _insights_demo_spans as demo_spans
 from tracer.management.commands import seed_insights_demo as seed
 from tracer.models.custom_eval_config import CustomEvalConfig
@@ -316,9 +317,14 @@ def test_history_lists_both_runs_with_the_fact_derived_split(
     facts = _facts(support)
     runs = auth_client.get(RUNS, {"project_id": support}).json()["result"]["runs"]
     by_task = {run["task_id"]: run for run in runs}
-    # Beside them, the check the change explanation asks of its topic.
+    # Beside them, the check the change explanation asks of its topic and
+    # "was it resolved?" asked of every one of that topic's sessions. The
+    # live question is not a run, so History leaves it out.
     check = seed.ask_id(support, demo_ask.REFUND_CHECK.key, "task")
-    assert set(by_task) == {str(task_id) for task_id in [*tasks.values(), check]}
+    every = seed.ask_id(support, demo_ask.RESOLVE_REFUND.key, "task")
+    assert set(by_task) == {
+        str(task_id) for task_id in [*tasks.values(), check, every]
+    }
     for key, task_id in tasks.items():
         line = by_task[str(task_id)]
         stored = InstantEvalRow.objects.filter(task_id=task_id)
@@ -452,8 +458,14 @@ def test_a_refused_question_writes_no_ask_row_and_keeps_the_rest(
     support = _project_ids(organization, workspace)["support"]
     assert TopicSessionFact._base_manager.filter(project_id=support).exists()
     assert clickhouse.written("spans")
-    # All or nothing: no question, config or task of either run is left.
+    # All or nothing: no question, config or task of either run is left. The
+    # evals the scenarios seed with the Topics rows stay.
     assert not EvalTask._base_manager.filter(project_id=support).exists()
-    assert not CustomEvalConfig._base_manager.filter(project_id=support).exists()
+    evals = [
+        scenarios.eval_config_id(support, spec.key)
+        for spec in scenarios.EVALS["support"]
+    ]
+    configs = CustomEvalConfig._base_manager.filter(project_id=support)
+    assert not configs.exclude(pk__in=evals).exists()
     templates = [seed.ask_id(support, key, "template") for key in seed.ASK_KEYS]
     assert not EvalTemplate.no_workspace_objects.filter(pk__in=templates).exists()

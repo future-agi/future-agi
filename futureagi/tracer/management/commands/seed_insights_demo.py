@@ -136,14 +136,16 @@ MAX_SPAN_UNITS = 20_000
 ASK_KEYS = ("resolve", "reason")
 # The seeded Ask runs beyond those two, by project spec key and run key: the
 # check the change explanation asks of the release topic, coding-agent's
-# question about its traces, the release topic's "was it resolved?" asked of
-# every one of its sessions, and the live question that keeps answering.
+# question about its traces, and the release topic's "was it resolved?"
+# asked of every one of its sessions.
 MORE_ASK_KEYS = (
     ("support", "refund-check"),
     ("coding", "tests"),
     ("support", "resolve-refund"),
-    ("support", "resolve-live"),
 )
+# The live questions that keep answering, by project spec key and key: a
+# task with its answers, no run of its own.
+LIVE_ASK_KEYS = (("support", "resolve-live"),)
 # Day 13 (today) and day 6 are squeezed into the part of the day already
 # gone, so the run needs a little of today behind it.
 MIN_ELAPSED = timedelta(minutes=1)
@@ -947,7 +949,9 @@ SUPPORT = ProjectSpec(
         name="Prompt v2.4",
         previous="Prompt v2.3",
         topic="refund-status",
-        share=0.85,
+        # Of this week's units; it ramps up over the first days
+        # (``scenarios.RAMP``).
+        share=0.80,
         component="prompt",
         summary="Ask the customer to confirm the order number before lookup.",
         short_topic="tool-failed",
@@ -1095,7 +1099,7 @@ CODING = ProjectSpec(
         _t(
             "upgrade-dep",
             "Upgrade a dependency",
-            (0.52, 0.14, 0.08, 0.26),
+            (0.45, 0.14, 0.08, 0.33),
             "Bumping a library and fixing what breaks.",
             ("Major version bump", "Security patch", "Replace a deprecated API"),
             (
@@ -1104,7 +1108,9 @@ CODING = ProjectSpec(
             ),
             share=0.09,
             prev_rates=(0.66, 0.13, 0.07, 0.14),
-            floor=140,
+            # Enough runs on each release, every day, for the explainer to
+            # tell Agent 1.9 from 1.8 at the QA org's scale.
+            floor=420,
         ),
         _t(
             "unit-tests",
@@ -1194,7 +1200,7 @@ CODING = ProjectSpec(
         short_boost=3.0,
         broke="Upgraded. I also switched to client.Pipeline().ExecAll(), the new API.",
         failure="Called an API the library does not have",
-        drift=0.05,
+        drift=0.09,
         tools_added="code_search",
         tools_removed="docs_lookup",
     ),
@@ -4171,7 +4177,7 @@ def seeded_ask_ids(projects: list[Project], part: str) -> list[uuid.UUID]:
     ids = [ask_id(projects[0].id, key, part) for key in ASK_KEYS]
     ids += [
         ask_id(by_key[spec_key].id, key, part)
-        for spec_key, key in MORE_ASK_KEYS
+        for spec_key, key in (*MORE_ASK_KEYS, *LIVE_ASK_KEYS)
         if spec_key in by_key
     ]
     return ids
