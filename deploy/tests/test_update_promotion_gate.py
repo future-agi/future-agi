@@ -65,6 +65,7 @@ def _sign_with_ephemeral_cosign(
             cosign,
             "sign-blob",
             "--yes",
+            "--use-signing-config=false",
             "--tlog-upload=false",
             "--key",
             str(directory / "ephemeral.key"),

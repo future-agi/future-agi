@@ -233,7 +233,7 @@ def _verifier_for_gate(
     if public_key is not None:
         env["FUTURE_AGI_UPDATE_COSIGN_PUBLIC_KEY"] = str(public_key.resolve())
     if offline:
-        env["FUTURE_AGI_UPDATE_OFFLINE"] = "true"
+        env["FUTURE_AGI_UPDATE_COSIGN_OFFLINE"] = "true"
     # Load settings against an empty private directory so no local .env file
     # can ever alter the pinned trust identity or OIDC issuer.
     settings = load_settings(scratch_root, environ=env)
