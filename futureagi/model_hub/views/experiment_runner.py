@@ -1688,6 +1688,7 @@ def _build_experiment_run_prompt_config(
         effective.setdefault("column_id", str(column_id))
 
     existing_run_id = effective.get("run_id") or effective.get("experiment_run_id")
+    existing_execution_id = effective.get("execution_id")
     binding = None
     try:
         from django.db import DatabaseError
@@ -1697,38 +1698,51 @@ def _build_experiment_run_prompt_config(
             NativeRunBinding,
         )
 
-        if existing_run_id:
-            run_uuid: uuid.UUID | None = None
-            try:
-                run_uuid = uuid.UUID(str(existing_run_id))
-            except (ValueError, TypeError):
-                run_uuid = None
-            if run_uuid is not None:
-                binding = (
-                    NativeRunBinding.objects.select_related("run", "snapshot")
-                    .filter(run_id=run_uuid, run__deleted=False)
-                    .first()
-                )
-        elif experiment_id is not None and column_id is not None:
-            exp_uuid: uuid.UUID | None = None
-            col_uuid: uuid.UUID | None = None
+        exp_uuid: uuid.UUID | None = None
+        col_uuid: uuid.UUID | None = None
+        if experiment_id is not None:
             try:
                 exp_uuid = uuid.UUID(str(experiment_id))
-                col_uuid = uuid.UUID(str(column_id))
             except (ValueError, TypeError):
                 exp_uuid = None
+        if column_id is not None:
+            try:
+                col_uuid = uuid.UUID(str(column_id))
+            except (ValueError, TypeError):
                 col_uuid = None
-            if exp_uuid is not None and col_uuid is not None:
-                binding = (
-                    NativeRunBinding.objects.select_related("run", "snapshot")
-                    .filter(
-                        snapshot__experiment_id=exp_uuid,
-                        output_column_id=col_uuid,
-                        run__deleted=False,
-                    )
-                    .order_by("-created_at")
-                    .first()
-                )
+
+        if existing_run_id or existing_execution_id:
+            qs = NativeRunBinding.objects.select_related("run", "snapshot").filter(
+                run__deleted=False
+            )
+            valid_explicit = True
+            if existing_run_id:
+                try:
+                    qs = qs.filter(run_id=uuid.UUID(str(existing_run_id)))
+                except (ValueError, TypeError):
+                    valid_explicit = False
+            if valid_explicit and existing_execution_id:
+                try:
+                    qs = qs.filter(execution_id=uuid.UUID(str(existing_execution_id)))
+                except (ValueError, TypeError):
+                    valid_explicit = False
+            if valid_explicit and exp_uuid is not None:
+                qs = qs.filter(snapshot__experiment_id=exp_uuid)
+            if valid_explicit and col_uuid is not None:
+                qs = qs.filter(output_column_id=col_uuid)
+            if valid_explicit:
+                matches = list(qs[:2])
+                binding = matches[0] if len(matches) == 1 else None
+        elif exp_uuid is not None and col_uuid is not None:
+            # Never guess newest when multiple bindings exist on the same column.
+            matches = list(
+                NativeRunBinding.objects.select_related("run", "snapshot").filter(
+                    snapshot__experiment_id=exp_uuid,
+                    output_column_id=col_uuid,
+                    run__deleted=False,
+                )[:2]
+            )
+            binding = matches[0] if len(matches) == 1 else None
         if binding is not None:
             effective.setdefault("run_id", str(binding.run_id))
             effective.setdefault("execution_id", str(binding.execution_id))

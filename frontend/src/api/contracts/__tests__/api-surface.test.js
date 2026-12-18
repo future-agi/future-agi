@@ -123,6 +123,8 @@ describe("api surface contract", () => {
       "/model-hub/eval-mapping-preview/",
       "/model-hub/eval-templates/{template_id}/composite/jury/",
       "/model-hub/eval-templates/{template_id}/composite/jury/config/",
+      "/model-hub/experiment-runs/{run_id}/",
+      "/model-hub/experiment-runs/{run_id}/traces/",
       "/model-hub/experiments/v2/{experiment_id}/frozen-results/",
       "/model-hub/experiments/v2/{experiment_id}/frozen-results/{snapshot_id}/",
       "/model-hub/experiments/v2/{experiment_id}/run-control/",

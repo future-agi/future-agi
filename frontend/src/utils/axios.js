@@ -1862,6 +1862,16 @@ export const endpoints = {
           { dataset_id: datasetId, version_id: versionId },
         ),
     },
+    experimentRuns: {
+      detail: (runId) =>
+        uncontractedApiPath("/model-hub/experiment-runs/{run_id}/", {
+          run_id: runId,
+        }),
+      traces: (runId) =>
+        uncontractedApiPath("/model-hub/experiment-runs/{run_id}/traces/", {
+          run_id: runId,
+        }),
+    },
     // Served runner routes only (src/api/develop/r4.js).
     r4: {
       connectMachines: apiPath("/model-hub/r4/connect/machines/"),

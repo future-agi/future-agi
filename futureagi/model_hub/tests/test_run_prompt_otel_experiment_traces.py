@@ -474,3 +474,214 @@ def test_failed_rows_preserve_opened_span_identity_over_outer_worker_parent(
     assert page.not_joined == []
     assert len(page.traces) == 2
     assert all(t["item_status"] == "failed" for t in page.traces)
+
+
+@pytest.mark.django_db
+def test_dual_bindings_same_column_isolate_older_execution_from_newer_run(
+    native_world,
+    monkeypatch,
+):
+    """Two NativeRunBindings on the same output column must never cross-contaminate.
+
+    Older execution #1 (run_1) setup + row execution + _sync_native_run_item_trace
+    must write strictly to run_1 and never overwrite or touch newer run_2, while
+    unqualified/mismatched lookups fail safe instead of guessing the newest binding.
+    """
+    from model_hub.views.experiment_runner import _build_experiment_run_prompt_config
+    from tfc.temporal.experiments.activities import _setup_prompt_v2_sync
+    from tfc.temporal.experiments.workflows import _resolve_native_run_for_config
+
+    w = native_world
+    # Align output column name with EPC name so _setup_prompt_v2_sync reuses output_column.
+    w["output_column"].name = w["config"].name
+    w["output_column"].save(update_fields=["name"])
+
+    exec_1 = uuid.uuid4()
+    exec_2 = uuid.uuid4()
+    run_1 = bind(w, execution_id=exec_1)
+    run_2 = bind(w, execution_id=exec_2)
+    assert run_1.id != run_2.id
+
+    links = list(
+        NativeExampleBinding.objects.select_related("snapshot_row", "version_item")
+        .filter(snapshot__experiment=w["experiment"])
+        .order_by("row_order")
+    )
+    assert len(links) == 2
+
+    # Seed an existing item on newer run_2 to verify execution #1 never overwrites it.
+    sentinel_trace_id = "22222222-2222-2222-2222-222222222222"
+    sentinel_span_id = "2222222222222222"
+    run2_seeded_item = ExperimentRunItem.no_workspace_objects.create(
+        run=run_2,
+        example_id=links[0].version_item.example_id,
+        trial_number=1,
+        status=ExperimentRunItem.Status.COMPLETED,
+        output={"response": "run2-original"},
+        trace_id=sentinel_trace_id,
+        root_span_id=sentinel_span_id,
+    )
+
+    # Workflow helper extracts exact admitted run/execution for this EPC.
+    native_runs = {
+        str(w["config"].id): {
+            "run_id": str(run_1.id),
+            "execution_id": str(exec_1),
+            "config_id": str(w["config"].id),
+        }
+    }
+    assert _resolve_native_run_for_config(native_runs, str(w["config"].id)) == (
+        str(run_1.id),
+        str(exec_1),
+    )
+
+    monkeypatch.setattr(
+        "tfc.temporal.experiments.activities.close_old_connections", lambda: None
+    )
+    monkeypatch.setattr(
+        "model_hub.views.experiment_runner.close_old_connections", lambda: None
+    )
+
+    # 1. Explicit admitted identity for OLDER execution #1 resolves strictly to run_1.
+    setup_exec_1 = _setup_prompt_v2_sync(
+        experiment_id=str(w["experiment"].id),
+        dataset_id=str(w["snapshot"].id),
+        experiment_prompt_config_id=str(w["config"].id),
+        native_run_id=str(run_1.id),
+        native_execution_id=str(exec_1),
+    )
+    assert setup_exec_1["column_id"] == str(w["output_column"].id)
+    assert setup_exec_1["run_prompt_config"]["run_id"] == str(run_1.id)
+    assert setup_exec_1["run_prompt_config"]["execution_id"] == str(exec_1)
+
+    # 2. Ambiguous call without admitted identity refuses to guess newer run_2.
+    setup_ambiguous = _setup_prompt_v2_sync(
+        experiment_id=str(w["experiment"].id),
+        dataset_id=str(w["snapshot"].id),
+        experiment_prompt_config_id=str(w["config"].id),
+    )
+    assert "run_id" not in setup_ambiguous["run_prompt_config"]
+    assert "execution_id" not in setup_ambiguous["run_prompt_config"]
+
+    # 3. Mismatched (run_1, exec_2) refuses to bind.
+    setup_mismatched = _setup_prompt_v2_sync(
+        experiment_id=str(w["experiment"].id),
+        dataset_id=str(w["snapshot"].id),
+        experiment_prompt_config_id=str(w["config"].id),
+        native_run_id=str(run_1.id),
+        native_execution_id=str(exec_2),
+    )
+    assert "run_id" not in setup_mismatched["run_prompt_config"]
+
+    # 4. _build_experiment_run_prompt_config also refuses to guess when ambiguous.
+    ambiguous_cfg = _build_experiment_run_prompt_config(
+        run_prompt_config=None,
+        row_trace_id=str(uuid.uuid4()),
+        experiment_id=w["experiment"].id,
+        row_id=links[0].snapshot_row.id,
+        column_id=w["output_column"].id,
+    )
+    assert "run_id" not in ambiguous_cfg
+
+    # 5. Execute both rows for execution #1 using setup_exec_1["run_prompt_config"].
+    exporter, provider = _install_memory_tracer(monkeypatch)
+
+    def _fake_llm(self, *args, **kwargs):
+        return {
+            "data": {"response": "exec1-answer"},
+            "metadata": {"prompt_tokens": 5, "completion_tokens": 4, "total_tokens": 9},
+            "status": "Success",
+        }
+
+    monkeypatch.setattr(RunPrompt, "_litellm_response_new", _fake_llm)
+    monkeypatch.setattr(RunPrompt, "_litellm_response_old", _fake_llm)
+
+    try:
+        runner = ExperimentRunner(experiment_id=w["experiment"].id)
+        runner.load_experiment()
+        runner.dataset = w["snapshot"]
+        runner.process_row(
+            row=links[0].snapshot_row,
+            column=w["output_column"],
+            messages=[{"role": "user", "content": "exec1 row 0"}],
+            model="acme/test-chat-model",
+            model_config={},
+            run_prompt_config=dict(setup_exec_1["run_prompt_config"]),
+        )
+        _process_row_impl(
+            row_id=links[1].snapshot_row.id,
+            column_id=w["output_column"].id,
+            dataset_id=w["snapshot"].id,
+            experiment_id=w["experiment"].id,
+            messages=[{"role": "user", "content": "exec1 row 1"}],
+            model="acme/test-chat-model",
+            model_config={},
+            run_prompt_config=dict(setup_exec_1["run_prompt_config"]),
+            skip_celery_evals=True,
+        )
+    finally:
+        provider.shutdown()
+
+    prompt_spans = [
+        s for s in exporter.get_finished_spans() if s.name == NATIVE_PROMPT_TRIAL_SPAN
+    ]
+    assert len(prompt_spans) == 2
+    assert {s.attributes["fi.experiment.run_id"] for s in prompt_spans} == {
+        str(run_1.id)
+    }
+
+    stored_roots = dict(_span_to_trace_root(s) for s in prompt_spans)
+    run1_items = list(
+        ExperimentRunItem.no_workspace_objects.filter(run=run_1, deleted=False)
+    )
+    assert len(run1_items) == 2
+    assert {item.trace_id for item in run1_items} == set(stored_roots.keys())
+
+    page_1 = list_run_traces(
+        run_1,
+        project_ids=["proj-1"],
+        read_traces=lambda wanted: {
+            tid: stored_roots[tid] for tid, _ in wanted if tid in stored_roots
+        },
+    )
+    assert page_1.items_with_trace == 2
+    assert page_1.not_joined == []
+    assert len(page_1.traces) == 2
+
+    # Newer run_2 must remain 100% untouched!
+    run2_items = list(
+        ExperimentRunItem.no_workspace_objects.filter(run=run_2, deleted=False)
+    )
+    assert len(run2_items) == 1
+    run2_seeded_item.refresh_from_db()
+    assert run2_seeded_item.trace_id == sentinel_trace_id
+    assert run2_seeded_item.root_span_id == sentinel_span_id
+    assert run2_seeded_item.output == {"response": "run2-original"}
+
+
+@pytest.mark.django_db
+def test_experiment_run_traces_url_route_resolves_and_serves_run_traces(
+    native_world,
+    organization,
+    workspace,
+    user,
+):
+    from django.urls import resolve, reverse
+    from rest_framework.test import APIRequestFactory, force_authenticate
+
+    run = bind(native_world)
+    url = reverse("experiment-run-traces", kwargs={"run_id": run.id})
+    assert url == f"/model-hub/experiment-runs/{run.id}/traces/"
+    match = resolve(url)
+
+    request = APIRequestFactory().get(url, {"limit": 10, "offset": 0})
+    force_authenticate(request, user=user)
+    request.organization = organization
+    request.workspace = workspace
+    response = match.func(request, *match.args, **match.kwargs)
+    assert response.status_code == 200, response.data
+    body = response.data.get("result", response.data)
+    assert str(body["run_id"]) == str(run.id)
+    assert body["traces"] == []
+    assert body["not_joined"] == []
+    assert body["items_with_trace"] == 0

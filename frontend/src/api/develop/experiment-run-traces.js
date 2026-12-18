@@ -1,16 +1,25 @@
 import { useQuery } from "@tanstack/react-query";
+import axiosInstance, { endpoints } from "src/utils/axios";
 import * as generatedApi from "src/generated/api-contracts/api";
-const experimentRunRead = (...args) => {
-  if (typeof generatedApi.experimentRunRead !== "function") {
-    throw new Error("Endpoint experimentRunRead is not available in this backend contract.");
+
+const experimentRunRead = (runId, options) => {
+  if (typeof generatedApi.experimentRunRead === "function") {
+    return generatedApi.experimentRunRead(runId, options);
   }
-  return generatedApi.experimentRunRead(...args);
+  return axiosInstance.get(
+    endpoints.develop.experimentRuns.detail(runId),
+    options,
+  );
 };
-const experimentRunTracesList = (...args) => {
-  if (typeof generatedApi.experimentRunTracesList !== "function") {
-    throw new Error("Endpoint experimentRunTracesList is not available in this backend contract.");
+
+const experimentRunTracesList = (runId, params, options) => {
+  if (typeof generatedApi.experimentRunTracesList === "function") {
+    return generatedApi.experimentRunTracesList(runId, params, options);
   }
-  return generatedApi.experimentRunTracesList(...args);
+  return axiosInstance.get(endpoints.develop.experimentRuns.traces(runId), {
+    ...options,
+    params,
+  });
 };
 
 // One experiment run (SRV-3) and its traces, joined by run id:
