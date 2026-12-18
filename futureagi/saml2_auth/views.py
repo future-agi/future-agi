@@ -277,9 +277,7 @@ def _sso_two_factor_redirect(
         params["next"] = next_path
     if auth:
         params["auth"] = auth
-    response = HttpResponseRedirect(
-        _url_with_fragment_params(default_next_url, params)
-    )
+    response = HttpResponseRedirect(_url_with_fragment_params(default_next_url, params))
     set_binder_cookie(response, challenge_token, binder, max_age=CHALLENGE_TTL)
     return response
 

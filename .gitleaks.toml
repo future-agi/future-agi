@@ -49,6 +49,7 @@ regexes = [
     '''6fd5d72fe4589f189f8ebc006442dbb529bb7ce38f8082112682524616046452''',
     '''be50c3628f2bf5bb5e3a7f17b1f74611b2561a3a27eeab05e5aa30f411572037''',
     '''^__encrypted__[0-9a-z]{8}$''',     # masked saved-secret sentinel in gateway settings test fixtures
+    '''^3fa85f64-5717-4562-b3fc-2c963f66afa6$''',  # fixed example challenge UUID in 2FA frontend test fixtures
 ]
 
 [[rules]]

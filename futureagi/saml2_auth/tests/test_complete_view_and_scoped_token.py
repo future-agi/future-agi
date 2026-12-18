@@ -404,9 +404,7 @@ def test_saml_two_factor_verify_refused_after_assertion_deadline(
     # Only the SAML minter's clock moves past the deadline (the attempt
     # still has minutes left); the TOTP check keeps the real clock.
     later = deadline + timedelta(seconds=1)
-    monkeypatch.setattr(
-        saml_services, "timezone", SimpleNamespace(now=lambda: later)
-    )
+    monkeypatch.setattr(saml_services, "timezone", SimpleNamespace(now=lambda: later))
     response = client.post(
         "/accounts/2fa/verify/totp/",
         {"challenge_token": token, "code": totp.now()},

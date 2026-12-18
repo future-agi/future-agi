@@ -19,6 +19,7 @@ from urllib.parse import urlsplit
 
 import structlog
 from django.conf import settings
+from django.http import HttpRequest
 from rest_framework import serializers
 from rest_framework.authentication import BaseAuthentication
 from rest_framework.exceptions import (
@@ -170,15 +171,16 @@ def _refused():
     return Response(dict(HANDOFF_REFUSED_BODY), status=HANDOFF_REFUSED_STATUS)
 
 
-def presented_binders(request, name):
+def presented_binders(request: HttpRequest, name: str) -> tuple[str, ...]:
     """The values the Cookie header carries under the binder's exact name.
 
     Only the space and tab a browser puts around a name are ignored:
     request.COOKIES strips Unicode whitespace from cookie names (str.strip),
     so a cookie whose name only becomes this one once stripped is not read.
     """
-    values = []
-    for pair in request.META.get("HTTP_COOKIE", "").split(";"):
+    values: list[str] = []
+    header: str = request.META.get("HTTP_COOKIE", "")
+    for pair in header.split(";"):
         key, sep, value = pair.partition("=")
         if sep and key.strip(" \t") == name:
             values.append(value.strip(" \t"))

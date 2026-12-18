@@ -464,9 +464,7 @@ class TestSSOTwoFactorBrowserBinding:
         assert _attempt_counters(token, user) == counters
 
     def test_passkey_options_needs_no_binder(self, monkeypatch):
-        _, _, _, token, _ = _google_2fa_challenge(
-            monkeypatch, "bind-opts@example.test"
-        )
+        _, _, _, token, _ = _google_2fa_challenge(monkeypatch, "bind-opts@example.test")
         response = APIClient().post(
             "/accounts/2fa/verify/passkey/options/",
             {"challenge_token": token},

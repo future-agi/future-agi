@@ -451,9 +451,7 @@ class TwoFactorVerifyRecoveryView(APIView):
                 f"You have {remaining} recovery codes remaining."
             )
 
-        return _two_factor_login_response(
-            request, challenge_id, binders, login, extra
-        )
+        return _two_factor_login_response(request, challenge_id, binders, login, extra)
 
 
 class TwoFactorVerifyPasskeyOptionsView(APIView):
