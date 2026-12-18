@@ -158,11 +158,15 @@ describe("live Topics", () => {
       ],
     };
     const [, shipping] = liveRows(overview, { hero_id: "c1", cards: [count] });
-    // Units a day are not the measure, and a count a day is not its goal.
+    // Units a day are not the measure, and a count a day is not its goal on
+    // the measure; the hero reads them as its own count story ("Shipping:
+    // 1.4×", units a day against goal < 510), as the design draws it.
     expect(shipping).toMatchObject({
       daily: [],
       goal: null,
-      headline: "Shipping",
+      headline: "Shipping: 1.4×",
+      countValue: { unit: "count", now: 700, before: 500 },
+      countGoal: 510,
     });
     // When the server sends the measure a day too, the chart reads it.
     const measured = {

@@ -2136,7 +2136,7 @@ function SilentView({
   // A grouping by the name the toolbar gives it.
   const lensName = (id) =>
     lensNames?.[id] ??
-    (id === "short" ? "Where it falls short" : "What users want");
+    (id === "short" ? "Where AI falls short" : "What users want");
   const signal =
     signals.find((option) => option.id === extra.signal)?.label ?? "Signal";
   const average = extra.avg_signal_rate;

@@ -1509,13 +1509,6 @@ export function aiSchemaAccepts(registryId, source) {
   return allowed.has(definition);
 }
 
-// A row's category chip in sentence case ("System", "Eval"), as the Query
-// tab's chips read.
-const categoryChipLabel = (category) => {
-  const text = String(category ?? "");
-  return text ? text.charAt(0).toUpperCase() + text.slice(1) : text;
-};
-
 // A query-mode field ({value, label, type…}) for a property entry.
 const queryFieldOf = ([identity, p]) => {
   const type =
@@ -3596,7 +3589,7 @@ export function PropertyPicker({
                         <Chip
                           size="small"
                           variant="outlined"
-                          label={categoryChipLabel(prop.category)}
+                          label={prop.category}
                           sx={{
                             flexShrink: 0,
                           }}
