@@ -825,6 +825,14 @@ class TopicSessionFact(BaseModel):
                 condition=models.Q(deleted=False),
                 name="topic_fact_window_cover_idx",
             ),
+            # A window's units and their users alone (the Topics list's
+            # distinct users): far narrower than the index above.
+            models.Index(
+                fields=["project", "started_at"],
+                include=["id", "user_id"],
+                condition=models.Q(deleted=False),
+                name="topic_fact_window_users_idx",
+            ),
         ]
         constraints = [
             models.UniqueConstraint(
@@ -894,6 +902,14 @@ class TopicAssignment(BaseModel):
                 fields=["project", "lens", "started_at"],
                 condition=models.Q(deleted=False),
                 name="topic_asg_window_idx",
+            ),
+            # A lens's window with each unit's fact and topics, so its joins
+            # and counts read the index alone, not the rows.
+            models.Index(
+                fields=["project", "lens", "started_at"],
+                include=["fact", "topic", "sub_topic"],
+                condition=models.Q(deleted=False),
+                name="topic_asg_window_cover_idx",
             ),
         ]
         constraints = [

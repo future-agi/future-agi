@@ -25,7 +25,7 @@ from datetime import UTC, date, datetime, timedelta
 
 import structlog
 from django.core.cache import cache
-from django.db.models import Count, Max, Q, Sum
+from django.db.models import Count, F, Max, Q, Sum
 from django.db.models.functions import TruncDate
 
 from tracer.services.topics import measures, stats
@@ -518,19 +518,30 @@ def _hidden(project, topic_ids) -> set[str]:
     }
 
 
-def _users_by_topic(qs) -> dict:
-    """{raw topic id | None: distinct users} over the assignments ``qs``.
-    Read on its own: a distinct count inside the grouped read makes the
-    database sort every joined row with all of its columns (to disk on a
-    week of a large project), while this read sorts two narrow columns."""
-    rows = (
-        qs.order_by()
-        .values("topic_id")
-        .annotate(
-            users=Count("fact__user_id", distinct=True, filter=~Q(fact__user_id=""))
-        )
+def _users_by_topic(qs, project, window) -> dict:
+    """{raw topic id | None: distinct users} over the assignments ``qs`` (of
+    ``window``), a topic without a user left out. Read on its own: a
+    distinct count inside the grouped read makes the database sort every
+    joined row with all of its columns. Here the facts are scoped as the
+    store reads a window's facts (the project, live, the window), so both
+    sides read their narrow covering indexes alone, and each topic's
+    (topic, user) pairs are hashed once, then counted."""
+    from django.db import connections
+
+    pairs = (
+        _store()
+        .with_fact_scope(qs, project, window)
+        .exclude(fact__user_id="")
+        .order_by()
+        .values(u_topic=F("topic_id"), u_user=F("fact__user_id"))
+        .distinct()
     )
-    return {row["topic_id"]: int(row["users"] or 0) for row in rows}
+    sql, params = pairs.query.sql_with_params()
+    with connections[pairs.db].cursor() as cursor:
+        cursor.execute(
+            f'SELECT s."u_topic", COUNT(*) FROM ({sql}) AS s GROUP BY 1', params
+        )
+        return {topic_id: int(users) for topic_id, users in cursor.fetchall()}
 
 
 def _open_topics(project, lens: str):
@@ -563,7 +574,7 @@ def shared_users(project, lens: str, *, window, unit_ids, stamp: str) -> dict:
         project,
         lens,
         _aggregate_request(window, unit_ids, None),
-        lambda: _users_by_topic(qs),
+        lambda: _users_by_topic(qs, project, window),
         stamp=stamp,
     )
 
@@ -619,7 +630,7 @@ def topic_aggregates(
         )
 
     def users() -> dict:
-        return _users_by_topic(qs)
+        return _users_by_topic(qs, project, window)
 
     if _stamp is None:
         rows = grouped()
