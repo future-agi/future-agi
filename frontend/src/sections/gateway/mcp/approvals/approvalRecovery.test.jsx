@@ -30,6 +30,6 @@ it("replaces the unavailable shell with a usable approval list", async () => {
   expect(await screen.findByText("No approval requests")).toBeInTheDocument();
 });
 
-it("shows the approval tab rather than silently cutting the feature", () => {
-  expect(isMcpTabHidden("approvals")).toBe(false);
+it("hides the approval tab in page-status while /agentcc/mcp/approvals/ is unserved", () => {
+  expect(isMcpTabHidden("approvals")).toBe(true);
 });
