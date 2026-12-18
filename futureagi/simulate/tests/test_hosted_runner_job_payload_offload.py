@@ -348,3 +348,55 @@ def test_run_hosted_sdk_job_preserves_offloaded_key_on_worker_busy_and_cleans_up
     assert len(written_jobs) == 1
     assert written_jobs[0]["job_id"] == "job-busy-1"
     assert removed == [storage_key]
+
+
+def test_run_hosted_sdk_job_preserves_offloaded_key_on_cancellation(
+    monkeypatch,
+    tmp_path,
+):
+    storage_key = (
+        "harness-bundles/hosted-runner-jobs/exec-cancel-1/job-cancel-1-abcdef12.json"
+    )
+    job = {
+        "job_id": "job-cancel-1",
+        "mode": "chat",
+        "metadata": {"run_id": "run-cancel-1"},
+        "spec": {"cases": [{"id": "c1"}], "target": {"secret_refs": {}}},
+        "sink": {"api_url": "http://localhost:8000", "secret_refs": {}},
+    }
+    encoded = json.dumps(job).encode("utf-8")
+    removed: list[str] = []
+
+    import simulate.services.harness_storage as hs
+
+    monkeypatch.setattr(hs, "read_private", lambda key: encoded)
+    monkeypatch.setattr(hs, "remove_private", lambda key: removed.append(key))
+
+    sem = asyncio.Semaphore(1)
+    monkeypatch.setattr(hr, "_child_semaphore", sem)
+
+    async def _acquire_ok() -> bool:
+        await sem.acquire()
+        return True
+
+    monkeypatch.setattr(hr, "_try_acquire_child_slot", _acquire_ok)
+    monkeypatch.setattr(hr, "_runs_base", lambda: str(tmp_path / "runs"))
+
+    async def cancel_subprocess(*cmd, **kwargs):
+        raise asyncio.CancelledError()
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", cancel_subprocess)
+
+    inp = RunHostedJobInput(
+        job_id="job-cancel-1",
+        run_id="run-cancel-1",
+        mode="chat",
+        job_json="",
+        run_seconds=300,
+        requeue_on_busy=True,
+        job_storage_key=storage_key,
+    )
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(hr.run_hosted_sdk_job(inp))
+
+    assert removed == []

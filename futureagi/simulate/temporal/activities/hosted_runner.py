@@ -285,6 +285,7 @@ async def run_hosted_sdk_job(input: RunHostedJobInput) -> RunHostedJobOutput:
     proc: asyncio.subprocess.Process | None = None
     return_code: int | None = None
     last_slot_renew = time.monotonic()
+    cleanup_offloaded = False
     _active_job_ids.add(input.job_id)
     try:
         # Scratch + run-root setup can fail (disk full, bad ALK_RUNNER_RUN_ROOT).
@@ -419,6 +420,7 @@ async def run_hosted_sdk_job(input: RunHostedJobInput) -> RunHostedJobOutput:
                     f"hosted job {input.job_id} exited {return_code}; "
                     f"artifacts preserved at {run_root}"
                 )
+        cleanup_offloaded = True
     finally:
         # A typed raise above (the DID guard, or credential resolution) exits
         # before the child is ever spawned, so the inner try/finally's rmtree
@@ -443,7 +445,7 @@ async def run_hosted_sdk_job(input: RunHostedJobInput) -> RunHostedJobOutput:
 
             with contextlib.suppress(Exception):
                 await asyncio.to_thread(release_runner_slot, input.job_id, input.org_id)
-        if input.job_storage_key:
+        if cleanup_offloaded and input.job_storage_key:
             from simulate.services.harness_storage import remove_private
 
             with contextlib.suppress(Exception):
