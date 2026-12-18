@@ -649,6 +649,40 @@ def test_without_the_analytics_the_counts_still_show(
     assert result["movers"] == []
 
 
+def test_each_lens_is_read_on_its_data_stamp_beside_the_topics_list(
+    auth_client, observe_project, monkeypatch
+):
+    """A project's topic rows are read with the lens's data stamp, as the
+    Topics list reads its own: the two share their grouped reads' copies."""
+    import functools
+
+    from tracer.services.topics import analytics
+
+    live(observe_project)
+    _fact(observe_project, "s-1", END - timedelta(hours=1))
+    monkeypatch.setattr(scope, "matching_unit_ids", lambda *args, **kwargs: None)
+    stamps: dict = {}
+    real = analytics.topic_rows
+
+    @functools.wraps(real)
+    def recording(project, lens, **kwargs):
+        stamps[lens] = (kwargs.get("_context") or {}).get("stamp")
+        return real(project, lens, **kwargs)
+
+    monkeypatch.setattr(analytics, "topic_rows", recording)
+
+    [row] = _result(auth_client.get(URL, query()))["projects"]
+
+    assert row["sessions"] == 1
+    assert set(stamps) == {"want", "short"}
+    for lens, stamp in stamps.items():
+        assert stamp == analytics.data_stamp(
+            analytics._latest_read(observe_project),
+            analytics._taxonomy_version(observe_project, lens),
+            analytics.topics_stamp(observe_project, lens),
+        )
+
+
 def test_another_workspace_member_project_is_hidden(
     auth_client, organization, user, fake
 ):

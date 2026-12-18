@@ -2248,10 +2248,20 @@ def detail(
             cached = cache.get(key)
         except Exception:  # noqa: BLE001 - a cache outage only costs a read
             cached = None
+    # The markers are read on every request, outside the copy (a release
+    # marked a minute ago shows at once): beside the page's own reads when
+    # those run, as neither needs the other.
     if isinstance(cached, dict) and "topic" in cached:
         result = cached
+        markers = _safe("markers", [], _markers, ctx)
     else:
-        result = _detail_body(ctx)
+        parts = _at_once(
+            {
+                "body": lambda: _detail_body(ctx),
+                "markers": lambda: _safe("markers", [], _markers, ctx),
+            }
+        )
+        result, markers = parts["body"], parts["markers"]
         if key is not None:
             try:
                 cache.set(key, result, DETAIL_CACHE_S)
@@ -2259,7 +2269,7 @@ def detail(
                 logger.warning("topic_detail_cache_unwritable", exc_info=True)
     # Read on every request, outside the copy: an alert set, a release
     # marked or an explanation saved a minute ago shows at once.
-    result["markers"] = _safe("markers", [], _markers, ctx)
+    result["markers"] = markers
     result["alert"] = _safe("alert", None, _alert, ctx)
     _safe("why", None, _attach_why, ctx, result)
     result["story"] = story_of(result)

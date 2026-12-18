@@ -754,3 +754,40 @@ def test_a_prompt_release_is_read_on_the_units_by_its_prompt_version(
     on, off = population.sides(unseen)
     assert population.facts.filter(on).count() == 70
     assert population.facts.filter(off).count() == 0
+
+
+def test_a_release_gap_reads_both_sides_at_once(observe_project):
+    """Both sides' units and measure come from one grouped read: the same
+    counts and measures.value() each side's own reads give."""
+    from tracer.services.topics import measures
+
+    live(observe_project)
+    refunds = topic(observe_project, "Refund status")
+    many(observe_project, refunds, 40, 20, attrs={"prompt_version": "v2.4"})
+    many(observe_project, refunds, 30, 27, attrs={"prompt_version": "v2.3"})
+    many(observe_project, refunds, 5, 5, attrs={})
+    population = release_attribution._Population(observe_project, "want", WINDOW)
+    release = {
+        "id": "m1",
+        "name": "Prompt v2.4",
+        "at": NOW - timedelta(days=3),
+        "version": "v2.4",
+    }
+    on, off = population.sides(release)
+    facts = population.topic_facts(str(refunds.id))
+    for measure_id in ("resolution_rate", "ended_badly"):
+        assert release_attribution._sides(facts, on, off, measure_id) == {
+            1: (40, measures.value(measure_id, facts.filter(on))),
+            0: (30, measures.value(measure_id, facts.filter(off))),
+        }
+    # 50% on the release against 90% off it: 40 points worse.
+    assert release_attribution._rate_gap(facts, on, off, "resolution_rate") == (
+        "rate_gap"
+    )
+    # No units on either side: no rule.
+    assert (
+        release_attribution._rate_gap(
+            population.facts.none(), on, off, "resolution_rate"
+        )
+        is None
+    )
