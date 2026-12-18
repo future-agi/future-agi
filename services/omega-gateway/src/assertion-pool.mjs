@@ -475,6 +475,20 @@ export function createAssertionPool({
       return hit;
     }
 
+    if (typeof options?.canPool === "function") {
+      let allowed = false;
+      try {
+        allowed = Boolean(await options.canPool());
+      } catch {
+        allowed = false;
+      }
+      if (!allowed) {
+        stats.exchanges += 1;
+        const direct = await mintBatch(1);
+        return direct?.token ? { ...direct, fromPool: false } : direct;
+      }
+    }
+
     let flights = inflight.get(key);
     if (flights) {
       const open = flights.find(

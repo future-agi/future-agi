@@ -558,6 +558,68 @@ class TestApiKey:
             )
             assert response.status_code == 400
 
+    def test_api_key_exchange_publishes_signed_revocation_feed_heartbeat(
+        self, client, user, workspace, signer, rollout, tmp_path, monkeypatch
+    ):
+        from unittest.mock import MagicMock
+
+        from accounts import key_cache
+
+        key_cache._last_heartbeat_at.clear()
+        key_id, secret = self._configure_gateway_batch_secret(tmp_path, monkeypatch)
+        key = make_key(user, user.organization, workspace)
+        fake_conn = MagicMock()
+        fake_conn.__enter__.return_value = fake_conn
+        fake_conn.connection_pool.connection_kwargs = {}
+
+        with patch("accounts.key_cache.redis.Redis.from_url", return_value=fake_conn):
+            response = exchange(
+                client,
+                user.organization,
+                workspace,
+                {"audience": AUDIENCE},
+                **key_headers(key),
+            )
+        assert response.status_code == 200, response.content
+        fake_conn.set.assert_called_once()
+        hb_key, hb_val = fake_conn.set.call_args.args
+        assert hb_key == key_cache.FI_AUTH_REVOKE_HEARTBEAT_KEY
+        assert fake_conn.set.call_args.kwargs.get("ex") == (
+            key_cache.FI_AUTH_REVOKE_HEARTBEAT_TTL_SECONDS
+        )
+        parts = dict(part.split("=", 1) for part in hb_val.split(","))
+        assert parts["kid"] == key_id
+        expected_v1 = hmac.new(
+            secret,
+            f"{key_cache.FI_AUTH_REVOKE_HEARTBEAT_DOMAIN}{parts['t']}".encode("ascii"),
+            hashlib.sha256,
+        ).hexdigest()
+        assert hmac.compare_digest(parts["v1"], expected_v1)
+
+    def test_near_expiring_api_key_clamps_gateway_batch_to_single_token(
+        self, client, user, workspace, signer, rollout, tmp_path, monkeypatch
+    ):
+        from django.utils import timezone
+
+        key_id, secret = self._configure_gateway_batch_secret(tmp_path, monkeypatch)
+        key = make_key(
+            user,
+            user.organization,
+            workspace,
+            expires_at=timezone.now() + timedelta(seconds=30),
+        )
+        sig = self._gateway_batch_sig(secret, key_id, key.api_key, 3)
+        response = exchange(
+            client,
+            user.organization,
+            workspace,
+            {"audience": AUDIENCE, "count": 3},
+            HTTP_X_OMEGA_GATEWAY_BATCH_SIGNATURE=sig,
+            **key_headers(key),
+        )
+        assert response.status_code == 200, response.content
+        assert len(response.json()["accessTokens"]) == 1
+
     def test_browser_token_and_key_together_are_refused(
         self, client, user, workspace, signer, rollout
     ):

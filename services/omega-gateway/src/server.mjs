@@ -442,23 +442,33 @@ export function createGateway({
     assertionPool?.deleteByRevocationToken?.(token);
     evictApiKeyIdentityByToken(apiKeyIdentityCache, token);
   };
-  const useRedisRevocation =
-    limiter.storeKind === "redis" && config.rateLimitStore?.kind === "redis";
+  // Auth revocation MUST use the dedicated Django revocation Redis URL
+  // (`OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL`) and NEVER fall back to
+  // `OMEGA_GATEWAY_RATE_LIMIT_REDIS_URL`. Without a verified dedicated Redis feed,
+  // API-key assertion pooling fails closed to synchronous `count=1` exchanges.
+  const authRevocationRedis =
+    config.authRevocationStore?.kind === "redis"
+      ? config.authRevocationStore
+      : null;
   const revocationTracker =
     apiKeyRevocationTracker !== undefined
       ? apiKeyRevocationTracker
       : createApiKeyRevocationTracker({
           redisOptions:
-            !revocationRedisClient && useRedisRevocation
-              ? config.rateLimitStore
+            !revocationRedisClient && authRevocationRedis
+              ? authRevocationRedis
               : null,
           redisClient: revocationRedisClient ?? null,
+          secretsFile: config.routeManifest?.secretsFile || "",
           onRevoke: handleRevokedToken,
+          onFeedDegraded: () => {
+            assertionPool?.clear?.();
+          },
           log,
         });
   if (apiKeyRevocationTracker !== undefined) {
     revocationTracker?.addListener?.(handleRevokedToken);
-  } else if (useRedisRevocation) {
+  } else if (authRevocationRedis && !revocationRedisClient) {
     revocationTracker.start();
   }
   // One exchange per cold key at a time: concurrent first calls wait for it, then go
@@ -1429,8 +1439,15 @@ async function handle(
           apiKeyDigest: credentialDigest || "",
           apiKeyHash: apiKeyRevocationIds?.apiKeyHash || "",
           legacyDigest: apiKeyRevocationIds?.legacyDigest || "",
+          canPool: async () => {
+            if (!apiKeyRevocationTracker?.hasRedis) return false;
+            const feed = await apiKeyRevocationTracker.verifyFeed();
+            return Boolean(feed?.ok);
+          },
           isRevoked: async (hit) => {
-            if (!apiKeyRevocationTracker) return false;
+            if (!apiKeyRevocationTracker?.hasRedis) {
+              return { revoked: false, unavailable: true };
+            }
             const check = await apiKeyRevocationTracker.checkRevoked({
               apiKeyHash: apiKeyRevocationIds?.apiKeyHash || "",
               legacyDigest: apiKeyRevocationIds?.legacyDigest || "",

@@ -21,6 +21,7 @@ import re
 import time
 from uuid import UUID
 
+from django.utils import timezone
 from rest_framework.exceptions import (
     APIException,
     AuthenticationFailed,
@@ -35,6 +36,7 @@ from rest_framework.views import APIView
 
 from accounts.authentication import workspace_read_only
 from accounts.host_events.config import load_shared_secret
+from accounts.key_cache import touch_revocation_feed_heartbeat
 from accounts.models.auth_token import AuthToken, AuthTokenType
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.workspace import Workspace, WorkspaceMembership
@@ -196,6 +198,7 @@ class OmegaSessionExchangeView(APIView):
 
         auth_method = getattr(request, "omega_auth_method", None)
         auth_time: int | None = None
+        api_key_obj = None
         if auth_method == API_KEY:
             if data.get("purpose") in HUMAN_ONLY_PURPOSES:
                 raise PermissionDenied(
@@ -225,6 +228,10 @@ class OmegaSessionExchangeView(APIView):
                 raise PermissionDenied(
                     "This API key's workspace is unavailable to its owner"
                 )
+            api_key_obj = key
+            # Publish a throttled HMAC-signed heartbeat into Django's revocation Redis so
+            # omega-gateway can verify its dedicated revocation feed before enabling pooling.
+            touch_revocation_feed_heartbeat()
         elif auth_method == SESSION:
             # Read again: a sign-out or revocation since authentication mints nothing.
             token_id = getattr(request, "omega_browser_token_id", None)
@@ -277,6 +284,16 @@ class OmegaSessionExchangeView(APIView):
             organization.pk, current_workspace.pk, route="key_batch"
         )
         count = data.get("count")
+        effective_count = count or 1
+        # Never pool assertions for an API key nearing its expires_at window.
+        if (
+            auth_method == API_KEY
+            and count is not None
+            and api_key_obj is not None
+            and api_key_obj.expires_at is not None
+            and (api_key_obj.expires_at - timezone.now()).total_seconds() <= 60
+        ):
+            effective_count = 1
         try:
             issued = [
                 self.signer.issue(
@@ -301,7 +318,7 @@ class OmegaSessionExchangeView(APIView):
                         org_level, ws_level, auth_method
                     ),
                 )
-                for _ in range(count or 1)
+                for _ in range(effective_count)
             ]
         except DelegationUnavailable:
             return Response(

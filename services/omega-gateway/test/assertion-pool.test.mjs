@@ -28,12 +28,16 @@ import {
 import { createRedisClient } from "../src/ratelimit-redis.mjs";
 import {
   API_KEY_REVOCATION_PREFIX,
+  createApiKeyRevocationTracker,
   FI_AUTH_REVOKE_CHANNEL,
+  FI_AUTH_REVOKE_HEARTBEAT_KEY,
   FI_AUTH_REVOKE_KEY_PREFIX,
   hashApiKeyPublic,
   REVOCATION_ENDPOINT,
   REVOCATION_SIGNATURE_HEADER,
+  signRevocationFeedHeartbeat,
   signRevocationRequest,
+  verifyRevocationFeedHeartbeat,
 } from "../src/revocation.mjs";
 import { compileRoutePolicy } from "../src/route-policy.mjs";
 import { defaultRateLimiter } from "../src/server.mjs";
@@ -80,6 +84,39 @@ function poolEnv(t, extra = {}) {
     OMEGA_GATEWAY_HOST_EVENTS_KEY_ID: HOST_KEY_ID,
     ...extra,
   });
+}
+
+function makeVerifiedRevocationRedis({
+  store = new Map(),
+  keyId = HOST_KEY_ID,
+  secret = HOST_SECRET,
+  heartbeat = true,
+  shouldFail = () => false,
+} = {}) {
+  const currentHeartbeat = () => {
+    if (typeof heartbeat === "function") return heartbeat();
+    if (heartbeat === false || heartbeat === null) return null;
+    if (typeof heartbeat === "string") return heartbeat;
+    return signRevocationFeedHeartbeat({
+      keyId,
+      key: Buffer.from(secret, "utf8"),
+    });
+  };
+  const readKey = (key) => {
+    if (store.has(key)) return store.get(key);
+    if (key === FI_AUTH_REVOKE_HEARTBEAT_KEY) return currentHeartbeat();
+    return null;
+  };
+  return {
+    store,
+    async command(args) {
+      if (shouldFail()) throw new Error("redis unavailable");
+      if (args[0] === "GET") return readKey(args[1]);
+      if (args[0] === "MGET") return args.slice(1).map((k) => readKey(k));
+      throw new Error(`unexpected redis command ${args[0]}`);
+    },
+    close() {},
+  };
 }
 
 function verifyGatewayBatchSignature(init, { keyId = HOST_KEY_ID, secret = HOST_SECRET } = {}) {
@@ -442,6 +479,7 @@ test("live gateway enforces strict cross-org, cross-key, and cross-sandbox pool 
     manifest,
     routePolicy,
     rateLimiter: createRateLimiter({ store: createMemoryStore() }),
+    revocationRedisClient: makeVerifiedRevocationRedis(),
     handler: {
       exchange: (init) => {
         assert.equal(
@@ -556,6 +594,7 @@ test("singleflight dedupe collapses 8 concurrent first-burst API-key calls into 
     routePolicy,
     rateLimiter: createRateLimiter({ store: createMemoryStore() }),
     apiKeyAssertionPool: pool,
+    revocationRedisClient: makeVerifiedRevocationRedis(),
     handler: {
       exchange: async (init) => {
         await new Promise((resolve) => setTimeout(resolve, 40));
@@ -612,6 +651,7 @@ test("downstream 401 evicts all scopes and retries once; genuine 403 streams dir
     routePolicy,
     rateLimiter: createRateLimiter({ store: createMemoryStore() }),
     apiKeyAssertionPool: pool,
+    revocationRedisClient: makeVerifiedRevocationRedis(),
     handler: {
       exchange: (init) => makeBatchExchangeResponse(init),
       upstream: (_url, init) => {
@@ -692,16 +732,10 @@ test("zero-lag revocation via durable Redis fi:auth:revoked marker forwards 0 ca
   let eeCalls = 0;
   let redisShouldFail = false;
 
-  const revocationRedisClient = {
-    async command(args) {
-      if (redisShouldFail) throw new Error("redis unavailable");
-      if (args[0] === "MGET") {
-        return args.slice(1).map((k) => (fakeRedis.has(k) ? fakeRedis.get(k) : null));
-      }
-      throw new Error(`unexpected redis command ${args[0]}`);
-    },
-    close() {},
-  };
+  const revocationRedisClient = makeVerifiedRevocationRedis({
+    store: fakeRedis,
+    shouldFail: () => redisShouldFail,
+  });
 
   const gateway = await startGateway(t, {
     config: loadConfig(poolEnv(t)),
@@ -795,6 +829,7 @@ test("authenticated POST /revocations drops all pooled scopes immediately (0 for
     routePolicy,
     rateLimiter: createRateLimiter({ store: createMemoryStore() }),
     apiKeyAssertionPool: pool,
+    revocationRedisClient: makeVerifiedRevocationRedis(),
     handler: {
       exchange: (init) => {
         if (keyRevoked) {
@@ -884,6 +919,7 @@ test("evicting apiKeyIdentityCache drops pooled assertions so revoked key forwar
     rateLimiter: createRateLimiter({ store: createMemoryStore() }),
     apiKeyIdentityCache: identityCache,
     apiKeyAssertionPool: pool,
+    revocationRedisClient: makeVerifiedRevocationRedis(),
     handler: {
       exchange: (init) => {
         if (keyRevoked) {
@@ -931,19 +967,35 @@ test("evicting apiKeyIdentityCache drops pooled assertions so revoked key forwar
 });
 
 test(
-  "real Redis fi:auth:revoke pub/sub + durable fi:auth:revoked key evicts pooled assertions with 0 forwarded calls to permissive EE",
+  "real Redis verified Django revocation feed (dedicated URL + signed heartbeat + fi:auth:revoke pub/sub + durable marker) enables pooling and evicts with 0 lag",
   { skip: !process.env.REDIS_URL },
   async (t) => {
     const pool = createAssertionPool();
-    const redisUrl = `${process.env.REDIS_URL.replace(/\/\d+$/, "")}/11`;
+    const baseRedis = process.env.REDIS_URL.replace(/\/\d+$/, "");
+    const rateLimitRedisUrl = `${baseRedis}/10`;
+    const authRevocationRedisUrl = `${baseRedis}/11`;
     const cfg = loadConfig(
       poolEnv(t, {
-        OMEGA_GATEWAY_RATE_LIMIT_REDIS_URL: redisUrl,
+        OMEGA_GATEWAY_RATE_LIMIT_REDIS_URL: rateLimitRedisUrl,
+        OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL: authRevocationRedisUrl,
         OMEGA_GATEWAY_ALLOW_INSECURE_REDIS_IN_CLOUD: "on",
       }),
     );
-    const adminRedis = createRedisClient(cfg.rateLimitStore);
+    const adminRedis = createRedisClient(cfg.authRevocationStore);
     t.after(() => adminRedis.close());
+
+    // Publish Django's signed revocation feed heartbeat onto Django's Redis DB 11.
+    const signedHeartbeat = signRevocationFeedHeartbeat({
+      keyId: HOST_KEY_ID,
+      key: Buffer.from(HOST_SECRET, "utf8"),
+    });
+    await adminRedis.command([
+      "SET",
+      FI_AUTH_REVOKE_HEARTBEAT_KEY,
+      signedHeartbeat,
+      "EX",
+      "60",
+    ]);
 
     let keyRevoked = false;
     let eeCalls = 0;
@@ -972,12 +1024,13 @@ test(
         },
       },
     });
+    assert.equal(await gateway.gateway.revocationTracker.waitUntilSubscribed(2_000), true);
 
     const apiKey = `real-redis-revoke-${crypto.randomUUID()}`;
     const token = `${API_KEY_REVOCATION_PREFIX}${hashApiKeyPublic(apiKey)}`;
     const durableKey = `${FI_AUTH_REVOKE_KEY_PREFIX}${token}`;
     t.after(async () => {
-      await adminRedis.command(["DEL", durableKey]).catch(() => {});
+      await adminRedis.command(["DEL", durableKey, FI_AUTH_REVOKE_HEARTBEAT_KEY]).catch(() => {});
     });
 
     const execCall = (pathStr) =>
@@ -995,7 +1048,7 @@ test(
     assert.equal((await execCall(EXEC_SBX2)).status, 200);
     assert.equal(pool.tokenCount(), 14);
 
-    // Emit the exact Django publish_key_revocation Redis commands!
+    // Emit the exact Django publish_key_revocation Redis commands on DB 11!
     keyRevoked = true;
     await adminRedis.command(["SET", durableKey, String(Date.now() + 10), "EX", "60"]);
     await adminRedis.command(["PUBLISH", FI_AUTH_REVOKE_CHANNEL, token]);
@@ -1036,6 +1089,7 @@ test("rolling-deploy 400 fallback triggers ONLY for batch-unsupported 400s (not 
     manifest,
     routePolicy,
     rateLimiter: createRateLimiter({ store: createMemoryStore() }),
+    revocationRedisClient: makeVerifiedRevocationRedis(),
     handler: {
       exchange: (init) => {
         const body = JSON.parse(init?.body || "{}");
@@ -1155,6 +1209,7 @@ test("20-worker concurrency benchmark sustains >= 25 exec/s and p50 < 500ms agai
     config: loadConfig(poolEnv(t)),
     manifest,
     routePolicy,
+    revocationRedisClient: makeVerifiedRevocationRedis(),
     rateLimiter: createRateLimiter({
       store: createMemoryStore(),
       classes: {
@@ -1242,6 +1297,7 @@ test("sandbox file writes share their sandbox's scoped pool across file paths wh
     manifest,
     routePolicy,
     rateLimiter: createRateLimiter({ store: createMemoryStore() }),
+    revocationRedisClient: makeVerifiedRevocationRedis(),
     handler: {
       exchange: (init) => makeBatchExchangeResponse(init),
       upstream: (_url, init) => {
@@ -1280,6 +1336,7 @@ test("20-worker parallel-exchange benchmark sustains >> 25 exec/s and p50 << 500
     config: loadConfig(poolEnv(t)),
     manifest,
     routePolicy,
+    revocationRedisClient: makeVerifiedRevocationRedis(),
     rateLimiter: createRateLimiter({
       store: createMemoryStore(),
       classes: {
@@ -1353,4 +1410,385 @@ test("20-worker parallel-exchange benchmark sustains >> 25 exec/s and p50 << 500
   assert.ok(gateway.calls.exchange.length <= 24);
   assert.ok(throughput >= 100);
   assert.ok(p50Ms < 200);
+});
+
+
+test("memory-store mode (no revocation Redis) disables API-key assertion pooling (count=1, 0 cached assertions)", async (t) => {
+  const pool = createAssertionPool();
+  let keyRevoked = false;
+  let eeCalls = 0;
+
+  const gateway = await startGateway(t, {
+    config: loadConfig(poolEnv(t)),
+    manifest,
+    routePolicy,
+    rateLimiter: createRateLimiter({ store: createMemoryStore() }),
+    apiKeyAssertionPool: pool,
+    handler: {
+      exchange: (init) => {
+        if (keyRevoked) {
+          return new Response(JSON.stringify({ code: "exchange_refused" }), {
+            status: 401,
+            headers: { "content-type": "application/json" },
+          });
+        }
+        return makeBatchExchangeResponse(init);
+      },
+      upstream: () => {
+        eeCalls += 1;
+        return new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      },
+    },
+  });
+
+  assert.equal(gateway.gateway.revocationTracker.hasRedis, false);
+
+  const execCall = () =>
+    fetch(`${gateway.base}${EXEC_SBX1}`, {
+      method: "POST",
+      headers: {
+        "x-api-key": "memory-mode-key",
+        "x-secret-key": "memory-mode-secret",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ command: "echo mem" }),
+    });
+
+  for (let i = 0; i < 3; i += 1) {
+    assert.equal((await execCall()).status, 200);
+  }
+  assert.equal(gateway.calls.exchange.length, 3, "every exec must exchange fresh in memory mode");
+  assert.equal(pool.tokenCount(), 0, "pool must remain empty in memory mode");
+  for (const call of gateway.calls.exchange) {
+    const body = JSON.parse(call.init.body);
+    assert.equal(body.count, undefined, "memory mode must never request batch count");
+  }
+
+  // Disabling the key stops access on the very next call with 0 forwarded EE calls.
+  keyRevoked = true;
+  eeCalls = 0;
+  assert.equal((await execCall()).status, 401);
+  assert.equal(eeCalls, 0);
+});
+
+test("dedicated revocation Redis without active Django heartbeat (missing, stale, or wrong secret) fails closed to count=1", async (t) => {
+  const secretsFile = writeHostEventsSecrets(t);
+  let activeHeartbeat = null;
+  const pool = createAssertionPool();
+  let keyRevoked = false;
+  let eeCalls = 0;
+
+  const gateway = await startGateway(t, {
+    config: loadConfig(
+      cloudEnv(t, {
+        OMEGA_HOST_EVENTS_SECRETS_FILE: secretsFile,
+        OMEGA_GATEWAY_HOST_EVENTS_KEY_ID: HOST_KEY_ID,
+      }),
+    ),
+    manifest,
+    routePolicy,
+    rateLimiter: createRateLimiter({ store: createMemoryStore() }),
+    apiKeyAssertionPool: pool,
+    revocationRedisClient: makeVerifiedRevocationRedis({
+      heartbeat: () => activeHeartbeat,
+    }),
+    handler: {
+      exchange: (init) => {
+        if (keyRevoked) {
+          return new Response(JSON.stringify({ code: "exchange_refused" }), {
+            status: 401,
+            headers: { "content-type": "application/json" },
+          });
+        }
+        return makeBatchExchangeResponse(init);
+      },
+      upstream: () => {
+        eeCalls += 1;
+        return new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      },
+    },
+  });
+
+  const execCall = () =>
+    fetch(`${gateway.base}${EXEC_SBX1}`, {
+      method: "POST",
+      headers: {
+        "x-api-key": "hb-gated-key",
+        "x-secret-key": "hb-gated-secret",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ command: "echo hb" }),
+    });
+
+  // 1. Missing heartbeat -> count=1, 0 pooled assertions.
+  assert.equal((await execCall()).status, 200);
+  assert.equal(pool.tokenCount(), 0);
+  assert.equal(JSON.parse(gateway.calls.exchange.at(-1).init.body).count, undefined);
+
+  // 2. Stale heartbeat (> 60s old) -> count=1, 0 pooled assertions.
+  activeHeartbeat = signRevocationFeedHeartbeat(
+    { keyId: HOST_KEY_ID, key: Buffer.from(HOST_SECRET, "utf8") },
+    Date.now() - 120_000,
+  );
+  assert.equal((await execCall()).status, 200);
+  assert.equal(pool.tokenCount(), 0);
+  assert.equal(JSON.parse(gateway.calls.exchange.at(-1).init.body).count, undefined);
+
+  // 3. Wrong-secret heartbeat -> count=1, 0 pooled assertions.
+  activeHeartbeat = signRevocationFeedHeartbeat({
+    keyId: HOST_KEY_ID,
+    key: Buffer.from("w".repeat(48), "utf8"),
+  });
+  assert.equal((await execCall()).status, 200);
+  assert.equal(pool.tokenCount(), 0);
+  assert.equal(JSON.parse(gateway.calls.exchange.at(-1).init.body).count, undefined);
+
+  // 4. Valid fresh Django heartbeat -> pooling activates cleanly!
+  activeHeartbeat = signRevocationFeedHeartbeat({
+    keyId: HOST_KEY_ID,
+    key: Buffer.from(HOST_SECRET, "utf8"),
+  });
+  assert.equal((await execCall()).status, 200);
+  assert.equal(pool.tokenCount(), 7);
+  assert.equal(JSON.parse(gateway.calls.exchange.at(-1).init.body).count, 8);
+
+  // 5. Heartbeat disappears mid-flight + key is revoked -> MUST fail closed (0 EE calls)!
+  activeHeartbeat = null;
+  keyRevoked = true;
+  eeCalls = 0;
+  assert.equal((await execCall()).status, 401);
+  assert.equal(eeCalls, 0, "missing heartbeat must bypass pool and never forward stale assertions");
+});
+
+test(
+  "live Redis: setting ONLY OMEGA_GATEWAY_RATE_LIMIT_REDIS_URL (without OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL) disables pooling (count=1)",
+  { skip: !process.env.REDIS_URL },
+  async (t) => {
+    const pool = createAssertionPool();
+    const redisUrl = `${process.env.REDIS_URL.replace(/\/\d+$/, "")}/12`;
+    const cfg = loadConfig(
+      poolEnv(t, {
+        OMEGA_GATEWAY_RATE_LIMIT_REDIS_URL: redisUrl,
+        OMEGA_GATEWAY_ALLOW_INSECURE_REDIS_IN_CLOUD: "on",
+      }),
+    );
+    assert.equal(cfg.authRevocationStore, null);
+
+    let keyRevoked = false;
+    let eeCalls = 0;
+    const gateway = await startGateway(t, {
+      config: cfg,
+      manifest,
+      routePolicy,
+      rateLimiter: defaultRateLimiter(cfg, () => {}),
+      apiKeyAssertionPool: pool,
+      handler: {
+        exchange: (init) => {
+          if (keyRevoked) {
+            return new Response(JSON.stringify({ code: "exchange_refused" }), {
+              status: 401,
+              headers: { "content-type": "application/json" },
+            });
+          }
+          return makeBatchExchangeResponse(init);
+        },
+        upstream: () => {
+          eeCalls += 1;
+          return new Response(JSON.stringify({ ok: true }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          });
+        },
+      },
+    });
+
+    assert.equal(gateway.gateway.revocationTracker.hasRedis, false);
+    const execCall = () =>
+      fetch(`${gateway.base}${EXEC_SBX1}`, {
+        method: "POST",
+        headers: {
+          "x-api-key": "split-redis-key",
+          "x-secret-key": "split-redis-secret",
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ command: "echo split" }),
+      });
+
+    assert.equal((await execCall()).status, 200);
+    assert.equal((await execCall()).status, 200);
+    assert.equal(gateway.calls.exchange.length, 2);
+    assert.equal(pool.tokenCount(), 0);
+    for (const call of gateway.calls.exchange) {
+      assert.equal(JSON.parse(call.init.body).count, undefined);
+    }
+
+    // Disabling the key in Django takes effect immediately (0 calls forwarded to EE).
+    keyRevoked = true;
+    eeCalls = 0;
+    assert.equal((await execCall()).status, 401);
+    assert.equal(eeCalls, 0);
+  },
+);
+
+test(
+  "live Redis: dedicated OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL fails closed when Django heartbeat is absent or removed",
+  { skip: !process.env.REDIS_URL },
+  async (t) => {
+    const pool = createAssertionPool();
+    const baseRedis = process.env.REDIS_URL.replace(/\/\d+$/, "");
+    const authRevocationRedisUrl = `${baseRedis}/13`;
+    const cfg = loadConfig(
+      poolEnv(t, {
+        OMEGA_GATEWAY_RATE_LIMIT_REDIS_URL: `${baseRedis}/12`,
+        OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL: authRevocationRedisUrl,
+        OMEGA_GATEWAY_ALLOW_INSECURE_REDIS_IN_CLOUD: "on",
+      }),
+    );
+    const adminRedis = createRedisClient(cfg.authRevocationStore);
+    t.after(() => adminRedis.close());
+    await adminRedis.command(["DEL", FI_AUTH_REVOKE_HEARTBEAT_KEY]);
+    t.after(async () => {
+      await adminRedis.command(["DEL", FI_AUTH_REVOKE_HEARTBEAT_KEY]).catch(() => {});
+    });
+
+    let keyRevoked = false;
+    let eeCalls = 0;
+    const gateway = await startGateway(t, {
+      config: cfg,
+      manifest,
+      routePolicy,
+      rateLimiter: defaultRateLimiter(cfg, () => {}),
+      apiKeyAssertionPool: pool,
+      handler: {
+        exchange: (init) => {
+          if (keyRevoked) {
+            return new Response(JSON.stringify({ code: "exchange_refused" }), {
+              status: 401,
+              headers: { "content-type": "application/json" },
+            });
+          }
+          return makeBatchExchangeResponse(init);
+        },
+        upstream: () => {
+          eeCalls += 1;
+          return new Response(JSON.stringify({ ok: true }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          });
+        },
+      },
+    });
+    assert.equal(await gateway.gateway.revocationTracker.waitUntilSubscribed(2_000), true);
+
+    const execCall = () =>
+      fetch(`${gateway.base}${EXEC_SBX1}`, {
+        method: "POST",
+        headers: {
+          "x-api-key": "live-no-hb-key",
+          "x-secret-key": "live-no-hb-secret",
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ command: "echo no-hb" }),
+      });
+
+    // Without Django's heartbeat on DB 13 (e.g. pointed at the wrong Redis), pooling MUST stay disabled!
+    assert.equal((await execCall()).status, 200);
+    assert.equal((await execCall()).status, 200);
+    assert.equal(gateway.calls.exchange.length, 2);
+    assert.equal(pool.tokenCount(), 0);
+    for (const call of gateway.calls.exchange) {
+      assert.equal(JSON.parse(call.init.body).count, undefined);
+    }
+
+    // Once Django publishes a valid signed heartbeat on DB 13, pooling activates.
+    const hb = signRevocationFeedHeartbeat({
+      keyId: HOST_KEY_ID,
+      key: Buffer.from(HOST_SECRET, "utf8"),
+    });
+    await adminRedis.command(["SET", FI_AUTH_REVOKE_HEARTBEAT_KEY, hb, "EX", "60"]);
+    assert.equal((await execCall()).status, 200);
+    assert.equal(pool.tokenCount(), 7);
+    assert.equal(JSON.parse(gateway.calls.exchange.at(-1).init.body).count, 8);
+
+    // Deleting the heartbeat mid-flight causes immediate fail-closed bypass (0 pooled assertions forwarded).
+    await adminRedis.command(["DEL", FI_AUTH_REVOKE_HEARTBEAT_KEY]);
+    keyRevoked = true;
+    eeCalls = 0;
+    assert.equal((await execCall()).status, 401);
+    assert.equal(eeCalls, 0);
+  },
+);
+
+test("loadConfig parses OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL independently of rate-limit Redis and enforces mode fences", (t) => {
+  const withoutAuthRedis = loadConfig(cloudEnv(t));
+  assert.equal(withoutAuthRedis.authRevocationStore, null);
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "omega-gw-auth-redis-pw-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const pwFile = path.join(dir, "redis.pass");
+  fs.writeFileSync(pwFile, "super-secret-redis-pw\n", { mode: 0o600 });
+
+  const withAuthRedis = loadConfig(
+    cloudEnv(t, {
+      OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL: "rediss://django-redis.example.test:6381/4",
+      OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_PASSWORD_FILE: pwFile,
+    }),
+  );
+  assert.deepEqual(withAuthRedis.authRevocationStore, {
+    kind: "redis",
+    tls: true,
+    host: "django-redis.example.test",
+    port: 6381,
+    username: "",
+    password: "super-secret-redis-pw",
+    db: 4,
+  });
+
+  // Cloud mode refuses plain redis:// unless OMEGA_GATEWAY_ALLOW_INSECURE_REDIS_IN_CLOUD=on.
+  assert.throws(
+    () =>
+      loadConfig(
+        cloudEnv(t, {
+          OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL: "redis://django-redis.example.test:6379/0",
+        }),
+      ),
+    /OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL must use rediss:\/\//,
+  );
+
+  // Verify revocation heartbeat helper round-trip + rejection of malformed/stale/wrong-secret values.
+  const secretsFile = writeHostEventsSecrets(t);
+  const nowMs = 1_700_000_000_000;
+  const good = signRevocationFeedHeartbeat(
+    { keyId: HOST_KEY_ID, key: Buffer.from(HOST_SECRET, "utf8") },
+    nowMs,
+  );
+  assert.equal(
+    verifyRevocationFeedHeartbeat({ secretsFile, value: good, now: nowMs + 5_000 }).ok,
+    true,
+  );
+  assert.equal(
+    verifyRevocationFeedHeartbeat({ secretsFile, value: good, now: nowMs + 61_000 }).reason,
+    "heartbeat_stale",
+  );
+  assert.equal(
+    verifyRevocationFeedHeartbeat({ secretsFile, value: null, now: nowMs }).reason,
+    "heartbeat_missing",
+  );
+
+  // Unit check: tracker without Redis fails closed on BOTH verifyFeed and checkRevoked.
+  const noRedisTracker = createApiKeyRevocationTracker({ secretsFile });
+  assert.equal(noRedisTracker.hasRedis, false);
+  assert.equal(noRedisTracker.isSubscriberReady(), false);
+  return Promise.all([
+    noRedisTracker.verifyFeed().then((r) => assert.deepEqual(r, { ok: false, reason: "no_redis" })),
+    noRedisTracker
+      .checkRevoked({ apiKeyHash: "a".repeat(64), mintedAt: 1 })
+      .then((r) => assert.deepEqual(r, { revoked: false, unavailable: true, source: "no-redis" })),
+  ]);
 });

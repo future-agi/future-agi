@@ -191,25 +191,26 @@ function flag(name, value, fallback) {
   throw new Error(`${name} must be on or off`);
 }
 
-// Rate-limit buckets are shared between gateway replicas through Redis. Without a URL
-// each replica keeps its own buckets, which only local / local-container modes allow.
-function rateLimitStore(env, mode, localHosts) {
-  const value = env.OMEGA_GATEWAY_RATE_LIMIT_REDIS_URL?.trim();
+function parseRedisStoreConfig(
+  env,
+  mode,
+  localHosts,
+  { urlVar, passwordFileVar, requiredInCloud = false, emptyValue = null },
+) {
+  const value = env[urlVar]?.trim();
   if (!value) {
-    if (mode === "cloud")
+    if (requiredInCloud && mode === "cloud")
       throw new Error(
-        "OMEGA_GATEWAY_RATE_LIMIT_REDIS_URL is required in cloud mode so limits hold across replicas",
+        `${urlVar} is required in cloud mode so limits hold across replicas`,
       );
-    return { kind: "memory" };
+    return emptyValue;
   }
   const url = new URL(value);
   if (url.protocol !== "redis:" && url.protocol !== "rediss:")
-    throw new Error(
-      "OMEGA_GATEWAY_RATE_LIMIT_REDIS_URL must use redis or rediss",
-    );
+    throw new Error(`${urlVar} must use redis or rediss`);
   if (url.search || url.hash)
     throw new Error(
-      "OMEGA_GATEWAY_RATE_LIMIT_REDIS_URL must not carry query parameters or fragments",
+      `${urlVar} must not carry query parameters or fragments`,
     );
   const allowInsecureCloudRedis = flag(
     "OMEGA_GATEWAY_ALLOW_INSECURE_REDIS_IN_CLOUD",
@@ -222,32 +223,28 @@ function rateLimitStore(env, mode, localHosts) {
     !allowInsecureCloudRedis
   ) {
     throw new Error(
-      "OMEGA_GATEWAY_RATE_LIMIT_REDIS_URL must use rediss:// in cloud mode (or set OMEGA_GATEWAY_ALLOW_INSECURE_REDIS_IN_CLOUD=on)",
+      `${urlVar} must use rediss:// in cloud mode (or set OMEGA_GATEWAY_ALLOW_INSECURE_REDIS_IN_CLOUD=on)`,
     );
   }
   if (mode === "local" && !isLoopback(hostOf(url)))
-    throw new Error(
-      "OMEGA_GATEWAY_RATE_LIMIT_REDIS_URL must be a loopback address in local mode",
-    );
+    throw new Error(`${urlVar} must be a loopback address in local mode`);
   if (
     mode === "local-container" &&
     !isLocalContainerHost(hostOf(url), localHosts)
   )
     throw new Error(
-      "OMEGA_GATEWAY_RATE_LIMIT_REDIS_URL must be loopback, host.docker.internal, or listed in OMEGA_GATEWAY_LOCAL_HOSTS in local-container mode",
+      `${urlVar} must be loopback, host.docker.internal, or listed in OMEGA_GATEWAY_LOCAL_HOSTS in local-container mode`,
     );
   const db =
     url.pathname && url.pathname !== "/" ? Number(url.pathname.slice(1)) : 0;
   if (!Number.isInteger(db) || db < 0 || db > 15)
-    throw new Error("OMEGA_GATEWAY_RATE_LIMIT_REDIS_URL database must be 0-15");
+    throw new Error(`${urlVar} database must be 0-15`);
   let password = decodeURIComponent(url.password || "");
-  const passwordFile = env.OMEGA_GATEWAY_RATE_LIMIT_REDIS_PASSWORD_FILE?.trim();
+  const passwordFile = env[passwordFileVar]?.trim();
   if (passwordFile) {
     const fileSecret = fs.readFileSync(passwordFile, "utf8").replace(/[\r\n]+$/, "");
     if (!fileSecret) {
-      throw new Error(
-        "OMEGA_GATEWAY_RATE_LIMIT_REDIS_PASSWORD_FILE must not be empty",
-      );
+      throw new Error(`${passwordFileVar} must not be empty`);
     }
     password = fileSecret;
   }
@@ -260,6 +257,31 @@ function rateLimitStore(env, mode, localHosts) {
     password,
     db,
   };
+}
+
+// Rate-limit buckets are shared between gateway replicas through Redis. Without a URL
+// each replica keeps its own buckets, which only local / local-container modes allow.
+function rateLimitStore(env, mode, localHosts) {
+  return parseRedisStoreConfig(env, mode, localHosts, {
+    urlVar: "OMEGA_GATEWAY_RATE_LIMIT_REDIS_URL",
+    passwordFileVar: "OMEGA_GATEWAY_RATE_LIMIT_REDIS_PASSWORD_FILE",
+    requiredInCloud: true,
+    emptyValue: { kind: "memory" },
+  });
+}
+
+// Dedicated Django auth-revocation Redis feed for API-key assertion pooling.
+// NEVER falls back to OMEGA_GATEWAY_RATE_LIMIT_REDIS_URL: self-host compose and Helm
+// deployments frequently point rate-limit Redis at a separate gateway-local Redis instance
+// that does not receive Django's `fi:auth:revoked:*` markers or `fi:auth:revoke` pub/sub.
+// When unset, API-key assertion pooling stays disabled (fail-closed to synchronous count=1).
+function authRevocationStore(env, mode, localHosts) {
+  return parseRedisStoreConfig(env, mode, localHosts, {
+    urlVar: "OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL",
+    passwordFileVar: "OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_PASSWORD_FILE",
+    requiredInCloud: false,
+    emptyValue: null,
+  });
 }
 
 // Gateway and request spans go to a Future AGI Observe project. The key pair
@@ -600,6 +622,7 @@ export function loadConfig(env = process.env) {
       ),
     },
     rateLimitStore: rateLimitStore(env, mode, localHosts),
+    authRevocationStore: authRevocationStore(env, mode, localHosts),
     // Trusted proxy CIDRs (OMEGA_GATEWAY_TRUSTED_PROXIES / TRUSTED_PROXY_CIDRS). When set,
     // X-Forwarded-For is consulted only from matching peers and walked right-to-left.
     trustedProxies,
