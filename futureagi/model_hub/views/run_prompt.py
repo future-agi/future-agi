@@ -35,6 +35,7 @@ from agentic_eval.core.utils.jinja_utils import (
     render_variables,
     replace_placeholders_literally,
 )
+from agentic_eval.core_evals.run_prompt.available_models import AVAILABLE_MODELS
 from agentic_eval.core_evals.run_prompt.litellm_models import (
     LiteLLMModelManager,
     MissingProviderKeyError,
@@ -42,6 +43,10 @@ from agentic_eval.core_evals.run_prompt.litellm_models import (
     provider_key_error_message,
 )
 from agentic_eval.core_evals.run_prompt.litellm_response import RunPrompt
+from agentic_eval.core_evals.run_prompt.model_pricing import (
+    get_model_pricing,
+    scheduled_rates,
+)
 from agentic_eval.core_evals.run_prompt.other_services.manager import (
     get_model_parameters,
 )
@@ -212,6 +217,34 @@ def _request_run_prompter_queryset(request):
         organization=_request_organization(request),
         deleted=False,
     )
+
+
+_CATALOGUE_BY_NAME = {
+    model["model_name"]: model
+    for model in AVAILABLE_MODELS
+    if isinstance(model, dict) and isinstance(model.get("model_name"), str)
+}
+
+
+def _display_pricing(model: dict) -> Any:
+    """The price a model picker shows for ``model``.
+
+    A catalogue entry, carrying the catalogue's own pricing under its exact
+    name, shows get_model_pricing's price in force now. A custom or discovered
+    model keeps the pricing it carries, even under a catalogue name.
+    """
+    pricing = model.get("pricing")
+    name = model.get("model_name")
+    if not isinstance(name, str):
+        return pricing
+    entry = _CATALOGUE_BY_NAME.get(name)
+    if entry is None or not pricing or pricing != entry.get("pricing"):
+        return pricing
+    # Only a scheduled name's price changes with the date; for the rest the
+    # catalogue's pricing is already in force, so the list skips the lookup.
+    if scheduled_rates(name) is None:
+        return pricing
+    return get_model_pricing(name)
 
 
 def _extract_tool_ids(tools):
@@ -2923,7 +2956,10 @@ class RetrieveRunPromptOptionsView(APIView):
             available_models = []
             for model in model_manager.models:
                 assert isinstance(model, dict)
-                available_models.append(model.copy())
+                row = model.copy()
+                if "pricing" in row:
+                    row["pricing"] = _display_pricing(model)
+                available_models.append(row)
 
             # Get provider status using workspace-first, organization-second precedence
             # across native ApiKeys and AI Gateway BYOK credentials
@@ -3284,7 +3320,7 @@ class LiteLLMModelListView(APIView):
                 "cutoff": model.get("cutoff"),
                 "rate_limits": model.get("rate_limits"),
                 "latency": model.get("latency"),
-                "pricing": model.get("pricing"),
+                "pricing": _display_pricing(model),
                 "type": key_type,
             }
             response_data.append(model_data)

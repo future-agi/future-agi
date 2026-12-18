@@ -91,7 +91,8 @@ class CallTranscriptView(APIView):
                 rows = SpeakerRoleResolver.align_transcript_rows(
                     rows,
                     provider=SpeakerRoleResolver.detect_provider(
-                        call_execution.provider_call_data
+                        call_execution.provider_call_data,
+                        call_metadata=call_execution.call_metadata,
                     ),
                     is_outbound=SpeakerRoleResolver.detect_is_outbound(call_execution),
                 )
@@ -170,7 +171,8 @@ class TestExecutionTranscriptsView(APIView):
                     rows = SpeakerRoleResolver.align_transcript_rows(
                         rows,
                         provider=SpeakerRoleResolver.detect_provider(
-                            call_execution.provider_call_data
+                            call_execution.provider_call_data,
+                            call_metadata=call_execution.call_metadata,
                         ),
                         is_outbound=SpeakerRoleResolver.detect_is_outbound(
                             call_execution
