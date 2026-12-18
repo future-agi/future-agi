@@ -1116,8 +1116,8 @@ def _run_single_evaluation(
                     f"Key: '{key}', Value: '{value}'"
                 )
 
-                if not call_execution.eval_outputs:
-                    call_execution.eval_outputs = {}
+                from simulate.services.scoring_status import locked_store_eval_row
+
                 error_result = {
                     "reason": error_message,
                     "error": "error",
@@ -1127,10 +1127,7 @@ def _run_single_evaluation(
                     "output_type": derive_kpi_output_type(eval_template),
                     "status": StatusType.FAILED.value,
                 }
-                if store_eval_row(
-                    call_execution.eval_outputs, str(eval_config.id), error_result
-                ):
-                    call_execution.save(update_fields=["eval_outputs"])
+                locked_store_eval_row(call_execution, str(eval_config.id), error_result)
 
                 eval_config.status = StatusType.FAILED.value
                 eval_config.save(update_fields=["status", "updated_at"])
@@ -1236,14 +1233,13 @@ def _run_single_evaluation(
 
         # Store evaluation result
         if eval_result:
-            if not call_execution.eval_outputs:
-                call_execution.eval_outputs = {}
+            from simulate.services.scoring_status import locked_store_eval_row
 
             eval_output = eval_result.get("output")
             eval_reason = eval_result.get("reason", "")
 
-            store_eval_row(
-                call_execution.eval_outputs,
+            locked_store_eval_row(
+                call_execution,
                 str(eval_config.id),
                 {
                     "output": eval_output,
@@ -1252,7 +1248,6 @@ def _run_single_evaluation(
                     "name": eval_config.name,
                 },
             )
-            call_execution.save(update_fields=["eval_outputs"])
 
             from model_hub.services.error_localizer_service import (
                 error_localizer_enabled,
@@ -1302,8 +1297,7 @@ def _run_single_evaluation(
             exception_traceback=sanitized_exception_traceback(e),
         )
 
-        if not call_execution.eval_outputs:
-            call_execution.eval_outputs = {}
+        from simulate.services.scoring_status import locked_store_eval_row
 
         error_result = {
             "reason": failed_evaluation_reason(e),
@@ -1314,10 +1308,7 @@ def _run_single_evaluation(
             "output_type": derive_kpi_output_type(eval_config.eval_template),
             "status": StatusType.FAILED.value,
         }
-        if store_eval_row(
-            call_execution.eval_outputs, str(eval_config.id), error_result
-        ):
-            call_execution.save(update_fields=["eval_outputs"])
+        locked_store_eval_row(call_execution, str(eval_config.id), error_result)
 
         eval_config.status = StatusType.FAILED.value
         eval_config.save(update_fields=["status", "updated_at"])

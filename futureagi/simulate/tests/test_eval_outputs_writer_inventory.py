@@ -127,9 +127,6 @@ WRITERS = {
         "single-row-locked merge of one grader row through store_eval_row; "
         "callers are audited by test_only_filed_graders_write_through_locked_store_eval_row",
     ),
-    f"{_XL}::_run_single_evaluation": Filed(
-        GRADES, "the Temporal grader; dispatched as the one above"
-    ),
     f"{_XL}::_run_evaluations_standalone": Filed(
         GRADES, "marks evals skipped when the call has no transcript, as above"
     ),
@@ -545,6 +542,7 @@ def test_only_filed_graders_write_through_locked_store_eval_row():
     assert _callers_of("locked_store_eval_row") == {
         f"{_EXECUTOR}::TestExecutor._run_single_simulate_evaluation",
         f"{_EXECUTOR}::TestExecutor._mark_eval_left_to_the_harness",
+        f"{_XL}::_run_single_evaluation",
         "simulate/services/evaluation_denials.py::record_evaluation_denial",
         "simulate/utils/processing_outcomes.py::record_missing_eval_input",
     }
