@@ -81,9 +81,6 @@ const ExperimentData = lazyWithRetry(
 const ExperimentSummary = lazyWithRetry(
   () => import("src/pages/dashboard/Develop/ExperimentSummary"),
 );
-const ExperimentPaths = lazyWithRetry(
-  () => import("src/pages/dashboard/Develop/ExperimentPaths"),
-);
 const ExperimentTraces = lazyWithRetry(
   () => import("src/sections/experiment-detail/traces/ExperimentTraces"),
 );
