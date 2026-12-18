@@ -93,8 +93,11 @@ test('INSIGHTSHUB-E2E-024: follow a topic to its saved report across all three I
 
   await test.step('Inspect Map without inferring points from the aggregate totals', async () => {
     await page.getByRole('button', { name: 'View: Outcome bars', exact: true }).click();
-    // exploreModel.js VIEWS: the Map entry reads "Map", then its one-line detail.
-    await page.getByRole('menuitem', { name: /^Map Every session as a dot/ }).click();
+    // exploreModel.js VIEWS: the Map entry is named "Map" and described by its
+    // one-line detail (TopicsScope.jsx Choice).
+    const map = page.getByRole('menuitem', { name: 'Map', exact: true });
+    await ui(map).toHaveAccessibleDescription(/^Every session as a dot/);
+    await map.click();
     await ui(page).toHaveURL(url => url.pathname === topicsPath(seed.projectId) && url.searchParams.get('view') === 'map');
     await ui(hubTab(page, 'Topics')).toHaveAttribute('aria-pressed', 'true');
     await ui(page.getByText('No sessions to map', { exact: true })).toBeVisible();
@@ -106,9 +109,11 @@ test('INSIGHTSHUB-E2E-024: follow a topic to its saved report across all three I
     await page.getByRole('menuitem', { name: 'Outcome bars', exact: true }).click();
     const path = topicPath(seed.projectId, 'short', 'e2e-orders');
     const row = page.getByRole('link', { name: /^Order lookups stall/ }).first();
-    await ui(row).toHaveAttribute('href', path);
+    // A topic opened from a report's topics names its source, so the topic
+    // page reads the same report rather than the live topics.
+    await ui(row).toHaveAttribute('href', `${path}?source=report`);
     await row.click();
-    await ui(page).toHaveURL(url => url.pathname === path);
+    await ui(page).toHaveURL(url => url.pathname === path && url.searchParams.get('source') === 'report');
     await ui(page.getByRole('heading', { name: ORDER_TOPIC, level: 2, exact: true })).toBeVisible();
   }, { timeout: 2 * UI_READY });
 
