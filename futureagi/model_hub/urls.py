@@ -29,18 +29,18 @@ from model_hub.views.dataset_share import (
     DatasetAccessView,
     WorkspaceSharingPolicyView,
 )
+from model_hub.views.dataset_splits import (
+    DatasetSplitDetailView,
+    DatasetSplitExportView,
+    DatasetSplitMembershipView,
+    DatasetSplitsView,
+)
 from model_hub.views.dataset_version_changes import DatasetVersionChangesView
 from model_hub.views.dataset_version_table import DatasetVersionTableView
 from model_hub.views.dataset_versions import (
     DatasetVersionDetailView,
     DatasetVersionListView,
     DatasetVersionResolveView,
-)
-from model_hub.views.dataset_splits import (
-    DatasetSplitDetailView,
-    DatasetSplitExportView,
-    DatasetSplitMembershipView,
-    DatasetSplitsView,
 )
 from model_hub.views.datasets.add_rows.existing_dataset import AddRowsFromExistingView
 from model_hub.views.datasets.add_rows.huggingface import AddRowsFromHuggingFaceView
@@ -73,8 +73,8 @@ from model_hub.views.derived_variables import (
 from model_hub.views.develop_annotations import (
     AnnotationsLabelsViewSet,
     AnnotationSummaryView,
-    AnnotationTaskViewSet,
     AnnotationsViewSet,
+    AnnotationTaskViewSet,
     UserViewSet,
 )
 from model_hub.views.develop_dataset import *  # noqa: F403
@@ -101,7 +101,6 @@ from model_hub.views.dynamic_columns import (
     AddVectorDBColumnView,
     ClassifyColumnView,
     ConditionalColumnView,
-    ExecutePythonCodeView,
     ExtractEntitiesView,
     ExtractJsonColumnView,
     GetOperationConfigView,
@@ -210,6 +209,7 @@ from model_hub.views.performance_report import (
     PerformanceReportApiView,
     PerformanceReportDetailApiView,
 )
+from model_hub.views.project_automation import ProjectAutomationRuleViewSet
 from model_hub.views.prompt_base_template import PromptBaseTemplateViewSet
 from model_hub.views.prompt_folder import PromptFolderViewSet
 from model_hub.views.prompt_labels import PromptLabelViewSet
@@ -235,6 +235,7 @@ from model_hub.views.results_to_dataset import (
 )
 from model_hub.views.row_activity import RowActivityView
 from model_hub.views.row_runs import DatasetRowRunsView
+from model_hub.views.run_comparison import RunComparisonView
 from model_hub.views.run_prompt import *  # noqa: F403
 from model_hub.views.run_prompt import (
     ApiKeyViewSet,
@@ -261,11 +262,6 @@ from model_hub.views.separate_evals import (
     EvalTemplateDetailView,
     EvalTemplateListChartsView,
     EvalTemplateListView,
-)
-from model_hub.views.separate_evals import (
-    EvalTemplateUpdateView as EvalTemplateUpdateViewV2,
-)
-from model_hub.views.separate_evals import (
     EvalTemplateVersionCreateView,
     EvalTemplateVersionListView,
     EvalUsageStatsView,
@@ -285,7 +281,9 @@ from model_hub.views.separate_evals import (
     TestEvaluationTemplateAPIView,
     UpdateEvalTemplateView,
 )
-from model_hub.views.run_comparison import RunComparisonView
+from model_hub.views.separate_evals import (
+    EvalTemplateUpdateView as EvalTemplateUpdateViewV2,
+)
 from model_hub.views.task_comparison import (
     ResultsMatchView,
     TaskCompareView,
@@ -328,6 +326,11 @@ router.register(
 )
 router.register(
     r"annotation-queues", AnnotationQueueViewSet, basename="annotation-queues"
+)
+router.register(
+    r"projects/(?P<project_id>[^/.]+)/automation-rules",
+    ProjectAutomationRuleViewSet,
+    basename="project-automation-rules",
 )
 router.register(r"scores", ScoreViewSet, basename="scores")
 router.register(

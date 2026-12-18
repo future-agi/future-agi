@@ -19777,6 +19777,7 @@ export const ModelHubAnnotationQueuesListResponse = zod.object({
         .max(modelHubAnnotationQueuesListResponseResultsItemNameMax),
       description: zod.string().optional(),
       instructions: zod.string().optional(),
+      mode: zod.enum(["standard", "pairwise"]).optional(),
       status: zod.enum(["draft", "active", "paused", "completed"]).optional(),
       assignment_strategy: zod
         .enum(["manual", "round_robin", "load_balanced"])
@@ -19894,6 +19895,7 @@ export const ModelHubAnnotationQueuesCreateBody = zod.object({
   name: zod.string().min(1).max(modelHubAnnotationQueuesCreateBodyNameMax),
   description: zod.string().optional(),
   instructions: zod.string().optional(),
+  mode: zod.enum(["standard", "pairwise"]).optional(),
   assignment_strategy: zod
     .enum(["manual", "round_robin", "load_balanced"])
     .optional(),
@@ -20082,6 +20084,7 @@ export const ModelHubAnnotationQueuesReadResponse = zod.object({
   name: zod.string().min(1).max(modelHubAnnotationQueuesReadResponseNameMax),
   description: zod.string().optional(),
   instructions: zod.string().optional(),
+  mode: zod.enum(["standard", "pairwise"]).optional(),
   status: zod.enum(["draft", "active", "paused", "completed"]).optional(),
   assignment_strategy: zod
     .enum(["manual", "round_robin", "load_balanced"])
@@ -20186,6 +20189,7 @@ export const ModelHubAnnotationQueuesUpdateBody = zod.object({
   name: zod.string().min(1).max(modelHubAnnotationQueuesUpdateBodyNameMax),
   description: zod.string().optional(),
   instructions: zod.string().optional(),
+  mode: zod.enum(["standard", "pairwise"]).optional(),
   assignment_strategy: zod
     .enum(["manual", "round_robin", "load_balanced"])
     .optional(),
@@ -20241,6 +20245,7 @@ export const ModelHubAnnotationQueuesUpdateResponse = zod.object({
   name: zod.string().min(1).max(modelHubAnnotationQueuesUpdateResponseNameMax),
   description: zod.string().optional(),
   instructions: zod.string().optional(),
+  mode: zod.enum(["standard", "pairwise"]).optional(),
   status: zod.enum(["draft", "active", "paused", "completed"]).optional(),
   assignment_strategy: zod
     .enum(["manual", "round_robin", "load_balanced"])
@@ -20346,6 +20351,7 @@ export const ModelHubAnnotationQueuesPartialUpdateBody = zod.object({
     .max(modelHubAnnotationQueuesPartialUpdateBodyNameMax),
   description: zod.string().optional(),
   instructions: zod.string().optional(),
+  mode: zod.enum(["standard", "pairwise"]).optional(),
   assignment_strategy: zod
     .enum(["manual", "round_robin", "load_balanced"])
     .optional(),
@@ -20407,6 +20413,7 @@ export const ModelHubAnnotationQueuesPartialUpdateResponse = zod.object({
     .max(modelHubAnnotationQueuesPartialUpdateResponseNameMax),
   description: zod.string().optional(),
   instructions: zod.string().optional(),
+  mode: zod.enum(["standard", "pairwise"]).optional(),
   status: zod.enum(["draft", "active", "paused", "completed"]).optional(),
   assignment_strategy: zod
     .enum(["manual", "round_robin", "load_balanced"])
@@ -20932,6 +20939,7 @@ export const ModelHubAnnotationQueuesRestoreResponse = zod.object({
       .max(modelHubAnnotationQueuesRestoreResponseResultNameMax),
     description: zod.string().optional(),
     instructions: zod.string().optional(),
+    mode: zod.enum(["standard", "pairwise"]).optional(),
     status: zod.enum(["draft", "active", "paused", "completed"]).optional(),
     assignment_strategy: zod
       .enum(["manual", "round_robin", "load_balanced"])
@@ -21070,6 +21078,7 @@ export const ModelHubAnnotationQueuesUpdateStatusResponse = zod.object({
       .max(modelHubAnnotationQueuesUpdateStatusResponseResultNameMax),
     description: zod.string().optional(),
     instructions: zod.string().optional(),
+    mode: zod.enum(["standard", "pairwise"]).optional(),
     status: zod.enum(["draft", "active", "paused", "completed"]).optional(),
     assignment_strategy: zod
       .enum(["manual", "round_robin", "load_balanced"])
@@ -21192,6 +21201,13 @@ export const modelHubAnnotationQueuesAutomationRulesListResponseResultsItemCondi
 export const modelHubAnnotationQueuesAutomationRulesListResponseResultsItemConditionsFilterItemGroupMax = 2147483647;
 
 export const modelHubAnnotationQueuesAutomationRulesListResponseResultsItemConditionsRulesItemOpDefault = `eq`;
+
+export const modelHubAnnotationQueuesAutomationRulesListResponseResultsItemSamplingRateMin = 0;
+export const modelHubAnnotationQueuesAutomationRulesListResponseResultsItemSamplingRateMax = 100;
+
+export const modelHubAnnotationQueuesAutomationRulesListResponseResultsItemWebhookUrlMax = 2048;
+
+export const modelHubAnnotationQueuesAutomationRulesListResponseResultsItemWebhookSecretMax = 256;
 
 export const ModelHubAnnotationQueuesAutomationRulesListResponse = zod.object({
   count: zod.number(),
@@ -21335,6 +21351,36 @@ export const ModelHubAnnotationQueuesAutomationRulesListResponse = zod.object({
       created_by_name: zod.string().min(1).optional(),
       last_triggered_at: zod.iso.datetime({ offset: true }).optional(),
       trigger_count: zod.number().optional(),
+      routed_count: zod.number().optional(),
+      destination: zod
+        .enum(["queue", "dataset", "webhook", "add_tags"])
+        .optional(),
+      dataset: zod.guid().optional(),
+      project: zod.guid().optional(),
+      sampling_rate: zod
+        .number()
+        .min(
+          modelHubAnnotationQueuesAutomationRulesListResponseResultsItemSamplingRateMin,
+        )
+        .max(
+          modelHubAnnotationQueuesAutomationRulesListResponseResultsItemSamplingRateMax,
+        )
+        .optional(),
+      column_span_mapping: zod.looseObject({}).optional(),
+      webhook_url: zod
+        .url()
+        .max(
+          modelHubAnnotationQueuesAutomationRulesListResponseResultsItemWebhookUrlMax,
+        )
+        .optional(),
+      webhook_secret: zod
+        .string()
+        .max(
+          modelHubAnnotationQueuesAutomationRulesListResponseResultsItemWebhookSecretMax,
+        )
+        .optional(),
+      has_webhook_secret: zod.boolean().optional(),
+      action_config: zod.looseObject({}).optional(),
       created_at: zod.iso.datetime({ offset: true }).optional(),
     }),
   ),
@@ -21351,6 +21397,13 @@ export const modelHubAnnotationQueuesAutomationRulesCreateBodyConditionsFilterIt
 export const modelHubAnnotationQueuesAutomationRulesCreateBodyConditionsFilterItemGroupMax = 2147483647;
 
 export const modelHubAnnotationQueuesAutomationRulesCreateBodyConditionsRulesItemOpDefault = `eq`;
+
+export const modelHubAnnotationQueuesAutomationRulesCreateBodySamplingRateMin = 0;
+export const modelHubAnnotationQueuesAutomationRulesCreateBodySamplingRateMax = 100;
+
+export const modelHubAnnotationQueuesAutomationRulesCreateBodyWebhookUrlMax = 2048;
+
+export const modelHubAnnotationQueuesAutomationRulesCreateBodyWebhookSecretMax = 256;
 
 export const ModelHubAnnotationQueuesAutomationRulesCreateBody = zod.object({
   name: zod
@@ -21480,6 +21533,23 @@ export const ModelHubAnnotationQueuesAutomationRulesCreateBody = zod.object({
   trigger_frequency: zod
     .enum(["manual", "hourly", "daily", "weekly", "monthly"])
     .optional(),
+  destination: zod.enum(["queue", "dataset", "webhook", "add_tags"]).optional(),
+  dataset: zod.guid().optional(),
+  sampling_rate: zod
+    .number()
+    .min(modelHubAnnotationQueuesAutomationRulesCreateBodySamplingRateMin)
+    .max(modelHubAnnotationQueuesAutomationRulesCreateBodySamplingRateMax)
+    .optional(),
+  column_span_mapping: zod.looseObject({}).optional(),
+  webhook_url: zod
+    .url()
+    .max(modelHubAnnotationQueuesAutomationRulesCreateBodyWebhookUrlMax)
+    .optional(),
+  webhook_secret: zod
+    .string()
+    .max(modelHubAnnotationQueuesAutomationRulesCreateBodyWebhookSecretMax)
+    .optional(),
+  action_config: zod.looseObject({}).optional(),
 });
 
 export const ModelHubAnnotationQueuesAutomationRulesReadParams = zod.object({
@@ -21494,6 +21564,13 @@ export const modelHubAnnotationQueuesAutomationRulesReadResponseConditionsFilter
 export const modelHubAnnotationQueuesAutomationRulesReadResponseConditionsFilterItemGroupMax = 2147483647;
 
 export const modelHubAnnotationQueuesAutomationRulesReadResponseConditionsRulesItemOpDefault = `eq`;
+
+export const modelHubAnnotationQueuesAutomationRulesReadResponseSamplingRateMin = 0;
+export const modelHubAnnotationQueuesAutomationRulesReadResponseSamplingRateMax = 100;
+
+export const modelHubAnnotationQueuesAutomationRulesReadResponseWebhookUrlMax = 2048;
+
+export const modelHubAnnotationQueuesAutomationRulesReadResponseWebhookSecretMax = 256;
 
 export const ModelHubAnnotationQueuesAutomationRulesReadResponse = zod.object({
   id: zod.guid().optional(),
@@ -21630,6 +21707,26 @@ export const ModelHubAnnotationQueuesAutomationRulesReadResponse = zod.object({
   created_by_name: zod.string().min(1).optional(),
   last_triggered_at: zod.iso.datetime({ offset: true }).optional(),
   trigger_count: zod.number().optional(),
+  routed_count: zod.number().optional(),
+  destination: zod.enum(["queue", "dataset", "webhook", "add_tags"]).optional(),
+  dataset: zod.guid().optional(),
+  project: zod.guid().optional(),
+  sampling_rate: zod
+    .number()
+    .min(modelHubAnnotationQueuesAutomationRulesReadResponseSamplingRateMin)
+    .max(modelHubAnnotationQueuesAutomationRulesReadResponseSamplingRateMax)
+    .optional(),
+  column_span_mapping: zod.looseObject({}).optional(),
+  webhook_url: zod
+    .url()
+    .max(modelHubAnnotationQueuesAutomationRulesReadResponseWebhookUrlMax)
+    .optional(),
+  webhook_secret: zod
+    .string()
+    .max(modelHubAnnotationQueuesAutomationRulesReadResponseWebhookSecretMax)
+    .optional(),
+  has_webhook_secret: zod.boolean().optional(),
+  action_config: zod.looseObject({}).optional(),
   created_at: zod.iso.datetime({ offset: true }).optional(),
 });
 
@@ -21645,6 +21742,13 @@ export const modelHubAnnotationQueuesAutomationRulesUpdateBodyConditionsFilterIt
 export const modelHubAnnotationQueuesAutomationRulesUpdateBodyConditionsFilterItemGroupMax = 2147483647;
 
 export const modelHubAnnotationQueuesAutomationRulesUpdateBodyConditionsRulesItemOpDefault = `eq`;
+
+export const modelHubAnnotationQueuesAutomationRulesUpdateBodySamplingRateMin = 0;
+export const modelHubAnnotationQueuesAutomationRulesUpdateBodySamplingRateMax = 100;
+
+export const modelHubAnnotationQueuesAutomationRulesUpdateBodyWebhookUrlMax = 2048;
+
+export const modelHubAnnotationQueuesAutomationRulesUpdateBodyWebhookSecretMax = 256;
 
 export const ModelHubAnnotationQueuesAutomationRulesUpdateBody = zod.object({
   name: zod
@@ -21774,6 +21878,23 @@ export const ModelHubAnnotationQueuesAutomationRulesUpdateBody = zod.object({
   trigger_frequency: zod
     .enum(["manual", "hourly", "daily", "weekly", "monthly"])
     .optional(),
+  destination: zod.enum(["queue", "dataset", "webhook", "add_tags"]).optional(),
+  dataset: zod.guid().optional(),
+  sampling_rate: zod
+    .number()
+    .min(modelHubAnnotationQueuesAutomationRulesUpdateBodySamplingRateMin)
+    .max(modelHubAnnotationQueuesAutomationRulesUpdateBodySamplingRateMax)
+    .optional(),
+  column_span_mapping: zod.looseObject({}).optional(),
+  webhook_url: zod
+    .url()
+    .max(modelHubAnnotationQueuesAutomationRulesUpdateBodyWebhookUrlMax)
+    .optional(),
+  webhook_secret: zod
+    .string()
+    .max(modelHubAnnotationQueuesAutomationRulesUpdateBodyWebhookSecretMax)
+    .optional(),
+  action_config: zod.looseObject({}).optional(),
 });
 
 export const modelHubAnnotationQueuesAutomationRulesUpdateResponseNameMax = 255;
@@ -21783,6 +21904,13 @@ export const modelHubAnnotationQueuesAutomationRulesUpdateResponseConditionsFilt
 export const modelHubAnnotationQueuesAutomationRulesUpdateResponseConditionsFilterItemGroupMax = 2147483647;
 
 export const modelHubAnnotationQueuesAutomationRulesUpdateResponseConditionsRulesItemOpDefault = `eq`;
+
+export const modelHubAnnotationQueuesAutomationRulesUpdateResponseSamplingRateMin = 0;
+export const modelHubAnnotationQueuesAutomationRulesUpdateResponseSamplingRateMax = 100;
+
+export const modelHubAnnotationQueuesAutomationRulesUpdateResponseWebhookUrlMax = 2048;
+
+export const modelHubAnnotationQueuesAutomationRulesUpdateResponseWebhookSecretMax = 256;
 
 export const ModelHubAnnotationQueuesAutomationRulesUpdateResponse = zod.object(
   {
@@ -21920,6 +22048,30 @@ export const ModelHubAnnotationQueuesAutomationRulesUpdateResponse = zod.object(
     created_by_name: zod.string().min(1).optional(),
     last_triggered_at: zod.iso.datetime({ offset: true }).optional(),
     trigger_count: zod.number().optional(),
+    routed_count: zod.number().optional(),
+    destination: zod
+      .enum(["queue", "dataset", "webhook", "add_tags"])
+      .optional(),
+    dataset: zod.guid().optional(),
+    project: zod.guid().optional(),
+    sampling_rate: zod
+      .number()
+      .min(modelHubAnnotationQueuesAutomationRulesUpdateResponseSamplingRateMin)
+      .max(modelHubAnnotationQueuesAutomationRulesUpdateResponseSamplingRateMax)
+      .optional(),
+    column_span_mapping: zod.looseObject({}).optional(),
+    webhook_url: zod
+      .url()
+      .max(modelHubAnnotationQueuesAutomationRulesUpdateResponseWebhookUrlMax)
+      .optional(),
+    webhook_secret: zod
+      .string()
+      .max(
+        modelHubAnnotationQueuesAutomationRulesUpdateResponseWebhookSecretMax,
+      )
+      .optional(),
+    has_webhook_secret: zod.boolean().optional(),
+    action_config: zod.looseObject({}).optional(),
     created_at: zod.iso.datetime({ offset: true }).optional(),
   },
 );
@@ -21937,6 +22089,13 @@ export const modelHubAnnotationQueuesAutomationRulesPartialUpdateBodyConditionsF
 export const modelHubAnnotationQueuesAutomationRulesPartialUpdateBodyConditionsFilterItemGroupMax = 2147483647;
 
 export const modelHubAnnotationQueuesAutomationRulesPartialUpdateBodyConditionsRulesItemOpDefault = `eq`;
+
+export const modelHubAnnotationQueuesAutomationRulesPartialUpdateBodySamplingRateMin = 0;
+export const modelHubAnnotationQueuesAutomationRulesPartialUpdateBodySamplingRateMax = 100;
+
+export const modelHubAnnotationQueuesAutomationRulesPartialUpdateBodyWebhookUrlMax = 2048;
+
+export const modelHubAnnotationQueuesAutomationRulesPartialUpdateBodyWebhookSecretMax = 256;
 
 export const ModelHubAnnotationQueuesAutomationRulesPartialUpdateBody =
   zod.object({
@@ -22067,6 +22226,33 @@ export const ModelHubAnnotationQueuesAutomationRulesPartialUpdateBody =
     trigger_frequency: zod
       .enum(["manual", "hourly", "daily", "weekly", "monthly"])
       .optional(),
+    destination: zod
+      .enum(["queue", "dataset", "webhook", "add_tags"])
+      .optional(),
+    dataset: zod.guid().optional(),
+    sampling_rate: zod
+      .number()
+      .min(
+        modelHubAnnotationQueuesAutomationRulesPartialUpdateBodySamplingRateMin,
+      )
+      .max(
+        modelHubAnnotationQueuesAutomationRulesPartialUpdateBodySamplingRateMax,
+      )
+      .optional(),
+    column_span_mapping: zod.looseObject({}).optional(),
+    webhook_url: zod
+      .url()
+      .max(
+        modelHubAnnotationQueuesAutomationRulesPartialUpdateBodyWebhookUrlMax,
+      )
+      .optional(),
+    webhook_secret: zod
+      .string()
+      .max(
+        modelHubAnnotationQueuesAutomationRulesPartialUpdateBodyWebhookSecretMax,
+      )
+      .optional(),
+    action_config: zod.looseObject({}).optional(),
   });
 
 export const modelHubAnnotationQueuesAutomationRulesPartialUpdateResponseNameMax = 255;
@@ -22076,6 +22262,13 @@ export const modelHubAnnotationQueuesAutomationRulesPartialUpdateResponseConditi
 export const modelHubAnnotationQueuesAutomationRulesPartialUpdateResponseConditionsFilterItemGroupMax = 2147483647;
 
 export const modelHubAnnotationQueuesAutomationRulesPartialUpdateResponseConditionsRulesItemOpDefault = `eq`;
+
+export const modelHubAnnotationQueuesAutomationRulesPartialUpdateResponseSamplingRateMin = 0;
+export const modelHubAnnotationQueuesAutomationRulesPartialUpdateResponseSamplingRateMax = 100;
+
+export const modelHubAnnotationQueuesAutomationRulesPartialUpdateResponseWebhookUrlMax = 2048;
+
+export const modelHubAnnotationQueuesAutomationRulesPartialUpdateResponseWebhookSecretMax = 256;
 
 export const ModelHubAnnotationQueuesAutomationRulesPartialUpdateResponse =
   zod.object({
@@ -22213,6 +22406,36 @@ export const ModelHubAnnotationQueuesAutomationRulesPartialUpdateResponse =
     created_by_name: zod.string().min(1).optional(),
     last_triggered_at: zod.iso.datetime({ offset: true }).optional(),
     trigger_count: zod.number().optional(),
+    routed_count: zod.number().optional(),
+    destination: zod
+      .enum(["queue", "dataset", "webhook", "add_tags"])
+      .optional(),
+    dataset: zod.guid().optional(),
+    project: zod.guid().optional(),
+    sampling_rate: zod
+      .number()
+      .min(
+        modelHubAnnotationQueuesAutomationRulesPartialUpdateResponseSamplingRateMin,
+      )
+      .max(
+        modelHubAnnotationQueuesAutomationRulesPartialUpdateResponseSamplingRateMax,
+      )
+      .optional(),
+    column_span_mapping: zod.looseObject({}).optional(),
+    webhook_url: zod
+      .url()
+      .max(
+        modelHubAnnotationQueuesAutomationRulesPartialUpdateResponseWebhookUrlMax,
+      )
+      .optional(),
+    webhook_secret: zod
+      .string()
+      .max(
+        modelHubAnnotationQueuesAutomationRulesPartialUpdateResponseWebhookSecretMax,
+      )
+      .optional(),
+    has_webhook_secret: zod.boolean().optional(),
+    action_config: zod.looseObject({}).optional(),
     created_at: zod.iso.datetime({ offset: true }).optional(),
   });
 
@@ -22380,6 +22603,8 @@ export const ModelHubAnnotationQueuesItemsListResponse = zod.object({
       reviewed_by_name: zod.string().min(1).optional(),
       reviewed_at: zod.iso.datetime({ offset: true }).optional(),
       review_notes: zod.string().optional(),
+      source_a: zod.looseObject({}).optional(),
+      source_b: zod.looseObject({}).optional(),
       source_preview: zod
         .looseObject({})
         .optional()
@@ -22632,6 +22857,114 @@ export const ModelHubAnnotationQueuesItemsAddItemsResponse = zod.object({
 });
 
 /**
+ * Add ordered pairs atomically, validating both sources in this tenant.
+ */
+export const ModelHubAnnotationQueuesItemsAddPairsParams = zod.object({
+  queue_id: zod.string(),
+});
+
+export const modelHubAnnotationQueuesItemsAddPairsBodyPairsItemSourceASourceIdMax = 255;
+
+export const modelHubAnnotationQueuesItemsAddPairsBodyPairsItemSourceBSourceIdMax = 255;
+
+export const ModelHubAnnotationQueuesItemsAddPairsBody = zod.object({
+  pairs: zod.array(
+    zod.object({
+      source_a: zod.object({
+        source_type: zod.enum([
+          "dataset_row",
+          "trace",
+          "observation_span",
+          "prototype_run",
+          "call_execution",
+          "trace_session",
+        ]),
+        source_id: zod
+          .string()
+          .min(1)
+          .max(
+            modelHubAnnotationQueuesItemsAddPairsBodyPairsItemSourceASourceIdMax,
+          ),
+        project_id: zod.guid().optional(),
+      }),
+      source_b: zod.object({
+        source_type: zod.enum([
+          "dataset_row",
+          "trace",
+          "observation_span",
+          "prototype_run",
+          "call_execution",
+          "trace_session",
+        ]),
+        source_id: zod
+          .string()
+          .min(1)
+          .max(
+            modelHubAnnotationQueuesItemsAddPairsBodyPairsItemSourceBSourceIdMax,
+          ),
+        project_id: zod.guid().optional(),
+      }),
+    }),
+  ),
+});
+
+export const modelHubAnnotationQueuesItemsAddPairsResponseStatusDefault = true;
+
+export const modelHubAnnotationQueuesItemsAddPairsResponseResultItemsItemSourceASourceIdMax = 255;
+
+export const modelHubAnnotationQueuesItemsAddPairsResponseResultItemsItemSourceBSourceIdMax = 255;
+
+export const ModelHubAnnotationQueuesItemsAddPairsResponse = zod.object({
+  status: zod
+    .boolean()
+    .default(modelHubAnnotationQueuesItemsAddPairsResponseStatusDefault),
+  result: zod.object({
+    added: zod.number(),
+    duplicates: zod.number(),
+    queue_status: zod.string().min(1),
+    items: zod.array(
+      zod.object({
+        id: zod.string().min(1),
+        source_a: zod.object({
+          source_type: zod.enum([
+            "dataset_row",
+            "trace",
+            "observation_span",
+            "prototype_run",
+            "call_execution",
+            "trace_session",
+          ]),
+          source_id: zod
+            .string()
+            .min(1)
+            .max(
+              modelHubAnnotationQueuesItemsAddPairsResponseResultItemsItemSourceASourceIdMax,
+            ),
+          project_id: zod.guid().optional(),
+        }),
+        source_b: zod.object({
+          source_type: zod.enum([
+            "dataset_row",
+            "trace",
+            "observation_span",
+            "prototype_run",
+            "call_execution",
+            "trace_session",
+          ]),
+          source_id: zod
+            .string()
+            .min(1)
+            .max(
+              modelHubAnnotationQueuesItemsAddPairsResponseResultItemsItemSourceBSourceIdMax,
+            ),
+          project_id: zod.guid().optional(),
+        }),
+      }),
+    ),
+  }),
+});
+
+/**
  * Assign items to one or more annotators.
  */
 export const ModelHubAnnotationQueuesItemsAssignItemsParams = zod.object({
@@ -22758,6 +23091,109 @@ export const ModelHubAnnotationQueuesItemsNextItemResponse = zod.object({
   }),
 });
 
+/**
+ * Win rates are vote shares, including ties in the denominator (0..1).
+ */
+export const ModelHubAnnotationQueuesItemsPairwiseResultsParams = zod.object({
+  queue_id: zod.string(),
+});
+
+export const modelHubAnnotationQueuesItemsPairwiseResultsQueryPageDefault = 1;
+export const modelHubAnnotationQueuesItemsPairwiseResultsQueryPageMax = 2147483647;
+
+export const modelHubAnnotationQueuesItemsPairwiseResultsQueryLimitDefault = 50;
+export const modelHubAnnotationQueuesItemsPairwiseResultsQueryLimitMax = 100;
+
+export const ModelHubAnnotationQueuesItemsPairwiseResultsQueryParams =
+  zod.object({
+    page: zod
+      .number()
+      .min(1)
+      .max(modelHubAnnotationQueuesItemsPairwiseResultsQueryPageMax)
+      .default(modelHubAnnotationQueuesItemsPairwiseResultsQueryPageDefault),
+    limit: zod
+      .number()
+      .min(1)
+      .max(modelHubAnnotationQueuesItemsPairwiseResultsQueryLimitMax)
+      .default(modelHubAnnotationQueuesItemsPairwiseResultsQueryLimitDefault),
+  });
+
+export const modelHubAnnotationQueuesItemsPairwiseResultsResponseStatusDefault =
+  true;
+export const modelHubAnnotationQueuesItemsPairwiseResultsResponseResultPairsItemSourceASourceIdMax = 255;
+
+export const modelHubAnnotationQueuesItemsPairwiseResultsResponseResultPairsItemSourceBSourceIdMax = 255;
+
+export const ModelHubAnnotationQueuesItemsPairwiseResultsResponse = zod.object({
+  status: zod
+    .boolean()
+    .default(modelHubAnnotationQueuesItemsPairwiseResultsResponseStatusDefault),
+  result: zod.object({
+    pairs: zod.array(
+      zod.object({
+        id: zod.string().min(1),
+        source_a: zod.object({
+          source_type: zod.enum([
+            "dataset_row",
+            "trace",
+            "observation_span",
+            "prototype_run",
+            "call_execution",
+            "trace_session",
+          ]),
+          source_id: zod
+            .string()
+            .min(1)
+            .max(
+              modelHubAnnotationQueuesItemsPairwiseResultsResponseResultPairsItemSourceASourceIdMax,
+            ),
+          project_id: zod.guid().optional(),
+        }),
+        source_b: zod.object({
+          source_type: zod.enum([
+            "dataset_row",
+            "trace",
+            "observation_span",
+            "prototype_run",
+            "call_execution",
+            "trace_session",
+          ]),
+          source_id: zod
+            .string()
+            .min(1)
+            .max(
+              modelHubAnnotationQueuesItemsPairwiseResultsResponseResultPairsItemSourceBSourceIdMax,
+            ),
+          project_id: zod.guid().optional(),
+        }),
+        status: zod.string().min(1),
+        tallies: zod.object({
+          A: zod.number(),
+          B: zod.number(),
+          tie: zod.number(),
+        }),
+        total_votes: zod.number(),
+      }),
+    ),
+    count: zod.number(),
+    page: zod.number(),
+    limit: zod.number(),
+    overall: zod.object({
+      total_votes: zod.number(),
+      tallies: zod.object({
+        A: zod.number(),
+        B: zod.number(),
+        tie: zod.number(),
+      }),
+      win_rates: zod.object({
+        A: zod.number(),
+        B: zod.number(),
+        tie: zod.number(),
+      }),
+    }),
+  }),
+});
+
 export const ModelHubAnnotationQueuesItemsReadParams = zod.object({
   queue_id: zod.string(),
   id: zod.guid().describe("A UUID string identifying this queue item."),
@@ -22822,6 +23258,8 @@ export const ModelHubAnnotationQueuesItemsReadResponse = zod.object({
   reviewed_by_name: zod.string().min(1).optional(),
   reviewed_at: zod.iso.datetime({ offset: true }).optional(),
   review_notes: zod.string().optional(),
+  source_a: zod.looseObject({}).optional(),
+  source_b: zod.looseObject({}).optional(),
   source_preview: zod
     .looseObject({})
     .optional()
@@ -22941,6 +23379,8 @@ export const ModelHubAnnotationQueuesItemsUpdateResponse = zod.object({
   reviewed_by_name: zod.string().min(1).optional(),
   reviewed_at: zod.iso.datetime({ offset: true }).optional(),
   review_notes: zod.string().optional(),
+  source_a: zod.looseObject({}).optional(),
+  source_b: zod.looseObject({}).optional(),
   source_preview: zod
     .looseObject({})
     .optional()
@@ -23063,6 +23503,8 @@ export const ModelHubAnnotationQueuesItemsPartialUpdateResponse = zod.object({
   reviewed_by_name: zod.string().min(1).optional(),
   reviewed_at: zod.iso.datetime({ offset: true }).optional(),
   review_notes: zod.string().optional(),
+  source_a: zod.looseObject({}).optional(),
+  source_b: zod.looseObject({}).optional(),
   source_preview: zod
     .looseObject({})
     .optional()
@@ -23506,6 +23948,45 @@ export const ModelHubAnnotationQueuesItemsDiscussionResolveDiscussionThreadRespo
       review_threads: zod.array(zod.looseObject({})),
       comment: zod.looseObject({}).optional(),
       thread: zod.looseObject({}).optional(),
+    }),
+  });
+
+export const ModelHubAnnotationQueuesItemsPairwiseSubmitPairwiseParams =
+  zod.object({
+    queue_id: zod.string(),
+    id: zod.guid().describe("A UUID string identifying this queue item."),
+  });
+
+export const modelHubAnnotationQueuesItemsPairwiseSubmitPairwiseBodyCommentDefault = ``;
+export const modelHubAnnotationQueuesItemsPairwiseSubmitPairwiseBodyCommentMax = 10000;
+
+export const ModelHubAnnotationQueuesItemsPairwiseSubmitPairwiseBody =
+  zod.object({
+    choice: zod.enum(["A", "B", "tie"]),
+    comment: zod
+      .string()
+      .max(modelHubAnnotationQueuesItemsPairwiseSubmitPairwiseBodyCommentMax)
+      .default(
+        modelHubAnnotationQueuesItemsPairwiseSubmitPairwiseBodyCommentDefault,
+      ),
+  });
+
+export const modelHubAnnotationQueuesItemsPairwiseSubmitPairwiseResponseStatusDefault =
+  true;
+
+export const ModelHubAnnotationQueuesItemsPairwiseSubmitPairwiseResponse =
+  zod.object({
+    status: zod
+      .boolean()
+      .default(
+        modelHubAnnotationQueuesItemsPairwiseSubmitPairwiseResponseStatusDefault,
+      ),
+    result: zod.object({
+      id: zod.string().min(1),
+      choice: zod.enum(["A", "B", "tie"]),
+      comment: zod.string(),
+      review_count: zod.number(),
+      status: zod.string().min(1),
     }),
   });
 
@@ -42983,6 +43464,1411 @@ export const ModelHubPerformanceCreateResponse = zod
     ),
   )
   .describe("Map of dataset or breakdown label to chart rows.");
+
+export const ModelHubProjectsAutomationRulesListParams = zod.object({
+  project_id: zod.string(),
+});
+
+export const ModelHubProjectsAutomationRulesListQueryParams = zod.object({
+  page: zod
+    .number()
+    .optional()
+    .describe("A page number within the paginated result set."),
+  limit: zod
+    .number()
+    .optional()
+    .describe("Number of results to return per page."),
+});
+
+export const modelHubProjectsAutomationRulesListResponseResultsItemNameMax = 255;
+
+export const modelHubProjectsAutomationRulesListResponseResultsItemConditionsOperatorDefault = `and`;
+export const modelHubProjectsAutomationRulesListResponseResultsItemConditionsFilterItemGroupMin = 0;
+export const modelHubProjectsAutomationRulesListResponseResultsItemConditionsFilterItemGroupMax = 2147483647;
+
+export const modelHubProjectsAutomationRulesListResponseResultsItemConditionsRulesItemOpDefault = `eq`;
+
+export const modelHubProjectsAutomationRulesListResponseResultsItemSamplingRateMin = 0;
+export const modelHubProjectsAutomationRulesListResponseResultsItemSamplingRateMax = 100;
+
+export const modelHubProjectsAutomationRulesListResponseResultsItemWebhookUrlMax = 2048;
+
+export const modelHubProjectsAutomationRulesListResponseResultsItemWebhookSecretMax = 256;
+
+export const ModelHubProjectsAutomationRulesListResponse = zod.object({
+  count: zod.number(),
+  next: zod.url().optional(),
+  previous: zod.url().optional(),
+  results: zod.array(
+    zod.object({
+      id: zod.guid().optional(),
+      name: zod
+        .string()
+        .min(1)
+        .max(modelHubProjectsAutomationRulesListResponseResultsItemNameMax),
+      queue: zod.guid().optional(),
+      source_type: zod.enum([
+        "dataset_row",
+        "trace",
+        "observation_span",
+        "prototype_run",
+        "call_execution",
+        "trace_session",
+      ]),
+      conditions: zod
+        .object({
+          operator: zod
+            .enum(["and"])
+            .default(
+              modelHubProjectsAutomationRulesListResponseResultsItemConditionsOperatorDefault,
+            ),
+          filter: zod
+            .array(
+              zod.object({
+                column_id: zod
+                  .string()
+                  .describe(
+                    "Column or attribute id to filter on. Metric fields retain their stable metric_field:<uuid> identity in both column_id and optional property_id.",
+                  ),
+                property_id: zod
+                  .string()
+                  .optional()
+                  .describe(
+                    "Optional stable namespaced Property Registry identity.",
+                  ),
+                display_name: zod
+                  .string()
+                  .optional()
+                  .describe("Optional UI label for chips and saved views."),
+                source: zod
+                  .string()
+                  .optional()
+                  .describe(
+                    "Optional source surface for mixed-source filters, for example traces, datasets, or simulation.",
+                  ),
+                output_type: zod
+                  .string()
+                  .optional()
+                  .describe(
+                    "Optional metric output type metadata used by eval and annotation filters.",
+                  ),
+                group: zod
+                  .number()
+                  .min(
+                    modelHubProjectsAutomationRulesListResponseResultsItemConditionsFilterItemGroupMin,
+                  )
+                  .max(
+                    modelHubProjectsAutomationRulesListResponseResultsItemConditionsFilterItemGroupMax,
+                  )
+                  .optional()
+                  .describe(
+                    "SKILL row-correlation group; omitted means 0. Groups are ANDed.",
+                  ),
+                filter_config: zod.object({
+                  filter_type: zod
+                    .string()
+                    .describe(
+                      "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                    ),
+                  filter_op: zod
+                    .string()
+                    .describe(
+                      "Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null.",
+                    ),
+                  filter_value: zod
+                    .unknown()
+                    .optional()
+                    .describe(
+                      "Scalar, list, range tuple, boolean, or null depending on filter_op and filter_type.",
+                    ),
+                  col_type: zod
+                    .string()
+                    .optional()
+                    .describe(
+                      "Column family such as SYSTEM_METRIC, SPAN_ATTRIBUTE, EVAL_METRIC, METRIC_FIELD, ANNOTATION, SKILL, or NORMAL. METRIC_FIELD uses the active version and requires an authorized native-list context.",
+                    ),
+                  attribute_value_types: zod
+                    .array(zod.enum(["string", "number", "boolean"]))
+                    .optional()
+                    .describe(
+                      "Optional storage-family provenance aligned one-for-one with filter_value for mixed SPAN_ATTRIBUTE in/not_in filters. Null entries retain filter_type semantics for manually entered values.",
+                    ),
+                }),
+              }),
+            )
+            .optional(),
+          scope: zod
+            .object({
+              dataset_id: zod.guid().optional(),
+              project_id: zod.guid().optional(),
+              is_voice_call: zod.boolean().optional(),
+              remove_simulation_calls: zod.boolean().optional(),
+            })
+            .optional(),
+          rules: zod
+            .array(
+              zod.object({
+                field: zod.string().min(1),
+                op: zod
+                  .string()
+                  .min(1)
+                  .default(
+                    modelHubProjectsAutomationRulesListResponseResultsItemConditionsRulesItemOpDefault,
+                  ),
+                value: zod
+                  .unknown()
+                  .optional()
+                  .describe(
+                    "Rule comparison value. Can be a scalar, list, object, boolean, or null depending on the operator.",
+                  ),
+              }),
+            )
+            .optional(),
+        })
+        .optional(),
+      enabled: zod.boolean().optional(),
+      trigger_frequency: zod
+        .enum(["manual", "hourly", "daily", "weekly", "monthly"])
+        .optional(),
+      organization: zod.guid().optional(),
+      created_by: zod.guid().optional(),
+      created_by_name: zod.string().min(1).optional(),
+      last_triggered_at: zod.iso.datetime({ offset: true }).optional(),
+      trigger_count: zod.number().optional(),
+      routed_count: zod.number().optional(),
+      destination: zod
+        .enum(["queue", "dataset", "webhook", "add_tags"])
+        .optional(),
+      dataset: zod.guid().optional(),
+      project: zod.guid().optional(),
+      sampling_rate: zod
+        .number()
+        .min(
+          modelHubProjectsAutomationRulesListResponseResultsItemSamplingRateMin,
+        )
+        .max(
+          modelHubProjectsAutomationRulesListResponseResultsItemSamplingRateMax,
+        )
+        .optional(),
+      column_span_mapping: zod.looseObject({}).optional(),
+      webhook_url: zod
+        .url()
+        .max(
+          modelHubProjectsAutomationRulesListResponseResultsItemWebhookUrlMax,
+        )
+        .optional(),
+      webhook_secret: zod
+        .string()
+        .max(
+          modelHubProjectsAutomationRulesListResponseResultsItemWebhookSecretMax,
+        )
+        .optional(),
+      has_webhook_secret: zod.boolean().optional(),
+      action_config: zod.looseObject({}).optional(),
+      created_at: zod.iso.datetime({ offset: true }).optional(),
+    }),
+  ),
+});
+
+export const ModelHubProjectsAutomationRulesCreateParams = zod.object({
+  project_id: zod.string(),
+});
+
+export const modelHubProjectsAutomationRulesCreateBodyNameMax = 255;
+
+export const modelHubProjectsAutomationRulesCreateBodyConditionsOperatorDefault = `and`;
+export const modelHubProjectsAutomationRulesCreateBodyConditionsFilterItemGroupMin = 0;
+export const modelHubProjectsAutomationRulesCreateBodyConditionsFilterItemGroupMax = 2147483647;
+
+export const modelHubProjectsAutomationRulesCreateBodyConditionsRulesItemOpDefault = `eq`;
+
+export const modelHubProjectsAutomationRulesCreateBodySamplingRateMin = 0;
+export const modelHubProjectsAutomationRulesCreateBodySamplingRateMax = 100;
+
+export const modelHubProjectsAutomationRulesCreateBodyWebhookUrlMax = 2048;
+
+export const modelHubProjectsAutomationRulesCreateBodyWebhookSecretMax = 256;
+
+export const ModelHubProjectsAutomationRulesCreateBody = zod.object({
+  name: zod
+    .string()
+    .min(1)
+    .max(modelHubProjectsAutomationRulesCreateBodyNameMax),
+  queue: zod.guid().optional(),
+  source_type: zod.enum([
+    "dataset_row",
+    "trace",
+    "observation_span",
+    "prototype_run",
+    "call_execution",
+    "trace_session",
+  ]),
+  conditions: zod
+    .object({
+      operator: zod
+        .enum(["and"])
+        .default(
+          modelHubProjectsAutomationRulesCreateBodyConditionsOperatorDefault,
+        ),
+      filter: zod
+        .array(
+          zod.object({
+            column_id: zod
+              .string()
+              .describe(
+                "Column or attribute id to filter on. Metric fields retain their stable metric_field:<uuid> identity in both column_id and optional property_id.",
+              ),
+            property_id: zod
+              .string()
+              .optional()
+              .describe(
+                "Optional stable namespaced Property Registry identity.",
+              ),
+            display_name: zod
+              .string()
+              .optional()
+              .describe("Optional UI label for chips and saved views."),
+            source: zod
+              .string()
+              .optional()
+              .describe(
+                "Optional source surface for mixed-source filters, for example traces, datasets, or simulation.",
+              ),
+            output_type: zod
+              .string()
+              .optional()
+              .describe(
+                "Optional metric output type metadata used by eval and annotation filters.",
+              ),
+            group: zod
+              .number()
+              .min(
+                modelHubProjectsAutomationRulesCreateBodyConditionsFilterItemGroupMin,
+              )
+              .max(
+                modelHubProjectsAutomationRulesCreateBodyConditionsFilterItemGroupMax,
+              )
+              .optional()
+              .describe(
+                "SKILL row-correlation group; omitted means 0. Groups are ANDed.",
+              ),
+            filter_config: zod.object({
+              filter_type: zod
+                .string()
+                .describe(
+                  "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                ),
+              filter_op: zod
+                .string()
+                .describe(
+                  "Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null.",
+                ),
+              filter_value: zod
+                .unknown()
+                .optional()
+                .describe(
+                  "Scalar, list, range tuple, boolean, or null depending on filter_op and filter_type.",
+                ),
+              col_type: zod
+                .string()
+                .optional()
+                .describe(
+                  "Column family such as SYSTEM_METRIC, SPAN_ATTRIBUTE, EVAL_METRIC, METRIC_FIELD, ANNOTATION, SKILL, or NORMAL. METRIC_FIELD uses the active version and requires an authorized native-list context.",
+                ),
+              attribute_value_types: zod
+                .array(zod.enum(["string", "number", "boolean"]))
+                .optional()
+                .describe(
+                  "Optional storage-family provenance aligned one-for-one with filter_value for mixed SPAN_ATTRIBUTE in/not_in filters. Null entries retain filter_type semantics for manually entered values.",
+                ),
+            }),
+          }),
+        )
+        .optional(),
+      scope: zod
+        .object({
+          dataset_id: zod.guid().optional(),
+          project_id: zod.guid().optional(),
+          is_voice_call: zod.boolean().optional(),
+          remove_simulation_calls: zod.boolean().optional(),
+        })
+        .optional(),
+      rules: zod
+        .array(
+          zod.object({
+            field: zod.string().min(1),
+            op: zod
+              .string()
+              .min(1)
+              .default(
+                modelHubProjectsAutomationRulesCreateBodyConditionsRulesItemOpDefault,
+              ),
+            value: zod
+              .unknown()
+              .optional()
+              .describe(
+                "Rule comparison value. Can be a scalar, list, object, boolean, or null depending on the operator.",
+              ),
+          }),
+        )
+        .optional(),
+    })
+    .optional(),
+  enabled: zod.boolean().optional(),
+  trigger_frequency: zod
+    .enum(["manual", "hourly", "daily", "weekly", "monthly"])
+    .optional(),
+  destination: zod.enum(["queue", "dataset", "webhook", "add_tags"]).optional(),
+  dataset: zod.guid().optional(),
+  sampling_rate: zod
+    .number()
+    .min(modelHubProjectsAutomationRulesCreateBodySamplingRateMin)
+    .max(modelHubProjectsAutomationRulesCreateBodySamplingRateMax)
+    .optional(),
+  column_span_mapping: zod.looseObject({}).optional(),
+  webhook_url: zod
+    .url()
+    .max(modelHubProjectsAutomationRulesCreateBodyWebhookUrlMax)
+    .optional(),
+  webhook_secret: zod
+    .string()
+    .max(modelHubProjectsAutomationRulesCreateBodyWebhookSecretMax)
+    .optional(),
+  action_config: zod.looseObject({}).optional(),
+});
+
+export const ModelHubProjectsAutomationRulesReadParams = zod.object({
+  project_id: zod.string(),
+  id: zod.string(),
+});
+
+export const modelHubProjectsAutomationRulesReadResponseNameMax = 255;
+
+export const modelHubProjectsAutomationRulesReadResponseConditionsOperatorDefault = `and`;
+export const modelHubProjectsAutomationRulesReadResponseConditionsFilterItemGroupMin = 0;
+export const modelHubProjectsAutomationRulesReadResponseConditionsFilterItemGroupMax = 2147483647;
+
+export const modelHubProjectsAutomationRulesReadResponseConditionsRulesItemOpDefault = `eq`;
+
+export const modelHubProjectsAutomationRulesReadResponseSamplingRateMin = 0;
+export const modelHubProjectsAutomationRulesReadResponseSamplingRateMax = 100;
+
+export const modelHubProjectsAutomationRulesReadResponseWebhookUrlMax = 2048;
+
+export const modelHubProjectsAutomationRulesReadResponseWebhookSecretMax = 256;
+
+export const ModelHubProjectsAutomationRulesReadResponse = zod.object({
+  id: zod.guid().optional(),
+  name: zod
+    .string()
+    .min(1)
+    .max(modelHubProjectsAutomationRulesReadResponseNameMax),
+  queue: zod.guid().optional(),
+  source_type: zod.enum([
+    "dataset_row",
+    "trace",
+    "observation_span",
+    "prototype_run",
+    "call_execution",
+    "trace_session",
+  ]),
+  conditions: zod
+    .object({
+      operator: zod
+        .enum(["and"])
+        .default(
+          modelHubProjectsAutomationRulesReadResponseConditionsOperatorDefault,
+        ),
+      filter: zod
+        .array(
+          zod.object({
+            column_id: zod
+              .string()
+              .describe(
+                "Column or attribute id to filter on. Metric fields retain their stable metric_field:<uuid> identity in both column_id and optional property_id.",
+              ),
+            property_id: zod
+              .string()
+              .optional()
+              .describe(
+                "Optional stable namespaced Property Registry identity.",
+              ),
+            display_name: zod
+              .string()
+              .optional()
+              .describe("Optional UI label for chips and saved views."),
+            source: zod
+              .string()
+              .optional()
+              .describe(
+                "Optional source surface for mixed-source filters, for example traces, datasets, or simulation.",
+              ),
+            output_type: zod
+              .string()
+              .optional()
+              .describe(
+                "Optional metric output type metadata used by eval and annotation filters.",
+              ),
+            group: zod
+              .number()
+              .min(
+                modelHubProjectsAutomationRulesReadResponseConditionsFilterItemGroupMin,
+              )
+              .max(
+                modelHubProjectsAutomationRulesReadResponseConditionsFilterItemGroupMax,
+              )
+              .optional()
+              .describe(
+                "SKILL row-correlation group; omitted means 0. Groups are ANDed.",
+              ),
+            filter_config: zod.object({
+              filter_type: zod
+                .string()
+                .describe(
+                  "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                ),
+              filter_op: zod
+                .string()
+                .describe(
+                  "Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null.",
+                ),
+              filter_value: zod
+                .unknown()
+                .optional()
+                .describe(
+                  "Scalar, list, range tuple, boolean, or null depending on filter_op and filter_type.",
+                ),
+              col_type: zod
+                .string()
+                .optional()
+                .describe(
+                  "Column family such as SYSTEM_METRIC, SPAN_ATTRIBUTE, EVAL_METRIC, METRIC_FIELD, ANNOTATION, SKILL, or NORMAL. METRIC_FIELD uses the active version and requires an authorized native-list context.",
+                ),
+              attribute_value_types: zod
+                .array(zod.enum(["string", "number", "boolean"]))
+                .optional()
+                .describe(
+                  "Optional storage-family provenance aligned one-for-one with filter_value for mixed SPAN_ATTRIBUTE in/not_in filters. Null entries retain filter_type semantics for manually entered values.",
+                ),
+            }),
+          }),
+        )
+        .optional(),
+      scope: zod
+        .object({
+          dataset_id: zod.guid().optional(),
+          project_id: zod.guid().optional(),
+          is_voice_call: zod.boolean().optional(),
+          remove_simulation_calls: zod.boolean().optional(),
+        })
+        .optional(),
+      rules: zod
+        .array(
+          zod.object({
+            field: zod.string().min(1),
+            op: zod
+              .string()
+              .min(1)
+              .default(
+                modelHubProjectsAutomationRulesReadResponseConditionsRulesItemOpDefault,
+              ),
+            value: zod
+              .unknown()
+              .optional()
+              .describe(
+                "Rule comparison value. Can be a scalar, list, object, boolean, or null depending on the operator.",
+              ),
+          }),
+        )
+        .optional(),
+    })
+    .optional(),
+  enabled: zod.boolean().optional(),
+  trigger_frequency: zod
+    .enum(["manual", "hourly", "daily", "weekly", "monthly"])
+    .optional(),
+  organization: zod.guid().optional(),
+  created_by: zod.guid().optional(),
+  created_by_name: zod.string().min(1).optional(),
+  last_triggered_at: zod.iso.datetime({ offset: true }).optional(),
+  trigger_count: zod.number().optional(),
+  routed_count: zod.number().optional(),
+  destination: zod.enum(["queue", "dataset", "webhook", "add_tags"]).optional(),
+  dataset: zod.guid().optional(),
+  project: zod.guid().optional(),
+  sampling_rate: zod
+    .number()
+    .min(modelHubProjectsAutomationRulesReadResponseSamplingRateMin)
+    .max(modelHubProjectsAutomationRulesReadResponseSamplingRateMax)
+    .optional(),
+  column_span_mapping: zod.looseObject({}).optional(),
+  webhook_url: zod
+    .url()
+    .max(modelHubProjectsAutomationRulesReadResponseWebhookUrlMax)
+    .optional(),
+  webhook_secret: zod
+    .string()
+    .max(modelHubProjectsAutomationRulesReadResponseWebhookSecretMax)
+    .optional(),
+  has_webhook_secret: zod.boolean().optional(),
+  action_config: zod.looseObject({}).optional(),
+  created_at: zod.iso.datetime({ offset: true }).optional(),
+});
+
+export const ModelHubProjectsAutomationRulesUpdateParams = zod.object({
+  project_id: zod.string(),
+  id: zod.string(),
+});
+
+export const modelHubProjectsAutomationRulesUpdateBodyNameMax = 255;
+
+export const modelHubProjectsAutomationRulesUpdateBodyConditionsOperatorDefault = `and`;
+export const modelHubProjectsAutomationRulesUpdateBodyConditionsFilterItemGroupMin = 0;
+export const modelHubProjectsAutomationRulesUpdateBodyConditionsFilterItemGroupMax = 2147483647;
+
+export const modelHubProjectsAutomationRulesUpdateBodyConditionsRulesItemOpDefault = `eq`;
+
+export const modelHubProjectsAutomationRulesUpdateBodySamplingRateMin = 0;
+export const modelHubProjectsAutomationRulesUpdateBodySamplingRateMax = 100;
+
+export const modelHubProjectsAutomationRulesUpdateBodyWebhookUrlMax = 2048;
+
+export const modelHubProjectsAutomationRulesUpdateBodyWebhookSecretMax = 256;
+
+export const ModelHubProjectsAutomationRulesUpdateBody = zod.object({
+  name: zod
+    .string()
+    .min(1)
+    .max(modelHubProjectsAutomationRulesUpdateBodyNameMax),
+  queue: zod.guid().optional(),
+  source_type: zod.enum([
+    "dataset_row",
+    "trace",
+    "observation_span",
+    "prototype_run",
+    "call_execution",
+    "trace_session",
+  ]),
+  conditions: zod
+    .object({
+      operator: zod
+        .enum(["and"])
+        .default(
+          modelHubProjectsAutomationRulesUpdateBodyConditionsOperatorDefault,
+        ),
+      filter: zod
+        .array(
+          zod.object({
+            column_id: zod
+              .string()
+              .describe(
+                "Column or attribute id to filter on. Metric fields retain their stable metric_field:<uuid> identity in both column_id and optional property_id.",
+              ),
+            property_id: zod
+              .string()
+              .optional()
+              .describe(
+                "Optional stable namespaced Property Registry identity.",
+              ),
+            display_name: zod
+              .string()
+              .optional()
+              .describe("Optional UI label for chips and saved views."),
+            source: zod
+              .string()
+              .optional()
+              .describe(
+                "Optional source surface for mixed-source filters, for example traces, datasets, or simulation.",
+              ),
+            output_type: zod
+              .string()
+              .optional()
+              .describe(
+                "Optional metric output type metadata used by eval and annotation filters.",
+              ),
+            group: zod
+              .number()
+              .min(
+                modelHubProjectsAutomationRulesUpdateBodyConditionsFilterItemGroupMin,
+              )
+              .max(
+                modelHubProjectsAutomationRulesUpdateBodyConditionsFilterItemGroupMax,
+              )
+              .optional()
+              .describe(
+                "SKILL row-correlation group; omitted means 0. Groups are ANDed.",
+              ),
+            filter_config: zod.object({
+              filter_type: zod
+                .string()
+                .describe(
+                  "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                ),
+              filter_op: zod
+                .string()
+                .describe(
+                  "Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null.",
+                ),
+              filter_value: zod
+                .unknown()
+                .optional()
+                .describe(
+                  "Scalar, list, range tuple, boolean, or null depending on filter_op and filter_type.",
+                ),
+              col_type: zod
+                .string()
+                .optional()
+                .describe(
+                  "Column family such as SYSTEM_METRIC, SPAN_ATTRIBUTE, EVAL_METRIC, METRIC_FIELD, ANNOTATION, SKILL, or NORMAL. METRIC_FIELD uses the active version and requires an authorized native-list context.",
+                ),
+              attribute_value_types: zod
+                .array(zod.enum(["string", "number", "boolean"]))
+                .optional()
+                .describe(
+                  "Optional storage-family provenance aligned one-for-one with filter_value for mixed SPAN_ATTRIBUTE in/not_in filters. Null entries retain filter_type semantics for manually entered values.",
+                ),
+            }),
+          }),
+        )
+        .optional(),
+      scope: zod
+        .object({
+          dataset_id: zod.guid().optional(),
+          project_id: zod.guid().optional(),
+          is_voice_call: zod.boolean().optional(),
+          remove_simulation_calls: zod.boolean().optional(),
+        })
+        .optional(),
+      rules: zod
+        .array(
+          zod.object({
+            field: zod.string().min(1),
+            op: zod
+              .string()
+              .min(1)
+              .default(
+                modelHubProjectsAutomationRulesUpdateBodyConditionsRulesItemOpDefault,
+              ),
+            value: zod
+              .unknown()
+              .optional()
+              .describe(
+                "Rule comparison value. Can be a scalar, list, object, boolean, or null depending on the operator.",
+              ),
+          }),
+        )
+        .optional(),
+    })
+    .optional(),
+  enabled: zod.boolean().optional(),
+  trigger_frequency: zod
+    .enum(["manual", "hourly", "daily", "weekly", "monthly"])
+    .optional(),
+  destination: zod.enum(["queue", "dataset", "webhook", "add_tags"]).optional(),
+  dataset: zod.guid().optional(),
+  sampling_rate: zod
+    .number()
+    .min(modelHubProjectsAutomationRulesUpdateBodySamplingRateMin)
+    .max(modelHubProjectsAutomationRulesUpdateBodySamplingRateMax)
+    .optional(),
+  column_span_mapping: zod.looseObject({}).optional(),
+  webhook_url: zod
+    .url()
+    .max(modelHubProjectsAutomationRulesUpdateBodyWebhookUrlMax)
+    .optional(),
+  webhook_secret: zod
+    .string()
+    .max(modelHubProjectsAutomationRulesUpdateBodyWebhookSecretMax)
+    .optional(),
+  action_config: zod.looseObject({}).optional(),
+});
+
+export const modelHubProjectsAutomationRulesUpdateResponseNameMax = 255;
+
+export const modelHubProjectsAutomationRulesUpdateResponseConditionsOperatorDefault = `and`;
+export const modelHubProjectsAutomationRulesUpdateResponseConditionsFilterItemGroupMin = 0;
+export const modelHubProjectsAutomationRulesUpdateResponseConditionsFilterItemGroupMax = 2147483647;
+
+export const modelHubProjectsAutomationRulesUpdateResponseConditionsRulesItemOpDefault = `eq`;
+
+export const modelHubProjectsAutomationRulesUpdateResponseSamplingRateMin = 0;
+export const modelHubProjectsAutomationRulesUpdateResponseSamplingRateMax = 100;
+
+export const modelHubProjectsAutomationRulesUpdateResponseWebhookUrlMax = 2048;
+
+export const modelHubProjectsAutomationRulesUpdateResponseWebhookSecretMax = 256;
+
+export const ModelHubProjectsAutomationRulesUpdateResponse = zod.object({
+  id: zod.guid().optional(),
+  name: zod
+    .string()
+    .min(1)
+    .max(modelHubProjectsAutomationRulesUpdateResponseNameMax),
+  queue: zod.guid().optional(),
+  source_type: zod.enum([
+    "dataset_row",
+    "trace",
+    "observation_span",
+    "prototype_run",
+    "call_execution",
+    "trace_session",
+  ]),
+  conditions: zod
+    .object({
+      operator: zod
+        .enum(["and"])
+        .default(
+          modelHubProjectsAutomationRulesUpdateResponseConditionsOperatorDefault,
+        ),
+      filter: zod
+        .array(
+          zod.object({
+            column_id: zod
+              .string()
+              .describe(
+                "Column or attribute id to filter on. Metric fields retain their stable metric_field:<uuid> identity in both column_id and optional property_id.",
+              ),
+            property_id: zod
+              .string()
+              .optional()
+              .describe(
+                "Optional stable namespaced Property Registry identity.",
+              ),
+            display_name: zod
+              .string()
+              .optional()
+              .describe("Optional UI label for chips and saved views."),
+            source: zod
+              .string()
+              .optional()
+              .describe(
+                "Optional source surface for mixed-source filters, for example traces, datasets, or simulation.",
+              ),
+            output_type: zod
+              .string()
+              .optional()
+              .describe(
+                "Optional metric output type metadata used by eval and annotation filters.",
+              ),
+            group: zod
+              .number()
+              .min(
+                modelHubProjectsAutomationRulesUpdateResponseConditionsFilterItemGroupMin,
+              )
+              .max(
+                modelHubProjectsAutomationRulesUpdateResponseConditionsFilterItemGroupMax,
+              )
+              .optional()
+              .describe(
+                "SKILL row-correlation group; omitted means 0. Groups are ANDed.",
+              ),
+            filter_config: zod.object({
+              filter_type: zod
+                .string()
+                .describe(
+                  "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                ),
+              filter_op: zod
+                .string()
+                .describe(
+                  "Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null.",
+                ),
+              filter_value: zod
+                .unknown()
+                .optional()
+                .describe(
+                  "Scalar, list, range tuple, boolean, or null depending on filter_op and filter_type.",
+                ),
+              col_type: zod
+                .string()
+                .optional()
+                .describe(
+                  "Column family such as SYSTEM_METRIC, SPAN_ATTRIBUTE, EVAL_METRIC, METRIC_FIELD, ANNOTATION, SKILL, or NORMAL. METRIC_FIELD uses the active version and requires an authorized native-list context.",
+                ),
+              attribute_value_types: zod
+                .array(zod.enum(["string", "number", "boolean"]))
+                .optional()
+                .describe(
+                  "Optional storage-family provenance aligned one-for-one with filter_value for mixed SPAN_ATTRIBUTE in/not_in filters. Null entries retain filter_type semantics for manually entered values.",
+                ),
+            }),
+          }),
+        )
+        .optional(),
+      scope: zod
+        .object({
+          dataset_id: zod.guid().optional(),
+          project_id: zod.guid().optional(),
+          is_voice_call: zod.boolean().optional(),
+          remove_simulation_calls: zod.boolean().optional(),
+        })
+        .optional(),
+      rules: zod
+        .array(
+          zod.object({
+            field: zod.string().min(1),
+            op: zod
+              .string()
+              .min(1)
+              .default(
+                modelHubProjectsAutomationRulesUpdateResponseConditionsRulesItemOpDefault,
+              ),
+            value: zod
+              .unknown()
+              .optional()
+              .describe(
+                "Rule comparison value. Can be a scalar, list, object, boolean, or null depending on the operator.",
+              ),
+          }),
+        )
+        .optional(),
+    })
+    .optional(),
+  enabled: zod.boolean().optional(),
+  trigger_frequency: zod
+    .enum(["manual", "hourly", "daily", "weekly", "monthly"])
+    .optional(),
+  organization: zod.guid().optional(),
+  created_by: zod.guid().optional(),
+  created_by_name: zod.string().min(1).optional(),
+  last_triggered_at: zod.iso.datetime({ offset: true }).optional(),
+  trigger_count: zod.number().optional(),
+  routed_count: zod.number().optional(),
+  destination: zod.enum(["queue", "dataset", "webhook", "add_tags"]).optional(),
+  dataset: zod.guid().optional(),
+  project: zod.guid().optional(),
+  sampling_rate: zod
+    .number()
+    .min(modelHubProjectsAutomationRulesUpdateResponseSamplingRateMin)
+    .max(modelHubProjectsAutomationRulesUpdateResponseSamplingRateMax)
+    .optional(),
+  column_span_mapping: zod.looseObject({}).optional(),
+  webhook_url: zod
+    .url()
+    .max(modelHubProjectsAutomationRulesUpdateResponseWebhookUrlMax)
+    .optional(),
+  webhook_secret: zod
+    .string()
+    .max(modelHubProjectsAutomationRulesUpdateResponseWebhookSecretMax)
+    .optional(),
+  has_webhook_secret: zod.boolean().optional(),
+  action_config: zod.looseObject({}).optional(),
+  created_at: zod.iso.datetime({ offset: true }).optional(),
+});
+
+export const ModelHubProjectsAutomationRulesPartialUpdateParams = zod.object({
+  project_id: zod.string(),
+  id: zod.string(),
+});
+
+export const modelHubProjectsAutomationRulesPartialUpdateBodyNameMax = 255;
+
+export const modelHubProjectsAutomationRulesPartialUpdateBodyConditionsOperatorDefault = `and`;
+export const modelHubProjectsAutomationRulesPartialUpdateBodyConditionsFilterItemGroupMin = 0;
+export const modelHubProjectsAutomationRulesPartialUpdateBodyConditionsFilterItemGroupMax = 2147483647;
+
+export const modelHubProjectsAutomationRulesPartialUpdateBodyConditionsRulesItemOpDefault = `eq`;
+
+export const modelHubProjectsAutomationRulesPartialUpdateBodySamplingRateMin = 0;
+export const modelHubProjectsAutomationRulesPartialUpdateBodySamplingRateMax = 100;
+
+export const modelHubProjectsAutomationRulesPartialUpdateBodyWebhookUrlMax = 2048;
+
+export const modelHubProjectsAutomationRulesPartialUpdateBodyWebhookSecretMax = 256;
+
+export const ModelHubProjectsAutomationRulesPartialUpdateBody = zod.object({
+  name: zod
+    .string()
+    .min(1)
+    .max(modelHubProjectsAutomationRulesPartialUpdateBodyNameMax),
+  queue: zod.guid().optional(),
+  source_type: zod.enum([
+    "dataset_row",
+    "trace",
+    "observation_span",
+    "prototype_run",
+    "call_execution",
+    "trace_session",
+  ]),
+  conditions: zod
+    .object({
+      operator: zod
+        .enum(["and"])
+        .default(
+          modelHubProjectsAutomationRulesPartialUpdateBodyConditionsOperatorDefault,
+        ),
+      filter: zod
+        .array(
+          zod.object({
+            column_id: zod
+              .string()
+              .describe(
+                "Column or attribute id to filter on. Metric fields retain their stable metric_field:<uuid> identity in both column_id and optional property_id.",
+              ),
+            property_id: zod
+              .string()
+              .optional()
+              .describe(
+                "Optional stable namespaced Property Registry identity.",
+              ),
+            display_name: zod
+              .string()
+              .optional()
+              .describe("Optional UI label for chips and saved views."),
+            source: zod
+              .string()
+              .optional()
+              .describe(
+                "Optional source surface for mixed-source filters, for example traces, datasets, or simulation.",
+              ),
+            output_type: zod
+              .string()
+              .optional()
+              .describe(
+                "Optional metric output type metadata used by eval and annotation filters.",
+              ),
+            group: zod
+              .number()
+              .min(
+                modelHubProjectsAutomationRulesPartialUpdateBodyConditionsFilterItemGroupMin,
+              )
+              .max(
+                modelHubProjectsAutomationRulesPartialUpdateBodyConditionsFilterItemGroupMax,
+              )
+              .optional()
+              .describe(
+                "SKILL row-correlation group; omitted means 0. Groups are ANDed.",
+              ),
+            filter_config: zod.object({
+              filter_type: zod
+                .string()
+                .describe(
+                  "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                ),
+              filter_op: zod
+                .string()
+                .describe(
+                  "Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null.",
+                ),
+              filter_value: zod
+                .unknown()
+                .optional()
+                .describe(
+                  "Scalar, list, range tuple, boolean, or null depending on filter_op and filter_type.",
+                ),
+              col_type: zod
+                .string()
+                .optional()
+                .describe(
+                  "Column family such as SYSTEM_METRIC, SPAN_ATTRIBUTE, EVAL_METRIC, METRIC_FIELD, ANNOTATION, SKILL, or NORMAL. METRIC_FIELD uses the active version and requires an authorized native-list context.",
+                ),
+              attribute_value_types: zod
+                .array(zod.enum(["string", "number", "boolean"]))
+                .optional()
+                .describe(
+                  "Optional storage-family provenance aligned one-for-one with filter_value for mixed SPAN_ATTRIBUTE in/not_in filters. Null entries retain filter_type semantics for manually entered values.",
+                ),
+            }),
+          }),
+        )
+        .optional(),
+      scope: zod
+        .object({
+          dataset_id: zod.guid().optional(),
+          project_id: zod.guid().optional(),
+          is_voice_call: zod.boolean().optional(),
+          remove_simulation_calls: zod.boolean().optional(),
+        })
+        .optional(),
+      rules: zod
+        .array(
+          zod.object({
+            field: zod.string().min(1),
+            op: zod
+              .string()
+              .min(1)
+              .default(
+                modelHubProjectsAutomationRulesPartialUpdateBodyConditionsRulesItemOpDefault,
+              ),
+            value: zod
+              .unknown()
+              .optional()
+              .describe(
+                "Rule comparison value. Can be a scalar, list, object, boolean, or null depending on the operator.",
+              ),
+          }),
+        )
+        .optional(),
+    })
+    .optional(),
+  enabled: zod.boolean().optional(),
+  trigger_frequency: zod
+    .enum(["manual", "hourly", "daily", "weekly", "monthly"])
+    .optional(),
+  destination: zod.enum(["queue", "dataset", "webhook", "add_tags"]).optional(),
+  dataset: zod.guid().optional(),
+  sampling_rate: zod
+    .number()
+    .min(modelHubProjectsAutomationRulesPartialUpdateBodySamplingRateMin)
+    .max(modelHubProjectsAutomationRulesPartialUpdateBodySamplingRateMax)
+    .optional(),
+  column_span_mapping: zod.looseObject({}).optional(),
+  webhook_url: zod
+    .url()
+    .max(modelHubProjectsAutomationRulesPartialUpdateBodyWebhookUrlMax)
+    .optional(),
+  webhook_secret: zod
+    .string()
+    .max(modelHubProjectsAutomationRulesPartialUpdateBodyWebhookSecretMax)
+    .optional(),
+  action_config: zod.looseObject({}).optional(),
+});
+
+export const modelHubProjectsAutomationRulesPartialUpdateResponseNameMax = 255;
+
+export const modelHubProjectsAutomationRulesPartialUpdateResponseConditionsOperatorDefault = `and`;
+export const modelHubProjectsAutomationRulesPartialUpdateResponseConditionsFilterItemGroupMin = 0;
+export const modelHubProjectsAutomationRulesPartialUpdateResponseConditionsFilterItemGroupMax = 2147483647;
+
+export const modelHubProjectsAutomationRulesPartialUpdateResponseConditionsRulesItemOpDefault = `eq`;
+
+export const modelHubProjectsAutomationRulesPartialUpdateResponseSamplingRateMin = 0;
+export const modelHubProjectsAutomationRulesPartialUpdateResponseSamplingRateMax = 100;
+
+export const modelHubProjectsAutomationRulesPartialUpdateResponseWebhookUrlMax = 2048;
+
+export const modelHubProjectsAutomationRulesPartialUpdateResponseWebhookSecretMax = 256;
+
+export const ModelHubProjectsAutomationRulesPartialUpdateResponse = zod.object({
+  id: zod.guid().optional(),
+  name: zod
+    .string()
+    .min(1)
+    .max(modelHubProjectsAutomationRulesPartialUpdateResponseNameMax),
+  queue: zod.guid().optional(),
+  source_type: zod.enum([
+    "dataset_row",
+    "trace",
+    "observation_span",
+    "prototype_run",
+    "call_execution",
+    "trace_session",
+  ]),
+  conditions: zod
+    .object({
+      operator: zod
+        .enum(["and"])
+        .default(
+          modelHubProjectsAutomationRulesPartialUpdateResponseConditionsOperatorDefault,
+        ),
+      filter: zod
+        .array(
+          zod.object({
+            column_id: zod
+              .string()
+              .describe(
+                "Column or attribute id to filter on. Metric fields retain their stable metric_field:<uuid> identity in both column_id and optional property_id.",
+              ),
+            property_id: zod
+              .string()
+              .optional()
+              .describe(
+                "Optional stable namespaced Property Registry identity.",
+              ),
+            display_name: zod
+              .string()
+              .optional()
+              .describe("Optional UI label for chips and saved views."),
+            source: zod
+              .string()
+              .optional()
+              .describe(
+                "Optional source surface for mixed-source filters, for example traces, datasets, or simulation.",
+              ),
+            output_type: zod
+              .string()
+              .optional()
+              .describe(
+                "Optional metric output type metadata used by eval and annotation filters.",
+              ),
+            group: zod
+              .number()
+              .min(
+                modelHubProjectsAutomationRulesPartialUpdateResponseConditionsFilterItemGroupMin,
+              )
+              .max(
+                modelHubProjectsAutomationRulesPartialUpdateResponseConditionsFilterItemGroupMax,
+              )
+              .optional()
+              .describe(
+                "SKILL row-correlation group; omitted means 0. Groups are ANDed.",
+              ),
+            filter_config: zod.object({
+              filter_type: zod
+                .string()
+                .describe(
+                  "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                ),
+              filter_op: zod
+                .string()
+                .describe(
+                  "Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null.",
+                ),
+              filter_value: zod
+                .unknown()
+                .optional()
+                .describe(
+                  "Scalar, list, range tuple, boolean, or null depending on filter_op and filter_type.",
+                ),
+              col_type: zod
+                .string()
+                .optional()
+                .describe(
+                  "Column family such as SYSTEM_METRIC, SPAN_ATTRIBUTE, EVAL_METRIC, METRIC_FIELD, ANNOTATION, SKILL, or NORMAL. METRIC_FIELD uses the active version and requires an authorized native-list context.",
+                ),
+              attribute_value_types: zod
+                .array(zod.enum(["string", "number", "boolean"]))
+                .optional()
+                .describe(
+                  "Optional storage-family provenance aligned one-for-one with filter_value for mixed SPAN_ATTRIBUTE in/not_in filters. Null entries retain filter_type semantics for manually entered values.",
+                ),
+            }),
+          }),
+        )
+        .optional(),
+      scope: zod
+        .object({
+          dataset_id: zod.guid().optional(),
+          project_id: zod.guid().optional(),
+          is_voice_call: zod.boolean().optional(),
+          remove_simulation_calls: zod.boolean().optional(),
+        })
+        .optional(),
+      rules: zod
+        .array(
+          zod.object({
+            field: zod.string().min(1),
+            op: zod
+              .string()
+              .min(1)
+              .default(
+                modelHubProjectsAutomationRulesPartialUpdateResponseConditionsRulesItemOpDefault,
+              ),
+            value: zod
+              .unknown()
+              .optional()
+              .describe(
+                "Rule comparison value. Can be a scalar, list, object, boolean, or null depending on the operator.",
+              ),
+          }),
+        )
+        .optional(),
+    })
+    .optional(),
+  enabled: zod.boolean().optional(),
+  trigger_frequency: zod
+    .enum(["manual", "hourly", "daily", "weekly", "monthly"])
+    .optional(),
+  organization: zod.guid().optional(),
+  created_by: zod.guid().optional(),
+  created_by_name: zod.string().min(1).optional(),
+  last_triggered_at: zod.iso.datetime({ offset: true }).optional(),
+  trigger_count: zod.number().optional(),
+  routed_count: zod.number().optional(),
+  destination: zod.enum(["queue", "dataset", "webhook", "add_tags"]).optional(),
+  dataset: zod.guid().optional(),
+  project: zod.guid().optional(),
+  sampling_rate: zod
+    .number()
+    .min(modelHubProjectsAutomationRulesPartialUpdateResponseSamplingRateMin)
+    .max(modelHubProjectsAutomationRulesPartialUpdateResponseSamplingRateMax)
+    .optional(),
+  column_span_mapping: zod.looseObject({}).optional(),
+  webhook_url: zod
+    .url()
+    .max(modelHubProjectsAutomationRulesPartialUpdateResponseWebhookUrlMax)
+    .optional(),
+  webhook_secret: zod
+    .string()
+    .max(modelHubProjectsAutomationRulesPartialUpdateResponseWebhookSecretMax)
+    .optional(),
+  has_webhook_secret: zod.boolean().optional(),
+  action_config: zod.looseObject({}).optional(),
+  created_at: zod.iso.datetime({ offset: true }).optional(),
+});
+
+export const ModelHubProjectsAutomationRulesDeleteParams = zod.object({
+  project_id: zod.string(),
+  id: zod.string(),
+});
+
+export const ModelHubProjectsAutomationRulesEvaluateParams = zod.object({
+  project_id: zod.string(),
+  id: zod.string(),
+});
+
+export const modelHubProjectsAutomationRulesEvaluateBodyNameMax = 255;
+
+export const modelHubProjectsAutomationRulesEvaluateBodyConditionsOperatorDefault = `and`;
+export const modelHubProjectsAutomationRulesEvaluateBodyConditionsFilterItemGroupMin = 0;
+export const modelHubProjectsAutomationRulesEvaluateBodyConditionsFilterItemGroupMax = 2147483647;
+
+export const modelHubProjectsAutomationRulesEvaluateBodyConditionsRulesItemOpDefault = `eq`;
+
+export const modelHubProjectsAutomationRulesEvaluateBodySamplingRateMin = 0;
+export const modelHubProjectsAutomationRulesEvaluateBodySamplingRateMax = 100;
+
+export const modelHubProjectsAutomationRulesEvaluateBodyWebhookUrlMax = 2048;
+
+export const modelHubProjectsAutomationRulesEvaluateBodyWebhookSecretMax = 256;
+
+export const ModelHubProjectsAutomationRulesEvaluateBody = zod.object({
+  name: zod
+    .string()
+    .min(1)
+    .max(modelHubProjectsAutomationRulesEvaluateBodyNameMax),
+  queue: zod.guid().optional(),
+  source_type: zod.enum([
+    "dataset_row",
+    "trace",
+    "observation_span",
+    "prototype_run",
+    "call_execution",
+    "trace_session",
+  ]),
+  conditions: zod
+    .object({
+      operator: zod
+        .enum(["and"])
+        .default(
+          modelHubProjectsAutomationRulesEvaluateBodyConditionsOperatorDefault,
+        ),
+      filter: zod
+        .array(
+          zod.object({
+            column_id: zod
+              .string()
+              .describe(
+                "Column or attribute id to filter on. Metric fields retain their stable metric_field:<uuid> identity in both column_id and optional property_id.",
+              ),
+            property_id: zod
+              .string()
+              .optional()
+              .describe(
+                "Optional stable namespaced Property Registry identity.",
+              ),
+            display_name: zod
+              .string()
+              .optional()
+              .describe("Optional UI label for chips and saved views."),
+            source: zod
+              .string()
+              .optional()
+              .describe(
+                "Optional source surface for mixed-source filters, for example traces, datasets, or simulation.",
+              ),
+            output_type: zod
+              .string()
+              .optional()
+              .describe(
+                "Optional metric output type metadata used by eval and annotation filters.",
+              ),
+            group: zod
+              .number()
+              .min(
+                modelHubProjectsAutomationRulesEvaluateBodyConditionsFilterItemGroupMin,
+              )
+              .max(
+                modelHubProjectsAutomationRulesEvaluateBodyConditionsFilterItemGroupMax,
+              )
+              .optional()
+              .describe(
+                "SKILL row-correlation group; omitted means 0. Groups are ANDed.",
+              ),
+            filter_config: zod.object({
+              filter_type: zod
+                .string()
+                .describe(
+                  "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                ),
+              filter_op: zod
+                .string()
+                .describe(
+                  "Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null.",
+                ),
+              filter_value: zod
+                .unknown()
+                .optional()
+                .describe(
+                  "Scalar, list, range tuple, boolean, or null depending on filter_op and filter_type.",
+                ),
+              col_type: zod
+                .string()
+                .optional()
+                .describe(
+                  "Column family such as SYSTEM_METRIC, SPAN_ATTRIBUTE, EVAL_METRIC, METRIC_FIELD, ANNOTATION, SKILL, or NORMAL. METRIC_FIELD uses the active version and requires an authorized native-list context.",
+                ),
+              attribute_value_types: zod
+                .array(zod.enum(["string", "number", "boolean"]))
+                .optional()
+                .describe(
+                  "Optional storage-family provenance aligned one-for-one with filter_value for mixed SPAN_ATTRIBUTE in/not_in filters. Null entries retain filter_type semantics for manually entered values.",
+                ),
+            }),
+          }),
+        )
+        .optional(),
+      scope: zod
+        .object({
+          dataset_id: zod.guid().optional(),
+          project_id: zod.guid().optional(),
+          is_voice_call: zod.boolean().optional(),
+          remove_simulation_calls: zod.boolean().optional(),
+        })
+        .optional(),
+      rules: zod
+        .array(
+          zod.object({
+            field: zod.string().min(1),
+            op: zod
+              .string()
+              .min(1)
+              .default(
+                modelHubProjectsAutomationRulesEvaluateBodyConditionsRulesItemOpDefault,
+              ),
+            value: zod
+              .unknown()
+              .optional()
+              .describe(
+                "Rule comparison value. Can be a scalar, list, object, boolean, or null depending on the operator.",
+              ),
+          }),
+        )
+        .optional(),
+    })
+    .optional(),
+  enabled: zod.boolean().optional(),
+  trigger_frequency: zod
+    .enum(["manual", "hourly", "daily", "weekly", "monthly"])
+    .optional(),
+  destination: zod.enum(["queue", "dataset", "webhook", "add_tags"]).optional(),
+  dataset: zod.guid().optional(),
+  sampling_rate: zod
+    .number()
+    .min(modelHubProjectsAutomationRulesEvaluateBodySamplingRateMin)
+    .max(modelHubProjectsAutomationRulesEvaluateBodySamplingRateMax)
+    .optional(),
+  column_span_mapping: zod.looseObject({}).optional(),
+  webhook_url: zod
+    .url()
+    .max(modelHubProjectsAutomationRulesEvaluateBodyWebhookUrlMax)
+    .optional(),
+  webhook_secret: zod
+    .string()
+    .max(modelHubProjectsAutomationRulesEvaluateBodyWebhookSecretMax)
+    .optional(),
+  action_config: zod.looseObject({}).optional(),
+});
 
 /**
  * List all prompt base templates for the user's organization
@@ -188436,6 +190322,343 @@ export const UsageAdminInvoicePreviewCreateResponse = zod.object({
 });
 
 /**
+ * GET / POST /usage/admin/packs/: list or create add-on pack definitions.
+ */
+export const usageAdminPacksCreateBodySlugMax = 64;
+
+export const usageAdminPacksCreateBodyNameMax = 128;
+
+export const usageAdminPacksCreateBodyDescriptionDefault = ``;
+export const usageAdminPacksCreateBodyMonthlyPriceUsdDefault = `0.00`;
+export const usageAdminPacksCreateBodyStripePriceIdDefault = ``;
+export const usageAdminPacksCreateBodyStripePriceIdMax = 128;
+
+export const usageAdminPacksCreateBodyStripePriceEnvDefault = ``;
+export const usageAdminPacksCreateBodyStripePriceEnvMax = 128;
+
+export const usageAdminPacksCreateBodyEntitlementFlagsItemMax = 64;
+
+export const usageAdminPacksCreateBodyEntitlementFlagsDefault = [];
+export const usageAdminPacksCreateBodyEnterpriseOnlyFlagsItemMax = 64;
+
+export const usageAdminPacksCreateBodyEnterpriseOnlyFlagsDefault = [];
+export const usageAdminPacksCreateBodyEligiblePlansItemMax = 32;
+
+export const usageAdminPacksCreateBodyEligiblePlansDefault = [];
+export const usageAdminPacksCreateBodyIncludedInPlansItemMax = 32;
+
+export const usageAdminPacksCreateBodyIncludedInPlansDefault = [];
+export const usageAdminPacksCreateBodyMaxQuantityDefault = 1;
+
+export const usageAdminPacksCreateBodyIsActiveDefault = true;
+export const usageAdminPacksCreateBodyMetadataDefault = {};
+
+export const UsageAdminPacksCreateBody = zod.object({
+  slug: zod.string().min(1).max(usageAdminPacksCreateBodySlugMax),
+  name: zod.string().min(1).max(usageAdminPacksCreateBodyNameMax),
+  description: zod
+    .string()
+    .default(usageAdminPacksCreateBodyDescriptionDefault),
+  monthly_price_usd: zod
+    .string()
+    .default(usageAdminPacksCreateBodyMonthlyPriceUsdDefault),
+  stripe_price_id: zod
+    .string()
+    .max(usageAdminPacksCreateBodyStripePriceIdMax)
+    .default(usageAdminPacksCreateBodyStripePriceIdDefault),
+  stripe_price_env: zod
+    .string()
+    .max(usageAdminPacksCreateBodyStripePriceEnvMax)
+    .default(usageAdminPacksCreateBodyStripePriceEnvDefault),
+  entitlement_flags: zod
+    .array(
+      zod.string().min(1).max(usageAdminPacksCreateBodyEntitlementFlagsItemMax),
+    )
+    .default(usageAdminPacksCreateBodyEntitlementFlagsDefault),
+  enterprise_only_flags: zod
+    .array(
+      zod
+        .string()
+        .min(1)
+        .max(usageAdminPacksCreateBodyEnterpriseOnlyFlagsItemMax),
+    )
+    .default(usageAdminPacksCreateBodyEnterpriseOnlyFlagsDefault),
+  eligible_plans: zod
+    .array(
+      zod.string().min(1).max(usageAdminPacksCreateBodyEligiblePlansItemMax),
+    )
+    .default(usageAdminPacksCreateBodyEligiblePlansDefault),
+  included_in_plans: zod
+    .array(
+      zod.string().min(1).max(usageAdminPacksCreateBodyIncludedInPlansItemMax),
+    )
+    .default(usageAdminPacksCreateBodyIncludedInPlansDefault),
+  max_quantity: zod
+    .number()
+    .min(1)
+    .default(usageAdminPacksCreateBodyMaxQuantityDefault),
+  is_active: zod.boolean().default(usageAdminPacksCreateBodyIsActiveDefault),
+  metadata: zod
+    .record(zod.string(), zod.string())
+    .default(usageAdminPacksCreateBodyMetadataDefault),
+});
+
+/**
+ * GET / PATCH / PUT / DELETE /usage/admin/packs/<slug>/.
+ */
+export const UsageAdminPacksReadParams = zod.object({
+  slug: zod.string(),
+});
+
+/**
+ * GET / PATCH / PUT / DELETE /usage/admin/packs/<slug>/.
+ */
+export const UsageAdminPacksUpdateParams = zod.object({
+  slug: zod.string(),
+});
+
+export const usageAdminPacksUpdateBodyNameMax = 128;
+
+export const usageAdminPacksUpdateBodyStripePriceIdMax = 128;
+
+export const usageAdminPacksUpdateBodyStripePriceEnvMax = 128;
+
+export const usageAdminPacksUpdateBodyEntitlementFlagsItemMax = 64;
+
+export const usageAdminPacksUpdateBodyEnterpriseOnlyFlagsItemMax = 64;
+
+export const usageAdminPacksUpdateBodyEligiblePlansItemMax = 32;
+
+export const usageAdminPacksUpdateBodyIncludedInPlansItemMax = 32;
+
+export const UsageAdminPacksUpdateBody = zod.object({
+  name: zod.string().min(1).max(usageAdminPacksUpdateBodyNameMax).optional(),
+  description: zod.string().optional(),
+  monthly_price_usd: zod.string().optional(),
+  stripe_price_id: zod
+    .string()
+    .max(usageAdminPacksUpdateBodyStripePriceIdMax)
+    .optional(),
+  stripe_price_env: zod
+    .string()
+    .max(usageAdminPacksUpdateBodyStripePriceEnvMax)
+    .optional(),
+  entitlement_flags: zod
+    .array(
+      zod.string().min(1).max(usageAdminPacksUpdateBodyEntitlementFlagsItemMax),
+    )
+    .optional(),
+  enterprise_only_flags: zod
+    .array(
+      zod
+        .string()
+        .min(1)
+        .max(usageAdminPacksUpdateBodyEnterpriseOnlyFlagsItemMax),
+    )
+    .optional(),
+  eligible_plans: zod
+    .array(
+      zod.string().min(1).max(usageAdminPacksUpdateBodyEligiblePlansItemMax),
+    )
+    .optional(),
+  included_in_plans: zod
+    .array(
+      zod.string().min(1).max(usageAdminPacksUpdateBodyIncludedInPlansItemMax),
+    )
+    .optional(),
+  max_quantity: zod.number().min(1).optional(),
+  is_active: zod.boolean().optional(),
+  metadata: zod.record(zod.string(), zod.string()).optional(),
+});
+
+export const UsageAdminPacksUpdateResponse = zod.object({
+  slug: zod.string().min(1),
+  name: zod.string().min(1),
+  description: zod.string(),
+  monthly_price_usd: zod.number(),
+  stripe_price_id: zod.string(),
+  stripe_price_env: zod.string(),
+  entitlement_flags: zod.array(zod.string().min(1)),
+  enterprise_only_flags: zod.array(zod.string().min(1)),
+  eligible_plans: zod.array(zod.string().min(1)),
+  included_in_plans: zod.array(zod.string().min(1)),
+  max_quantity: zod.number(),
+  is_active: zod.boolean(),
+  metadata: zod.record(zod.string(), zod.string()),
+});
+
+/**
+ * GET / PATCH / PUT / DELETE /usage/admin/packs/<slug>/.
+ */
+export const UsageAdminPacksPartialUpdateParams = zod.object({
+  slug: zod.string(),
+});
+
+export const usageAdminPacksPartialUpdateBodyNameMax = 128;
+
+export const usageAdminPacksPartialUpdateBodyStripePriceIdMax = 128;
+
+export const usageAdminPacksPartialUpdateBodyStripePriceEnvMax = 128;
+
+export const usageAdminPacksPartialUpdateBodyEntitlementFlagsItemMax = 64;
+
+export const usageAdminPacksPartialUpdateBodyEnterpriseOnlyFlagsItemMax = 64;
+
+export const usageAdminPacksPartialUpdateBodyEligiblePlansItemMax = 32;
+
+export const usageAdminPacksPartialUpdateBodyIncludedInPlansItemMax = 32;
+
+export const UsageAdminPacksPartialUpdateBody = zod.object({
+  name: zod
+    .string()
+    .min(1)
+    .max(usageAdminPacksPartialUpdateBodyNameMax)
+    .optional(),
+  description: zod.string().optional(),
+  monthly_price_usd: zod.string().optional(),
+  stripe_price_id: zod
+    .string()
+    .max(usageAdminPacksPartialUpdateBodyStripePriceIdMax)
+    .optional(),
+  stripe_price_env: zod
+    .string()
+    .max(usageAdminPacksPartialUpdateBodyStripePriceEnvMax)
+    .optional(),
+  entitlement_flags: zod
+    .array(
+      zod
+        .string()
+        .min(1)
+        .max(usageAdminPacksPartialUpdateBodyEntitlementFlagsItemMax),
+    )
+    .optional(),
+  enterprise_only_flags: zod
+    .array(
+      zod
+        .string()
+        .min(1)
+        .max(usageAdminPacksPartialUpdateBodyEnterpriseOnlyFlagsItemMax),
+    )
+    .optional(),
+  eligible_plans: zod
+    .array(
+      zod
+        .string()
+        .min(1)
+        .max(usageAdminPacksPartialUpdateBodyEligiblePlansItemMax),
+    )
+    .optional(),
+  included_in_plans: zod
+    .array(
+      zod
+        .string()
+        .min(1)
+        .max(usageAdminPacksPartialUpdateBodyIncludedInPlansItemMax),
+    )
+    .optional(),
+  max_quantity: zod.number().min(1).optional(),
+  is_active: zod.boolean().optional(),
+  metadata: zod.record(zod.string(), zod.string()).optional(),
+});
+
+export const UsageAdminPacksPartialUpdateResponse = zod.object({
+  slug: zod.string().min(1),
+  name: zod.string().min(1),
+  description: zod.string(),
+  monthly_price_usd: zod.number(),
+  stripe_price_id: zod.string(),
+  stripe_price_env: zod.string(),
+  entitlement_flags: zod.array(zod.string().min(1)),
+  enterprise_only_flags: zod.array(zod.string().min(1)),
+  eligible_plans: zod.array(zod.string().min(1)),
+  included_in_plans: zod.array(zod.string().min(1)),
+  max_quantity: zod.number(),
+  is_active: zod.boolean(),
+  metadata: zod.record(zod.string(), zod.string()),
+});
+
+/**
+ * GET / PATCH / PUT / DELETE /usage/admin/packs/<slug>/.
+ */
+export const UsageAdminPacksDeleteParams = zod.object({
+  slug: zod.string(),
+});
+
+/**
+ * POST / DELETE /usage/admin/packs/<slug>/assign/: superuser org enrollment.
+ */
+export const UsageAdminPacksAssignCreateParams = zod.object({
+  slug: zod.string(),
+});
+
+export const usageAdminPacksAssignCreateBodyOrganizationIdMax = 64;
+
+export const usageAdminPacksAssignCreateBodyPlanKeyDefault = ``;
+export const usageAdminPacksAssignCreateBodyPlanKeyMax = 32;
+
+export const usageAdminPacksAssignCreateBodyQuantityDefault = 1;
+
+export const usageAdminPacksAssignCreateBodyStripeSubscriptionItemIdDefault = ``;
+export const usageAdminPacksAssignCreateBodyStripeSubscriptionItemIdMax = 128;
+
+export const usageAdminPacksAssignCreateBodyBypassPlanEligibilityDefault = true;
+
+export const UsageAdminPacksAssignCreateBody = zod.object({
+  organization_id: zod
+    .string()
+    .min(1)
+    .max(usageAdminPacksAssignCreateBodyOrganizationIdMax),
+  plan_key: zod
+    .string()
+    .max(usageAdminPacksAssignCreateBodyPlanKeyMax)
+    .default(usageAdminPacksAssignCreateBodyPlanKeyDefault),
+  quantity: zod
+    .number()
+    .min(1)
+    .default(usageAdminPacksAssignCreateBodyQuantityDefault),
+  stripe_subscription_item_id: zod
+    .string()
+    .max(usageAdminPacksAssignCreateBodyStripeSubscriptionItemIdMax)
+    .default(usageAdminPacksAssignCreateBodyStripeSubscriptionItemIdDefault),
+  bypass_plan_eligibility: zod
+    .boolean()
+    .default(usageAdminPacksAssignCreateBodyBypassPlanEligibilityDefault),
+});
+
+export const UsageAdminPacksAssignCreateResponse = zod.object({
+  id: zod.string().min(1),
+  organization_id: zod.string().min(1),
+  pack: zod.object({
+    slug: zod.string().min(1),
+    name: zod.string().min(1),
+    description: zod.string(),
+    monthly_price_usd: zod.number(),
+    stripe_price_id: zod.string(),
+    stripe_price_env: zod.string(),
+    entitlement_flags: zod.array(zod.string().min(1)),
+    enterprise_only_flags: zod.array(zod.string().min(1)),
+    eligible_plans: zod.array(zod.string().min(1)),
+    included_in_plans: zod.array(zod.string().min(1)),
+    max_quantity: zod.number(),
+    is_active: zod.boolean(),
+    metadata: zod.record(zod.string(), zod.string()),
+  }),
+  status: zod.string().min(1),
+  quantity: zod.number(),
+  stripe_subscription_item_id: zod.string(),
+  activated_at: zod.string().min(1),
+  canceled_at: zod.string().min(1),
+  metadata: zod.record(zod.string(), zod.string()),
+});
+
+/**
+ * POST / DELETE /usage/admin/packs/<slug>/assign/: superuser org enrollment.
+ */
+export const UsageAdminPacksAssignDeleteParams = zod.object({
+  slug: zod.string(),
+});
+
+/**
  * List custom pricing tiers for an org.
  */
 
@@ -190809,6 +193032,95 @@ export const UsageV2NotificationsListResponse = zod.object({
       }),
     ),
   }),
+});
+
+/**
+ * POST /usage/v2/packs/<slug>/detach/ or DELETE /usage/v2/packs/<slug>/.
+ */
+export const UsageV2PacksCreateParams = zod.object({
+  slug: zod.string(),
+});
+
+export const UsageV2PacksCreateBody = zod.looseObject({});
+
+export const UsageV2PacksCreateResponse = zod.object({
+  organization_id: zod.string().min(1),
+  slug: zod.string().min(1),
+  status: zod.string().min(1),
+  pack_flags: zod.record(zod.string(), zod.boolean()),
+});
+
+/**
+ * POST /usage/v2/packs/<slug>/detach/ or DELETE /usage/v2/packs/<slug>/.
+ */
+export const UsageV2PacksDeleteParams = zod.object({
+  slug: zod.string(),
+});
+
+/**
+ * POST /usage/v2/packs/<slug>/attach/: attach a free ($0) eligible pack to caller org.
+ */
+export const UsageV2PacksAttachCreateParams = zod.object({
+  slug: zod.string(),
+});
+
+export const usageV2PacksAttachCreateBodyQuantityDefault = 1;
+
+export const UsageV2PacksAttachCreateBody = zod.object({
+  quantity: zod
+    .number()
+    .min(1)
+    .default(usageV2PacksAttachCreateBodyQuantityDefault),
+});
+
+export const UsageV2PacksAttachCreateResponse = zod.object({
+  id: zod.string().min(1),
+  organization_id: zod.string().min(1),
+  pack: zod.object({
+    slug: zod.string().min(1),
+    name: zod.string().min(1),
+    description: zod.string(),
+    monthly_price_usd: zod.number(),
+    stripe_price_id: zod.string(),
+    stripe_price_env: zod.string(),
+    entitlement_flags: zod.array(zod.string().min(1)),
+    enterprise_only_flags: zod.array(zod.string().min(1)),
+    eligible_plans: zod.array(zod.string().min(1)),
+    included_in_plans: zod.array(zod.string().min(1)),
+    max_quantity: zod.number(),
+    is_active: zod.boolean(),
+    metadata: zod.record(zod.string(), zod.string()),
+  }),
+  status: zod.string().min(1),
+  quantity: zod.number(),
+  stripe_subscription_item_id: zod.string(),
+  activated_at: zod.string().min(1),
+  canceled_at: zod.string().min(1),
+  metadata: zod.record(zod.string(), zod.string()),
+  pack_flags: zod.record(zod.string(), zod.boolean()),
+});
+
+/**
+ * POST /usage/v2/packs/<slug>/detach/ or DELETE /usage/v2/packs/<slug>/.
+ */
+export const UsageV2PacksDetachCreateParams = zod.object({
+  slug: zod.string(),
+});
+
+export const UsageV2PacksDetachCreateBody = zod.looseObject({});
+
+export const UsageV2PacksDetachCreateResponse = zod.object({
+  organization_id: zod.string().min(1),
+  slug: zod.string().min(1),
+  status: zod.string().min(1),
+  pack_flags: zod.record(zod.string(), zod.boolean()),
+});
+
+/**
+ * POST /usage/v2/packs/<slug>/detach/ or DELETE /usage/v2/packs/<slug>/.
+ */
+export const UsageV2PacksDetachDeleteParams = zod.object({
+  slug: zod.string(),
 });
 
 /**

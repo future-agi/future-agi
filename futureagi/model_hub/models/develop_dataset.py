@@ -1,5 +1,6 @@
 import json
 import uuid
+from typing import TYPE_CHECKING
 
 import pydantic
 import structlog
@@ -19,6 +20,12 @@ from model_hub.models.choices import (
     ModelTypes,
     SourceChoices,
     StatusType,
+)
+from model_hub.services.row_activity_writes import (
+    ActivityAllObjectsManager,
+    ActivityNoWorkspaceManager,
+    ActivityObjectsManager,
+    RowActivityWriteMixin,
 )
 from tfc.utils.base_model import BaseModel
 
@@ -259,7 +266,12 @@ class Column(BaseModel):
         super().save(*args, **kwargs)
 
 
-class Row(BaseModel):
+class Row(RowActivityWriteMixin, BaseModel):
+    if not TYPE_CHECKING:
+        objects = ActivityObjectsManager()
+        all_objects = ActivityAllObjectsManager()
+        no_workspace_objects = ActivityNoWorkspaceManager()
+
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     dataset = models.ForeignKey(Dataset, on_delete=models.CASCADE)
     order = models.IntegerField()
@@ -308,7 +320,12 @@ def validate_column_metadata(value):
         raise ValidationError("Invalid JSON format")  # noqa: B904
 
 
-class Cell(BaseModel):
+class Cell(RowActivityWriteMixin, BaseModel):
+    if not TYPE_CHECKING:
+        objects = ActivityObjectsManager()
+        all_objects = ActivityAllObjectsManager()
+        no_workspace_objects = ActivityNoWorkspaceManager()
+
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     dataset = models.ForeignKey(
         Dataset, on_delete=models.CASCADE, null=True, blank=True

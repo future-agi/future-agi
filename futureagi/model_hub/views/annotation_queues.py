@@ -40,6 +40,7 @@ from model_hub.models.annotation_queues import (
     AnnotationQueueAnnotator,
     AnnotationQueueLabel,
     AutomationRule,
+    PairwiseAnnotation,
     QueueItem,
     QueueItemAssignment,
     QueueItemNote,
@@ -66,6 +67,7 @@ from model_hub.models.develop_annotations import AnnotationsLabels
 from model_hub.models.score import SCORE_SOURCE_FK_MAP, Score
 from model_hub.serializers.annotation_queues import (
     AddItemsSerializer,
+    AddPairsSerializer,
     AnnotateDetailSerializer,
     AnnotationQueueListQuerySerializer,
     AnnotationQueueSerializer,
@@ -79,8 +81,10 @@ from model_hub.serializers.annotation_queues import (
     DiscussionReactionRequestSerializer,
     DiscussionThreadStatusRequestSerializer,
     ImportAnnotationsSerializer,
+    PairwiseResultsQuerySerializer,
     QueueAddItemsResponseSerializer,
     QueueAddLabelResponseSerializer,
+    QueueAddPairsResponseSerializer,
     QueueAgreementResponseSerializer,
     QueueAnalyticsResponseSerializer,
     QueueAnnotateDetailResponseSerializer,
@@ -112,6 +116,7 @@ from model_hub.serializers.annotation_queues import (
     QueueLabelRequestSerializer,
     QueueNavigationResponseSerializer,
     QueueNextItemResponseSerializer,
+    QueuePairwiseResultsResponseSerializer,
     QueueProgressResponseSerializer,
     QueueReleaseReservationResponseSerializer,
     QueueRemoveLabelResponseSerializer,
@@ -121,8 +126,10 @@ from model_hub.serializers.annotation_queues import (
     QueueStatusRequestSerializer,
     QueueStatusResponseSerializer,
     QueueSubmitAnnotationsResponseSerializer,
+    QueueSubmitPairwiseResponseSerializer,
     ReviewItemRequestSerializer,
     SubmitAnnotationsSerializer,
+    SubmitPairwiseSerializer,
 )
 from model_hub.serializers.scores import ScoreSerializer
 from model_hub.services.bulk_selection import (
@@ -142,6 +149,7 @@ from model_hub.utils.annotation_queue_helpers import (
     _queue_item_source_project_ids,
     assign_items_to_all_annotators,
     auto_assign_items,
+    automation_rule_entitlement_check,
     calculate_agreement,
     canonical_score_value,
     dataset_cells_by_row,
@@ -5946,6 +5954,315 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
             return self._gm.bad_request(user_field_error)
         return super().create(request, *args, **kwargs)
 
+    @validated_request(
+        request_serializer=AddPairsSerializer,
+        responses={200: QueueAddPairsResponseSerializer, **ERROR_RESPONSES},
+    )
+    @action(detail=False, methods=["post"], url_path="add-pairs")
+    def add_pairs(self, request, queue_id=None):
+        """Add ordered pairs atomically, validating both sources in this tenant."""
+        from django.core.exceptions import ValidationError as DjangoValidationError
+
+        queue = self._get_queue_for_management(queue_id, request)
+        if queue is None:
+            return self._gm.not_found("Queue not found.")
+        denied = self._require_queue_manager(queue, request)
+        if denied is not None:
+            return denied
+        if queue.mode != "pairwise":
+            return self._gm.bad_request("This endpoint requires a pairwise queue.")
+
+        candidates = []
+        for pair in request.validated_data["pairs"]:
+            sources, previews = {}, {}
+            for side in ("source_a", "source_b"):
+                source = pair[side]
+                try:
+                    obj = resolve_source_object(
+                        source["source_type"],
+                        source["source_id"],
+                        organization=request.organization,
+                        workspace=getattr(request, "workspace", None)
+                        or queue.workspace,
+                        project_id=source.get("project_id"),
+                    )
+                except (DjangoValidationError, ValueError):
+                    obj = None
+                if obj is None:
+                    return self._gm.bad_request(
+                        "A pair source is missing or not accessible."
+                    )
+                available, reason = is_source_available_for_annotation(
+                    source["source_type"], obj
+                )
+                if not available:
+                    return self._gm.bad_request(reason)
+                reference = {
+                    "source_type": source["source_type"],
+                    "source_id": str(getattr(obj, "pk", None) or obj.id),
+                }
+                if source["source_type"] in (
+                    "trace",
+                    "observation_span",
+                    "trace_session",
+                ):
+                    reference["project_id"] = str(obj.project_id)
+                sources[side] = reference
+                previews[side] = preview_payload_for_source(source["source_type"], obj)
+            if sources["source_a"] == sources["source_b"]:
+                return self._gm.bad_request(
+                    "A pair must contain two different sources."
+                )
+            candidates.append((sources, previews))
+
+        with transaction.atomic():
+            queue = AnnotationQueue.no_workspace_objects.select_for_update().get(
+                pk=queue.pk
+            )
+            max_order = queue.items.aggregate(value=Max("order"))["value"] or 0
+            items, seen, duplicates = [], set(), 0
+            for sources, previews in candidates:
+                key = json.dumps(sources, sort_keys=True)
+                if (
+                    key in seen
+                    or QueueItem.objects.filter(queue=queue, **sources).exists()
+                ):
+                    duplicates += 1
+                    continue
+                seen.add(key)
+                max_order += 1
+                items.append(
+                    QueueItem(
+                        queue=queue,
+                        source_type="pairwise",
+                        **sources,
+                        source_preview={"type": "pairwise", **previews},
+                        order=max_order,
+                        organization=request.organization,
+                        workspace=getattr(request, "workspace", None)
+                        or queue.workspace,
+                    )
+                )
+            added, queue_status = _finalize_bulk_add(queue, items)
+        return self._gm.success_response(
+            {
+                "added": added,
+                "duplicates": duplicates,
+                "queue_status": queue_status,
+                "items": [
+                    {
+                        "id": str(item.pk),
+                        "source_a": item.source_a,
+                        "source_b": item.source_b,
+                    }
+                    for item in items
+                ],
+            }
+        )
+
+    @validated_request(
+        request_serializer=SubmitPairwiseSerializer,
+        responses={200: QueueSubmitPairwiseResponseSerializer, **ERROR_RESPONSES},
+    )
+    @action(detail=True, methods=["post"], url_path="pairwise/submit")
+    def submit_pairwise(self, request, queue_id=None, pk=None):
+        queue = self._get_queue_for_management(queue_id, request)
+        if queue is None:
+            return self._gm.not_found("Queue not found.")
+        if queue.mode != "pairwise":
+            return self._gm.bad_request("This endpoint requires a pairwise queue.")
+        if not _has_queue_role(queue_id, request.user, *FULL_ACCESS_QUEUE_ROLES):
+            return self._gm.forbidden_response(
+                "Only queue members can submit pairwise reviews."
+            )
+
+        with transaction.atomic():
+            queue = AnnotationQueue.no_workspace_objects.select_for_update().get(
+                pk=queue.pk
+            )
+            item = (
+                QueueItem.no_workspace_objects.select_for_update()
+                .filter(
+                    pk=pk,
+                    queue=queue,
+                    organization=request.organization,
+                    source_type="pairwise",
+                )
+                .first()
+            )
+            if item is None:
+                return self._gm.not_found("Queue item not found.")
+            votes = PairwiseAnnotation.no_workspace_objects.filter(queue_item=item)
+            existing = votes.filter(annotator=request.user).first()
+            if queue.status != "active" and not (
+                queue.status == "completed" and existing
+            ):
+                return self._gm.bad_request(
+                    "Reviews can only be submitted when the queue is active."
+                )
+            if _targeted_rework_denies_user(
+                item, request.user, allow_reviewer_override=True
+            ):
+                return self._gm.forbidden_response(
+                    "This item was sent back to a different annotator."
+                )
+            denial = _manual_assignment_denial_reason(queue, item, request.user)
+            if denial:
+                return self._gm.forbidden_response(denial)
+            if (
+                item.reserved_by_id
+                and item.reserved_by_id != request.user.pk
+                and (
+                    item.reservation_expires_at is None
+                    or item.reservation_expires_at > timezone.now()
+                )
+            ):
+                return self._gm.custom_error_response(
+                    status.HTTP_409_CONFLICT,
+                    "Item is reserved by another annotator.",
+                    code="item_reserved",
+                )
+            required = max(queue.annotations_required, 1)
+            if existing is None and votes.count() >= required:
+                return self._gm.bad_request(
+                    "This pair already has the required number of reviews."
+                )
+            if (
+                queue.requires_review
+                and item.review_status == "pending_review"
+                and existing
+            ):
+                return self._gm.bad_request("This item is waiting for review.")
+            vote, _ = PairwiseAnnotation.no_workspace_objects.update_or_create(
+                queue_item=item,
+                annotator=request.user,
+                defaults={
+                    **request.validated_data,
+                    "organization": request.organization,
+                    "workspace_id": item.workspace_id,
+                },
+            )
+            count = votes.count()
+            item.status = QueueItemStatus.IN_PROGRESS.value
+            if count >= required:
+                if queue.requires_review:
+                    if _has_open_rework_for_user(item, request.user):
+                        _mark_review_threads_addressed(
+                            item,
+                            request.user,
+                            request.organization,
+                            getattr(request, "workspace", None),
+                        )
+                    item.review_status = "pending_review"
+                else:
+                    item.status = QueueItemStatus.COMPLETED.value
+            self._clear_reservation(item)
+            item.save(
+                update_fields=[
+                    "status",
+                    "review_status",
+                    "reserved_by",
+                    "reserved_at",
+                    "reservation_expires_at",
+                    "updated_at",
+                ]
+            )
+            self._maybe_auto_complete_queue(queue.pk)
+        return self._gm.success_response(
+            {
+                "id": str(vote.pk),
+                "choice": vote.choice,
+                "comment": vote.comment,
+                "review_count": count,
+                "status": item.status,
+            }
+        )
+
+    @validated_request(
+        query_serializer=PairwiseResultsQuerySerializer,
+        responses={200: QueuePairwiseResultsResponseSerializer, **ERROR_RESPONSES},
+    )
+    @action(
+        detail=False,
+        methods=["get"],
+        url_path="pairwise-results",
+        pagination_class=None,
+        filter_backends=[],
+    )
+    def pairwise_results(self, request, queue_id=None):
+        """Win rates are vote shares, including ties in the denominator (0..1)."""
+        queue = self._get_queue_for_management(queue_id, request)
+        if queue is None:
+            return self._gm.not_found("Queue not found.")
+        if queue.mode != "pairwise":
+            return self._gm.bad_request("This endpoint requires a pairwise queue.")
+        if not _has_queue_role(queue_id, request.user, *FULL_ACCESS_QUEUE_ROLES):
+            return self._gm.forbidden_response(
+                "Only queue members can read pairwise results."
+            )
+        page = request.validated_query_data["page"]
+        limit = request.validated_query_data["limit"]
+        items = QueueItem.objects.filter(
+            queue=queue, source_type="pairwise", deleted=False
+        )
+        totals = PairwiseAnnotation.objects.filter(
+            queue_item__in=items,
+            deleted=False,
+        ).aggregate(
+            **{
+                choice: Count("pk", filter=Q(choice=choice))
+                for choice in ("A", "B", "tie")
+            }
+        )
+        count = items.count()
+        offset = (page - 1) * limit
+        rows = (
+            items.only("id", "source_a", "source_b", "status", "order")
+            .annotate(
+                **{
+                    f"votes_{choice}": Count(
+                        "pairwise_annotations",
+                        filter=Q(
+                            pairwise_annotations__choice=choice,
+                            pairwise_annotations__deleted=False,
+                        ),
+                    )
+                    for choice in ("A", "B", "tie")
+                }
+            )
+            .order_by("order", "id")[offset : offset + limit]
+        )
+        pairs = []
+        for item in rows:
+            tallies = {choice: getattr(item, f"votes_{choice}") for choice in totals}
+            pairs.append(
+                {
+                    "id": str(item.pk),
+                    "source_a": item.source_a,
+                    "source_b": item.source_b,
+                    "status": item.status,
+                    "tallies": tallies,
+                    "total_votes": sum(tallies.values()),
+                }
+            )
+        total = sum(totals.values())
+        return self._gm.success_response(
+            {
+                "pairs": pairs,
+                "count": count,
+                "page": page,
+                "limit": limit,
+                "overall": {
+                    "total_votes": total,
+                    "tallies": totals,
+                    "win_rates": {
+                        choice: c / total if total else 0.0
+                        for choice, c in totals.items()
+                    },
+                },
+            }
+        )
+
     def _soft_delete_items_and_children(self, items_qs):
         item_ids = list(items_qs.values_list("id", flat=True))
         if not item_ids:
@@ -5969,6 +6286,10 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                 deleted=False,
             ).update(deleted=True, deleted_at=now)
             QueueItemNote.no_workspace_objects.filter(
+                queue_item_id__in=item_ids,
+                deleted=False,
+            ).update(deleted=True, deleted_at=now)
+            PairwiseAnnotation.no_workspace_objects.filter(
                 queue_item_id__in=item_ids,
                 deleted=False,
             ).update(deleted=True, deleted_at=now)
@@ -9426,7 +9747,7 @@ class AutomationRuleViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelView
     serializer_class = AutomationRuleSerializer
     permission_classes = [IsAuthenticated]
     pagination_class = AutomationRulePagination
-    queryset = AutomationRule.objects.all()
+    queryset = AutomationRule.no_workspace_objects.all()
     _gm = GeneralMethods()
 
     def _scoped_queues(self, request):
@@ -9473,8 +9794,10 @@ class AutomationRuleViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelView
         return None
 
     def get_queryset(self):
-        queryset = super().get_queryset().select_related("created_by")
         request = getattr(self, "request", None)
+        queryset = AutomationRule.no_workspace_objects.filter(
+            deleted=False
+        ).select_related("created_by")
         queryset = queryset.filter(queue__in=self._scoped_queues(request))
         queue_id = self.kwargs.get("queue_id")
         if queue_id:
@@ -9520,7 +9843,18 @@ class AutomationRuleViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelView
         manager_error = self._queue_manager_error(request)
         if manager_error:
             return manager_error
-        return super().update(request, *args, **kwargs)
+        partial = kwargs.pop("partial", False)
+        instance = self.get_object()
+        serializer = self.get_serializer(instance, data=request.data, partial=partial)
+        serializer.is_valid(raise_exception=True)
+        if serializer.validated_data.get("enabled", instance.enabled):
+            check = automation_rule_entitlement_check(instance)
+            if check is not None and not check.allowed:
+                return self._gm.forbidden_response(check.reason)
+        self.perform_update(serializer)
+        if getattr(instance, "_prefetched_objects_cache", None):
+            instance._prefetched_objects_cache = {}
+        return Response(serializer.data)
 
     def partial_update(self, request, *args, **kwargs):
         manager_error = self._queue_manager_error(request)
