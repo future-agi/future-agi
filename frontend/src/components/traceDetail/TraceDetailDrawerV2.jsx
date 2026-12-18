@@ -35,7 +35,6 @@ import { useCreatePromptDraft } from "src/api/develop/prompt";
 import { getOutputFormatFromCatalogType } from "src/sections/develop-detail/RunPrompt/common";
 import logger from "src/utils/logger";
 import DrawerHeader from "./DrawerHeader";
-import { TraceCustomDisplayCard } from "src/sections/projects/LLMTracing/TraceCustomDisplaySection";
 import { CaptureCoverageNotice } from "./TraceDetailPanel";
 import DrawerToolbar from "./DrawerToolbar";
 import TraceDisplayPanel, { DEFAULT_VIEW_CONFIG } from "./TraceDisplayPanel";
@@ -554,7 +553,6 @@ const TraceDetailDrawerV2 = ({
   disablePortal = false,
   readOnly = false,
   sharedToken = null,
-  displayTemplate = null,
 }) => {
   const navigate = useNavigate();
 
@@ -1806,20 +1804,6 @@ const TraceDetailDrawerV2 = ({
           ) : showTimeline ? (
             /* ── Timeline layout: full-width timeline on top, detail panel on bottom ── */
             <>
-              {displayTemplate && displayTemplate.enabled !== false && data && (
-                <TraceCustomDisplayCard
-                  traceData={{
-                    trace: data?.trace,
-                    summary,
-                    span:
-                      selectedSpanData?.observation_span ||
-                      spans?.[0]?.observation_span ||
-                      null,
-                    observation_spans: data?.observation_spans,
-                  }}
-                  displayTemplate={displayTemplate}
-                />
-              )}
               {/* Top: Timeline (full width) */}
               <Box
                 sx={{
@@ -1993,20 +1977,6 @@ const TraceDetailDrawerV2 = ({
                   flexDirection: "column",
                 }}
               >
-                {displayTemplate && displayTemplate.enabled !== false && data && (
-                  <TraceCustomDisplayCard
-                    traceData={{
-                      trace: data?.trace,
-                      summary,
-                      span:
-                        selectedSpanData?.observation_span ||
-                        spans?.[0]?.observation_span ||
-                        null,
-                      observation_spans: data?.observation_spans,
-                    }}
-                    displayTemplate={displayTemplate}
-                  />
-                )}
                 {selectedSpanData ? (
                   <SpanDetailPane
                     conversationTree={data?.observation_spans}
@@ -2346,7 +2316,6 @@ TraceDetailDrawerV2.propTypes = {
   disablePortal: PropTypes.bool,
   readOnly: PropTypes.bool,
   sharedToken: PropTypes.string,
-  displayTemplate: PropTypes.object,
 };
 
 export default React.memo(TraceDetailDrawerV2);

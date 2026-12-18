@@ -27,7 +27,6 @@ const TabContextMenu = ({
   view,
   projectId,
   onClose,
-  onEdit,
   onRename,
   onTabChange,
 }) => {
@@ -94,23 +93,6 @@ const TabContextMenu = ({
           paper: { sx: { minWidth: 200 } },
         }}
       >
-        {onEdit && (
-          <MenuItem
-            onClick={() => {
-              onClose();
-              onEdit(view);
-            }}
-            dense
-          >
-            <ListItemIcon>
-              <Iconify icon="solar:tuning-2-linear" width={16} />
-            </ListItemIcon>
-            <ListItemText primaryTypographyProps={{ variant: "body2" }}>
-              Edit view & template
-            </ListItemText>
-          </MenuItem>
-        )}
-
         <MenuItem onClick={handleRename} dense>
           <ListItemIcon>
             <Iconify icon="solar:pen-linear" width={16} />
@@ -208,7 +190,6 @@ TabContextMenu.propTypes = {
   }),
   projectId: PropTypes.string.isRequired,
   onClose: PropTypes.func.isRequired,
-  onEdit: PropTypes.func,
   onRename: PropTypes.func.isRequired,
   onTabChange: PropTypes.func.isRequired,
 };

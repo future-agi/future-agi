@@ -1,5 +1,3 @@
-import copy
-
 import structlog
 from django.db import IntegrityError, models
 from rest_framework.decorators import action
@@ -156,10 +154,6 @@ class SavedViewViewSet(BaseModelViewSetMixin, ModelViewSet):
             else:
                 # Workspace-scoped saved views are personal-only (no project to share against)
                 data["visibility"] = "personal"
-                if (data.get("config") or {}).get("display_template") is not None:
-                    return self._gm.bad_request(
-                        "Custom display templates are only supported on project-scoped saved trace views."
-                    )
 
             scope_qs = SavedView.scoped(
                 request.user,
@@ -218,13 +212,6 @@ class SavedViewViewSet(BaseModelViewSetMixin, ModelViewSet):
             data = serializer.validated_data
             if instance.project_id is None and data.get("visibility") == "project":
                 data["visibility"] = "personal"
-            if (
-                instance.project_id is None
-                and (data.get("config") or {}).get("display_template") is not None
-            ):
-                return self._gm.bad_request(
-                    "Custom display templates are only supported on project-scoped saved trace views."
-                )
 
             # Reject renaming onto a name that already exists in the same scope.
             new_name = data.get("name")
@@ -344,7 +331,7 @@ class SavedViewViewSet(BaseModelViewSetMixin, ModelViewSet):
                 visibility="personal",
                 position=next_position,
                 icon=original.icon,
-                config=copy.deepcopy(original.config),
+                config=original.config,
             )
             try:
                 new_view.save()

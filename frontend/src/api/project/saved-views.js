@@ -20,7 +20,6 @@ const SAVED_VIEW_CONFIG_KEYS = new Set([
   "columns",
   "sort",
   "display",
-  "display_template",
   "widgets",
   "conversation_id",
   "sub_tab",
@@ -69,11 +68,6 @@ export const serializeSavedViewConfig = (config = {}) => {
           throw new Error(`Saved view config "${key}" must be a filter list.`);
         }
         return [key, serializeFilterListForApi(value)];
-      }
-      if (key === "display_template" && value !== null) {
-        if (typeof value !== "object" || Array.isArray(value)) {
-          throw new Error('Saved view config "display_template" must be an object or null.');
-        }
       }
       return [key, value];
     }),
