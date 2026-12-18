@@ -197,7 +197,9 @@ const SheetBody = ({ initial, onClose, setDirty }) => {
   const [traceIds, setTraceIds] = useState(
     kind0 === "traces" && !selectAll ? src0.trace_ids ?? [] : [],
   );
-  const [resolution, setResolution] = useState(selectAll ? "any" : "Fail");
+  const [resolution, setResolution] = useState(
+    src0.resolution ?? (src0.failures_only ? "Fail" : "any"),
+  );
   const [queueId, setQueueId] = useState(src0.queue_id ?? null);
   const [completedOnly, setCompletedOnly] = useState(true);
   const [target, setTarget] = useState(() => {

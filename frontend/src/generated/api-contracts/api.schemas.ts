@@ -3025,6 +3025,8 @@ export interface AgentccRequestLogApi {
   /** @minLength 1 */
   readonly error_message?: string;
   readonly cache_hit?: boolean;
+  readonly cache_status?: string;
+  readonly cache_similarity?: number;
   readonly fallback_used?: boolean;
   readonly guardrail_triggered?: boolean;
   /** @minLength 1 */
@@ -7790,6 +7792,8 @@ export interface AgentccRequestLogDetailApi {
   /** @minLength 1 */
   readonly error_message?: string;
   readonly cache_hit?: boolean;
+  readonly cache_status?: string;
+  readonly cache_similarity?: number;
   readonly fallback_used?: boolean;
   readonly guardrail_triggered?: boolean;
   /** @minLength 1 */
