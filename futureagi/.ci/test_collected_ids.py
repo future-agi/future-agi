@@ -417,7 +417,7 @@ class RuntimeSkipRulesTest(unittest.TestCase):
         # support, less the 3 the 18 Dec round-14 integration made run. Each is
         # under an exact, ticketed, owned and expiring rule.
         # The SIDECAR files' 2 skips are left out (see SIDECAR).
-        self.assertEqual(self.MEASURED["total"], 619)
+        self.assertEqual(self.MEASURED["total"], 620)
         self.assertEqual(
             sum(pair["tests"] for pair in self.MEASURED["pairs"]),
             self.MEASURED["total"],

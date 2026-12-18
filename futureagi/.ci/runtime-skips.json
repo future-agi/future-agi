@@ -241,6 +241,16 @@
   },
   {
     "files": {
+      "ee/usage/tests/test_ledger_openapi_contract.py": 1
+    },
+    "reason": "^Skipped:\\ could\\ not\\ import\\ 'agentcc\\.serializers\\.managed_models':\\ No\\ module\\ named\\ 'agentcc\\.serializers\\.managed_models'$",
+    "why": "Deferred managed-models slice: agentcc.serializers.managed_models has not landed yet on dev (agentcc.serializers.managed_credits is now present). 1 test measured in Backend CI.",
+    "issue": "TH-13800",
+    "owner": "ee usage",
+    "expires": "2027-01-06"
+  },
+  {
+    "files": {
       "ee/usage/tests/test_managed_credit_push_diagnostics.py": 2
     },
     "reason": "^Skipped:\\ could\\ not\\ import\\ 'agentcc\\.tests\\.test_managed_credits_api':\\ No\\ module\\ named\\ 'agentcc\\.tests\\.test_managed_credits_api'$",
