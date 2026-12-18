@@ -60,11 +60,9 @@ def backfill_queue_item_source_previews(
     docstring on why a cache warm-up must not break a deploy.
     """
     from model_hub.models.annotation_queues import QueueItem
-    from model_hub.utils.annotation_queue_experiment_results import (
-        resolve_source_preview,
-    )
     from model_hub.utils.annotation_queue_helpers import (
         CollectorSourceCache,
+        resolve_source_preview,
     )
     from tracer.services.clickhouse.v2.trajectory_hydration import (
         TrajectoryContentUnavailable,

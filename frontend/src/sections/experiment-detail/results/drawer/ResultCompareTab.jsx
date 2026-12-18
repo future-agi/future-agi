@@ -349,6 +349,7 @@ const ResultCompareTab = ({
                 aria-label="Diff vs"
                 sx={{
                   flexShrink: 0,
+
                 }}
               >
                 <ToggleButton value="off">Off</ToggleButton>
@@ -547,9 +548,7 @@ const ResultCompareTab = ({
           right={
             <Button
               size="small"
-              endIcon={
-                <Iconify icon="solar:arrow-right-up-linear" width={14} />
-              }
+              endIcon={<Iconify icon="solar:arrow-right-up-linear" width={14} />}
               onClick={() =>
                 navigate(
                   `/dashboard/develop/${datasetId}?tab=data&row=${row.example_id}&edit=expected`,
@@ -708,6 +707,9 @@ const ResultCompareTab = ({
               exclusive
               value={mode}
               onChange={(_, v) => v && setMode(v)}
+              sx={{
+
+              }}
             >
               <ToggleButton value="formatted">Formatted</ToggleButton>
               <ToggleButton value="raw">Raw</ToggleButton>
@@ -871,23 +873,7 @@ const ResultCompareTab = ({
           anchorEl={queueAnchor}
           onClose={() => setQueueAnchor(null)}
           sourceType="dataset_row"
-          sourceIds={[
-            row.row_id || row.legacy_row_id || row.id || row.example_id,
-          ].filter(Boolean)}
-          itemMetadata={{
-            example_id: row.example_id,
-            run_id: focusedRunId || runs?.[0]?.run_id || null,
-            experiment_id:
-              (runs || []).find((r) => r.run_id === focusedRunId)
-                ?.experiment_id ||
-              runs?.[0]?.experiment_id ||
-              null,
-            input: row.inputs ?? row.values ?? null,
-            output:
-              row.results?.[focusedRunId || runs?.[0]?.run_id]?.output ?? null,
-            scores:
-              row.results?.[focusedRunId || runs?.[0]?.run_id]?.scores ?? {},
-          }}
+          sourceIds={[row.row_id || row.legacy_row_id || row.id || row.example_id].filter(Boolean)}
           itemName="row"
           onSuccess={() => setQueueAnchor(null)}
         />

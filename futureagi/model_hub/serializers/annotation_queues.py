@@ -31,11 +31,6 @@ from model_hub.models.choices import (
 )
 from model_hub.models.develop_annotations import AnnotationsLabels
 from model_hub.serializers.scores import ScoreSerializer
-from model_hub.utils.annotation_queue_experiment_results import (
-    augment_experiment_result_preview,
-    resolve_source_content,
-    resolve_source_preview,
-)
 from model_hub.utils.annotation_queue_helpers import (
     FIELD_MAPPING,
     SOURCE_RECORDING_LIST_WALL_MS,
@@ -45,7 +40,9 @@ from model_hub.utils.annotation_queue_helpers import (
     duration_from_seconds,
     get_fk_field_name,
     render_source_cache,
+    resolve_source_content,
     resolve_source_object,
+    resolve_source_preview,
     source_preview_unavailable,
 )
 from tfc.utils.serializer_fields import JsonValueField
@@ -634,11 +631,7 @@ class QueueItemSerializer(serializers.ModelSerializer):
             error = unreadable.get(str(obj.pk))
             if error is not None:
                 return source_preview_unavailable(obj, error)
-        preview = (
-            augment_experiment_result_preview(obj, obj.source_preview)
-            if obj.source_preview
-            else resolve_source_preview(obj, ch_cache=ch_cache)
-        )
+        preview = obj.source_preview or resolve_source_preview(obj, ch_cache=ch_cache)
         if obj.source_type not in _RECORDING_GATED_SOURCE_TYPES:
             return preview
         # A span or trace preview quotes the start of the content, and a call
