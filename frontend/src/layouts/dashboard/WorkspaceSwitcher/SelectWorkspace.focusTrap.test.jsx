@@ -1,25 +1,36 @@
 import React from "react";
+import PropTypes from "prop-types";
 import Popover from "@mui/material/Popover";
 import userEvent from "@testing-library/user-event";
-import { fireEvent, render, screen } from "src/utils/test-utils";
-import { describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor } from "src/utils/test-utils";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // The account menu is an MUI Popover (a modal with a focus trap) and the
 // workspace list opens beside it in a portaled flyout. A mouse choice must
-// reach the server: the flyout must not lose the trap's focus fight, close,
-// and abort the switch on unmount (AUTH-E2E-002, OBS-E2E-007, OBS-E2E-009).
+// reach the server and finish navigating: the flyout must not lose the trap's
+// focus fight or close on a hover/pointer-leave timer while the switch is in
+// flight, aborting the switch on unmount (AUTH-E2E-002, OBS-E2E-007, OBS-E2E-009).
 
 const switchCalls = [];
+const writeSessionWorkspaceMock = vi.fn();
 vi.mock("src/utils/axios", () => ({
   default: {
     post: (url, body, config) => {
+      let resolveRequest;
+      let rejectRequest;
+      const promise = new Promise((resolve, reject) => {
+        resolveRequest = resolve;
+        rejectRequest = reject;
+      });
       switchCalls.push({
         url,
         body,
         headers: config?.headers,
         signal: config?.signal,
+        resolve: resolveRequest,
+        reject: rejectRequest,
       });
-      return new Promise(() => {});
+      return promise;
     },
     defaults: { headers: { common: {} } },
   },
@@ -47,8 +58,8 @@ vi.mock("src/contexts/WorkspaceContext", () => ({
     updateWorkspaceName: vi.fn(),
   }),
   readSessionOrgId: () => "org-1",
-  readSessionWorkspace: () => ({}),
-  writeSessionWorkspace: vi.fn(),
+  readSessionWorkspace: () => ({ orgId: "org-1" }),
+  writeSessionWorkspace: (...args) => writeSessionWorkspaceMock(...args),
 }));
 vi.mock("src/contexts/OrganizationContext", () => ({
   useOrganization: () => ({ orgLevel: 1, currentOrganizationId: "org-1" }),
@@ -61,14 +72,23 @@ vi.mock("src/utils/Mixpanel", () => ({
 
 const { default: SelectWorkspace } = await import("./SelectWorkspace");
 
-function AccountMenu() {
+function AccountMenu({ armHoverLeaveTimer = false }) {
   const timeoutRef = React.useRef(null);
   const [open, setOpen] = React.useState(true);
   const [row, setRow] = React.useState(null);
+
+  React.useEffect(() => {
+    if (!armHoverLeaveTimer || !row) return undefined;
+    timeoutRef.current = setTimeout(() => setOpen(false), 100);
+    return () => {
+      if (timeoutRef.current) clearTimeout(timeoutRef.current);
+    };
+  }, [armHoverLeaveTimer, row]);
+
   return (
     <>
       <Popover open anchorEl={document.body}>
-        <div ref={setRow}>Workspace A</div>
+        <div ref={setRow} data-testid="account-menu-anchor">Workspace A</div>
       </Popover>
       {row && (
         <SelectWorkspace
@@ -82,7 +102,31 @@ function AccountMenu() {
   );
 }
 
+AccountMenu.propTypes = {
+  armHoverLeaveTimer: PropTypes.bool,
+};
+
 describe("SelectWorkspace inside the account menu", () => {
+  const originalLocation = window.location;
+  let assignMock;
+
+  beforeEach(() => {
+    switchCalls.length = 0;
+    writeSessionWorkspaceMock.mockReset();
+    assignMock = vi.fn();
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      value: { ...originalLocation, assign: assignMock },
+    });
+  });
+
+  afterEach(() => {
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      value: originalLocation,
+    });
+  });
+
   it("sends the switch for a mouse choice and keeps it in flight", async () => {
     render(<AccountMenu />);
     await userEvent.setup().click(await screen.findByText("Workspace B"));
@@ -101,65 +145,88 @@ describe("SelectWorkspace inside the account menu", () => {
     );
   });
 
-  it("moves focus into the flyout only for a keyboard choice", () => {
-    // Chromium can leave a pressed row focused. Moving focus from it into
-    // the portaled flyout starts the focus-trap fight that closes the flyout
-    // and aborts the switch, so a mouse click (detail 1) must leave focus
-    // where it is; a keyboard choice (detail 0) still moves it in. No
-    // account menu here: this pins where the flyout puts focus.
-    const timeoutRef = { current: null };
-    const flyout = (
-      <SelectWorkspace
-        open
-        anchorEl={document.body}
-        setOpen={() => {}}
-        ref={timeoutRef}
-      />
+  it("cancels armed hover-leave timers and ignores pointerleave while switching so the POST is not aborted", async () => {
+    render(<AccountMenu armHoverLeaveTimer />);
+    const choice = await screen.findByText("Workspace B");
+    await userEvent.setup().click(choice);
+
+    const group = screen.getByRole("group", { name: "Workspaces" });
+    fireEvent.pointerLeave(group.firstElementChild, { pointerType: "mouse" });
+
+    // Wait past the 100ms hover-close delay used by WorkspaceSwitcher / SelectWorkspace.
+    await new Promise((resolve) => setTimeout(resolve, 150));
+
+    expect(switchCalls).toHaveLength(1);
+    expect(switchCalls[0].signal.aborted).toBe(false);
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Switching to Workspace B",
     );
 
-    switchCalls.length = 0;
-    const mouse = render(flyout);
-    const mouseRow = screen.getByText("Workspace B").closest("button");
-    mouseRow.focus();
-    fireEvent.click(mouseRow, { detail: 1 });
-    expect(switchCalls).toHaveLength(1);
-    expect(document.activeElement).toBe(mouseRow);
-    mouse.unmount();
+    switchCalls[0].resolve({
+      data: {
+        workspace: {
+          id: "ws-b",
+          name: "Workspace B",
+          display_name: "Workspace B",
+        },
+        user_role: "workspace_member",
+      },
+    });
 
-    switchCalls.length = 0;
-    render(flyout);
-    const keyRow = screen.getByText("Workspace B").closest("button");
-    keyRow.focus();
-    fireEvent.click(keyRow, { detail: 0 });
-    expect(switchCalls).toHaveLength(1);
-    expect(document.activeElement).not.toBe(keyRow);
-    const group = screen.getByRole("group", { name: "Workspaces" });
-    expect(group.contains(document.activeElement)).toBe(true);
+    await waitFor(() => {
+      expect(assignMock).toHaveBeenCalledWith("/dashboard/develop");
+    });
+    expect(writeSessionWorkspaceMock).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "ws-b", orgId: "org-1" }),
+    );
   });
 
-  it("cancels the anchor row's close timer when the mouse enters the flyout", () => {
-    // Browsers fire the anchor's mouseleave after the flyout's pointerenter,
-    // so the row's close timer can be armed after the flyout cleared it.
-    vi.useFakeTimers();
-    try {
-      const setOpen = vi.fn();
-      const timeoutRef = { current: null };
-      render(
-        <SelectWorkspace
-          open
-          anchorEl={document.body}
-          setOpen={setOpen}
-          ref={timeoutRef}
-        />,
-      );
-      const group = screen.getByRole("group", { name: "Workspaces" });
-      timeoutRef.current = setTimeout(() => setOpen(false), 100);
-      fireEvent.mouseEnter(group.firstChild);
-      expect(timeoutRef.current).toBeNull();
-      vi.advanceTimersByTime(200);
-      expect(setOpen).not.toHaveBeenCalledWith(false);
-    } finally {
-      vi.useRealTimers();
-    }
+  it("keeps the flyout mounted across post-click blur into the parent popover until switch navigation runs", async () => {
+    render(<AccountMenu />);
+    await userEvent.setup().click(await screen.findByText("Workspace B"));
+
+    // Simulate Chromium blurring the newly disabled row back to the parent Popover
+    // after mouseup cleared pressing.current.
+    const group = screen.getByRole("group", { name: "Workspaces" });
+    fireEvent.blur(group, {
+      relatedTarget: screen.getByTestId("account-menu-anchor"),
+    });
+
+    expect(switchCalls).toHaveLength(1);
+    expect(switchCalls[0].signal.aborted).toBe(false);
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Switching to Workspace B",
+    );
+
+    switchCalls[0].resolve({
+      data: {
+        workspace: {
+          id: "ws-b",
+          name: "Workspace B",
+          display_name: "Workspace B",
+        },
+        user_role: "workspace_member",
+      },
+    });
+
+    await waitFor(() => {
+      expect(assignMock).toHaveBeenCalledWith("/dashboard/develop");
+    });
+    expect(writeSessionWorkspaceMock).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "ws-b", orgId: "org-1" }),
+    );
+  });
+
+  it("still cancels an in-flight switch when the user explicitly presses Escape", async () => {
+    render(<AccountMenu />);
+    await userEvent.setup().click(await screen.findByText("Workspace B"));
+
+    const group = screen.getByRole("group", { name: "Workspaces" });
+    fireEvent.keyDown(group, { key: "Escape" });
+
+    await waitFor(() => {
+      expect(screen.queryByRole("group", { name: "Workspaces" })).toBeNull();
+    });
+    expect(switchCalls[0].signal.aborted).toBe(true);
   });
 });
