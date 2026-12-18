@@ -18963,6 +18963,59 @@ export const agentccGatewaysTestMcpTool = async (
   );
 };
 
+export type agentccGatewaysTestPlaygroundStreamResponse200 = {
+  data: GatewayPlaygroundTestResponseApi;
+  status: 200;
+};
+
+export type agentccGatewaysTestPlaygroundStreamResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccGatewaysTestPlaygroundStreamResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400>;
+};
+
+export type agentccGatewaysTestPlaygroundStreamResponseSuccess =
+  agentccGatewaysTestPlaygroundStreamResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccGatewaysTestPlaygroundStreamResponseError = (
+  | agentccGatewaysTestPlaygroundStreamResponse400
+  | agentccGatewaysTestPlaygroundStreamResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccGatewaysTestPlaygroundStreamResponse =
+  | agentccGatewaysTestPlaygroundStreamResponseSuccess
+  | agentccGatewaysTestPlaygroundStreamResponseError;
+
+export const getAgentccGatewaysTestPlaygroundStreamUrl = (id: string) => {
+  return `/agentcc/gateways/${id}/test-playground-stream/`;
+};
+
+/**
+ * Stream a real chat completion through the gateway as Server-Sent Events.
+ */
+export const agentccGatewaysTestPlaygroundStream = async (
+  id: string,
+  gatewayPlaygroundTestRequestApi: GatewayPlaygroundTestRequestApi,
+  options?: RequestInit,
+): Promise<agentccGatewaysTestPlaygroundStreamResponse> => {
+  return apiMutator<agentccGatewaysTestPlaygroundStreamResponse>(
+    getAgentccGatewaysTestPlaygroundStreamUrl(id),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(gatewayPlaygroundTestRequestApi),
+    },
+  );
+};
+
 export type agentccGatewaysTestPlaygroundResponse200 = {
   data: GatewayPlaygroundTestResponseApi;
   status: 200;

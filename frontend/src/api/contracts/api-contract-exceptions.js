@@ -68,7 +68,6 @@ export const API_CONTRACT_EXCEPTIONS = Object.freeze({
     reason: "Agent workspace session-exchange endpoint; backend PR pending.",
     next: NEXT_WORKSPACE_API_STEP,
   }),
-  "/agentcc/gateways/{id}/test-playground-stream/": GATEWAY_MODELS_LOGS,
   "/agentcc/managed-models/": GATEWAY_MODELS_LOGS,
   "/agentcc/managed-models/catalog/": GATEWAY_MODELS_LOGS,
   "/agentcc/gateways/{id}/mcp-served-tools/": GATEWAY_MCP,
