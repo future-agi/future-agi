@@ -4792,10 +4792,10 @@ def automation_rule_entitlement_check(rule, *, cache=None):
     if cache is not None and org_id in cache:
         return cache[org_id]
     try:
+        import tfc.ee_gates
         from model_hub.models.annotation_queues import AutomationRule
-        from tfc import ee_gates
 
-        get_entitlement_service = getattr(ee_gates, "get_entitlement_service", None)
+        get_entitlement_service = getattr(tfc.ee_gates, "get_entitlement_service", None)
         if get_entitlement_service is None:
             raise ImportError("entitlement service unavailable")
         entitlements = get_entitlement_service()

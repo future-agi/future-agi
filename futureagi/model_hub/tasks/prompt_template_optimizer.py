@@ -499,15 +499,29 @@ def get_topk_prompts(
     (_fail_run_without_retry); only a transient database error is left to
     retry. The raw error goes to the server log.
     """
-    optimize_dataset = OptimizeDataset.objects.filter(id=optim_obj_id).get()
-    if _stop_a_retry_after_model_calls(optimize_dataset):
+    optimize_dataset = OptimizeDataset.no_workspace_objects.filter(
+        id=optim_obj_id
+    ).first()
+    if optimize_dataset is not None and _stop_a_retry_after_model_calls(
+        optimize_dataset
+    ):
         return
     try:
         runner_data, eval_prompts = _runner_inputs(
             model_name, environment, version, metrics, start_date, end_date
         )
+    except _RunCannotGoOn as exc:
+        logger.warning(
+            "get_topk_prompts_cannot_start",
+            optim_obj_id=str(optim_obj_id),
+            reason=exc.message,
+        )
+        if optimize_dataset is not None:
+            optimize_dataset.mark_as_failed(exc.message)
+        return
     except Exception as exc:
-        _fail_run_without_retry(optimize_dataset, None, exc)
+        if optimize_dataset is not None:
+            _fail_run_without_retry(optimize_dataset, None, exc)
         raise
     runner_topk_optimizer(runner_data, eval_prompts, optim_obj_id)
 
