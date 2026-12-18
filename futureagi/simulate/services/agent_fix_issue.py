@@ -101,6 +101,7 @@ from simulate.services.evidence_import import (
     read_promotion_candidates,
     read_repeat_candidates,
     redraft_stale_cases,
+    require_import_production_scenarios_allowed,
     sources_awaiting_review,
 )
 from simulate.services.harness_agent_versions import advisory_xact_lock
@@ -554,8 +555,20 @@ def _drafting_blocker(evidence_import: EvidenceImport) -> HostedHarnessError | N
     return None
 
 
+def _production_scenarios_blocker(
+    evidence_import: EvidenceImport,
+) -> HostedHarnessError | None:
+    try:
+        require_import_production_scenarios_allowed(evidence_import)
+    except HostedHarnessError as exc:
+        return exc
+    return None
+
+
 def _import_refusal(evidence_import: EvidenceImport) -> HostedHarnessError | None:
     """What refuses Run Epoch from an import before its job exists, in order."""
+    if blocked := _production_scenarios_blocker(evidence_import):
+        return blocked
     if blocked := _drafting_blocker(evidence_import):
         return blocked
     if import_open_job(evidence_import) is not None:
@@ -570,7 +583,8 @@ def import_epoch_blocker(evidence_import: EvidenceImport) -> HostedHarnessError 
     """Why Run Epoch cannot start from an import's review now; None when it can.
     Read from the database only, as the review polls it."""
     return (
-        _drafting_blocker(evidence_import)
+        _production_scenarios_blocker(evidence_import)
+        or _drafting_blocker(evidence_import)
         or environment_blocker(evidence_import.environment)
         or _active_epoch_refusal(evidence_import.environment)
         or _nothing_to_run(evidence_import)
@@ -606,7 +620,14 @@ def run_import_epoch(
     can be asked again; drafts made on an environment that changed since wait to
     be drafted again, and every other case stays."""
     # Reject a blocked import before reading the repository; recheck under the lock.
-    if blocked := _import_refusal(evidence_import):
+    fresh = (
+        EvidenceImport.no_workspace_objects.select_related(
+            "environment__workspace", "project"
+        )
+        .filter(id=evidence_import.id)
+        .first()
+    )
+    if blocked := _import_refusal(fresh or evidence_import):
         raise blocked
     # A new job waits for review only while a case can run.
     if not runnable_cases(evidence_import).exists():
@@ -620,9 +641,11 @@ def run_import_epoch(
             # The environment, then the import, then the job: start_next_batch
             # takes the first two in this order.
             lock_import_environment(evidence_import.environment_id)
-            locked = EvidenceImport.no_workspace_objects.select_for_update(
-                of=("self",)
-            ).get(id=evidence_import.id)
+            locked = (
+                EvidenceImport.no_workspace_objects.select_for_update(of=("self",))
+                .select_related("environment__workspace", "project")
+                .get(id=evidence_import.id)
+            )
             if blocked := _import_refusal(locked):
                 raise blocked
             job = AgentFixIssueJob.no_workspace_objects.create(
