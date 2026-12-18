@@ -222,6 +222,7 @@ const GatewayOverviewSection = () => {
 
       <RequestLoggingOffBanner
         logging={gatewayConfig?.data?.logging}
+        storageMode={gatewayConfig?.data?.gateway_log_storage_mode}
         sx={{ mb: 3 }}
       />
 
