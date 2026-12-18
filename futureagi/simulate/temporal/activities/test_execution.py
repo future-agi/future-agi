@@ -79,7 +79,7 @@ async def setup_test_execution(input: SetupTestInput) -> SetupTestOutput:
         ).select_related("dataset", "simulator_agent")
 
         async for scenario in scenarios:
-            scenario_dict = {
+            scenario_dict: dict[str, Any] = {
                 "id": str(scenario.id),
                 "name": scenario.name,
                 "dataset_id": str(scenario.dataset_id) if scenario.dataset_id else None,
