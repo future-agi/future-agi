@@ -1,17 +1,17 @@
 import React, { useCallback } from "react";
 import PropTypes from "prop-types";
 import { Box, IconButton, Stack, Typography } from "@mui/material";
+import { useTheme } from "@mui/material/styles";
 import Iconify from "src/components/iconify";
 import { enqueueSnackbar } from "notistack";
+import { statusColors } from "src/utils/runStatus";
 
-const LINE_BG = {
-  added: "rgba(34, 154, 22, 0.12)",
-  removed: "rgba(183, 33, 54, 0.12)",
-  unchanged: "transparent",
-  filler: "transparent",
-};
+const LINE_ROLE = { added: "success", removed: "danger" };
 
 function DiffPane({ title, lines, testId }) {
+  const theme = useTheme();
+  const lineBg = (type) =>
+    LINE_ROLE[type] ? statusColors(theme, LINE_ROLE[type]).bg : "transparent";
   return (
     <Box
       data-testid={testId}
@@ -47,8 +47,7 @@ function DiffPane({ title, lines, testId }) {
           flex: 1,
           overflow: "auto",
           fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
-          fontSize: 11,
-          lineHeight: 1.6,
+          typography: "s3",
           maxHeight: 260,
         }}
       >
@@ -59,7 +58,7 @@ function DiffPane({ title, lines, testId }) {
             key={`${line.lineNumber ?? "g"}-${index}`}
             sx={{
               display: "flex",
-              bgcolor: LINE_BG[line.type] || "transparent",
+              bgcolor: lineBg(line.type),
               px: 1,
             }}
           >
@@ -105,7 +104,11 @@ export default function SaveAgentCodeTab({
   totals = { added: 0, removed: 0 },
   perNode = [],
   hasBaseline = false,
+  modifiedTitle = "Modified",
 }) {
+  const theme = useTheme();
+  const added = statusColors(theme, "success");
+  const removed = statusColors(theme, "danger");
   const handleCopy = useCallback(async () => {
     try {
       await navigator.clipboard.writeText(currentJson);
@@ -161,7 +164,7 @@ export default function SaveAgentCodeTab({
           color="text.secondary"
           data-testid="save-code-empty"
         >
-          Nothing to compare yet. The current draft is shown on the right.
+          The earlier version has no nodes.
         </Typography>
       ) : null}
 
@@ -172,7 +175,7 @@ export default function SaveAgentCodeTab({
           testId="save-code-original"
         />
         <DiffPane
-          title="Modified"
+          title={modifiedTitle}
           lines={aligned.right}
           testId="save-code-modified"
         />
@@ -185,8 +188,8 @@ export default function SaveAgentCodeTab({
             sx={{
               p: 1.25,
               borderRadius: 1,
-              bgcolor: "rgba(34, 154, 22, 0.12)",
-              color: "success.dark",
+              bgcolor: added.bg,
+              color: added.fg,
             }}
           >
             <Typography variant="subtitle2" data-testid="save-code-added-total">
@@ -197,8 +200,8 @@ export default function SaveAgentCodeTab({
             sx={{
               p: 1.25,
               borderRadius: 1,
-              bgcolor: "rgba(183, 33, 54, 0.12)",
-              color: "error.dark",
+              bgcolor: removed.bg,
+              color: removed.fg,
             }}
           >
             <Typography
@@ -221,13 +224,13 @@ export default function SaveAgentCodeTab({
                 </Typography>
                 <Typography variant="caption">
                   {node.added ? (
-                    <Box component="span" sx={{ color: "success.dark" }}>
+                    <Box component="span" sx={{ color: added.fg }}>
                       +{node.added}
                     </Box>
                   ) : null}
                   {node.added && node.removed ? " " : null}
                   {node.removed ? (
-                    <Box component="span" sx={{ color: "error.dark" }}>
+                    <Box component="span" sx={{ color: removed.fg }}>
                       -{node.removed}
                     </Box>
                   ) : null}
@@ -265,4 +268,5 @@ SaveAgentCodeTab.propTypes = {
     }),
   ),
   hasBaseline: PropTypes.bool,
+  modifiedTitle: PropTypes.string,
 };

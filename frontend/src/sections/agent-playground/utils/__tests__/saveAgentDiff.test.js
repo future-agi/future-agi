@@ -5,13 +5,11 @@ import {
   buildDefinitionDocument,
   classifySaveChanges,
   countLineChanges,
+  defaultDerivesPorts,
   definitionToJson,
-  flattenGraphVersions,
+  describeConfigChange,
   pairNodesByName,
-  pickBaselineVersion,
 } from "../saveAgentDiff";
-import { buildVersionPayload } from "../versionPayloadUtils";
-import { NODE_TYPES, VERSION_STATUS } from "../constants";
 
 function node(id, name, extra = {}) {
   return {
@@ -135,74 +133,40 @@ describe("classifySaveChanges", () => {
     expect(result.entries[0].status).toBe(CHANGE_STATUS.UNCHANGED);
   });
 
-  it("treats an unedited prompt node as unchanged across GET vs payload shapes", () => {
-    const previous = snapshot(
-      [
+  it("treats an unedited prompt node as unchanged across two version details", () => {
+    const detailNode = (id, promptVersionId, templateVersion) => ({
+      id,
+      name: "Prompt node",
+      type: "atomic",
+      node_template_id: "tpl-prompt",
+      config: {},
+      ports: [
         {
-          id: "old-prompt",
-          name: "Prompt node",
-          type: "atomic",
-          node_template_id: "tpl-prompt",
-          prompt_template: {
-            model: "gpt-4",
-            messages: [
-              { role: "system", content: "You are a helpful assistant" },
-            ],
-            template_format: "f-string",
-            variable_names: [],
-            metadata: {},
-            is_draft: false,
-            template_version: 1,
-            response_schema: null,
-            response_format: "text",
-          },
+          id: `${id}-out`,
+          key: "response",
+          display_name: "response",
+          direction: "output",
+          data_schema: {},
         },
       ],
-      [],
-    );
-    const currentPayload = buildVersionPayload(
-      [
-        {
-          id: "new-prompt",
-          type: NODE_TYPES.LLM_PROMPT,
-          position: { x: 0, y: 0 },
-          data: {
-            label: "Prompt node",
-            node_template_id: "tpl-prompt",
-            config: {
-              modelConfig: {
-                model: "gpt-4",
-                modelDetail: {
-                  modelName: "GPT-4",
-                  logoUrl: "",
-                  providers: "openai",
-                  isAvailable: true,
-                },
-                responseFormat: "text",
-                toolChoice: "auto",
-                tools: [],
-              },
-              messages: [
-                {
-                  id: "msg-0",
-                  role: "system",
-                  content: [
-                    { type: "text", text: "You are a helpful assistant" },
-                  ],
-                },
-              ],
-            },
-          },
-        },
-      ],
-      [],
-    );
-    const result = classifySaveChanges({
-      previousSnapshot: previous,
-      currentSnapshot: {
-        nodes: currentPayload.nodes,
-        connections: currentPayload.node_connections,
+      prompt_template: {
+        prompt_version_id: promptVersionId,
+        model: "gpt-4",
+        messages: [{ role: "system", content: "You are a helpful assistant" }],
+        template_format: "mustache",
+        variable_names: [],
+        metadata: {},
+        is_draft: false,
+        template_version: templateVersion,
+        response_schema: null,
+        response_format: "text",
+        tool_choice: null,
+        frequency_penalty: null,
       },
+    });
+    const result = classifySaveChanges({
+      previousSnapshot: { nodes: [detailNode("old", "pv-1", 1)] },
+      currentSnapshot: { nodes: [detailNode("new", "pv-2", 2)] },
     });
     expect(result.entries).toHaveLength(1);
     expect(result.entries[0].status).toBe(CHANGE_STATUS.UNCHANGED);
@@ -224,50 +188,6 @@ describe("classifySaveChanges", () => {
     );
     expect(research.added).toBeGreaterThan(0);
     expect(research.removed).toBe(0);
-  });
-});
-
-describe("pickBaselineVersion", () => {
-  const versions = [
-    { id: "draft-1", status: VERSION_STATUS.DRAFT, created_at: "2026-09-04" },
-    { id: "active-1", status: VERSION_STATUS.ACTIVE, created_at: "2026-09-03" },
-    { id: "old-1", status: VERSION_STATUS.INACTIVE, created_at: "2026-09-01" },
-  ];
-
-  it("uses the latest non-draft when the current version is a draft", () => {
-    const baseline = pickBaselineVersion(versions, {
-      version_id: "draft-1",
-      is_draft: true,
-    });
-    expect(baseline.id).toBe("active-1");
-  });
-
-  it("uses the current version when it is already saved", () => {
-    const baseline = pickBaselineVersion(versions, {
-      version_id: "active-1",
-      is_draft: false,
-    });
-    expect(baseline.id).toBe("active-1");
-  });
-
-  it("returns null for a first-ever draft", () => {
-    const baseline = pickBaselineVersion(
-      [{ id: "draft-1", status: VERSION_STATUS.DRAFT }],
-      { version_id: "draft-1", is_draft: true },
-    );
-    expect(baseline).toBeNull();
-  });
-});
-
-describe("flattenGraphVersions", () => {
-  it("flattens infinite-query pages", () => {
-    const flat = flattenGraphVersions({
-      pages: [
-        { data: { result: { versions: [{ id: "v1" }] } } },
-        { data: { result: { versions: [{ id: "v2" }] } } },
-      ],
-    });
-    expect(flat.map((v) => v.id)).toEqual(["v1", "v2"]);
   });
 });
 
@@ -304,5 +224,171 @@ describe("countLineChanges", () => {
     const { added, removed } = countLineChanges("a\nb\n", "a\nc\n");
     expect(added).toBe(1);
     expect(removed).toBe(1);
+  });
+});
+
+// Generic nodes as the version detail API serves them.
+function genericNode(id, name, config, ports = []) {
+  return { id, name, type: "atomic", config, prompt_template: null, ports };
+}
+
+const branchPort = (name) => ({
+  id: `p-${name}`,
+  key: name,
+  display_name: name,
+  direction: "output",
+  data_schema: {},
+});
+
+describe("generic node config", () => {
+  it("marks a config-only edit as updated and names the changed paths", () => {
+    const previous = snapshot([
+      genericNode("a", "Router", { branches: [{ id: "b1", label: "Refund" }] }),
+    ]);
+    const current = snapshot([
+      genericNode("z", "Router", { branches: [{ id: "b1", label: "Return" }] }),
+    ]);
+    const result = classifySaveChanges({
+      previousSnapshot: previous,
+      currentSnapshot: current,
+    });
+    expect(result.entries[0].status).toBe(CHANGE_STATUS.UPDATED);
+    expect(result.entries[0].description).toMatch(/^Config changed: /);
+    expect(result.entries[0].description).toContain("label");
+    expect(result.currentJson).toContain('"Return"');
+    expect(result.previousJson).toContain('"Refund"');
+  });
+
+  it("keeps an unchanged config as no changes", () => {
+    const config = { timeout_ms: 1000 };
+    const result = classifySaveChanges({
+      previousSnapshot: snapshot([genericNode("a", "Code", config)]),
+      currentSnapshot: snapshot([genericNode("b", "Code", { ...config })]),
+    });
+    expect(result.entries[0].status).toBe(CHANGE_STATUS.UNCHANGED);
+  });
+
+  it("skips server-derived ports, so a port id or order change is no diff", () => {
+    const result = classifySaveChanges({
+      previousSnapshot: snapshot([
+        genericNode("a", "Router", { n: 2 }, [branchPort("refund")]),
+      ]),
+      currentSnapshot: snapshot([
+        genericNode("b", "Router", { n: 2 }, [
+          branchPort("refund"),
+          branchPort("else"),
+        ]),
+      ]),
+    });
+    expect(result.entries[0].status).toBe(CHANGE_STATUS.UNCHANGED);
+    expect(result.currentJson).not.toContain('"else"');
+  });
+
+  it("takes an injected derivesPorts predicate", () => {
+    const result = classifySaveChanges({
+      previousSnapshot: snapshot([
+        genericNode("a", "Router", { n: 2 }, [branchPort("refund")]),
+      ]),
+      currentSnapshot: snapshot([
+        genericNode("b", "Router", { n: 2 }, [branchPort("else")]),
+      ]),
+      derivesPorts: () => false,
+    });
+    expect(result.entries[0].status).toBe(CHANGE_STATUS.UPDATED);
+    expect(result.entries[0].description).toBe("Ports changed");
+  });
+
+  it("defaultDerivesPorts follows the flag, then the node kind", () => {
+    expect(defaultDerivesPorts({ derives_ports: true })).toBe(true);
+    expect(
+      defaultDerivesPorts({ derives_ports: false, config: { a: 1 } }),
+    ).toBe(false);
+    expect(defaultDerivesPorts(genericNode("a", "A", { a: 1 }))).toBe(true);
+    expect(defaultDerivesPorts(genericNode("a", "A", {}))).toBe(false);
+    expect(defaultDerivesPorts(node("a", "Prompt"))).toBe(false);
+    expect(defaultDerivesPorts({ type: "subgraph", config: { a: 1 } })).toBe(
+      false,
+    );
+  });
+
+  it("keeps prompt node bodies free of config", () => {
+    const result = classifySaveChanges({
+      previousSnapshot: snapshot([{ ...node("a", "P"), config: { x: 1 } }]),
+      currentSnapshot: snapshot([{ ...node("b", "P"), config: { x: 2 } }]),
+    });
+    expect(result.entries[0].status).toBe(CHANGE_STATUS.UNCHANGED);
+  });
+});
+
+describe("connection ports", () => {
+  const nodes = (suffix) => [
+    genericNode(`r${suffix}`, "Router", { n: 1 }),
+    node(`t${suffix}`, "Refund step"),
+  ];
+
+  it("reroutes when only the branch of a connection changes", () => {
+    const result = classifySaveChanges({
+      previousSnapshot: snapshot(nodes("1"), [
+        {
+          source_node_id: "r1",
+          target_node_id: "t1",
+          source_port_name: "refund",
+        },
+      ]),
+      currentSnapshot: snapshot(nodes("2"), [
+        {
+          source_node_id: "r2",
+          target_node_id: "t2",
+          source_port_name: "else",
+        },
+      ]),
+    });
+    const byName = Object.fromEntries(
+      result.entries.map((e) => [e.name, e.status]),
+    );
+    expect(byName.Router).toBe(CHANGE_STATUS.REROUTED);
+    expect(byName["Refund step"]).toBe(CHANGE_STATUS.REROUTED);
+    expect(result.currentDocument.connections).toEqual([
+      { from: "Router", to: "Refund step", port: "else" },
+    ]);
+  });
+
+  it("omits the port key when the connection has none", () => {
+    const doc = buildDefinitionDocument(
+      snapshot(nodes("1"), [{ source_node_id: "r1", target_node_id: "t1" }]),
+    );
+    expect(doc.connections).toEqual([{ from: "Router", to: "Refund step" }]);
+  });
+});
+
+describe("prompt settings", () => {
+  it("counts a penalty change as a model settings change", () => {
+    const withPenalty = (value) => ({
+      model: "gpt-4",
+      messages: [{ role: "system", content: "hi" }],
+      frequency_penalty: value,
+    });
+    const result = classifySaveChanges({
+      previousSnapshot: snapshot([
+        node("a", "P", { prompt_template: withPenalty(0) }),
+      ]),
+      currentSnapshot: snapshot([
+        node("b", "P", { prompt_template: withPenalty(0.5) }),
+      ]),
+    });
+    expect(result.entries[0].status).toBe(CHANGE_STATUS.UPDATED);
+    expect(result.entries[0].description).toBe("Model settings changed");
+  });
+});
+
+describe("describeConfigChange", () => {
+  it("returns null for equal configs", () => {
+    expect(describeConfigChange({ a: 1 }, { a: 1 })).toBeNull();
+  });
+
+  it("lists at most three paths", () => {
+    expect(describeConfigChange({}, { a: 1, b: 2, c: 3, d: 4, e: 5 })).toBe(
+      "Config changed: a, b, c and 2 more",
+    );
   });
 });

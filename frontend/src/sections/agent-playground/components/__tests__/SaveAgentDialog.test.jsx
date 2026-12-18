@@ -8,10 +8,10 @@ import { useAgentPlaygroundStore } from "../../store";
 import { NODE_TYPES } from "../../utils/constants";
 
 const mockSaveAgent = vi.fn();
-let mockVersionsData = null;
-let mockBaselineDetail = null;
-let mockVersionsLoading = false;
-let mockBaselineLoading = false;
+// Version details by id; an Error value makes that query fail.
+let mockDetails = {};
+const mockRefetch = vi.fn();
+const mockDetailCalls = [];
 
 vi.mock("src/api/agent-playground/agent-playground", () => ({
   useSaveDraftVersion: (options = {}) => ({
@@ -30,14 +30,17 @@ vi.mock("src/api/agent-playground/agent-playground", () => ({
     },
     isPending: false,
   }),
-  useGetGraphVersions: () => ({
-    data: mockVersionsData,
-    isLoading: mockVersionsLoading,
-  }),
-  useGetVersionDetail: () => ({
-    data: mockBaselineDetail,
-    isLoading: mockBaselineLoading,
-  }),
+  useGetVersionDetail: (graphId, versionId, { enabled = true } = {}) => {
+    mockDetailCalls.push({ versionId, enabled });
+    const value = enabled && versionId ? mockDetails[versionId] : undefined;
+    const isError = value instanceof Error;
+    return {
+      data: isError ? undefined : value,
+      isFetching: false,
+      isError,
+      refetch: mockRefetch,
+    };
+  },
 }));
 
 vi.mock("../../hooks/useCanEditAgent", () => ({
@@ -158,32 +161,10 @@ describe("SaveAgentDialog changelog", () => {
     vi.clearAllMocks();
     useAgentPlaygroundStore.getState().reset();
     mockSaveAgent.mockClear();
-    mockVersionsLoading = false;
-    mockBaselineLoading = false;
-    mockVersionsData = {
-      pages: [
-        {
-          data: {
-            result: {
-              versions: [
-                {
-                  id: "draft-1",
-                  status: "draft",
-                  created_at: "2026-09-04T00:00:00Z",
-                },
-                {
-                  id: "active-1",
-                  status: "active",
-                  created_at: "2026-09-03T00:00:00Z",
-                },
-              ],
-            },
-          },
-        },
-      ],
-    };
-    mockBaselineDetail = {
+    mockDetailCalls.length = 0;
+    const baseDetail = {
       id: "active-1",
+      status: "active",
       nodes: [
         {
           id: "old-prompt",
@@ -210,6 +191,38 @@ describe("SaveAgentDialog changelog", () => {
       node_connections: [
         { source_node_id: "old-prompt", target_node_id: "old-research" },
       ],
+    };
+    const draftDetail = {
+      id: "draft-1",
+      status: "draft",
+      base_version: { id: "active-1", version_number: 1 },
+      nodes: [
+        {
+          id: "n-prompt",
+          name: "Prompt node",
+          type: "atomic",
+          prompt_template: {
+            model: "gpt-4",
+            messages: [{ role: "system", content: "new instructions" }],
+          },
+        },
+        {
+          id: "n-research",
+          name: "Research Agent",
+          type: "subgraph",
+          ref_graph_version_id: "ref-1",
+        },
+      ],
+      node_connections: [
+        { source_node_id: "n-prompt", target_node_id: "n-research" },
+      ],
+    };
+    // An older version the "latest saved" guess would have picked.
+    const newerActive = { ...baseDetail, id: "active-2", nodes: [] };
+    mockDetails = {
+      "active-1": baseDetail,
+      "active-2": newerActive,
+      "draft-1": draftDetail,
     };
     seedAgent();
   });
@@ -264,26 +277,53 @@ describe("SaveAgentDialog changelog", () => {
     expect(screen.getByTestId("save-code-modified")).toBeInTheDocument();
   });
 
-  it("does not break when there is no previous version", () => {
-    mockVersionsData = {
-      pages: [
-        {
-          data: {
-            result: {
-              versions: [{ id: "draft-1", status: "draft" }],
-            },
-          },
-        },
-      ],
-    };
-    mockBaselineDetail = null;
+  it("diffs the draft against its base_version, not the latest version", () => {
     renderDialog();
-    expect(screen.getByTestId("save-changelog-list")).toBeInTheDocument();
+    const fetched = mockDetailCalls
+      .filter((call) => call.enabled)
+      .map((call) => call.versionId);
+    expect(fetched).toContain("active-1");
+    expect(fetched).not.toContain("active-2");
+  });
+
+  it("shows no earlier version when the draft has no base", () => {
+    mockDetails["draft-1"] = {
+      ...mockDetails["draft-1"],
+      base_version: null,
+    };
+    renderDialog();
+    expect(screen.getByTestId("save-agent-diff-no-base")).toHaveTextContent(
+      "No earlier version to compare",
+    );
+    expect(screen.queryByTestId("save-changelog-list")).not.toBeInTheDocument();
+  });
+
+  it("shows preview unavailable with a retry when the base fails to load", () => {
+    mockDetails["active-1"] = new Error("boom");
+    renderDialog();
+    expect(screen.getByTestId("save-agent-diff-error")).toHaveTextContent(
+      "Preview unavailable",
+    );
+    expect(screen.queryByText("Created")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /retry/i }));
+    expect(mockRefetch).toHaveBeenCalled();
+  });
+
+  it("compares a saved version with itself", () => {
+    seedAgent({ isDraft: false });
+    useAgentPlaygroundStore.setState((state) => ({
+      currentAgent: { ...state.currentAgent, version_id: "active-1" },
+    }));
+    renderDialog();
     expect(
       screen.getByTestId("save-changelog-badge-Prompt node"),
-    ).toHaveTextContent("Created");
-    fireEvent.click(screen.getByTestId("save-agent-tab-code"));
-    expect(screen.getByTestId("save-code-empty")).toBeInTheDocument();
+    ).toHaveTextContent("No changes");
+  });
+
+  it("does not fetch while closed", () => {
+    useAgentPlaygroundStore.setState({ openSaveAgentDialog: false });
+    renderDialog();
+    expect(mockDetailCalls.every((call) => !call.enabled)).toBe(true);
   });
 
   it("saves a draft with the same payload shape as before", async () => {

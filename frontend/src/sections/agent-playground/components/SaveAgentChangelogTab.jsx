@@ -1,32 +1,18 @@
 import React from "react";
 import PropTypes from "prop-types";
-import { Box, Chip, Stack, Typography } from "@mui/material";
+import { Box, Stack, Typography } from "@mui/material";
 import SvgColor from "src/components/svg-color";
+import StatusBadge from "src/components/status-badge";
 import { fToNow } from "src/utils/format-time";
 import { NODE_TYPE_CONFIG, NODE_TYPES } from "../utils/constants";
 import { CHANGE_STATUS, CHANGE_STATUS_LABEL } from "../utils/saveAgentDiff";
 
-const STATUS_SX = {
-  [CHANGE_STATUS.CREATED]: {
-    color: "success.dark",
-    bgcolor: "success.lighter",
-  },
-  [CHANGE_STATUS.UPDATED]: {
-    color: "info.dark",
-    bgcolor: "info.lighter",
-  },
-  [CHANGE_STATUS.DELETED]: {
-    color: "error.dark",
-    bgcolor: "error.lighter",
-  },
-  [CHANGE_STATUS.REROUTED]: {
-    color: "primary.dark",
-    bgcolor: "primary.lighter",
-  },
-  [CHANGE_STATUS.UNCHANGED]: {
-    color: "text.secondary",
-    bgcolor: "action.hover",
-  },
+const STATUS_ROLE = {
+  [CHANGE_STATUS.CREATED]: "success",
+  [CHANGE_STATUS.UPDATED]: "info",
+  [CHANGE_STATUS.DELETED]: "danger",
+  [CHANGE_STATUS.REROUTED]: "warning",
+  [CHANGE_STATUS.UNCHANGED]: "neutral",
 };
 
 function nodeIconSrc(type) {
@@ -44,7 +30,7 @@ export default function SaveAgentChangelogTab({ entries = [] }) {
         color="text.secondary"
         data-testid="save-changelog-empty"
       >
-        Nothing to compare yet. This save will create the first version.
+        This version has no nodes.
       </Typography>
     );
   }
@@ -56,8 +42,6 @@ export default function SaveAgentChangelogTab({ entries = [] }) {
       sx={{ maxHeight: 320, overflowY: "auto", pr: 0.5 }}
     >
       {entries.map((entry) => {
-        const statusSx =
-          STATUS_SX[entry.status] || STATUS_SX[CHANGE_STATUS.UNCHANGED];
         const timeLabel = entry.occurredAt ? fToNow(entry.occurredAt) : "";
         return (
           <Stack
@@ -95,17 +79,13 @@ export default function SaveAgentChangelogTab({ entries = [] }) {
                 <Typography variant="subtitle2" noWrap>
                   {entry.name}
                 </Typography>
-                <Chip
-                  size="small"
+                <StatusBadge
+                  size="sm"
+                  variant="badge"
+                  dot={false}
+                  role={STATUS_ROLE[entry.status] || "neutral"}
                   label={CHANGE_STATUS_LABEL[entry.status] || entry.status}
                   data-testid={`save-changelog-badge-${entry.name}`}
-                  sx={{
-                    height: 20,
-                    fontSize: 11,
-                    fontWeight: 600,
-                    ...statusSx,
-                    "& .MuiChip-label": { px: 0.75 },
-                  }}
                 />
                 {timeLabel ? (
                   <Typography variant="caption" color="text.secondary">

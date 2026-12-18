@@ -1,9 +1,7 @@
 import { diffLines } from "diff";
-import { VERSION_STATUS } from "./constants";
-import {
-  buildVersionPayload,
-  parseVersionResponse,
-} from "./versionPayloadUtils";
+import { jsonDiff } from "src/sections/common/Values/jsonDiff";
+import { API_NODE_TYPES } from "./constants";
+import { buildVersionPayload } from "./versionPayloadUtils";
 
 export const CHANGE_STATUS = {
   CREATED: "created",
@@ -58,6 +56,31 @@ function targetId(connection) {
   return connection?.target_node_id || connection?.targetNodeId;
 }
 
+function sourcePortName(connection) {
+  return connection?.source_port_name ?? connection?.sourcePortName ?? null;
+}
+
+function nodeConfig(node) {
+  const config = node?.config;
+  if (!config || typeof config !== "object" || Array.isArray(config)) {
+    return null;
+  }
+  return Object.keys(config).length > 0 ? config : null;
+}
+
+/**
+ * True when the server derives this node's ports from its `config`, so a
+ * port diff would only repeat the config diff. LLM prompt and agent nodes
+ * keep their ports.
+ */
+export function defaultDerivesPorts(node = {}) {
+  if (typeof node.derives_ports === "boolean") return node.derives_ports;
+  if (typeof node.derivesPorts === "boolean") return node.derivesPorts;
+  if (node.type === API_NODE_TYPES.SUBGRAPH) return false;
+  if (node.prompt_template || node.promptTemplate) return false;
+  return nodeConfig(node) !== null;
+}
+
 function normalizeMessageContent(content) {
   if (typeof content === "string") {
     return [{ type: "text", text: content }];
@@ -93,6 +116,8 @@ export function canonicalPromptTemplate(prompt) {
     temperature: prompt.temperature ?? null,
     max_tokens: prompt.max_tokens ?? null,
     top_p: prompt.top_p ?? null,
+    frequency_penalty: prompt.frequency_penalty ?? null,
+    presence_penalty: prompt.presence_penalty ?? null,
     tools: prompt.tools || [],
     tool_choice: prompt.tool_choice || prompt.toolChoice || "",
   };
@@ -110,7 +135,10 @@ function canonicalPorts(ports = []) {
 /**
  * Strip identity/layout so a remapped draft can be compared with the last save.
  */
-export function canonicalNodeBody(node = {}) {
+export function canonicalNodeBody(
+  node = {},
+  { derivesPorts = defaultDerivesPorts } = {},
+) {
   const body = {
     name: nodeName(node),
     type: node.type || null,
@@ -119,7 +147,13 @@ export function canonicalNodeBody(node = {}) {
   if (templateId != null) body.node_template_id = templateId;
   const prompt = node.prompt_template || node.promptTemplate;
   if (prompt) body.prompt_template = canonicalPromptTemplate(prompt);
-  if (Array.isArray(node.ports) && node.ports.length > 0) {
+  const config = nodeConfig(node);
+  if (config && !prompt) body.config = config;
+  if (
+    Array.isArray(node.ports) &&
+    node.ports.length > 0 &&
+    !derivesPorts(node)
+  ) {
     body.ports = canonicalPorts(node.ports);
   }
   const refVersion = node.ref_graph_version_id ?? node.refGraphVersionId;
@@ -160,11 +194,9 @@ export function toComparableSnapshot(source = {}) {
   if (nodes.some((node) => node?.data != null) || edges.length > 0) {
     return toGraphSnapshot(buildVersionPayload(nodes, edges));
   }
-  const parsed = parseVersionResponse({
-    nodes,
-    node_connections: connections,
-  });
-  return toGraphSnapshot(buildVersionPayload(parsed.nodes, parsed.edges));
+  // API version detail: compare as served, so `config` and connection ports
+  // are kept.
+  return { nodes, connections };
 }
 
 function idToNameMap(nodes = []) {
@@ -176,12 +208,18 @@ function namedConnections(snapshot) {
   return (snapshot.connections || []).map((connection) => {
     const fromId = sourceId(connection);
     const toId = targetId(connection);
-    return {
+    const named = {
       from: names.get(fromId) || fromId,
       to: names.get(toId) || toId,
     };
+    const port = sourcePortName(connection);
+    if (port) named.port = port;
+    return named;
   });
 }
+
+const connectionKey = (connection) =>
+  `${connection.from}\0${connection.port || ""}\0${connection.to}`;
 
 function incidentConnectionSet(snapshot, name) {
   return new Set(
@@ -189,7 +227,7 @@ function incidentConnectionSet(snapshot, name) {
       .filter(
         (connection) => connection.from === name || connection.to === name,
       )
-      .map((connection) => `${connection.from}\0${connection.to}`),
+      .map(connectionKey),
   );
 }
 
@@ -241,6 +279,20 @@ export function pairNodesByName(previousNodes = [], currentNodes = []) {
   return { pairs, created, deleted };
 }
 
+const MAX_LISTED_PATHS = 3;
+
+/** "Config changed: branches, timeout_ms" from a jsonDiff of two configs. */
+export function describeConfigChange(previousConfig, currentConfig) {
+  const { changes } = jsonDiff(previousConfig || {}, currentConfig || {}, {
+    arrayMatch: "key",
+  });
+  if (changes.length === 0) return null;
+  const paths = [...new Set(changes.map((change) => change.path))];
+  const listed = paths.slice(0, MAX_LISTED_PATHS).join(", ");
+  const more = paths.length - MAX_LISTED_PATHS;
+  return `Config changed: ${listed}${more > 0 ? ` and ${more} more` : ""}`;
+}
+
 function describeUpdated(previousBody, currentBody) {
   const prevPrompt = JSON.stringify(
     sortKeys(previousBody.prompt_template || null),
@@ -268,6 +320,11 @@ function describeUpdated(previousBody, currentBody) {
   if (previousBody.type !== currentBody.type) {
     return "Node type changed";
   }
+  const configSummary = describeConfigChange(
+    previousBody.config,
+    currentBody.config,
+  );
+  if (configSummary) return configSummary;
   if (
     JSON.stringify(sortKeys(previousBody.ports || [])) !==
     JSON.stringify(sortKeys(currentBody.ports || []))
@@ -376,15 +433,17 @@ export function computeAlignedLineDiff(original, current) {
   return { left, right };
 }
 
+const byConnectionKey = (a, b) =>
+  connectionKey(a).localeCompare(connectionKey(b));
+
 export function buildDefinitionDocument(
   snapshot = { nodes: [], connections: [] },
+  options = {},
 ) {
   const nodes = (snapshot.nodes || [])
-    .map((node) => canonicalNodeBody(node))
+    .map((node) => canonicalNodeBody(node, options))
     .sort((a, b) => a.name.localeCompare(b.name));
-  const connections = namedConnections(snapshot)
-    .map((connection) => ({ from: connection.from, to: connection.to }))
-    .sort((a, b) => `${a.from}:${a.to}`.localeCompare(`${b.from}:${b.to}`));
+  const connections = namedConnections(snapshot).sort(byConnectionKey);
   return { nodes, connections };
 }
 
@@ -392,15 +451,15 @@ export function definitionToJson(document) {
   return stableStringify(document);
 }
 
-function nodeDocument(snapshot, node) {
+function nodeDocument(snapshot, node, options) {
   const name = nodeName(node);
   return {
-    node: canonicalNodeBody(node),
+    node: canonicalNodeBody(node, options),
     connections: namedConnections(snapshot)
       .filter(
         (connection) => connection.from === name || connection.to === name,
       )
-      .sort((a, b) => `${a.from}:${a.to}`.localeCompare(`${b.from}:${b.to}`)),
+      .sort(byConnectionKey),
   };
 }
 
@@ -411,35 +470,6 @@ const STATUS_ORDER = {
   [CHANGE_STATUS.DELETED]: 3,
   [CHANGE_STATUS.UNCHANGED]: 4,
 };
-
-/**
- * Latest published version that is not the current draft.
- * Active/inactive versions count as saved. Drafts do not.
- */
-export function pickBaselineVersion(versions = [], currentAgent = null) {
-  const list = Array.isArray(versions) ? versions : [];
-  const currentId = currentAgent?.version_id;
-  const isDraft = currentAgent?.is_draft ?? true;
-
-  if (!isDraft && currentId) {
-    return (
-      list.find((version) => version.id === currentId) || { id: currentId }
-    );
-  }
-
-  return (
-    list.find(
-      (version) =>
-        version.id !== currentId && version.status !== VERSION_STATUS.DRAFT,
-    ) || null
-  );
-}
-
-export function flattenGraphVersions(versionsData) {
-  return (versionsData?.pages ?? []).flatMap(
-    (page) => page.data?.result?.versions ?? [],
-  );
-}
 
 export function buildAgentDefinitionFileName(agentName) {
   const raw = (agentName || "untitled").trim() || "untitled";
@@ -457,7 +487,9 @@ export function classifySaveChanges({
   previousSnapshot = { nodes: [], connections: [] },
   currentSnapshot = { nodes: [], connections: [] },
   occurredAt = {},
+  derivesPorts = defaultDerivesPorts,
 } = {}) {
+  const options = { derivesPorts };
   const previous = toComparableSnapshot(previousSnapshot);
   const current = toComparableSnapshot(currentSnapshot);
 
@@ -468,7 +500,7 @@ export function classifySaveChanges({
   const entries = [];
 
   created.forEach((node) => {
-    const body = canonicalNodeBody(node);
+    const body = canonicalNodeBody(node, options);
     entries.push({
       id: node.id,
       name: nodeName(node),
@@ -482,8 +514,8 @@ export function classifySaveChanges({
   });
 
   pairs.forEach(({ previous: prevNode, current: nextNode }) => {
-    const previousBody = canonicalNodeBody(prevNode);
-    const currentBody = canonicalNodeBody(nextNode);
+    const previousBody = canonicalNodeBody(prevNode, options);
+    const currentBody = canonicalNodeBody(nextNode, options);
     const bodyChanged =
       JSON.stringify(sortKeys(previousBody)) !==
       JSON.stringify(sortKeys(currentBody));
@@ -512,7 +544,7 @@ export function classifySaveChanges({
   });
 
   deleted.forEach((node) => {
-    const body = canonicalNodeBody(node);
+    const body = canonicalNodeBody(node, options);
     entries.push({
       id: node.id,
       name: nodeName(node),
@@ -531,8 +563,8 @@ export function classifySaveChanges({
     return a.name.localeCompare(b.name);
   });
 
-  const previousDoc = buildDefinitionDocument(previous);
-  const currentDoc = buildDefinitionDocument(current);
+  const previousDoc = buildDefinitionDocument(previous, options);
+  const currentDoc = buildDefinitionDocument(current, options);
   const previousJson = definitionToJson(previousDoc);
   const currentJson = definitionToJson(currentDoc);
   const totals = countLineChanges(previousJson, currentJson);
@@ -544,10 +576,10 @@ export function classifySaveChanges({
     const nextNode =
       current.nodes.find((node) => nodeName(node) === entry.name) || null;
     const prevJson = prevNode
-      ? definitionToJson(nodeDocument(previous, prevNode))
+      ? definitionToJson(nodeDocument(previous, prevNode, options))
       : "";
     const nextJson = nextNode
-      ? definitionToJson(nodeDocument(current, nextNode))
+      ? definitionToJson(nodeDocument(current, nextNode, options))
       : "";
     const lines = countLineChanges(prevJson, nextJson);
     return {
