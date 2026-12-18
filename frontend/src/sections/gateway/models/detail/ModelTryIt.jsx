@@ -410,7 +410,6 @@ function ResponsePane({
   run,
   inputPerM,
   outputPerM,
-  winnerBadge,
   testId,
 }) {
   return (
@@ -457,9 +456,6 @@ function ResponsePane({
           </Box>
         </Box>
         <Box sx={{ display: "flex", alignItems: "center", gap: 0.75, flexShrink: 0 }}>
-          {winnerBadge && (
-            <Chip size="small" variant="outlined" color="success" label={winnerBadge} />
-          )}
           {run?.streaming && (
             <Chip
               size="small"
@@ -598,7 +594,6 @@ ResponsePane.propTypes = {
   run: PropTypes.object,
   inputPerM: PropTypes.number,
   outputPerM: PropTypes.number,
-  winnerBadge: PropTypes.string,
   testId: PropTypes.string,
 };
 
@@ -912,25 +907,6 @@ export default function ModelTryIt({
     patch({ prompt: starter.prompt, toolsEnabled: starter.tools });
     executePrompt(starter.prompt, { toolsEnabled: starter.tools });
   };
-
-  // Determine comparison badge when both finish
-  let primaryBadge = "";
-  let compareBadge = "";
-  if (
-    current.compareEnabled &&
-    primaryRun &&
-    compareRun &&
-    !primaryRun.streaming &&
-    !compareRun.streaming &&
-    !primaryRun.error &&
-    !compareRun.error
-  ) {
-    if ((primaryRun.ttftMs ?? 99999) < (compareRun.ttftMs ?? 99999)) {
-      primaryBadge = "Lower TTFT";
-    } else if ((compareRun.ttftMs ?? 99999) < (primaryRun.ttftMs ?? 99999)) {
-      compareBadge = "Lower TTFT";
-    }
-  }
 
   const playgroundDisabled = testsUnavailable(delegatedPlaygroundAvailable);
   const primaryInM = resolveModelRatePerMillion(row, "input");
@@ -1258,7 +1234,6 @@ export default function ModelTryIt({
           run={primaryRun}
           inputPerM={primaryInM}
           outputPerM={primaryOutM}
-          winnerBadge={primaryBadge}
           testId="try-pane-primary"
         />
         {current.compareEnabled && compareModel && (
@@ -1269,7 +1244,6 @@ export default function ModelTryIt({
             run={compareRun}
             inputPerM={compareModel.inputPerM}
             outputPerM={compareModel.outputPerM}
-            winnerBadge={compareBadge}
             testId="try-pane-compare"
           />
         )}

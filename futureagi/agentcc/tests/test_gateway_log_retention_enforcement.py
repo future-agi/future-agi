@@ -159,6 +159,10 @@ def test_purge_expired_request_logs_enforces_org_policy_even_without_org_config(
             "ee.usage.services.retention_policy.get_effective_retention_days",
             return_value=None,
         ),
+        patch(
+            "ee.usage.services.data_retention_enforcement.plan_entitlement_retention_days_by_org",
+            return_value={},
+        ),
         patch.object(
             gw_retention,
             "_delete_expired_request_logs_for_org",
