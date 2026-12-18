@@ -186,3 +186,73 @@ def test_fix_request_model_validate_allows_legacy_overlapping_persisted_payload(
     parsed = FixRequest.model_validate(legacy)
     assert parsed.target_scenario_keys == ["s-0", "s-1"]
     assert parsed.protected_scenario_keys == ["s-1", "s-2"]
+
+
+def test_agent_fix_launch_serializer_rejects_overlapping_scenario_keys() -> None:
+    import ast
+    from pathlib import Path
+
+    from rest_framework import serializers
+
+    ser_path = Path(__file__).resolve().parents[1] / "serializers" / "agent_fix.py"
+    tree = ast.parse(ser_path.read_text(encoding="utf-8"), filename=str(ser_path))
+    cls_node = next(
+        n
+        for n in tree.body
+        if isinstance(n, ast.ClassDef) and n.name == "AgentFixLaunchSerializer"
+    )
+    validate_node = next(
+        n
+        for n in cls_node.body
+        if isinstance(n, ast.FunctionDef) and n.name == "validate"
+    )
+
+    class _Base:
+        def validate(self, attrs):
+            return attrs
+
+    ns = {"serializers": serializers, "_Base": _Base}
+    cls_stub = ast.ClassDef(
+        name="_TestLaunchSerializer",
+        bases=[ast.Name(id="_Base", ctx=ast.Load())],
+        keywords=[],
+        body=[validate_node],
+        decorator_list=[],
+        type_params=[],
+    )
+    ast.fix_missing_locations(cls_stub)
+    exec(
+        compile(ast.Module(body=[cls_stub], type_ignores=[]), str(ser_path), "exec"), ns
+    )
+    ser = ns["_TestLaunchSerializer"]()
+
+    with pytest.raises(serializers.ValidationError) as exc_info:
+        ser.validate(
+            {
+                "target_scenario_keys": ["s-0", "s-1"],
+                "protected_scenario_keys": ["s-1", "s-2"],
+            }
+        )
+    assert "protected_scenario_keys" in exc_info.value.detail
+
+    ok = ser.validate(
+        {
+            "target_scenario_keys": ["s-0", "s-1"],
+            "protected_scenario_keys": ["s-2", "s-3"],
+        }
+    )
+    assert ok["target_scenario_keys"] == ["s-0", "s-1"]
+    assert ok["protected_scenario_keys"] == ["s-2", "s-3"]
+
+
+def test_launch_fix_run_translates_overlapping_keys_to_http_400_hosted_harness_error() -> (
+    None
+):
+    from pathlib import Path
+
+    runs_src = (
+        Path(__file__).resolve().parents[1] / "services" / "agent_fix_runs.py"
+    ).read_text(encoding="utf-8")
+    assert "except ValueError as exc:" in runs_src
+    assert '"fix_scenarios_overlap"' in runs_src
+    assert "status_code=400" in runs_src
