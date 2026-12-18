@@ -31,7 +31,8 @@ from tfc.constants.api_calls import APICallStatusChoices
 from tfc.constants.levels import Level
 from tfc.utils.email import email_delivery_configured, email_helper
 from tfc.utils.email_unsubscribe import EVAL_BLOCKED_BY_PLAN
-from tfc.utils.error_codes import get_usage_error_code
+from tfc.utils.error_codes import get_error_message, get_usage_error_code
+from tfc.utils.evaluation_denials import EvaluationRateLimited
 from tracer.models.eval_block_notification import (
     EvalBlockCause,
     WorkspaceEvalBlockNotification,
@@ -48,6 +49,11 @@ EMAIL_TEMPLATE = "billing/continuous_eval_blocked.html"
 ALLOWED_LIMIT_WINDOWS = frozenset({"minute", "hour", "day", "month"})
 DEFAULT_INTERNAL_ORG_NAMES = frozenset({"future agi", "futureagi"})
 DEFAULT_INTERNAL_DOMAINS = frozenset({"futureagi.com"})
+EVAL_ERROR_PREFIX = "Error during evaluation:"
+RATE_LIMIT_REFUSAL_TEXTS = frozenset(
+    {get_error_message("RATE_LIMIT_REACHED"), str(EvaluationRateLimited())}
+)
+CREDIT_REFUSAL_TEXTS = frozenset({get_error_message("INSUFFICIENT_CREDITS")})
 
 
 @dataclass(frozen=True)
@@ -70,11 +76,15 @@ class TaskBlockSummary:
         return self.latest_blocked_at.strftime("%Y-%m-%d %H:%M UTC")
 
 
-def _classify_usage_text(text: str | None) -> str | None:
+def _classify_usage_text(
+    text: str | None, *, billing_refusal: bool = False
+) -> str | None:
     """Map a refusal code or error message to an ``EvalBlockCause``, or None."""
     if not text:
         return None
     stripped = str(text).strip()
+    if stripped.startswith(EVAL_ERROR_PREFIX):
+        stripped = stripped[len(EVAL_ERROR_PREFIX) :].strip()
     if not stripped:
         return None
     upper = stripped.upper()
@@ -86,6 +96,12 @@ def _classify_usage_text(text: str | None) -> str | None:
         "INSUFFICIENT_CREDITS",
     ):
         return EvalBlockCause.INSUFFICIENT_CREDITS
+    if stripped in RATE_LIMIT_REFUSAL_TEXTS:
+        return EvalBlockCause.RATE_LIMIT
+    if stripped in CREDIT_REFUSAL_TEXTS:
+        return EvalBlockCause.INSUFFICIENT_CREDITS
+    if not billing_refusal:
+        return None
 
     code = get_usage_error_code(ValueError(stripped))
     if code == "RATE_LIMITED":
@@ -128,7 +144,9 @@ def classify_eval_logger_block(entry: EvalLogger) -> str | None:
             return None
         rest = reason[len(prefix) :].strip()
         code_part = rest.split(":", 1)[0].strip()
-        return _classify_usage_text(code_part) or _classify_usage_text(rest)
+        return _classify_usage_text(code_part) or _classify_usage_text(
+            rest, billing_refusal=True
+        )
 
     if entry.error or entry.status == EvalEntryStatus.ERRORED:
         cause = _classify_usage_text(entry.error_message)

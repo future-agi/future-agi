@@ -415,6 +415,30 @@ class TestDeliveryAndDigest:
         assert "https://app.futureagi.com/dashboard/settings/pricing" in html
         assert "sales@futureagi.com" in html
 
+    @pytest.mark.parametrize(
+        "error_message",
+        [
+            "Error during evaluation: TypeSafe's rate limit was reached. "
+            "Try again shortly.",
+            "Error during evaluation: OpenAI's rate limit was reached. "
+            "Try again shortly.",
+            "Error during evaluation: Required attribute 'input' for key "
+            "'question' not found on trace 4290a1b2-0000-4000-8000-000000000429",
+        ],
+    )
+    def test_non_plan_limit_errors_send_no_email(self, configured_email, error_message):
+        now = timezone.now()
+        org, ws, _ = _make_org_and_workspace(name="Acme Own Key", ws_name="Prod")
+        p = _make_project(org, ws)
+        t = _make_task(p)
+        _make_eval_log(
+            t, error_message=error_message, updated_at=now - timedelta(minutes=2)
+        )
+
+        result = check_and_notify_blocked_continuous_evals(now=now)
+        assert result["emails_sent"] == 0
+        assert configured_email == []
+
 
 class TestRecipientsAndUnsubscribe:
     def test_recipient_rules_dedupe_inactive_and_unsubscribed(self, configured_email):

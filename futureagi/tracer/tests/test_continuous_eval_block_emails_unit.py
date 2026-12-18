@@ -23,7 +23,7 @@ from django.template.loader import render_to_string
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tfc.utils.email_unsubscribe import CATEGORY_LABELS, EVAL_BLOCKED_BY_PLAN
-from tfc.utils.evaluation_denials import EvaluationDenied
+from tfc.utils.evaluation_denials import EvaluationDenied, EvaluationRateLimited
 from tracer.models.eval_block_notification import EvalBlockCause
 from tracer.models.observation_span import EvalEntryStatus
 from tracer.services.eval_tasks import block_notifications as bn
@@ -36,6 +36,15 @@ from tracer.services.eval_tasks.block_notifications import (
 from tracer.utils.eval import _run_failure_text
 
 RATE_LIMIT_MESSAGE = "Rate limit reached. Please try again later or upgrade your plan."
+CREDITS_MESSAGE = "Insufficient credits. Please recharge your account."
+EVAL_ERROR_PREFIX = "Error during evaluation: "
+NON_PLAN_LIMIT_TEXTS = (
+    "TypeSafe's rate limit was reached. Try again shortly.",
+    "OpenAI's rate limit was reached. Try again shortly.",
+    "Required attribute 'input' for key 'question' not found on trace "
+    "4290a1b2-0000-4000-8000-000000000429",
+    "Too many requests from the provider.",
+)
 
 
 def _entry(
@@ -76,9 +85,7 @@ def _qs(items):
 class TestClassificationUnit:
     def test_errored_rate_limit_credits_and_non_plan(self):
         assert (
-            classify_eval_logger_block(
-                _entry(error_message="Rate limit reached. Please try again later.")
-            )
+            classify_eval_logger_block(_entry(error_message=RATE_LIMIT_MESSAGE))
             == EvalBlockCause.RATE_LIMIT
         )
         assert (
@@ -164,7 +171,7 @@ class TestClassificationUnit:
                     {
                         "child_id": "2",
                         "status": "failed",
-                        "reason": "Insufficient credits. Please recharge.",
+                        "reason": "Insufficient credits. Please recharge your account.",
                     },
                 ]
             },
@@ -198,6 +205,60 @@ class TestClassificationUnit:
         )
         assert classify_eval_logger_block(partial) is None
         assert classify_eval_logger_block(non_plan) is None
+
+    def test_plan_refusal_texts_classify_bare_and_prefixed(self):
+        cases = (
+            (RATE_LIMIT_MESSAGE, EvalBlockCause.RATE_LIMIT),
+            (str(EvaluationRateLimited()), EvalBlockCause.RATE_LIMIT),
+            (CREDITS_MESSAGE, EvalBlockCause.INSUFFICIENT_CREDITS),
+            ("rate_limited: Evaluation rate limit reached.", EvalBlockCause.RATE_LIMIT),
+        )
+        for text, cause in cases:
+            assert classify_eval_logger_block(_entry(error_message=text)) == cause
+            assert (
+                classify_eval_logger_block(
+                    _entry(error_message=f"{EVAL_ERROR_PREFIX}{text}")
+                )
+                == cause
+            )
+
+    def test_non_plan_limit_errors_are_not_classified(self):
+        for text in NON_PLAN_LIMIT_TEXTS:
+            assert classify_eval_logger_block(_entry(error_message=text)) is None
+            assert (
+                classify_eval_logger_block(
+                    _entry(error_message=f"{EVAL_ERROR_PREFIX}{text}")
+                )
+                is None
+            )
+
+    def test_composite_children_with_non_plan_limit_errors_are_not_classified(self):
+        for text in NON_PLAN_LIMIT_TEXTS:
+            entry = _entry(
+                status=EvalEntryStatus.COMPLETED,
+                error=False,
+                error_message=None,
+                output_metadata={
+                    "children": [
+                        {"child_id": "1", "status": "failed", "error": text},
+                        {"child_id": "2", "status": "failed", "reason": text},
+                    ]
+                },
+            )
+            assert classify_eval_logger_block(entry) is None
+
+    def test_usage_limit_skip_keeps_billing_reason_fallback(self):
+        assert (
+            classify_eval_logger_block(
+                _entry(
+                    status=EvalEntryStatus.SKIPPED,
+                    error=False,
+                    error_message=None,
+                    skipped_reason="usage_limit: USAGE_LIMIT: Too many requests",
+                )
+            )
+            == EvalBlockCause.RATE_LIMIT
+        )
 
     def test_run_failure_text_preserves_api_call_limit_status(self):
         assert (
