@@ -163,3 +163,18 @@ def test_managed_tool_price_rate_admin_actions_and_override():
     model_admin.save_model(req, rate, fake_form, change=True)
     rate.refresh_from_db()
     assert rate.is_custom_override is True
+
+
+def test_managed_tool_price_rate_admin_default_markup_label():
+    zero_desc = getattr(
+        ManagedToolPriceRateAdmin.action_set_markup_0_bps, "short_description", ""
+    )
+    assert "0 bps" in zero_desc
+    assert "default" in zero_desc.lower()
+    for action in (
+        ManagedToolPriceRateAdmin.action_set_markup_1000_bps,
+        ManagedToolPriceRateAdmin.action_set_markup_2000_bps,
+        ManagedToolPriceRateAdmin.action_set_markup_2500_bps,
+    ):
+        desc = getattr(action, "short_description", "")
+        assert "default" not in desc.lower()

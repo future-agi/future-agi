@@ -583,7 +583,7 @@ class ManagedToolPriceRateAdmin(admin.ModelAdmin):
             level=messages.SUCCESS,
         )
 
-    @admin.action(description="Set markup to 0 bps (0% pass-through)")
+    @admin.action(description="Set markup to 0 bps (default, pass-through)")
     def action_set_markup_0_bps(self, request, queryset):
         self._bulk_set_markup(request, queryset, 0)
 
@@ -591,7 +591,7 @@ class ManagedToolPriceRateAdmin(admin.ModelAdmin):
     def action_set_markup_1000_bps(self, request, queryset):
         self._bulk_set_markup(request, queryset, 1000)
 
-    @admin.action(description="Set markup to 2000 bps (20% default)")
+    @admin.action(description="Set markup to 2000 bps (20%)")
     def action_set_markup_2000_bps(self, request, queryset):
         self._bulk_set_markup(request, queryset, 2000)
 

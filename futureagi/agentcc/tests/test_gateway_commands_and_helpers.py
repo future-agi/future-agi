@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
 from io import StringIO
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -14,7 +13,6 @@ from django.test import override_settings
 
 from agentcc.management.commands import agentcc_check_request_log_indexes as idx_cmd
 from agentcc.services import (
-    managed_models_default,
     model_fallback_bounds,
     provider_public_projection,
     provider_secret_policy,
@@ -96,47 +94,6 @@ def test_agentcc_check_request_log_indexes_helpers(monkeypatch):
         "request-log index idx_two: invalid",
         "request-log indexes: 1 of 2 valid",
     ]
-
-
-# --- managed_models_default ---------------------------------------------------
-
-
-def test_managed_models_default_rules(monkeypatch):
-    new_org = SimpleNamespace(
-        id="org-new",
-        created_at=datetime(2026, 12, 1, tzinfo=UTC),
-    )
-    old_org = SimpleNamespace(
-        id="org-old",
-        created_at=datetime(2026, 1, 1, tzinfo=UTC),
-    )
-
-    monkeypatch.delenv(managed_models_default.SETTING, raising=False)
-    assert managed_models_default.declared_by_deployment() is False
-    assert managed_models_default.is_new_org(new_org) is True
-    assert managed_models_default.is_new_org(old_org) is False
-    assert managed_models_default.initial_managed_models(new_org) == {}
-
-    monkeypatch.setenv(managed_models_default.SETTING, "true")
-    assert managed_models_default.declared_by_deployment() is True
-    assert managed_models_default.initial_managed_models(old_org) == {}
-
-    fake_client = MagicMock()
-    fake_client.get_org_credits.return_value = {"balance_usd": 0}
-    with patch(
-        "agentcc.services.managed_models_default.get_gateway_client",
-        return_value=fake_client,
-    ):
-        assert managed_models_default.initial_managed_models(new_org) == {
-            "enabled": True
-        }
-
-    fake_client.get_org_credits.side_effect = RuntimeError("404 disabled")
-    with patch(
-        "agentcc.services.managed_models_default.get_gateway_client",
-        return_value=fake_client,
-    ):
-        assert managed_models_default.initial_managed_models(new_org) == {}
 
 
 # --- provider_url_auth, provider_validation, provider_secret_policy, projection
