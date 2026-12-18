@@ -11351,6 +11351,121 @@
             },
             "parameters": []
         },
+        "/agentcc/connect-links/": {
+            "post": {
+                "operationId": "agentcc_connect-links_create",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/HostedConnectLinkRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/HostedConnectLinkResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "429": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/agentcc/connect-links/{link_id}/confirm/": {
+            "post": {
+                "operationId": "agentcc_connect-links_confirm_create",
+                "description": "The organization's backend confirms an opened link for the end user it\nsigned in. Without this a forwarded link cannot complete a connection.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/HostedConnectConfirmRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/HostedConnectConfirmResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "link_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/agentcc/connectors/apps/{app_id}/add/": {
             "post": {
                 "operationId": "agentcc_connectors_apps_add_create",
@@ -12995,6 +13110,193 @@
                     "required": true,
                     "type": "string",
                     "format": "uuid"
+                }
+            ]
+        },
+        "/agentcc/end-users/accounts/": {
+            "get": {
+                "operationId": "agentcc_end-users_accounts_list",
+                "description": "``GET /agentcc/end-users/accounts/``: the org's end-user connections.",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/EndUserConnectionPageResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/agentcc/end-users/accounts/{credential_id}/": {
+            "delete": {
+                "operationId": "agentcc_end-users_accounts_delete",
+                "description": "``DELETE /agentcc/end-users/accounts/<id>/``: revoke one connection.",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/EndUserConnectionsRevokedResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "credential_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/agentcc/end-users/{external_user_id}/accounts/": {
+            "get": {
+                "operationId": "agentcc_end-users_accounts_list",
+                "description": "``GET`` lists, ``DELETE`` revokes every connection of one end user\n(``?server_id=`` narrows to one server).",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/EndUserConnectionPageResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "delete": {
+                "operationId": "agentcc_end-users_accounts_delete",
+                "description": "``GET`` lists, ``DELETE`` revokes every connection of one end user\n(``?server_id=`` narrows to one server).",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/EndUserConnectionsRevokedResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "external_user_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
                 }
             ]
         },
@@ -15148,6 +15450,83 @@
                     "format": "uuid"
                 }
             ]
+        },
+        "/agentcc/hosted-connect-settings/": {
+            "get": {
+                "operationId": "agentcc_hosted-connect-settings_list",
+                "description": "``GET`` reads and ``PUT`` replaces the origins a link's ``return_url``\nmay name and the app's profile (website, logo, terms and privacy pages)\nits client shows a vendor. A ``PUT`` with no ``app`` keeps the stored\nprofile; ``GET`` says whether there is a logo, never echoes it. An\nOwner's or Admin's org API key only, like the mint.",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/HostedConnectSettingsResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "put": {
+                "operationId": "agentcc_hosted-connect-settings_update",
+                "description": "``GET`` reads and ``PUT`` replaces the origins a link's ``return_url``\nmay name and the app's profile (website, logo, terms and privacy pages)\nits client shows a vendor. A ``PUT`` with no ``app`` keeps the stored\nprofile; ``GET`` says whether there is a logo, never echoes it. An\nOwner's or Admin's org API key only, like the mint.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/HostedConnectSettings"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/HostedConnectSettingsResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
         },
         "/agentcc/internal/mcp/tool-price-cards/": {
             "get": {
@@ -169073,6 +169452,135 @@
                 }
             }
         },
+        "HostedConnectLinkRequest": {
+            "required": [
+                "external_user_id",
+                "server_id",
+                "return_url"
+            ],
+            "type": "object",
+            "properties": {
+                "external_user_id": {
+                    "title": "External user id",
+                    "description": "Your own id for your end user: 1-128 characters of A-Z a-z 0-9 . _ : @ -. Opaque to Future AGI.",
+                    "type": "string",
+                    "maxLength": 256
+                },
+                "server_id": {
+                    "title": "Server id",
+                    "description": "One of the organization's MCP servers whose credential mode is per_user.",
+                    "type": "string",
+                    "maxLength": 64
+                },
+                "return_url": {
+                    "title": "Return url",
+                    "description": "Where the hosted page sends the browser that opens the link, with the connect proof in the URL fragment. Its origin (scheme, host and port) must equal one of the organization's registered return origins.",
+                    "type": "string",
+                    "maxLength": 2048,
+                    "minLength": 1
+                },
+                "success_redirect_uri": {
+                    "title": "Success redirect uri",
+                    "description": "Where the hosted page sends the end user after connecting. Must equal one of the organization's allow-listed URLs.",
+                    "type": "string",
+                    "maxLength": 2048
+                }
+            }
+        },
+        "HostedConnectLinkResult": {
+            "required": [
+                "url",
+                "link_id",
+                "expires_at"
+            ],
+            "type": "object",
+            "properties": {
+                "url": {
+                    "title": "Url",
+                    "description": "The hosted connect page for this end user. Single use.",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "link_id": {
+                    "title": "Link id",
+                    "description": "Names this link when your backend confirms the connection for the user it signed in.",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "expires_at": {
+                    "title": "Expires at",
+                    "description": "When the link stops working (10 minutes after minting).",
+                    "type": "string",
+                    "format": "date-time"
+                }
+            }
+        },
+        "HostedConnectLinkResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/HostedConnectLinkResult"
+                }
+            }
+        },
+        "HostedConnectConfirmRequest": {
+            "required": [
+                "external_user_id",
+                "connect_proof"
+            ],
+            "type": "object",
+            "properties": {
+                "external_user_id": {
+                    "title": "External user id",
+                    "description": "The end user this link was minted for, as your backend signed them in. A different id is refused.",
+                    "type": "string",
+                    "maxLength": 256
+                },
+                "connect_proof": {
+                    "title": "Connect proof",
+                    "description": "The one-time proof the opening browser carried to your app in the return URL's fragment. Spent by a successful confirm.",
+                    "type": "string",
+                    "maxLength": 256,
+                    "minLength": 1
+                }
+            }
+        },
+        "HostedConnectConfirmResult": {
+            "required": [
+                "confirmed"
+            ],
+            "type": "object",
+            "properties": {
+                "confirmed": {
+                    "title": "Confirmed",
+                    "type": "boolean"
+                }
+            }
+        },
+        "HostedConnectConfirmResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/HostedConnectConfirmResult"
+                }
+            }
+        },
         "ConnectorAddRequest": {
             "type": "object",
             "properties": {
@@ -170412,6 +170920,126 @@
                     "type": "string",
                     "format": "date-time",
                     "readOnly": true
+                }
+            }
+        },
+        "EndUserConnection": {
+            "required": [
+                "id",
+                "external_user_id",
+                "server_id",
+                "status",
+                "connected_at"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "external_user_id": {
+                    "title": "External user id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "server_id": {
+                    "title": "Server id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "connected_at": {
+                    "title": "Connected at",
+                    "type": "string",
+                    "format": "date-time"
+                }
+            }
+        },
+        "EndUserConnectionPage": {
+            "required": [
+                "count",
+                "page",
+                "page_size",
+                "results"
+            ],
+            "type": "object",
+            "properties": {
+                "count": {
+                    "title": "Count",
+                    "type": "integer"
+                },
+                "page": {
+                    "title": "Page",
+                    "type": "integer"
+                },
+                "page_size": {
+                    "title": "Page size",
+                    "type": "integer"
+                },
+                "results": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/EndUserConnection"
+                    }
+                }
+            }
+        },
+        "EndUserConnectionPageResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/EndUserConnectionPage"
+                }
+            }
+        },
+        "EndUserConnectionsRevoked": {
+            "required": [
+                "revoked",
+                "gateway_synced",
+                "cleanup_pending"
+            ],
+            "type": "object",
+            "properties": {
+                "revoked": {
+                    "title": "Revoked",
+                    "type": "integer"
+                },
+                "gateway_synced": {
+                    "title": "Gateway synced",
+                    "type": "boolean"
+                },
+                "cleanup_pending": {
+                    "title": "Cleanup pending",
+                    "type": "boolean"
+                }
+            }
+        },
+        "EndUserConnectionsRevokedResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/EndUserConnectionsRevoked"
                 }
             }
         },
@@ -173128,6 +173756,125 @@
                     "type": "string",
                     "format": "date-time",
                     "readOnly": true
+                }
+            }
+        },
+        "HostedConnectAppProfileResult": {
+            "required": [
+                "website",
+                "terms_url",
+                "privacy_url",
+                "has_logo"
+            ],
+            "type": "object",
+            "properties": {
+                "website": {
+                    "title": "Website",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "terms_url": {
+                    "title": "Terms url",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "privacy_url": {
+                    "title": "Privacy url",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "has_logo": {
+                    "title": "Has logo",
+                    "description": "Whether a logo is set. Its bytes are never echoed.",
+                    "type": "boolean"
+                }
+            }
+        },
+        "HostedConnectSettingsResult": {
+            "required": [
+                "return_origins",
+                "app"
+            ],
+            "type": "object",
+            "properties": {
+                "return_origins": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "app": {
+                    "$ref": "#/definitions/HostedConnectAppProfileResult"
+                }
+            }
+        },
+        "HostedConnectSettingsResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/HostedConnectSettingsResult"
+                }
+            }
+        },
+        "HostedConnectAppProfile": {
+            "description": "The app's profile, shown on a vendor's consent page. Omitted: the stored profile stays. null or {}: it is cleared.",
+            "type": "object",
+            "properties": {
+                "website": {
+                    "title": "Website",
+                    "description": "The app's website: an absolute https URL on a public host, at most 2048 characters, no userinfo or fragment. Its client's client_uri.",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "logo_png": {
+                    "title": "Logo png",
+                    "description": "The app's logo: a base64 PNG of at most 64 KiB, 16 to 1024 pixels on each side. Served from Future AGI as its client's logo_uri.",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "terms_url": {
+                    "title": "Terms url",
+                    "description": "The app's terms of service page (its client's tos_uri), the same kind of URL as website.",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "privacy_url": {
+                    "title": "Privacy url",
+                    "description": "The app's privacy policy page (its client's policy_uri), the same kind of URL as website.",
+                    "type": "string",
+                    "x-nullable": true
+                }
+            },
+            "x-nullable": true
+        },
+        "HostedConnectSettings": {
+            "required": [
+                "return_origins"
+            ],
+            "type": "object",
+            "properties": {
+                "return_origins": {
+                    "description": "The origins a link's return_url may name: bare https origins (scheme, host, optional port; no path, query or userinfo).",
+                    "type": "array",
+                    "items": {
+                        "type": "object"
+                    },
+                    "maxItems": 20
+                },
+                "app": {
+                    "$ref": "#/definitions/HostedConnectAppProfile"
                 }
             }
         },

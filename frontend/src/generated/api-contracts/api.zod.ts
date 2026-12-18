@@ -6159,6 +6159,78 @@ export const AgentccCapsDailyListResponse = zod.object({
   ),
 });
 
+export const agentccConnectLinksCreateBodyExternalUserIdMax = 256;
+
+export const agentccConnectLinksCreateBodyServerIdMax = 64;
+
+export const agentccConnectLinksCreateBodyReturnUrlMax = 2048;
+
+export const agentccConnectLinksCreateBodySuccessRedirectUriMax = 2048;
+
+export const AgentccConnectLinksCreateBody = zod.object({
+  external_user_id: zod
+    .string()
+    .max(agentccConnectLinksCreateBodyExternalUserIdMax)
+    .describe(
+      "Your own id for your end user: 1-128 characters of A-Z a-z 0-9 . _ : @ -. Opaque to Future AGI.",
+    ),
+  server_id: zod
+    .string()
+    .max(agentccConnectLinksCreateBodyServerIdMax)
+    .describe(
+      "One of the organization's MCP servers whose credential mode is per_user.",
+    ),
+  return_url: zod
+    .string()
+    .min(1)
+    .max(agentccConnectLinksCreateBodyReturnUrlMax)
+    .describe(
+      "Where the hosted page sends the browser that opens the link, with the connect proof in the URL fragment. Its origin (scheme, host and port) must equal one of the organization's registered return origins.",
+    ),
+  success_redirect_uri: zod
+    .string()
+    .max(agentccConnectLinksCreateBodySuccessRedirectUriMax)
+    .optional()
+    .describe(
+      "Where the hosted page sends the end user after connecting. Must equal one of the organization's allow-listed URLs.",
+    ),
+});
+
+/**
+ * The organization's backend confirms an opened link for the end user it
+signed in. Without this a forwarded link cannot complete a connection.
+ */
+export const AgentccConnectLinksConfirmCreateParams = zod.object({
+  link_id: zod.string(),
+});
+
+export const agentccConnectLinksConfirmCreateBodyExternalUserIdMax = 256;
+
+export const agentccConnectLinksConfirmCreateBodyConnectProofMax = 256;
+
+export const AgentccConnectLinksConfirmCreateBody = zod.object({
+  external_user_id: zod
+    .string()
+    .max(agentccConnectLinksConfirmCreateBodyExternalUserIdMax)
+    .describe(
+      "The end user this link was minted for, as your backend signed them in. A different id is refused.",
+    ),
+  connect_proof: zod
+    .string()
+    .min(1)
+    .max(agentccConnectLinksConfirmCreateBodyConnectProofMax)
+    .describe(
+      "The one-time proof the opening browser carried to your app in the return URL's fragment. Spent by a successful confirm.",
+    ),
+});
+
+export const AgentccConnectLinksConfirmCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    confirmed: zod.boolean(),
+  }),
+});
+
 /**
  * POST/DELETE ``/agentcc/connectors/apps/<app_id>/add/`` — add or remove a
 catalog connector (including Instant Managed / ``managed_vendor`` providers)
@@ -7220,6 +7292,49 @@ export const AgentccEmailAlertsTestBody = zod.object({
     .min(agentccEmailAlertsTestBodyCooldownMinutesMin)
     .max(agentccEmailAlertsTestBodyCooldownMinutesMax)
     .optional(),
+});
+
+/**
+ * ``GET`` lists, ``DELETE`` revokes every connection of one end user
+(``?server_id=`` narrows to one server).
+ */
+export const AgentccEndUsersAccountsListParams = zod.object({
+  external_user_id: zod.string(),
+});
+
+export const AgentccEndUsersAccountsListResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    count: zod.number(),
+    page: zod.number(),
+    page_size: zod.number(),
+    results: zod.array(
+      zod.object({
+        id: zod.string().min(1),
+        external_user_id: zod.string().min(1),
+        server_id: zod.string().min(1),
+        status: zod.string().min(1),
+        connected_at: zod.iso.datetime({ offset: true }),
+      }),
+    ),
+  }),
+});
+
+/**
+ * ``GET`` lists, ``DELETE`` revokes every connection of one end user
+(``?server_id=`` narrows to one server).
+ */
+export const AgentccEndUsersAccountsDeleteParams = zod.object({
+  external_user_id: zod.string(),
+});
+
+export const AgentccEndUsersAccountsDeleteResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    revoked: zod.number(),
+    gateway_synced: zod.boolean(),
+    cleanup_pending: zod.boolean(),
+  }),
 });
 
 /**
@@ -8936,6 +9051,93 @@ export const AgentccGuardrailPoliciesApplyBody = zod.object({
     .optional(),
   applied_keys: zod.looseObject({}).optional(),
   applied_projects: zod.looseObject({}).optional(),
+});
+
+/**
+ * ``GET`` reads and ``PUT`` replaces the origins a link's ``return_url``
+may name and the app's profile (website, logo, terms and privacy pages)
+its client shows a vendor. A ``PUT`` with no ``app`` keeps the stored
+profile; ``GET`` says whether there is a logo, never echoes it. An
+Owner's or Admin's org API key only, like the mint.
+ */
+
+export const AgentccHostedConnectSettingsListResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    return_origins: zod.array(zod.string().min(1)),
+    app: zod.object({
+      website: zod.string().min(1),
+      terms_url: zod.string().min(1),
+      privacy_url: zod.string().min(1),
+      has_logo: zod
+        .boolean()
+        .describe("Whether a logo is set. Its bytes are never echoed."),
+    }),
+  }),
+});
+
+/**
+ * ``GET`` reads and ``PUT`` replaces the origins a link's ``return_url``
+may name and the app's profile (website, logo, terms and privacy pages)
+its client shows a vendor. A ``PUT`` with no ``app`` keeps the stored
+profile; ``GET`` says whether there is a logo, never echoes it. An
+Owner's or Admin's org API key only, like the mint.
+ */
+export const agentccHostedConnectSettingsUpdateBodyReturnOriginsMax = 20;
+
+export const AgentccHostedConnectSettingsUpdateBody = zod.object({
+  return_origins: zod
+    .array(zod.looseObject({}))
+    .max(agentccHostedConnectSettingsUpdateBodyReturnOriginsMax)
+    .describe(
+      "The origins a link's return_url may name: bare https origins (scheme, host, optional port; no path, query or userinfo).",
+    ),
+  app: zod
+    .object({
+      website: zod
+        .string()
+        .optional()
+        .describe(
+          "The app's website: an absolute https URL on a public host, at most 2048 characters, no userinfo or fragment. Its client's client_uri.",
+        ),
+      logo_png: zod
+        .string()
+        .optional()
+        .describe(
+          "The app's logo: a base64 PNG of at most 64 KiB, 16 to 1024 pixels on each side. Served from Future AGI as its client's logo_uri.",
+        ),
+      terms_url: zod
+        .string()
+        .optional()
+        .describe(
+          "The app's terms of service page (its client's tos_uri), the same kind of URL as website.",
+        ),
+      privacy_url: zod
+        .string()
+        .optional()
+        .describe(
+          "The app's privacy policy page (its client's policy_uri), the same kind of URL as website.",
+        ),
+    })
+    .optional()
+    .describe(
+      "The app's profile, shown on a vendor's consent page. Omitted: the stored profile stays. null or {}: it is cleared.",
+    ),
+});
+
+export const AgentccHostedConnectSettingsUpdateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    return_origins: zod.array(zod.string().min(1)),
+    app: zod.object({
+      website: zod.string().min(1),
+      terms_url: zod.string().min(1),
+      privacy_url: zod.string().min(1),
+      has_logo: zod
+        .boolean()
+        .describe("Whether a logo is set. Its bytes are never echoed."),
+    }),
+  }),
 });
 
 /**

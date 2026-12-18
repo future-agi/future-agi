@@ -6,6 +6,10 @@ from agentcc.urls_connector_catalog import urlpatterns as connector_catalog_urlp
 from agentcc.urls_connector_oauth_clients import (
     urlpatterns as connector_oauth_clients_urlpatterns,
 )
+from agentcc.urls_hosted_connect import urlpatterns as hosted_connect_urlpatterns
+from agentcc.urls_hosted_connect_accounts import (
+    urlpatterns as hosted_connect_accounts_urlpatterns,
+)
 from agentcc.urls_mcp_analytics import urlpatterns as mcp_analytics_urlpatterns
 from agentcc.urls_mcp_approvals import urlpatterns as mcp_approvals_urlpatterns
 from agentcc.urls_mcp_connect import urlpatterns as mcp_connect_urlpatterns
@@ -166,6 +170,8 @@ urlpatterns = [
     *mcp_analytics_urlpatterns,
     *mcp_approvals_urlpatterns,
     *mcp_connect_urlpatterns,
+    *hosted_connect_urlpatterns,
+    *hosted_connect_accounts_urlpatterns,
     *mcp_credentials_urlpatterns,
     path("", include("agentcc.urls_mcp_oauth")),
     *mcp_registry_urlpatterns,

@@ -21,6 +21,11 @@ from agentcc.models.custom_property import AgentccCustomPropertySchema
 from agentcc.models.email_alert import AgentccEmailAlert
 from agentcc.models.guardrail_feedback import AgentccGuardrailFeedback
 from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
+from agentcc.models.hosted_connect import (
+    AgentccEndUser,
+    AgentccEndUserConnectLink,
+    AgentccHostedConnectSettings,
+)
 from agentcc.models.managed_tool_price_rate import ManagedToolPriceRate
 from agentcc.models.mcp_approval import AgentccMCPApproval
 from agentcc.models.mcp_cleanup_receipt import AgentccMCPCleanupReceipt
@@ -74,6 +79,9 @@ __all__ = [
     "AgentccRequestMetricBucket",
     "AgentccOrgConfig",
     "AgentccGuardrailPolicy",
+    "AgentccEndUser",
+    "AgentccEndUserConnectLink",
+    "AgentccHostedConnectSettings",
     "AgentccMCPCleanupReceipt",
     "AgentccMCPApproval",
     "AgentccMCPConnectGeneration",
