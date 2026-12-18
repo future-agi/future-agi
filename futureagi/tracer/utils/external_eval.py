@@ -1,5 +1,4 @@
 import copy
-from typing import Any
 
 import structlog
 
@@ -15,12 +14,13 @@ from sdk.utils.helpers import (
 )
 from tfc.constants.api_calls import APICallStatusChoices
 from tfc.temporal import temporal_activity
-from tfc.utils.ssrf_httpx import check_outbound_url, pinned_client
+from tfc.utils.ssrf_httpx import pinned_client
 from tracer.models.external_eval_config import (
     ExternalEvalConfig,
     PlatformChoices,
     StatusChoices,
 )
+from tracer.utils.external_eval_destination import validate_langfuse_host
 
 logger = structlog.get_logger(__name__)
 
@@ -179,6 +179,16 @@ def _emit_external_eval_usage(config: ExternalEvalConfig):
         pass  # Metering failure must not break the action
 
 
+def _validate_external_platform_destination(config: ExternalEvalConfig) -> None:
+    """Validate outbound destination host before any billing or evaluation work."""
+    if config.platform == PlatformChoices.LANGFUSE:
+        raw_creds = config.credentials if isinstance(config.credentials, dict) else {}
+        validate_langfuse_host(
+            raw_creds.get("langfuse_host"),
+            allow_unresolvable=True,
+        )
+
+
 def _execute_composite_on_external_platform(config: ExternalEvalConfig):
     """Run a composite eval against an external platform config.
 
@@ -187,6 +197,8 @@ def _execute_composite_on_external_platform(config: ExternalEvalConfig):
     per child. Persists the aggregate + per-child result on the config
     and emits the same downstream notification.
     """
+    _validate_external_platform_destination(config)
+
     from model_hub.models.evals_metric import CompositeEvalChild
     from model_hub.utils.composite_execution import execute_composite_children_sync
 
@@ -268,6 +280,8 @@ def _execute_evaluation_on_external_platform(config: ExternalEvalConfig):
     logger.info(
         f"Executing evaluation for config: {config.id} on platform {config.platform}"
     )
+
+    _validate_external_platform_destination(config)
 
     eval_template = config.eval_template
 
@@ -442,9 +456,12 @@ def _send_langfuse_eval_result(config: ExternalEvalConfig, value, reason: str):
     from langfuse import Langfuse  # lazy
 
     creds = config.get_decrypted_credentials() or {}
-    host: Any = creds.get("langfuse_host")
-    check_outbound_url(host, allow_unresolvable=True)
-    http_client = pinned_client(follow_redirects=False)
+    host = creds.get("langfuse_host")
+    allow_private = validate_langfuse_host(host, allow_unresolvable=True)
+    http_client = pinned_client(
+        allow_private=allow_private,
+        follow_redirects=False,
+    )
     try:
         langfuse = Langfuse(
             secret_key=creds.get("langfuse_secret_key"),

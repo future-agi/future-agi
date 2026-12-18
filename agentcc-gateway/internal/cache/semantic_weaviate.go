@@ -50,8 +50,34 @@ func NewWeaviateBackend(baseURL, className, apiKey string, threshold float64, di
 	return w, nil
 }
 
+var _ TextAwareSemanticBackend = (*WeaviateBackend)(nil)
+
 func (w *WeaviateBackend) Search(scope string, vector []float32, model string) *SearchResult {
+	return w.search(scope, "", false, vector, model)
+}
+
+// SearchWithText queries Weaviate while requiring an exact match on the prompt's
+// distinctive-token guard. Legacy objects lacking cache_entity_sig fail closed.
+func (w *WeaviateBackend) SearchWithText(scope, promptText string, vector []float32, model string) *SearchResult {
+	return w.search(scope, EntityGuardToken(promptText), true, vector, model)
+}
+
+func (w *WeaviateBackend) search(scope, entitySig string, checkEntity bool, vector []float32, model string) *SearchResult {
 	nowUnix := time.Now().Unix()
+
+	operands := `
+							{path: ["` + scopePayloadKey + `"], operator: Equal, valueText: ` + graphqlString(scope) + `},
+							{path: ["model_name"], operator: Equal, valueText: ` + graphqlString(model) + `},
+							{path: ["expires_at"], operator: GreaterThan, valueInt: ` + intStr(nowUnix) + `}`
+	fields := `
+					cache_key
+					response_json`
+	if checkEntity {
+		operands += `,
+							{path: ["` + entitySigPayloadKey + `"], operator: Equal, valueText: ` + graphqlString(entitySig) + `}`
+		fields += `
+					` + entitySigPayloadKey
+	}
 
 	// GraphQL nearVector query with where filter. String values go in as
 	// quoted literals (graphqlString): model is caller input, and a raw value
@@ -64,16 +90,11 @@ func (w *WeaviateBackend) Search(scope string, vector []float32, model string) *
 					nearVector: {vector: ` + vectorJSON(vector) + `, certainty: ` + floatStr(w.threshold) + `}
 					where: {
 						operator: And
-						operands: [
-							{path: ["` + scopePayloadKey + `"], operator: Equal, valueText: ` + graphqlString(scope) + `},
-							{path: ["model_name"], operator: Equal, valueText: ` + graphqlString(model) + `},
-							{path: ["expires_at"], operator: GreaterThan, valueInt: ` + intStr(nowUnix) + `}
+						operands: [` + operands + `
 						]
 					}
 					limit: 1
-				) {
-					cache_key
-					response_json
+				) {` + fields + `
 					_additional { certainty }
 				}
 			}
@@ -107,6 +128,7 @@ func (w *WeaviateBackend) Search(scope string, vector []float32, model string) *
 		Data struct {
 			Get map[string][]struct {
 				ResponseJSON string `json:"response_json"`
+				EntitySig    string `json:"cache_entity_sig"`
 				Additional   struct {
 					Certainty float64 `json:"certainty"`
 				} `json:"_additional"`
@@ -123,6 +145,9 @@ func (w *WeaviateBackend) Search(scope string, vector []float32, model string) *
 	}
 
 	hit := items[0]
+	if checkEntity && (hit.EntitySig == "" || hit.EntitySig != entitySig) {
+		return nil
+	}
 	var chatResp models.ChatCompletionResponse
 	if err := json.Unmarshal([]byte(hit.ResponseJSON), &chatResp); err != nil {
 		return nil
@@ -135,6 +160,15 @@ func (w *WeaviateBackend) Search(scope string, vector []float32, model string) *
 }
 
 func (w *WeaviateBackend) Set(scope, key string, vector []float32, model string, resp *models.ChatCompletionResponse, ttl time.Duration) {
+	w.set(scope, key, "", vector, model, resp, ttl)
+}
+
+// SetWithText stores an object together with the prompt's distinctive-token guard.
+func (w *WeaviateBackend) SetWithText(scope, key, promptText string, vector []float32, model string, resp *models.ChatCompletionResponse, ttl time.Duration) {
+	w.set(scope, key, EntityGuardToken(promptText), vector, model, resp, ttl)
+}
+
+func (w *WeaviateBackend) set(scope, key, entitySig string, vector []float32, model string, resp *models.ChatCompletionResponse, ttl time.Duration) {
 	if ttl <= 0 || resp == nil {
 		return
 	}
@@ -146,16 +180,21 @@ func (w *WeaviateBackend) Set(scope, key string, vector []float32, model string,
 
 	expiresAt := time.Now().Add(ttl).Unix()
 
+	props := map[string]interface{}{
+		scopePayloadKey: scope,
+		"cache_key":     key,
+		"model_name":    model,
+		"response_json": string(responseJSON),
+		"expires_at":    expiresAt,
+	}
+	if entitySig != "" {
+		props[entitySigPayloadKey] = entitySig
+	}
+
 	body := map[string]interface{}{
-		"class":  w.className,
-		"vector": vector,
-		"properties": map[string]interface{}{
-			scopePayloadKey: scope,
-			"cache_key":     key,
-			"model_name":    model,
-			"response_json": string(responseJSON),
-			"expires_at":    expiresAt,
-		},
+		"class":      w.className,
+		"vector":     vector,
+		"properties": props,
 	}
 
 	data, err := json.Marshal(body)
@@ -241,6 +280,7 @@ func (w *WeaviateBackend) ensureClass() {
 		"vectorizer": "none",
 		"properties": []map[string]interface{}{
 			scopeProperty(),
+			entitySigProperty(),
 			{"name": "cache_key", "dataType": []string{"text"}},
 			{"name": "model_name", "dataType": []string{"text"}},
 			{"name": "response_json", "dataType": []string{"text"}},
@@ -281,8 +321,21 @@ func scopeProperty() map[string]interface{} {
 // already there. If it is missing and cannot be added, searches filtering on
 // it fail, Search returns nil, and the semantic layer misses; it never serves
 // an unscoped entry.
+func entitySigProperty() map[string]interface{} {
+	return map[string]interface{}{
+		"name":         entitySigPayloadKey,
+		"dataType":     []string{"text"},
+		"tokenization": "field",
+	}
+}
+
 func (w *WeaviateBackend) ensureScopeProperty() {
-	data, err := json.Marshal(scopeProperty())
+	w.ensureProperty(scopeProperty())
+	w.ensureProperty(entitySigProperty())
+}
+
+func (w *WeaviateBackend) ensureProperty(prop map[string]interface{}) {
+	data, err := json.Marshal(prop)
 	if err != nil {
 		return
 	}
@@ -294,7 +347,7 @@ func (w *WeaviateBackend) ensureScopeProperty() {
 	w.setAuth(req)
 	resp, err := w.client.Do(req)
 	if err != nil {
-		slog.Warn("weaviate: failed to add scope property", "class", w.className, "error", err)
+		slog.Warn("weaviate: failed to add schema property", "class", w.className, "property", prop["name"], "error", err)
 		return
 	}
 	resp.Body.Close()

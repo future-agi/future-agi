@@ -45,6 +45,7 @@ import { FormSearchSelectFieldControl } from "src/components/FromSearchSelectFie
 import FormTextFieldV2 from "src/components/FormTextField/FormTextFieldV2";
 import { getRequestErrorMessage } from "src/utils/errorUtils";
 import { getExistingDatasetConfigValues } from "./existingDatasetMapping";
+import { getAddRowsFromExistingPayload } from "./existingDatasetPayload";
 import { getCreatedDatasetCopyId } from "./existingDatasetResponse";
 import { isSurfaceShown } from "src/launch/launchSwitch";
 import { prototypeImportOperationOffered } from "src/sections/common/Collab/routeOffer";
@@ -191,6 +192,7 @@ const ExistingDatasetModal = ({
       // As production: "Import data and prompt configuration" is the default;
       // it lists the source's Run Prompt columns too (include_prompt).
       dataType: "ImportDataPromptConfiguration",
+      num_rows: "",
       config: {
         mapping: {},
       },
@@ -469,10 +471,11 @@ const ExistingDatasetModal = ({
     );
 
     if (dataset) {
-      payload = {
-        source_dataset_id: selectedValue,
-        column_mapping: output,
-      };
+      payload = getAddRowsFromExistingPayload({
+        sourceDatasetId: selectedValue,
+        columnMapping: output,
+        numRows: formData.num_rows,
+      });
     } else {
       const columns = {};
       const outputcheckbox = replaceKeys(
@@ -658,6 +661,18 @@ const ExistingDatasetModal = ({
                       errors?.value ? "Choose a dataset to copy from" : ""
                     }
                   />
+                  {dataset && (
+                    <FormTextFieldV2
+                      control={control}
+                      fieldName="num_rows"
+                      fieldType="number"
+                      label="No. of rows"
+                      size="small"
+                      placeholder="All rows"
+                      helperText="Leave blank to import every row"
+                      fullWidth
+                    />
+                  )}
                   <RadioField
                     control={control}
                     fieldName={"dataType"}
@@ -711,7 +726,7 @@ const ExistingDatasetModal = ({
                       padding: theme.spacing(1.5),
                       overflow: "auto",
                       // As tall as its rows, up to the space available.
-                      maxHeight: `calc(100vh - ${dataset ? "330" : "380"}px)`,
+                      maxHeight: `calc(100vh - ${dataset ? "410" : "380"}px)`,
                     }}
                   >
                     <ShowComponent
@@ -912,7 +927,8 @@ const ExistingDatasetModal = ({
               </Box>
             </Box>
 
-            <ClosableDialog closeLabel="Close new column"
+            <ClosableDialog
+              closeLabel="Close new column"
               open={Boolean(openCreateColumn)}
               onClose={() => setOpenCreateColumn("")}
               maxWidth={false}

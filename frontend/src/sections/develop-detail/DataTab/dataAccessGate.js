@@ -1,20 +1,55 @@
+import { getContractedApiMethods } from "src/api/contracts/api-surface";
 import { isSurfaceShown } from "src/launch/launchSwitch";
 import { isPrototypeMode } from "src/utils/prototype";
 
+const stagedWritesWorld = () =>
+  isPrototypeMode() || import.meta.env?.MODE === "test";
+
 export const isDevelopEndpointOffered = (endpointFn) =>
-  isPrototypeMode() ||
-  import.meta.env?.MODE === "test" ||
-  typeof endpointFn === "function";
+  stagedWritesWorld() || typeof endpointFn === "function";
+
+/** The route Save version posts a change-set to (useSaveDatasetVersion). */
+export const DATASET_VERSION_SAVE_PATH =
+  "/model-hub/datasets/{dataset_id}/versions/";
 
 /**
- * Even when `dataset.versions` is enabled in the surface registry, a dev
- * branch without dataset-versions routes in `axios.js` must write cell and
- * media edits immediately via `update_cell_value/` instead of staging ops into
- * an unsaveable change-set.
+ * Versioned grid writes (pending changes, then Save version) are opt-in on
+ * the real backend. While this is off, every cell and media edit is written
+ * at once through `update_cell_value/`. Turning it on is not enough by
+ * itself: the served contract must also accept Save version (POST on
+ * DATASET_VERSION_SAVE_PATH), or a staged edit, and a file staged as a
+ * `data:` URL, could never be saved.
+ */
+export const VERSIONED_GRID_WRITES = false;
+
+/** True when the served contract accepts Save version. */
+export const versionSaveServed = (
+  methods = getContractedApiMethods(DATASET_VERSION_SAVE_PATH),
+) => methods.includes("post");
+
+/**
+ * Whether the dataset grid may stage edits for Save version. The prototype
+ * and unit tests keep staged writes; the real backend stages only when
+ * VERSIONED_GRID_WRITES is on and the contract serves the save. Pure: every
+ * input can be passed in.
+ */
+export function versionedGridWritesOn({ stagedWorld, optIn, saveServed } = {}) {
+  if (stagedWorld ?? stagedWritesWorld()) return true;
+  if (!(optIn ?? VERSIONED_GRID_WRITES)) return false;
+  return saveServed ?? versionSaveServed();
+}
+
+/**
+ * Even when `dataset.versions` is enabled in the surface registry, the grid
+ * writes cell and media edits immediately via `update_cell_value/` instead of
+ * staging ops into a change-set: when this build has no dataset-versions
+ * routes in `axios.js`, and on the real backend until versioned writes are
+ * opted in (versionedGridWritesOn).
  */
 export const usesClassicDatasetWrites = (classicFlag, axiosEndpoints) =>
   Boolean(classicFlag) ||
-  !isDevelopEndpointOffered(axiosEndpoints?.develop?.versions?.list);
+  !isDevelopEndpointOffered(axiosEndpoints?.develop?.versions?.list) ||
+  !versionedGridWritesOn();
 
 /**
  * v2.1 g8 (access:gates): the Data tab's controls follow the dataset's own
