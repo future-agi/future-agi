@@ -3,13 +3,21 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { MemoryRouter, Route, Routes, Navigate, useLocation } from "react-router-dom";
+import {
+  MemoryRouter,
+  Route,
+  Routes,
+  Navigate,
+  useLocation,
+} from "react-router-dom";
 
-const { mockGet, mockUseAuthContext, mockUseFeatureAllowed } = vi.hoisted(() => ({
-  mockGet: vi.fn(),
-  mockUseAuthContext: vi.fn(),
-  mockUseFeatureAllowed: vi.fn(),
-}));
+const { mockGet, mockUseAuthContext, mockUseFeatureAllowed } = vi.hoisted(
+  () => ({
+    mockGet: vi.fn(),
+    mockUseAuthContext: vi.fn(),
+    mockUseFeatureAllowed: vi.fn(),
+  }),
+);
 
 vi.mock("src/auth/hooks", () => ({
   useAuthContext: mockUseAuthContext,
@@ -43,16 +51,21 @@ vi.mock("src/utils/axios", () => ({
 }));
 
 vi.mock("src/sections/gateway/connectors/IntegrationsSection", () => ({
-  default: () => <div data-testid="gateway-integrations-section">Gateway Catalog</div>,
-}));
-
-vi.mock("src/sections/settings/falcon-ai-connectors/ConnectorSettingsPage", () => ({
   default: () => (
-    <div data-testid="legacy-connector-settings-page">
-      Legacy Connector Settings Manager
-    </div>
+    <div data-testid="gateway-integrations-section">Gateway Catalog</div>
   ),
 }));
+
+vi.mock(
+  "src/sections/settings/falcon-ai-connectors/ConnectorSettingsPage",
+  () => ({
+    default: () => (
+      <div data-testid="legacy-connector-settings-page">
+        Legacy Connector Settings Manager
+      </div>
+    ),
+  }),
+);
 
 import { CAPABILITY } from "src/hooks/useCapabilities";
 import GatewayIntegrations from "src/pages/dashboard/gateway/GatewayIntegrations";
@@ -137,7 +150,9 @@ function mockLegacyConnectorsPresent() {
       });
     }
     if (url === "/agentcc/org-config/active/") {
-      return Promise.resolve({ data: { result: { config: { mcp: { servers: {} } } } } });
+      return Promise.resolve({
+        data: { result: { config: { mcp: { servers: {} } } } },
+      });
     }
     return Promise.reject(new Error(`Unexpected GET ${url}`));
   });
@@ -199,13 +214,20 @@ describe("LegacyFalconConnectorsBridge on Gateway Connectors destination", () =>
         return Promise.resolve({
           data: {
             results: [
-              { id: "slack", name: "Slack", is_verified: true, is_active: true },
+              {
+                id: "slack",
+                name: "Slack",
+                is_verified: true,
+                is_active: true,
+              },
             ],
           },
         });
       }
       if (url === "/agentcc/org-config/active/") {
-        return Promise.resolve({ data: { result: { config: { mcp: { servers: {} } } } } });
+        return Promise.resolve({
+          data: { result: { config: { mcp: { servers: {} } } } },
+        });
       }
       return Promise.reject(new Error(`Unexpected GET ${url}`));
     });

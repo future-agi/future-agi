@@ -13,7 +13,8 @@ import { CAPABILITY, useFeatureAllowed } from "src/hooks/useCapabilities";
 import { fetchConnectors } from "src/sections/falcon-ai/hooks/useFalconAPI";
 
 const ConnectorSettingsPage = lazy(
-  () => import("src/sections/settings/falcon-ai-connectors/ConnectorSettingsPage"),
+  () =>
+    import("src/sections/settings/falcon-ai-connectors/ConnectorSettingsPage"),
 );
 
 const LEGACY_FALCON_CONNECTORS_QUERY_KEY = [

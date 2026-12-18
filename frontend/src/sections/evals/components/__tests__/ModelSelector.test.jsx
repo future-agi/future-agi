@@ -209,7 +209,9 @@ describe("ModelSelector — Connectors where Falcon AI is allowed", () => {
     qc.getQueryState(CAPABILITIES_QUERY_KEY)?.status;
 
   const openPlusMenu = async () => {
-    await userEvent.click(screen.getByRole("button", { name: "Configure evaluation" }));
+    await userEvent.click(
+      screen.getByRole("button", { name: "Configure evaluation" }),
+    );
     await screen.findByText("Knowledge Base");
   };
 
@@ -766,7 +768,6 @@ describe("ModelSelector Jev transitions and accessible controls", () => {
   });
 });
 
-
 describe("ModelSelector union — Jev with Falcon unavailable", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -776,28 +777,43 @@ describe("ModelSelector union — Jev with Falcon unavailable", () => {
   it.each(["denied", "loading", "failed"])(
     "keeps Jev options disabled and makes no connector request while Falcon is %s",
     async (state) => {
-      capabilityResponse = state === "loading"
-        ? new Promise(() => {})
-        : state === "failed"
-          ? Promise.reject(new Error("capabilities unavailable"))
-          : Promise.resolve({ data: { features: {
-              jev_models: { allowed: true },
-              falcon_ai: { allowed: false },
-            } } });
+      capabilityResponse =
+        state === "loading"
+          ? new Promise(() => {})
+          : state === "failed"
+            ? Promise.reject(new Error("capabilities unavailable"))
+            : Promise.resolve({
+                data: {
+                  features: {
+                    jev_models: { allowed: true },
+                    falcon_ai: { allowed: false },
+                  },
+                },
+              });
       renderSelector({ model: "jev-latest" });
-      await userEvent.click(screen.getByRole("button", { name: "Configure evaluation" }));
-      for (const name of [/^Use Internet/, /^Knowledge Base/, /^Data Injection/]) {
-        expect(await screen.findByRole("menuitem", { name }))
-          .toHaveAttribute("aria-disabled", "true");
+      await userEvent.click(
+        screen.getByRole("button", { name: "Configure evaluation" }),
+      );
+      for (const name of [
+        /^Use Internet/,
+        /^Knowledge Base/,
+        /^Data Injection/,
+      ]) {
+        expect(await screen.findByRole("menuitem", { name })).toHaveAttribute(
+          "aria-disabled",
+          "true",
+        );
       }
-      expect(screen.queryByRole("menuitem", { name: /^Connectors/ })).toBeNull();
+      expect(
+        screen.queryByRole("menuitem", { name: /^Connectors/ }),
+      ).toBeNull();
       expect(screen.queryByRole("menuitem", { name: /^Summary/ })).toBeNull();
-      expect(mockGet.mock.calls.some(([url]) => url === "/falcon-ai/connectors/"))
-        .toBe(false);
+      expect(
+        mockGet.mock.calls.some(([url]) => url === "/falcon-ai/connectors/"),
+      ).toBe(false);
     },
   );
 });
-
 
 describe("ModelSelector — Gateway connectors and saved Falcon chips", () => {
   beforeEach(() => {
@@ -831,7 +847,9 @@ describe("ModelSelector — Gateway connectors and saved Falcon chips", () => {
         });
       }
       if (url === "/agentcc/org-configs/active/") {
-        return Promise.resolve({ data: { result: { mcp: { enabled: true, servers: {} } } } });
+        return Promise.resolve({
+          data: { result: { mcp: { enabled: true, servers: {} } } },
+        });
       }
       return Promise.resolve({ data: { results: [] } });
     });
@@ -852,7 +870,9 @@ describe("ModelSelector — Gateway connectors and saved Falcon chips", () => {
       );
     }
 
-    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
     render(
       <QueryClientProvider client={qc}>
         <Wrapper />
@@ -916,7 +936,9 @@ describe("ModelSelector — Gateway connectors and saved Falcon chips", () => {
         });
       }
       if (url === "/agentcc/org-configs/active/") {
-        return Promise.resolve({ data: { result: { mcp: { enabled: true, servers: {} } } } });
+        return Promise.resolve({
+          data: { result: { mcp: { enabled: true, servers: {} } } },
+        });
       }
       if (url === "/falcon-ai/connectors/") {
         return Promise.resolve({
@@ -930,7 +952,9 @@ describe("ModelSelector — Gateway connectors and saved Falcon chips", () => {
       return Promise.resolve({ data: { results: [] } });
     });
 
-    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
     render(
       <QueryClientProvider client={qc}>
         <ModelSelector
