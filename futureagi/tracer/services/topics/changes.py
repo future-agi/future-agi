@@ -470,6 +470,11 @@ def cards(
     one window. A drop's why link is looked up on every read, outside the
     copy."""
     measure_id = measures.parse_id(measure_id)
+    stamp = analytics.data_stamp(
+        analytics._latest_read(project),
+        analytics._taxonomy_version(project, lens),
+        analytics.topics_stamp(project, lens),
+    )
     key = _cards_key(
         project,
         lens,
@@ -478,6 +483,7 @@ def cards(
         measure_id=measure_id,
         unit_ids=unit_ids,
         filters=filters,
+        stamp=stamp,
     )
     try:
         cached = cache.get(key)
@@ -503,6 +509,7 @@ def cards(
         unit_ids=unit_ids,
         filters=filters,
         why_rows=why_rows,
+        stamp=stamp,
     )
     try:
         cache.set(key, {"result": result, "why_rows": why_rows}, CARDS_CACHE_S)
@@ -511,23 +518,18 @@ def cards(
     return result
 
 
-def _cards_key(project, lens, *, window, compare, measure_id, unit_ids, filters) -> str:
-    ids = (
-        None
-        if unit_ids is None
-        else hashlib.sha1(
-            "\n".join(sorted(str(u) for u in unit_ids)).encode(), usedforsecurity=False
-        ).hexdigest()
-    )
+def _cards_key(
+    project, lens, *, window, compare, measure_id, unit_ids, filters, stamp: str
+) -> str:
+    """The cards' copy: the request and the lens's ``analytics.data_stamp``
+    (the newest read, the taxonomy version and the topics)."""
     payload = {
         "window": [analytics._iso(window[0]), analytics._iso(window[1])],
         "compare": compare,
         "measure": measure_id,
-        "ids": ids,
+        "ids": analytics.ids_digest(unit_ids),
         "filters": filters or [],
-        "read": analytics._iso(analytics._latest_read(project)),
-        "version": analytics._taxonomy_version(project, lens),
-        "topics": analytics.topics_stamp(project, lens),
+        "stamp": stamp,
     }
     raw = json.dumps(payload, sort_keys=True, default=str)
     digest = hashlib.sha1(raw.encode(), usedforsecurity=False).hexdigest()
@@ -544,9 +546,11 @@ def _cards_body(
     unit_ids,
     filters: list[dict],
     why_rows: list[dict],
+    stamp: str | None = None,
 ) -> dict:
     """The cards (``cards``); ``why_rows`` gets the drops' rows the why
-    lookup reads, so a copy can look their links up again."""
+    lookup reads, so a copy can look their links up again. ``stamp`` shares
+    the grouped reads with the Topics list (``analytics.shared_read``)."""
     from tracer.models.topics import Topic, TopicConfig
 
     measure_id = measures.parse_id(measure_id)
@@ -563,7 +567,7 @@ def _cards_body(
     this_period, period_before = _period_words(window)
     store = _store()
 
-    context: dict[str, Any] = {"config": config}
+    context: dict[str, Any] = {"config": config, "stamp": stamp}
     rows = analytics.topic_rows(
         project,
         lens,
@@ -620,6 +624,7 @@ def _cards_body(
         window=window,
         measure_id=measure_id,
         unit_ids=_series_ids(project, unit, filters, span),
+        _stamp=stamp,
     )
 
     unfiltered_before: dict[str, dict] = {}
@@ -633,6 +638,7 @@ def _cards_body(
                 window=(compared["start"], compared["end"]),
                 unit_ids=None,
                 measure_id=agg_measure,
+                _stamp=stamp,
             )
         return unfiltered_before["groups"]
 

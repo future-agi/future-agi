@@ -16,7 +16,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import time
 import uuid
+from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
 
 import structlog
@@ -44,7 +46,16 @@ DAILY_DAYS = 14
 # its life only bounds what neither catches; the page says counts update
 # about every 10 minutes.
 OVERVIEW_CACHE_S = 600
-OVERVIEW_CACHE_PREFIX = "topics-ov:v2"
+OVERVIEW_CACHE_PREFIX = "topics-ov:v3"
+# The grouped reads a page's reads share (``shared_read``): the Topics list
+# and its change cards read the same lens over the same window, and a new
+# measure, compare or order reads only what it changes.
+SHARED_CACHE_PREFIX = "topics-shared:v1"
+# A read that finds the same read already running waits for its copy this
+# long (polling every SHARED_POLL_S) before reading by itself.
+SHARED_WAIT_S = 30.0
+SHARED_POLL_S = 0.05
+SHARED_LOCK_S = 120
 MAX_WHY_QUERIES = 50
 OTHER_LABEL = "Other"
 
@@ -130,6 +141,70 @@ def _iso(value):
 
 def _ratio(part, whole) -> float | None:
     return (part / whole) if whole else None
+
+
+def ids_digest(unit_ids) -> str | None:
+    """A short name for a set of unit ids (None: every unit)."""
+    if unit_ids is None:
+        return None
+    return hashlib.sha1(
+        "\n".join(sorted(str(u) for u in unit_ids)).encode(), usedforsecurity=False
+    ).hexdigest()
+
+
+def data_stamp(read, version, topics: str) -> str:
+    """What a copy of a lens's numbers rests on besides the request: the
+    newest read, the taxonomy version and ``topics_stamp``. The Topics list,
+    its change cards and the topic page key their copies on the same three,
+    so one stamp names them all."""
+    return json.dumps([_iso(read), version, topics], default=str)
+
+
+def _cache_call(method: str, *args):
+    try:
+        return getattr(cache, method)(*args)
+    except Exception:  # noqa: BLE001 - a cache outage only costs a read
+        logger.warning("topics_shared_cache_unavailable", method=method, exc_info=True)
+        return None
+
+
+def shared_read(
+    kind: str, project, lens: str, payload: dict, compute: Callable, *, stamp: str
+):
+    """``compute()``, kept OVERVIEW_CACHE_S under the request (``payload``)
+    and the lens's ``data_stamp``, so the Topics list and its change cards
+    (read beside each other on one window) and a switch of measure, compare
+    or order read each grouped read once. A read that finds the same read
+    running waits up to SHARED_WAIT_S for its copy instead of reading the
+    same rows again; a cache outage only costs the read."""
+    raw = json.dumps({"payload": payload, "stamp": stamp}, sort_keys=True, default=str)
+    digest = hashlib.sha1(raw.encode(), usedforsecurity=False).hexdigest()
+    key = f"{SHARED_CACHE_PREFIX}:{kind}:{_pid_of(project)}:{lens}:{digest}"
+    found = _cache_call("get", key)
+    if isinstance(found, dict) and "value" in found:
+        return found["value"]
+    lock = f"{key}:running"
+    owner = bool(_cache_call("add", lock, 1, SHARED_LOCK_S))
+    if not owner:
+        deadline = time.monotonic() + SHARED_WAIT_S
+        while time.monotonic() < deadline:
+            time.sleep(SHARED_POLL_S)
+            found = _cache_call("get", key)
+            if isinstance(found, dict) and "value" in found:
+                return found["value"]
+            if _cache_call("get", lock) is None:
+                break
+    try:
+        value = compute()
+        _cache_call("set", key, {"value": value}, OVERVIEW_CACHE_S)
+    finally:
+        if owner:
+            _cache_call("delete", lock)
+    return value
+
+
+def _pid_of(project) -> str:
+    return str(getattr(project, "pk", project))
 
 
 # ── Compare ─────────────────────────────────────────────────────────────────
@@ -305,6 +380,21 @@ def _hidden(project, topic_ids) -> set[str]:
     }
 
 
+def _users_by_topic(qs) -> dict:
+    """{raw topic id | None: distinct users} over the assignments ``qs``.
+    Read on its own: a distinct count inside the grouped read makes the
+    database sort every joined row with all of its columns (to disk on a
+    week of a large project), while this read sorts two narrow columns."""
+    rows = (
+        qs.order_by()
+        .values("topic_id")
+        .annotate(
+            users=Count("fact__user_id", distinct=True, filter=~Q(fact__user_id=""))
+        )
+    )
+    return {row["topic_id"]: int(row["users"] or 0) for row in rows}
+
+
 def topic_aggregates(
     project,
     lens: str,
@@ -314,21 +404,57 @@ def topic_aggregates(
     measure_id: str | None,
     topic_ids=None,
     with_users: bool = True,
+    _stamp: str | None = None,
 ) -> dict:
     """{topic_id | None: counts} over the lens's assignments in the window:
     units, users (unless ``with_users`` is False), the five outcome buckets,
     the four feelings, no-tool, silent, errored, the four signals, cost, and
     the measure's aggregates (with its ``value``). Merged topics count under
-    the topic they went into; hidden topics count as Other (None)."""
+    the topic they went into; hidden topics count as Other (None).
+
+    With ``_stamp`` (the lens's ``data_stamp``) the grouped rows and the
+    users are each kept (``shared_read``): the users do not depend on the
+    measure, so a new measure reads only its own rows."""
     store = _store()
     qs = store.assignments(
         project, lens, window=window, unit_ids=unit_ids, topic_ids=topic_ids
     )
-    rows = list(
-        qs.order_by()
-        .values("topic_id")
-        .annotate(**_annotations(measure_id, with_users=with_users))
-    )
+    request = {
+        "window": [_iso(window[0]), _iso(window[1])],
+        "ids": ids_digest(unit_ids),
+        "topics": sorted(str(t) for t in topic_ids) if topic_ids else None,
+    }
+
+    def grouped() -> list[dict]:
+        return list(
+            qs.order_by()
+            .values("topic_id")
+            .annotate(**_annotations(measure_id, with_users=False))
+        )
+
+    def users() -> dict:
+        return _users_by_topic(qs)
+
+    if _stamp is None:
+        rows = grouped()
+        found_users = users() if with_users else {}
+    else:
+        rows = shared_read(
+            "rows",
+            project,
+            lens,
+            {**request, "measure": measure_id},
+            grouped,
+            stamp=_stamp,
+        )
+        found_users = (
+            shared_read("users", project, lens, request, users, stamp=_stamp)
+            if with_users
+            else {}
+        )
+    if with_users:
+        for row in rows:
+            row["users"] = found_users.get(row["topic_id"], 0)
     raw_ids = [r["topic_id"] for r in rows if r["topic_id"] is not None]
     alias = _merge_targets(project, lens, raw_ids)
     hidden = _hidden(project, [alias.get(str(t), str(t)) for t in raw_ids])
@@ -603,6 +729,9 @@ def topic_rows(
         query = query.filter(parent__isnull=True)
     topics = list(query)
     ids = [str(t.id) for t in topics]
+    # A caller that keys its own copy on the lens's data stamp passes it, so
+    # the grouped reads are shared with the other reads of the same lens.
+    stamp = (_context or {}).get("stamp")
 
     now = topic_aggregates(
         project,
@@ -611,6 +740,7 @@ def topic_rows(
         unit_ids=unit_ids,
         measure_id=agg_measure,
         topic_ids=ids if topic_ids else None,
+        _stamp=stamp,
     )
     compared = compare_window(project, window, compare)
     prev: dict = {}
@@ -630,6 +760,7 @@ def topic_rows(
             measure_id=agg_measure,
             topic_ids=ids if topic_ids else None,
             with_users=False,
+            _stamp=stamp,
         )
 
     matched = (_context or {}).get("matched")
@@ -670,6 +801,7 @@ def topic_rows(
             measure_id=measure_id,
             unit_ids=series_ids,
             with_measure=with_measure,
+            _stamp=stamp,
         )
         if ids
         else {}
@@ -966,18 +1098,14 @@ def overview(
     taxonomy version and ``topics_stamp`` (so a new batch, a rename, a hide,
     a merge or a moved session reads again at once). The page asks for
     windows that end on the hour, so its reads within an hour share one
-    copy. Why links are looked up on every read, outside the copy, so an
-    explanation saved a minute ago links at once."""
+    copy. The copy keeps the rows in the order they were read and each read
+    puts them in its own order, so a new order is never a new read. Why
+    links are looked up on every read, outside the copy, so an explanation
+    saved a minute ago links at once."""
     measure_id = measures.parse_id(measure_id)
     last_sorted_at = _latest_read(project)
     version = _taxonomy_version(project, lens)
-    ids_digest = (
-        None
-        if unit_ids is None
-        else hashlib.sha1(
-            "\n".join(sorted(str(u) for u in unit_ids)).encode(), usedforsecurity=False
-        ).hexdigest()
-    )
+    topics = topics_stamp(project, lens)
     key = _cache_key(
         project,
         lens,
@@ -985,10 +1113,9 @@ def overview(
             "window": [_iso(window[0]), _iso(window[1])],
             "compare": compare,
             "measure": measure_id,
-            "ids": ids_digest,
-            "sort": sort,
+            "ids": ids_digest(unit_ids),
             "taxonomy_version": version,
-            "topics": topics_stamp(project, lens),
+            "topics": topics,
             "filters": filters or [],
             "daily_measure": bool(daily_measure),
         },
@@ -1006,11 +1133,11 @@ def overview(
             compare=compare,
             measure_id=measure_id,
             unit_ids=unit_ids,
-            sort=sort,
             filters=filters,
             version=version,
             last_sorted_at=last_sorted_at,
             daily_measure=daily_measure,
+            stamp=data_stamp(last_sorted_at, version, topics),
         )
         cached = {"result": result, "order": order}
         try:
@@ -1018,6 +1145,9 @@ def overview(
         except Exception:  # noqa: BLE001 - a cache outage only costs a read
             logger.warning("topics_overview_cache_unwritable", exc_info=True)
     result = cached["result"]
+    result["topics"] = sort_rows(
+        result["topics"], sort, measures.higher_is_better(measure_id)
+    )
     if with_why and result["topics"]:
         # Looked up in the topics' own order, as the rows were read, so the
         # lookup's cap picks the same rows whatever the sort.
@@ -1037,14 +1167,15 @@ def _overview_body(
     compare: str,
     measure_id: str,
     unit_ids,
-    sort: str | None,
     filters: list | None,
     version: int,
     last_sorted_at,
     daily_measure: bool = False,
+    stamp: str | None = None,
 ) -> tuple[dict, list[str]]:
-    """The overview's result without its why links (``overview``), and its
-    topics' ids in the order they were read."""
+    """The overview's result without its why links (``overview``), its rows
+    in the order they were read (``overview`` sorts each read), and their
+    ids in that order. ``stamp`` shares the grouped reads (``shared_read``)."""
     store = _store()
     config = _config(project)
     unit = _unit(config)
@@ -1061,6 +1192,7 @@ def _overview_body(
         "config": config,
         "matched": matched,
         "daily_measure": bool(daily_measure),
+        "stamp": stamp,
     }
     rows = topic_rows(
         project,
@@ -1072,7 +1204,6 @@ def _overview_body(
         filters=filters,
         _context=context,
     )
-    hib = measures.higher_is_better(measure_id)
     now = context["now"]
     compared = context["compare"]
     agg_measure = context["agg_measure"]
@@ -1128,7 +1259,7 @@ def _overview_body(
                 else None
             ),
         },
-        "topics": sort_rows(rows, sort, hib),
+        "topics": rows,
         "other": {"sessions": other_units, "label": OTHER_LABEL},
         "no_problem": no_problem,
         "feelings": feelings,
@@ -1168,13 +1299,15 @@ def daily(
     measure_id: str,
     unit_ids,
     with_measure: bool = True,
+    _stamp: str | None = None,
 ) -> dict[str, list[dict]]:
     """{topic_id: [{"date", "sessions", "measure"}]} for the 14 days ending
     at the window's end, zero-filled (a day with no units has measure
     None). Merged topics count under the topic they went into.
 
     ``with_measure=False`` counts the units only (every measure None): the
-    assignments hold that alone, so the read never joins the facts."""
+    assignments hold that alone, so the read never joins the facts. With
+    ``_stamp`` the grouped rows are kept as ``topic_aggregates`` keeps its."""
     if not topic_ids:
         return {}
     store = _store()
@@ -1188,11 +1321,30 @@ def daily(
     annotations = {"n": Count("id")}
     if agg_measure:
         annotations.update(measures.aggregates(agg_measure, "fact__"))
-    rows = list(
-        qs.order_by()
-        .values("topic_id", day=TruncDate("started_at", tzinfo=UTC))
-        .annotate(**annotations)
-    )
+
+    def grouped() -> list[dict]:
+        return list(
+            qs.order_by()
+            .values("topic_id", day=TruncDate("started_at", tzinfo=UTC))
+            .annotate(**annotations)
+        )
+
+    if _stamp is None:
+        rows = grouped()
+    else:
+        rows = shared_read(
+            "daily",
+            project,
+            lens,
+            {
+                "end": _iso(end),
+                "ids": ids_digest(unit_ids),
+                "topics": sorted(str(t) for t in topic_ids),
+                "measure": agg_measure,
+            },
+            grouped,
+            stamp=_stamp,
+        )
     alias = _merge_targets(
         project, lens, {r["topic_id"] for r in rows if r["topic_id"]}
     )

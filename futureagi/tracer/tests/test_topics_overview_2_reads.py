@@ -467,13 +467,124 @@ def test_the_list_reads_the_facts_four_times_then_from_its_copy(world):
     with CaptureQueriesContext(connection) as warm:
         second = overview(world)
 
-    # The totals, this week's topics, last week's topics and last week's
-    # total; the trend reads the assignments alone. Plus the newest read,
-    # which names the copy, and the measures' sample (kept 5 minutes). It
-    # was 8: the count, the trend and this week's total each read them too.
-    assert fact_reads(cold) <= 6
+    # The totals, this week's topics, this week's users, last week's topics
+    # and last week's total; the trend reads the assignments alone. Plus the
+    # newest read, which names the copy, and the measures' sample (kept 5
+    # minutes). It was 8: the count, the trend and this week's total each
+    # read them too. The users are a read of their own since a distinct
+    # count inside the topics' read sorted every joined row to disk.
+    assert fact_reads(cold) <= 7
     assert fact_reads(warm) == 1
     assert second == first
+
+
+def distinct_reads(queries) -> int:
+    return sum(
+        1 for query in queries.captured_queries if "COUNT(DISTINCT" in query["sql"]
+    )
+
+
+def test_a_new_order_is_read_from_the_copy(world):
+    overview(world)
+    with CaptureQueriesContext(connection) as warm:
+        result = overview(world, sort="name")
+
+    assert fact_reads(warm) == 1
+    assert [row["name"] for row in result["topics"]] == [
+        "Billing",
+        "New thing",
+        "Refunds",
+    ]
+    assert [row["name"] for row in overview(world, sort="sessions")["topics"]] == [
+        "Refunds",
+        "Billing",
+        "New thing",
+    ]
+
+
+def test_a_new_measure_reads_its_rows_and_keeps_the_users(world):
+    first = by_name(overview(world))
+    with CaptureQueriesContext(connection) as switched:
+        rows = by_name(overview(world, measure="escalation_rate"))
+
+    assert distinct_reads(switched) == 0
+    assert {name: row["users"] for name, row in rows.items()} == {
+        name: row["users"] for name, row in first.items()
+    }
+    assert rows["Refunds"]["measure"]["value"] == pytest.approx(1 / 6)
+
+
+def test_the_change_cards_reuse_the_lists_grouped_reads(world):
+    overview(world)
+    with CaptureQueriesContext(connection) as cards:
+        changes.cards(
+            world["project"],
+            "want",
+            window=WINDOW,
+            compare="prev7",
+            measure_id="resolution_rate",
+            unit_ids=None,
+            filters=[],
+        )
+
+    # The cards read their own extras, but not this week's users again.
+    assert distinct_reads(cards) == 0
+
+
+def test_a_read_already_running_is_waited_for(world, monkeypatch):
+    project = world["project"]
+    stamp = "stamp"
+    calls = []
+
+    def compute():
+        calls.append(1)
+        return {"n": 1}
+
+    # Another request holds the read; its copy lands while this one waits.
+    raw = analytics.json.dumps(
+        {"payload": {"a": 1}, "stamp": stamp}, sort_keys=True, default=str
+    )
+    digest = analytics.hashlib.sha1(raw.encode(), usedforsecurity=False).hexdigest()
+    key = f"{analytics.SHARED_CACHE_PREFIX}:rows:{project.pk}:want:{digest}"
+    cache.add(f"{key}:running", 1, 60)
+
+    def land(_seconds):
+        cache.set(key, {"value": {"n": 2}}, 60)
+
+    monkeypatch.setattr(analytics.time, "sleep", land)
+    found = analytics.shared_read(
+        "rows", project, "want", {"a": 1}, compute, stamp=stamp
+    )
+
+    assert found == {"n": 2}
+    assert calls == []
+
+
+def test_a_read_whose_runner_never_lands_is_read_here(world, monkeypatch):
+    project = world["project"]
+    monkeypatch.setattr(analytics, "SHARED_WAIT_S", 0.01)
+    raw = analytics.json.dumps(
+        {"payload": {"b": 1}, "stamp": "s"}, sort_keys=True, default=str
+    )
+    digest = analytics.hashlib.sha1(raw.encode(), usedforsecurity=False).hexdigest()
+    cache.add(
+        f"{analytics.SHARED_CACHE_PREFIX}:rows:{project.pk}:want:{digest}:running",
+        1,
+        60,
+    )
+
+    found = analytics.shared_read(
+        "rows", project, "want", {"b": 1}, lambda: {"n": 3}, stamp="s"
+    )
+
+    assert found == {"n": 3}
+    # And it is kept for the next read.
+    assert (
+        analytics.shared_read(
+            "rows", project, "want", {"b": 1}, lambda: {"n": 4}, stamp="s"
+        )
+        == {"n": 3}
+    )
 
 
 def test_a_new_name_is_read_again_at_once(world):
