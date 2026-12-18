@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 from collections import Counter, defaultdict
 from collections.abc import Callable, Collection, Mapping, Sequence
@@ -129,6 +130,8 @@ from simulate.types import (
     CallActorFacetValue,
 )
 from simulate.utils.processing_outcomes import REASON_INPUT_MISSING
+
+logger = logging.getLogger(__name__)
 
 OUTCOMES = tuple(OUTCOME_LABELS)
 # Outcomes that judge the agent. Errored and inconclusive calls never ran to a verdict,
@@ -1786,7 +1789,8 @@ def run_call_facets(
     if facets_cache_key:
         try:
             cached = cache.get(facets_cache_key)
-        except Exception:
+        except Exception:  # noqa: BLE001 - cache backend failure fails open to DB query
+            logger.warning("Could not read cached run call facets", exc_info=True)
             cached = None
         if cached is not None:
             return cached
@@ -1796,8 +1800,8 @@ def run_call_facets(
     if facets_cache_key:
         try:
             cache.set(facets_cache_key, facets, timeout=timeout)
-        except Exception:
-            pass
+        except Exception:  # noqa: BLE001 - cache backend failure fails open after facets built
+            logger.warning("Could not cache run call facets", exc_info=True)
     return facets
 
 
