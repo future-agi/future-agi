@@ -3,6 +3,7 @@ import PropTypes from "prop-types";
 import { Box, Tooltip, Typography } from "@mui/material";
 import { STATUS_ROLES } from "src/utils/runStatus";
 import { dsRadius, dsTypography } from "src/theme/ds-tokens";
+import OverflowTooltip from "src/components/tooltip/OverflowTooltip";
 
 // Adapted from Vel 05a5f9f77a. Actual result measures only, never navigation
 // counts or object facts. Missing values are a dash, not a fabricated zero.
@@ -119,25 +120,27 @@ export default function MetricStrip({ items, wrap = false, size = "md", sx }) {
               {item.label}
             </Typography>
           </Tooltip>
-          <Typography
-            component="dd"
-            noWrap={wrap}
-            sx={{
-              ...dsTypography.metric_lg,
-              fontWeight: 600,
-              ...text.value,
-              ...(item.mono && {
-                fontFamily: "ui-monospace, Menlo, monospace",
-              }),
-              m: 0,
-              mt: 0.5,
-              color: "text.primary",
-              fontVariantNumeric: "tabular-nums",
-              overflowWrap: "anywhere",
-            }}
-          >
-            {item.value ?? "—"}
-          </Typography>
+          <OverflowTooltip title={item.value}>
+            <Typography
+              component="dd"
+              noWrap={wrap}
+              sx={{
+                ...dsTypography.metric_lg,
+                fontWeight: 600,
+                ...text.value,
+                ...(item.mono && {
+                  fontFamily: "ui-monospace, Menlo, monospace",
+                }),
+                m: 0,
+                mt: 0.5,
+                color: "text.primary",
+                fontVariantNumeric: "tabular-nums",
+                overflowWrap: "anywhere",
+              }}
+            >
+              {item.value ?? "—"}
+            </Typography>
+          </OverflowTooltip>
           {item.change != null && (
             <Typography
               sx={{
@@ -152,20 +155,22 @@ export default function MetricStrip({ items, wrap = false, size = "md", sx }) {
             </Typography>
           )}
           {item.hint && (
-            <Typography
-              noWrap={wrap}
-              sx={{
-                ...dsTypography.caption,
-                fontSize: 12,
-                lineHeight: "16px",
-                color: item.hintRole
-                  ? `status.${item.hintRole}.fg`
-                  : "text.tertiary",
-                ...text.hint,
-              }}
-            >
-              {item.hint}
-            </Typography>
+            <OverflowTooltip title={item.hint}>
+              <Typography
+                noWrap={wrap}
+                sx={{
+                  ...dsTypography.caption,
+                  fontSize: 12,
+                  lineHeight: "16px",
+                  color: item.hintRole
+                    ? `status.${item.hintRole}.fg`
+                    : "text.tertiary",
+                  ...text.hint,
+                }}
+              >
+                {item.hint}
+              </Typography>
+            </OverflowTooltip>
           )}
         </Box>
       ))}
