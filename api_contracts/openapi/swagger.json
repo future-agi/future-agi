@@ -10008,6 +10008,145 @@
                 }
             ]
         },
+        "/agentcc/agent-keys/{parent_id}/adopt/": {
+            "post": {
+                "operationId": "agentcc_agent-keys_adopt_create",
+                "description": "POST agent-keys/<parent_id>/adopt/: a signed-in org Owner or Admin\n(never a service credential or an API key) becomes the owner of a legacy\nagent key that has none, so EE's grants can be made from it. Audited,\nvalue-free.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/AdoptParentKeyRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AdoptParentKeyResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "parent_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/agentcc/agent-keys/{parent_id}/grants/": {
+            "get": {
+                "operationId": "agentcc_agent-keys_grants_list",
+                "description": "POST mints (the key, once); GET lists the parent's grants.",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": ""
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ]
+            },
+            "post": {
+                "operationId": "agentcc_agent-keys_grants_create",
+                "description": "POST mints (the key, once); GET lists the parent's grants.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/DeploymentGrantCreateRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/DeploymentGrantCreateRequest"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "parent_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/agentcc/agent-keys/{parent_id}/grants/{grant_id}/": {
+            "delete": {
+                "operationId": "agentcc_agent-keys_grants_delete",
+                "description": "DELETE revokes one grant for a closed reason (FA-5): the JSON body is\n``{reason, deployment?, revision?}``; see ``deployment_grants.parse_revoke``.",
+                "parameters": [],
+                "responses": {
+                    "204": {
+                        "description": ""
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ]
+            },
+            "parameters": [
+                {
+                    "name": "parent_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                },
+                {
+                    "name": "grant_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/agentcc/analytics/attribution/": {
             "get": {
                 "operationId": "agentcc_analytics_attribution",
@@ -18117,6 +18256,857 @@
             "parameters": [
                 {
                     "name": "run_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/agentcc/mcp/service/agent-key-refusals/": {
+            "post": {
+                "operationId": "agentcc_mcp_service_agent-key-refusals_create",
+                "description": "POST mcp/service/agent-key-refusals/ (gateway admin token): the\ngateway's refusals of agent keys (keyscope.Reporter), each audited with\nthe key's workspace and EE as the actor. Events for a key that is not an\nagent key are skipped; an event that cannot be read is counted as\ninvalid, and the batch's other events are still audited.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/RefusalsRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/RefusalsResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/agentcc/mcp/service/agent-keys/": {
+            "post": {
+                "operationId": "agentcc_mcp_service_agent-keys_create",
+                "description": "POST mcp/service/agent-keys/ (spec section 3.7): the raw key, once.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/EEMintAgentKeyRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/EEMintAgentKeyResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/EEMintConflictResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/agentcc/mcp/service/agent-keys/{agent_key_id}/revoke/": {
+            "post": {
+                "operationId": "agentcc_mcp_service_agent-keys_revoke_create",
+                "description": "POST mcp/service/agent-keys/<agent_key_id>/revoke/ (spec section 3.7).",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/AgentccEmptyRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/EERevokeAgentKeyResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "agent_key_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/agentcc/mcp/service/agent-keys/{agent_key_id}/rotate/": {
+            "post": {
+                "operationId": "agentcc_mcp_service_agent-keys_rotate_create",
+                "description": "POST mcp/service/agent-keys/<agent_key_id>/rotate/: a new key for the\nperson-owned key named, same owner, workspace and scope, shown once; the\nold key is revoked after the overlap. Body: ``workspace`` only. An\n``X-Host-Assertion`` of the key's owner (purpose agentcc.agent_keys.mint)\nre-enables a parked key.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/EEMintAgentKeyRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/EERotateAgentKeyResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "429": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "agent_key_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/agentcc/mcp/service/credential/": {
+            "get": {
+                "operationId": "agentcc_mcp_service_credential_list",
+                "description": "GET mcp/service/credential/: the current credential, never its\nsecret (``null`` when there is none). POST: issue the first one.",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/EEServiceCredentialResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "post": {
+                "operationId": "agentcc_mcp_service_credential_create",
+                "description": "GET mcp/service/credential/: the current credential, never its\nsecret (``null`` when there is none). POST: issue the first one.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/AgentccEmptyRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/EEIssuedServiceCredentialResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/agentcc/mcp/service/credential/revoke/": {
+            "post": {
+                "operationId": "agentcc_mcp_service_credential_revoke_create",
+                "description": "POST mcp/service/credential/revoke/: EE is out for good. Every live\nagent key it held in the org is revoked too, so EE can neither provision\nnor call a virtual server until an admin issues a new credential and EE\nmints new keys. The answer is 200 even when the gateway could not be told\n(``gateway_synced`` false): a repeat would find no credential, and the\ngateway drops those keys at its next key sync.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/AgentccEmptyRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/EERevokedServiceCredentialResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/agentcc/mcp/service/credential/rotate/": {
+            "post": {
+                "operationId": "agentcc_mcp_service_credential_rotate_create",
+                "description": "POST mcp/service/credential/rotate/: a new pair. The old one stops\nworking at once, or after ``overlap_seconds`` (at most 24 hours), when its\ndigest is revoked.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/EERotateRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/EEIssuedServiceCredentialResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/agentcc/mcp/service/virtual-servers/ensure/": {
+            "post": {
+                "operationId": "agentcc_mcp_service_virtual-servers_ensure_create",
+                "description": "POST mcp/service/virtual-servers/ensure/ (spec section 3.2).",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/EEEnsureRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/EEEnsureResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/agentcc/mcp/service/virtual-servers/{vs_id}/": {
+            "delete": {
+                "operationId": "agentcc_mcp_service_virtual-servers_delete",
+                "description": "DELETE mcp/service/virtual-servers/<vs_id>/ (spec section 3.4).",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/EEDetachResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "vs_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/agentcc/mcp/service/workspaces/{workspace_id}/agent-key-policy/": {
+            "get": {
+                "operationId": "agentcc_mcp_service_workspaces_agent-key-policy_list",
+                "description": "GET and PUT mcp/service/workspaces/<id>/agent-key-policy/: the budget\neach EE agent key of the workspace may spend per period. A change\nreaches every live key at the gateway's next key sync.",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentKeyPolicyResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "put": {
+                "operationId": "agentcc_mcp_service_workspaces_agent-key-policy_update",
+                "description": "GET and PUT mcp/service/workspaces/<id>/agent-key-policy/: the budget\neach EE agent key of the workspace may spend per period. A change\nreaches every live key at the gateway's next key sync.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/AgentKeyPolicyRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentKeyPolicyResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "workspace_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/agentcc/mcp/service/workspaces/{workspace_id}/agent-keys/": {
+            "get": {
+                "operationId": "agentcc_mcp_service_workspaces_agent-keys_list",
+                "description": "GET mcp/service/workspaces/<id>/agent-keys/: every agent key minted\nfor the workspace, with its budget, this period's spend, its expiry and\nthe Idempotency-Key it was minted with. ``?mint_idempotency_key=`` keeps\nthe keys minted with that one (none, one, or more than one when it was\nsent again after 24 hours or under a rotated credential).\n\nAn org Owner or Admin reads it, and so does EE's service credential\n(CN22d), to find a key whose mint answer it lost.",
+                "parameters": [
+                    {
+                        "name": "mint_idempotency_key",
+                        "in": "query",
+                        "description": "CN22d: only the keys minted with this Idempotency-Key (UUIDv7): the key EE minted when it lost the answer.",
+                        "required": false,
+                        "type": "string",
+                        "minLength": 1
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentKeyUsageResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "workspace_id",
                     "in": "path",
                     "required": true,
                     "type": "string"
@@ -146549,6 +147539,229 @@
             },
             "parameters": []
         },
+        "/usage/admin/packs/": {
+            "get": {
+                "operationId": "usage_admin_packs_list",
+                "description": "GET / POST /usage/admin/packs/: list or create add-on pack definitions.",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": ""
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "usage"
+                ]
+            },
+            "post": {
+                "operationId": "usage_admin_packs_create",
+                "description": "GET / POST /usage/admin/packs/: list or create add-on pack definitions.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/BillingPackCreate"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/BillingPackDefinitionResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "usage"
+                ]
+            },
+            "parameters": []
+        },
+        "/usage/admin/packs/{slug}/": {
+            "get": {
+                "operationId": "usage_admin_packs_read",
+                "description": "GET / PATCH / PUT / DELETE /usage/admin/packs/<slug>/.",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": ""
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "usage"
+                ]
+            },
+            "put": {
+                "operationId": "usage_admin_packs_update",
+                "description": "GET / PATCH / PUT / DELETE /usage/admin/packs/<slug>/.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/BillingPackUpdate"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/BillingPackDefinitionResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "usage"
+                ]
+            },
+            "patch": {
+                "operationId": "usage_admin_packs_partial_update",
+                "description": "GET / PATCH / PUT / DELETE /usage/admin/packs/<slug>/.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/BillingPackUpdate"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/BillingPackDefinitionResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "usage"
+                ]
+            },
+            "delete": {
+                "operationId": "usage_admin_packs_delete",
+                "description": "GET / PATCH / PUT / DELETE /usage/admin/packs/<slug>/.",
+                "parameters": [],
+                "responses": {
+                    "204": {
+                        "description": ""
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "usage"
+                ]
+            },
+            "parameters": [
+                {
+                    "name": "slug",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/usage/admin/packs/{slug}/assign/": {
+            "post": {
+                "operationId": "usage_admin_packs_assign_create",
+                "description": "POST / DELETE /usage/admin/packs/<slug>/assign/: superuser org enrollment.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/AdminOrgPackAssign"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/OrgPackResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "usage"
+                ]
+            },
+            "delete": {
+                "operationId": "usage_admin_packs_assign_delete",
+                "description": "POST / DELETE /usage/admin/packs/<slug>/assign/: superuser org enrollment.",
+                "parameters": [],
+                "responses": {
+                    "204": {
+                        "description": ""
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "usage"
+                ]
+            },
+            "parameters": [
+                {
+                    "name": "slug",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/usage/admin/pricing/": {
             "get": {
                 "operationId": "usage_admin_pricing_list",
@@ -153655,6 +154868,189 @@
                 ]
             },
             "parameters": []
+        },
+        "/usage/v2/packs/": {
+            "get": {
+                "operationId": "usage_v2_packs_list",
+                "description": "GET /usage/v2/packs/: list active add-on packs and resolved flags for caller org.",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": ""
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "usage"
+                ]
+            },
+            "parameters": []
+        },
+        "/usage/v2/packs/{slug}/": {
+            "post": {
+                "operationId": "usage_v2_packs_create",
+                "description": "POST /usage/v2/packs/<slug>/detach/ or DELETE /usage/v2/packs/<slug>/.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/OrgPackDetachRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/OrgPackDetachResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "usage"
+                ]
+            },
+            "delete": {
+                "operationId": "usage_v2_packs_delete",
+                "description": "POST /usage/v2/packs/<slug>/detach/ or DELETE /usage/v2/packs/<slug>/.",
+                "parameters": [],
+                "responses": {
+                    "204": {
+                        "description": ""
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "usage"
+                ]
+            },
+            "parameters": [
+                {
+                    "name": "slug",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/usage/v2/packs/{slug}/attach/": {
+            "post": {
+                "operationId": "usage_v2_packs_attach_create",
+                "description": "POST /usage/v2/packs/<slug>/attach/: attach a free ($0) eligible pack to caller org.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/OrgPackAttach"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/OrgPackAttachResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "usage"
+                ]
+            },
+            "parameters": [
+                {
+                    "name": "slug",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/usage/v2/packs/{slug}/detach/": {
+            "post": {
+                "operationId": "usage_v2_packs_detach_create",
+                "description": "POST /usage/v2/packs/<slug>/detach/ or DELETE /usage/v2/packs/<slug>/.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/OrgPackDetachRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/OrgPackDetachResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "usage"
+                ]
+            },
+            "delete": {
+                "operationId": "usage_v2_packs_detach_delete",
+                "description": "POST /usage/v2/packs/<slug>/detach/ or DELETE /usage/v2/packs/<slug>/.",
+                "parameters": [],
+                "responses": {
+                    "204": {
+                        "description": ""
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "usage"
+                ]
+            },
+            "parameters": [
+                {
+                    "name": "slug",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
         },
         "/usage/v2/payment-methods/": {
             "get": {
@@ -166121,6 +167517,70 @@
                 }
             }
         },
+        "AdoptParentKeyRequest": {
+            "type": "object",
+            "properties": {}
+        },
+        "AdoptParentKeyResponse": {
+            "required": [
+                "agent_key_id",
+                "owner"
+            ],
+            "type": "object",
+            "properties": {
+                "agent_key_id": {
+                    "title": "Agent key id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "owner": {
+                    "title": "Owner",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "DeploymentGrantCreateRequest": {
+            "required": [
+                "deployment"
+            ],
+            "type": "object",
+            "properties": {
+                "deployment": {
+                    "title": "Deployment",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "revision": {
+                    "title": "Revision",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "spend_cap_micros": {
+                    "title": "Spend cap micros",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "ttl_seconds": {
+                    "title": "Ttl seconds",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "workspace": {
+                    "title": "Workspace",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "gateway_scopes": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                }
+            }
+        },
         "AgentccRequestLog": {
             "type": "object",
             "properties": {
@@ -174554,6 +176014,1014 @@
                     "type": "string",
                     "pattern": "^[A-Za-z0-9_.:-]{1,64}$",
                     "minLength": 1
+                }
+            }
+        },
+        "RefusalEvent": {
+            "required": [
+                "agent_key_id",
+                "code",
+                "method",
+                "path",
+                "count",
+                "first_at",
+                "last_at"
+            ],
+            "type": "object",
+            "properties": {
+                "agent_key_id": {
+                    "title": "Agent key id",
+                    "type": "string",
+                    "maxLength": 64,
+                    "minLength": 1
+                },
+                "code": {
+                    "title": "Code",
+                    "type": "string",
+                    "enum": [
+                        "agent_key_budget_exhausted",
+                        "key_scope_denied"
+                    ]
+                },
+                "method": {
+                    "title": "Method",
+                    "description": "An HTTP method, PIPELINE, or OTHER for any other method.",
+                    "type": "string",
+                    "maxLength": 16,
+                    "minLength": 1
+                },
+                "path": {
+                    "title": "Path",
+                    "description": "Without control characters, at most 300 characters.",
+                    "type": "string",
+                    "maxLength": 300,
+                    "minLength": 1
+                },
+                "count": {
+                    "title": "Count",
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "first_at": {
+                    "title": "First at",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "last_at": {
+                    "title": "Last at",
+                    "type": "string",
+                    "format": "date-time"
+                }
+            }
+        },
+        "RefusalsRequest": {
+            "required": [
+                "events"
+            ],
+            "type": "object",
+            "properties": {
+                "events": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/RefusalEvent"
+                    }
+                }
+            }
+        },
+        "RefusalsResult": {
+            "required": [
+                "audited",
+                "skipped",
+                "invalid"
+            ],
+            "type": "object",
+            "properties": {
+                "audited": {
+                    "title": "Audited",
+                    "type": "integer"
+                },
+                "skipped": {
+                    "title": "Skipped",
+                    "description": "Events for a key that is not an agent key.",
+                    "type": "integer"
+                },
+                "invalid": {
+                    "title": "Invalid",
+                    "description": "Events that could not be read (an unknown code, a missing field); the batch's other events are audited.",
+                    "type": "integer"
+                }
+            }
+        },
+        "RefusalsResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/RefusalsResult"
+                }
+            }
+        },
+        "EEMintAgentKeyRequest": {
+            "required": [
+                "workspace"
+            ],
+            "type": "object",
+            "properties": {
+                "workspace": {
+                    "title": "Workspace",
+                    "description": "Workspace id.",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "EEMintAgentKeyResult": {
+            "required": [
+                "agent_key_id",
+                "key",
+                "workspace",
+                "expires_at"
+            ],
+            "type": "object",
+            "properties": {
+                "agent_key_id": {
+                    "title": "Agent key id",
+                    "type": "string",
+                    "pattern": "^key_[0-9a-f]{24}$",
+                    "minLength": 1
+                },
+                "key": {
+                    "title": "Key",
+                    "description": "The raw key, returned this once.",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "workspace": {
+                    "title": "Workspace",
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+                    "minLength": 1
+                },
+                "expires_at": {
+                    "title": "Expires at",
+                    "description": "The key expires 90 days after it was minted (CN22c).",
+                    "type": "string",
+                    "format": "date-time"
+                }
+            }
+        },
+        "EEMintAgentKeyResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/EEMintAgentKeyResult"
+                }
+            }
+        },
+        "EEMintConflictResponse": {
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": false
+                },
+                "type": {
+                    "title": "Type",
+                    "type": "string",
+                    "enum": [
+                        "validation_error",
+                        "authentication_error",
+                        "payment_required",
+                        "entitlement_error",
+                        "permission_error",
+                        "not_found",
+                        "conflict",
+                        "client_error",
+                        "rate_limit",
+                        "server_error",
+                        "service_unavailable",
+                        "timeout",
+                        "api_error"
+                    ],
+                    "x-nullable": true
+                },
+                "code": {
+                    "title": "Code",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "detail": {
+                    "title": "Detail",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "result": {
+                    "title": "Result",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "message": {
+                    "title": "Message",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "error": {
+                    "title": "Error",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "attr": {
+                    "title": "Attr",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "details": {
+                    "title": "Details",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "array",
+                        "items": {
+                            "type": "string",
+                            "minLength": 1
+                        }
+                    }
+                },
+                "agent_key_id": {
+                    "title": "Agent key id",
+                    "description": "agent_key_mint_replayed: the key the first mint made.",
+                    "type": "string",
+                    "pattern": "^key_[0-9a-f]{24}$",
+                    "minLength": 1
+                },
+                "created_at": {
+                    "title": "Created at",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "expires_at": {
+                    "title": "Expires at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "revoked": {
+                    "title": "Revoked",
+                    "description": "True once the key is revoked: EE then mints with a new Idempotency-Key.",
+                    "type": "boolean"
+                }
+            }
+        },
+        "EERevokeAgentKeyResult": {
+            "required": [
+                "agent_key_id",
+                "revoked"
+            ],
+            "type": "object",
+            "properties": {
+                "agent_key_id": {
+                    "title": "Agent key id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "revoked": {
+                    "title": "Revoked",
+                    "type": "boolean"
+                }
+            }
+        },
+        "EERevokeAgentKeyResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/EERevokeAgentKeyResult"
+                }
+            }
+        },
+        "EERotateAgentKeyResult": {
+            "required": [
+                "agent_key_id",
+                "key",
+                "workspace",
+                "expires_at",
+                "previous_agent_key_id",
+                "previous_key_valid_until"
+            ],
+            "type": "object",
+            "properties": {
+                "agent_key_id": {
+                    "title": "Agent key id",
+                    "type": "string",
+                    "pattern": "^key_[0-9a-f]{24}$",
+                    "minLength": 1
+                },
+                "key": {
+                    "title": "Key",
+                    "description": "The new raw key, returned this once.",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "workspace": {
+                    "title": "Workspace",
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+                    "minLength": 1
+                },
+                "expires_at": {
+                    "title": "Expires at",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "previous_agent_key_id": {
+                    "title": "Previous agent key id",
+                    "type": "string",
+                    "pattern": "^key_[0-9a-f]{24}$",
+                    "minLength": 1
+                },
+                "previous_key_valid_until": {
+                    "title": "Previous key valid until",
+                    "description": "The replaced key is revoked at this moment.",
+                    "type": "string",
+                    "format": "date-time"
+                }
+            }
+        },
+        "EERotateAgentKeyResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/EERotateAgentKeyResult"
+                }
+            }
+        },
+        "EEServiceCredential": {
+            "required": [
+                "id",
+                "api_key",
+                "status",
+                "created_at",
+                "last_used_at",
+                "expires_at",
+                "overlap_until"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "api_key": {
+                    "title": "Api key",
+                    "description": "Sent as X-Api-Key.",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "status": {
+                    "title": "Status",
+                    "description": "`expired` is an active credential past its 30-day lifetime: it is refused.",
+                    "type": "string",
+                    "enum": [
+                        "active",
+                        "rotated",
+                        "revoked",
+                        "expired"
+                    ]
+                },
+                "created_at": {
+                    "title": "Created at",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "last_used_at": {
+                    "title": "Last used at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "expires_at": {
+                    "title": "Expires at",
+                    "description": "The credential is refused from this moment (30 days after it was issued).",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "overlap_until": {
+                    "title": "Overlap until",
+                    "description": "A rotated credential keeps working until this moment.",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                }
+            },
+            "x-nullable": true
+        },
+        "EEServiceCredentialResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/EEServiceCredential"
+                }
+            }
+        },
+        "EEIssuedServiceCredential": {
+            "required": [
+                "id",
+                "api_key",
+                "status",
+                "created_at",
+                "last_used_at",
+                "expires_at",
+                "overlap_until",
+                "secret_key"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "api_key": {
+                    "title": "Api key",
+                    "description": "Sent as X-Api-Key.",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "status": {
+                    "title": "Status",
+                    "description": "`expired` is an active credential past its 30-day lifetime: it is refused.",
+                    "type": "string",
+                    "enum": [
+                        "active",
+                        "rotated",
+                        "revoked",
+                        "expired"
+                    ]
+                },
+                "created_at": {
+                    "title": "Created at",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "last_used_at": {
+                    "title": "Last used at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "expires_at": {
+                    "title": "Expires at",
+                    "description": "The credential is refused from this moment (30 days after it was issued).",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "overlap_until": {
+                    "title": "Overlap until",
+                    "description": "A rotated credential keeps working until this moment.",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "secret_key": {
+                    "title": "Secret key",
+                    "description": "Sent as X-Secret-Key. Shown this once; only its hash is kept.",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "EEIssuedServiceCredentialResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/EEIssuedServiceCredential"
+                }
+            }
+        },
+        "EERevokedServiceCredential": {
+            "required": [
+                "id",
+                "api_key",
+                "status",
+                "created_at",
+                "last_used_at",
+                "expires_at",
+                "overlap_until",
+                "agent_keys_revoked",
+                "gateway_synced"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "api_key": {
+                    "title": "Api key",
+                    "description": "Sent as X-Api-Key.",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "status": {
+                    "title": "Status",
+                    "description": "`expired` is an active credential past its 30-day lifetime: it is refused.",
+                    "type": "string",
+                    "enum": [
+                        "active",
+                        "rotated",
+                        "revoked",
+                        "expired"
+                    ]
+                },
+                "created_at": {
+                    "title": "Created at",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "last_used_at": {
+                    "title": "Last used at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "expires_at": {
+                    "title": "Expires at",
+                    "description": "The credential is refused from this moment (30 days after it was issued).",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "overlap_until": {
+                    "title": "Overlap until",
+                    "description": "A rotated credential keeps working until this moment.",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "agent_keys_revoked": {
+                    "description": "Every live agent key EE held in this organization, revoked with the credential.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "gateway_synced": {
+                    "title": "Gateway synced",
+                    "description": "False when the gateway could not be told yet; it drops those keys at its next key sync.",
+                    "type": "boolean"
+                }
+            }
+        },
+        "EERevokedServiceCredentialResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/EERevokedServiceCredential"
+                }
+            }
+        },
+        "EERotateRequest": {
+            "type": "object",
+            "properties": {
+                "overlap_seconds": {
+                    "title": "Overlap seconds",
+                    "description": "Keep the old credential working this long (at most 24 hours); 0, the default, stops it at once.",
+                    "type": "integer",
+                    "default": 0,
+                    "maximum": 86400,
+                    "minimum": 0
+                }
+            }
+        },
+        "EEEnsureRequest": {
+            "required": [
+                "workspace",
+                "connection_id",
+                "servers",
+                "mode"
+            ],
+            "type": "object",
+            "properties": {
+                "workspace": {
+                    "title": "Workspace",
+                    "description": "Workspace id.",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "connection_id": {
+                    "title": "Connection id",
+                    "description": "EE's IntegrationConnection.id; with the workspace, the idempotency key.",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "servers": {
+                    "description": "1 to 8 MCP server ids of the org.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    "maxItems": 8,
+                    "minItems": 1
+                },
+                "mode": {
+                    "title": "Mode",
+                    "type": "string",
+                    "enum": [
+                        "agent"
+                    ]
+                },
+                "agent_key_id": {
+                    "title": "Agent key id",
+                    "description": "key_ and 24 hex digits.",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "EEEnsureResult": {
+            "required": [
+                "vs_id",
+                "url",
+                "mode",
+                "workspace",
+                "connection_id",
+                "created",
+                "agent_key_expires_at"
+            ],
+            "type": "object",
+            "properties": {
+                "vs_id": {
+                    "title": "Vs id",
+                    "type": "string",
+                    "pattern": "^vs_[0-9A-HJKMNP-TV-Z]{26}$",
+                    "minLength": 1
+                },
+                "url": {
+                    "title": "Url",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "mode": {
+                    "title": "Mode",
+                    "type": "string",
+                    "enum": [
+                        "agent"
+                    ]
+                },
+                "workspace": {
+                    "title": "Workspace",
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+                    "minLength": 1
+                },
+                "connection_id": {
+                    "title": "Connection id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "created": {
+                    "title": "Created",
+                    "type": "boolean"
+                },
+                "agent_key_expires_at": {
+                    "title": "Agent key expires at",
+                    "description": "When the bound agent key expires (90 days after it was minted). EE mints a new key and ensures with it before then (CN22c).",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                }
+            }
+        },
+        "EEEnsureResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/EEEnsureResult"
+                }
+            }
+        },
+        "EEDetachResult": {
+            "required": [
+                "vs_id",
+                "connection_id",
+                "removed"
+            ],
+            "type": "object",
+            "properties": {
+                "vs_id": {
+                    "title": "Vs id",
+                    "type": "string",
+                    "pattern": "^vs_[0-9A-HJKMNP-TV-Z]{26}$",
+                    "minLength": 1
+                },
+                "connection_id": {
+                    "title": "Connection id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "removed": {
+                    "title": "Removed",
+                    "type": "boolean"
+                }
+            }
+        },
+        "EEDetachResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/EEDetachResult"
+                }
+            }
+        },
+        "AgentKeyPolicy": {
+            "required": [
+                "workspace",
+                "budget_usd",
+                "budget_period",
+                "default",
+                "scopes",
+                "lifetime_days",
+                "org_cap",
+                "live_agent_keys"
+            ],
+            "type": "object",
+            "properties": {
+                "workspace": {
+                    "title": "Workspace",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "budget_usd": {
+                    "title": "Budget usd",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "budget_period": {
+                    "title": "Budget period",
+                    "type": "string",
+                    "enum": [
+                        "daily",
+                        "weekly",
+                        "monthly"
+                    ]
+                },
+                "default": {
+                    "title": "Default",
+                    "description": "True when no Owner or Admin set one.",
+                    "type": "boolean"
+                },
+                "scopes": {
+                    "title": "Scopes",
+                    "description": "What every agent key may call.",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "lifetime_days": {
+                    "title": "Lifetime days",
+                    "type": "integer"
+                },
+                "org_cap": {
+                    "title": "Org cap",
+                    "description": "Live agent keys the org may hold.",
+                    "type": "integer"
+                },
+                "live_agent_keys": {
+                    "title": "Live agent keys",
+                    "type": "integer"
+                }
+            }
+        },
+        "AgentKeyPolicyResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/AgentKeyPolicy"
+                }
+            }
+        },
+        "AgentKeyPolicyRequest": {
+            "required": [
+                "budget_usd",
+                "budget_period"
+            ],
+            "type": "object",
+            "properties": {
+                "budget_usd": {
+                    "title": "Budget usd",
+                    "description": "What each agent key of the workspace may spend per period, in USD.",
+                    "type": "string",
+                    "format": "decimal"
+                },
+                "budget_period": {
+                    "title": "Budget period",
+                    "type": "string",
+                    "enum": [
+                        "daily",
+                        "weekly",
+                        "monthly"
+                    ]
+                }
+            }
+        },
+        "AgentKeyUsage": {
+            "required": [
+                "agent_key_id",
+                "name",
+                "status",
+                "created_at",
+                "expires_at",
+                "last_used_at",
+                "budget_usd",
+                "budget_period",
+                "period_start",
+                "period_spend_usd",
+                "requests",
+                "mint_idempotency_key"
+            ],
+            "type": "object",
+            "properties": {
+                "agent_key_id": {
+                    "title": "Agent key id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "created_at": {
+                    "title": "Created at",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "expires_at": {
+                    "title": "Expires at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "last_used_at": {
+                    "title": "Last used at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "budget_usd": {
+                    "title": "Budget usd",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "budget_period": {
+                    "title": "Budget period",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "period_start": {
+                    "title": "Period start",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "period_spend_usd": {
+                    "title": "Period spend usd",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "requests": {
+                    "title": "Requests",
+                    "type": "integer"
+                },
+                "mint_idempotency_key": {
+                    "title": "Mint idempotency key",
+                    "description": "CN22d: the Idempotency-Key (UUIDv7) EE minted the key with; null for a key minted before CN22d.",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                }
+            }
+        },
+        "AgentKeyUsageList": {
+            "required": [
+                "workspace",
+                "keys"
+            ],
+            "type": "object",
+            "properties": {
+                "workspace": {
+                    "title": "Workspace",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "keys": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/AgentKeyUsage"
+                    }
+                }
+            }
+        },
+        "AgentKeyUsageResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/AgentKeyUsageList"
                 }
             }
         },
@@ -365677,6 +368145,375 @@
                 }
             }
         },
+        "BillingPackCreate": {
+            "required": [
+                "slug",
+                "name"
+            ],
+            "type": "object",
+            "properties": {
+                "slug": {
+                    "title": "Slug",
+                    "type": "string",
+                    "maxLength": 64,
+                    "minLength": 1
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "maxLength": 128,
+                    "minLength": 1
+                },
+                "description": {
+                    "title": "Description",
+                    "type": "string",
+                    "default": ""
+                },
+                "monthly_price_usd": {
+                    "title": "Monthly price usd",
+                    "type": "string",
+                    "format": "decimal",
+                    "default": "0.00"
+                },
+                "stripe_price_id": {
+                    "title": "Stripe price id",
+                    "type": "string",
+                    "default": "",
+                    "maxLength": 128
+                },
+                "stripe_price_env": {
+                    "title": "Stripe price env",
+                    "type": "string",
+                    "default": "",
+                    "maxLength": 128
+                },
+                "entitlement_flags": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "maxLength": 64,
+                        "minLength": 1
+                    },
+                    "default": []
+                },
+                "enterprise_only_flags": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "maxLength": 64,
+                        "minLength": 1
+                    },
+                    "default": []
+                },
+                "eligible_plans": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "maxLength": 32,
+                        "minLength": 1
+                    },
+                    "default": []
+                },
+                "included_in_plans": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "maxLength": 32,
+                        "minLength": 1
+                    },
+                    "default": []
+                },
+                "max_quantity": {
+                    "title": "Max quantity",
+                    "type": "integer",
+                    "default": 1,
+                    "minimum": 1
+                },
+                "is_active": {
+                    "title": "Is active",
+                    "type": "boolean",
+                    "default": true
+                },
+                "metadata": {
+                    "title": "Metadata",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    },
+                    "default": {}
+                }
+            }
+        },
+        "BillingPackDefinitionResponse": {
+            "required": [
+                "slug",
+                "name",
+                "description",
+                "monthly_price_usd",
+                "stripe_price_id",
+                "stripe_price_env",
+                "entitlement_flags",
+                "enterprise_only_flags",
+                "eligible_plans",
+                "included_in_plans",
+                "max_quantity",
+                "is_active",
+                "metadata"
+            ],
+            "type": "object",
+            "properties": {
+                "slug": {
+                    "title": "Slug",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "description": {
+                    "title": "Description",
+                    "type": "string"
+                },
+                "monthly_price_usd": {
+                    "title": "Monthly price usd",
+                    "type": "number"
+                },
+                "stripe_price_id": {
+                    "title": "Stripe price id",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "stripe_price_env": {
+                    "title": "Stripe price env",
+                    "type": "string"
+                },
+                "entitlement_flags": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "enterprise_only_flags": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "eligible_plans": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "included_in_plans": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "max_quantity": {
+                    "title": "Max quantity",
+                    "type": "integer"
+                },
+                "is_active": {
+                    "title": "Is active",
+                    "type": "boolean"
+                },
+                "metadata": {
+                    "title": "Metadata",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    }
+                }
+            }
+        },
+        "BillingPackUpdate": {
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "maxLength": 128,
+                    "minLength": 1
+                },
+                "description": {
+                    "title": "Description",
+                    "type": "string"
+                },
+                "monthly_price_usd": {
+                    "title": "Monthly price usd",
+                    "type": "string",
+                    "format": "decimal"
+                },
+                "stripe_price_id": {
+                    "title": "Stripe price id",
+                    "type": "string",
+                    "maxLength": 128
+                },
+                "stripe_price_env": {
+                    "title": "Stripe price env",
+                    "type": "string",
+                    "maxLength": 128
+                },
+                "entitlement_flags": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "maxLength": 64,
+                        "minLength": 1
+                    }
+                },
+                "enterprise_only_flags": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "maxLength": 64,
+                        "minLength": 1
+                    }
+                },
+                "eligible_plans": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "maxLength": 32,
+                        "minLength": 1
+                    }
+                },
+                "included_in_plans": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "maxLength": 32,
+                        "minLength": 1
+                    }
+                },
+                "max_quantity": {
+                    "title": "Max quantity",
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "is_active": {
+                    "title": "Is active",
+                    "type": "boolean"
+                },
+                "metadata": {
+                    "title": "Metadata",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    }
+                }
+            }
+        },
+        "AdminOrgPackAssign": {
+            "required": [
+                "organization_id"
+            ],
+            "type": "object",
+            "properties": {
+                "organization_id": {
+                    "title": "Organization id",
+                    "type": "string",
+                    "maxLength": 64,
+                    "minLength": 1
+                },
+                "plan_key": {
+                    "title": "Plan key",
+                    "type": "string",
+                    "default": "",
+                    "maxLength": 32
+                },
+                "quantity": {
+                    "title": "Quantity",
+                    "type": "integer",
+                    "default": 1,
+                    "minimum": 1
+                },
+                "stripe_subscription_item_id": {
+                    "title": "Stripe subscription item id",
+                    "type": "string",
+                    "default": "",
+                    "maxLength": 128
+                },
+                "bypass_plan_eligibility": {
+                    "title": "Bypass plan eligibility",
+                    "type": "boolean",
+                    "default": true
+                }
+            }
+        },
+        "OrgPackResponse": {
+            "required": [
+                "id",
+                "organization_id",
+                "pack",
+                "status",
+                "quantity",
+                "stripe_subscription_item_id",
+                "activated_at",
+                "canceled_at",
+                "metadata"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "organization_id": {
+                    "title": "Organization id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "pack": {
+                    "$ref": "#/definitions/BillingPackDefinitionResponse"
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "quantity": {
+                    "title": "Quantity",
+                    "type": "integer"
+                },
+                "stripe_subscription_item_id": {
+                    "title": "Stripe subscription item id",
+                    "type": "string"
+                },
+                "activated_at": {
+                    "title": "Activated at",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "canceled_at": {
+                    "title": "Canceled at",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "metadata": {
+                    "title": "Metadata",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    }
+                }
+            }
+        },
         "AdminPricingTier": {
             "required": [
                 "dimension",
@@ -367614,6 +370451,124 @@
                 },
                 "result": {
                     "$ref": "#/definitions/UsageNotificationsResult"
+                }
+            }
+        },
+        "OrgPackDetachRequest": {
+            "type": "object",
+            "properties": {}
+        },
+        "OrgPackDetachResponse": {
+            "required": [
+                "organization_id",
+                "slug",
+                "status",
+                "pack_flags"
+            ],
+            "type": "object",
+            "properties": {
+                "organization_id": {
+                    "title": "Organization id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "slug": {
+                    "title": "Slug",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "pack_flags": {
+                    "title": "Pack flags",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "boolean"
+                    }
+                }
+            }
+        },
+        "OrgPackAttach": {
+            "type": "object",
+            "properties": {
+                "quantity": {
+                    "title": "Quantity",
+                    "type": "integer",
+                    "default": 1,
+                    "minimum": 1
+                }
+            }
+        },
+        "OrgPackAttachResponse": {
+            "required": [
+                "id",
+                "organization_id",
+                "pack",
+                "status",
+                "quantity",
+                "stripe_subscription_item_id",
+                "activated_at",
+                "canceled_at",
+                "metadata",
+                "pack_flags"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "organization_id": {
+                    "title": "Organization id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "pack": {
+                    "$ref": "#/definitions/BillingPackDefinitionResponse"
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "quantity": {
+                    "title": "Quantity",
+                    "type": "integer"
+                },
+                "stripe_subscription_item_id": {
+                    "title": "Stripe subscription item id",
+                    "type": "string"
+                },
+                "activated_at": {
+                    "title": "Activated at",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "canceled_at": {
+                    "title": "Canceled at",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "metadata": {
+                    "title": "Metadata",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    }
+                },
+                "pack_flags": {
+                    "title": "Pack flags",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "boolean"
+                    }
                 }
             }
         },
