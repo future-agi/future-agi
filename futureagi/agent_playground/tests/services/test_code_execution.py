@@ -85,6 +85,14 @@ def _load_executor(monkeypatch: pytest.MonkeyPatch) -> types.ModuleType:
 
     falcon.App = App  # type: ignore[attr-defined]
     monkeypatch.setitem(sys.modules, "falcon", falcon)
+    # server.py imports its sibling egress_guard, which is not on the backend path.
+    guard_spec = importlib.util.spec_from_file_location(
+        "egress_guard", CODE_EXECUTOR.parent / "egress_guard.py"
+    )
+    assert guard_spec is not None and guard_spec.loader is not None
+    guard = importlib.util.module_from_spec(guard_spec)
+    guard_spec.loader.exec_module(guard)
+    monkeypatch.setitem(sys.modules, "egress_guard", guard)
     spec = importlib.util.spec_from_file_location("code_executor_server", CODE_EXECUTOR)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
