@@ -304,6 +304,7 @@ def record_attempt(
     score_refs=(),
     prompt_evidence=None,
     graph_outputs=None,
+    recorded_trace=None,
 ):
     """Seal real execution/evaluation evidence once; conflicting replays fail.
 
@@ -360,7 +361,28 @@ def record_attempt(
         from model_hub.services.stored_graph_evaluations import carried_graph_evidence
 
         graph_evidence = carried_graph_evidence(item, graph_outputs)
-    return record_run_item_result(
+    from django.conf import settings
+
+    from model_hub.services.experiment_run_traces import (
+        deterministic_recorded_trace_ids,
+        record_item_recorded_trace,
+    )
+
+    otel_enabled = bool(getattr(settings, "OTEL_ENABLED", False))
+    should_record_fallback = (
+        bool(trace_id)
+        or isinstance(recorded_trace, dict)
+        or (prompt_evidence is not None and not otel_enabled)
+    )
+    effective_trace_id = trace_id
+    effective_root_span_id = root_span_id
+    if should_record_fallback and not effective_trace_id:
+        effective_trace_id, det_span_id = deterministic_recorded_trace_ids(
+            run.id, item.example_id, trial_number
+        )
+        effective_root_span_id = effective_root_span_id or det_span_id
+
+    recorded_item = record_run_item_result(
         item_id=item.id,
         organization_id=dataset.organization_id,
         workspace_id=dataset.workspace_id,
@@ -368,8 +390,8 @@ def record_attempt(
         receipt_key=key,
         output=output,
         error=error,
-        trace_id=trace_id,
-        root_span_id=root_span_id,
+        trace_id=effective_trace_id,
+        root_span_id=effective_root_span_id,
         latency_ms=latency_ms,
         token_usage=token_usage,
         cost=cost,
@@ -377,6 +399,18 @@ def record_attempt(
         prompt_evidence=prompt_evidence,
         graph_evidence=graph_evidence,
     )
+    if should_record_fallback:
+        prompt_model = (
+            prompt_evidence.get("model") if isinstance(prompt_evidence, dict) else None
+        )
+        record_item_recorded_trace(
+            recorded_item,
+            recorded_trace=(
+                recorded_trace if isinstance(recorded_trace, dict) else None
+            ),
+            model=prompt_model,
+        )
+    return recorded_item
 
 
 @force_primary()
