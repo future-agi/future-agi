@@ -11848,6 +11848,15 @@ export interface DatasetEvalStatsMetricApi {
   output: DatasetEvalStatsMetricApiOutput;
 }
 
+export type DatasetEvalStatsItemApiStatus =
+  (typeof DatasetEvalStatsItemApiStatus)[keyof typeof DatasetEvalStatsItemApiStatus];
+
+export const DatasetEvalStatsItemApiStatus = {
+  ok: "ok",
+  error: "error",
+  unknown: "unknown",
+} as const;
+
 export type DatasetEvalStatsItemApiTotalAvg = { [key: string]: unknown };
 
 export type DatasetEvalStatsItemApiTotalChoicesAvg = { [key: string]: unknown };
@@ -11860,6 +11869,12 @@ export interface DatasetEvalStatsItemApi {
   output_type: string;
   result: DatasetEvalStatsMetricApi[];
   total_pass_rate?: number;
+  total_fail_rate?: number;
+  total_error_rate?: number;
+  total_unknown_rate?: number;
+  total_error_count?: number;
+  total_unknown_count?: number;
+  status?: DatasetEvalStatsItemApiStatus;
   total_avg?: DatasetEvalStatsItemApiTotalAvg;
   total_choices_avg?: DatasetEvalStatsItemApiTotalChoicesAvg;
   is_numeric_eval?: boolean;

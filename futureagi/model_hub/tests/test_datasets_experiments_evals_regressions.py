@@ -22,6 +22,10 @@ from model_hub.models.dataset_versions import DatasetVersion, DatasetVersionItem
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
 from model_hub.models.evals_metric import EvalTemplate, UserEvalMetric
 from model_hub.models.experiments import ExperimentRun, ExperimentRunItem
+from model_hub.serializers.contracts import (
+    DatasetEvalStatsItemSerializer,
+    DatasetEvalStatsResponseSerializer,
+)
 from model_hub.serializers.dataset_transfer import (
     TRANSFER_MODES,
     DatasetTransferRequestSerializer,
@@ -339,6 +343,17 @@ def test_dataset_eval_stats_view_empty_metric_exposes_explicit_unknown_summary(
     assert item["total_unknown_count"] == 0
     assert item["status"] == "unknown"
 
+    response_serializer = DatasetEvalStatsResponseSerializer(data=payload)
+    assert response_serializer.is_valid(), response_serializer.errors
+    item_serializer = DatasetEvalStatsItemSerializer(data=item)
+    assert item_serializer.is_valid(), item_serializer.errors
+    assert item_serializer.validated_data["status"] == "unknown"
+    assert item_serializer.validated_data["total_fail_rate"] is None
+    assert item_serializer.validated_data["total_error_rate"] is None
+    assert item_serializer.validated_data["total_unknown_rate"] is None
+    assert item_serializer.validated_data["total_error_count"] == 0
+    assert item_serializer.validated_data["total_unknown_count"] == 0
+
 
 @pytest.mark.django_db(transaction=True)
 def test_dataset_eval_stats_view_incomplete_error_and_unknown_exposes_summary_fields(
@@ -475,6 +490,72 @@ def test_dataset_eval_stats_view_incomplete_error_and_unknown_exposes_summary_fi
     assert unknown_item["result"][0]["output"]["error_count"] == 0
     assert unknown_item["result"][0]["output"]["unknown_count"] == 1
     assert float(unknown_item["result"][0]["output"]["unknown"]) == 50.0
+
+    response_serializer = DatasetEvalStatsResponseSerializer(data=payload)
+    assert response_serializer.is_valid(), response_serializer.errors
+
+    error_serializer = DatasetEvalStatsItemSerializer(data=error_item)
+    assert error_serializer.is_valid(), error_serializer.errors
+    assert error_serializer.validated_data["status"] == "error"
+    assert error_serializer.validated_data["total_fail_rate"] == 25.0
+    assert error_serializer.validated_data["total_error_rate"] == 25.0
+    assert error_serializer.validated_data["total_unknown_rate"] == 25.0
+    assert error_serializer.validated_data["total_error_count"] == 1
+    assert error_serializer.validated_data["total_unknown_count"] == 1
+
+    unknown_serializer = DatasetEvalStatsItemSerializer(data=unknown_item)
+    assert unknown_serializer.is_valid(), unknown_serializer.errors
+    assert unknown_serializer.validated_data["status"] == "unknown"
+    assert unknown_serializer.validated_data["total_fail_rate"] == 0.0
+    assert unknown_serializer.validated_data["total_error_rate"] == 0.0
+    assert unknown_serializer.validated_data["total_unknown_rate"] == 50.0
+    assert unknown_serializer.validated_data["total_error_count"] == 0
+    assert unknown_serializer.validated_data["total_unknown_count"] == 1
+
+
+@pytest.mark.unit
+def test_dataset_eval_stats_item_swagger_schema_documents_pass_fail_summary_fields():
+    swagger_path = (
+        Path(__file__).resolve().parents[3]
+        / "api_contracts"
+        / "openapi"
+        / "swagger.json"
+    )
+    spec = json.loads(swagger_path.read_text(encoding="utf-8"))
+    item_schema = spec["definitions"]["DatasetEvalStatsItem"]
+    properties = item_schema["properties"]
+    required = set(item_schema.get("required", []))
+
+    expected_types = {
+        "status": "string",
+        "total_fail_rate": "number",
+        "total_error_rate": "number",
+        "total_unknown_rate": "number",
+        "total_error_count": "integer",
+        "total_unknown_count": "integer",
+    }
+    for field_name, expected_type in expected_types.items():
+        assert field_name in properties, (
+            f"{field_name} missing from DatasetEvalStatsItem"
+        )
+        assert field_name not in required, f"{field_name} must remain optional"
+        field_schema = properties[field_name]
+        assert field_schema["type"] == expected_type
+        assert field_schema.get("x-nullable") is True
+
+    assert properties["status"].get("enum") == ["ok", "error", "unknown"]
+
+    # Non-Pass/Fail items omitting all 6 optional fields remain valid.
+    score_item_serializer = DatasetEvalStatsItemSerializer(
+        data={
+            "id": str(uuid.uuid4()),
+            "name": "Score Metric",
+            "output_type": "score",
+            "result": [],
+            "total_avg": 0.9,
+        }
+    )
+    assert score_item_serializer.is_valid(), score_item_serializer.errors
 
 
 # ---------------------------------------------------------------------------

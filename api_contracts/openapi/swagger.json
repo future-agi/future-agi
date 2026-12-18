@@ -191976,6 +191976,41 @@
                     "type": "number",
                     "x-nullable": true
                 },
+                "total_fail_rate": {
+                    "title": "Total fail rate",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "total_error_rate": {
+                    "title": "Total error rate",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "total_unknown_rate": {
+                    "title": "Total unknown rate",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "total_error_count": {
+                    "title": "Total error count",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "total_unknown_count": {
+                    "title": "Total unknown count",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "enum": [
+                        "ok",
+                        "error",
+                        "unknown"
+                    ],
+                    "x-nullable": true
+                },
                 "total_avg": {
                     "title": "Total avg",
                     "type": "object",
