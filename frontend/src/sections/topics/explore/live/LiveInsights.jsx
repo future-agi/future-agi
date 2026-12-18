@@ -401,6 +401,32 @@ function WaterfallColumn({
             borderRadius: "2px",
           }}
         />
+        {/* A zoomed axis (its floor above 0) breaks the anchors at the
+            foot, as the design's bridge does. */}
+        {anchor && column.broken && (
+          <Box
+            component="svg"
+            viewBox="0 0 24 6"
+            preserveAspectRatio="none"
+            aria-hidden
+            data-testid="axis-break"
+            sx={{
+              position: "absolute",
+              left: "10%",
+              width: "80%",
+              bottom: 8,
+              height: 6,
+              color: "background.paper",
+            }}
+          >
+            <polyline
+              points="0,4.5 3,1.5 6,4.5 9,1.5 12,4.5 15,1.5 18,4.5 21,1.5 24,4.5"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+            />
+          </Box>
+        )}
         <Typography
           variant="s2"
           color={anchor ? "text.primary" : "text.secondary"}
@@ -707,6 +733,7 @@ function MovedView({ data, open, compare }) {
               : undefined;
           const shown = {
             ...column,
+            broken: model.broken,
             expandable: column.kind === "others" && smaller.length > 0,
             item:
               column.kind === "others"

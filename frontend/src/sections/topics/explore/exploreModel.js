@@ -239,7 +239,8 @@ export function waterfall(items, extra = {}, { expand = false } = {}) {
       column.height = Math.abs(column.to - column.from) / range;
     }
   }
-  return { unit, mode, hib, columns };
+  // An axis that starts above 0 is zoomed: the anchors say so with a break.
+  return { unit, mode, hib, columns, broken: floor > 0 };
 }
 
 const labelDay = new Intl.DateTimeFormat("en-US", {
