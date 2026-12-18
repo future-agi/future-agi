@@ -27,10 +27,7 @@ class UsageConfig(AppConfig):
 
         register_sandbox_job_limit_resolver()
 
-        from ee.usage.services import rating
         from ee.usage.services.managed_routing import register_managed_routing
-
-        rating.check_unconfirmed_flag()
 
         reason = register_managed_routing()
         state = "on" if reason == "ready" else "off"
