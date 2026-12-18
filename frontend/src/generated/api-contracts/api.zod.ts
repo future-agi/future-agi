@@ -108954,6 +108954,7 @@ export const SimulateApiHarnessEnvironmentsRunsRunReportResponse = zod.object({
       trials: zod.number(),
       pass_1: zod.number(),
       pass_k: zod.number(),
+      pass_k_excluded: zod.number(),
     }),
   ),
   scenarios: zod.array(
