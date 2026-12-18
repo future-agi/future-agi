@@ -248,7 +248,7 @@ export const TraceTemplateCell = ({ data, displayTemplate }) => {
           variant="outlined"
           color="default"
           label="Raw"
-          sx={{ height: 18, fontSize: 10, flexShrink: 0 }}
+          sx={{ flexShrink: 0 }}
         />
       )}
       <Typography

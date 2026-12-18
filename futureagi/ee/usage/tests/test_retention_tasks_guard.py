@@ -208,6 +208,12 @@ def test_temporal_retention_activities_warn_when_ee_cloud_absent(monkeypatch):
         return real_import(name, globals, locals, fromlist, level)
 
     _isolate_retention_modules(monkeypatch)
+    # The activity wrapper closes stale DB connections around the call. A
+    # connection left open by an earlier test in the same worker would make
+    # that touch the blocked test DB, so keep this unit test DB-free.
+    monkeypatch.setattr(
+        "tfc.temporal.drop_in.decorator.close_old_connections", lambda: None
+    )
 
     monkeypatch.setattr(builtins, "__import__", fake_import)
 

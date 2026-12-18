@@ -1525,7 +1525,9 @@ class TestSavedViewDisplayTemplate:
             f"{BASE_URL}/{view_id}/", {"project_id": str(project.id)}
         )
         assert detail_resp.status_code == status.HTTP_200_OK
-        assert detail_resp.json()["result"]["config"]["display_template"] == template_cfg
+        assert (
+            detail_resp.json()["result"]["config"]["display_template"] == template_cfg
+        )
 
         # Update to structured mode and verify persistence.
         updated_cfg = {
@@ -1578,7 +1580,11 @@ class TestSavedViewDisplayTemplate:
             {"enabled": True, "mode": "template", "template": "x" * 4001},
             {"enabled": True, "mode": "structured", "fields": "name"},
             {"enabled": True, "mode": "structured", "fields": [""]},
-            {"enabled": True, "mode": "structured", "fields": [f"f{i}" for i in range(21)]},
+            {
+                "enabled": True,
+                "mode": "structured",
+                "fields": [f"f{i}" for i in range(21)],
+            },
         ],
     )
     def test_rejects_invalid_display_template_payloads(
