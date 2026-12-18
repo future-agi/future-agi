@@ -934,3 +934,28 @@ class TestUploadSubfolderResolution:
             )
             == "my-agent"
         )
+
+    def test_a_new_upload_keeps_the_parents_subfolder_on_its_version(self, agent):
+        create_agent_version(
+            agent,
+            parent=None,
+            env=None,
+            source={
+                "kind": "archive",
+                "archive_artifact_id": _upload(
+                    agent.organization, {"my-agent/agent.py": b"print(1)"}
+                ),
+                "subfolder": "my-agent",
+            },
+            agent_payload={"connector": "auto", "config": {}},
+            trigger=Trigger.CONNECT,
+        )
+
+        second = upload_version(
+            agent,
+            archive_artifact_id=uuid.UUID(
+                _upload(agent.organization, {"my-agent/agent.py": b"print(2)"})
+            ),
+        )
+
+        assert _runtime(second).source["subfolder"] == "my-agent"
