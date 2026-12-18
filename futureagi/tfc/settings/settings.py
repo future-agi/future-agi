@@ -2689,7 +2689,7 @@ DATA_UPLOAD_MAX_MEMORY_SIZE = int(
 )  # 10 MiB default
 FILE_UPLOAD_MAX_MEMORY_SIZE = int(
     os.getenv("DJANGO_FILE_UPLOAD_MAX_MEMORY_SIZE", str(10 * 1024 * 1024))
-)  # 25 MiB default
+)  # 10 MiB default
 # The agent folder upload (and the frontend's MAX_UPLOAD_FILES) allows 1000 files.
 DATA_UPLOAD_MAX_NUMBER_FILES = 1000
 # A folder upload sends one `paths` field per file plus `name`, so the field

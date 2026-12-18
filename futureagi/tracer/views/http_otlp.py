@@ -10,11 +10,10 @@ from rest_framework.views import APIView
 
 from accounts.authentication import APIKeyAuthentication, LangfuseBasicAuthentication
 from tfc.utils.api_serializers import ApiTextErrorResponseSerializer
-from tfc.utils.drf_hardening import SafeJSONParser as JSONParser
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.payload_storage import PAYLOAD_DEFAULT_TTL, payload_storage
-from tracer.utils.parsers import ProtobufParser
+from tracer.utils.parsers import IngestSafeJSONParser, ProtobufParser
 from tracer.utils.trace_ingestion import bulk_create_observation_span_task
 
 logger = structlog.get_logger(__name__)
@@ -44,7 +43,7 @@ class OTLPTraceHTTPView(APIView):
     and Langfuse SDK Basic auth (Authorization: Basic base64(pk:sk)).
     """
 
-    parser_classes = [ProtobufParser, JSONParser]
+    parser_classes = [ProtobufParser, IngestSafeJSONParser]
     authentication_classes = [LangfuseBasicAuthentication, APIKeyAuthentication]
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()

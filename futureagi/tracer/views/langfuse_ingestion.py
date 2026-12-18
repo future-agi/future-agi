@@ -13,7 +13,6 @@ from integrations.transformers.langfuse_transformer import LangfuseTransformer
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import build_error_envelope
 from tfc.utils.api_serializers import ApiDetailErrorResponseSerializer
-from tfc.utils.drf_hardening import SafeJSONParser as JSONParser
 from tracer.models.project import Project
 from tracer.serializers.langfuse_ingestion import (
     LangfuseIngestionRequestSerializer,
@@ -27,6 +26,7 @@ from tracer.utils.langfuse_upsert import (
     upsert_langfuse_trace,
 )
 from tracer.utils.otel import get_or_create_project
+from tracer.utils.parsers import IngestSafeJSONParser
 from tracer.utils.pii_scrubber import PIIScrubError
 
 logger = structlog.get_logger(__name__)
@@ -135,7 +135,7 @@ class LangfuseIngestionView(APIView):
 
     # Use plain JSONParser — the Langfuse SDK sends camelCase keys (traceId,
     # startTime, etc.) and we must NOT convert them to snake_case.
-    parser_classes = [JSONParser]
+    parser_classes = [IngestSafeJSONParser]
     authentication_classes = [LangfuseBasicAuthentication, APIKeyAuthentication]
     permission_classes = [IsAuthenticated]
 
