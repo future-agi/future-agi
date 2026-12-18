@@ -250,7 +250,7 @@ function EnumValuePicker({
                   e.stopPropagation();
                   onChange(value.filter((x) => x !== v));
                 }}
-                deleteIcon={<Iconify icon="mdi:close" width={9} />}
+                deleteIcon={<Iconify icon="mdi:close" width={10} />}
                 sx={{
                   height: 20,
                   fontSize: 10,
@@ -482,7 +482,7 @@ function EnumValuePicker({
               onClick={() => onChange([])}
               sx={{
                 textTransform: "none",
-                fontSize: 10,
+                fontSize: 11,
                 p: 0,
                 minWidth: 0,
                 color: "text.secondary",
@@ -690,7 +690,7 @@ function FilterRow({
       )}
 
       <IconButton size="small" onClick={() => onRemove(index)} sx={{ p: 0.25 }}>
-        <Iconify icon="mdi:close" width={13} />
+        <Iconify icon="mdi:close" width={14} />
       </IconButton>
     </Stack>
   );
@@ -1102,7 +1102,7 @@ const FilterPanel = ({
                       onClick={handleAiFilter}
                       sx={{ p: 0.25 }}
                     >
-                      <Iconify icon="mdi:arrow-right" width={14} />
+                      <Iconify icon="mdi:arrow-right" width={16} />
                     </IconButton>
                   </InputAdornment>
                 ) : null,
@@ -1192,7 +1192,7 @@ const FilterPanel = ({
               <Button
                 size="small"
                 color={compact ? "inherit" : "primary"}
-                startIcon={<Iconify icon="mingcute:add-line" width={13} />}
+                startIcon={<Iconify icon="mingcute:add-line" width={14} />}
                 onClick={handleAddRow}
                 disabled={!nextAvailableField}
                 sx={

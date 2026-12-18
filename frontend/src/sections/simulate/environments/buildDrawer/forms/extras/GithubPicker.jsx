@@ -95,7 +95,7 @@ export default function GithubPicker({
             variant="contained"
             color="primary"
             onClick={() => onChange({ installed: true })}
-            startIcon={<Iconify icon="mdi:github" width={13} />}
+            startIcon={<Iconify icon="mdi:github" width={14} />}
             sx={{ ...BTN_SX, flexShrink: 0 }}
           >
             Install GitHub App

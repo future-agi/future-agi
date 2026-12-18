@@ -270,7 +270,7 @@ const TagPicker = ({
       aria-label="Close"
       onClick={close}
     >
-      <Iconify icon="mdi:close" width={14} />
+      <Iconify icon="mdi:close" width={16} />
     </IconButton>
   );
 

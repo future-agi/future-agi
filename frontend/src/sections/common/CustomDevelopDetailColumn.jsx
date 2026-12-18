@@ -478,7 +478,7 @@ export const CustomDevelopDetailColumn = (props) => {
               sx={{ p: 0.25, flexShrink: 0 }}
               aria-label={`${displayName} column menu`}
             >
-              <Iconify icon="mdi:dots-vertical" width={14} />
+              <Iconify icon="mdi:dots-vertical" width={16} />
             </IconButton>
           )}
         </Box>
