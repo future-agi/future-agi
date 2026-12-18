@@ -114,8 +114,6 @@ async def start_experiment_v2_workflow_async(
     rerun_agent_config_ids: list = None,
     rerun_eval_template_ids: list = None,
     column_changed: bool = False,
-    admission_id: str | None = None,
-    native_runs: dict | None = None,
 ) -> str:
     """
     Start a V2 experiment workflow asynchronously.
@@ -152,8 +150,6 @@ async def start_experiment_v2_workflow_async(
             rerun_agent_config_ids=rerun_agent_config_ids or [],
             rerun_eval_template_ids=rerun_eval_template_ids or [],
             column_changed=column_changed,
-            admission_id=admission_id,
-            native_runs=native_runs,
         ),
         workflow_id=workflow_id,
         task_queue=task_queue,
@@ -170,8 +166,6 @@ def start_experiment_v2_workflow(
     rerun_agent_config_ids: list = None,
     rerun_eval_template_ids: list = None,
     column_changed: bool = False,
-    admission_id: str | None = None,
-    native_runs: dict | None = None,
 ) -> str:
     """
     Start a V2 experiment workflow synchronously.
@@ -208,8 +202,6 @@ def start_experiment_v2_workflow(
             rerun_agent_config_ids=rerun_agent_config_ids or [],
             rerun_eval_template_ids=rerun_eval_template_ids or [],
             column_changed=column_changed,
-            admission_id=admission_id,
-            native_runs=native_runs,
         ),
         workflow_id=workflow_id,
         task_queue=task_queue,
@@ -342,8 +334,6 @@ async def start_rerun_cells_v2_workflow_async(
     eval_only: bool = False,
     edt_ids: list = None,
     base_eval_only: bool = False,
-    admission_id: str | None = None,
-    native_runs: dict | None = None,
 ) -> str:
     """Start a cell/column-level rerun workflow asynchronously.
 
@@ -371,8 +361,6 @@ async def start_rerun_cells_v2_workflow_async(
             eval_only=eval_only,
             edt_ids=edt_ids or [],
             base_eval_only=base_eval_only,
-            admission_id=admission_id,
-            native_runs=native_runs,
         ),
         workflow_id=workflow_id,
         task_queue=task_queue,
@@ -394,8 +382,6 @@ def start_rerun_cells_v2_workflow(
     eval_only: bool = False,
     edt_ids: list = None,
     base_eval_only: bool = False,
-    admission_id: str | None = None,
-    native_runs: dict | None = None,
 ) -> str:
     """Start a cell/column-level rerun workflow synchronously.
 
@@ -423,8 +409,6 @@ def start_rerun_cells_v2_workflow(
             eval_only=eval_only,
             edt_ids=edt_ids or [],
             base_eval_only=base_eval_only,
-            admission_id=admission_id,
-            native_runs=native_runs,
         ),
         workflow_id=workflow_id,
         task_queue=task_queue,

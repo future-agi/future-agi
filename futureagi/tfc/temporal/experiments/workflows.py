@@ -151,30 +151,6 @@ STATUS_CHECK_RETRY_POLICY = RetryPolicy(
 # =============================================================================
 
 
-def _resolve_native_run_for_config(
-    native_runs: dict | None, config_id: str
-) -> tuple[str | None, str | None]:
-    """Extract exact admitted (run_id, execution_id) for one prompt config id."""
-    if not isinstance(native_runs, dict) or not config_id:
-        return None, None
-    key = str(config_id)
-    context = native_runs.get(key)
-    if not isinstance(context, dict):
-        matches = [
-            ctx
-            for ctx in native_runs.values()
-            if isinstance(ctx, dict) and str(ctx.get("config_id") or "") == key
-        ]
-        context = matches[0] if len(matches) == 1 else None
-    if not isinstance(context, dict):
-        return None, None
-    raw_run_id = context.get("run_id")
-    raw_exec_id = context.get("execution_id")
-    run_id = str(raw_run_id).strip() if raw_run_id else None
-    exec_id = str(raw_exec_id).strip() if raw_exec_id else None
-    return (run_id or None), (exec_id or None)
-
-
 DEFAULT_EXPERIMENT_CONTINUE_AS_NEW_BATCHES = 50
 MAX_PENDING_EVAL_ACTIVITIES = 100
 
@@ -883,8 +859,6 @@ class ProcessPromptV2Workflow:
                     experiment_prompt_config_id=input.experiment_prompt_config_id,
                     rerun_row_ids=input.rerun_row_ids,
                     failed_only=input.failed_only,
-                    native_run_id=input.native_run_id,
-                    native_execution_id=input.native_execution_id,
                 ),
                 start_to_close_timeout=timedelta(minutes=5),
                 retry_policy=SETUP_RETRY_POLICY,
@@ -1047,8 +1021,6 @@ class ProcessPromptV2Workflow:
                         completed_count=completed_count,
                         failed_count=failed_count,
                         continue_as_new_batch_threshold=input.continue_as_new_batch_threshold,
-                        native_run_id=input.native_run_id,
-                        native_execution_id=input.native_execution_id,
                     )
                 )
 
@@ -1778,9 +1750,6 @@ class RunExperimentV2Workflow:
                 workflow_id = (
                     f"process-prompt-v2-{input.experiment_id}-{idx}-{epc_id[:8]}"
                 )
-                native_run_id, native_execution_id = _resolve_native_run_for_config(
-                    input.native_runs, epc_id
-                )
                 handle = await workflow.start_child_workflow(
                     ProcessPromptV2Workflow.run,
                     ProcessPromptV2WorkflowInput(
@@ -1790,8 +1759,6 @@ class RunExperimentV2Workflow:
                         eval_template_ids=all_child_eval_ids,
                         max_concurrent_rows=input.max_concurrent_rows,
                         task_queue=input.task_queue,
-                        native_run_id=native_run_id,
-                        native_execution_id=native_execution_id,
                     ),
                     id=workflow_id,
                     task_queue=input.task_queue,
@@ -2143,9 +2110,6 @@ class RerunCellsV2Workflow:
                 prompt_handles = []
                 for idx, epc_id in enumerate(input.prompt_config_ids):
                     wf_id = f"rerun-prompt-v2-{input.experiment_id}-{idx}-{epc_id[:8]}"
-                    native_run_id, native_execution_id = _resolve_native_run_for_config(
-                        input.native_runs, epc_id
-                    )
                     handle = await workflow.start_child_workflow(
                         ProcessPromptV2Workflow.run,
                         ProcessPromptV2WorkflowInput(
@@ -2157,8 +2121,6 @@ class RerunCellsV2Workflow:
                             task_queue=input.task_queue,
                             rerun_row_ids=input.row_ids,
                             failed_only=input.failed_only,
-                            native_run_id=native_run_id,
-                            native_execution_id=native_execution_id,
                         ),
                         id=wf_id,
                         task_queue=input.task_queue,

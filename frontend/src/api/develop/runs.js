@@ -308,48 +308,11 @@ export async function fetchExperimentDetail(experimentId, signal) {
     { signal },
   );
   const detail = readEnvelope(response);
-  const missingInlineRuns =
-    !Array.isArray(detail.runs) || typeof detail.runs_has_more !== "boolean";
-  if (missingInlineRuns) {
-    if (
-      !detail.dataset_id ||
-      detail.runs_availability?.available === false
-    ) {
-      throw new Error(CANONICAL_RUN_CATALOG_UNAVAILABLE_MESSAGE);
-    }
-    let all;
-    try {
-      all = readEnvelope(
-        await fetchDatasetRuns(
-          detail.dataset_id,
-          { limit: 500, include: "config,lineage", experiment_id: experimentId },
-          signal,
-        ),
-      );
-    } catch (err) {
-      if (
-        signal?.aborted ||
-        err?.name === "CanceledError" ||
-        err?.name === "AbortError" ||
-        err?.code === "ERR_CANCELED"
-      ) {
-        throw err;
-      }
-      throw new Error(CANONICAL_RUN_CATALOG_UNAVAILABLE_MESSAGE);
-    }
-    return {
-      ...response,
-      data: {
-        ...response.data,
-        result: {
-          ...detail,
-          runs: all.results,
-          runs_total: all.count,
-          runs_has_more: false,
-          runs_next: null,
-        },
-      },
-    };
+  if (
+    !Array.isArray(detail.runs) ||
+    typeof detail.runs_has_more !== "boolean"
+  ) {
+    throw new Error(CANONICAL_RUN_CATALOG_UNAVAILABLE_MESSAGE);
   }
   if (!detail.runs_has_more) {
     if (detail.runs.length !== detail.runs_total)
