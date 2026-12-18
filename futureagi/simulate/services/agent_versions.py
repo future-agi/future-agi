@@ -24,7 +24,7 @@ from simulate.models import (
     HostedHarnessJob,
     ProviderCredentials,
 )
-from simulate.serializers.harness_job import CONNECTOR_ALIASES
+from simulate.serializers.harness_job import CONNECTOR_ALIASES, source_entry
 from simulate.services.agent_fix_runs import refuse_outside_the_epoch
 from simulate.services.connected_agent_config import runtime_connection
 from simulate.services.harness_agent_versions import (
@@ -798,11 +798,53 @@ def upload_version(
         parent=parent,
         env=None,
         source=source,
+        agent_payload=_upload_payload(
+            definition.organization_id, archive_artifact_id, runtime
+        ),
         trigger=Trigger.UPLOAD,
         user=user,
         source_fingerprint=uploaded_fingerprint(definition.organization_id, source),
     )
     return version
+
+
+def _upload_payload(
+    organization_id: Any,
+    archive_artifact_id: UUID | None,
+    parent_runtime: HarnessAgentVersionRuntime | None,
+) -> dict[str, Any] | None:
+    """The parent's settings for a version of this upload when the upload does not
+    hold the entry file they name: the entry without its first folder when the upload
+    holds that, else no entry, so the version's check detects it again. None keeps
+    the parent's settings as they are."""
+    from simulate.services.harness_source_inspection import _archive_paths
+    from simulate.services.harness_versioning.archives import get_archive
+    from simulate.services.hosted_harness_gateway import _source_object_key
+
+    payload = dict(parent_runtime.agent_payload or {}) if parent_runtime else {}
+    entry = source_entry(payload.get("entry"))
+    if not entry:
+        return None
+    try:
+        paths = _archive_paths(
+            get_archive(_source_object_key(organization_id, str(archive_artifact_id)))
+        )
+    except (S3Error, HTTPError, OSError) as exc:
+        logger.warning(
+            "agent_upload_entry_unread",
+            archive=str(archive_artifact_id),
+            error=type(exc).__name__,
+        )
+        return None
+    if paths is None or entry in paths[0]:
+        return None
+    payload.pop("no_code_changes_from", None)
+    unwrapped = entry.partition("/")[2]
+    if unwrapped in paths[0]:
+        payload["entry"] = unwrapped
+    else:
+        payload.pop("entry")
+    return payload
 
 
 _UPLOAD_COMPARE_LIMIT = 5
