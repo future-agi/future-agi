@@ -1,4 +1,5 @@
-"""Session mapping in the playground resolves only the caller's org sessions."""
+"""Session mapping in the playground resolves only the caller's org sessions,
+and trace content it cannot read in full answers the typed 503."""
 
 from datetime import UTC, datetime
 from types import SimpleNamespace
@@ -10,7 +11,12 @@ from rest_framework.test import APIRequestFactory, force_authenticate
 
 from model_hub.views import separate_evals as playground
 from tracer.models.project import Project
+from tracer.services.clickhouse.v2.eval_loader import SpanContentUnavailable
 from tracer.services.clickhouse.v2.span_reader import CHSpanReader
+from tracer.services.clickhouse.v2.trajectory_hydration import (
+    TrajectoryContentUnavailable,
+    TrajectoryHydrationUnavailable,
+)
 
 pytestmark = pytest.mark.unit
 SESSION_ID, OWN_PROJECT_ID, OTHER_PROJECT_ID = (str(uuid4()) for _ in range(3))
@@ -119,8 +125,15 @@ def test_session_of_other_org_is_refused_like_an_unknown_session(preview):
     assert unknown_response.status_code == 400
     assert other_org_response.data == unknown_response.data
     assert f"Session {SESSION_ID} not found" in str(other_org_response.data)
-    preview.project_filter.assert_any_call(
-        id=OTHER_PROJECT_ID, organization=preview.org
+    assert all(
+        c.kwargs == {"organization": preview.org}
+        for c in preview.project_filter.call_args_list
+    )
+    assert len(preview.resolve.call_args_list) == 2
+    assert all(
+        c.args == ([UUID(SESSION_ID)],)
+        and c.kwargs == {"project_ids": [OWN_PROJECT_ID]}
+        for c in preview.resolve.call_args_list
     )
     preview.process_mapping.assert_not_called()
     preview.run_eval.assert_not_called()
@@ -156,7 +169,7 @@ def test_org_without_projects_is_refused_like_an_unknown_session(preview):
 
     assert response.status_code == 400
     assert f"Session {SESSION_ID} not found" in str(response.data)
-    assert all("project_ids" not in c.kwargs for c in preview.resolve.call_args_list)
+    preview.resolve.assert_not_called()
     preview.process_mapping.assert_not_called()
     preview.run_eval.assert_not_called()
 
@@ -165,9 +178,10 @@ def test_own_org_session_reaches_mapping_with_its_project(preview):
     response = preview.post()
 
     assert response.status_code == 200, response.data
-    preview.resolve.assert_any_call([UUID(SESSION_ID)])
-    preview.resolve.assert_any_call([UUID(SESSION_ID)], project_ids=[OWN_PROJECT_ID])
-    preview.project_filter.assert_any_call(id=OWN_PROJECT_ID, organization=preview.org)
+    preview.resolve.assert_called_once_with(
+        [UUID(SESSION_ID)], project_ids=[OWN_PROJECT_ID]
+    )
+    preview.project_filter.assert_called_once_with(organization=preview.org)
     preview.process_mapping.assert_called_once()
     paths, session, template_id = preview.process_mapping.call_args.args
     assert paths == MAPPING_PATHS
@@ -176,3 +190,84 @@ def test_own_org_session_reaches_mapping_with_its_project(preview):
     assert template_id == UUID(preview.template_id)
     preview.run_eval.assert_called_once()
     assert preview.run_eval.call_args.args[1] == {"input": "resolved"}
+
+
+_RETRYABLE = TrajectoryHydrationUnavailable("items_not_yet_visible")
+_DETERMINISTIC = TrajectoryHydrationUnavailable("items_query_row_cap")
+
+
+@pytest.mark.parametrize(
+    ("error", "code", "retry_after"),
+    [
+        (_RETRYABLE, "service_unavailable", "5"),
+        (_DETERMINISTIC, "trace_content_unsupported", None),
+        (
+            SpanContentUnavailable("span-1", ["input"]),
+            "trace_content_unsupported",
+            None,
+        ),
+    ],
+    ids=["retryable", "deterministic", "content_gone"],
+)
+def test_session_mapping_content_failure_is_the_typed_503(
+    preview, error, code, retry_after
+):
+    # The session's span content could not be read in full: the answer is
+    # the typed 503 the other trace read surfaces give, never a 400.
+    preview.process_mapping.side_effect = error
+
+    response = preview.post()
+
+    assert response.status_code == 503, response.data
+    assert response.data["code"] == code
+    assert response.headers.get("Retry-After") == retry_after
+    preview.run_eval.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("error", "code", "retry_after"),
+    [
+        (_RETRYABLE, "service_unavailable", "5"),
+        (_DETERMINISTIC, "trace_content_unsupported", None),
+    ],
+    ids=["retryable", "deterministic"],
+)
+def test_evaluator_content_failure_is_the_typed_503(preview, error, code, retry_after):
+    preview.run_eval.side_effect = error
+
+    response = preview.post()
+
+    assert response.status_code == 503, response.data
+    assert response.data["code"] == code
+    assert response.headers.get("Retry-After") == retry_after
+
+
+@pytest.mark.parametrize(
+    ("error", "code", "retry_after"),
+    [
+        (_RETRYABLE, "service_unavailable", "5"),
+        (_DETERMINISTIC, "trace_content_unsupported", None),
+        (
+            TrajectoryContentUnavailable(surface="session_context"),
+            "trace_content_unsupported",
+            None,
+        ),
+    ],
+    ids=["retryable", "deterministic", "content_gone"],
+)
+def test_session_context_content_failure_is_the_typed_503(
+    monkeypatch, preview, error, code, retry_after
+):
+    # The session context the evaluator asked for could not be read: the
+    # evaluator never runs without it, and the answer is the typed 503.
+    monkeypatch.setattr(
+        "tracer.utils.eval.build_session_context", Mock(side_effect=error)
+    )
+
+    response = preview.post()
+
+    assert response.status_code == 503, response.data
+    assert response.data["code"] == code
+    assert response.headers.get("Retry-After") == retry_after
+    preview.process_mapping.assert_not_called()
+    preview.run_eval.assert_not_called()

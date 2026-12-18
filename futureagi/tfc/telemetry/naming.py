@@ -14,9 +14,14 @@ Usage:
 """
 
 import re
-from typing import TYPE_CHECKING, Any, Optional
+from collections.abc import Mapping
+from typing import TYPE_CHECKING, Optional
+
+from django.core.exceptions import SuspiciousOperation
 
 from tfc.utils.path_redaction import redact_token_path
+
+from .middleware import recorded_path
 
 if TYPE_CHECKING:
     from django.http import HttpRequest, HttpResponse
@@ -26,6 +31,70 @@ if TYPE_CHECKING:
 # =============================================================================
 # Django HTTP Span Naming
 # =============================================================================
+
+
+def _recorded_url(request: "HttpRequest", path: str) -> str:
+    """Return the redacted absolute URL for ``path``, falling back to ``path``.
+
+    Falls back to ``path`` when Django cannot derive a host (for example
+    ``DisallowedHost``) so ``http.url`` and ``url.full`` are still overwritten
+    before an early error response exports the span.
+    """
+    try:
+        raw_url: object = request.build_absolute_uri(path)
+    except (SuspiciousOperation, ValueError, AttributeError, TypeError):
+        return path
+    return redact_token_path(raw_url) if isinstance(raw_url, str) else path
+
+
+def _scrub_library_url(span: "Span", request: "HttpRequest") -> None:
+    from .middleware import is_skill_library_path
+
+    # Match the collection before parsing the query or validating the Host.
+    # CORS and readiness can finish the request before context enrichment.
+    if is_skill_library_path(request.path_info) and request.META.get("QUERY_STRING"):
+        for attribute in ("http.target", "http.url", "url.full"):
+            span.set_attribute(attribute, request.path)
+        span.set_attribute("url.query", "[REDACTED]")
+
+
+def _exported_text(text: str) -> str:
+    """text with a checkout session or share bearer redacted.
+
+    redact_token_path runs again after the share redaction, so a share link
+    keeps its "[token]" placeholder.
+    """
+    # Imported on use: this module loads before Django is set up.
+    from tfc.logging.checkout import scrub_checkout_payload
+    from tfc.logging.share_paths import redact_share_path
+
+    return redact_token_path(scrub_checkout_payload(redact_share_path(text)))
+
+
+_URL_ATTRIBUTES = ("http.url", "url.full", "url.path")
+
+
+def _redact_url_attributes(span: "Span") -> None:
+    """Redact share bearers and clear raw ``url.query`` on span URL attributes.
+
+    A request answered before OTelContextMiddleware (a CORS preflight, the
+    origin check, schema readiness) keeps these as the instrumentor set them.
+    Under OTel HTTP stable semconv, ``DjangoInstrumentor`` can also emit a raw
+    ``url.query`` attribute containing callback query parameters.
+    """
+    from tfc.logging.share_paths import redact_share_path
+
+    attributes = getattr(span, "attributes", None)
+    if not isinstance(attributes, Mapping):
+        return
+    for key in _URL_ATTRIBUTES:
+        value = attributes.get(key)
+        safe = redact_share_path(value)
+        if safe is not value:
+            # A share link keeps redact_token_path's "[token]" placeholder.
+            span.set_attribute(key, redact_token_path(safe))
+    if "url.query" in attributes:
+        span.set_attribute("url.query", "")
 
 
 def django_request_hook(span: "Span", request: "HttpRequest") -> None:
@@ -39,9 +108,27 @@ def django_request_hook(span: "Span", request: "HttpRequest") -> None:
         return
 
     try:
-        # Add request path as attribute (useful for filtering). A link token in
-        # the path is shown as "[token]".
-        span.set_attribute("http.target", redact_token_path(request.path))
+        # Overwrite request path and URL attributes set by OTel's Django
+        # middleware before any middleware can answer early (for example CORS
+        # preflight or schema-readiness 503). A link token in the path is
+        # shown as "[token]".
+        path = redact_token_path(recorded_path(request))
+        # A checkout session or share bearer in the path is redacted too.
+        path = _exported_text(path)
+        url = _recorded_url(request, path)
+        span.set_attribute("http.target", path)
+        span.set_attribute("http.url", url)
+        span.set_attribute("url.path", path)
+        span.set_attribute("url.full", url)
+        _redact_url_attributes(span)
+
+        from .redaction import capture_span_values
+
+        # Keep values until the outer instrumentor ends this span, even after
+        # the logging middleware resets its scope and these URLs are scrubbed.
+        capture_span_values(span, request)
+
+        _scrub_library_url(span, request)
 
         # Add query string if present (masked)
         if request.GET:
@@ -70,6 +157,8 @@ def django_response_hook(
         return
 
     try:
+        # Also protect the final span if instrumentation reapplies HTTP attributes.
+        _scrub_library_url(span, request)
         # Get the resolved view name
         view_name = _get_view_name(request)
 
@@ -77,7 +166,9 @@ def django_response_hook(
             # Update span name to be more descriptive
             method = request.method or "HTTP"
             # Before truncating, so no part of a link token is kept.
-            path = redact_token_path(request.path)
+            path = redact_token_path(recorded_path(request))
+            # Nor of a checkout session or share bearer.
+            path = _exported_text(path)
 
             # Truncate long paths
             if len(path) > 50:
@@ -95,8 +186,11 @@ def django_response_hook(
         # Add user info if authenticated (after auth middleware)
         if hasattr(request, "user") and request.user.is_authenticated:
             span.set_attribute("enduser.id", str(request.user.id))
-            if hasattr(request.user, "email"):
-                span.set_attribute("enduser.email", request.user.email)
+
+        _redact_url_attributes(span)
+        # A library query keeps the "[REDACTED]" marker OTelContextMiddleware
+        # records, not the empty url.query left by the redaction above.
+        _scrub_library_url(span, request)
 
     except Exception:
         pass  # Don't fail the request if hook fails
@@ -265,10 +359,13 @@ def get_http_client_span_name(method: str, url: str) -> str:
     - "GET api.anthropic.com/v1/messages"
     """
     try:
-        from urllib.parse import urlparse
+        from urllib.parse import urlsplit
 
-        parsed = urlparse(url)
-        host = parsed.netloc or "unknown"
+        from tfc.utils.redaction import redact_http_client_url_for_current_scope
+
+        sanitized = redact_http_client_url_for_current_scope(url)
+        parsed = urlsplit(sanitized)
+        host = parsed.netloc.rpartition("@")[2] or "unknown"
         path = parsed.path or "/"
 
         # Truncate long paths
@@ -276,7 +373,7 @@ def get_http_client_span_name(method: str, url: str) -> str:
             path = path[:37] + "..."
 
         # Remove common prefixes for cleaner names
-        host = host.replace("www.", "")
+        host = host.removeprefix("www.")
 
         return f"{method} {host}{path}"
     except Exception:

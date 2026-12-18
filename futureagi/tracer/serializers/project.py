@@ -1,6 +1,6 @@
 from rest_framework import serializers
 
-from tracer.models.project import Project
+from tracer.models.project import Project, ProjectSourceChoices
 from tracer.serializers.filters import (
     OBSERVE_GRAPH_METRIC_STATISTIC_CHOICES,
     JsonValueField,
@@ -11,8 +11,22 @@ from tracer.serializers.filters import (
     skill_filter_list_field,
 )
 from tracer.serializers.usage_coverage import CostCoverageBucketSerializer
+from tracer.services.project_kind import PROJECT_KINDS
 from tracer.services.user_filter_capabilities import validate_users_filter_capabilities
 from tracer.utils.project_tags import TAGS_TOO_DEEP, tag_validation_error
+
+
+def validate_project_move(instance, destination):
+    """Do not carry previously stored span or trace fields into a redacting project."""
+    if instance is None or destination is None or instance.project_id == destination.pk:
+        return
+
+    from tracer.utils.create_otel_span import project_pii_redaction_enabled
+
+    if project_pii_redaction_enabled(destination):
+        raise serializers.ValidationError(
+            {"project": "Existing records cannot be moved into a redacting project."}
+        )
 
 
 class ProjectTagsField(JsonValueField):
@@ -131,6 +145,15 @@ class ProjectListItemSerializer(serializers.Serializer):
     issues = serializers.IntegerField(min_value=0)
     tags = serializers.ListField(child=serializers.CharField())
     linked_agent = LinkedAgentRefSerializer(required=False, allow_null=True)
+    # "simulator" marks a voice project.
+    source = serializers.ChoiceField(  # type: ignore[assignment]  # the API field is named source, as Field's own
+        choices=[choice.value for choice in ProjectSourceChoices], required=False
+    )
+    # Chat, agent or voice, as the Insights hub tags a project; null where
+    # neither the source nor the Topics unit says (tracer.services.project_kind).
+    kind = serializers.ChoiceField(
+        choices=PROJECT_KINDS, required=False, allow_null=True
+    )
 
 
 class ProjectListResultSerializer(serializers.Serializer):

@@ -1,13 +1,14 @@
+import ContentSkeleton from "src/components/content-skeleton";
 import React, { useMemo, useState } from "react";
-import { SegmentedTabs } from "src/components/tabs/tabs";
 import {
   Box,
   Typography,
+  Tab,
   CircularProgress,
   IconButton,
-  Tab,
 } from "@mui/material";
 import HelperText from "../Common/HelperText";
+import { SegmentedTabs } from "src/components/tabs/tabs";
 import { ShowComponent } from "src/components/show";
 import { FormCodeEditor } from "src/components/form-code-editor";
 import { useForm } from "react-hook-form";
@@ -17,7 +18,6 @@ import axios, { endpoints } from "src/utils/axios";
 import { copyToClipboard as copyTextToClipboard } from "src/utils/utils";
 import PropTypes from "prop-types";
 import Iconify from "src/components/iconify";
-import ContentSkeleton from "src/components/content-skeleton";
 
 const defaultValues = {
   Pcode: "",
@@ -104,7 +104,7 @@ const AddRowData = ({ dataset }) => {
               </Box>
             </Box>
             <Box>
-              <HelperText text="Datasets can be used to for evals, prompt experimentation, or fine-tuning." />
+              <HelperText text="Datasets can be used for evals, prompt experimentation, or fine-tuning." />
             </Box>
           </Box>
           <Box
@@ -143,7 +143,7 @@ const AddRowData = ({ dataset }) => {
             </Box>
           </Box>
           <Box>
-            <HelperText text="Datasets can be used to for evals, prompt experimentation, or fine-tuning." />
+            <HelperText text="Datasets can be used for evals, prompt experimentation, or fine-tuning." />
           </Box>
         </Box>
         <Box
@@ -155,6 +155,74 @@ const AddRowData = ({ dataset }) => {
             margin: "20px 0",
           }}
         >
+          <Box display="flex" alignItems="center">
+            <Typography
+              fontWeight={"fontWeightMedium"}
+              color="text.primary"
+              variant="s1"
+              component="span"
+              width="141px"
+            >
+              Dataset Name:
+            </Typography>
+            <Box display="flex" alignItems="center" gap={1}>
+              <Typography
+                bgcolor="background.neutral"
+                borderRadius="8px"
+                variant="s1"
+                fontWeight={"fontWeightRegular"}
+                p="5px 12px"
+                color="black"
+              >
+                {data?.result?.dataset?.name}
+              </Typography>
+              <IconButton
+                size="small"
+                onClick={() =>
+                  copyToClipboard(data?.result?.dataset?.name, "Dataset Name")
+                }
+                sx={{ color: "text.secondary" }}
+              >
+                <Iconify icon="solar:copy-linear" width={16} height={16} />
+              </IconButton>
+            </Box>
+          </Box>
+          <Box display="flex" alignItems="center">
+            <Typography
+              fontWeight={"fontWeightMedium"}
+              color="text.primary"
+              variant="s1"
+              component="span"
+              width="141px"
+            >
+              Dataset ID:
+            </Typography>
+            <Box display="flex" alignItems="center" gap={1}>
+              <Typography
+                bgcolor="background.neutral"
+                borderRadius="8px"
+                variant="s1"
+                fontWeight={"fontWeightRegular"}
+                p="5px 12px"
+                color="black"
+                sx={{
+                  fontFamily: "monospace",
+                  fontSize: "0.875rem",
+                }}
+              >
+                {data?.result?.dataset?.id}
+              </Typography>
+              <IconButton
+                size="small"
+                onClick={() =>
+                  copyToClipboard(data?.result?.dataset?.id, "Dataset ID")
+                }
+                sx={{ color: "text.secondary" }}
+              >
+                <Iconify icon="solar:copy-linear" width={16} height={16} />
+              </IconButton>
+            </Box>
+          </Box>
           <Box display="flex" alignItems="center">
             <Typography
               fontWeight={"fontWeightMedium"}
@@ -314,6 +382,7 @@ const AddRowData = ({ dataset }) => {
         >
           <ShowComponent condition={currentTab === "python"}>
             <FormCodeEditor
+              readOnly
               height="300px"
               defaultLanguage="python"
               control={control}
@@ -324,6 +393,7 @@ const AddRowData = ({ dataset }) => {
           </ShowComponent>
           <ShowComponent condition={currentTab === "typescript"}>
             <FormCodeEditor
+              readOnly
               height="300px"
               defaultLanguage="typescript"
               control={control}
@@ -334,6 +404,7 @@ const AddRowData = ({ dataset }) => {
           </ShowComponent>
           <ShowComponent condition={currentTab === "curl"}>
             <FormCodeEditor
+              readOnly
               height="300px"
               defaultLanguage="bash"
               control={control}

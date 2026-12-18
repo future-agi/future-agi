@@ -18,7 +18,7 @@ const AnnotatorPerformace = ({ annotatorList = [] }) => {
       }}
     >
       <Typography typography={"s1"} fontWeight={"fontWeightMedium"}>
-        Annotator perfomance
+        Annotator performance
       </Typography>
       <Box display="flex" gap={2} flexWrap={"wrap"}>
         {annotatorList.map((item, index) => {
@@ -139,7 +139,14 @@ const AnnotatorPerformace = ({ annotatorList = [] }) => {
                     Avg. time
                   </Typography>
                   <Typography typography={"m1"} fontWeight={"fontWeightMedium"}>
-                    {item.avgTime || 0} mins
+                    {(() => {
+                      const raw = item.avgTime ?? item.avg_time;
+                      const num =
+                        raw === null || raw === undefined || raw === ""
+                          ? Number.NaN
+                          : Number(raw);
+                      return Number.isFinite(num) ? `${num} mins` : "unknown";
+                    })()}
                   </Typography>
                 </Box>
               </Box>

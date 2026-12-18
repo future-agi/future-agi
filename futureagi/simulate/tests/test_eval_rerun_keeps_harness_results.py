@@ -28,8 +28,8 @@ from simulate.utils.verdicts import (
     is_harness_result,
     pending_placeholder,
     store_eval_row,
+    top_up_payer,
 )
-from simulate.views.run_test import _rerun_call_executions
 
 HARNESS = {
     "name": "refund_outcome_communicated",
@@ -91,6 +91,21 @@ def test_a_regrade_placeholder_holds_a_harness_result_and_only_that():
     assert pending_placeholder(HARNESS) == {"status": "pending", "held": HARNESS}
     assert pending_placeholder(PLATFORM) == {"status": "pending"}
     assert pending_placeholder(None) == {"status": "pending"}
+
+
+def test_a_top_up_placeholder_names_its_payer_until_another_row_replaces_it():
+    """The eval task bills a top-up's payer from the row it grades, so the payer lasts
+    exactly as long as that grading: any later placeholder or verdict drops it."""
+    topped = pending_placeholder(HARNESS, bill_to="fix-2")
+
+    assert topped == {"status": "pending", "held": HARNESS, "bill_to": "fix-2"}
+    assert top_up_payer(topped) == "fix-2"
+    assert top_up_payer(pending_placeholder(topped)) is None
+    assert pending_placeholder(topped) == {"status": "pending", "held": HARNESS}
+    assert top_up_payer({**PLATFORM, "bill_to": "fix-2"}) is None
+    outputs = {"cfg": topped}
+    assert store_eval_row(outputs, "cfg", PLATFORM) is True
+    assert top_up_payer(outputs["cfg"]) is None
 
 
 @pytest.mark.parametrize(
@@ -187,6 +202,21 @@ def _keep_the_test_connection():
         yield
 
 
+def _rerun_evals_only(auth_client, call):
+    """An evaluations-only rerun of the one call through the chosen-calls route; returns the patched dispatch."""
+    with patch(
+        "simulate.temporal.client.rerun_call_executions",
+        return_value={"workflow_id": "harness-rerun", "merged": False},
+    ) as dispatch:
+        response = auth_client.post(
+            f"/simulate/test-executions/{call.test_execution_id}/rerun-calls/",
+            {"rerun_type": "eval_only", "call_execution_ids": [str(call.id)]},
+            format="json",
+        )
+    assert response.status_code == 200, response.content
+    return dispatch
+
+
 def _reloaded(call):
     return CallExecution.objects.select_related("test_execution__run_test").get(
         id=call.id
@@ -196,34 +226,33 @@ def _reloaded(call):
 @pytest.mark.integration
 @pytest.mark.django_db
 def test_an_evals_only_rerun_keeps_the_sub_goal_verdicts_and_reruns_the_platform_evals(
-    organization, workspace
+    auth_client, organization, workspace
 ):
     call, column = _call(organization, workspace)
 
-    with patch("simulate.views.run_test._run_simulate_evaluations_task") as task:
-        ok, failed, _calls, pending_evals = _rerun_call_executions([call], "eval_only")
+    dispatch = _rerun_evals_only(auth_client, call)
 
     call.refresh_from_db()
-    assert (ok, failed, pending_evals) == ([str(call.id)], [], True)
     assert call.eval_outputs == {
         "h1": HARNESS,
         "h2": CHECKPOINT,
         str(column.id): HARNESS,
     }
     assert call.call_metadata["eval_completed"] is False
-    task.apply_async.assert_called_once_with(args=(str(call.id),))
+    dispatch.assert_called_once()
+    assert dispatch.call_args.kwargs["call_execution_ids"] == [str(call.id)]
+    assert dispatch.call_args.kwargs["eval_only"] is True
 
 
 @pytest.mark.integration
 @pytest.mark.django_db
 def test_the_evaluation_task_keeps_a_harness_verdict_filed_under_its_result_column(
-    organization, workspace
+    auth_client, organization, workspace
 ):
     # The single-call path's task grades every live config of the run, the harness's result columns included.
     # With no transcript it marks the batch skipped; it must not mark the harness's own verdict skipped.
     call, column = _call(organization, workspace)
-    with patch("simulate.views.run_test._run_simulate_evaluations_task"):
-        _rerun_call_executions([call], "eval_only")
+    _rerun_evals_only(auth_client, call)
 
     with patch(
         "simulate.services.test_executor.is_harness_run_test", return_value=True
@@ -403,6 +432,111 @@ def test_a_regrade_a_person_starts_puts_the_harness_verdict_back_when_its_grade_
 
 @pytest.mark.integration
 @pytest.mark.django_db
+def test_test_detail_refuses_editing_a_harness_owned_eval(
+    organization, workspace, auth_client
+):
+    call, column = _call(organization, workspace)
+    original_name = column.name
+    url = (
+        f"/simulate/run-tests/{call.test_execution.run_test.id}"
+        f"/eval-configs/{column.id}/update/"
+    )
+
+    with patch("simulate.views.run_test.is_harness_run_test", return_value=True):
+        response = auth_client.post(url, {"name": "Changed by user"}, format="json")
+
+    assert response.status_code == 400, response.content
+    assert b"is set by the harness and can't be edited here." in response.content
+    column.refresh_from_db()
+    assert column.name == original_name
+    call.refresh_from_db()
+    assert call.eval_outputs[str(column.id)] == HARNESS
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+def test_test_detail_refuses_rerunning_a_harness_owned_eval(
+    organization, workspace, auth_client
+):
+    call, column = _call(organization, workspace)
+    execution = call.test_execution
+    url = (
+        f"/simulate/run-tests/{execution.run_test.id}/eval-configs/{column.id}/update/"
+    )
+
+    with (
+        patch("simulate.views.run_test.is_harness_run_test", return_value=True),
+        patch("simulate.views.run_test.run_new_evals_on_call_executions_task") as task,
+    ):
+        response = auth_client.post(
+            url,
+            {"run": True, "test_execution_id": str(execution.id)},
+            format="json",
+        )
+
+    assert response.status_code == 400, response.content
+    assert b"is set by the harness and can't be edited here." in response.content
+    task.apply_async.assert_not_called()
+    call.refresh_from_db()
+    assert call.eval_outputs[str(column.id)] == HARNESS
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+def test_test_detail_allows_editing_harness_eval_with_own_mapping_and_refuses_clearing(
+    organization, workspace, auth_client
+):
+    call, column = _call(organization, workspace)
+    column.mapping = {"output": "result"}
+    column.save(update_fields=["mapping"])
+    url = (
+        f"/simulate/run-tests/{call.test_execution.run_test.id}"
+        f"/eval-configs/{column.id}/update/"
+    )
+
+    with patch("simulate.views.run_test.is_harness_run_test", return_value=True):
+        ok_resp = auth_client.post(url, {"name": "Updated by user"}, format="json")
+        clear_resp = auth_client.post(url, {"mapping": {}}, format="json")
+
+    assert ok_resp.status_code == 200, ok_resp.content
+    assert clear_resp.status_code == 400, clear_resp.content
+    assert b"needs at least one input mapped" in clear_resp.content
+    column.refresh_from_db()
+    assert column.name == "Updated by user"
+    assert column.mapping == {"output": "result"}
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+def test_test_detail_allows_editing_user_created_unmapped_eval_on_harness_run(
+    organization, workspace, auth_client
+):
+    call, column = _call(organization, workspace)
+    user_column = SimulateEvalConfig.objects.create(
+        name="User Ask Eval",
+        eval_template=column.eval_template,
+        run_test=call.test_execution.run_test,
+        mapping={},
+    )
+    url = (
+        f"/simulate/run-tests/{call.test_execution.run_test.id}"
+        f"/eval-configs/{user_column.id}/update/"
+    )
+
+    with patch("simulate.views.run_test.is_harness_run_test", return_value=True):
+        response = auth_client.post(
+            url,
+            {"config": {"run_config": {"agent_mode": "deep"}}, "run": False},
+            format="json",
+        )
+
+    assert response.status_code == 200, response.content
+    user_column.refresh_from_db()
+    assert user_column.config["run_config"]["agent_mode"] == "deep"
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
 def test_an_edit_and_rerun_puts_the_harness_verdict_back_when_its_grade_fails(
     organization, workspace, auth_client
 ):
@@ -524,7 +658,10 @@ def test_queueing_a_finished_run_for_grading_holds_an_unsealed_harness_result(
         "simulate.services.harness_run_evals.regrade_mapping",
         return_value={"output": "transcript"},
     ):
-        counts = queue_evals_for_finished_calls(call.test_execution, [column])
+        # A person's run-evals, which keeps the verdicts it replaces.
+        counts = queue_evals_for_finished_calls(
+            call.test_execution, [column], keep_replaced=True
+        )
 
     assert counts[str(column.id)]["queued"] == 1
     call.refresh_from_db()
@@ -563,7 +700,10 @@ def test_queueing_over_a_stuck_regrade_placeholder_keeps_the_harness_result(
         "simulate.services.harness_run_evals.regrade_mapping",
         return_value={"output": "transcript"},
     ):
-        counts = queue_evals_for_finished_calls(call.test_execution, [column])
+        # A person's run-evals, which keeps the verdicts it replaces.
+        counts = queue_evals_for_finished_calls(
+            call.test_execution, [column], keep_replaced=True
+        )
 
     assert counts[str(column.id)]["queued"] == 1
     call.refresh_from_db()

@@ -16,9 +16,80 @@ class AuditAction:
     MEMBER_DEACTIVATED = "member.deactivated"
     INVITE_RESENT = "invite.resent"
     INVITE_CANCELLED = "invite.cancelled"
+    INVITE_ACCEPTED = "invite.accepted"
     WS_MEMBER_ADDED = "workspace_member.added"
     WS_MEMBER_REMOVED = "workspace_member.removed"
     WS_MEMBER_ROLE_UPDATED = "workspace_member.role_updated"
+    STEP_UP_VERIFIED = "step_up.verified"
+    WS_MEMBER_REACTIVATED = "workspace_member.reactivated"
+    WORKSPACE_CREATED = "workspace.created"
+    WORKSPACE_UPDATED = "workspace.updated"
+    WORKSPACE_DELETED = "workspace.deleted"
+    PASSKEY_REGISTERED = "passkey.registered"
+    PASSKEY_DELETED = "passkey.deleted"
+    TOTP_ENABLED = "two_factor.totp_enabled"
+    TOTP_DISABLED = "two_factor.totp_disabled"
+    RECOVERY_CODES_REGENERATED = "two_factor.recovery_codes_regenerated"
+    ORG_2FA_POLICY_UPDATED = "organization.two_factor_policy_updated"
+    API_KEY_CREATED = "api_key.created"
+    API_KEY_ENABLED = "api_key.enabled"
+    API_KEY_DISABLED = "api_key.disabled"
+    API_KEY_REVOKED = "api_key.revoked"
+    GATEWAY_KEY_CREATED = "gateway_api_key.created"
+    GATEWAY_KEY_UPDATED = "gateway_api_key.updated"
+    GATEWAY_KEY_REVOKED = "gateway_api_key.revoked"
+    USER_PRIVILEGED_CREATED = "user.privileged_created"
+    TRACES_DELETED = "traces.deleted"
+    TRACES_DELETE_FAILED = "traces.delete_failed"
+    TRACES_TAGGED = "traces.tagged"
+    EXPORT_SCHEDULE_CHANGED = "export_schedule.changed"
+    EXPORT_REQUESTED = "export.requested"
+    OBSERVE_COMMENT_CREATED = "observe_comment.created"
+    OTLP_FORWARDING_CHANGED = "otlp_forwarding.changed"
+    DATASET_VERSION_SAVED = "dataset.version_saved"
+    DATASET_LABEL_MOVED = "dataset.label_moved"
+    # Read by the dataset audit history (model_hub/services/dataset_audit.py).
+    # Not in CHOICES, so no migration: `action` has no database constraint.
+    DATASET_ROWS_DELETED = "dataset.rows_deleted"
+    EXPERIMENT_RUN_STARTED = "experiment.run_started"
+    DATASET_ITEMS_ADDED_FROM_TRACES = "dataset.items_added_from_traces"
+    WAITLIST_GRANTED = "waitlist.granted"
+    WAITLIST_REJECTED = "waitlist.rejected"
+    DATASET_ACCESS_CHANGED = "dataset.access_changed"
+    DATASET_ACCESS_REQUESTED = "dataset.access_requested"
+    WORKSPACE_SHARING_POLICY_CHANGED = "workspace.sharing_policy_changed"
+
+    # User eval template changes (model_hub/services/eval_template_audit.py).
+    EVAL_TEMPLATE_CREATED = "eval_template.created"
+    EVAL_TEMPLATE_UPDATED = "eval_template.updated"
+    EVAL_TEMPLATE_DELETED = "eval_template.deleted"
+
+    # Omega product rollout changes (omega_rollout/audit.py). Not in CHOICES:
+    # `action` is a CharField with no DB constraint, so no accounts migration is needed.
+    ROLLOUT_STAGE_CHANGED = "omega_rollout.stage_changed"
+    ROLLOUT_PERCENTAGE_CHANGED = "omega_rollout.percentage_changed"
+    ROLLOUT_KILLED = "omega_rollout.killed"
+    ROLLOUT_RESTORED = "omega_rollout.restored"
+    ROLLOUT_ALLOW_SET = "omega_rollout.allow_set"
+    ROLLOUT_DENY_SET = "omega_rollout.deny_set"
+    ROLLOUT_ACCESS_REMOVED = "omega_rollout.access_removed"
+    ROLLOUT_ACCESS_REQUESTED = "omega_rollout.access_requested"
+    ROLLOUT_INVITED = "omega_rollout.invited"
+    ROLLOUT_REQUEST_DECLINED = "omega_rollout.request_declined"
+    ROLLOUT_ACTIONS = frozenset(
+        {
+            ROLLOUT_STAGE_CHANGED,
+            ROLLOUT_PERCENTAGE_CHANGED,
+            ROLLOUT_KILLED,
+            ROLLOUT_RESTORED,
+            ROLLOUT_ALLOW_SET,
+            ROLLOUT_DENY_SET,
+            ROLLOUT_ACCESS_REMOVED,
+            ROLLOUT_ACCESS_REQUESTED,
+            ROLLOUT_INVITED,
+            ROLLOUT_REQUEST_DECLINED,
+        }
+    )
 
     CHOICES = [
         (MEMBER_INVITED, "Member Invited"),
@@ -31,6 +102,9 @@ class AuditAction:
         (WS_MEMBER_ADDED, "Workspace Member Added"),
         (WS_MEMBER_REMOVED, "Workspace Member Removed"),
         (WS_MEMBER_ROLE_UPDATED, "Workspace Member Role Updated"),
+        (WAITLIST_GRANTED, "Waitlist Granted"),
+        (WAITLIST_REJECTED, "Waitlist Rejected"),
+        (STEP_UP_VERIFIED, "Step-up Verified"),
     ]
 
 

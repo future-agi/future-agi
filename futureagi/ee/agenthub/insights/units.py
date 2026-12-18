@@ -33,6 +33,8 @@ from tracer.services.analysis_retention import retained_spans
 # output is the agent's reply, read as the session view reads it.
 from tracer.services.instant_eval_rows import agent_text as _agent_text
 from tracer.services.instant_eval_rows import message_text as _message_text
+from tracer.utils import pii_scrubber
+from tracer.utils.pii_scrubber import STRADDLE_CHARS
 
 logger = structlog.get_logger(__name__)
 
@@ -92,6 +94,10 @@ class UnitText:
     metrics: dict = field(default_factory=dict)
     # The unit's last answer: its (last) trace's root output.
     output: str = ""
+    # A root's full input or output could not be read (lost or corrupt
+    # trajectory items, the kill switch): the unit holds no text at all,
+    # never a preview, and is skipped with that reason.
+    content_unavailable: bool = False
 
 
 @dataclass
@@ -101,9 +107,38 @@ class _Turn:
     failed: bool = False
 
 
-def _clip(text: str, limit: int) -> str:
+def _cut_clear(text: str, limit: int) -> str:
+    """``text`` cut to at most ``limit`` characters, moved back before any
+    value redaction would replace that the cut would split. Redaction applies
+    Presidio and then the fixed-shape patterns, so the cut is clear of what
+    either finds. Only the STRADDLE_CHARS on each side of the cut are
+    scanned."""
+    if len(text) <= limit:
+        return text
+    if limit <= 0:
+        return ""
+    start = max(0, limit - STRADDLE_CHARS)
+    window = text[start : limit + STRADDLE_CHARS]
+    hits = pii_scrubber.find_pii_basic([window])[0]
+    found = pii_scrubber.find_pii([window])
+    if found is not None:
+        hits += found[0]
+    cut = end = limit - start
+    # The two can find overlapping values: move back until none holds the cut.
+    while inside := [hit.start for hit in hits if hit.start < end < hit.end]:
+        end = min(inside)
+    return text[: start + end] if end == cut else text[: start + end].rstrip()
+
+
+def _clip(text: str, limit: int, clear: bool = False) -> str:
+    """``text`` on one line, cut to fit ``limit`` characters with "…" when
+    longer. ``clear`` moves the cut back before any value redaction would replace
+    (``_cut_clear``), so no part of one is kept for redaction to miss."""
     text = " ".join(str(text or "").split())
-    return text if len(text) <= limit else f"{text[: limit - 1]}…"
+    if len(text) <= limit:
+        return text
+    kept = _cut_clear(text, limit - 1) if clear else text[: limit - 1]
+    return f"{kept}…"
 
 
 def _parts_text(text: str) -> str | None:
@@ -279,6 +314,36 @@ def _io(span) -> tuple[str, str]:
     return text_in, text_out
 
 
+UNITS_CONSUMER = "insights_units"
+
+
+def _content_unavailable(spans) -> bool:
+    """Whether any root's text would be built from a preview: a side whose
+    full content could not be read and that no exact attribute replaces
+    (``_io`` prefers ``input.value`` / ``output.value``)."""
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        TrajectoryContentUnavailable,
+        require_full_content,
+    )
+
+    for span in spans:
+        attrs = span.attrs_string or {}
+        used = [
+            side
+            for side, key in (("input", "input.value"), ("output", "output.value"))
+            if not attrs.get(key)
+        ]
+        try:
+            require_full_content(span, consumer=UNITS_CONSUMER, sides=used)
+        except TrajectoryContentUnavailable:
+            logger.warning(
+                "insight_unit_content_unavailable",
+                trace_id=str(getattr(span, "trace_id", "") or ""),
+            )
+            return True
+    return False
+
+
 def _is_error(span) -> bool:
     return str(span.status or "").upper() == "ERROR"
 
@@ -334,33 +399,40 @@ def _is_shown(step: dict) -> bool:
     return step.get("observation_type") == "tool" or _step_failed(step)
 
 
-def _field(step: dict, key: str, chars: int) -> str:
+def _field(step: dict, key: str, chars: int, clear: bool = False) -> str:
     """A step's input or output as it was sent: a tool's arguments and
-    result are data, not a chat message."""
+    result are data, not a chat message. ``clear``: every cut, the read's
+    own end too, is clear of a value redaction would replace."""
     raw = str(step.get(key) or "")
-    text = _clip(_scrub(raw), chars)
     # Read cut short, so more of it exists than the text could show.
-    if (step.get(f"{key}_chars") or 0) > len(raw) and not text.endswith("…"):
+    cut_short = (step.get(f"{key}_chars") or 0) > len(raw)
+    if clear and cut_short:
+        # A value is seen whole only with STRADDLE_CHARS read past it.
+        raw = _cut_clear(raw, len(raw) - STRADDLE_CHARS)
+    text = _clip(_scrub(raw), chars, clear)
+    if cut_short and not text.endswith("…"):
         text += "…"
     return text
 
 
-def _step_line(step: dict, chars: int) -> str:
+def _step_line(step: dict, chars: int, clear: bool = False) -> str:
     """``Tool name {args} -> result``, or ``Step name (kind) -> ERROR ...``,
     with what it returned below it when ``_call`` says so."""
     kind = str(step.get("observation_type") or "") or "span"
-    name = _name(_clip(step.get("name") or kind, 80))
+    name = _name(_clip(step.get("name") or kind, 80, clear))
     if kind == "tool":
-        head, args = f"Tool {name}", _field(step, "input", chars)
+        head, args = f"Tool {name}", _field(step, "input", chars, clear)
     else:
         head, args = f"Step {name} ({kind})", ""
     error = None
     if _step_failed(step):
-        error = _clip(step.get("status_message") or "", 200)
-    return _call(head, args, _field(step, "output", chars), error)
+        error = _clip(step.get("status_message") or "", 200, clear)
+    return _call(head, args, _field(step, "output", chars, clear), error)
 
 
-def _step_lines(steps: list[dict], *, chars: int, budget: int, total: int) -> list:
+def _step_lines(
+    steps: list[dict], *, chars: int, budget: int, total: int, clear: bool = False
+) -> list:
     """The steps a turn shows, in order: the failed ones, then the first and
     the last, while their lines fit ``budget`` characters; ``total`` is how
     many the trace holds."""
@@ -369,7 +441,7 @@ def _step_lines(steps: list[dict], *, chars: int, budget: int, total: int) -> li
     shown: dict[int, str] = {}
     used = 0
     for index in dict.fromkeys(failed + [i for pair in ends for i in pair]):
-        line = _step_line(steps[index], chars)
+        line = _step_line(steps[index], chars, clear)
         if used + len(line) <= budget:
             shown[index] = line
             used += len(line)
@@ -398,12 +470,15 @@ def _exchange(
     step_budget: int,
     indent: str = "",
     head: str = "",
+    clear: bool = False,
 ) -> _Turn:
     """One trace as ``User:``, its steps, then ``Assistant:``. ``seen`` holds
     the most images and audio parts any earlier turn's input carried: a chat
-    input repeats the history, so only a turn bringing more gets the note."""
+    input repeats the history, so only a turn bringing more gets the note.
+    ``clear``: every cut is clear of a value redaction would replace."""
     text_in, text_out = _io(root)
-    user, answer = _clip(text_in, text_chars), _clip(text_out, text_chars)
+    user = _clip(text_in, text_chars, clear)
+    answer = _clip(text_out, text_chars, clear)
     steps = steps or []
     raw_in = str((root.attrs_string or {}).get("input.value") or root.input or "")
     attrs = root.attrs_string or {}
@@ -429,13 +504,17 @@ def _exchange(
     lines += [
         indent + line.replace("\n", f"\n{indent}")
         for line in _step_lines(
-            shown, chars=step_chars, budget=step_budget, total=max(total, len(shown))
+            shown,
+            chars=step_chars,
+            budget=step_budget,
+            total=max(total, len(shown)),
+            clear=clear,
         )
     ]
     failed = _is_error(root) or any(_step_failed(s) for s in shown)
     if _is_error(root):
-        name = _name(_clip(root.name or "turn", 80))
-        message = _clip(root.status_message or "", 200)
+        name = _name(_clip(root.name or "turn", 80, clear))
+        message = _clip(root.status_message or "", 200, clear)
         lines.append(indent + _call(f"Step {name} (turn)", "", "", message))
     lines.append(f"{indent}Assistant: {answer}")
     return _Turn("\n".join(lines), failed)
@@ -539,6 +618,9 @@ def load_traces(
     labels = _user_labels(s.end_user_id for s in latest.values())
     units = {}
     for trace_id, span in latest.items():
+        if _content_unavailable([span]):
+            units[trace_id] = UnitText(unit_id=trace_id, content_unavailable=True)
+            continue
         text_in, text_out = _io(span)
         readable = text_in.strip() or text_out.strip()
         if not (keep_empty or readable):
@@ -586,7 +668,11 @@ def load_sessions(
     keep_empty: bool = False,
     read_steps: bool = True,
     version_cutoff: int | None = None,
+    clear_cuts: bool = False,
 ) -> dict[str, UnitText]:
+    """Each session's text and metrics. ``clear_cuts`` is for text that will
+    be redacted: every cut in it is clear of a value redaction would replace
+    (``_cut_clear``), so no part of one is kept."""
     from tracer.services.clickhouse.v2 import get_reader
 
     with get_reader() as reader:
@@ -610,6 +696,9 @@ def load_sessions(
     units = {}
     for session_id, traces in by_session.items():
         spans = sorted(traces.values(), key=lambda s: s.start_time)
+        if _content_unavailable(spans):
+            units[session_id] = UnitText(unit_id=session_id, content_unavailable=True)
+            continue
         texts = [_io(s) for s in spans]
         readable = any(u.strip() or a.strip() for u, a in texts)
         if not (keep_empty or readable):
@@ -624,6 +713,7 @@ def load_sessions(
                 step_chars=STEP_CHARS,
                 step_budget=STEP_BUDGET,
                 head=f"[Turn {number}] ",
+                clear=clear_cuts,
             )
             for number, span in enumerate(spans, start=1)
         ]
@@ -715,6 +805,12 @@ def load_users(
     for end_user_id, ordered in grouped.items():
         spans = sorted(by_user[end_user_id].values(), key=lambda s: s.start_time)
         recent = ordered[-USER_SESSIONS:]
+        # The roots whose text the unit holds: the shown turns, the first
+        # input and the last output.
+        read = [span for group in recent for span in group[:USER_TURNS_PER_SESSION]]
+        if _content_unavailable([ordered[0][0], *read, spans[-1]]):
+            units[end_user_id] = UnitText(unit_id=end_user_id, content_unavailable=True)
+            continue
         blocks = []
         for index, group in enumerate(recent, start=len(ordered) - len(recent) + 1):
             seen: dict[str, int] = {}
@@ -787,6 +883,117 @@ def load_users(
     return units
 
 
+# A speaker other than the customer or the agent (a person on the line, an
+# actor in the scenario) is kept under this fixed label, never under their own
+# name: none of the line patterns above can match it, so such a line is never
+# read as the customer's, the agent's or a tool call's.
+OTHER_SPEAKER = "Someone else"
+_SPEAKER_LINE = {"customer": "User", "agent": "Assistant"}
+# Why a call that is asked for could not be read (``UnitText.metrics``): kept
+# apart from a call that has no transcript, which the run skips and counts.
+UNREADABLE = "unreadable"
+
+
+def _call_text(turns: list[dict]) -> tuple[str, str, int]:
+    """A call's turns as the text a report reads: one line for each message
+    with its whitespace collapsed, so words inside a message can never start
+    a line of their own. Returns the text, the customer's first words and
+    the number of messages."""
+    lines = []
+    first = ""
+    for turn in turns:
+        text = _clip(_scrub(str(turn.get("text") or "")), TURN_CHARS)
+        if not text:
+            continue
+        speaker = _SPEAKER_LINE.get(str(turn.get("speaker") or ""), OTHER_SPEAKER)
+        if speaker == "User" and not first:
+            first = text
+        lines.append(_Turn(f"{speaker}: {text}"))
+    return _turns_text(lines, SESSION_CHARS), first, len(lines)
+
+
+def _unreadable(call_id: str, reason: str) -> UnitText:
+    return UnitText(unit_id=call_id, metrics={UNREADABLE: reason})
+
+
+def load_calls(test_execution_id: str, call_ids: list[str]) -> dict[str, UnitText]:
+    """The calls of one simulation run as report units, read through the call
+    evidence reader (secrets masked). A call is selected by id and that run;
+    its organisation and workspace are the run's own. A call with no
+    transcript is left out. A call that could not be read (not of this run,
+    deleted, the run gone, its store failing) comes back marked ``unreadable``
+    so the run never counts it as one with no transcript."""
+    import uuid
+
+    from simulate.models.test_execution import CallExecution, TestExecution
+    from simulate.services.call_evidence import (
+        CallRefused,
+        Kind,
+        State,
+        read_call_evidence,
+    )
+
+    asked = {}
+    for value in call_ids:
+        try:
+            asked[str(uuid.UUID(str(value)))] = str(value)
+        except ValueError:
+            continue
+    run = (
+        TestExecution._base_manager.select_related("run_test")
+        .filter(id=test_execution_id, deleted=False, run_test__deleted=False)
+        .first()
+    )
+    if run is None:
+        return {
+            original: _unreadable(original, "not_found") for original in asked.values()
+        }
+    found = {}
+    if asked:
+        found = {
+            str(call.id): call
+            for call in CallExecution._base_manager.filter(
+                id__in=list(asked), test_execution_id=run.id, deleted=False
+            ).select_related("test_execution__run_test")
+        }
+    units: dict[str, UnitText] = {}
+    shared: dict = {}
+    for canonical, original in asked.items():
+        call = found.get(canonical)
+        if call is None:
+            units[original] = _unreadable(original, "not_found")
+            continue
+        try:
+            evidence = read_call_evidence(
+                call,
+                [Kind.TRANSCRIPT],
+                organization_id=run.run_test.organization_id,
+                workspace_id=run.run_test.workspace_id,
+                shared=shared,
+            )[Kind.TRANSCRIPT]
+        except CallRefused:
+            units[original] = _unreadable(original, "refused")
+            continue
+        if evidence.state != State.PRESENT:
+            if evidence.cause is not None and evidence.cause.value == "unreadable":
+                units[original] = _unreadable(original, "store_failed")
+            continue
+        content, first, count = _call_text(list(evidence.content or []))
+        if not content:
+            continue
+        stamp = call.created_at
+        units[original] = UnitText(
+            unit_id=original,
+            content=content,
+            excerpt=_clip(_plain(first), EXCERPT_CHARS),
+            label=_clip(_plain(first), 80),
+            time=stamp,
+            source_created_at=stamp,
+            metrics={"calls": 1, "turns": count},
+        )
+    return units
+
+
 def load_units(
     unit: str,
     project_id: str,
@@ -797,10 +1004,17 @@ def load_units(
     keep_empty: bool = False,
     read_steps: bool = True,
     version_cutoff: int | None = None,
+    test_execution_id: str | None = None,
 ) -> dict[str, UnitText]:
     """Each unit's text and metrics. ``keep_empty`` keeps units whose roots
     hold no input or output (users always are); ``read_steps=False`` leaves
-    out their steps (a v2 run reads them itself)."""
+    out their steps (a v2 run reads them itself). ``calls`` are the calls of
+    the simulation run ``test_execution_id``; any other unit not named here
+    is an error, never read as traces."""
+    if unit == "calls":
+        if not test_execution_id:
+            raise ValueError("calls are read through their simulation run")
+        return load_calls(test_execution_id, unit_ids)
     if unit == "sessions":
         return load_sessions(
             project_id,
@@ -818,10 +1032,12 @@ def load_units(
             read_steps=read_steps,
             version_cutoff=version_cutoff,
         )
-    return load_traces(
-        project_id,
-        unit_ids,
-        keep_empty=keep_empty,
-        read_steps=read_steps,
-        version_cutoff=version_cutoff,
-    )
+    if unit == "traces":
+        return load_traces(
+            project_id,
+            unit_ids,
+            keep_empty=keep_empty,
+            read_steps=read_steps,
+            version_cutoff=version_cutoff,
+        )
+    raise ValueError(f"unknown unit {unit!r}")

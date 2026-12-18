@@ -28,6 +28,12 @@ class DefaultHandler(NodePortHandler):
     ) -> None:
         ports_data = data.get("ports", [])
         if ports_data:
-            _create_ports_from_fe_array(node, ports_data, skip_validation)
+            _create_ports_from_fe_array(
+                node,
+                ports_data,
+                organization=organization,
+                workspace=workspace,
+                skip_validation=skip_validation,
+            )
         elif node.node_template:
             _create_ports_from_template(node, skip_validation)

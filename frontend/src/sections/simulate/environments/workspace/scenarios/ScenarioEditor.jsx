@@ -1,6 +1,7 @@
 import PropTypes from "prop-types";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  Alert,
   Autocomplete,
   Box,
   Divider,
@@ -282,7 +283,10 @@ export default function ScenarioEditor({
     const sent = draft.faults || [];
     const answer = await onSave({ changes, rework });
     setSaving(false);
-    if (answer.failed) return;
+    if (answer.failed) {
+      if (answer.error) setSaveError(answer.error);
+      return;
+    }
     if (answer.refused.length) {
       const faults = answer.refused.find((one) => one.field === "faults");
       if (faults?.problems?.length)
@@ -590,7 +594,6 @@ export default function ScenarioEditor({
                 onChange={(next) => set("faults")(next)}
                 env={env}
                 disabled={!canEdit("faults")}
-                error={saveError}
                 problems={faultProblems}
               />
             </>
@@ -688,6 +691,12 @@ export default function ScenarioEditor({
             }}
           />
         </Stack>
+
+        {saveError && (
+          <Box sx={{ px: 3, pb: 1.5, flexShrink: 0 }}>
+            <Alert severity="error">{saveError}</Alert>
+          </Box>
+        )}
 
         <Stack
           direction="row"

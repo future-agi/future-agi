@@ -1,0 +1,932 @@
+"""
+A person's changes to a project's topics.
+
+GET    /tracer/topics/edits/?project_id=…&lens=…    the lens's changes, newest first
+POST   /tracer/topics/edits/                        change the lens's topics
+
+Every change needs Topics live for the project (409 otherwise) and is
+recorded as a topic edit. Renaming, hiding, unhiding, merging, unmerging,
+adding, splitting and marking an expected hand-off make the lens's next
+taxonomy version; reordering topics and moving sessions keep the current
+one. A renamed topic keeps its name through later refits, and a merged topic
+points at the topic it went into, so reads show its sessions there.
+
+Adding a topic, splitting one, and removing a topic that was still sorting
+queue a re-sort of the lens's sessions (``TopicResortWorkflow``); a build
+without it refuses those changes with a 409. Each change can be undone for
+24 hours, unless a newer change touched the same topics.
+
+The hourly alert sweep mutes the alerts of hidden and merged topics. A topic
+shown again (unhide, unmerge, or undoing a hide, merge or split) turns those
+alerts back on in the same transaction; a mute a person chose stays.
+
+Every view needs the topics entitlement, answers 404 while Topics is off for
+the caller's organization, and reads only projects in the caller's
+organization and workspace. Changes need write access to the workspace.
+"""
+
+import uuid
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from datetime import timedelta
+from typing import Any, cast
+
+import structlog
+from django.db import IntegrityError, transaction
+from django.utils import timezone
+from rest_framework import status
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.views import APIView
+
+from tfc.utils.api_contracts import validated_request
+from tfc.utils.api_serializers import ApiErrorResponseSerializer
+from tfc.utils.general_methods import GeneralMethods
+from tracer.models.topics import (
+    Topic,
+    TopicConfig,
+    TopicEdit,
+    TopicOrigin,
+    TopicStatus,
+)
+from tracer.serializers.topics import (
+    TopicEditsResponseSerializer,
+    TopicLensQuerySerializer,
+)
+from tracer.serializers.topics_edit_tools import (
+    MAX_EXAMPLES,
+    MAX_UNIT_IDS,
+    TopicEditV2RequestSerializer,
+    TopicEditV2ResponseSerializer,
+)
+from tracer.services.topics import alerts as topic_alerts
+from tracer.services.topics.gate import topics_gated
+from tracer.views._license import TopicsLicenseRequired
+from tracer.views.topics._common import (
+    ERROR_RESPONSES,
+    OPEN_TOPICS,
+    actor,
+    current_version,
+    edit_conflict,
+    lens_ids,
+    next_version,
+    scoped_project,
+    topics_off,
+)
+
+start_resort: Callable[[str, str, str, list[str], str], str] | None
+try:
+    from tfc.temporal.topics.starters import start_resort
+except ImportError:
+    start_resort = None
+
+logger = structlog.get_logger(__name__)
+
+NEEDS_SORTING = "needs_sorting"
+LIST_LENS = "list_lens"
+ALREADY_EXISTS = "already_exists"
+STILL_SORTING = "still_sorting"
+NOT_UNDOABLE = "not_undoable"
+UNDO_EXPIRED = "undo_expired"
+ALREADY_UNDONE = "already_undone"
+UNDO_STALE = "undo_stale"
+EDITS_SHOWN = 100
+UNDO_WINDOW = timedelta(hours=24)
+SORT_WINDOW = timedelta(days=30)
+MAX_SORT_TOTAL = 20000
+# Changes that keep the lens's taxonomy version, and their undos.
+KEEP_VERSION_OPS = ("reorder", "move_session")
+NOT_UNDOABLE_OPS = ("undo", "accept", "ignore")
+# Changes that may act on a merged topic.
+MERGED_OK_OPS = ("unmerge", "undo")
+# Changes whose undo shows their topics again (a split's source among them).
+SHOWN_BY_UNDO_OPS = ("hide", "merge", "split")
+
+
+def _edit_item(edit: TopicEdit) -> dict:
+    return {
+        "id": edit.id,
+        "op": edit.op,
+        "payload": edit.payload or {},
+        "actor": actor(edit.actor),
+        "at": edit.at,
+        "taxonomy_version": edit.taxonomy_version,
+    }
+
+
+class _Refused(Exception):
+    def __init__(self, response):
+        super().__init__()
+        self.response = response
+
+
+@dataclass
+class _Done:
+    """What a change did: its edit's payload, the topics it made or acted
+    on, the topics to sort again (none when nothing needs sorting), and the
+    topics shown again, whose alerts a hide or merge muted."""
+
+    payload: dict
+    topic_ids: list[str]
+    version: int
+    resort_ids: list[str] = field(default_factory=list)
+    restore: list[str] = field(default_factory=list)
+
+
+def _conflict(gm, message: str, code: str):
+    return _Refused(
+        gm.custom_error_response(status.HTTP_409_CONFLICT, message, code=code)
+    )
+
+
+def _canonical(unit_id) -> str:
+    """A session id as the facts key it (dashed lower-case when it is a
+    UUID), else as given."""
+    text = str(unit_id or "").strip()
+    try:
+        return str(uuid.UUID(text))
+    except ValueError:
+        return text
+
+
+def _unique(values) -> list[str]:
+    seen, out = set(), []
+    for value in values:
+        if value and value not in seen:
+            seen.add(value)
+            out.append(value)
+    return out
+
+
+def _casefold(value) -> str:
+    return " ".join(str(value or "").split()).casefold()
+
+
+def _ref(topic) -> dict:
+    return dict(topic.origin_ref) if isinstance(topic.origin_ref, dict) else {}
+
+
+def _sorting(topic) -> bool:
+    """A topic whose sessions are still being sorted in."""
+    progress = topic.sort_progress if isinstance(topic.sort_progress, dict) else {}
+    return bool(progress.get("started_at")) and not progress.get("finished_at")
+
+
+def _names(topics) -> dict[str, str]:
+    return {str(topic.id): topic.name for topic in topics}
+
+
+def _count(rows) -> int:
+    if hasattr(rows, "filter") and hasattr(rows, "count"):
+        count: int = rows.count()
+        return count
+    return len(list(rows))
+
+
+def _lens_mode(config, lens: str) -> str:
+    for entry in (config.lenses if config else None) or []:
+        if isinstance(entry, dict) and str(entry.get("id")) == lens:
+            return entry.get("mode") or "auto"
+    return "auto"
+
+
+def _touched(payload: dict) -> set[str]:
+    """The topics an edit's payload names."""
+    payload = payload if isinstance(payload, dict) else {}
+    ids = set(payload.get("topic_ids") or [])
+    if isinstance(payload.get("into"), str):
+        ids.add(payload["into"])
+    for part in payload.get("parts") or []:
+        if isinstance(part, dict):
+            ids.add(part.get("topic_id"))
+    moved = payload.get("moved")
+    if isinstance(moved, dict):
+        ids.add(moved.get("topic_id"))
+    before = payload.get("from")
+    if isinstance(before, dict):
+        ids.update(value for value in before.values() if isinstance(value, str))
+    for target in (payload.get("into_by") or {}).values():
+        ids.add(target)
+    return {str(value) for value in ids if value}
+
+
+class _Change:
+    """One change to one lens's topics, made inside a transaction. Each op's
+    method returns a _Done or raises _Refused."""
+
+    def __init__(self, gm, request, project, config, data):
+        self.gm = gm
+        self.user = request.user
+        self.project = project
+        self.config = config
+        self.data = data
+        self.lens = data["lens"]
+        self.now = timezone.now()
+        self._next = None
+
+    # ── shared ────────────────────────────────────────────────────────────
+    def next_version(self) -> int:
+        if self._next is None:
+            self._next = next_version(self.project, self.lens)
+        return self._next
+
+    def current_version(self) -> int:
+        return current_version(self.project, self.lens)
+
+    def _lens_topics(self):
+        return Topic.objects.select_for_update(of=("self",)).filter(
+            project=self.project, lens=self.lens
+        )
+
+    def lock(self, ids, *, merged_ok: bool = False) -> list[Topic]:
+        wanted = {str(topic_id) for topic_id in ids}
+        topics = list(self._lens_topics().filter(id__in=wanted).order_by("id"))
+        if len(topics) != len(wanted):
+            raise _Refused(self.gm.not_found("Topic not found"))
+        if not merged_ok and any(t.status == TopicStatus.MERGED for t in topics):
+            raise _Refused(self.gm.bad_request("A merged topic can't be changed."))
+        return topics
+
+    def shown(self, ids) -> list[str]:
+        """Of ``ids``, the lens's topics shown now, read after this change
+        saved them: only those may have their alerts back."""
+        wanted = {str(topic_id) for topic_id in ids or [] if topic_id}
+        if not wanted:
+            return []
+        rows = Topic.objects.filter(
+            project=self.project,
+            lens=self.lens,
+            id__in=wanted,
+            status__in=OPEN_TOPICS,
+        ).values_list("id", flat=True)
+        return sorted(str(topic_id) for topic_id in rows)
+
+    def open_target(self, topic_id, message: str) -> Topic:
+        target: Topic | None = (
+            self._lens_topics().filter(id=topic_id, status__in=OPEN_TOPICS).first()
+        )
+        if target is None:
+            raise _Refused(self.gm.bad_request(message))
+        return target
+
+    def refuse_list_lens(self) -> None:
+        if _lens_mode(self.config, self.lens) == "list":
+            raise _conflict(
+                self.gm, "Topics in this grouping come from its list.", LIST_LENS
+            )
+
+    def sort_progress(self) -> dict:
+        """A new topic's progress: nothing sorted yet of the lens's last 30
+        days."""
+        from tracer.services.topics import store
+
+        unit = getattr(self.config, "unit", None) or "sessions"
+        facts = store.facts(
+            self.project, unit=unit, window=(self.now - SORT_WINDOW, self.now)
+        )
+        return {
+            "done": 0,
+            "total": min(_count(facts), MAX_SORT_TOTAL),
+            "started_at": self.now.isoformat(),
+            "finished_at": None,
+        }
+
+    def facts(self, unit_ids) -> list:
+        from tracer.services.topics import store
+
+        unit = getattr(self.config, "unit", None) or "sessions"
+        return list(store.facts(self.project, unit=unit, unit_ids=set(unit_ids)))
+
+    def place(self, facts, topic_id, version: int) -> None:
+        """A person's placement of ``facts`` in a topic (None for Other)."""
+        from tracer.services.topics import store
+
+        for fact in facts:
+            store.assign(
+                self.project,
+                self.lens,
+                fact,
+                str(topic_id) if topic_id else None,
+                assigned_by="human",
+                taxonomy_version=version,
+            )
+
+    def new_topic(self, **fields) -> Topic:
+        return Topic.objects.create(
+            project=self.project,
+            lens=self.lens,
+            status=TopicStatus.CANDIDATE,
+            origin=TopicOrigin.USER,
+            human_locked=True,
+            named_by="human",
+            first_seen_at=self.now,
+            **fields,
+        )
+
+    def _save(self, topic, *fields) -> None:
+        topic.save(update_fields=[*fields, "updated_at"])
+
+    # ── ops ───────────────────────────────────────────────────────────────
+    def rename(self) -> _Done:
+        (topic,) = self.lock(self.data["topic_ids"])
+        name = self.data["name"].strip()
+        payload = {"topic_ids": [str(topic.id)], "from": topic.name, "name": name}
+        fields = ["name", "human_locked", "named_by"]
+        if self.data.get("description") is not None:
+            payload["description"] = self.data["description"].strip()
+            payload["description_from"] = topic.description
+            topic.description = payload["description"]
+            fields.append("description")
+        topic.name = name
+        topic.human_locked = True
+        topic.named_by = "human"
+        self._save(topic, *fields)
+        return _Done(payload, [str(topic.id)], self.next_version())
+
+    def hide(self) -> _Done:
+        topics = self.lock(self.data["topic_ids"])
+        # A topic still sorting in was never filled: hiding removes it, and
+        # its sessions go back to their topics.
+        removed = [str(t.id) for t in topics if _sorting(t)]
+        payload: dict[str, Any] = {
+            "topic_ids": [str(t.id) for t in topics],
+            "names": _names(topics),
+            "from_status": {str(t.id): t.status for t in topics},
+            "removed": removed,
+        }
+        for topic in topics:
+            topic.status = TopicStatus.HIDDEN
+            if str(topic.id) in removed:
+                topic.origin_ref = {**_ref(topic), "removed": True}
+            self._save(topic, "status", "origin_ref")
+        return _Done(payload, payload["topic_ids"], self.next_version(), removed)
+
+    def unhide(self) -> _Done:
+        topics = self.lock(self.data["topic_ids"])
+        if any(topic.status != TopicStatus.HIDDEN for topic in topics):
+            raise _Refused(
+                self.gm.bad_request("Only hidden topics can be shown again.")
+            )
+        removed = [str(t.id) for t in topics if _ref(t).get("removed")]
+        for topic in topics:
+            ref = _ref(topic)
+            ref.pop("removed", None)
+            topic.status = TopicStatus.ACTIVE
+            topic.origin_ref = ref
+            self._save(topic, "status", "origin_ref")
+        payload: dict[str, Any] = {
+            "topic_ids": [str(t.id) for t in topics],
+            "names": _names(topics),
+            "removed": removed,
+        }
+        return _Done(
+            payload,
+            payload["topic_ids"],
+            self.next_version(),
+            removed,
+            restore=list(payload["topic_ids"]),
+        )
+
+    def merge(self) -> _Done:
+        topics = self.lock(self.data["topic_ids"])
+        target = self.open_target(
+            self.data["into"], "Choose a topic of the same lens to merge into."
+        )
+        payload = {
+            "topic_ids": [str(t.id) for t in topics],
+            "into": str(target.id),
+            "names": _names(topics),
+            "into_name": target.name,
+            "from_status": {str(t.id): t.status for t in topics},
+        }
+        for topic in topics:
+            topic.status = TopicStatus.MERGED
+            topic.merged_into = target
+            self._save(topic, "status", "merged_into")
+        affected = [*payload["topic_ids"], str(target.id)]
+        return _Done(payload, affected, self.next_version())
+
+    def _status_before_merge(self, topic_id: str) -> str:
+        merge = (
+            TopicEdit.objects.filter(
+                project=self.project,
+                lens=self.lens,
+                op="merge",
+                payload__topic_ids__contains=[topic_id],
+            )
+            .order_by("-at")
+            .first()
+        )
+        before = (merge.payload.get("from_status") or {}) if merge else {}
+        status_before = before.get(topic_id)
+        if status_before in (*OPEN_TOPICS, TopicStatus.HIDDEN):
+            return cast(str, status_before)
+        return TopicStatus.ACTIVE
+
+    def unmerge(self) -> _Done:
+        topics = self.lock(self.data["topic_ids"], merged_ok=True)
+        if any(topic.status != TopicStatus.MERGED for topic in topics):
+            raise _Refused(self.gm.bad_request("Only merged topics can be unmerged."))
+        into_by = {str(t.id): str(t.merged_into_id) for t in topics}
+        targets = _names(Topic.objects.filter(id__in=set(into_by.values())))
+        first = into_by[str(topics[0].id)]
+        for topic in topics:
+            topic.status = self._status_before_merge(str(topic.id))
+            topic.merged_into = None
+            self._save(topic, "status", "merged_into")
+        payload: dict[str, Any] = {
+            "topic_ids": [str(t.id) for t in topics],
+            "names": _names(topics),
+            "into": first,
+            "into_name": targets.get(first, ""),
+            "into_by": into_by,
+        }
+        # A topic hidden before its merge goes back to hidden, so its alerts
+        # stay off.
+        return _Done(
+            payload,
+            payload["topic_ids"],
+            self.next_version(),
+            restore=self.shown(payload["topic_ids"]),
+        )
+
+    def add(self) -> _Done:
+        if self.lens not in lens_ids(self.config):
+            raise _Refused(self.gm.bad_request("Choose a grouping."))
+        self.refuse_list_lens()
+        name = " ".join(self.data["name"].split())
+        taken = self._lens_topics().filter(status__in=OPEN_TOPICS)
+        names = taken.values_list("name", flat=True)
+        if any(_casefold(other) == _casefold(name) for other in names):
+            raise _conflict(
+                self.gm, f'A topic named "{name}" already exists.', ALREADY_EXISTS
+            )
+        examples = list(self.data.get("examples") or [])[:MAX_EXAMPLES]
+        description = (self.data.get("description") or "").strip()
+        if not description and examples:
+            quoted = ", ".join(f'"{example}"' for example in examples)
+            description = f"Matches phrases like {quoted}."
+        description = description or f"{name}."
+        unit_ids = _unique(_canonical(u) for u in self.data.get("unit_ids") or [])
+        unit_ids = unit_ids[:MAX_UNIT_IDS]
+        version = self.next_version()
+        topic = self.new_topic(
+            name=name,
+            description=description,
+            examples=examples,
+            created_version=version,
+            origin_ref={"seed": {"unit_ids": unit_ids}} if unit_ids else {},
+            sort_progress=self.sort_progress(),
+        )
+        facts = self.facts(unit_ids) if unit_ids else []
+        self.place(facts, topic.id, version)
+        payload = {
+            "topic_ids": [str(topic.id)],
+            "names": {str(topic.id): topic.name},
+            "unit_ids_count": len(facts),
+        }
+        return _Done(payload, [str(topic.id)], version, [str(topic.id)])
+
+    def split(self) -> _Done:
+        (source,) = self.lock(self.data["topic_ids"])
+        if source.status not in OPEN_TOPICS:
+            raise _Refused(self.gm.bad_request("Only a shown topic can be split."))
+        if _sorting(source):
+            raise _conflict(self.gm, "This topic is still sorting.", STILL_SORTING)
+        self.refuse_list_lens()
+        parts = self.data["parts"]
+        if any(_casefold(part["name"]) == _casefold(source.name) for part in parts):
+            raise _Refused(self.gm.bad_request("Each new topic needs its own name."))
+        children = {
+            _casefold(child.name): child
+            for child in Topic.objects.filter(
+                project=self.project, lens=self.lens, parent=source
+            )
+        }
+        lens_topic_ids = None
+        version = self.next_version()
+        progress = self.sort_progress()
+        made, shown = [], []
+        for part in parts:
+            name = " ".join(part["name"].split())
+            sub_topic_id = part.get("sub_topic_id")
+            if sub_topic_id:
+                if lens_topic_ids is None:
+                    lens_topic_ids = {
+                        str(topic_id)
+                        for topic_id in Topic.objects.filter(
+                            project=self.project, lens=self.lens
+                        ).values_list("id", flat=True)
+                    }
+                if str(sub_topic_id) not in lens_topic_ids:
+                    raise _Refused(
+                        self.gm.bad_request("Choose a subtopic of this topic.")
+                    )
+            elif _casefold(name) in children:
+                sub_topic_id = children[_casefold(name)].id
+            units = _unique(_canonical(u) for u in part.get("unit_ids") or [])
+            units = units[:MAX_UNIT_IDS]
+            seed: dict[str, object] = (
+                {"sub_topic_id": str(sub_topic_id)}
+                if sub_topic_id
+                else {"unit_ids": units}
+            )
+            topic = self.new_topic(
+                name=name,
+                description=f"Split from {source.name}.",
+                parent=source.parent,
+                created_version=version,
+                origin_ref={"split_from": str(source.id), "seed": seed},
+                sort_progress=progress,
+            )
+            made.append(topic)
+            shown.append(
+                {
+                    "topic_id": str(topic.id),
+                    "name": name,
+                    "sub_topic_id": str(sub_topic_id) if sub_topic_id else None,
+                    "seed_units": 0 if sub_topic_id else len(units),
+                }
+            )
+        payload = {
+            "topic_ids": [str(source.id)],
+            "names": {**_names([source]), **_names(made)},
+            "from_status": {str(source.id): source.status},
+            "parts": shown,
+        }
+        source.status = TopicStatus.HIDDEN
+        source.origin_ref = {**_ref(source), "split_into": [str(t.id) for t in made]}
+        self._save(source, "status", "origin_ref")
+        made_ids = [str(t.id) for t in made]
+        return _Done(payload, made_ids, version, [*made_ids, str(source.id)])
+
+    def move_session(self) -> _Done:
+        raw = (
+            [self.data["session_id"]]
+            if (self.data.get("session_id") or "").strip()
+            else self.data.get("unit_ids") or []
+        )
+        unit_ids = _unique(_canonical(u) for u in raw)
+        into = self.data.get("into")
+        target = None
+        if into:
+            target = self.open_target(into, "Choose a topic of this grouping.")
+        facts = self.facts(unit_ids)
+        if not facts:
+            raise _Refused(self.gm.not_found("These sessions aren't sorted yet."))
+        from tracer.services.topics import store
+
+        found = [str(fact.unit_id) for fact in facts]
+        held = {
+            str(row.unit_id): (str(row.topic_id) if row.topic_id else None)
+            for row in store.assignments(self.project, self.lens, unit_ids=set(found))
+        }
+        version = self.current_version()
+        self.place(facts, target.id if target else None, version)
+        payload: dict[str, Any] = {
+            "unit_ids": found,
+            "into": str(target.id) if target else None,
+            "into_name": target.name if target else None,
+            "from": {unit_id: held.get(unit_id) for unit_id in found},
+            "skipped": [u for u in unit_ids if u not in set(found)],
+        }
+        affected = _unique([payload["into"], *payload["from"].values()])
+        return _Done(payload, affected, version)
+
+    def reorder(self) -> _Done:
+        order = _unique(str(topic_id) for topic_id in self.data["order"])
+        topics = {str(t.id): t for t in self.lock(order)}
+        moved_ids = [str(topic_id) for topic_id in self.data.get("topic_ids") or []]
+        if moved_ids and moved_ids[0] not in topics:
+            raise _Refused(self.gm.bad_request("Choose a topic in the new order."))
+        others = list(self._lens_topics().exclude(id__in=order))
+        before = {
+            str(t.id): t.position
+            for t in [*topics.values(), *others]
+            if t.position is not None or str(t.id) in topics
+        }
+        for index, topic_id in enumerate(order):
+            topics[topic_id].position = index
+            self._save(topics[topic_id], "position")
+        for topic in others:
+            if topic.position is not None:
+                topic.position = None
+                self._save(topic, "position")
+        moved = None
+        if moved_ids:
+            moved_id = moved_ids[0]
+            moved = {
+                "topic_id": moved_id,
+                "name": topics[moved_id].name,
+                # Counted from 1, as the list shows it.
+                "position": order.index(moved_id) + 1,
+            }
+        payload = {"order": order, "from_positions": before, "moved": moved}
+        return _Done(payload, moved_ids or order, self.current_version())
+
+    def mark_handoff(self) -> _Done:
+        topics = self.lock(self.data["topic_ids"])
+        if any(topic.status not in OPEN_TOPICS for topic in topics):
+            raise _Refused(self.gm.bad_request("Only shown topics can be marked."))
+        payload: dict[str, Any] = {
+            "topic_ids": [str(t.id) for t in topics],
+            "names": _names(topics),
+            "from": {str(t.id): bool(t.expected_handoff) for t in topics},
+        }
+        for topic in topics:
+            topic.expected_handoff = True
+            self._save(topic, "expected_handoff")
+        return _Done(payload, payload["topic_ids"], self.next_version())
+
+    # ── undo ──────────────────────────────────────────────────────────────
+    def _undo_target(self) -> TopicEdit:
+        target = TopicEdit.objects.filter(
+            id=self.data["edit_id"], project=self.project, lens=self.lens
+        ).first()
+        if target is None:
+            raise _Refused(self.gm.not_found("Change not found"))
+        if target.op in NOT_UNDOABLE_OPS:
+            raise _conflict(self.gm, "That change can't be undone here.", NOT_UNDOABLE)
+        if target.at < self.now - UNDO_WINDOW:
+            raise _conflict(
+                self.gm, "Changes can be undone for 24 hours.", UNDO_EXPIRED
+            )
+        edits = TopicEdit.objects.filter(project=self.project, lens=self.lens)
+        undos = list(edits.filter(op="undo", at__gte=target.at))
+        undone = {str((undo.payload or {}).get("edit_id")) for undo in undos}
+        if str(target.id) in undone:
+            raise _conflict(self.gm, "That change was already undone.", ALREADY_UNDONE)
+        mine = _touched(target.payload)
+        my_units = set((target.payload or {}).get("unit_ids") or [])
+        later = edits.filter(at__gt=target.at).exclude(op="undo")
+        for edit in later.exclude(id=target.id):
+            if str(edit.id) in undone:
+                continue
+            payload = edit.payload or {}
+            stale = (
+                (target.op == "reorder" and edit.op == "reorder")
+                or bool(mine & _touched(payload))
+                or (
+                    target.op == edit.op == "move_session"
+                    and bool(my_units & set(payload.get("unit_ids") or []))
+                )
+            )
+            if stale:
+                raise _conflict(
+                    self.gm,
+                    "This topic changed after that. Undo the newer change first.",
+                    UNDO_STALE,
+                )
+        return target
+
+    def undo(self) -> _Done:
+        target = self._undo_target()
+        payload = target.payload or {}
+        inverse = getattr(self, f"_undo_{target.op}")
+        applied, resort_ids = inverse(payload)
+        version = (
+            self.current_version()
+            if target.op in KEEP_VERSION_OPS
+            else self.next_version()
+        )
+        record = {"edit_id": str(target.id), "op": target.op, "applied": applied}
+        # Undoing a hide, merge or split shows its topics again (a split's
+        # source); those back on the list get their alerts back.
+        restore = (
+            self.shown(payload.get("topic_ids") or [])
+            if target.op in SHOWN_BY_UNDO_OPS
+            else []
+        )
+        return _Done(
+            record, sorted(_touched(payload)), version, resort_ids, restore=restore
+        )
+
+    def _undo_rename(self, payload):
+        (topic,) = self.lock(payload.get("topic_ids") or [])
+        topic.name = payload.get("from") or topic.name
+        fields = ["name"]
+        if "description_from" in payload:
+            topic.description = payload.get("description_from") or ""
+            fields.append("description")
+        self._save(topic, *fields)
+        return {"topic_ids": [str(topic.id)], "name": topic.name}, []
+
+    def _undo_hide(self, payload):
+        topics = self.lock(payload.get("topic_ids") or [])
+        before = payload.get("from_status") or {}
+        removed = [str(i) for i in payload.get("removed") or []]
+        for topic in topics:
+            ref = _ref(topic)
+            ref.pop("removed", None)
+            topic.status = before.get(str(topic.id)) or TopicStatus.ACTIVE
+            topic.origin_ref = ref
+            self._save(topic, "status", "origin_ref")
+        return {"topic_ids": [str(t.id) for t in topics], "status": before}, removed
+
+    def _undo_unhide(self, payload):
+        topics = self.lock(payload.get("topic_ids") or [])
+        removed = [str(i) for i in payload.get("removed") or []]
+        for topic in topics:
+            topic.status = TopicStatus.HIDDEN
+            if str(topic.id) in removed:
+                topic.origin_ref = {**_ref(topic), "removed": True}
+            self._save(topic, "status", "origin_ref")
+        return {"topic_ids": [str(t.id) for t in topics], "status": "hidden"}, removed
+
+    def _undo_merge(self, payload):
+        topics = self.lock(payload.get("topic_ids") or [], merged_ok=True)
+        before = payload.get("from_status") or {}
+        for topic in topics:
+            topic.status = before.get(str(topic.id)) or TopicStatus.ACTIVE
+            topic.merged_into = None
+            self._save(topic, "status", "merged_into")
+        return {"topic_ids": [str(t.id) for t in topics], "merged_into": None}, []
+
+    def _undo_unmerge(self, payload):
+        topics = self.lock(payload.get("topic_ids") or [], merged_ok=True)
+        into_by = payload.get("into_by") or {}
+        targets = {
+            str(t.id): t
+            for t in self._lens_topics().filter(
+                id__in={into_by.get(str(t.id)) or payload.get("into") for t in topics}
+            )
+        }
+        for topic in topics:
+            target = targets.get(into_by.get(str(topic.id)) or payload.get("into"))
+            if target is None:
+                raise _Refused(self.gm.not_found("Topic not found"))
+            topic.status = TopicStatus.MERGED
+            topic.merged_into = target
+            self._save(topic, "status", "merged_into")
+        return {"topic_ids": [str(t.id) for t in topics], "merged": True}, []
+
+    def _remove(self, topics) -> list[str]:
+        for topic in topics:
+            topic.status = TopicStatus.HIDDEN
+            topic.origin_ref = {**_ref(topic), "removed": True}
+            self._save(topic, "status", "origin_ref")
+        return [str(t.id) for t in topics]
+
+    def _undo_add(self, payload):
+        removed = self._remove(self.lock(payload.get("topic_ids") or []))
+        return {"removed": removed}, removed
+
+    def _undo_split(self, payload):
+        (source,) = self.lock(payload.get("topic_ids") or [])
+        parts = [
+            part.get("topic_id")
+            for part in payload.get("parts") or []
+            if isinstance(part, dict) and part.get("topic_id")
+        ]
+        removed = self._remove(self.lock(parts)) if parts else []
+        ref = _ref(source)
+        ref.pop("split_into", None)
+        before = payload.get("from_status") or {}
+        source.status = before.get(str(source.id)) or TopicStatus.ACTIVE
+        source.origin_ref = ref
+        self._save(source, "status", "origin_ref")
+        applied = {"topic_ids": [str(source.id)], "removed": removed}
+        return applied, [str(source.id), *removed]
+
+    def _undo_move_session(self, payload):
+        before = payload.get("from") or {}
+        facts = self.facts(list(before))
+        version = self.current_version()
+        by_topic: dict = {}
+        for fact in facts:
+            by_topic.setdefault(before.get(str(fact.unit_id)), []).append(fact)
+        for topic_id, group in by_topic.items():
+            self.place(group, topic_id, version)
+        return {"unit_ids": [str(fact.unit_id) for fact in facts]}, []
+
+    def _undo_reorder(self, payload):
+        before = payload.get("from_positions") or {}
+        for topic in self._lens_topics():
+            position = before.get(str(topic.id))
+            if topic.position != position:
+                topic.position = position
+                self._save(topic, "position")
+        return {"positions": before}, []
+
+    def _undo_mark_handoff(self, payload):
+        topics = self.lock(payload.get("topic_ids") or [])
+        before = payload.get("from") or {}
+        for topic in topics:
+            topic.expected_handoff = bool(before.get(str(topic.id)))
+            self._save(topic, "expected_handoff")
+        return {"topic_ids": [str(t.id) for t in topics]}, []
+
+
+class TopicEditsView(TopicsLicenseRequired, APIView):
+    permission_classes = [IsAuthenticated]
+    _gm = GeneralMethods()
+
+    @topics_gated
+    @validated_request(
+        query_serializer=TopicLensQuerySerializer,
+        responses={200: TopicEditsResponseSerializer, **ERROR_RESPONSES},
+    )
+    def get(self, request):
+        """A lens's newest taxonomy version and its last changes, newest
+        first."""
+        data = request.validated_query_data
+        project = scoped_project(request, data["project_id"])
+        if project is None:
+            return self._gm.not_found("Project not found")
+        lens = data["lens"]
+        edits = (
+            TopicEdit.objects.filter(project=project, lens=lens)
+            .select_related("actor")
+            .order_by("-at", "-id")[:EDITS_SHOWN]
+        )
+        return self._gm.success_response(
+            {
+                "version": current_version(project, lens),
+                "edits": [_edit_item(edit) for edit in edits],
+            }
+        )
+
+    def _needs_sorting(self):
+        return self._gm.custom_error_response(
+            status.HTTP_409_CONFLICT,
+            "Sorting isn't available in this build.",
+            code=NEEDS_SORTING,
+        )
+
+    @topics_gated
+    @validated_request(
+        request_serializer=TopicEditV2RequestSerializer,
+        responses={
+            200: TopicEditV2ResponseSerializer,
+            409: ApiErrorResponseSerializer,
+            **ERROR_RESPONSES,
+        },
+    )
+    def post(self, request):
+        """Change one lens's topics: rename, hide, unhide, merge, unmerge,
+        split, add, move sessions, reorder, mark an expected hand-off, or
+        undo an earlier change. Returns the recorded edit, the taxonomy
+        version it made or kept, whether sessions are sorted again, and how
+        to undo it."""
+        data = request.validated_data
+        project = scoped_project(request, data["project_id"])
+        if project is None:
+            return self._gm.not_found("Project not found")
+        config = TopicConfig.objects.filter(project=project).first()
+        off = topics_off(self._gm, config)
+        if off:
+            return off
+        op = data["op"]
+        if op in ("add", "split") and start_resort is None:
+            return self._needs_sorting()
+        change = _Change(self._gm, request, project, config, data)
+        try:
+            with transaction.atomic():
+                done = getattr(change, op)()
+                if done.resort_ids and start_resort is None:
+                    raise _Refused(self._needs_sorting())
+                if done.restore:
+                    # Only mutes the sweep made for a hidden or merged topic
+                    # are lifted; a mute a person chose stays.
+                    topic_alerts.restore_for_topics(project, done.restore)
+                edit = TopicEdit.objects.create(
+                    project=project,
+                    lens=change.lens,
+                    op=op,
+                    payload=done.payload,
+                    actor=request.user,
+                    taxonomy_version=done.version or None,
+                )
+        except _Refused as refused:
+            return refused.response
+        except IntegrityError:
+            return edit_conflict(self._gm)
+        if done.resort_ids:
+            # Refused above when the build has no starter.
+            assert start_resort is not None
+            # After the commit, so the workflow reads the change. A start
+            # that fails leaves the topics sorting until the next re-sort of
+            # the lens picks them up.
+            try:
+                start_resort(
+                    str(project.id),
+                    str(project.organization_id),
+                    change.lens,
+                    done.resort_ids,
+                    str(edit.id),
+                )
+            except Exception:  # noqa: BLE001 - the change is saved either way
+                logger.exception(
+                    "topics_resort_start_failed",
+                    project_id=str(project.id),
+                    lens=change.lens,
+                    edit_id=str(edit.id),
+                )
+        return self._gm.success_response(
+            {
+                "edit_id": edit.id,
+                "taxonomy_version": done.version,
+                "resort": "queued" if done.resort_ids else "none",
+                "topic_ids": done.topic_ids,
+                "undo": None if op == "undo" else {"op": "undo", "edit_id": edit.id},
+            }
+        )

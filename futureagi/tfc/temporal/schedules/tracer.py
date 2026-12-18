@@ -5,6 +5,9 @@ These replace the Celery Beat schedules for tracer tasks.
 """
 
 from tfc.temporal.schedules.config import ScheduleConfig
+from tfc.temporal.topics.drain import TopicSweepWorkflow
+from tfc.temporal.topics.layout import TopicLayoutPlaceWorkflow
+from tfc.utils.env import env_int
 
 # Tracer schedules (migrated from Celery Beat)
 TRACER_SCHEDULES: list[ScheduleConfig] = [
@@ -22,10 +25,24 @@ TRACER_SCHEDULES: list[ScheduleConfig] = [
         queue="tasks_l",
         description="Resume durable metric erasure and queued snapshot captures",
     ),
+    # Hourly trajectory store canary report (rollout S5 to S8). Returns at
+    # once, with no I/O, while FI_TRAJECTORY_CANARY_PROJECTS is empty (the
+    # default); otherwise it reads ClickHouse (SELECT only), the collectors'
+    # /healthz and the usage log, and posts its alerts to Slack.
+    ScheduleConfig(
+        schedule_id="trajectory-canary-report",
+        activity_name="tracer.trajectory_canary_report",
+        interval_seconds=3600,
+        catchup_window_seconds=600,
+        queue="tasks_s",
+        description="Report trajectory store canary health and alert",
+    ),
     ScheduleConfig(
         schedule_id="process-inline-evals",
         activity_name="process_in_line_evals",
-        interval_seconds=10,
+        interval_seconds=env_int(
+            "FI_SCHEDULE_PROCESS_INLINE_EVALS_SECONDS", 10, minimum=1
+        ),
         queue="tasks_s",
         description="Process pending inline evaluations",
     ),
@@ -52,6 +69,15 @@ TRACER_SCHEDULES: list[ScheduleConfig] = [
         queue="tasks_s",
         description="Recover eval tasks whose drain stopped",
     ),
+    ScheduleConfig(
+        schedule_id="sweep-eval-clustering",
+        activity_name="sweep_eval_clustering",
+        interval_seconds=env_int(
+            "FI_SCHEDULE_SWEEP_EVAL_CLUSTERING_SECONDS", 900, minimum=1
+        ),
+        queue="tasks_s",
+        description="Dispatch coalesced eval-clustering drains for recent projects",
+    ),
     # A Recalculate runs in the user's request; this finishes one whose
     # request died mid-eval, which would otherwise leave the result retired:
     # an eval-task result with its replacement running for ever, or a result
@@ -64,30 +90,87 @@ TRACER_SCHEDULES: list[ScheduleConfig] = [
         description="Finish Recalculates whose request died mid-eval",
     ),
     ScheduleConfig(
+        schedule_id="sweep-topic-sessions",
+        activity_name="topics_sweep_projects",
+        workflow_class=TopicSweepWorkflow,
+        interval_seconds=90,
+        queue="tasks_s",
+        description="Drain newly settled sessions for opted-in Topics projects",
+    ),
+    ScheduleConfig(
+        schedule_id="layout-topics-place",
+        activity_name="topics_layout_place_targets",
+        workflow_class=TopicLayoutPlaceWorkflow,
+        interval_seconds=600,
+        queue="tasks_xl",
+        description="Place newly sorted sessions on enabled conversation maps",
+    ),
+    ScheduleConfig(
+        schedule_id="refit-topics-nightly",
+        activity_name="topics_refit_nightly",
+        cron_expression="10 2 * * *",
+        catchup_window_seconds=3600,
+        queue="tasks_xl",
+        description="Refresh topic centroids, surface emerging groups and rebuild maps",
+    ),
+    ScheduleConfig(
         schedule_id="sweep-lost-insight-runs",
         activity_name="sweep_lost_insight_runs",
         interval_seconds=60,
         queue="tasks_xl",
         description="Settle Insights reports whose workflow stopped",
     ),
+    # Attachment recordings: both are no-ops unless FI_ATTACHMENTS_ENABLED.
+    ScheduleConfig(
+        schedule_id="run-attachment-recording-jobs",
+        activity_name="run_attachment_recording_jobs",
+        interval_seconds=30,
+        queue="tasks_xl",
+        description="Advance completed-recording imports and derivatives",
+    ),
+    ScheduleConfig(
+        schedule_id="sweep-attachment-recordings",
+        activity_name="sweep_attachment_recordings",
+        interval_seconds=300,
+        queue="tasks_xl",
+        description="Expire attachment import jobs and source envelopes",
+    ),
+    ScheduleConfig(
+        schedule_id="sweep-lost-why-explanations",
+        activity_name="sweep_lost_why_explanations",
+        interval_seconds=60,
+        queue="tasks_xl",
+        description="Fail change explanations whose workflow stopped",
+    ),
+    ScheduleConfig(
+        schedule_id="recheck-why-explanations",
+        activity_name="recheck_why_explanations",
+        interval_seconds=300,
+        queue="tasks_xl",
+        description="Recheck whether saved metric changes still hold",
+    ),
     ScheduleConfig(
         schedule_id="check-alerts",
         activity_name="check_alerts",
-        interval_seconds=60,
+        interval_seconds=env_int("FI_SCHEDULE_CHECK_ALERTS_SECONDS", 60, minimum=1),
         queue="tasks_l",
         description="Check and process alert monitors",
     ),
     ScheduleConfig(
         schedule_id="drain-feed-alerts",
         activity_name="drain_feed_alerts",
-        interval_seconds=30,
+        interval_seconds=env_int(
+            "FI_SCHEDULE_DRAIN_FEED_ALERTS_SECONDS", 30, minimum=1
+        ),
         queue="tasks_s",
         description="Dispatch committed Error Feed alerts to Slack",
     ),
     ScheduleConfig(
         schedule_id="run-evals-on-spans",
         activity_name="run_evals_on_spans",
-        interval_seconds=10,
+        interval_seconds=env_int(
+            "FI_SCHEDULE_RUN_EVALS_ON_SPANS_SECONDS", 10, minimum=1
+        ),
         queue="tasks_s",
         description="Run evaluations on observation spans",
     ),
@@ -113,7 +196,9 @@ TRACER_SCHEDULES.append(
     ScheduleConfig(
         schedule_id="dispatch-derived-metrics",
         activity_name="tracer.dispatch_derived_metrics",
-        interval_seconds=60,
+        interval_seconds=env_int(
+            "FI_SCHEDULE_DISPATCH_DERIVED_METRICS_SECONDS", 60, minimum=1
+        ),
         queue="tasks_s",
         description="Dispatch metric refresh or mandatory source-policy cleanup",
     )

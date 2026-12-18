@@ -52,14 +52,15 @@ def test_hosted_sandbox_receives_the_harness_key(settings, monkeypatch):
     assert "internal-key" not in values.values()
 
 
-def test_self_hosted_sandbox_keeps_the_internal_key_fallback(settings, monkeypatch):
+def test_self_hosted_sandbox_refuses_internal_key_fallback(settings, monkeypatch):
     settings.CLOUD_DEPLOYMENT = ""
     monkeypatch.setenv("AGENTCC_INTERNAL_API_KEY", "internal-key")
 
-    assert platform_model_gateway(for_sandbox=True) == (
-        "https://gateway.example.test",
-        "internal-key",
-    )
+    with pytest.raises(HostedHarnessError) as refused:
+        platform_model_gateway(for_sandbox=True)
+
+    assert refused.value.code == "agentcc_not_configured"
+    assert "internal-key" not in str(refused.value)
 
 
 def test_platform_model_calls_keep_the_internal_key_fallback(settings, monkeypatch):

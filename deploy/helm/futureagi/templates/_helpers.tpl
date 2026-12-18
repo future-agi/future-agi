@@ -198,6 +198,61 @@ inline, else with the application keys. */}}
 {{- end -}}
 {{- end -}}
 
+{{/* Where CODE_EXECUTOR_API_TOKEN lives, as a futureagi.secretEnv dict in
+JSON: the chart's Secret when the chart generates it or it is given in
+secrets.extra, else secrets.existingSecret. Optional there, so an existing
+Secret without the key still starts every pod; code-executor then refuses
+every run until the key is added. */}}
+{{- define "futureagi.codeExecutorTokenRef" -}}
+{{- if or (hasKey (.Values.secrets.extra | default dict) "CODE_EXECUTOR_API_TOKEN") (not .Values.secrets.existingSecret) -}}
+{{- dict "name" "CODE_EXECUTOR_API_TOKEN" "secret" (include "futureagi.secretName" .) "key" "CODE_EXECUTOR_API_TOKEN" | toJson -}}
+{{- else -}}
+{{- dict "name" "CODE_EXECUTOR_API_TOKEN" "secret" .Values.secrets.existingSecret "key" "CODE_EXECUTOR_API_TOKEN" "optional" true | toJson -}}
+{{- end -}}
+{{- end -}}
+
+{{/* Where FI_COLLECTOR_ADMIN_TOKEN lives, as a futureagi.secretEnv dict in JSON:
+the chart's Secret when generated or set in secrets.extra, else
+secrets.existingSecret (optional so existing Secrets without it keep starting
+while /metrics stays closed with 401 and /healthz stays minimal). */}}
+{{- define "futureagi.collectorAdminTokenRef" -}}
+{{- if or (hasKey (.Values.secrets.extra | default dict) "FI_COLLECTOR_ADMIN_TOKEN") (not .Values.secrets.existingSecret) -}}
+{{- dict "name" "FI_COLLECTOR_ADMIN_TOKEN" "secret" (include "futureagi.secretName" .) "key" "FI_COLLECTOR_ADMIN_TOKEN" | toJson -}}
+{{- else -}}
+{{- dict "name" "FI_COLLECTOR_ADMIN_TOKEN" "secret" .Values.secrets.existingSecret "key" "FI_COLLECTOR_ADMIN_TOKEN" "optional" true | toJson -}}
+{{- end -}}
+{{- end -}}
+
+{{/* Where GATEWAY_POOL_MASTER_KEY lives: the chart's Secret when it is given
+inline, else with the application keys. */}}
+{{- define "futureagi.gatewayPoolSecretName" -}}
+{{- if .Values.secrets.gatewayPoolMasterKey -}}
+{{- include "futureagi.secretName" . -}}
+{{- else -}}
+{{- include "futureagi.appSecretName" . -}}
+{{- end -}}
+{{- end -}}
+
+{{/* Where FI_API_SECRET_PEPPER lives: the chart's Secret when it is given
+inline (or via secrets.extra), else with the application keys. */}}
+{{- define "futureagi.apiSecretPepperSecretName" -}}
+{{- if or .Values.secrets.apiSecretPepper (hasKey (.Values.secrets.extra | default dict) "FI_API_SECRET_PEPPER") -}}
+{{- include "futureagi.secretName" . -}}
+{{- else -}}
+{{- include "futureagi.appSecretName" . -}}
+{{- end -}}
+{{- end -}}
+
+{{/* Where FI_API_SECRET_PEPPERS_RETIRED lives: the chart's Secret when it
+is given inline (or via secrets.extra), else with the application keys. */}}
+{{- define "futureagi.apiSecretPeppersRetiredSecretName" -}}
+{{- if or .Values.secrets.apiSecretPeppersRetired (hasKey (.Values.secrets.extra | default dict) "FI_API_SECRET_PEPPERS_RETIRED") -}}
+{{- include "futureagi.secretName" . -}}
+{{- else -}}
+{{- include "futureagi.appSecretName" . -}}
+{{- end -}}
+{{- end -}}
+
 {{/* env entry reading a Secret key: dict "name" "secret" "key" ["optional"]. */}}
 {{- define "futureagi.secretEnv" -}}
 - name: {{ .name }}

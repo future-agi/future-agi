@@ -154,6 +154,10 @@ class QueryExecutor(Protocol):
 class AnalyticsQueryService:
     """ClickHouse query dispatcher for the analytics endpoints."""
 
+    # ``execute_ch_query`` accepts ``server_rows_to_read_cap``. Callers check
+    # this before passing it, so executors without the keyword keep working.
+    supports_server_rows_to_read_cap = True
+
     def __init__(
         self,
         *,
@@ -229,6 +233,7 @@ class AnalyticsQueryService:
         settings: dict | None = None,
         *,
         server_execution_cap_ms: int | None = None,
+        server_rows_to_read_cap: int | None = None,
     ) -> QueryResult:
         """Execute analytics without a per-statement time/row/byte abort cap.
 
@@ -240,6 +245,9 @@ class AnalyticsQueryService:
         owns a real deadline for this one statement passes it, and the native
         client sends it as ``max_execution_time`` (every other abort cap stays
         off). The server's timeout then surfaces as ``ReadDeadlineExceeded``.
+        ``server_rows_to_read_cap`` is the matching row exception: the client
+        sends it as ``max_rows_to_read`` and an overflow surfaces as the
+        server's TOO_MANY_ROWS read-budget error, never a partial result.
         A server profile locked at ``readonly=1`` accepts no query settings, so
         on that lane only the profile's own limits apply.
 
@@ -250,7 +258,10 @@ class AnalyticsQueryService:
         """
         start = time.monotonic()
         try:
-            with application_read_context(execution_cap_ms=server_execution_cap_ms):
+            with application_read_context(
+                execution_cap_ms=server_execution_cap_ms,
+                rows_to_read_cap=server_rows_to_read_cap,
+            ):
                 if self.supports_per_query_read_settings:
                     settings = application_read_settings(settings)
                 (
@@ -278,6 +289,18 @@ class AnalyticsQueryService:
                 raise ReadDeadlineExceeded(
                     "ClickHouse statement exceeded its execution cap"
                 ) from exc
+            # A logical-content predicate failed closed on a compacted row it
+            # could not rebuild: the typed 503 the views map (retryable only
+            # while the items are not yet visible).
+            from tracer.services.clickhouse.v2.trajectory_sql import (
+                logical_content_error,
+                report_logical_content_failure,
+            )
+
+            typed = logical_content_error(exc)
+            if typed is not None:
+                report_logical_content_failure(typed, params, surface="analytics_query")
+                raise typed from exc
             raise
         elapsed = (time.monotonic() - start) * 1000
 
@@ -907,6 +930,7 @@ class AnalyticsQueryService:
         query = f"""
             SELECT
                 toString(id) AS id,
+                toString(trace_id) AS trace_id,
                 output_float,
                 output_bool,
                 output_str_list,
@@ -918,6 +942,7 @@ class AnalyticsQueryService:
             FROM (
                 SELECT
                     eval_scan.id,
+                    eval_scan.trace_id,
                     eval_scan.observation_span_id,
                     eval_scan.custom_eval_config_id,
                     eval_scan.target_type,

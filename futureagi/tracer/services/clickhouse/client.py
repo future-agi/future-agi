@@ -700,7 +700,17 @@ class ClickHouseClient:
 
         except CHError as e:
             query_time_ms = (time.monotonic() - t_start) * 1000
-            if not retained_lookup:
+            if not retained_lookup and _quiet_retained_read.get():
+                # A quiet read's error text can quote the values bound into
+                # it: keep the error's class and code only.
+                logger.error(
+                    "ClickHouse read query failed",
+                    error_type=type(e).__name__,
+                    error_code=getattr(e, "code", None),
+                    query_time_ms=round(query_time_ms, 2),
+                    backend="clickhouse",
+                )
+            elif not retained_lookup:
                 logger.error(
                     "ClickHouse read query failed",
                     error=str(e),

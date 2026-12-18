@@ -6,11 +6,13 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 const mockGet = vi.fn();
 const mockPost = vi.fn();
+const mockPut = vi.fn();
 
 vi.mock("src/utils/axios", () => ({
   default: {
     get: (...args) => mockGet(...args),
     post: (...args) => mockPost(...args),
+    put: (...args) => mockPut(...args),
   },
   endpoints: {
     settings: {
@@ -19,6 +21,7 @@ vi.mock("src/utils/axios", () => ({
         upgradeToPayg: "/usage/v2/upgrade-to-payg/",
         addAddon: "/usage/v2/add-addon/",
         removeAddon: "/usage/v2/remove-addon/",
+        downgradeToFree: "/usage/v2/downgrade-to-free/",
       },
     },
   },
@@ -255,18 +258,18 @@ describe("PricingPage", () => {
     expect(screen.getByText("Data Retention")).toBeInTheDocument();
   });
 
-  it("toggles annual billing and shows save badge", async () => {
+  it("shows no annual saving or annual switch when the reply carries no catalog annual prices", async () => {
     const { default: PricingPage } = await import("../PricingPage");
     renderWithQuery(<PricingPage />);
 
-    await waitFor(() => screen.getByText("Save 20%"));
-
-    // Toggle should exist
-    const toggle = screen.getByRole("checkbox");
-    expect(toggle).not.toBeChecked();
-
-    fireEvent.click(toggle);
-    expect(toggle).toBeChecked();
+    expect(await screen.findByText("Choose your tier")).toBeInTheDocument();
+    // No hard-coded discount: without pricing_v2 annual prices there is
+    // nothing to state, so neither the switch nor a "Save" chip renders.
+    expect(screen.queryByTestId("annual-billing-toggle")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Save \d+%/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/billed annually/i)).not.toBeInTheDocument();
+    // Add-on cards keep their monthly price.
+    expect(screen.getByTestId("addon-card-boost")).toHaveTextContent("$250.00");
   });
 
   it("renders usage-based pricing tiers from API", async () => {
@@ -276,6 +279,21 @@ describe("PricingPage", () => {
     await waitFor(() => {
       expect(screen.getByText("Storage")).toBeInTheDocument();
     });
+  });
+
+  it("states that storage is billed monthly on the data ingested", async () => {
+    const { default: PricingPage } = await import("../PricingPage");
+    renderWithQuery(<PricingPage />);
+
+    // The amount pattern accepts the real "$2" and this file's mocked "$2.0000".
+    expect(
+      await screen.findByText(
+        /^Storage is billed monthly on the data ingested\. The first 50 GB each month are included; above that, tiered rates start at \$2(\.0+)? per GB\.$/,
+      ),
+    ).toBeInTheDocument();
+    // Each of the three storage tiers shows its rate per GB ingested per month.
+    expect(screen.getAllByText("per GB/mo")).toHaveLength(3);
+    expect(screen.queryByText("per GB")).not.toBeInTheDocument();
   });
 
   it("renders custom pricing from the v2 camelCase contract", async () => {
@@ -313,5 +331,855 @@ describe("PricingPage", () => {
     expect(screen.getByText("Your plan features")).toBeInTheDocument();
     expect(screen.getByText("Your pricing tiers")).toBeInTheDocument();
     expect(screen.queryByText("Choose your tier")).not.toBeInTheDocument();
+    // As above: the real "$1.25" or this file's mocked "$1.2500".
+    expect(screen.getByText(/per GB\/mo/)).toHaveTextContent(
+      /^\$1\.25(0+)? per GB\/mo$/,
+    );
+  });
+
+  // The only rate factor on the page is the AI Gateway's "1.0×"; RL
+  // Environments & Simulate are priced in credits, with no "<n>×" / "<n.n>x".
+  const expectOnlyGatewayRateFactor = (text) => {
+    const factors = (text.match(/\d+(?:\.\d+)?\s*×|\b\d+\.\d+x\b/gi) || []).map(
+      (m) => m.replace(/\s+/g, "").toLowerCase(),
+    );
+    expect(factors.filter((f) => f !== "1.0×")).toEqual([]);
+  };
+
+  it("renders RL Environments & Simulate pricing in credits and the AI Gateway row at 1.0×", async () => {
+    const { default: PricingPage } = await import("../PricingPage");
+    renderWithQuery(<PricingPage />);
+
+    const rateTable = await screen.findByTestId("platform-rate-card-table");
+    expect(rateTable).toHaveTextContent("RL Environments & Simulate");
+    expect(rateTable).toHaveTextContent(
+      "Active sandbox compute + model credits + Evals",
+    );
+    expect(rateTable).toHaveTextContent("AI Gateway (Direct Model Usage)");
+    expect(rateTable).toHaveTextContent("0.0% markup (1.0×)");
+    expectOnlyGatewayRateFactor(rateTable.textContent);
+    expectOnlyGatewayRateFactor(document.body.textContent);
+
+    fireEvent.click(screen.getByRole("button", { name: /All usage rates/i }));
+    await waitFor(() => {
+      expect(screen.getByLabelText("Close usage rates")).toBeInTheDocument();
+    });
+    expectOnlyGatewayRateFactor(document.body.textContent);
+  });
+
+  it("discloses exact prorated amount charged today and next renewal date before confirming upgrade (OME-1622)", async () => {
+    mockGet.mockResolvedValue({
+      data: {
+        result: {
+          ...MOCK_PLANS_RESPONSE.data.result,
+          current_plan: "free",
+        },
+      },
+    });
+    mockPost.mockImplementation((url) => {
+      if (url === "/usage/v2/plan/preview/") {
+        return Promise.resolve({
+          data: {
+            result: {
+              current_plan: "developer",
+              target_plan: "team",
+              target_plan_display_name: "Team",
+              billing_interval: "monthly",
+              direction: "upgrade",
+              estimated_charge_today_usd: 19.65,
+              recurring_usd: 29.0,
+              prorated: true,
+              days_remaining: 21,
+              days_in_month: 31,
+              service_period_start: "2026-12-11",
+              service_period_end: "2026-12-31",
+              next_renewal_date: "2027-01-01",
+              proration_note:
+                "Estimated prorated charge today: $19.65 for 21 of 31 days remaining this month; $29.00/mo recurs on the 1st.",
+            },
+          },
+        });
+      }
+      return Promise.resolve({
+        data: { result: { checkout_url: "https://checkout.stripe.test/s" } },
+      });
+    });
+
+    const { default: PricingPage } = await import("../PricingPage");
+    renderWithQuery(<PricingPage />);
+
+    const upgradeBtn = await screen.findByRole("button", {
+      name: /Upgrade to PAYG/i,
+    });
+    fireEvent.click(upgradeBtn);
+
+    const previewBox = await screen.findByTestId("upgrade-proration-preview");
+    expect(mockPost).toHaveBeenCalledWith("/usage/v2/plan/preview/", {
+      plan: "payg",
+      billing_interval: "monthly",
+    });
+    expect(previewBox).toHaveTextContent("$19.65");
+    expect(previewBox).toHaveTextContent("2027-01-01");
+    expect(previewBox).toHaveTextContent("$29.00/mo");
+    expect(mockPost).not.toHaveBeenCalledWith("/usage/v2/upgrade-to-payg/", {});
+
+    fireEvent.click(screen.getByRole("button", { name: /Confirm upgrade/i }));
+    await waitFor(() => {
+      expect(mockPost).toHaveBeenCalledWith("/usage/v2/upgrade-to-payg/", {
+        plan: "team",
+        billing_interval: "monthly",
+      });
+    });
+  });
+
+  it("shows downgrade preview with removed add-ons and effective dates when switching to Free/Developer", async () => {
+    mockGet.mockResolvedValue({
+      data: {
+        result: {
+          ...MOCK_PLANS_RESPONSE.data.result,
+          current_plan: "boost",
+        },
+      },
+    });
+    mockPost.mockImplementation((url) => {
+      if (url === "/usage/v2/plan/preview/") {
+        return Promise.resolve({
+          data: {
+            result: {
+              current_plan: "business",
+              target_plan: "developer",
+              target_plan_display_name: "Developer",
+              billing_interval: "monthly",
+              direction: "downgrade",
+              estimated_charge_today_usd: 0.0,
+              recurring_usd: 0.0,
+              effective_date: "2027-01-01",
+              next_renewal_date: "2027-01-01",
+              proration_note: "No charge today ($0.00).",
+              removed_addons: [
+                {
+                  addon: "security_pack",
+                  display_name: "Security Pack",
+                  monthly_usd: 250.0,
+                  effective_date: "2027-01-01",
+                  reason: "Security Pack is only available on Business.",
+                },
+              ],
+              lost_features: ["Workspaces: 10 -> 1"],
+            },
+          },
+        });
+      }
+      return Promise.resolve({ data: { result: {} } });
+    });
+
+    const { default: PricingPage } = await import("../PricingPage");
+    renderWithQuery(<PricingPage />);
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Switch to Developer/i }),
+    );
+    const details = await screen.findByTestId("downgrade-preview-details");
+    expect(mockPost).toHaveBeenCalledWith("/usage/v2/plan/preview/", {
+      plan: "developer",
+      billing_interval: "monthly",
+    });
+    expect(details).toHaveTextContent("2027-01-01");
+    expect(screen.getByTestId("downgrade-removed-addons")).toHaveTextContent(
+      "Security Pack",
+    );
+    expect(screen.getByTestId("downgrade-lost-features")).toHaveTextContent(
+      "Workspaces: 10 -> 1",
+    );
+  });
+
+  it("uses Developer wording, never 'Free', from the switch button to the success toast (OME-1622)", async () => {
+    const { enqueueSnackbar } = await import("notistack");
+    mockPost.mockImplementation((url) => {
+      if (url === "/usage/v2/plan/preview/") {
+        return Promise.resolve({
+          data: {
+            result: {
+              target_plan: "developer",
+              billing_interval: "monthly",
+              direction: "downgrade",
+              estimated_charge_today_usd: 0.0,
+              recurring_usd: 0.0,
+              effective_date: "2027-01-01",
+              next_renewal_date: "2027-01-01",
+              removed_addons: [],
+              lost_features: [],
+            },
+          },
+        });
+      }
+      return Promise.resolve({ data: { result: {} } });
+    });
+
+    const { default: PricingPage } = await import("../PricingPage");
+    renderWithQuery(<PricingPage />);
+
+    expect(await screen.findByText("Choose your tier")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /Switch to Free/i }),
+    ).not.toBeInTheDocument();
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Switch to Developer/i }),
+    );
+    await screen.findByTestId("downgrade-preview-details");
+    expect(screen.getByText("Switch to Developer plan?")).toBeInTheDocument();
+    expect(screen.queryByText(/downgrade to free/i)).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Downgrade Plan/i }));
+    await waitFor(() =>
+      expect(mockPost).toHaveBeenCalledWith("/usage/v2/downgrade-to-free/", {}),
+    );
+    await waitFor(() =>
+      expect(enqueueSnackbar).toHaveBeenCalledWith(
+        "Downgraded to Developer plan",
+        { variant: "success" },
+      ),
+    );
+    expect(enqueueSnackbar).not.toHaveBeenCalledWith(
+      "Downgraded to Free plan",
+      expect.anything(),
+    );
+  });
+
+  it("shows additional-organization copy on Developer/Free card when signup_credit_eligible is false and omits unimplemented SCIM", async () => {
+    mockGet.mockResolvedValue({
+      data: {
+        result: {
+          ...MOCK_PLANS_RESPONSE.data.result,
+          current_plan: "free",
+          signup_credit_eligible: false,
+        },
+      },
+    });
+
+    const { default: PricingPage } = await import("../PricingPage");
+    renderWithQuery(<PricingPage />);
+
+    expect(
+      await screen.findByText(/Additional organization — one-time sign-up credits/i),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/SCIM Provisioning/i)).not.toBeInTheDocument();
+  });
+
+  it("matches canonical EE deployment tier limits for Team and Business", async () => {
+    const { DEPLOYMENT_TIER_LIMITS } = await import("../constants");
+    expect(DEPLOYMENT_TIER_LIMITS.team).toMatchObject({
+      maxConcurrentRuns: 100,
+      maxRunDurationHours: 8,
+      minReplicas: 0,
+      maxReplicas: 10,
+      haMultiAz: false,
+    });
+    expect(DEPLOYMENT_TIER_LIMITS.business).toMatchObject({
+      maxConcurrentRuns: 1000,
+      maxRunDurationHours: 24,
+      minReplicas: 1,
+      maxReplicas: 50,
+      haMultiAz: true,
+    });
+  });
+
+  it("renders pre-purchase AddonSpendLimitWarning from exact ee#320 plans_and_addons payload (OME-1822)", async () => {
+    mockGet.mockResolvedValue({
+      data: {
+        result: {
+          ...MOCK_PLANS_RESPONSE.data.result,
+          current_plan: "payg",
+          plan_v2: "business",
+          hard_cap_usd: 450,
+          plan_minimum_usd: 150,
+          addon_fees_usd: 200,
+          addons: [
+            {
+              key: "security_pack",
+              display_name: "Security Pack",
+              platform_fee_monthly: 250,
+              features: { has_audit_logs: true },
+            },
+          ],
+        },
+      },
+    });
+
+    const { default: PricingPage } = await import("../PricingPage");
+    renderWithQuery(<PricingPage />);
+
+    const addBtn = await screen.findByText("Add Security Pack");
+    fireEvent.click(addBtn);
+
+    expect(
+      await screen.findByTestId("addon-spend-limit-warning"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Raise limit to $600" }),
+    ).toBeInTheDocument();
+  });
+
+  it("falls back to GET /usage/v2/spend-limit/ when plans_and_addons omits hard_cap_usd (OME-1822)", async () => {
+    mockGet.mockImplementation((url) => {
+      if (url === "/usage/v2/spend-limit/") {
+        return Promise.resolve({
+          data: {
+            result: {
+              hard_cap_usd: 450,
+              alert_thresholds: [50, 80, 100],
+            },
+          },
+        });
+      }
+      return Promise.resolve({
+        data: {
+          result: {
+            ...MOCK_PLANS_RESPONSE.data.result,
+            current_plan: "payg",
+            plan_minimum_usd: 150,
+            addon_fees_usd: 200,
+            addons: [
+              {
+                key: "security_pack",
+                display_name: "Security Pack",
+                platform_fee_monthly: 250,
+                features: { has_audit_logs: true },
+              },
+            ],
+          },
+        },
+      });
+    });
+
+    const { default: PricingPage } = await import("../PricingPage");
+    renderWithQuery(<PricingPage />);
+
+    const addBtn = await screen.findByText("Add Security Pack");
+    fireEvent.click(addBtn);
+
+    expect(
+      await screen.findByTestId("addon-spend-limit-warning"),
+    ).toBeInTheDocument();
+    expect(mockGet).toHaveBeenCalledWith("/usage/v2/spend-limit/");
+    expect(
+      screen.getByRole("button", { name: "Raise limit to $600" }),
+    ).toBeInTheDocument();
+  });
+
+
+  it("renders V2 plan columns in Compare plans and catalog-driven usage rates without $0-only rows", async () => {
+    mockGet.mockResolvedValue({
+      data: {
+        result: {
+          current_plan: "developer",
+          billing_mode: "storage",
+          tiers: [
+            {
+              key: "developer",
+              display_name: "Developer",
+              platform_fee_monthly: 0,
+              features: { has_audit_logs: false, max_concurrency: 5 },
+            },
+            {
+              key: "team",
+              display_name: "Team",
+              platform_fee_monthly: 29,
+              features: { has_audit_logs: false, max_concurrency: 20 },
+            },
+          ],
+          addons: [
+            {
+              key: "business",
+              display_name: "Business",
+              platform_fee_monthly: 150,
+              features: { has_audit_logs: true, max_concurrency: 100 },
+            },
+            {
+              key: "enterprise",
+              display_name: "Enterprise",
+              platform_fee_monthly: null,
+              features: { has_audit_logs: true, max_concurrency: -1 },
+            },
+          ],
+          pricing: {
+            seat_fee: {
+              display_name: "Seat fee",
+              display_unit: "seat",
+              tiers: [{ up_to: null, price_per_unit: 0 }],
+            },
+            free_only_meter: {
+              display_name: "Free Only Meter",
+              display_unit: "events",
+              tiers: [{ up_to: 1000, price_per_unit: 0 }],
+            },
+            observe_ingest_gb: {
+              display_name: "Observe Trace Ingest",
+              display_unit: "GB",
+              tiers: [
+                { up_to: 1, price_per_unit: 0 },
+                { up_to: null, price_per_unit: 0.5 },
+              ],
+            },
+          },
+        },
+      },
+    });
+
+    const PricingPage = (await import("../PricingPage")).default;
+    renderWithQuery(<PricingPage />);
+
+    expect(await screen.findByText("Developer ($0/mo)")).toBeInTheDocument();
+    expect(screen.getByText("Team ($29.00/mo)")).toBeInTheDocument();
+    expect(screen.getByText("Business ($150.00/mo)")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /All usage rates/i }));
+    const drawerBody = await screen.findByTestId("usage-rates-drawer-body");
+    expect(drawerBody).toHaveTextContent("Observe Trace Ingest");
+    expect(drawerBody).toHaveTextContent("$0.50 / GB");
+    expect(drawerBody).not.toHaveTextContent("Seat fee");
+    expect(drawerBody).not.toHaveTextContent("Free Only Meter");
+  });
+
+  it("does not advertise unshipped SCIM provisioning in add-on copy or comparison matrix", async () => {
+    const { ADDON_DESCRIPTIONS, getFeatureGroups } = await import(
+      "../constants"
+    );
+
+    const allAddonItems = Object.values(ADDON_DESCRIPTIONS).flat();
+    expect(
+      allAddonItems.some((item) => item.toLowerCase().includes("scim")),
+    ).toBe(false);
+
+    const { getV2FeatureGroups } = await import("../constants");
+    const allMatrixFeatures = [
+      ...getFeatureGroups((v) => String(v)),
+      ...getV2FeatureGroups(),
+    ].flatMap((g) => g.features);
+    expect(allMatrixFeatures.some((f) => f.key === "has_scim")).toBe(false);
+    expect(
+      allMatrixFeatures.some((f) =>
+        (f.label || "").toLowerCase().includes("scim"),
+      ),
+    ).toBe(false);
+  });
+
+  it("polls plans-and-addons after 202/pending upgrade confirmation until plan_v2 becomes team", async () => {
+    vi.useFakeTimers();
+    const { enqueueSnackbar } = await import("notistack");
+    const originalUrl = window.location.href;
+    window.history.replaceState({}, "", "/pricing?upgrade=success&session_id=cs_pending_123");
+
+    mockPut.mockResolvedValueOnce({
+      status: 202,
+      data: { result: { status: "pending", message: "Activating..." } },
+    });
+
+    let pollCount = 0;
+    mockGet.mockImplementation((url) => {
+      if (url === "/usage/v2/plans-and-addons/") {
+        pollCount += 1;
+        return Promise.resolve({
+          data: {
+            result: {
+              ...MOCK_PLANS_RESPONSE.data.result,
+              current_plan: pollCount >= 4 ? "payg" : "free",
+              plan_v2: pollCount >= 4 ? "team" : "developer",
+            },
+          },
+        });
+      }
+      return Promise.resolve(MOCK_PLANS_RESPONSE);
+    });
+
+    try {
+      const { default: PricingPage } = await import("../PricingPage");
+      renderWithQuery(<PricingPage />);
+
+      await vi.advanceTimersByTimeAsync(100);
+      expect(mockPut).toHaveBeenCalledWith("/usage/v2/upgrade-to-payg/", {
+        session_id: "cs_pending_123",
+      });
+      expect(enqueueSnackbar).toHaveBeenCalledWith(
+        "Activating...",
+        expect.objectContaining({ variant: "info" }),
+      );
+
+      // First poll still returns developer -> must keep polling
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(pollCount).toBeGreaterThanOrEqual(2);
+      expect(enqueueSnackbar).not.toHaveBeenCalledWith(
+        "Plan upgraded successfully!",
+        expect.anything(),
+      );
+
+      // Next poll sees plan_v2 === "team" -> emits success and stops polling
+      await vi.advanceTimersByTimeAsync(4000);
+      expect(enqueueSnackbar).toHaveBeenCalledWith(
+        "Plan upgraded successfully!",
+        expect.objectContaining({ variant: "success" }),
+      );
+      const countAfterUpgrade = pollCount;
+      await vi.advanceTimersByTimeAsync(6000);
+      expect(pollCount).toBe(countAfterUpgrade);
+    } finally {
+      window.history.replaceState({}, "", originalUrl);
+      vi.useRealTimers();
+    }
+  });
+
+  it("honors V2 is_current on expired Enterprise so Pay-as-you-go is not Current and self-serve plans stay selectable", async () => {
+    mockGet.mockResolvedValue({
+      data: {
+        result: {
+          ...MOCK_PLANS_RESPONSE.data.result,
+          current_plan: "enterprise",
+          plan_v2: "developer",
+          custom_contract: {
+            active: false,
+            expired: true,
+            status: "expired",
+          },
+          tiers: [
+            {
+              ...MOCK_PLANS_RESPONSE.data.result.tiers[0],
+              is_current: true,
+            },
+            {
+              ...MOCK_PLANS_RESPONSE.data.result.tiers[1],
+              is_current: false,
+            },
+          ],
+          addons: [
+            {
+              key: "team",
+              display_name: "Team",
+              platform_fee_monthly: 29,
+              is_current: false,
+              features: { monitors: 15 },
+            },
+            {
+              key: "business",
+              display_name: "Business",
+              platform_fee_monthly: 150,
+              is_current: false,
+              features: { monitors: -1 },
+            },
+            {
+              key: "enterprise",
+              display_name: "Enterprise",
+              platform_fee_monthly: 2000,
+              is_current: false,
+              features: { monitors: -1 },
+            },
+          ],
+        },
+      },
+    });
+
+    const { default: PricingPage } = await import("../PricingPage");
+    renderWithQuery(<PricingPage />);
+
+    expect(await screen.findByText("Choose your tier")).toBeInTheDocument();
+    // Expired Enterprise must NOT mark Pay-as-you-go as Current plan or mark Team/Business as Included
+    expect(screen.getByRole("button", { name: "Upgrade to PAYG" })).toBeEnabled();
+    expect(screen.queryByText("Included in your plan")).not.toBeInTheDocument();
+    expect(screen.queryByText("Remove add-on")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Current: Enterprise/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Current:\s*Pay-as-you-go/i)).not.toBeInTheDocument();
+  });
+
+  it("shows immediate-removal and proration copy when removing Security Pack instead of end-of-period text", async () => {
+    const { enqueueSnackbar } = await import("notistack");
+    const { UNIFIED_PLANS, SECURITY_PACK_ADDON } = await import(
+      "../hostedSandboxPricing"
+    );
+    const staticText = JSON.stringify({ UNIFIED_PLANS, SECURITY_PACK_ADDON });
+    expect(staticText).not.toMatch(/\bSCIM\b/i);
+
+    mockGet.mockResolvedValue({
+      data: {
+        result: {
+          ...MOCK_PLANS_RESPONSE.data.result,
+          current_plan: "business",
+          plan_v2: "business",
+          addons: [
+            {
+              key: "security_pack",
+              display_name: "Security Pack",
+              platform_fee_monthly: 250,
+              is_current: true,
+              features: {
+                has_saml_sso: true,
+                has_custom_roles: true,
+                has_audit_logs: true,
+              },
+            },
+          ],
+        },
+      },
+    });
+    mockPost.mockResolvedValueOnce({
+      data: { result: { action: "updated", plan: "security_pack" } },
+    });
+
+    const { default: PricingPage } = await import("../PricingPage");
+    renderWithQuery(<PricingPage />);
+
+    const removeBtn = await screen.findByRole("button", {
+      name: /Remove add-on/i,
+    });
+    fireEvent.click(removeBtn);
+
+    const notice = await screen.findByTestId("addon-remove-timing-notice");
+    expect(notice).toHaveTextContent(/turns off.*immediately/i);
+    expect(notice).toHaveTextContent(/prorated on your next invoice/i);
+    expect(notice.textContent).not.toMatch(
+      /remain active until the end of the current billing period/i,
+    );
+
+    const confirmBtn = screen.getByRole("button", { name: /^Remove$/i });
+    fireEvent.click(confirmBtn);
+
+    await waitFor(() => {
+      expect(enqueueSnackbar).toHaveBeenCalledWith(
+        "Security Pack removed immediately. Prorated credit will appear on your next invoice.",
+        expect.objectContaining({ variant: "info" }),
+      );
+    });
+  });
+  it("never renders Current: Pay-as-you-go status alert when plan is developer and reflects dynamic team monthly_usd (OME-1818 / OME-1618)", async () => {
+    mockGet.mockResolvedValue({
+      data: {
+        result: {
+          ...MOCK_PLANS_RESPONSE.data.result,
+          current_plan: "developer",
+          plan_v2: "developer",
+          pricing_v2: {
+            plans: {
+              developer: {
+                display_name: "Developer",
+                monthly_usd: 0,
+                features: {},
+              },
+              team: {
+                display_name: "Team",
+                monthly_usd: 49,
+                features: {},
+              },
+            },
+          },
+        },
+      },
+    });
+
+    const { default: PricingPage } = await import("../PricingPage");
+    renderWithQuery(<PricingPage />);
+    expect(await screen.findByText(/Team \(\$49\.00\/mo\)/)).toBeInTheDocument();
+    expect(screen.queryByText(/Current:\s*Pay-as-you-go/i)).not.toBeInTheDocument();
+  });
+
+  it("allows upgrade confirmation when plan-change preview endpoint returns 404 or 501 (PR #9895)", async () => {
+    mockGet.mockResolvedValue({
+      data: {
+        result: {
+          ...MOCK_PLANS_RESPONSE.data.result,
+          current_plan: "free",
+        },
+      },
+    });
+    mockPost.mockImplementation((url) => {
+      if (String(url).includes("preview")) {
+        // Real frontend/src/utils/axios.js interceptor rejects with { statusCode, ...errData }
+        return Promise.reject({
+          statusCode: 404,
+          result: "Not Found",
+          transportCode: "ERR_BAD_REQUEST",
+        });
+      }
+      return Promise.resolve({
+        data: { result: { checkout_url: "https://checkout.stripe.com/test" } },
+      });
+    });
+
+    const { default: PricingPage } = await import("../PricingPage");
+    renderWithQuery(<PricingPage />);
+
+    const upgradeBtn = await screen.findByRole("button", {
+      name: /Upgrade to PAYG/i,
+    });
+    fireEvent.click(upgradeBtn);
+
+    const confirmBtn = await screen.findByRole("button", {
+      name: /Confirm upgrade/i,
+    });
+    await waitFor(() => {
+      expect(confirmBtn).toBeEnabled();
+    });
+    expect(
+      screen.getByText(
+        /The exact amount, including any proration, is shown by Stripe before you pay\./i,
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("allows upgrade confirmation when preview endpoint rejects with axios interceptor { statusCode: 501 }", async () => {
+    mockGet.mockResolvedValue({
+      data: {
+        result: {
+          ...MOCK_PLANS_RESPONSE.data.result,
+          current_plan: "free",
+        },
+      },
+    });
+    mockPost.mockImplementation((url) => {
+      if (String(url).includes("preview")) {
+        return Promise.reject({
+          statusCode: 501,
+          result: "Not Implemented",
+        });
+      }
+      return Promise.resolve({
+        data: { result: { checkout_url: "https://checkout.stripe.com/test" } },
+      });
+    });
+
+    const { default: PricingPage } = await import("../PricingPage");
+    renderWithQuery(<PricingPage />);
+
+    const upgradeBtn = await screen.findByRole("button", {
+      name: /Upgrade to PAYG/i,
+    });
+    fireEvent.click(upgradeBtn);
+
+    const confirmBtn = await screen.findByRole("button", {
+      name: /Confirm upgrade/i,
+    });
+    await waitFor(() => {
+      expect(confirmBtn).toBeEnabled();
+    });
+  });
+
+  describe("Dedicated Warm Pool purchase gate (OME-1592)", () => {
+    const UNAVAILABLE =
+      "Dedicated Warm Pool reservations are temporarily unavailable. Elastic burst concurrency is included on your plan ($0 slot fee).";
+
+    const warmPoolReply = (warmPool, extraAddons = []) => ({
+      data: {
+        result: {
+          ...MOCK_PLANS_RESPONSE.data.result,
+          current_plan: "payg",
+          plan_v2: "team",
+          addons: [
+            {
+              key: "sandbox_burst",
+              display_name: "Dedicated Warm Pool",
+              platform_fee_monthly: 200,
+              ...warmPool,
+            },
+            ...extraAddons,
+          ],
+        },
+      },
+    });
+
+    it("disables the Add button with honest copy when the API turns purchase off", async () => {
+      mockGet.mockResolvedValue(
+        warmPoolReply({
+          features: {
+            eligible_plans: ["team", "business"],
+            purchase_enabled: false,
+          },
+        }),
+      );
+      const { default: PricingPage } = await import("../PricingPage");
+      renderWithQuery(<PricingPage />);
+
+      const note = await screen.findByTestId("addon-unavailable-sandbox_burst");
+      expect(note).toHaveTextContent(UNAVAILABLE);
+      expect(
+        screen.getByRole("button", { name: "Temporarily unavailable" }),
+      ).toBeDisabled();
+      expect(
+        screen.queryByText("Add Dedicated Warm Pool"),
+      ).not.toBeInTheDocument();
+      expect(mockPost).not.toHaveBeenCalled();
+    });
+
+    it("fails closed when the API sends no purchase flag for the warm pool", async () => {
+      mockGet.mockResolvedValue(warmPoolReply({ features: {} }));
+      const { default: PricingPage } = await import("../PricingPage");
+      renderWithQuery(<PricingPage />);
+
+      expect(
+        await screen.findByTestId("addon-unavailable-sandbox_burst"),
+      ).toHaveTextContent(UNAVAILABLE);
+      expect(
+        screen.queryByText("Add Dedicated Warm Pool"),
+      ).not.toBeInTheDocument();
+    });
+
+    it("sells the warm pool only when the API says purchase is enabled", async () => {
+      mockGet.mockResolvedValue(
+        warmPoolReply({ features: { purchase_enabled: true } }),
+      );
+      const { default: PricingPage } = await import("../PricingPage");
+      renderWithQuery(<PricingPage />);
+
+      fireEvent.click(await screen.findByText("Add Dedicated Warm Pool"));
+      await waitFor(() => {
+        expect(
+          screen.getByText(/Add Dedicated Warm Pool Add-on/i),
+        ).toBeInTheDocument();
+      });
+      expect(
+        screen.queryByTestId("addon-unavailable-sandbox_burst"),
+      ).not.toBeInTheDocument();
+    });
+
+    it("keeps Remove working for an active warm pool while purchase is off", async () => {
+      mockGet.mockResolvedValue(
+        warmPoolReply({
+          is_current: true,
+          features: { purchase_enabled: false },
+        }),
+      );
+      const { default: PricingPage } = await import("../PricingPage");
+      renderWithQuery(<PricingPage />);
+
+      fireEvent.click(await screen.findByText("Remove add-on"));
+      await waitFor(() => {
+        expect(
+          screen.getByText(/Remove Dedicated Warm Pool/i),
+        ).toBeInTheDocument();
+      });
+    });
+
+    it("leaves other add-ons purchasable unless the API sends purchase_enabled: false", async () => {
+      mockGet.mockResolvedValue(
+        warmPoolReply({ features: { purchase_enabled: false } }, [
+          {
+            key: "security_pack",
+            display_name: "Security Pack",
+            platform_fee_monthly: 250,
+            features: { has_audit_logs: true },
+          },
+          {
+            key: "boost",
+            display_name: "Boost",
+            platform_fee_monthly: 250,
+            features: { purchase_enabled: false },
+          },
+        ]),
+      );
+      const { default: PricingPage } = await import("../PricingPage");
+      renderWithQuery(<PricingPage />);
+
+      expect(await screen.findByText("Add Security Pack")).toBeEnabled();
+      expect(screen.getByTestId("addon-unavailable-boost")).toHaveTextContent(
+        "This add-on is temporarily unavailable.",
+      );
+      expect(screen.queryByText("Add Boost")).not.toBeInTheDocument();
+    });
   });
 });

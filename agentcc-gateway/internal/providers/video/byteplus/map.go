@@ -5,6 +5,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/privacy"
+	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 	video "github.com/futureagi/agentcc-gateway/internal/providers/video"
 	"github.com/futureagi/agentcc-gateway/internal/video/capability"
 	"github.com/futureagi/agentcc-gateway/internal/video/media"
@@ -138,7 +141,7 @@ func normalizeState(raw string) (video.State, error) {
 	}
 	return "", &video.SchemaError{Field: "status"}
 }
-func (t taskResponse) observation() (video.Observation, error) {
+func (t taskResponse) observation(apiKey string) (video.Observation, error) {
 	state, e := normalizeState(t.Status)
 	if e != nil {
 		return video.Observation{}, e
@@ -151,7 +154,12 @@ func (t taskResponse) observation() (video.Observation, error) {
 		obs.Usage = &video.Usage{Lines: []video.UsageLine{{Unit: video.VideoTokens, Quantity: float64(*t.Usage.CompletionTokens), Source: video.UsageProviderReported, TariffRevision: capability.BytePlusRevision}}}
 	}
 	if t.Error != nil {
-		obs.Error = &video.ProviderError{Code: t.Error.Code, Message: t.Error.Message}
+		msg := privacy.RedactCredentials(t.Error.Message, common.ProviderRedacted)
+		msg = models.RedactSecrets(msg, apiKey)
+		obs.Error = &video.ProviderError{
+			Code:    t.Error.Code,
+			Message: msg,
+		}
 	}
 	if state == video.StateCompleted {
 		if t.Content.VideoURL == "" || media.ValidateURL(t.Content.VideoURL) != nil {

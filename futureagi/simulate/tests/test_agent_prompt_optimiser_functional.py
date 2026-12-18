@@ -7,6 +7,7 @@ from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from rest_framework import status
 
+from accounts.models.organization import Organization
 from accounts.models.workspace import Workspace
 from model_hub.models.choices import OwnerChoices, StatusType
 from model_hub.models.evals_metric import EvalTemplate
@@ -192,6 +193,18 @@ def hidden_fixture(organization, workspace, user):
     return _create_agent_prompt_optimiser_fixture(
         organization, other_workspace, "hidden"
     )
+
+
+@pytest.fixture
+def other_org_fixture(user):
+    organization = Organization.objects.create(name="Other Organization")
+    workspace = Workspace.objects.create(
+        name="Other Organization Workspace",
+        organization=organization,
+        is_active=True,
+        created_by=user,
+    )
+    return _create_agent_prompt_optimiser_fixture(organization, workspace, "other-org")
 
 
 @pytest.fixture
@@ -463,16 +476,84 @@ class TestAgentPromptOptimiserCRUD:
 
         assert response.status_code == status.HTTP_404_NOT_FOUND
 
-    def test_partial_update_persists_status_change(self, auth_client, active_fixture):
+    @pytest.mark.parametrize("method", ["patch", "put"])
+    @pytest.mark.parametrize("source", ["hidden_fixture", "other_org_fixture"])
+    @pytest.mark.parametrize(
+        "field", ["test_execution", "agent_optimiser_run", "agent_optimiser"]
+    )
+    def test_update_preserves_run_links(
+        self, auth_client, active_fixture, request, method, source, field
+    ):
+        run = active_fixture.run
+        other_run = request.getfixturevalue(source).run
+        original_links = (
+            run.test_execution_id,
+            run.agent_optimiser_run_id,
+            run.agent_optimiser_id,
+        )
+        other_id = getattr(other_run, f"{field}_id")
+        assert other_id != getattr(run, f"{field}_id")
+        body = {field: str(other_id)}
+        if method == "put":
+            body.update(
+                optimiser_type=run.optimiser_type,
+                model=run.model,
+                configuration=run.configuration,
+            )
+
+        response = getattr(auth_client, method)(
+            f"/simulate/api/agent-prompt-optimiser/{run.id}/", body, format="json"
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        run.refresh_from_db()
+        assert (
+            run.test_execution_id,
+            run.agent_optimiser_run_id,
+            run.agent_optimiser_id,
+        ) == original_links
+
+    def test_patch_preserves_status_and_result(self, auth_client, active_fixture):
+        run = active_fixture.run
+        original_status = run.status
+        original_result = run.result
+
         response = auth_client.patch(
-            f"/simulate/api/agent-prompt-optimiser/{active_fixture.run.id}/",
-            {"status": AgentPromptOptimiserRun.Status.FAILED},
+            f"/simulate/api/agent-prompt-optimiser/{run.id}/",
+            {
+                "status": AgentPromptOptimiserRun.Status.FAILED,
+                "result": {"history": []},
+            },
             format="json",
         )
 
         assert response.status_code == status.HTTP_200_OK
-        active_fixture.run.refresh_from_db()
-        assert active_fixture.run.status == AgentPromptOptimiserRun.Status.FAILED
+        run.refresh_from_db()
+        assert run.status == original_status
+        assert run.result == original_result
+
+    def test_patch_saves_model_but_keeps_status_and_execution(
+        self, auth_client, active_fixture, hidden_fixture
+    ):
+        run = active_fixture.run
+        original_status = run.status
+        original_execution_id = run.test_execution_id
+
+        response = auth_client.patch(
+            f"/simulate/api/agent-prompt-optimiser/{run.id}/",
+            {
+                "model": "sample-model",
+                "status": AgentPromptOptimiserRun.Status.FAILED,
+                "test_execution": str(hidden_fixture.test_execution.id),
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        run.refresh_from_db()
+        assert run.model == "sample-model"
+        assert run.status == original_status
+        assert run.test_execution_id == original_execution_id
 
     def test_update_missing_run_returns_404(self, auth_client):
         response = auth_client.patch(
@@ -504,29 +585,29 @@ class TestAgentPromptOptimiserCRUD:
         hidden_fixture.run.refresh_from_db()
         assert hidden_fixture.run.status == original_status
 
-    def test_patch_partial_update_changes_only_specified_field(
-        self, auth_client, active_fixture
-    ):
-        original_name = active_fixture.run.name
-        original_model = active_fixture.run.model
-        original_optimiser_type = active_fixture.run.optimiser_type
-        original_configuration = active_fixture.run.configuration
-        original_result = active_fixture.run.result
+    def test_patch_changes_only_the_model(self, auth_client, active_fixture):
+        run = active_fixture.run
+        original_name = run.name
+        original_status = run.status
+        original_optimiser_type = run.optimiser_type
+        original_configuration = run.configuration
+        original_result = run.result
+        assert run.model != "sample-model"
 
         response = auth_client.patch(
-            f"/simulate/api/agent-prompt-optimiser/{active_fixture.run.id}/",
-            {"status": AgentPromptOptimiserRun.Status.COMPLETED},
+            f"/simulate/api/agent-prompt-optimiser/{run.id}/",
+            {"model": "sample-model"},
             format="json",
         )
 
         assert response.status_code == status.HTTP_200_OK
-        active_fixture.run.refresh_from_db()
-        assert active_fixture.run.status == AgentPromptOptimiserRun.Status.COMPLETED
-        assert active_fixture.run.name == original_name
-        assert active_fixture.run.model == original_model
-        assert active_fixture.run.optimiser_type == original_optimiser_type
-        assert active_fixture.run.configuration == original_configuration
-        assert active_fixture.run.result == original_result
+        run.refresh_from_db()
+        assert run.model == "sample-model"
+        assert run.name == original_name
+        assert run.status == original_status
+        assert run.optimiser_type == original_optimiser_type
+        assert run.configuration == original_configuration
+        assert run.result == original_result
 
     def test_patch_partial_update_other_workspace_returns_404(
         self, auth_client, hidden_fixture

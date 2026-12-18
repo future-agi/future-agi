@@ -18,6 +18,13 @@ export const ROW_BOX_SX = {
   borderRadius: "6px",
 };
 
+export const FILL_SX = {
+  display: "flex",
+  flexDirection: "column",
+  minHeight: "100%",
+  bgcolor: "background.paper",
+};
+
 // Buttons take their size from the theme (size="small" is 28px).
 export const BTN_SX = { minWidth: 0 };
 

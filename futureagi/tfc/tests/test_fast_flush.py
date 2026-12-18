@@ -219,12 +219,12 @@ def test_a_database_error_on_the_fast_path_runs_the_full_flush(baseline, monkeyp
     monkeypatch.setattr(fast_flush, "fast_flush", failing)
     case = _Case()
     full_flush = mock.Mock(side_effect=_django_flush)
-    before = fast_flush._outcomes["OperationalError: deadlock detected"]
+    before = len(fast_flush._seconds["OperationalError: deadlock detected"])
 
     fast_flush._teardown(case, full_flush)
 
     full_flush.assert_called_once_with(case)
-    assert fast_flush._outcomes["OperationalError: deadlock detected"] == before + 1
+    assert len(fast_flush._seconds["OperationalError: deadlock detected"]) == before + 1
     assert fast_flush._baselines[DEFAULT_DB_ALIAS] == take_baseline(connection)
 
 

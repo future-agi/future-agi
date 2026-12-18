@@ -3,11 +3,14 @@ from uuid import UUID
 
 import structlog
 from django.core.exceptions import ValidationError
+from django.db import transaction
 from django.utils import timezone
 
 from agent_playground.models.choices import (
     GraphVersionStatus,
+    NodeType,
     PortDirection,
+    PortMode,
 )
 from agent_playground.models.edge import Edge
 from agent_playground.models.graph_version import GraphVersion
@@ -17,11 +20,18 @@ from agent_playground.models.port import Port
 from agent_playground.models.prompt_template_node import PromptTemplateNode
 from agent_playground.services.dataset_bridge import activate_version_and_sync
 from agent_playground.services.engine.utils.json_path import parse_variable
-from agent_playground.services.node_crud import create_node_with_ports
+from agent_playground.services.node_crud import (
+    _resolve_node_template,
+    create_node_with_ports,
+    lock_prompt_templates,
+)
+from tfc.routers import primary_required
 
 logger = structlog.get_logger(__name__)
 
 
+@transaction.atomic
+@primary_required
 def update_version_content(
     graph,
     version: GraphVersion,
@@ -52,7 +62,7 @@ def update_version_content(
 
     Args:
         graph: The Graph instance this version belongs to.
-        version: The GraphVersion instance to update.
+        version: The version to replace, or an unsaved version to insert.
         nodes_data: List of node data dicts with temp_ids.
         new_status: Target status ("draft" or "active").
         commit_message: Optional commit message for the version.
@@ -67,10 +77,25 @@ def update_version_content(
     if node_connections_data is None:
         node_connections_data = []
 
-    # Soft deleting is strictly not necessary since we use this function only to create new versions,
-    # but it's a safeguard to ensure we start with a clean slate.
+    # Only dynamic nodes use the supplied prompt; new prompts have no existing
+    # parent to lock.
+    template_ids = _dynamic_prompt_template_ids(nodes_data)
 
-    _soft_delete_version_content(version)
+    if not version._state.adding:
+        # A replacement also writes existing nodes. Match PATCH's node-before-
+        # template order rather than waiting on those nodes with a template held.
+        list(
+            Node.no_workspace_objects.filter(graph_version=version)
+            .order_by("pk")
+            .select_for_update(no_key=True)
+            .values_list("pk", flat=True)
+        )
+    lock_prompt_templates(template_ids, organization, workspace)
+
+    if version._state.adding:
+        version.save(force_insert=True)
+    else:
+        _soft_delete_version_content(version)
     skip_validation = new_status != GraphVersionStatus.ACTIVE
 
     node_id_to_node: dict[UUID, Node] = {}
@@ -119,6 +144,21 @@ def update_version_content(
     elif commit_message:
         version.commit_message = commit_message
         version.save()
+
+
+def _dynamic_prompt_template_ids(nodes_data: list[dict[str, Any]]) -> set[Any]:
+    """Existing prompt templates that LLM (DYNAMIC input) nodes will write."""
+    template_ids = set()
+    for data in nodes_data:
+        if data.get("type") != NodeType.ATOMIC or not data.get("node_template_id"):
+            continue
+        node_template = _resolve_node_template(data["node_template_id"])
+        if node_template.input_mode != PortMode.DYNAMIC:
+            continue
+        template_id = (data.get("prompt_template") or {}).get("prompt_template_id")
+        if template_id:
+            template_ids.add(template_id)
+    return template_ids
 
 
 def _soft_delete_version_content(version: GraphVersion) -> None:

@@ -8,7 +8,7 @@ Includes Phase 5.2 tests for advanced filters, search, sessions, and export.
 import json
 from datetime import timedelta
 from decimal import Decimal
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, call, patch
 
 import pytest
 from django.utils import timezone
@@ -17,6 +17,10 @@ from rest_framework.test import APIClient
 
 from accounts.models.organization import Organization
 from accounts.models.workspace import Workspace
+from agentcc.guardrail_settings import (
+    DESTINATION_FINGERPRINT_KEY,
+    destination_fingerprint,
+)
 from agentcc.models import (
     AgentccAPIKey,
     AgentccCustomPropertySchema,
@@ -28,6 +32,7 @@ from agentcc.models import (
 )
 from agentcc.services import analytics as analytics_service
 from agentcc.services.config_push import _transform_budgets
+from agentcc.services.gateway_client import GatewayClientError
 from agentcc.views.request_log import AgentccRequestLogViewSet
 from integrations.services.credentials import CredentialManager
 
@@ -38,7 +43,12 @@ def gateway_id():
     return "default"
 
 
-AGENTCC_TEST_ADMIN_TOKEN = "agentcc-admin-secret"
+AGENTCC_TEST_ADMIN_TOKEN = "0123456789abcdef0123456789abcdef"
+
+# Batch IDs of a form the gateway accepts (batch- and 12 or 32 lowercase hex),
+# so a lookup is decided by organization, not refused for its form.
+BATCH_ID = "batch-0123456789abcdef0123456789abcdef"
+UNRECORDED_BATCH_ID = "batch-fedcba9876543210fedcba9876543210"
 
 
 @pytest.mark.integration
@@ -313,14 +323,20 @@ class TestAgentccGatewayAPI:
     def test_gateway_batch_and_mcp_guard_paths_do_not_dispatch_unowned_work(
         self, mock_get_client, auth_client, gateway_id
     ):
+        from agentcc.views.gateway import AgentccGatewayViewSet
+
         mock_client = MagicMock()
         mock_get_client.return_value = mock_client
 
-        empty_submit = auth_client.post(
-            f"/agentcc/gateways/{gateway_id}/submit-batch/",
-            {"requests": []},
-            format="json",
-        )
+        with patch(
+            "agentcc.views.gateway.console_batch_submission_available",
+            return_value=True,
+        ):
+            empty_submit = auth_client.post(
+                f"/agentcc/gateways/{gateway_id}/submit-batch/",
+                {"requests": []},
+                format="json",
+            )
         assert empty_submit.status_code == status.HTTP_400_BAD_REQUEST
         mock_client.submit_batch.assert_not_called()
 
@@ -328,17 +344,20 @@ class TestAgentccGatewayAPI:
         assert missing_batch.status_code == status.HTTP_400_BAD_REQUEST
         mock_client.get_batch.assert_not_called()
 
-        unknown_batch = auth_client.get(
-            f"/agentcc/gateways/{gateway_id}/get-batch/?batch_id=unknown-batch"
-        )
+        # A batch this console did not record is looked up only for a caller
+        # with an organization (test_gateway_batch_availability.py).
+        with patch.object(AgentccGatewayViewSet, "_current_org_id", return_value=""):
+            unknown_batch = auth_client.get(
+                f"/agentcc/gateways/{gateway_id}/get-batch/",
+                {"batch_id": UNRECORDED_BATCH_ID},
+            )
+            unknown_cancel = auth_client.post(
+                f"/agentcc/gateways/{gateway_id}/cancel-batch/",
+                {"batch_id": UNRECORDED_BATCH_ID},
+                format="json",
+            )
         assert unknown_batch.status_code == status.HTTP_404_NOT_FOUND
         mock_client.get_batch.assert_not_called()
-
-        unknown_cancel = auth_client.post(
-            f"/agentcc/gateways/{gateway_id}/cancel-batch/",
-            {"batch_id": "unknown-batch"},
-            format="json",
-        )
         assert unknown_cancel.status_code == status.HTTP_404_NOT_FOUND
         mock_client.cancel_batch.assert_not_called()
 
@@ -356,7 +375,13 @@ class TestAgentccGatewayAPI:
     ):
         from agentcc.views.gateway import AgentccGatewayViewSet
 
-        with patch.object(AgentccGatewayViewSet, "_current_org_id", return_value=""):
+        with (
+            patch(
+                "agentcc.views.gateway.console_batch_submission_available",
+                return_value=True,
+            ),
+            patch.object(AgentccGatewayViewSet, "_current_org_id", return_value=""),
+        ):
             submit = auth_client.post(
                 f"/agentcc/gateways/{gateway_id}/submit-batch/",
                 {"requests": [{"model": "m"}]},
@@ -365,25 +390,35 @@ class TestAgentccGatewayAPI:
         assert submit.status_code == status.HTTP_403_FORBIDDEN
         mock_get_client.return_value.submit_batch.assert_not_called()
 
+    # A recorded batch (cache entry) is read only by its own organization; an
+    # unrecorded one is looked up as the caller's organization, never as none.
     @pytest.mark.parametrize(
-        ("cached_org", "caller_org", "allowed"),
+        ("cached_org", "caller_org", "expected_org"),
         [
-            ("", "", True),
-            (None, "", False),
-            ("", "org-a", False),
-            ("org-a", "", False),
-            ("org-a", "org-b", False),
+            ("", "", ""),
+            ("org-a", "org-a", "org-a"),
+            (None, "org-a", "org-a"),
+            (None, "", None),
+            ("", "org-a", None),
+            ("org-a", "", None),
+            ("org-a", "org-b", None),
         ],
     )
     @patch("agentcc.views.gateway.get_gateway_client")
-    def test_legacy_batch_access_requires_a_matching_cache_entry(
-        self, mock_get_client, auth_client, gateway_id, cached_org, caller_org, allowed
+    def test_batch_access_is_scoped_to_the_callers_organization(
+        self,
+        mock_get_client,
+        auth_client,
+        gateway_id,
+        cached_org,
+        caller_org,
+        expected_org,
     ):
         from agentcc.views.gateway import AgentccGatewayViewSet
 
         client = mock_get_client.return_value
-        client.get_batch.return_value = {"batch_id": "old"}
-        client.cancel_batch.return_value = {"batch_id": "old"}
+        client.get_batch.return_value = {"batch_id": BATCH_ID}
+        client.cancel_batch.return_value = {"batch_id": BATCH_ID}
         with (
             patch.object(
                 AgentccGatewayViewSet, "_current_org_id", return_value=caller_org
@@ -392,34 +427,41 @@ class TestAgentccGatewayAPI:
         ):
             mock_cache.get.return_value = cached_org
             get = auth_client.get(
-                f"/agentcc/gateways/{gateway_id}/get-batch/?batch_id=old"
+                f"/agentcc/gateways/{gateway_id}/get-batch/", {"batch_id": BATCH_ID}
             )
             cancel = auth_client.post(
                 f"/agentcc/gateways/{gateway_id}/cancel-batch/",
-                {"batch_id": "old"},
+                {"batch_id": BATCH_ID},
                 format="json",
             )
-        if allowed:
+        # Both lookups passed the ID form check and read the batch's record.
+        record_reads = call(f"agentcc_batch:{BATCH_ID}")
+        assert mock_cache.get.call_args_list.count(record_reads) == 2
+        if expected_org is not None:
             assert get.status_code == cancel.status_code == status.HTTP_200_OK
-            client.get_batch.assert_called_once_with("old", owner=cached_org)
-            client.cancel_batch.assert_called_once_with("old", owner=cached_org)
+            client.get_batch.assert_called_once_with(BATCH_ID, org_id=expected_org)
+            client.cancel_batch.assert_called_once_with(BATCH_ID, org_id=expected_org)
         else:
             assert get.status_code == cancel.status_code == status.HTTP_404_NOT_FOUND
             client.get_batch.assert_not_called()
             client.cancel_batch.assert_not_called()
 
     @patch("agentcc.views.gateway.get_gateway_client")
-    def test_gateway_batch_calls_send_the_organization_as_owner(
+    def test_gateway_batch_calls_send_the_callers_organization(
         self, mock_get_client, auth_client, gateway_id
     ):
         from agentcc.views.gateway import AgentccGatewayViewSet
 
         mock_client = MagicMock()
-        mock_client.submit_batch.return_value = {"batch_id": "batch-owner-1"}
-        mock_client.get_batch.return_value = {"batch_id": "batch-owner-1"}
-        mock_client.cancel_batch.return_value = {"batch_id": "batch-owner-1"}
+        mock_client.submit_batch.return_value = {"batch_id": BATCH_ID}
+        mock_client.get_batch.return_value = {"batch_id": BATCH_ID}
+        mock_client.cancel_batch.return_value = {"batch_id": BATCH_ID}
         mock_get_client.return_value = mock_client
         with (
+            patch(
+                "agentcc.views.gateway.console_batch_submission_available",
+                return_value=True,
+            ),
             patch.object(
                 AgentccGatewayViewSet,
                 "_current_org_id",
@@ -435,18 +477,18 @@ class TestAgentccGatewayAPI:
             )
             assert submit.status_code == status.HTTP_200_OK
             get = auth_client.get(
-                f"/agentcc/gateways/{gateway_id}/get-batch/?batch_id=batch-owner-1"
+                f"/agentcc/gateways/{gateway_id}/get-batch/", {"batch_id": BATCH_ID}
             )
             assert get.status_code == status.HTTP_200_OK
             cancel = auth_client.post(
                 f"/agentcc/gateways/{gateway_id}/cancel-batch/",
-                {"batch_id": "batch-owner-1"},
+                {"batch_id": BATCH_ID},
                 format="json",
             )
             assert cancel.status_code == status.HTTP_200_OK
         assert mock_client.submit_batch.call_args.kwargs["owner"] == "org-owner-1"
-        assert mock_client.get_batch.call_args.kwargs["owner"] == "org-owner-1"
-        assert mock_client.cancel_batch.call_args.kwargs["owner"] == "org-owner-1"
+        assert mock_client.get_batch.call_args.kwargs["org_id"] == "org-owner-1"
+        assert mock_client.cancel_batch.call_args.kwargs["org_id"] == "org-owner-1"
 
     def test_retrieve_gateway_unauthenticated(self, api_client, gateway_id):
         response = api_client.get(f"/agentcc/gateways/{gateway_id}/")
@@ -839,7 +881,12 @@ class TestAgentccGuardrailPolicyAPI:
         )
         assert policy.checks[0]["config"]["api_key"] == "__encrypted__"
         assert CredentialManager.decrypt(policy.encrypted_check_configs) == {
-            check_name: {"api_key": raw_secret}
+            check_name: {
+                "api_key": raw_secret,
+                DESTINATION_FINGERPRINT_KEY: destination_fingerprint(
+                    policy.checks[0]["config"]
+                ),
+            }
         }
 
         updated = auth_client.put(
@@ -879,7 +926,12 @@ class TestAgentccGuardrailPolicyAPI:
         policy.refresh_from_db()
         assert policy.checks[0]["config"]["pattern"] == "contract-put"
         assert CredentialManager.decrypt(policy.encrypted_check_configs) == {
-            check_name: {"api_key": raw_secret}
+            check_name: {
+                "api_key": raw_secret,
+                DESTINATION_FINGERPRINT_KEY: destination_fingerprint(
+                    policy.checks[0]["config"]
+                ),
+            }
         }
         assert mock_sync.call_count == 2
 
@@ -989,6 +1041,109 @@ class TestAgentccAPIKeyAPI:
         data = response.json()
         assert data["status"] is True
         assert "key" in data["result"]  # Raw key only on creation
+
+    @patch("agentcc.views.api_key.auth_bridge")
+    def test_a_support_session_cannot_create_an_api_key(
+        self, mock_bridge, user, organization, workspace
+    ):
+        from accounts.services.sos_service import start_sos_session
+        from tfc.tests.sign_in import SignedInClient, password_sign_in
+
+        now = timezone.now()
+        created = AgentccAPIKey(
+            gateway_key_id="gw-key-own",
+            key_prefix="pk-own",
+            name="own-key",
+            owner="",
+            status="active",
+            allowed_models=[],
+            allowed_providers=[],
+            metadata={},
+            organization=organization,
+            workspace=workspace,
+        )
+        created.created_at = now
+        created.updated_at = now
+        mock_bridge.provision_key.return_value = (created, "pk-own-full-key")
+        body = {"name": "own-key"}
+
+        access = start_sos_session(user, source="test")["access"]
+        support = SignedInClient()
+        support.credentials(
+            HTTP_AUTHORIZATION=f"Bearer {access}",
+            HTTP_X_ORGANIZATION_ID=str(organization.id),
+            HTTP_X_WORKSPACE_ID=str(workspace.id),
+        )
+
+        refused = support.post("/agentcc/api-keys/", body, format="json")
+
+        assert refused.status_code == status.HTTP_403_FORBIDDEN, refused.content
+        assert refused.json()["code"] == "support_session"
+        mock_bridge.provision_key.assert_not_called()
+
+        own = password_sign_in(user, workspace).post(
+            "/agentcc/api-keys/", body, format="json"
+        )
+
+        assert own.status_code == status.HTTP_201_CREATED, own.content
+        mock_bridge.provision_key.assert_called_once()
+
+    @pytest.mark.parametrize(
+        "method,suffix,bridge_call",
+        [
+            ("patch", "", "update_key"),
+            ("put", "", "update_key"),
+            ("post", "revoke/", "revoke_key"),
+            ("delete", "", "retire_key"),
+        ],
+    )
+    @patch("agentcc.views.api_key.auth_bridge")
+    def test_a_support_session_cannot_change_an_api_key(
+        self, mock_bridge, method, suffix, bridge_call, user, organization, workspace
+    ):
+        from accounts.services.sos_service import start_sos_session
+        from tfc.tests.sign_in import SignedInClient, password_sign_in
+
+        key = AgentccAPIKey.objects.create(
+            gateway_key_id=f"gw-support-{method}",
+            key_prefix="pk-support",
+            name="kept-name",
+            organization=organization,
+            workspace=workspace,
+        )
+        mock_bridge.update_key.side_effect = lambda api_key, **kwargs: api_key
+        mock_bridge.revoke_key.side_effect = lambda api_key: (api_key, False)
+        url = f"/agentcc/api-keys/{key.id}/{suffix}"
+        body = {"name": "renamed"} if bridge_call == "update_key" else None
+
+        access = start_sos_session(user, source="test")["access"]
+        support = SignedInClient()
+        support.credentials(
+            HTTP_AUTHORIZATION=f"Bearer {access}",
+            HTTP_X_ORGANIZATION_ID=str(organization.id),
+            HTTP_X_WORKSPACE_ID=str(workspace.id),
+        )
+
+        refused = getattr(support, method)(url, body, format="json")
+
+        assert refused.status_code == status.HTTP_403_FORBIDDEN, refused.content
+        assert refused.json()["code"] == "support_session"
+        mock_bridge.update_key.assert_not_called()
+        mock_bridge.revoke_key.assert_not_called()
+        mock_bridge.retire_key.assert_not_called()
+        key.refresh_from_db()
+        assert key.name == "kept-name"
+        assert key.deleted is False
+
+        own = getattr(password_sign_in(user, workspace), method)(
+            url, body, format="json"
+        )
+
+        assert own.status_code in (
+            status.HTTP_200_OK,
+            status.HTTP_204_NO_CONTENT,
+        ), own.content
+        getattr(mock_bridge, bridge_call).assert_called_once()
 
     def test_create_api_key_missing_gateway(self, auth_client):
         response = auth_client.post(
@@ -1204,13 +1359,18 @@ class TestAgentccAPIKeyAPI:
             status.HTTP_403_FORBIDDEN,
         ]
 
-    def test_destroy_api_key_removes_row(self, auth_client, organization, workspace):
+    @patch("agentcc.services.auth_bridge.get_gateway_client")
+    def test_destroy_api_key_removes_row(
+        self, mock_get_client, auth_client, organization, workspace
+    ):
         key = AgentccAPIKey.objects.create(
             gateway_key_id="gw-destroy",
             name="destroy-me",
             organization=organization,
             workspace=workspace,
         )
+        mock_client = MagicMock()
+        mock_get_client.return_value = mock_client
 
         response = auth_client.delete(f"/agentcc/api-keys/{key.id}/")
 
@@ -1218,11 +1378,37 @@ class TestAgentccAPIKeyAPI:
             status.HTTP_200_OK,
             status.HTTP_204_NO_CONTENT,
         )
-        # DELETE either soft-deletes (deleted=True) or hard-deletes; either way
-        # the key must not appear on a subsequent list call.
+        # The gateway revokes the key before the row is deleted.
+        mock_client.revoke_key.assert_called_once_with("gw-destroy")
+        stored = AgentccAPIKey._base_manager.get(pk=key.pk)
+        assert stored.deleted is True
+        assert stored.status == AgentccAPIKey.REVOKED
         list_response = auth_client.get("/agentcc/api-keys/")
         ids = {item["id"] for item in list_response.json()["result"]}
         assert str(key.id) not in ids
+
+    @patch("agentcc.services.auth_bridge.get_gateway_client")
+    def test_destroy_keeps_the_key_when_the_gateway_cannot_revoke_it(
+        self, mock_get_client, auth_client, organization, workspace
+    ):
+        key = AgentccAPIKey.objects.create(
+            gateway_key_id="gw-destroy-down",
+            name="still-here",
+            organization=organization,
+            workspace=workspace,
+        )
+        mock_client = MagicMock()
+        mock_client.revoke_key.side_effect = GatewayClientError(
+            "unreachable", status_code=503
+        )
+        mock_get_client.return_value = mock_client
+
+        response = auth_client.delete(f"/agentcc/api-keys/{key.id}/")
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+        key.refresh_from_db()
+        assert key.deleted is False
+        assert key.status == AgentccAPIKey.ACTIVE
 
     @patch("agentcc.views.api_key.auth_bridge")
     def test_sync_api_keys_calls_bridge_sync_keys(
@@ -2133,6 +2319,28 @@ class TestRequestLogExport:
         response = auth_client.get("/agentcc/request-logs/export/")
         assert response.status_code == status.HTTP_200_OK
         assert response["Content-Type"] == "text/csv"
+
+    @pytest.mark.parametrize("export_format", ["csv", "json"])
+    def test_open_export_stops_once_the_member_is_removed(
+        self, auth_client, user, organization, sample_logs, settings, export_format
+    ):
+        from accounts.models.organization_membership import OrganizationMembership
+        from accounts.tests._asgi_stream import asgi_bodies
+
+        settings.STREAM_ACCESS_RECHECK_SECONDS = 0
+        response = auth_client.get(
+            f"/agentcc/request-logs/export/?export_format={export_format}"
+        )
+        assert response.status_code == status.HTTP_200_OK
+
+        def remove_member():
+            OrganizationMembership.no_workspace_objects.filter(
+                user=user, organization=organization
+            ).update(is_active=False)
+
+        # Sent through Django's ASGI handler, as production serves it. Of the
+        # four logs, nothing goes out after the first line.
+        assert len(asgi_bodies(response, remove_member)) == 1
 
 
 @pytest.fixture

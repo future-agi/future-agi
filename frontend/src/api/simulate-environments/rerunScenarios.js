@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { enqueueSnackbar } from "notistack";
 import axios, { endpoints } from "src/utils/axios";
 
+import { resetRunAnalysis } from "./resetRunAnalysis";
 import { serverCallFilters, toScenarioRows } from "./runCalls";
 import {
   callDetailKeyPrefix,
@@ -73,26 +74,24 @@ export async function listMatchingCalls(
   return calls;
 }
 
-/**
- * Makes chosen calls again inside their own run: each row is refilled with the
- * new result, and the backend keeps the earlier attempt. The run is running
- * again afterwards, so its header and table are refreshed to resume polling.
- */
-export function useRerunCallsInRun(executionId) {
+// What a re-run inside the run sends, and what it says when the run refuses.
+function useRerunInRun(executionId, rerunType, refusal) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (callIds) =>
       axios.post(endpoints.testExecutions.rerunExecution(executionId), {
-        rerun_type: "call_and_eval",
+        rerun_type: rerunType,
         call_execution_ids: callIds,
       }),
+    onSuccess: () => {
+      if (rerunType === "call_and_eval")
+        resetRunAnalysis(queryClient, executionId);
+    },
     // The global handler toasts only `{ result }` errors; a run's refusal arrives
     // as `{ error, message }`, and the menu has already closed.
     onError: (error) => {
       if (error?.result) return;
-      enqueueSnackbar(error?.message || "Couldn't re-run the selected calls", {
-        variant: "error",
-      });
+      enqueueSnackbar(error?.message || refusal, { variant: "error" });
     },
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: runResultsKey(executionId) });
@@ -101,6 +100,31 @@ export function useRerunCallsInRun(executionId) {
     },
   });
 }
+
+/**
+ * Makes chosen calls again inside their own run: each row is refilled with the
+ * new result, and the backend keeps the earlier attempt. The run is running
+ * again afterwards, so its header and table are refreshed to resume polling.
+ */
+export const useRerunCallsInRun = (executionId) =>
+  useRerunInRun(
+    executionId,
+    "call_and_eval",
+    "Couldn't re-run the selected calls",
+  );
+
+/**
+ * Grades chosen calls again inside their own run, on the transcripts they
+ * already have: no new calls. The harness's own checks stay; only the run's
+ * evals are graded again. The run reads as grading afterwards, so its header
+ * and table are refreshed to poll until the new scores land.
+ */
+export const useRerunEvalsInRun = (executionId) =>
+  useRerunInRun(
+    executionId,
+    "eval_only",
+    "Couldn't re-run evals on the selected calls",
+  );
 
 /**
  * Resumes an interrupted run: only the calls it did not finish run again, inside
@@ -119,6 +143,7 @@ export function useResumeRun(executionId, { suppressToast = false } = {}) {
         unfinished_only: true,
         ...(opts?.maxCredits != null ? { max_credits: opts.maxCredits } : {}),
       }),
+    onSuccess: () => resetRunAnalysis(queryClient, executionId),
     // A refusal arrives as `{ error, message }`, which the global handler skips.
     onError: (error) => {
       if (suppressToast || error?.result) return;

@@ -10,7 +10,11 @@ Run with: futureagi/bin/test tfc/utils/tests/test_usage_error_code.py -v
 
 import pytest
 
-from tfc.utils.error_codes import get_usage_error_code
+from tfc.utils.error_codes import (
+    UsageLimitDeclined,
+    get_specific_error_message,
+    get_usage_error_code,
+)
 
 
 class TestGetUsageErrorCode:
@@ -65,3 +69,25 @@ class TestGetUsageErrorCode:
     def test_valueerror_message_only_still_matches(self):
         error = ValueError("insufficient credits for this request")
         assert get_usage_error_code(error) == "FREE_TIER_LIMIT"
+
+
+class TestUsageLimitDeclined:
+    """A call the usage limiter declined carries the plan text and its code."""
+
+    @pytest.mark.unit
+    def test_carries_the_plan_message_status_and_code(self):
+        declined = UsageLimitDeclined("rate_limited")
+
+        assert isinstance(declined, ValueError)
+        assert str(declined) == (
+            "Rate limit reached. Please try again later or upgrade your plan."
+        )
+        assert declined.status == "rate_limited"
+        assert declined.error_code == "RATE_LIMITED"
+
+    @pytest.mark.unit
+    def test_cell_error_helpers_keep_the_plan_message_and_code(self):
+        declined = UsageLimitDeclined("rate_limited")
+
+        assert get_specific_error_message(declined) == str(declined)
+        assert get_usage_error_code(declined) == declined.error_code

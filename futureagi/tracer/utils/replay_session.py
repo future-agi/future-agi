@@ -11,6 +11,8 @@ from simulate.models.agent_definition import AgentTypeChoices
 from simulate.models.agent_version import AgentVersion
 from simulate.models.scenarios import Scenarios
 from simulate.models.simulator_agent import SimulatorAgent
+from simulate.services.harness_agent_versions import environment_owned
+from simulate.services.hosted_harness import HostedHarnessError
 from simulate.utils.session_comparison import (
     merge_span_attrs,
     parse_voice_span_transcripts,
@@ -269,8 +271,17 @@ def _update_agent_definition(
     voice_config: dict | None = None,
 ) -> None:
     """Update agent definition fields if any have changed.
-    Creates a new version only when something actually changed.
+    Creates a new version only when something actually changed. An agent an
+    environment manages is refused with 409 managed_by_environment.
     """
+    # An environment made this agent and decides its versions; a change from here
+    # would rewrite it outside that environment.
+    if environment_owned(agent_def.pk):
+        raise HostedHarnessError(
+            "managed_by_environment",
+            "An environment manages this agent; change it from there",
+            status_code=409,
+        )
     desired = {
         "agent_name": agent_name,
         "description": agent_description,
@@ -487,11 +498,13 @@ def _get_transcripts_from_trace_query(trace_query: QuerySet) -> dict[str, list[d
     # The has-key check used to run as a Django Exists() subquery against
     # ``span_attributes`` (PG JSONB). The 77 GB GIN that backed it was
     # dropped (see migration 0074); the lookup now goes to ClickHouse which
-    # has the same data shredded into ``span_attr_str`` maps.
+    # has the same data in its typed attribute maps.
     traces = list(trace_query.values("id", "input", "output", "project_id"))
     if not traces:
         return {}
 
+    # Pinned to the traces' own projects: the same trace id can exist in
+    # another project. Rows without a project read nothing.
     simulator_trace_ids = _simulator_trace_ids(traces)
 
     return {
@@ -630,7 +643,8 @@ def _get_transcripts_from_session_query(trace_query: QuerySet) -> dict[str, list
 
     # The has-key check used to run as a Django Exists() subquery against
     # ``span_attributes`` (PG JSONB). Now sourced from ClickHouse — see
-    # migration 0074 / span_attribute_lookups.
+    # migration 0074 / span_attribute_lookups. Pinned to the same projects
+    # as the root-span read; rows without a project read nothing.
     simulator_trace_ids = _simulator_trace_ids(traces)
 
     sessions_map: dict[str, list[dict]] = {}

@@ -8,10 +8,17 @@ import CustomJsonViewer, {
 } from "src/components/custom-json-viewer/CustomJsonViewer";
 import { isJson } from "src/components/traceDetailDrawer/DrawerRightRenderer/getSpanData";
 import CustomTooltip from "src/components/tooltip";
+import { isSideUnavailable } from "src/components/traceDetailDrawer/contentUnavailable";
+import ContentUnavailableChip from "src/components/traceDetailDrawer/ContentUnavailableChip";
 import { formatCost } from "../LLMTracing/formatters";
 import ObservedUsageValue from "../LLMTracing/Renderers/ObservedUsageValue";
 
 const SHOW_TOOLTIPS = ["first_message", "last_message"];
+
+// Column headers sit at the start of their 200px column, so values sit there
+// too. Pinned to the column end, a value fell past the grid's right edge
+// whenever its header was still on screen (Duration at 1024px wide).
+const VALUE_JUSTIFY = "flex-start";
 
 const formatDate = (date) => {
   if (!date) return "-";
@@ -35,6 +42,10 @@ const formatDate = (date) => {
 const SessionCellRenderer = (params) => {
   const { column, value, data } = params;
   const colId = column?.colId;
+  // The first / last message text is only the stored preview when the row
+  // lists this column's own side in `content_unavailable`.
+  const messageUnavailable =
+    SHOW_TOOLTIPS.includes(colId) && isSideUnavailable(data, colId);
 
   const renderValue = (fromCell) => {
     if (
@@ -52,6 +63,34 @@ const SessionCellRenderer = (params) => {
               : `${Number(value ?? 0).toLocaleString()} tokens`
           }
         />
+      );
+    }
+    // Pass/Fail eval columns (Resolution): 100 → Pass, 0 → Fail.
+    if (params.passFail && value != null && value !== "") {
+      const n = Number(value);
+      const label =
+        n >= 100 ? "Pass" : n <= 0 ? "Fail" : `${Math.round(n)}% pass`;
+      const pass = n >= 100;
+      return (
+        <Box
+          component="span"
+          sx={{
+            display: "inline-flex",
+            alignItems: "center",
+            gap: 0.5,
+            typography: "s2",
+            fontWeight: 500,
+            color: pass ? "success.main" : n <= 0 ? "error.main" : "text.primary",
+          }}
+        >
+          <Iconify
+            icon={
+              pass ? "solar:check-circle-linear" : "solar:close-circle-linear"
+            }
+            width={14}
+          />
+          {label}
+        </Box>
       );
     }
     // session_id column — prefer user-defined name (TraceSession.name) over UUID
@@ -76,7 +115,7 @@ const SessionCellRenderer = (params) => {
     // start_time / end_time columns → formatted date
     if (colId === "start_time" || colId === "end_time") {
       return (
-        <Box display={"flex"} justifyContent={"flex-end"}>
+        <Box display={"flex"} justifyContent={VALUE_JUSTIFY}>
           {formatDate(value)}
         </Box>
       );
@@ -85,7 +124,7 @@ const SessionCellRenderer = (params) => {
     // duration column
     if (colId === "duration") {
       return (
-        <Box display="flex" alignItems="center" justifyContent={"flex-end"}>
+        <Box display="flex" alignItems="center" justifyContent={VALUE_JUSTIFY}>
           <Iconify
             icon="solar:clock-circle-linear"
             width={14}
@@ -108,7 +147,7 @@ const SessionCellRenderer = (params) => {
     // Format display only; the grid keeps the numeric value for sort/filter.
     if (colId === "total_cost") {
       return (
-        <Box display="flex" alignItems="center" justifyContent="flex-end">
+        <Box display="flex" alignItems="center" justifyContent={VALUE_JUSTIFY}>
           {formatCost(value)}
         </Box>
       );
@@ -118,7 +157,7 @@ const SessionCellRenderer = (params) => {
         <Box
           display="flex"
           alignItems="center"
-          justifyContent={"flex-end"}
+          justifyContent={VALUE_JUSTIFY}
           gap={1}
         >
           <SvgColor
@@ -136,7 +175,7 @@ const SessionCellRenderer = (params) => {
         <Box
           display="flex"
           alignItems="center"
-          justifyContent={"flex-end"}
+          justifyContent={VALUE_JUSTIFY}
           gap={1}
         >
           {value}
@@ -187,6 +226,11 @@ const SessionCellRenderer = (params) => {
       show={SHOW_TOOLTIPS.includes(colId)}
       title={
         <Box sx={{ maxHeight: 200, minWidth: "200px", overflowY: "auto" }}>
+          {messageUnavailable && (
+            <Box sx={{ mb: 1 }}>
+              <ContentUnavailableChip sides={[colId]} subject="session" />
+            </Box>
+          )}
           {renderValue()}
         </Box>
       }
@@ -196,10 +240,35 @@ const SessionCellRenderer = (params) => {
           width: "100%",
           height: "100%",
           display: "flex",
-          justifyContent: "flex-end",
+          justifyContent: VALUE_JUSTIFY,
+          ...(messageUnavailable && { alignItems: "center", gap: 0.5 }),
         }}
         className="session-cell-text"
       >
+        {messageUnavailable && (
+          // The text div gets its inset from clean-data-table.css
+          // (`.session-cell-text > div`); this span matches that inset so the
+          // chip sits right before the text, and stays above it for hover.
+          <Box
+            component="span"
+            sx={{
+              display: "inline-flex",
+              flexShrink: 0,
+              pl: "14px",
+              mr: "-14px",
+              position: "relative",
+              zIndex: 1,
+              ".cell-wrap &": {
+                alignSelf: "flex-start",
+                pt: "8px",
+                pl: "12px",
+                mr: "-12px",
+              },
+            }}
+          >
+            <ContentUnavailableChip sides={[colId]} subject="session" compact />
+          </Box>
+        )}
         {renderValue(true)}
       </Box>
     </CustomTooltip>

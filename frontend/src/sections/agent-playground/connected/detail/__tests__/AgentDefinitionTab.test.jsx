@@ -16,6 +16,7 @@ import {
   CODE_VERSION_DETAIL,
   HOSTED_AGENT_DETAIL,
   HOSTED_VERSION_DETAIL,
+  MULTI_AGENT_STORED_AGENT,
   OBSERVABILITY_REFUSED,
   STORED_AGENT,
 } from "src/api/agents/_fixtures/agentDetail";
@@ -460,6 +461,68 @@ describe("AgentDefinitionTab", () => {
     expect(screen.queryByText(/may be out of date/i)).toBeNull();
   });
 
+  it("keeps the one Prompt panel for a reading with one agent", async () => {
+    serve(
+      CODE_AGENT_DETAIL,
+      { [CODE_VERSION_DETAIL.id]: CODE_VERSION_DETAIL },
+      { [CODE_VERSION_DETAIL.id]: STORED_AGENT },
+    );
+    renderAt(CODE_AGENT_DETAIL);
+    expect(await screen.findByTestId("prompt-text")).toHaveTextContent(
+      "You are the Uber phone-booking assistant.",
+    );
+    expect(screen.getByText("Prompt")).toBeInTheDocument();
+    expect(screen.queryByTestId("agent-flow")).toBeNull();
+  });
+
+  it("shows a multi-agent reading as an agents graph with details, not joined prompts", async () => {
+    serve(
+      CODE_AGENT_DETAIL,
+      { [CODE_VERSION_DETAIL.id]: CODE_VERSION_DETAIL },
+      { [CODE_VERSION_DETAIL.id]: MULTI_AGENT_STORED_AGENT },
+    );
+    renderAt(CODE_AGENT_DETAIL);
+    const section = await screen.findByTestId("agent-flow");
+    expect(within(section).getByText("Agents · 4")).toBeInTheDocument();
+    expect(within(section).getAllByTestId("agent-flow-node")).toHaveLength(4);
+    expect(screen.queryByTestId("prompt-text")).toBeNull();
+    expect(screen.queryByText("Prompts")).toBeNull();
+    const panel = () => within(screen.getByTestId("agent-flow-details"));
+    expect(
+      panel().getByText("Coordinator · starts the conversation"),
+    ).toBeInTheDocument();
+    fireEvent.click(
+      within(section).getByRole("button", { name: /^Researcher\./ }),
+    );
+    expect(
+      panel().getByText("Find sources for the question."),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Tools · 3")).toBeInTheDocument();
+    expect(screen.queryByTestId("agent-flow-note")).toBeNull();
+  });
+
+  it("notes hand-offs the reading couldn't find once, not again under Gaps", async () => {
+    serve(
+      CODE_AGENT_DETAIL,
+      { [CODE_VERSION_DETAIL.id]: CODE_VERSION_DETAIL },
+      {
+        [CODE_VERSION_DETAIL.id]: {
+          ...MULTI_AGENT_STORED_AGENT,
+          agent: {
+            ...MULTI_AGENT_STORED_AGENT.agent,
+            gaps: ["flow_not_described"],
+          },
+        },
+      },
+    );
+    renderAt(CODE_AGENT_DETAIL);
+    expect(await screen.findByTestId("agent-flow-note")).toHaveTextContent(
+      "Hand-offs between these agents weren't found in the code.",
+    );
+    expect(screen.queryByText("Gaps")).toBeNull();
+    expect(screen.queryByText("Flow not described")).toBeNull();
+  });
+
   it("says a code agent's reading came from the code", async () => {
     serve(
       CODE_AGENT_DETAIL,
@@ -813,6 +876,32 @@ describe("AgentDefinitionTab", () => {
     ).toBeInTheDocument();
   });
 
+  it("shows Definition of v1 and call counts when v1 fails with agent_reading_call_limit", async () => {
+    const failed = { ...CODE_AGENT_DETAIL, active_version: null };
+    serve(failed, {}, {}, [
+      {
+        ...CODE_VERSION_DETAIL,
+        is_active: false,
+        preflight_status: "failed",
+        check_failure: {
+          code: "agent_reading_call_limit",
+          message: "Stopped.",
+          retryable: false,
+          calls: 61,
+          limit: 60,
+        },
+      },
+    ]);
+    renderAt(failed);
+    expect(await screen.findByText("v1")).toBeInTheDocument();
+    expect(screen.getByText("Definition of")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Couldn't read v1: Reading this agent took too many steps and was stopped before anything was saved. (61/60 model calls)",
+      ),
+    ).toBeInTheDocument();
+  });
+
   it("drops 'of' and renders plain 'Definition' when no version is available", async () => {
     const empty = { ...CODE_AGENT_DETAIL, active_version: null };
     serve(empty, {}, {}, []);
@@ -835,5 +924,186 @@ describe("AgentDefinitionTab", () => {
     await waitFor(() => expect(axios.put).toHaveBeenCalled());
     // The refetched agent still says false (no observe project yet).
     await waitFor(() => expect(toggle).not.toBeChecked());
+  });
+
+  it("flags unbindable tools with warning icons, tooltip reasons, and a warning note", async () => {
+    serve(
+      CODE_AGENT_DETAIL,
+      { [CODE_VERSION_DETAIL.id]: CODE_VERSION_DETAIL },
+      {
+        [CODE_VERSION_DETAIL.id]: {
+          ...STORED_AGENT,
+          agent: {
+            ...STORED_AGENT.agent,
+            extension: {
+              framework: { name: "omega", version: null },
+              tool_binding: {
+                tools: [
+                  {
+                    name: "create_guest_rider",
+                    binding: "factory_created",
+                    path: "src/tools.ts",
+                    line: 12,
+                  },
+                  {
+                    name: "get_saved_places",
+                    binding: "factory_created",
+                    path: "src/tools.ts",
+                    line: 28,
+                  },
+                ],
+              },
+            },
+          },
+        },
+      },
+    );
+    renderAt(CODE_AGENT_DETAIL);
+
+    const firstFlag = await screen.findByRole("img", {
+      name: /create_guest_rider: Built inside a function per conversation.*src\/tools\.ts:12/,
+    });
+    const secondFlag = screen.getByRole("img", {
+      name: /get_saved_places: Built inside a function per conversation.*src\/tools\.ts:28/,
+    });
+    expect(firstFlag).toBeInTheDocument();
+    expect(secondFlag).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        /2 tools can't be bound to the test world\. Builds that need them will stop at Validating environment\./,
+      ),
+    ).toBeInTheDocument();
+    const docsLink = screen.getByRole("link", {
+      name: "Supported tool shapes",
+    });
+    expect(docsLink).toHaveAttribute(
+      "href",
+      "https://docs.futureagi.com/docs/environments/reference/supported-agents#tool-shapes",
+    );
+  });
+
+  it("shows no tool binding warning icon or note when every tool is bound or tool_binding is absent", async () => {
+    serve(
+      CODE_AGENT_DETAIL,
+      { [CODE_VERSION_DETAIL.id]: CODE_VERSION_DETAIL },
+      {
+        [CODE_VERSION_DETAIL.id]: {
+          ...STORED_AGENT,
+          agent: {
+            ...STORED_AGENT.agent,
+            extension: {
+              tool_binding: {
+                tools: [
+                  {
+                    name: "create_guest_rider",
+                    binding: "bound",
+                    path: "src/tools.ts",
+                    line: 12,
+                  },
+                  {
+                    name: "get_saved_places",
+                    binding: "bound",
+                    path: "src/tools.ts",
+                    line: 28,
+                  },
+                ],
+              },
+            },
+          },
+        },
+      },
+    );
+    const { unmount } = renderAt(CODE_AGENT_DETAIL);
+    expect(await screen.findByText("Tools · 2")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("img", { name: /create_guest_rider|get_saved_places/ }),
+    ).toBeNull();
+    expect(screen.queryByText(/can't be bound to the test world/i)).toBeNull();
+    unmount();
+
+    // Also when tool_binding is explicitly null
+    serve(
+      CODE_AGENT_DETAIL,
+      { [CODE_VERSION_DETAIL.id]: CODE_VERSION_DETAIL },
+      {
+        [CODE_VERSION_DETAIL.id]: {
+          ...STORED_AGENT,
+          agent: {
+            ...STORED_AGENT.agent,
+            extension: { tool_binding: null },
+          },
+        },
+      },
+    );
+    const { unmount: unmountNull } = renderAt(CODE_AGENT_DETAIL);
+    expect(await screen.findByText("Tools · 2")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("img", { name: /create_guest_rider|get_saved_places/ }),
+    ).toBeNull();
+    expect(screen.queryByText(/can't be bound to the test world/i)).toBeNull();
+    unmountNull();
+
+    // Also when tool_binding is absent
+    serve(
+      CODE_AGENT_DETAIL,
+      { [CODE_VERSION_DETAIL.id]: CODE_VERSION_DETAIL },
+      { [CODE_VERSION_DETAIL.id]: STORED_AGENT },
+    );
+    renderAt(CODE_AGENT_DETAIL);
+    expect(await screen.findByText("Tools · 2")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("img", { name: /create_guest_rider|get_saved_places/ }),
+    ).toBeNull();
+    expect(screen.queryByText(/can't be bound to the test world/i)).toBeNull();
+  });
+
+  it("shows tool binding warning icons inside the multi-agent flow inspector", async () => {
+    serve(
+      CODE_AGENT_DETAIL,
+      { [CODE_VERSION_DETAIL.id]: CODE_VERSION_DETAIL },
+      {
+        [CODE_VERSION_DETAIL.id]: {
+          ...MULTI_AGENT_STORED_AGENT,
+          agent: {
+            ...MULTI_AGENT_STORED_AGENT.agent,
+            extension: {
+              tool_binding: {
+                tools: [
+                  {
+                    name: "web_search",
+                    binding: "factory_created",
+                    path: "src/search.ts",
+                    line: 9,
+                  },
+                ],
+              },
+            },
+          },
+        },
+      },
+    );
+    renderAt(CODE_AGENT_DETAIL);
+    const section = await screen.findByTestId("agent-flow");
+    fireEvent.click(
+      within(section).getByRole("button", { name: /^Researcher\./ }),
+    );
+    const panel = within(screen.getByTestId("agent-flow-details"));
+    expect(
+      panel.getByRole("img", {
+        name: /web_search: Built inside a function per conversation.*src\/search\.ts:9/,
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it("disables observability toggle and link-project button for environment-managed agents", async () => {
+    const managedHosted = {
+      ...HOSTED_AGENT_DETAIL,
+      managed_by_environment: true,
+    };
+    serve(managedHosted, { "v2-id": HOSTED_VERSION_DETAIL });
+    renderAt(managedHosted);
+    expect(
+      await screen.findByRole("checkbox", { name: "Observability" }),
+    ).toBeDisabled();
   });
 });

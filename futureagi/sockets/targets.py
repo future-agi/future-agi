@@ -24,7 +24,8 @@ def normalize_socket_target(value: str | UUID) -> str:
 def relay_group(organization_id, subscription=None) -> str:
     """Isolate the relay protocol from groups joined by pre-v2 workers."""
     # Accepted unbound targets: client-chosen opaque IDs cannot be published to;
-    # unresolved bare UUIDs remain valid; generate_/improve_ IDs are returned
+    # DataConsumer refuses bare UUIDs that name no template (unknown_target);
+    # generate_/improve_ IDs are returned
     # only to the requesting caller. Keep the job object-message guard in
     # tfc/utils/api_serializers.py (pinned by test_websocket_message_contract.py)
     # until TH-11020 provides a binding store.
@@ -39,13 +40,23 @@ def relay_group(organization_id, subscription=None) -> str:
     return f"{room}.{subscription}"
 
 
-def relay_delivery(organization_id, message, subscription=None):
+def relay_delivery(
+    organization_id,
+    message,
+    subscription=None,
+    *,
+    workspace_id=None,
+    workspace_scoped=False,
+):
     """Bind the channel-layer destination and its routing metadata together."""
-    target = (
+    target: dict[str, str | None] = (
         {"kind": "organization", "id": str(organization_id)}
         if subscription is None
         else {"kind": "subscription", "id": str(subscription)}
     )
+    if workspace_id is not None or workspace_scoped:
+        scoped_ws = str(workspace_id) if workspace_id is not None else None
+        target["workspace_id"] = scoped_ws
     return relay_group(organization_id, subscription), {
         "type": "send_data",
         "target": target,

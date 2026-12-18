@@ -38,6 +38,8 @@ KEY_FILES = frozenset(
         "pyproject.toml",
         "pytest.ini",
         "conftest.py",
+        "tfc/apps.py",
+        "tfc/db/fast_migrate.py",
         "tfc/ee_loader.py",
         ".ci/db_dump.py",
         ".ci/migrated_db.py",

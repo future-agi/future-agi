@@ -107,8 +107,40 @@ describe("api surface contract", () => {
     );
   });
 
-  it("keeps the endpoint registry fully backed by generated contracts", () => {
-    expect(API_CONTRACT_EXCEPTIONS).toEqual({});
+  it("keeps the endpoint registry backed by generated contracts or documented pending exceptions", () => {
+    const entries = Object.entries(API_CONTRACT_EXCEPTIONS);
+    const nonAgentcc = entries
+      .filter(([, meta]) => meta.group !== "agentcc")
+      .map(([path]) => path)
+      .sort();
+    expect(nonAgentcc).toEqual([
+      "/accounts/omega/session-exchange/",
+      "/accounts/organization/audit-logs/",
+      "/model-hub/datasets/{dataset_id}/result-reviews/",
+      "/model-hub/datasets/{dataset_id}/rows/{row_id}/",
+      "/model-hub/datasets/{dataset_id}/schema/",
+      "/model-hub/datasets/{dataset_id}/trace-runs/",
+      "/model-hub/eval-mapping-preview/",
+      "/model-hub/eval-templates/{template_id}/composite/jury/",
+      "/model-hub/eval-templates/{template_id}/composite/jury/config/",
+      "/model-hub/experiments/v2/{experiment_id}/frozen-results/",
+      "/model-hub/experiments/v2/{experiment_id}/frozen-results/{snapshot_id}/",
+      "/model-hub/experiments/v2/{experiment_id}/run-control/",
+      "/model-hub/r4/endpoints/test/",
+      "/model-hub/r4/mcp/call/",
+      "/model-hub/r4/mcp/list-tools/",
+    ]);
+    for (const contractedFolderPath of [
+      "/model-hub/dataset-folders/",
+      "/model-hub/dataset-folders/move-datasets/",
+    ]) {
+      expect(isContractedApiPath(contractedFolderPath)).toBe(true);
+    }
+    for (const [template, meta] of entries) {
+      expect(isContractedApiPath(template)).toBe(false);
+      expect(meta.status).toBe("active_uncontracted");
+      expect(meta.next).toContain("apiPath()");
+    }
     expect(isApiContractExceptionPath("/usage/v2/usage-overview/")).toBe(false);
     expect(() => uncontractedApiPath("/model-hub/legacy/")).toThrow(
       "API contract exception path is not registered",

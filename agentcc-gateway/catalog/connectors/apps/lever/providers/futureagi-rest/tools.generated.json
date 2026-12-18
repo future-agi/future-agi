@@ -1,0 +1,152 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://hire.lever.co/developer/documentation",
+    "sha256": "001e6abe0383bbceccea896e491230478705c776491261c3c2a7273004e6f8f0"
+  },
+  "tools": [
+    {
+      "name": "list_opportunities",
+      "title": "List Lever opportunities",
+      "description": "List candidate opportunities across recruiting stages in Lever.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/opportunities"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Optional email filter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Page size",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lever.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_opportunity",
+      "title": "Get Lever opportunity",
+      "description": "Retrieve full details, links, and stage of a Lever candidate opportunity.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/opportunities/{opportunity_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "opportunity_id": {
+            "type": "string",
+            "description": "Opportunity UUID"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "opportunity_id"
+        ],
+        "x-origin": "https://api.lever.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_postings",
+      "title": "List Lever job postings",
+      "description": "List open and internal job postings in Lever.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/postings"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "State",
+            "enum": [
+              "published",
+              "internal",
+              "closed",
+              "draft"
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lever.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "add_opportunity_note",
+      "title": "Add Lever candidate note",
+      "description": "Create an interview or recruiting note on a Lever opportunity.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/opportunities/{opportunity_id}/notes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "opportunity_id": {
+            "type": "string",
+            "description": "Opportunity UUID"
+          },
+          "value": {
+            "type": "string",
+            "description": "Note text"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "opportunity_id",
+          "value"
+        ],
+        "x-origin": "https://api.lever.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

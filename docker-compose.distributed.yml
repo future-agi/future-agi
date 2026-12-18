@@ -31,6 +31,8 @@ x-backend-env: &backend-env
   # Local-only defaults. deploy/docker-compose.production.yml re-binds these
   # with ${VAR:?error} guards so prod refuses to boot on the dev values.
   SECRET_KEY: ${SECRET_KEY:-local-dev-only-not-for-production-replace-me}
+  ID_TOKEN_SECRET: ${ID_TOKEN_SECRET:-}
+  FI_REQUIRE_ID_TOKEN_SECRET: ${FI_REQUIRE_ID_TOKEN_SECRET:-false}
   # 'local' (not 'development') so settings.py's _IS_LOCAL fallbacks (DEBUG,
   # throwaway INTEGRATION_ENCRYPTION_KEY) activate for docker-compose installs.
   ENV_TYPE: ${ENV_TYPE:-local}
@@ -41,6 +43,11 @@ x-backend-env: &backend-env
   # settings.py default.
   RESTRICT_SIMULATE_TO_ENVIRONMENTS_CUTOFF: ${RESTRICT_SIMULATE_TO_ENVIRONMENTS_CUTOFF-2026-10-28T00:00:00Z}
   DJANGO_SETTINGS_MODULE: tfc.settings.settings
+  # The Django admin (/admin/, where staff start support sessions) stays off
+  # unless set to true, and asks staff for an authenticator app code when on.
+  # INSTALLATION.md, "The Django admin", says how to turn it on.
+  ADMIN_ENABLED: ${ADMIN_ENABLED:-false}
+  ADMIN_REQUIRE_2FA: ${ADMIN_REQUIRE_2FA:-true}
   FAST_STARTUP: ${FAST_STARTUP:-false}
   # Only the dedicated bootstrap jobs install schema. In particular Django's
   # historical 0078 migration must never replay the broad ClickHouse SQL glob.
@@ -60,6 +67,8 @@ x-backend-env: &backend-env
   # Empty -> settings.py auto-generates a throwaway dev key. Set in .env for
   # persistence across restarts (generate with: python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())")
   INTEGRATION_ENCRYPTION_KEY: ${INTEGRATION_ENCRYPTION_KEY:-}
+  FI_API_SECRET_PEPPER: ${FI_API_SECRET_PEPPER:-local-dev-only-api-secret-pepper-replace-me}
+  FI_API_SECRET_PEPPERS_RETIRED: ${FI_API_SECRET_PEPPERS_RETIRED:-}
   FUTURE_AGI_VERSION: ${FUTURE_AGI_VERSION:-unknown}
   FUTURE_AGI_DEPLOYMENT_TYPE: ${FUTURE_AGI_DEPLOYMENT_TYPE:-docker}
   FUTURE_AGI_TELEMETRY_DISABLED: ${FUTURE_AGI_TELEMETRY_DISABLED:-false}
@@ -73,6 +82,8 @@ x-backend-env: &backend-env
   FUTURE_AGI_TELEMETRY_INTERVAL_HOURS: ${FUTURE_AGI_TELEMETRY_INTERVAL_HOURS:-6}
   FUTURE_AGI_TELEMETRY_TIMEOUT_SECONDS: ${FUTURE_AGI_TELEMETRY_TIMEOUT_SECONDS:-5}
   ALK_RUNNER_API_URL: ${ALK_RUNNER_API_URL:-http://backend}
+  OMEGA_EE_INTERNAL_URL: ${OMEGA_EE_INTERNAL_URL:-}
+  OMEGA_EE_INTERNAL_TOKEN: ${OMEGA_EE_INTERNAL_TOKEN:-}
   ALK_HARNESS_SANDBOX_URL: ${ALK_HARNESS_SANDBOX_URL:-}
   ALK_HARNESS_SANDBOX_TOKEN: ${ALK_HARNESS_SANDBOX_TOKEN:-}
 
@@ -82,15 +93,17 @@ x-backend-env: &backend-env
   # accepted as hosted from silently falling back to the local sandbox path.
   HARNESS_PUBLIC_BASE_URL: ${HARNESS_PUBLIC_BASE_URL:-}
   HARNESS_PROVIDER: ${HARNESS_PROVIDER:-daytona}
-  HARNESS_MAX_ARTIFACT_BYTES: ${HARNESS_MAX_ARTIFACT_BYTES:-1073741824}
+  HARNESS_MAX_ARTIFACT_BYTES: ${HARNESS_MAX_ARTIFACT_BYTES:-5368709120}
   HOSTED_SANDBOX_PROVIDER: ${HOSTED_SANDBOX_PROVIDER:-daytona}
   ALK_HOSTED_BASE_EGRESS_DOMAINS: ${ALK_HOSTED_BASE_EGRESS_DOMAINS:-}
   ALK_HOSTED_OBSERVABILITY_EXPORT_SNAPSHOTS: ${ALK_HOSTED_OBSERVABILITY_EXPORT_SNAPSHOTS:-}
   ALK_HOSTED_OBSERVABILITY_MEASURE_SNAPSHOTS: ${ALK_HOSTED_OBSERVABILITY_MEASURE_SNAPSHOTS:-}
   ALK_HOSTED_EGRESS_UNRESTRICTED: ${ALK_HOSTED_EGRESS_UNRESTRICTED:-false}
-  ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS: ${ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS:-3600}
-  ALK_HOSTED_AUTHORING_TIMEOUT: ${ALK_HOSTED_AUTHORING_TIMEOUT:-}
-  ALK_HOSTED_SANDBOX_TTL_SECONDS: ${ALK_HOSTED_SANDBOX_TTL_SECONDS:-7200}
+  # Omitted when unset so settings derive these from ALK_E2B_MAX_TTL_SECONDS and older images stay bootable.
+  ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS:
+  ALK_HOSTED_AUTHORING_TIMEOUT:
+  ALK_HOSTED_SANDBOX_TTL_SECONDS:
+  ALK_HOSTED_SANDBOX_MAX_CONCURRENT: ${ALK_HOSTED_SANDBOX_MAX_CONCURRENT:-80}
   # Long-running guests can remain healthy during a transient provider control-plane outage.
   ALK_HOSTED_PROVIDER_UNREACHABLE_GRACE_SECONDS: ${ALK_HOSTED_PROVIDER_UNREACHABLE_GRACE_SECONDS:-180}
   ALK_HOSTED_CHAT_TTL_SECONDS: ${ALK_HOSTED_CHAT_TTL_SECONDS:-1800}
@@ -114,18 +127,21 @@ x-backend-env: &backend-env
   ALK_DAYTONA_SNAPSHOT_DIGEST: ${ALK_DAYTONA_SNAPSHOT_DIGEST:-}
   ALK_DAYTONA_DOCKERFILE: ${ALK_DAYTONA_DOCKERFILE:-}
   E2B_API_KEY: ${E2B_API_KEY:-}
+  E2B_DOMAIN: ${E2B_DOMAIN:-}
   ALK_E2B_TEMPLATE_REFERENCE: ${ALK_E2B_TEMPLATE_REFERENCE:-}
   ALK_E2B_TEMPLATE_BUILD_ID: ${ALK_E2B_TEMPLATE_BUILD_ID:-}
   ALK_E2B_TEMPLATE_CPU_UNITS: ${ALK_E2B_TEMPLATE_CPU_UNITS:-4}
   ALK_E2B_TEMPLATE_MEMORY_MB: ${ALK_E2B_TEMPLATE_MEMORY_MB:-8192}
   ALK_E2B_TEMPLATE_DISK_GB: ${ALK_E2B_TEMPLATE_DISK_GB:-10}
   ALK_E2B_MAX_TTL_SECONDS: ${ALK_E2B_MAX_TTL_SECONDS:-0}
+  AGENT_FIX_E2B_TEMPLATE_REFERENCE: ${AGENT_FIX_E2B_TEMPLATE_REFERENCE:-}
 
   # LLM gateway + code sandbox + embedding service
   # Compose services must use the gateway's container port. Do not allow an
   # exported host-facing :8090 URL to override this service-to-service route.
   AGENTCC_INTERNAL_URL: http://agentcc-gateway:8080
   AGENTCC_GATEWAY_INTERNAL_URL: http://agentcc-gateway:8080
+  AGENTCC_ADMIN_URL: ${AGENTCC_ADMIN_URL:-http://agentcc-gateway:8081}
   AGENTCC_INTERNAL_API_KEY: ${AGENTCC_INTERNAL_API_KEY:-local-dev-only-shared-secret-replace-me}
   AGENTCC_WEBHOOK_SECRET: ${AGENTCC_WEBHOOK_SECRET:-}
   # Provider base URLs on private networks (a local Ollama or vLLM); the
@@ -137,6 +153,7 @@ x-backend-env: &backend-env
   AGENTCC_HARNESS_API_KEY: ${AGENTCC_HARNESS_API_KEY:-}
   AGENTCC_BASE_URL: ${AGENTCC_BASE_URL:-}
   AGENTCC_ADMIN_TOKEN: ${AGENTCC_ADMIN_TOKEN:-local-dev-only-admin-token-replace-me}
+  AGENTCC_MCP_DJANGO_SECRET: ${AGENTCC_MCP_DJANGO_SECRET:-}
   RECAPTCHA_ENABLED: ${RECAPTCHA_ENABLED:-false}
   RECAPTCHA_SECRET_KEY: ${RECAPTCHA_SECRET_KEY:-}
   MAILGUN_API_KEY: ${MAILGUN_API_KEY:-}
@@ -144,9 +161,12 @@ x-backend-env: &backend-env
   DEFAULT_FROM_EMAIL: ${DEFAULT_FROM_EMAIL:-}
   SERVER_EMAIL: ${SERVER_EMAIL:-}
   CODE_EXECUTOR_URL: http://code-executor:8060
-  # Code evals run only on code-executor. true lets them run in the worker when
-  # code-executor cannot be reached; see INSTALLATION.md before enabling.
+  # Deprecated/ignored: code evals run only on code-executor and never fall back
+  # into backend or worker processes.
   CODE_EXECUTOR_LOCAL_FALLBACK: ${CODE_EXECUTOR_LOCAL_FALLBACK:-false}
+  # Bearer token code-executor requires on every run (it gets the same value).
+  # Empty: code-executor refuses every code eval. ./bin/install writes one.
+  CODE_EXECUTOR_API_TOKEN: ${CODE_EXECUTOR_API_TOKEN:-}
   MODEL_SERVING_URL: ${MODEL_SERVING_URL:-http://serving:8080}
 
   # The setup screen probes the collector on the compose network. The
@@ -267,7 +287,9 @@ services:
   # their state and block dependants; they are never automatically restarted.
   postgres-schema-bootstrap:
     <<: &backend-bootstrap
-      image: futureagi/future-agi:${FUTURE_AGI_VERSION:-latest}
+      # x-release-please-start-version
+      image: futureagi/future-agi:${FUTURE_AGI_VERSION:-v1.66.0}
+      # x-release-please-end
       working_dir: /app/backend
       restart: "no"
     environment:
@@ -321,7 +343,8 @@ services:
   # `docker compose up -d` applies the files before the backend restarts.
   metrics-schema-bootstrap:
     <<: *backend-bootstrap
-    entrypoint: ["python", "-m", "tracer.services.derived_metrics.schema_install"]
+    entrypoint:
+      ["python", "-m", "tracer.services.derived_metrics.schema_install"]
     # --advisory: a failure is logged and exits 0, so only Metrics stays
     # unavailable (metric_schema_not_installed); the rest of the stack starts.
     command: ["--apply", "--advisory"]
@@ -341,9 +364,11 @@ services:
   # ==========================================================================
 
   frontend:
-    image: futureagi/frontend:${FRONTEND_VERSION:-latest}
+    # x-release-please-start-version
+    image: futureagi/frontend:${FRONTEND_VERSION:-v1.66.0}
+    # x-release-please-end
     ports:
-      - "${FRONTEND_PORT:-3000}:80"
+      - "${FI_UI_BIND:-127.0.0.1}:${FRONTEND_PORT:-3000}:8080"
     environment:
       # The API as browsers reach it: the backend's published port unless set.
       # Override per deployment (e.g. https://api.example.com for split-domain).
@@ -351,12 +376,24 @@ services:
       # Empty -> the sidebar "Help" entry points at the community Discord.
       # Set it to send users to your own support channel instead.
       VITE_HELP_LINK: ${VITE_HELP_LINK:-}
+      # Optional AG Grid Enterprise licence key. Empty -> the grids run on
+      # AG Grid Community (no trial watermark, no licence banner).
+      VITE_AG_GRID_LICENSE_KEY: ${VITE_AG_GRID_LICENSE_KEY:-}
+      AGENTCC_GATEWAY_PORT: ${AGENTCC_GATEWAY_PORT:-8090}
+      # Runtime Omega UI toggle and optional Console iframe URL (injected via docker-entrypoint.sh).
+      VITE_OMEGA_CONSOLE: ${VITE_OMEGA_CONSOLE:-}
+      VITE_OMEGA_CONSOLE_URL: ${VITE_OMEGA_CONSOLE_URL:-}
+      # Optional nginx upstreams for /omega/api/ and /omega/console/ (e.g. http://omega-gateway:8088).
+      OMEGA_GATEWAY_UPSTREAM: ${OMEGA_GATEWAY_UPSTREAM:-}
+      OMEGA_CONSOLE_UPSTREAM: ${OMEGA_CONSOLE_UPSTREAM:-}
     depends_on:
       - backend
     restart: unless-stopped
 
   backend:
-    image: futureagi/future-agi:${FUTURE_AGI_VERSION:-latest}
+    # x-release-please-start-version
+    image: futureagi/future-agi:${FUTURE_AGI_VERSION:-v1.66.0}
+    # x-release-please-end
     ports:
       - "${BACKEND_PORT:-8000}:80"
     env_file:
@@ -394,6 +431,10 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      # S3_ENDPOINT_URL points at minio:9000; start it with the API so a
+      # partial `up backend` does not 500 on object-storage requests.
+      minio:
+        condition: service_started
       temporal:
         condition: service_healthy
       agentcc-gateway:
@@ -407,7 +448,9 @@ services:
     restart: unless-stopped
 
   worker:
-    image: futureagi/future-agi:${FUTURE_AGI_VERSION:-latest}
+    # x-release-please-start-version
+    image: futureagi/future-agi:${FUTURE_AGI_VERSION:-v1.66.0}
+    # x-release-please-end
     env_file:
       - path: .env
         required: false
@@ -433,13 +476,17 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      minio:
+        condition: service_started
     volumes:
       - telemetry-data:/data/telemetry
     restart: unless-stopped
 
   worker-default:
     <<: &queue-worker
-      image: futureagi/future-agi:${FUTURE_AGI_VERSION:-latest}
+      # x-release-please-start-version
+      image: futureagi/future-agi:${FUTURE_AGI_VERSION:-v1.66.0}
+      # x-release-please-end
       profiles: ["workers", "all", "full"]
       env_file:
         - path: .env
@@ -459,6 +506,8 @@ services:
           condition: service_healthy
         redis:
           condition: service_healthy
+        minio:
+          condition: service_started
       restart: unless-stopped
     environment:
       <<: *backend-env
@@ -554,7 +603,9 @@ services:
     # compose is local/dev only (prod runs on k8s/helm), so default the tag
     # instead of requiring the var — avoids breaking every compose command when
     # SIMULATION_RUNNER_VERSION is unset.
-    image: futureagi/future-agi-simulation-runner:${SIMULATION_RUNNER_VERSION:-latest}
+    # x-release-please-start-version
+    image: futureagi/future-agi-simulation-runner:${SIMULATION_RUNNER_VERSION:-v1.66.0}
+    # x-release-please-end
     environment:
       <<: *backend-env
       SERVICE_TYPE: temporal-worker
@@ -616,9 +667,11 @@ services:
   # LLM gateway. Provider creds live in agentcc-gateway/config.yaml (override
   # the shipped example via AGENTCC_CONFIG_PATH).
   agentcc-gateway:
-    image: futureagi/agentcc-gateway:${AGENTCC_GATEWAY_VERSION:-latest}
+    # x-release-please-start-version
+    image: futureagi/agentcc-gateway:${AGENTCC_GATEWAY_VERSION:-v1.66.0}
+    # x-release-please-end
     ports:
-      - "${AGENTCC_GATEWAY_PORT:-8090}:8080"
+      - "${FI_GATEWAY_BIND:-127.0.0.1}:${AGENTCC_GATEWAY_PORT:-8090}:8080"
     env_file:
       - path: .env
         required: false
@@ -626,6 +679,12 @@ services:
       AGENTCC_INTERNAL_API_KEY: ${AGENTCC_INTERNAL_API_KEY:-local-dev-only-shared-secret-replace-me}
       AGENTCC_WEBHOOK_SECRET: ${AGENTCC_WEBHOOK_SECRET:-}
       AGENTCC_ADMIN_TOKEN: ${AGENTCC_ADMIN_TOKEN:-local-dev-only-admin-token-replace-me}
+      AGENTCC_MCP_DJANGO_SECRET: ${AGENTCC_MCP_DJANGO_SECRET:-}
+      # Serve admin endpoints (/-/*) on an internal-only port (not published to
+      # the host) so only services on the Compose network can reach them. Set
+      # AGENTCC_ADMIN_LISTEN_ADDR= (empty) and AGENTCC_ADMIN_URL=http://agentcc-gateway:8080
+      # in .env to opt in to serving admin endpoints on the published port.
+      AGENTCC_ADMIN_LISTEN_ADDR: ${AGENTCC_ADMIN_LISTEN_ADDR-:8081}
       # Load UI-created keys and org settings from the backend, and send
       # request logs to it (AGENTCC_WEBHOOK_SECRET, as the backend has it).
       AGENTCC_CONTROL_PLANE_URL: http://backend
@@ -643,13 +702,19 @@ services:
       AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
       AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
       GOOGLE_APPLICATION_CREDENTIALS: /app/Vertex_AI_Creds.json
+      # Optional Future AGI credentials forwarded for agentcc-gateway OTLP export.
+      FI_API_KEY: ${FI_API_KEY:-}
+      FI_SECRET_KEY: ${FI_SECRET_KEY:-}
+      FI_PROJECT_NAME: ${FI_PROJECT_NAME:-agentcc-gateway}
     volumes:
       - ./${AGENTCC_CONFIG_PATH:-agentcc-gateway/config.example.yaml}:/app/config.yaml:ro
       - ${GOOGLE_APPLICATION_CREDENTIALS:-/dev/null}:/app/Vertex_AI_Creds.json:ro
     restart: unless-stopped
 
   serving:
-    image: futureagi/serving:${SERVING_VERSION:-latest}
+    # x-release-please-start-version
+    image: futureagi/serving:${SERVING_VERSION:-v1.66.0}
+    # x-release-please-end
     ports:
       - "127.0.0.1:${SERVING_PORT:-8080}:8080"
     env_file:
@@ -657,13 +722,16 @@ services:
         required: false
     environment:
       <<: *backend-env
+      # Serving does not call code-executor; clear inherited token from
+      # *backend-env and .env so it is not exposed to the serving container.
+      CODE_EXECUTOR_API_TOKEN: ""
     depends_on:
       - backend
     restart: unless-stopped
 
-  # Requires privileged: true for nsjail namespaces — won't run on Fargate /
-  # managed platforms that disallow privileged containers. It runs whatever
-  # code it is sent, without authentication, so only this host reaches it.
+  # Non-privileged nsjail executor (uid/gid 65534, read-only root, NET_ADMIN
+  # cleared after egress init before serving, seccomp + AppArmor profiles).
+  # Requires unprivileged user namespaces and CODE_EXECUTOR_API_TOKEN bearer auth.
   # It is on the executor network alone: the backend and Temporal workers join
   # that network to call it, while Temporal, the data stores and every other
   # service are only on default. The executor network is not internal: code
@@ -671,7 +739,9 @@ services:
   # A service added in docker-compose.override.yml that calls code-executor
   # must list both networks: [default, executor].
   code-executor:
-    image: futureagi/code-executor:${CODE_EXECUTOR_VERSION:-latest}
+    # x-release-please-start-version
+    image: futureagi/code-executor:${CODE_EXECUTOR_VERSION:-v1.66.0}
+    # x-release-please-end
     ports:
       - "127.0.0.1:${CODE_EXECUTOR_PORT:-8060}:8060"
     networks: [executor]
@@ -681,7 +751,22 @@ services:
     extra_hosts:
       - "host.docker.internal:127.0.0.1"
       - "gateway.docker.internal:127.0.0.1"
-    privileged: true
+    # Network administration is available only during policy initialization.
+    cap_drop: [ALL]
+    cap_add: [NET_ADMIN]
+    user: "65534:65534"
+    read_only: true
+    security_opt:
+      - seccomp:${CODE_EXECUTOR_SECCOMP_PROFILE:-./deploy/seccomp/fa-code-executor.json}
+      - apparmor:${CODE_EXECUTOR_APPARMOR_PROFILE:-fa-code-executor}
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777
+      - /sandbox/scripts:rw,nosuid,nodev,noexec,uid=65534,gid=65534,mode=0700
+    environment:
+      # The backends send it (x-backend-env); without it every run is refused.
+      CODE_EXECUTOR_API_TOKEN: ${CODE_EXECUTOR_API_TOKEN:-}
+      CODE_EXECUTOR_EGRESS_PORTS: ${CODE_EXECUTOR_EGRESS_PORTS:-80,443}
+      CODE_EXECUTOR_INTERNAL_CIDRS: ${CODE_EXECUTOR_INTERNAL_CIDRS:-}
     deploy:
       resources:
         limits:
@@ -790,7 +875,7 @@ services:
         condition: service_healthy
 
   property-catalog-kafka-volume-init:
-    image: apache/kafka-native:4.1.0
+    image: apache/kafka:4.1.0
     user: "0:0"
     restart: "no"
     entrypoint: ["/bin/sh", "-ec"]
@@ -813,7 +898,7 @@ services:
       - fi-collector-data:/runtime
 
   property-catalog-kafka:
-    image: apache/kafka-native:4.1.0
+    image: apache/kafka:4.1.0
     hostname: property-catalog-kafka
     restart: unless-stopped
     cpus: "${PROPERTY_CATALOG_KAFKA_CPUS:-1.0}"
@@ -848,11 +933,25 @@ services:
     volumes:
       - property-catalog-kafka-data:/var/lib/kafka/data
     healthcheck:
-      test: ["CMD-SHELL", "nc -z 127.0.0.1 9092"]
+      # One Metadata (v4) request/response on the INTERNAL listener, sent from
+      # bash without starting a JVM. The broker only answers once it processes
+      # requests, and the reply must echo the correlation id (0x2a) and list at
+      # least one live broker. A kafka-topics.sh probe costs about 3 CPU-seconds
+      # per run inside this container's CPU limit and timed out on a ready
+      # broker below about 0.22 CPU.
+      test:
+        - CMD
+        - bash
+        - -c
+        - |
+          reply=$$(timeout 10 bash -c 'exec 3<>/dev/tcp/127.0.0.1/9092 &&
+            printf "\000\000\000\021\000\003\000\004\000\000\000\052\000\002hc\000\000\000\000\000" >&3 &&
+            head -c 16 <&3' | od -An -tx1 | tr -d ' \n')
+          [ "$${#reply}" -eq 32 ] && [ "$${reply:8:8}" = 0000002a ] && [ "$${reply:24:8}" != 00000000 ]
       interval: 5s
-      timeout: 5s
+      timeout: 15s
       retries: 30
-      start_period: 10s
+      start_period: 30s
     deploy:
       resources:
         limits:
@@ -915,6 +1014,10 @@ services:
       - "127.0.0.1:${FI_COLLECTOR_OTLP_HTTP_PORT:-4318}:4318"
       - "127.0.0.1:${FI_COLLECTOR_ADMIN_PORT:-9464}:9464"
     environment:
+      ID_TOKEN_SECRET: ${ID_TOKEN_SECRET:-}
+      FI_COLLECTOR_ADMIN_TOKEN: ${FI_COLLECTOR_ADMIN_TOKEN:-}
+      FI_API_SECRET_PEPPER: ${FI_API_SECRET_PEPPER:-local-dev-only-api-secret-pepper-replace-me}
+      FI_API_SECRET_PEPPERS_RETIRED: ${FI_API_SECRET_PEPPERS_RETIRED:-}
       FI_OBSERVED_CATALOG_MODE: kafka
       FI_OBSERVED_CATALOG_KAFKA_BROKERS: property-catalog-kafka:9092
       FI_OBSERVED_CATALOG_KAFKA_TOPIC: ${OBSERVED_CATALOG_KAFKA_TOPIC:-futureagi.observed-attributes.v1}
@@ -959,6 +1062,9 @@ services:
       FI_AUTH_REDIS_ADDR: redis:6379
       # Billing usage events: only Future AGI Cloud drains usage:events.
       USAGE_EVENTS_ENABLED: ${USAGE_EVENTS_ENABLED:-false}
+      # Attachments: the same switch the backend reads from .env, so LiveKit
+      # calls map to Voice exactly when the backend serves their recordings.
+      FI_ATTACHMENTS_ENABLED: ${FI_ATTACHMENTS_ENABLED:-false}
       FI_GRPC_ADDR: ":4317"
       # OTLP/HTTP receiver — needed by browser SDKs + lightweight clients.
       # `FI_HTTP_ADDR=disable` turns the listener off if you front the
@@ -966,6 +1072,9 @@ services:
       FI_HTTP_ADDR: ":4318"
       FI_ADMIN_ADDR: ":9464"
       FI_DEAD_LETTER_FILE: /var/lib/fi-collector/dead_letter.jsonl
+      # Trajectory store dedup (off, canary, on). Off in this release: the
+      # collector refuses to start otherwise.
+      FI_TRAJECTORY_DEDUP_MODE: ${FI_TRAJECTORY_DEDUP_MODE:-off}
     volumes:
       - fi-collector-data:/var/lib/fi-collector
     depends_on:
@@ -1004,6 +1113,7 @@ services:
       FI_OBSERVED_CATALOG_KAFKA_BROKERS: property-catalog-kafka:9092
       FI_OBSERVED_CATALOG_KAFKA_TOPIC: ${OBSERVED_CATALOG_KAFKA_TOPIC:-futureagi.observed-attributes.v1}
       FI_OBSERVED_CATALOG_KAFKA_GROUP: ${OBSERVED_CATALOG_KAFKA_GROUP:-futureagi.observed-attributes.consumer.v1}
+      FI_OBSERVED_CATALOG_KAFKA_RETENTION_MS: ${PROPERTY_CATALOG_KAFKA_RETENTION_MS:-259200000}
       # Also inherited by the packaged backfill command on this service.
       FI_OBSERVED_CATALOG_MAX_KEYS_PER_SPAN: ${FI_OBSERVED_CATALOG_MAX_KEYS_PER_SPAN:-128}
       FI_OBSERVED_CATALOG_MAX_ARRAY_MEMBERS_PER_SPAN: ${FI_OBSERVED_CATALOG_MAX_ARRAY_MEMBERS_PER_SPAN:-256}
@@ -1071,8 +1181,6 @@ services:
       DBNAME: ${PG_DB:-futureagi}
       ENABLE_ES: "false"
       LOG_LEVEL: info
-    ports:
-      - "127.0.0.1:${TEMPORAL_PORT:-7233}:7233"
     depends_on:
       postgres:
         condition: service_healthy
@@ -1095,13 +1203,16 @@ services:
     environment:
       TEMPORAL_ADDRESS: temporal:7233
       TEMPORAL_CORS_ORIGINS: http://localhost:3000,http://localhost:8000
+      # The UI has no sign-in: by default it shows workflows but cannot
+      # cancel, terminate, signal or reset them.
+      TEMPORAL_DISABLE_WRITE_ACTIONS: "${TEMPORAL_DISABLE_WRITE_ACTIONS:-true}"
     depends_on:
       temporal:
         condition: service_healthy
     restart: unless-stopped
 
   temporal-admin-tools:
-    image: temporalio/admin-tools
+    image: temporalio/admin-tools:1.29.7-tctl-1.18.4-cli-1.7.2
     profiles: ["observability", "all", "full"]
     environment:
       TEMPORAL_CLI_ADDRESS: temporal:7233
@@ -1196,8 +1307,8 @@ services:
     environment:
       <<: [*peerdb-catalog, *peerdb-flow-env, *peerdb-minio-env]
       PEERDB_ALLOWED_TARGETS:
-    # The pinned image includes BusyBox wget. GET /v1/version traverses the
-    # HTTP gateway and RPC handler; this is API availability, not CDC readiness.
+    # Probe peerdb-init's first catalog read with the image's BusyBox wget.
+    # The version endpoint can succeed before peerdb-server migrates the catalog.
     healthcheck:
       test:
         [
@@ -1210,7 +1321,7 @@ services:
           "off",
           "-O",
           "/dev/null",
-          "http://127.0.0.1:8113/v1/version",
+          "http://127.0.0.1:8113/v1/peers/list",
         ]
       interval: 5s
       timeout: 5s
@@ -1312,6 +1423,8 @@ services:
         condition: service_completed_successfully
       peerdb-temporal-init:
         condition: service_completed_successfully
+      peerdb-server:
+        condition: service_started
       peerdb-flow-api:
         condition: service_healthy
       peerdb-flow-worker:
@@ -1322,6 +1435,7 @@ services:
         condition: service_healthy
       clickhouse:
         condition: service_healthy
+
 
 volumes:
   telemetry-data:
