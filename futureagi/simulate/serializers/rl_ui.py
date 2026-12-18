@@ -397,6 +397,16 @@ class RlUiPassRuleListSerializer(serializers.Serializer):
     results = RlUiPassRuleRowSerializer(many=True)
 
 
+class RlUiWeightedRewardSerializer(serializers.Serializer):
+    definition = serializers.CharField()
+    value = serializers.FloatField(allow_null=True)
+    reason = serializers.CharField(allow_null=True, required=False)
+    partial_cap = serializers.FloatField(allow_null=True, required=False)
+    progress = serializers.DictField(required=False)
+    sub_goals = serializers.DictField(required=False)
+    score = serializers.DictField(required=False)
+
+
 class RlUiAttemptRowSerializer(serializers.Serializer):
     attempt_ref = serializers.CharField()
     kind = serializers.CharField()
@@ -407,6 +417,8 @@ class RlUiAttemptRowSerializer(serializers.Serializer):
     title = serializers.CharField()
     result = serializers.CharField()
     reward = serializers.FloatField(allow_null=True)
+    weighted_reward = RlUiWeightedRewardSerializer(allow_null=True, required=False)
+    weighted_reward_definition = serializers.CharField(allow_null=True, required=False)
     status = serializers.CharField()
     not_scored_reason = serializers.CharField(allow_null=True)
     steps = serializers.IntegerField()
@@ -448,6 +460,8 @@ class RlUiAttemptDetailSerializer(serializers.Serializer):
     result = serializers.CharField()
     reward = serializers.FloatField(allow_null=True)
     reward_version = serializers.CharField(allow_null=True)
+    weighted_reward = RlUiWeightedRewardSerializer(allow_null=True, required=False)
+    weighted_reward_definition = serializers.CharField(allow_null=True, required=False)
     credits = serializers.CharField(allow_null=True)
     round = serializers.IntegerField(allow_null=True)
     checkpoint = serializers.CharField(allow_null=True)
