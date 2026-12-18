@@ -23,9 +23,9 @@ from model_hub.models.experiments import ExperimentRun, ExperimentRunItem
 from model_hub.services.experiment_run_writes import (
     _RUN_KEY,
     RunWriteError,
-    _bindings,
     _canonical,
 )
+from model_hub.services.persisted_run_comparison import _bindings
 from model_hub.services.results_root_causes import (
     pass_rule_keys,
     pinned_score_passes,
