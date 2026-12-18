@@ -70,7 +70,11 @@ import {
 } from "./connection-cleanup";
 import { connectorHref, CUSTOM_SERVER_HREF } from "../links";
 import { noticeRole, noticeSeverity } from "../notify";
-import { formatManagedPrice, resolveManagedPricing } from "../managed-pricing";
+import {
+  formatManagedPrice,
+  MANAGED_PRICE_UNAVAILABLE_LABEL,
+  resolveManagedPricing,
+} from "../managed-pricing";
 import {
   markSaidAtDisconnect,
   markSignInResume,
@@ -260,10 +264,13 @@ function Details({
   const serverUrl = docs?.endpoint ? docs.url : null;
   const serverAddress = serverUrl || provider?.url_template;
   const reference = server?.catalog_ref || provider?.catalog_ref;
-  const managedPricing = isManagedInstantApp(app)
+  const managedInstant = isManagedInstantApp(app);
+  const managedPricing = managedInstant
     ? resolveManagedPricing(app, provider)
     : null;
-  const managedPriceLabel = formatManagedPrice(managedPricing);
+  const managedPriceLabel = managedInstant
+    ? formatManagedPrice(managedPricing) || MANAGED_PRICE_UNAVAILABLE_LABEL
+    : null;
   return (
     <DetailSection title="Details">
       <Box>
