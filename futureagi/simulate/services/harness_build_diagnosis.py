@@ -176,6 +176,13 @@ _CODE_OWNER_CODES = frozenset(
     }
 )
 
+_UNSUPPORTED_RUNTIME_CODES = frozenset(
+    {
+        "runtime_bun_toolchain_missing",
+        "runtime_unsupported",
+    }
+)
+
 _CONFIG_OWNER_CODES = frozenset(
     {
         "credential_unavailable",
@@ -318,6 +325,38 @@ def diagnose_build_failure(
             "evidence_excerpt": secret_excerpt,
             "cause": cause or None,
             "code": "generated_runtime_secret_material_detected",
+        }
+
+    if code in _UNSUPPORTED_RUNTIME_CODES or cause in _UNSUPPORTED_RUNTIME_CODES:
+        is_bun = (
+            code == "runtime_bun_toolchain_missing"
+            or cause == "runtime_bun_toolchain_missing"
+        )
+        return {
+            "owner": "environment",
+            "title": (
+                "Bun runtime is not supported in hosted sandboxes"
+                if is_bun
+                else "Unsupported agent runtime"
+            ),
+            "message": _sanitize_excerpt(
+                raw_message
+                or (
+                    "Hosted build sandboxes currently ship Python and Node.js only; "
+                    "the Bun runtime is not available."
+                    if is_bun
+                    else "This repository requires a runtime that is not supported in hosted build sandboxes."
+                ),
+                secrets,
+            )[:500],
+            "action_hint": (
+                "Use a Python or Node.js runtime (with npm, pnpm, or yarn) and rebuild."
+                if is_bun
+                else "Use a supported Python or Node.js runtime and rebuild."
+            ),
+            "evidence_excerpt": None,
+            "cause": cause or None,
+            "code": code or cause,
         }
 
     if code == "agent_type_unsupported":
