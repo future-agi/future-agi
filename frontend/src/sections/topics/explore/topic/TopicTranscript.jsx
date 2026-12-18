@@ -38,6 +38,10 @@ const OUTCOMES = {
   unclear: ["Unclear", "default"],
 };
 const ROLES = { user: "User", agent: "Agent", tool: "Tool" };
+// A conversation whose text is stored but can't be read in full
+// (`content_unavailable`): it says so, never shows a part of it, and keeps
+// its reading's summary.
+const UNAVAILABLE_TEXT = "This conversation's text can't be shown.";
 const DAYS_SHOWN = 14;
 const WEEK = 7;
 
@@ -386,6 +390,17 @@ export default function TopicTranscript({
                   </Typography>
                 </Box>
               ))}
+            </Stack>
+          ) : data?.content_unavailable ? (
+            <Stack gap={0.5}>
+              <Typography variant="s1" fontWeight={600}>
+                {UNAVAILABLE_TEXT}
+              </Typography>
+              {data.summary && (
+                <Typography variant="s1" color="text.secondary">
+                  {data.summary}
+                </Typography>
+              )}
             </Stack>
           ) : (
             <Typography variant="s1">

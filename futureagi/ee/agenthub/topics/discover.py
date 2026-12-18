@@ -675,9 +675,15 @@ def discover(
     for start in range(0, len(session_ids), LOAD_BATCH):
         batch = session_ids[start : start + LOAD_BATCH]
         loaded.update(load_units(project_id, unit, batch, redact_pii=redact_pii))
-    retained = [
-        unit_text for unit_text in loaded.values() if _retained(unit_text, cutoff)
+    # A unit whose full content could not be read (lost or corrupt
+    # deduplicated items, the kill switch) has no text and no arrival: it is
+    # counted on its own, before the retention check would call it expired.
+    readable = [
+        unit_text
+        for unit_text in loaded.values()
+        if not getattr(unit_text, "content_unavailable", False)
     ]
+    retained = [unit_text for unit_text in readable if _retained(unit_text, cutoff)]
     order = {session_id: index for index, session_id in enumerate(session_ids)}
     sessions = sorted(
         (unit_text for unit_text in retained if unit_text.content.strip()),
@@ -717,12 +723,19 @@ def discover(
             result["vectors"][lens["id"]] = vectors
     if keep:
         result["readings"] = readings
+    # Why sampled units were not summarised, by count (never their text):
+    # nothing was loaded for them, their full content could not be read,
+    # they are past retention, they have no readable text, or the read
+    # failed.
     logger.info(
         "topics_discovered",
         project_id=str(project_id),
         unit=unit,
         sampled=len(session_ids),
-        expired=len(loaded) - len(retained),
+        not_loaded=max(0, len(session_ids) - len(loaded)),
+        content_unavailable=len(loaded) - len(readable),
+        expired=len(readable) - len(retained),
+        no_text=len(retained) - len(sessions),
         summarised=len(readings),
         failed=failed,
         topics=len(result["topics"]),

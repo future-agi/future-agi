@@ -1373,4 +1373,48 @@ describe("a dot read over the map", () => {
     ).toBeInTheDocument();
     transcript.read = { data: null, isLoading: false };
   });
+
+  it("says a conversation whose text can't be read can't be shown", () => {
+    transcript.read = {
+      isLoading: false,
+      data: {
+        topic: { id: "Refunds", name: "Refunds", lens: "want" },
+        turns: [],
+        text_missing: true,
+        content_unavailable: true,
+        reading: { asked: "", did: "", quotes: ["Where is my refund?"] },
+        links: {},
+      },
+    };
+    reader();
+    expect(
+      screen.getByText("This conversation's text can't be shown."),
+    ).toBeInTheDocument();
+    expect(screen.getByText("“Where is my refund?”")).toBeInTheDocument();
+    // Never the words for a conversation that is gone, nor a retry.
+    expect(screen.queryByText(/no longer stored/)).toBeNull();
+    expect(screen.queryByText("No retained transcript")).toBeNull();
+    expect(screen.queryByText("Conversation unavailable")).toBeNull();
+    transcript.read = { data: null, isLoading: false };
+  });
+
+  it("shows no quote heading when nothing was quoted", () => {
+    transcript.read = {
+      isLoading: false,
+      data: {
+        topic: null,
+        turns: [],
+        text_missing: true,
+        content_unavailable: true,
+        reading: null,
+        links: {},
+      },
+    };
+    reader();
+    expect(
+      screen.getByText("This conversation's text can't be shown."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Quoted from it/)).toBeNull();
+    transcript.read = { data: null, isLoading: false };
+  });
 });

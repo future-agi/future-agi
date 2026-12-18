@@ -285,9 +285,16 @@ def ask_and_reply(turns: list[dict]) -> tuple[str, str, int | None]:
 
 
 def load_turns(project_id, unit: str, unit_ids) -> dict[str, dict]:
-    """Each readable unit's text: ``{unit_id: {content, trace_ids, time}}``,
-    keyed by the canonical unit id. ``{}`` when this edition has no unit
-    loaders. A failed read raises; callers decide what to show."""
+    """Each readable unit's text: ``{unit_id: {content, trace_ids, time,
+    content_unavailable}}``, keyed by the canonical unit id. ``{}`` when this
+    edition has no unit loaders. A failed read raises; callers decide what
+    to show.
+
+    A unit whose stored text exists but whose full content could not be
+    read (lost or corrupt trajectory items, the kill switch) is kept, with
+    no content and ``content_unavailable`` set, so a caller can say its text
+    can't be shown rather than that it is gone; it never carries a preview.
+    A unit with no readable text at all is left out."""
     ids = [str(unit_id) for unit_id in unit_ids or [] if unit_id]
     if not ids:
         return {}
@@ -299,14 +306,16 @@ def load_turns(project_id, unit: str, unit_ids) -> dict[str, dict]:
     loaded = loader(str(project_id), ids) or {}
     out: dict[str, dict] = {}
     for unit_id, text in loaded.items():
-        content = getattr(text, "content", "") or ""
-        if not content.strip():
+        unavailable = bool(getattr(text, "content_unavailable", False))
+        content = "" if unavailable else getattr(text, "content", "") or ""
+        if not (unavailable or content.strip()):
             continue
         metrics = getattr(text, "metrics", None) or {}
         out[canonical_unit_id(unit, unit_id)] = {
             "content": content,
             "trace_ids": [str(t) for t in metrics.get("source_trace_ids") or [] if t],
             "time": getattr(text, "time", None),
+            "content_unavailable": unavailable,
         }
     return out
 

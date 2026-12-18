@@ -336,27 +336,49 @@ def pairs_query(
     return sql, params
 
 
-def transcript_query(project_id, start, end, trace_ids) -> tuple[str, dict]:
+def transcript_query(
+    project_id, start, end, trace_ids, *, refs: bool = False
+) -> tuple[str, dict]:
     """The first ``MAX_TRANSCRIPT_SPANS`` live LLM and tool spans of each of
     ``trace_ids`` in the window, in start order: per span its ``trace_id``,
     ``observation_type``, the session it records (``trace_session_id``, or
     NULL) and the first ``MAX_TEXT_CHARS`` characters of its input
     (``input_text``) and output (``output_text``). Each span is read by its
     newest stored copy, as in the other reads, and kept when that copy is in
-    the window and live."""
+    the window and live.
+
+    With ``refs`` (the trajectory read state projects the pointer columns),
+    each text is a content ref (``trajectory_refs.content_ref_sql``) around
+    that same cut, with the span's pointers: on a deduplicated span the
+    stored text is only a preview, and the caller rebuilds the cut from the
+    span's items (``pairs``). Without, the statement names no pointer column,
+    exactly as before the store existed."""
     params = _params(project_id, start, end)
     params["trace_ids"] = tuple(str(trace) for trace in trace_ids)
     params["chars"] = MAX_TEXT_CHARS
     params["spans"] = MAX_TRANSCRIPT_SPANS
+    input_text = "substringUTF8(input, 1, %(chars)s)"
+    output_text = "substringUTF8(output, 1, %(chars)s)"
+    pointers = ""
+    if refs:
+        from tracer.services.clickhouse.v2.trajectory_refs import content_ref_sql
+
+        input_text = content_ref_sql("input", text_sql=input_text)
+        output_text = content_ref_sql("output", text_sql=output_text)
+        pointers = (
+            ",\n            project_id, payload_encoding, payload_envelope,"
+            " item_scope_id, input_item_hashes, output_item_hashes,"
+            " tool_def_hashes, created_at"
+        )
     # PREWHERE keeps the input and output columns, the widest of a span, to
     # the granules that hold the two traces.
     sql = f"""
     SELECT trace_id, observation_type, trace_session_id,
-        substringUTF8(input, 1, %(chars)s) AS input_text,
-        substringUTF8(output, 1, %(chars)s) AS output_text
+        {input_text} AS input_text,
+        {output_text} AS output_text
     FROM (
         SELECT trace_id, id, start_time, observation_type, trace_session_id,
-            input, output, is_deleted
+            input, output, is_deleted{pointers}
         FROM spans
         PREWHERE {_SCAN}
           AND trace_id IN %(trace_ids)s

@@ -234,7 +234,9 @@ def _example_cards(project, unit: str, facts: list) -> list[dict]:
     cards = []
     for fact in facts:
         text = loaded.get(transcript.canonical_unit_id(unit, fact.unit_id))
-        if not text:
+        if not text or not text.get("content"):
+            # No text, or text whose full content can't be read now: the
+            # card keeps its reading's words, never a preview.
             cards.append(example_card(fact))
             continue
         turns = transcript.parse_turns(
@@ -457,9 +459,12 @@ class TopicTranscriptView(TopicsLicenseRequired, APIView):
             else None
         )
         # The conversation's text is no longer stored (or was never kept):
-        # the drawer reads what its reading recorded instead of nothing.
+        # the drawer reads what its reading recorded instead of nothing. A
+        # text that is stored but whose full content can't be read is said
+        # so (``content_unavailable``): it can't be shown, it isn't gone.
         text = text or {}
         missing = not text.get("content")
+        unavailable = bool(text.get("content_unavailable"))
         turns: list[dict] = []
         if not missing:
             turns = transcript.parse_turns(
@@ -483,6 +488,7 @@ class TopicTranscriptView(TopicsLicenseRequired, APIView):
                     project.id, unit, unit_id, started_at, text.get("trace_ids")
                 ),
                 "text_missing": missing,
+                "content_unavailable": unavailable,
                 "reading": reading,
             }
         )
