@@ -295,7 +295,7 @@ export function createGateway({
   config = loadConfig(),
   fetchImpl = globalThis.fetch,
   rateLimiter,
-  apiKeyPreExchangeLimiter = createApiKeyDigestLimiter(),
+  apiKeyPreExchangeLimiter,
   apiKeyIdentityCache = new Map(),
   exporter,
   log = defaultLog,
@@ -356,13 +356,21 @@ export function createGateway({
     maxPerKeyBytes: maxWorkspaceJsonBufferedBytes,
   });
   const proxyWarningState = { warned: false };
+  const preExchangeLimiter =
+    apiKeyPreExchangeLimiter !== undefined
+      ? apiKeyPreExchangeLimiter
+      : createApiKeyDigestLimiter({
+          maxEntries: config.apiKeyDigestLimit?.maxEntries,
+          capacity: config.apiKeyDigestLimit?.capacity,
+          perSecond: config.apiKeyDigestLimit?.perSecond,
+        });
   // One exchange per cold key at a time: concurrent first calls wait for it, then go
   // through the cached pre-limit instead of each paying an exchange.
   const apiKeyIdentityInflight = new Map();
   const deps = {
     apiKeyIdentityCache,
     apiKeyIdentityInflight,
-    apiKeyPreExchangeLimiter,
+    apiKeyPreExchangeLimiter: preExchangeLimiter,
     config,
     fetchImpl,
     limiter,
@@ -1084,24 +1092,45 @@ async function handle(
     return product.ok ? null : product;
   };
   let apiKeyDigest = null;
+  let credentialDigest = null;
+  let digestLimitTaken = null;
   let finishColdExchange = null;
+  const refundDigestLimit = () => {
+    if (!digestLimitTaken) return;
+    const taken = digestLimitTaken;
+    digestLimitTaken = null;
+    apiKeyPreExchangeLimiter?.refund?.(taken.digest, {
+      rateClass: taken.rateClass,
+      limit: taken.limit,
+    });
+  };
   if (presented.kind === "api-key") {
-    const credentialDigest = hashApiKeyCredential(
+    credentialDigest = hashApiKeyCredential(
       presented.apiKey,
       presented.secretKey,
     );
-    const preExchangeDigestLimit =
-      apiKeyPreExchangeLimiter?.take(credentialDigest);
+    const routeLimit = limitDescriptor(rateClass);
+    const preExchangeDigestLimit = apiKeyPreExchangeLimiter?.take(
+      credentialDigest,
+      { rateClass, limit: routeLimit },
+    );
     if (preExchangeDigestLimit && !preExchangeDigestLimit.allowed) {
       return refuse({
         status: 429,
         error: "omega_rate_limited",
         reason: "rate_limited",
-        rateClass: "api-key-exchange",
-        limit: preExchangeDigestLimit.limit,
+        rateClass: preExchangeDigestLimit.rateClass || rateClass,
+        limit: preExchangeDigestLimit.limit ?? routeLimit,
         plan: preExchangeDigestLimit.plan || "default",
         retryAfterSeconds: preExchangeDigestLimit.retryAfterSeconds,
       });
+    }
+    if (preExchangeDigestLimit?.allowed) {
+      digestLimitTaken = {
+        digest: credentialDigest,
+        rateClass,
+        limit: routeLimit,
+      };
     }
     apiKeyDigest = apiKeyCacheKey(presented, request);
     let cached = getCachedApiKeyIdentity(apiKeyIdentityCache, apiKeyDigest);
@@ -1170,17 +1199,26 @@ async function handle(
         : await mint();
     if (apiKeyDigest && credential.token) {
       setCachedApiKeyIdentity(apiKeyIdentityCache, apiKeyDigest, credential.claims);
+      if (credentialDigest) {
+        const plan =
+          typeof credential.claims.plan === "string" && credential.claims.plan
+            ? credential.claims.plan
+            : "default";
+        apiKeyPreExchangeLimiter?.rememberPlan?.(credentialDigest, plan);
+      }
     }
   } finally {
     finishColdExchange?.();
   }
   if (!credential.token) {
+    if (preLimitedIdentity) refundDigestLimit();
     await refundPreLimit();
     return refuse(credential);
   }
   knownClaims = credential.claims;
   const closed = productWall(credential.claims);
   if (closed) {
+    refundDigestLimit();
     await refundPreLimit();
     return refuse(closed);
   }
@@ -1192,11 +1230,15 @@ async function handle(
     sessionOnly,
   );
   if (humanOnly) {
+    refundDigestLimit();
     await refundPreLimit();
     return refuse(humanOnly);
   }
   const refusal = await admit(credential.claims);
-  if (refusal) return refuse(refusal);
+  if (refusal) {
+    if (refusal.status === 403) refundDigestLimit();
+    return refuse(refusal);
+  }
   // Proven, admitted to the product and limited like any request; never read or forwarded.
   if (decision.route.hiddenBy !== undefined) return respondHidden();
   const got = await read(credential.claims);
