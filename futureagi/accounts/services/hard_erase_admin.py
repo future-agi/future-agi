@@ -1,8 +1,8 @@
 """Truthful admin refusal without replacing Django's permission checks."""
 
-from django.db import router, transaction
 from typing import Any
 
+from django.db import router, transaction
 from django.http import HttpResponseForbidden
 
 from accounts.services.hard_erase import HardEraseRefused

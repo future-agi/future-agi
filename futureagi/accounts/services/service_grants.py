@@ -82,7 +82,7 @@ def publish_grant_revocation(jti):
             client.publish("fi:auth:revoke", "grant:" + jti)
         finally:
             client.close()
-    except Exception:
+    except (redis.RedisError, OSError):
         logger.warning("grant_invalidation_pending", grant_id=jti)
 
 

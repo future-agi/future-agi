@@ -1,5 +1,8 @@
 """Admission for gateway-originated eval requests; no cached eligibility."""
 
+import importlib
+from typing import Any
+
 from django.db.models import Q
 from django.utils import timezone
 
@@ -8,9 +11,8 @@ from accounts.services.envelope_keys import pair_keys
 from accounts.services.envelope_principals import live_person
 from accounts.services.envelope_store import DurableNonceStore
 from agentcc.models.api_key import AgentccAPIKey
-
-import importlib
-from typing import Any
+from tfc.routers import primary_required
+from tfc.service_envelope import EnvelopeRejected, verify_grant, verify_request
 
 
 def _revocation_authority() -> tuple[type[Exception], Any]:
@@ -29,9 +31,6 @@ def _revocation_authority() -> tuple[type[Exception], Any]:
 
 RevocationAuthorityUnavailable, credential_is_revoked = _revocation_authority()
 
-
-from tfc.routers import primary_required
-from tfc.service_envelope import EnvelopeRejected, verify_grant, verify_request
 
 EVAL_ROUTE = "/sdk/api/v1/eval/"
 

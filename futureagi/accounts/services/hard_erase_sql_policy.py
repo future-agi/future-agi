@@ -7,8 +7,8 @@ outside application enforcement; ordinary ORM writes do not acquire lifecycle lo
 
 import json
 import re
-from typing import Any
 from pathlib import Path
+from typing import Any
 
 from accounts.services.hard_erase_sql_lex import _lex
 

@@ -9,10 +9,10 @@ its transaction-bound erase authority. New connections inherit the raw guard.
 import sys
 from contextlib import contextmanager
 from contextvars import ContextVar
-from types import FrameType
-from typing import Any
 from functools import wraps
 from threading import Lock
+from types import FrameType
+from typing import Any
 
 from django.apps import apps
 from django.db import connections, models
@@ -41,8 +41,7 @@ from accounts.services.hard_erase_sql_policy import (
 )
 
 _SQL_AUTH: ContextVar[Any] = ContextVar("hard_erase_sql_authority", default=None)
-_installed = False
-_TABLES: frozenset[str] = frozenset()
+_SQL_STATE: dict[str, Any] = {"installed": False, "tables": frozenset()}
 _TABLES_LOCK = Lock()
 _original_raw_delete = models.QuerySet._raw_delete
 
@@ -106,7 +105,7 @@ def guard_execute(execute, sql, params, many, context):
         return execute(sql, params, many, context)
     authority = _SQL_AUTH.get()
     try:
-        mutations = protected_mutations(sql, _TABLES)
+        mutations = protected_mutations(sql, _SQL_STATE["tables"])
     except ValueError as exc:
         _refuse(str(exc))
     if mutations:
@@ -165,7 +164,6 @@ def _protect_prepared_model(sender, **kwargs):
     when the owner itself is prepared. Historical migration registries must not
     add obsolete names to the live policy. No per-save ORM hook is installed.
     """
-    global _TABLES
     if sender._meta.apps is not apps:
         return
     candidates = [sender]
@@ -182,7 +180,7 @@ def _protect_prepared_model(sender, **kwargs):
         # Publish immutable snapshots: readers never iterate a mutating set, and
         # concurrent late model preparation cannot lose another table addition.
         with _TABLES_LOCK:
-            _TABLES = _TABLES | tables
+            _SQL_STATE["tables"] = _SQL_STATE["tables"] | tables
 
 
 # Subscribe before the initial census. Models loaded by later AppConfig.ready
@@ -195,10 +193,9 @@ class_prepared.connect(
 
 
 def install_sql_guard():
-    global _installed, _TABLES
-    if _installed:
+    if _SQL_STATE["installed"]:
         return
-    _TABLES = frozenset(
+    _SQL_STATE["tables"] = frozenset(
         model._meta.db_table.lower()
         for model in protected_models(apps.get_models(include_auto_created=True))
     )
@@ -216,4 +213,4 @@ def install_sql_guard():
     install_cursor_guard(CursorWrapper, qualify_driver)
     models.QuerySet._raw_delete = guarded_raw_delete  # type: ignore[method-assign]
     install_migration_guard(MigrationExecutor)
-    _installed = True
+    _SQL_STATE["installed"] = True

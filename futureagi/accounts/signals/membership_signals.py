@@ -12,6 +12,7 @@ from threading import local as _thread_local
 from typing import Any
 
 import structlog
+from django.core.exceptions import ObjectDoesNotExist
 from django.db import connection as _db_connection
 from django.db.models import Model, Q
 from django.db.models.signals import post_delete, post_save, pre_delete, pre_save
@@ -54,7 +55,7 @@ def _workspace_org_being_deleted(membership) -> bool:
         return False
     try:
         organization_id = membership.workspace.organization_id
-    except Exception:
+    except (ObjectDoesNotExist, AttributeError):
         return True
     return _organization_being_deleted(organization_id)
 

@@ -8,9 +8,9 @@ and never permits QuerySet._raw_delete or disables the ordinary cursor guard.
 """
 
 from contextvars import ContextVar
-from typing import Any
 from functools import wraps
 from threading import get_ident
+from typing import Any, cast
 
 from django.db import connections
 from django.utils.connection import ConnectionProxy
@@ -55,7 +55,7 @@ def _migration_call(method):
             scope.active = False
             _MIGRATION.reset(token)
 
-    setattr(execute, "_hard_erase_migration", True)
+    cast(Any, execute)._hard_erase_migration = True
     return execute
 
 

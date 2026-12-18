@@ -16,9 +16,9 @@ Aliases other than default refuse: legacy receivers have not qualified alias saf
 
 from contextlib import contextmanager
 from contextvars import ContextVar
-from typing import Any
 from functools import reduce
 from operator import or_
+from typing import Any, cast
 
 from django.core.exceptions import PermissionDenied
 from django.db import DEFAULT_DB_ALIAS, models, transaction
@@ -41,7 +41,7 @@ from accounts.services.hard_erase_sql import (
 _SCOPE: ContextVar[Any] = ContextVar("hard_erase_scope", default=None)
 _original_delete = Collector.delete
 _original_collect = Collector.collect
-_installed = False
+_GUARD_STATE = {"installed": False}
 _IDENTITY = {"accounts.user", "accounts.organization"}
 
 
@@ -95,7 +95,7 @@ def _root_fields(model):
     fields other models' foreign keys reference (the Collector's lookups)."""
     fields = list(projection(model))
     for relation in get_candidate_relations_to_delete(model._meta):
-        for referenced in getattr(relation, "field").foreign_related_fields:
+        for referenced in cast(Any, relation).field.foreign_related_fields:
             if referenced.attname not in fields:
                 fields.append(referenced.attname)
     return fields
@@ -354,11 +354,10 @@ def guarded_delete(self):
 
 def install_hard_erase_guard():
     """One process-wide boundary, including previously imported Collector aliases."""
-    global _installed
-    if not _installed:
+    if not _GUARD_STATE["installed"]:
         Collector.related_objects = unfiltered_related_objects  # type: ignore[method-assign]
         Collector.collect = remember_roots  # type: ignore[method-assign]
         Collector.delete = guarded_delete  # type: ignore[method-assign]
         models.QuerySet._raw_delete = guarded_raw_delete  # type: ignore[method-assign]
         install_sql_guard()
-        _installed = True
+        _GUARD_STATE["installed"] = True

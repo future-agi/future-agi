@@ -7,9 +7,9 @@ All callsite coordinates and statement bytes must match; no executemany permit.
 """
 
 import sys
-from types import FrameType
 from hashlib import sha256
 from pathlib import Path
+from types import FrameType
 
 ROOT = Path(__file__).resolve().parents[2]
 SQL_EXCEPTIONS = (

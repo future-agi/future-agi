@@ -11,8 +11,8 @@ are the accepted session residual; this is not database-side enforcement.
 
 from contextlib import contextmanager
 from contextvars import ContextVar
-from typing import Any
 from hashlib import blake2b
+from typing import Any
 from uuid import UUID
 
 from django.db import connections, transaction

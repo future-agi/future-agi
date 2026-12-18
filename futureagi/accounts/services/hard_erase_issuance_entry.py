@@ -7,8 +7,8 @@ before entering the writer, rather than extending a live transaction's lock set.
 
 from contextlib import contextmanager
 from contextvars import ContextVar
-from typing import Any
 from functools import wraps
+from typing import Any
 from uuid import uuid4
 
 from accounts.services.hard_erase_lifecycle import identity_keys, lifecycle_lock

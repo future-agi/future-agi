@@ -6,6 +6,7 @@ than letting a second lexer guess where an executable statement starts.
 """
 
 import re
+from functools import partial
 from typing import Any
 
 import sqlparse
@@ -134,6 +135,14 @@ def statements(sql):
     return [text for text in result if text.strip()], literals
 
 
+def _replace_unicode_escape(escape: str, match: re.Match[str]) -> str:
+    return (
+        escape
+        if match.group(1) == escape
+        else chr(int(str(match.group(1)).lstrip("+"), 16))
+    )
+
+
 def unicode_identifiers(out, literals):
     """Normalize U& identifiers, including PostgreSQL's optional UESCAPE."""
     normalized = []
@@ -161,11 +170,7 @@ def unicode_identifiers(out, literals):
                 + r"(\+[0-9a-fA-F]{6}|[0-9a-fA-F]{4}|"
                 + re.escape(escape)
                 + ")",
-                lambda match: (
-                    escape
-                    if match.group(1) == escape
-                    else chr(int(str(match.group(1)).lstrip("+"), 16))
-                ),
+                partial(_replace_unicode_escape, escape),
                 value,
             )
             normalized.append((value, True))
