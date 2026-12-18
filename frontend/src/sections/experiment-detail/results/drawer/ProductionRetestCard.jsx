@@ -73,17 +73,15 @@ export default function ProductionRetestCard({ row, run, metrics }) {
                 direction="row"
                 gap={1}
                 data-failing={idx === turn.n - 1 ? "true" : undefined}
-                sx={(theme) => ({
+                sx={{
                   px: 0.75,
                   py: 0.5,
                   borderRadius: 0.5,
                   borderLeft: "3px solid",
                   borderColor:
-                    idx === turn.n - 1 ? "error.main" : "transparent",
-                  bgcolor: failing
-                    ? `${theme.palette.error.main}0f`
-                    : "transparent",
-                })}
+                    idx === turn.n - 1 ? "status.danger.fg" : "transparent",
+                  bgcolor: failing ? "status.danger.bg" : "transparent",
+                }}
               >
                 <Typography
                   typography="s3"

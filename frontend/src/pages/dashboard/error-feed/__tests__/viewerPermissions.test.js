@@ -20,6 +20,32 @@ describe("canTriageErrorFeed", () => {
     ).toBe(false);
   });
 
+  it("denies an org Member who is workspace_viewer even though user-info reports the effective wsLevel 3", () => {
+    // user-info ws_level is max(org level, workspace level), so a Member (3)
+    // with a viewer membership (1) arrives as wsLevel 3.
+    expect(
+      canTriageErrorFeed({
+        organization: { currentOrganizationRole: "Member", orgLevel: 3 },
+        workspace: { currentWorkspaceRole: "workspace_viewer", wsLevel: 3 },
+      }),
+    ).toBe(false);
+
+    expect(
+      canTriageErrorFeed({
+        organization: { currentOrganizationRole: null, orgLevel: null },
+        workspace: { currentWorkspaceRole: null, wsLevel: null },
+        auth: {
+          wsLevel: 3,
+          user: {
+            organization_role: "Member",
+            default_workspace_role: "workspace_viewer",
+            ws_level: 3,
+          },
+        },
+      }),
+    ).toBe(false);
+  });
+
   it("denies when wsLevel is 1 without role string", () => {
     expect(
       canTriageErrorFeed({

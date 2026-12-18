@@ -64,7 +64,6 @@ export function dsFoundation(theme) {
           "&::placeholder": placeholder,
         },
         inputSizeSmall: { padding: "6px 10px" },
-        inputMultiline: { padding: 0 },
       },
     },
     MuiInputLabel: { styleOverrides: { outlined: { "&&&": type.label_md } } },

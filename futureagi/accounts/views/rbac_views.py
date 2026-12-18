@@ -956,6 +956,40 @@ class InviteCreateAPIView(APIView):
         return target_user
 
 
+def invite_account_from_another_org(
+    organization, inviter, address, org_level, workspace_access, *, below_admin
+):
+    """Offer ``organization`` to an address whose account is in another one.
+
+    For the legacy workspace invite paths: the address gets the same invite as
+    on POST /accounts/organization/invite/, a pending OrganizationInvite,
+    memberships here that wait for its accept, and the invite email after
+    commit. The account's own organization and its memberships there are not
+    changed. Returns True when the account was already a member here, False
+    when it was invited. Raises InviteAddressRefused when the address cannot be
+    offered, with the same message whatever the reason.
+    """
+    try:
+        key, account = _invite_target(address, organization, inviter)
+        outcome = InviteCreateAPIView()._invite_one(
+            organization,
+            inviter,
+            org_level,
+            workspace_access,
+            key,
+            address,
+            account,
+            below_admin,
+        )
+    except (_SelfInviteRefused, InviteGrantRefused) as exc:
+        raise InviteAddressRefused from exc
+    if outcome is None:
+        # Below org Admin, a membership removed here is not restored.
+        raise InviteAddressRefused
+    _message, already_member = outcome
+    return already_member
+
+
 class InviteResendAPIView(APIView):
     """
     POST /accounts/organization/invite/resend/
@@ -1815,6 +1849,7 @@ class MemberRemoveAPIView(APIView):
             revoke_user_sessions_in_atomic,
         )
 
+        created_gateway_keys: list[dict[str, str]] = []
         try:
             with transaction.atomic():
                 # Last owner guard: the target's account and the legacy Owner
@@ -1876,6 +1911,17 @@ class MemberRemoveAPIView(APIView):
                             transaction.on_commit(
                                 partial(publish_key_revocation, api_key, secret_key)
                             )
+                    from accounts.services.gateway_key_refs import (
+                        revoke_member_gateway_keys_in_atomic,
+                        revoke_member_mcp_oauth_grants,
+                    )
+
+                    created_gateway_keys = revoke_member_gateway_keys_in_atomic(
+                        organization, target_account.id
+                    )
+                    revoke_member_mcp_oauth_grants(
+                        target_account.id, organization_id=organization.id
+                    )
                     audit_role = target_account.organization_role or "Member"
                     audit_level: int | None = legacy_target_level
                 else:
@@ -1965,6 +2011,18 @@ class MemberRemoveAPIView(APIView):
                                     partial(publish_key_revocation, api_key, secret_key)
                                 )
 
+                    from accounts.services.gateway_key_refs import (
+                        revoke_member_gateway_keys_in_atomic,
+                        revoke_member_mcp_oauth_grants,
+                    )
+
+                    created_gateway_keys = revoke_member_gateway_keys_in_atomic(
+                        organization, target_membership.user_id
+                    )
+                    revoke_member_mcp_oauth_grants(
+                        target_membership.user_id, organization_id=organization.id
+                    )
+
                     audit_role = target_membership.role
                     audit_level = target_membership.level
         except SessionCacheUnavailableError:
@@ -1978,12 +2036,6 @@ class MemberRemoveAPIView(APIView):
                 },
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
-
-        from accounts.services.gateway_key_refs import (
-            list_member_created_gateway_keys,
-        )
-
-        created_gateway_keys = list_member_created_gateway_keys(organization, user_id)
 
         # Audit log (inline, since delete signals won't fire for soft-deactivate)
         log_audit(

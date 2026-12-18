@@ -26,6 +26,7 @@ from accounts.authentication import (
     login_service_unavailable_result,
 )
 from accounts.middleware.refresh_cookie import cookie_refresh_token
+from accounts.middleware.require_2fa import org_2fa_grace_end
 from accounts.models import User
 from accounts.models.auth_token import (
     AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES,
@@ -613,6 +614,14 @@ def _profile_membership(request, user):
     return memberships.order_by("created_at", "pk").first()
 
 
+def _user_info_response(data: dict) -> Response:
+    from tfc.middleware.jwt_auth import WS_AUTH_UID_CAPABILITY_HEADER
+
+    response = Response(data)
+    response[WS_AUTH_UID_CAPABILITY_HEADER] = "1"
+    return response
+
+
 @swagger_auto_schema(
     method="get",
     responses={200: UserInfoResponseSerializer, **ACCOUNTS_ERROR_RESPONSES},
@@ -673,7 +682,7 @@ def get_user_info(request):
         data["ws_level"] = None
         data["effective_level"] = None
         data["restrict_simulate_to_environments"] = False
-        return Response(data)
+        return _user_info_response(data)
 
     # Override the serialized organization with the resolved current org
     # (UserSerializer always serializes user.organization FK which may differ
@@ -890,15 +899,11 @@ def get_user_info(request):
         and not user.has_2fa_enabled
     ):
         data["org_2fa_required"] = True
-        if current_org.require_2fa_enforced_at:
-            from datetime import timedelta
-
-            grace_end = current_org.require_2fa_enforced_at + timedelta(
-                days=current_org.require_2fa_grace_period_days
-            )
+        grace_end = org_2fa_grace_end(current_org)
+        if grace_end is not None:
             data["org_2fa_grace_ends_at"] = grace_end.isoformat()
 
-    return Response(data)
+    return _user_info_response(data)
 
 
 def _workspace_scope_q(workspace, *, relation_prefix="", organization_id=None):

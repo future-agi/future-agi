@@ -1527,6 +1527,62 @@ def test_chat_run_tool_publishes_the_checkpoint_before_the_run_starts(
 
 
 @pytest.mark.django_db
+@pytest.mark.requires_ee
+def test_chat_rerun_at_the_plan_limit_is_refused_before_anything_runs(
+    user, workspace, monkeypatch
+):
+    from ee.usage.schemas.events import CheckResult
+    from ee.usage.services import metering
+    from simulate.services.harness_provider import HostedHarnessProvider
+    from simulate.tests.test_harness_amend_archive import _run_environment
+    from simulate.views import hosted_harness_conversation as conversation_views
+
+    environment = _run_environment(user, workspace, "chat-rerun-limit")
+    conversation, _command, _ = enqueue_message(
+        environment, content="Run it", client_request_id="rerun-limit"
+    )
+    capability = issue_conversation_capability(
+        conversation,
+        endpoint_base_url="https://platform.example",
+        provider_ref="sandbox-rerun-limit",
+        attempt=None,
+        ttl_seconds=600,
+    )
+    monkeypatch.setattr(harness_usage, "is_oss", lambda: False)
+    monkeypatch.setattr(
+        metering,
+        "check_usage",
+        lambda *args, **kwargs: CheckResult(
+            allowed=False,
+            error_code="FREE_TIER_LIMIT",
+            dimension="voice_sim_minutes",
+            reason="Free plan limit reached",
+        ),
+    )
+    reruns, promotions = [], []
+    monkeypatch.setattr(
+        HostedHarnessProvider,
+        "rerun_saved",
+        lambda *args, **kwargs: reruns.append(args) or {},
+    )
+    monkeypatch.setattr(
+        conversation_views, "promote_latest_checkpoint", promotions.append
+    )
+
+    response = APIClient().post(
+        f"{BASE}/{conversation.id}/rerun/",
+        {},
+        format="json",
+        **_headers(capability),
+    )
+
+    assert response.status_code == 402, response.content
+    assert response.json()["error_code"] == "FREE_TIER_LIMIT"
+    assert reruns == []
+    assert promotions == []
+
+
+@pytest.mark.django_db
 def test_ui_scenario_edit_refreshes_the_saved_chat_workspace(user, workspace, storage):
     from simulate.services.hosted_harness_gateway import (
         rewrite_authoring_scenarios,

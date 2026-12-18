@@ -34,7 +34,7 @@
     },
     {
       "file": "ee/usage/tests/test_ledger_openapi_contract.py",
-      "reason": "Skipped: could not import 'agentcc.serializers.managed_credits': No module named 'agentcc.serializers.managed_credits'",
+      "reason": "Skipped: could not import 'agentcc.serializers.managed_models': No module named 'agentcc.serializers.managed_models'",
       "tests": 1
     },
     {
