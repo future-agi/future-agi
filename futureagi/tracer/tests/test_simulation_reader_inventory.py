@@ -4853,6 +4853,10 @@ ROW_TYPES = {
     "tracer.SQLExecution.project": USER_MADE,
     "tracer.SavedSQLQuery.project": USER_MADE,
     "tracer.SavedView.project": USER_MADE,
+    # A user's saved-view tab order for a project. Nothing writes it yet; the
+    # reorder view that will (#3285) takes the project from the caller's scoped
+    # project queryset, like SavedView.
+    "tracer.SavedViewTabOrder.project": USER_MADE,
     # Topics settings are made only by the enable and settings views, which take
     # the project from project_queryset_for_request; edits only by the edit,
     # review and track views, from that same queryset. The seed command writes
