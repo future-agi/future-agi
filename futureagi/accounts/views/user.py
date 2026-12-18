@@ -26,6 +26,7 @@ from accounts.authentication import (
     login_service_unavailable_result,
 )
 from accounts.middleware.refresh_cookie import cookie_refresh_token
+from accounts.middleware.require_2fa import org_2fa_grace_end
 from accounts.models import User
 from accounts.models.auth_token import (
     AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES,
@@ -898,12 +899,8 @@ def get_user_info(request):
         and not user.has_2fa_enabled
     ):
         data["org_2fa_required"] = True
-        if current_org.require_2fa_enforced_at:
-            from datetime import timedelta
-
-            grace_end = current_org.require_2fa_enforced_at + timedelta(
-                days=current_org.require_2fa_grace_period_days
-            )
+        grace_end = org_2fa_grace_end(current_org)
+        if grace_end is not None:
             data["org_2fa_grace_ends_at"] = grace_end.isoformat()
 
     return _user_info_response(data)

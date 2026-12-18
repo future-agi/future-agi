@@ -54,27 +54,44 @@ function CardActions({ row, canWrite, testing, onTest, onEdit, onRemove }) {
       onKeyDown={(event) => event.stopPropagation()}
       sx={{ display: "flex", alignItems: "center", gap: "4px" }}
     >
-      {onTest && (
-        <Button
-          size="small"
-          variant="outlined"
-          color="inherit"
-          disabled={testing}
-          aria-label={`Test provider ${row.name}`}
-          onClick={(event) => {
-            event.stopPropagation();
-            onTest(row);
-          }}
-          sx={{
-            minWidth: 0,
-            px: 1,
-            py: 0.25,
-            borderColor: "divider",
-          }}
-        >
-          {testing ? <CircularProgress size={12} /> : "Test"}
-        </Button>
-      )}
+      {onTest &&
+        (() => {
+          const credentialId = canWrite ? row?.config?.id : null;
+          const button = (
+            <Button
+              size="small"
+              variant="outlined"
+              color="inherit"
+              disabled={!canWrite || !credentialId || testing}
+              aria-label={`Test provider ${row.name}`}
+              onClick={(event) => {
+                event.stopPropagation();
+                onTest(row);
+              }}
+              sx={{
+                minWidth: 0,
+                px: 1,
+                py: 0.25,
+                borderColor: "divider",
+              }}
+            >
+              {testing ? <CircularProgress size={12} /> : "Test"}
+            </Button>
+          );
+          return canWrite ? (
+            <Tooltip
+              title={
+                credentialId
+                  ? "Verify live provider connectivity"
+                  : "Saved credential ID unavailable"
+              }
+            >
+              <span>{button}</span>
+            </Tooltip>
+          ) : (
+            <GatewayAdminOnly allowed={false}>{button}</GatewayAdminOnly>
+          );
+        })()}
       {action("Edit", "edit", onEdit)}
       {action("Remove", "delete", onRemove)}
     </Box>
@@ -113,7 +130,9 @@ export default function ProviderCards({
         const src = providerBrandSrc(brand, theme.palette.mode);
         const preview = maskedKey(p.config?.key_hint);
         return (
-          <Box sx={{ display: "flex", alignItems: "center", gap: 1, minWidth: 0 }}>
+          <Box
+            sx={{ display: "flex", alignItems: "center", gap: 1, minWidth: 0 }}
+          >
             <LogoMark
               name={p.displayName}
               src={src}

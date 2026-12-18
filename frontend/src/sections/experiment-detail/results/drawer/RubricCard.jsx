@@ -85,7 +85,7 @@ export default function RubricCard({
           }}
         >
           {result?.status === "error" ? (
-            <Typography typography="s2" color="error.main">
+            <Typography typography="s2" color="status.danger.fg">
               {result.error || "This run errored on this row."}
             </Typography>
           ) : !result || result.status === "missing" ? (

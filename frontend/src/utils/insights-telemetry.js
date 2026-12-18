@@ -21,6 +21,7 @@ export const INSIGHTS_API_PREFIXES = Object.freeze([
   "/tracer/internal/insights/",
   "/tracer/instant-eval/",
   "/tracer/why/",
+  "/tracer/topics/",
 ]);
 
 // Routes that render Insights (routes/sections/dashboard.jsx): the hub and
@@ -28,6 +29,7 @@ export const INSIGHTS_API_PREFIXES = Object.freeze([
 // ":name" stands for one path segment, "**" for any number of them.
 export const INSIGHTS_PAGE_PATTERNS = Object.freeze([
   "/dashboard/insights/**",
+  "/dashboard/topics/**",
   "/dashboard/observe/:observeId/insights/**",
   "/dashboard/observe/:observeId/ask/**",
 ]);
@@ -35,6 +37,11 @@ export const INSIGHTS_PAGE_PATTERNS = Object.freeze([
 // Transaction names for Insights pages. A literal segment is listed before a
 // parameter in the same place, so /dashboard/insights/ask is not a project.
 const INSIGHTS_ROUTE_NAMES = [
+  "/dashboard/topics",
+  "/dashboard/topics/:observeId",
+  "/dashboard/topics/:observeId/topic/:lens/:topicId",
+  "/dashboard/topics/:observeId/changes",
+  "/dashboard/topics/:observeId/changes/:explanationId",
   "/dashboard/insights",
   "/dashboard/insights/ask",
   "/dashboard/insights/reports",

@@ -1180,6 +1180,15 @@ registered, recomputes both digests, checks every file and registers them again 
 releases. A design never publishes itself. The release list (§7.6) shows only the newest
 release of each name per owner; an older one stays usable by the compositions bound to it.
 
+**Organization release publishing and side-by-side workspace installs.** A workspace admin may
+publish an organization-owned release (`POST /simulate/api/harness-releases/publishing/publish/`),
+setting `visibility="org"` and freezing its manifest, tools, policy, and visibility against edits.
+Versions under `(organization, name)` are numbered `1, 2, ...` in sealing order
+(`GET /simulate/api/harness-releases/publishing/versions/?name=...`). Teammates in any workspace of
+the organization may install any published version (`POST /simulate/api/harness-releases/publishing/install/`)
+and switch between or run installed versions side by side from
+`GET /simulate/api/harness-releases/publishing/installs/`.
+
 ### 7.10 Published ready-release locks
 
 `HarnessReleaseLock` publishes a system suite as an immutable benchmark. Its
