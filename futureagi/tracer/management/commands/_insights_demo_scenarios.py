@@ -616,6 +616,23 @@ def unit_release(project_key: str, index: int, started, timeline):
     return CACHE_PREVIOUS, 1.0
 
 
+# Of the calls on the cache release that would have ended unresolved,
+# handed over or partly done, this share are sorted out instead: the
+# answer is ready while the caller is still on the line.
+CACHE_BETTER = 0.7
+
+
+def better_bucket(project_key: str, index: int, bucket: str, started, timeline):
+    """How a unit ended, given the quiet release it ran: a call on the cache
+    release is sorted out more often (``CACHE_BETTER``)."""
+    release, _ = unit_release(project_key, index, started, timeline)
+    if release != CACHE_RELEASE or bucket == "resolved":
+        return bucket
+    if draw(project_key, index, "cache-better") < CACHE_BETTER:
+        return "resolved"
+    return bucket
+
+
 @dataclass(frozen=True)
 class CostStep:
     """From ``day`` at ``hour`` UTC, the units of ``topic`` (every topic when
@@ -728,7 +745,7 @@ STORIES = (
         "good-news",
         "voice",
         "book",
-        "cost_per_session",
+        "resolution_rate",
         "a change for the better: the response cache release",
         ("cause", "partial"),
     ),

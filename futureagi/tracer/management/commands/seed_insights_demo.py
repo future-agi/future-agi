@@ -2861,6 +2861,11 @@ class ProjectSeed:
         release_failure = story and on_release and failed
         unit_id = str(seed_id(pid, "unit", self.run_key, i))
         started = timeline.at(k, rng.random())
+        # A call on voice-concierge's cache release is sorted out more often.
+        better = scenarios.better_bucket(spec.key, i, bucket, started, timeline)
+        if better != bucket:
+            bucket, b, failed = better, BUCKETS.index(better), better != "resolved"
+            release_failure = story and on_release and failed
 
         outcome = FACT_OUTCOME[bucket]
         if bucket == "unresolved" and rng.random() < ABANDONED_SHARE:

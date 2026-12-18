@@ -683,8 +683,9 @@ def test_reset_rebuilds_the_same_rows_and_leaves_the_rest(organization, workspac
     # Both releases, and the changes the scenarios marked by hand.
     assert counts["markers"] == 2 + len(scenarios.MARKED)
     # The release topic's drop, a topic whose rate held, and support's Why
-    # story when the explainer could read every lane here.
-    assert counts["explanations"] in (2, 3)
+    # stories (``scenarios.STORIES``).
+    stories = [story for story in scenarios.STORIES if story.project == "support"]
+    assert counts["explanations"] == 2 + len(stories)
     assert counts["runs"] == 1
     assert counts["prompt_versions"] == 2
     assert counts["facts"] > 0 and counts["units"] > 0

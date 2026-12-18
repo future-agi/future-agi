@@ -156,7 +156,17 @@ def test_cost_steps_apply_from_their_time_to_their_topics():
     later = [release("voice", i, live + timedelta(days=2), line) for i in range(400)]
     on = [cost for name, cost in later if name == scenarios.CACHE_RELEASE]
     assert set(on) == {scenarios.CACHE_COST}
-    assert 0.8 < len(on) / len(later) < 0.97
+    assert 0.65 < len(on) / len(later) < 0.85
+    # And more of its calls are sorted out; the rest end as they would.
+    better = scenarios.better_bucket
+    calls = [(i, live + timedelta(days=2)) for i in range(400)]
+    sorted_out = [
+        better("voice", i, "escalated", at, line) == "resolved" for i, at in calls
+    ]
+    assert 0.4 < sum(sorted_out) / len(calls) < 0.65
+    assert better("voice", 1, "escalated", live - HOUR, line) == "escalated"
+    assert better("coding", 1, "escalated", live, line) == "escalated"
+    assert better("voice", 1, "resolved", live, line) == "resolved"
 
 
 def test_the_stories_ask_about_seeded_topics_and_measures():
