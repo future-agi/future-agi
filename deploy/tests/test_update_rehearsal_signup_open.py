@@ -10,13 +10,32 @@ Renders Compose only; no container is started.
 
 from __future__ import annotations
 
+import json
+import os
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from deploy.tests.test_e2e_telemetry_env import ROOT, render
+from deploy.tests.compose_test_tools import ROOT, compose_command
+
+
+def app_environment(env_file: Path, compose: Path) -> dict:
+    """The app's environment as Compose renders it, without the host's settings."""
+    result = subprocess.run(
+        [*compose_command(), "--env-file", str(env_file), "-f", str(compose)]
+        + ["config", "--format", "json"],
+        cwd=ROOT,
+        env={k: v for k, v in os.environ.items() if k in ("PATH", "HOME")},
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    if result.returncode:
+        raise AssertionError(result.stderr)
+    return json.loads(result.stdout)["services"]["app"]["environment"]
 
 
 class EnvWritten(Exception):
@@ -71,9 +90,7 @@ class RehearsalSignupOpenTests(unittest.TestCase):
                         prepare(harness, harness.source_digest, version=tag)
                     else:
                         prepare(harness)
-                environment = render(str(root / ".env"), (str(compose),))["services"][
-                    "app"
-                ]["environment"]
+                environment = app_environment(root / ".env", compose)
                 self.assertEqual(environment.get("SIGNUP_MODE"), "open")
 
     def test_rehearsal_refuses_an_app_without_open_signup(self):
