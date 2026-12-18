@@ -7,7 +7,7 @@ import logging
 import secrets
 import tarfile
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import timedelta
 from functools import partial
@@ -576,6 +576,19 @@ def _abandon_outstanding(conversation_id) -> int:
                 and lease.heartbeat_at > oldest.created_at
             )
         )
+        if (
+            lease is not None
+            and lease.attempt_id is None
+            and lease.state
+            in (
+                HostedHarnessConversationLease.State.ACTIVE,
+                HostedHarnessConversationLease.State.STARTING,
+            )
+            and lease.provider_ref
+            and not lease.provider_ref.startswith("pending:")
+        ):
+            # Its process stopped answering; the sandbox is not left to idle.
+            stop_chat_sandbox_after_commit(conversation.id, lease.provider_ref)
         return _fail_outstanding(
             conversation,
             state=HostedHarnessConversation.State.DEGRADED,
@@ -588,6 +601,45 @@ def _abandon_outstanding(conversation_id) -> int:
                 "delivered. Send it again to retry."
             ),
         )
+
+
+def stop_chat_sandbox_after_commit(conversation_id: Any, provider_ref: str) -> None:
+    """Delete a chat's own sandbox once this transaction commits; at once in autocommit.
+    A failure to schedule retains a durable pending-stop marker and never fails the caller."""
+    stop_chat_sandboxes_after_commit([(conversation_id, provider_ref)])
+
+
+def stop_chat_sandboxes_after_commit(stops: Iterable[tuple[Any, str]]) -> None:
+    """Delete several chat sandboxes once this transaction commits, in one hook.
+
+    The first schedule that fails ends dispatch so a slow or down Temporal frontend
+    never holds the request for repeated deadlines. The failed stop and every
+    remaining stop are retained as durable pending-stop markers for the sweep, and
+    the failure is logged once with how many were skipped.
+    """
+    pending = [(str(conversation_id), str(ref)) for conversation_id, ref in stops]
+    if not pending:
+        return
+
+    def stop_chat_sandboxes() -> None:
+        from simulate.services.chat_sandbox_cleanup import retain_pending_sandbox_stop
+        from simulate.tasks import harness_nudges as nudge_tasks
+
+        for index, (conversation_id, provider_ref) in enumerate(pending):
+            try:
+                nudge_tasks.schedule_sandbox_stop(conversation_id, provider_ref)
+            except Exception:  # noqa: BLE001 - durable markers cover remaining stops
+                remaining = pending[index:]
+                logger.exception(
+                    "stop_chat_sandboxes_failed conversation=%s skipped=%d",
+                    conversation_id,
+                    len(remaining) - 1,
+                )
+                for rem_conversation_id, rem_provider_ref in remaining:
+                    retain_pending_sandbox_stop(rem_conversation_id, rem_provider_ref)
+                return
+
+    transaction.on_commit(stop_chat_sandboxes, robust=True)
 
 
 @transaction.atomic
