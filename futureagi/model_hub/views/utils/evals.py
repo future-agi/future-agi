@@ -148,6 +148,49 @@ def failed_evaluation_reason(error: BaseException) -> str:
     return EVALUATION_FAILED_REASON
 
 
+def _resolve_preview_examples_for_run(
+    *,
+    eval_template: Any,
+    eval_inputs: dict[str, Any],
+    organization: Any = None,
+    organization_id: Any = None,
+    workspace_id: Any = None,
+    playground_call_id: Any = None,
+) -> list[dict[str, Any]] | None:
+    """Resolve ground-truth preview examples under recording-visibility rules."""
+    from contextlib import nullcontext
+
+    from model_hub.utils.eval_playground_span_context import span_recordings_withheld
+
+    ctx = (
+        span_recordings_withheld(organization)
+        if organization is not None
+        else nullcontext()
+    )
+    with ctx:
+        examples = GroundTruthService.resolve_preview_examples(
+            eval_template=eval_template,
+            eval_inputs=eval_inputs,
+            organization_id=organization_id,
+            workspace_id=workspace_id,
+        )
+    if not examples or not playground_call_id:
+        return examples
+
+    from simulate.utils.recording_visibility import (
+        linked_call_recordings_kept,
+        without_urls,
+    )
+
+    try:
+        keeps_recordings = linked_call_recordings_kept(playground_call_id, organization)
+    except Exception:  # noqa: BLE001 - fail closed when visibility cannot be read
+        keeps_recordings = False
+    if keeps_recordings:
+        return examples
+    return without_urls(examples)
+
+
 def _canonical_playground_output(
     value, response, template, api_call_log_row, *, ran_working_copy=False
 ):
@@ -718,11 +761,13 @@ def run_eval_func(
         # Examples are for a caller that wants them: with examples off the stores
         # are not read and the response holds none.
         response["ground_truth_examples"] = (
-            GroundTruthService.resolve_preview_examples(
+            _resolve_preview_examples_for_run(
                 eval_template=template,
                 eval_inputs=_run_kwargs,
+                organization=org,
                 organization_id=org.id if org else None,
                 workspace_id=workspace.id if workspace else None,
+                playground_call_id=playground_call_id,
             )
             if with_examples
             else None
@@ -1211,9 +1256,10 @@ def process_eval_for_single_row(
         else:
             gt_org_id = runner.organization_id
             gt_workspace_id = runner.workspace_id
-        output["ground_truth_examples"] = GroundTruthService.resolve_preview_examples(
+        output["ground_truth_examples"] = _resolve_preview_examples_for_run(
             eval_template=eval_template,
             eval_inputs=eval_inputs,
+            organization=preview_org,
             organization_id=gt_org_id,
             workspace_id=gt_workspace_id,
         )
