@@ -819,9 +819,15 @@ DISPATCHERS = {
         "regrade_labelled_calls set pending through pend_evals, which kept "
         "each verdict first",
     ),
-    f"{_EXECUTOR}::run_new_evals_on_call_executions_task": Filed(
-        "skip_existing=False",
-        "the job of the two filed above; it grades only the slots they set pending",
+    "simulate/services/eval_grading_fairness.py::_default_dispatch": Filed(
+        "skip_existing default (False)",
+        "fairness queue default dispatcher: forwards the caller's skip_existing "
+        "value in kwargs (default False) when admitting a queued or direct job",
+    ),
+    f"{_EXECUTOR}::run_new_evals_on_call_executions_task._dispatch_call_eval": Filed(
+        "passes skip_existing on",
+        "the fairness-gated dispatch helper of run_new_evals_on_call_executions_task; "
+        "passes skip_existing=False from the task to grade only the slots set pending",
     ),
     f"{_EXECUTOR}::_run_simulate_evaluations_task": Filed(
         "passes skip_existing on",
