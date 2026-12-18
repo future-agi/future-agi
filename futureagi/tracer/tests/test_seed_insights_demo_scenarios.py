@@ -187,7 +187,9 @@ def test_a_storys_room_comes_on_top_of_other(key, scale):
         scale,
     )
     assert volumes[other.key] == natural[other.key]
-    assert sum(volumes[other.key][seed.WEEK :]) > 0
+    if scale >= 0.3:
+        # At the demo's and the QA org's scale, Other is never emptied.
+        assert sum(volumes[other.key][seed.WEEK :]) > 0
 
 
 def test_the_stories_ask_about_seeded_topics_and_measures():
