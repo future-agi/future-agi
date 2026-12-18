@@ -21,11 +21,14 @@ from django.utils.dateparse import parse_datetime
 from minio.error import S3Error
 
 from simulate.constants.hosted_harness import (
+    EGRESS_BLOCKED,
     EVIDENCE_ARTIFACT_KINDS,
     HARNESS_SUB_GOAL_REASON_MAX_LENGTH,
     SCENARIO_FAILURE_CODES,
     SCENARIO_KEY,
     TRIAL_STATE_KEY,
+    blocked_hosts_from,
+    egress_blocked_message,
     protected_evidence_bytes,
 )
 from simulate.models import (
@@ -1777,7 +1780,9 @@ def _apply_receipt_to_call(
         if failure:
             ending = "The trial ended before grading could finish."
             code = failure.get("code")
-            if isinstance(code, str) and code in _REGISTRY_TRIAL_FAILURES:
+            if code == EGRESS_BLOCKED:
+                ending = egress_blocked_message(blocked_hosts_from(failure))
+            elif isinstance(code, str) and code in _REGISTRY_TRIAL_FAILURES:
                 from simulate.services.harness_failure_attribution import (
                     receipt_failure_copy,
                 )
@@ -1876,10 +1881,11 @@ def _apply_receipt_to_call(
             public_sentence_for_receipt_failure,
         )
 
-        if attribution_enabled():
-            call.error_message = public_sentence_for_receipt_failure(body["failure"])
+        receipt_failure = body["failure"]
+        if attribution_enabled() or receipt_failure.get("code") == EGRESS_BLOCKED:
+            call.error_message = public_sentence_for_receipt_failure(receipt_failure)
         else:
-            call.error_message = body["failure"]["message"]
+            call.error_message = receipt_failure["message"]
     # A sealed voice call stores its transcript, but the hosted path never
     # derived the conversation analytics the non-hosted voice flow computes
     # (turn/message counts, talk ratio, WPM, interruptions, agent latency,

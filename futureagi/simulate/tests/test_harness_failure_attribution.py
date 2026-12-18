@@ -448,6 +448,26 @@ class TestSanitizeAndPublicFailure:
             == "We can build Python and Node.js agents; this repo is Go. Changing the repo won't fix this today."
         )
 
+    def test_blocked_egress_names_only_validated_hosts(self):
+        from simulate.services.harness_failure_attribution import (
+            public_failure_for_dict,
+            public_sentence_for_receipt_failure,
+        )
+
+        failure = {
+            "code": "egress_blocked",
+            "message": "private guest text",
+            "details": {"blocked_hosts": ["api.stripe.com", "invalid host"]},
+        }
+        pub = public_failure_for_dict(failure)
+        assert pub is not None
+        assert pub["attribution"] == "user_actionable"
+        assert pub["message"] == public_sentence_for_receipt_failure(failure)
+        assert "api.stripe.com" in pub["message"]
+        assert "Additional egress domains" in pub["message"]
+        assert "invalid host" not in pub["message"]
+        assert "private guest text" not in pub["message"]
+
     def test_source_schema_unsupported_outside_scope_copy_and_no_retry(self):
         from simulate.services.harness_failure_attribution import (
             public_failure_for_dict,
@@ -2465,4 +2485,329 @@ class TestAgentDomainAndEgressAttribution:
         assert pub is not None
         assert pub["attribution"] == expected_attr
         assert pub["code"] == expected_code
+        assert pub["charge_waived"] is False
+
+
+class TestRemoteCuaAndSurfaceMismatchAttribution:
+    """TH-15460 Layer 4: remote cua_endpoint_* and surface-mismatch attribution,
+    title overrides, D3 boundaries, and step-3b non-collision."""
+
+    @pytest.mark.parametrize(
+        "hf_code",
+        [
+            "cua_endpoint_unreachable",
+            "cua_endpoint_auth_failed",
+            "cua_endpoint_timeout",
+            "cua_endpoint_protocol_error",
+        ],
+    )
+    def test_cua_endpoint_agent_domain_exit_78_is_user_actionable(
+        self, settings, hf_code: str
+    ):
+        from simulate.serializers.harness_job import HarnessPublicFailureSerializer
+        from simulate.services.hosted_harness_gateway import _apply_failure_attribution
+
+        settings.HARNESS_FAILURE_ATTRIBUTION_ENABLED = True
+        failure = {
+            "domain": "environment",
+            "stage": "validating_environment",
+            "code": "authoring_runtime_validation_failed",
+            "cause": "unknown",
+            "message": f"{hf_code}: remote endpoint validation failed",
+            "details": {
+                "harness_failure": {
+                    "domain": "agent",
+                    "stage": "connecting_agent",
+                    "code": hf_code,
+                    "message": f"{hf_code}: remote endpoint validation failed",
+                },
+            },
+        }
+        attempt = SimpleNamespace(
+            id=uuid4(),
+            job_id=uuid4(),
+            state="failed",
+            failure_attribution=None,
+            failure_signature=None,
+            incident_ref=None,
+            terminal_failure=dict(failure),
+        )
+        verdict, _ = _apply_failure_attribution(
+            attempt,
+            exit_code=78,
+            platform_cause=None,
+            guest=GuestFailureRecord(cause="unknown"),
+        )
+        assert verdict is not None
+        assert verdict.attribution == Attribution.USER_ACTIONABLE
+        assert verdict.code == hf_code
+        assert verdict.evidence_source == "guest"
+        assert attempt.failure_attribution == Attribution.USER_ACTIONABLE
+        assert attempt.incident_ref is None
+        assert attempt.terminal_failure["public_code"] == hf_code
+
+        for pub in (
+            public_failure_for_dict(failure, attempt=attempt, can_retry=True),
+            public_failure_for_dict(failure, can_retry=True),
+        ):
+            assert pub is not None
+            assert pub["attribution"] == Attribution.USER_ACTIONABLE
+            assert pub["code"] == hf_code
+            assert pub["title"] == "Your CUA endpoint needs a change"
+            assert pub["title"] != "Your repo needs a change"
+            assert pub["message"] == COPY[hf_code]
+            assert "Retrying usually works." not in pub["message"]
+            assert pub["actions"] == ["edit_source", "retry"]
+            assert pub["charge_waived"] is False
+            assert pub["incident_ref"] is None
+            assert pub["retryable"] is True
+            ser = HarnessPublicFailureSerializer(data=pub)
+            assert ser.is_valid(), ser.errors
+
+    @pytest.mark.parametrize(
+        "hf_code",
+        ["desktop_environment_required", "browser_environment_required"],
+    )
+    def test_surface_mismatch_environment_domain_is_user_actionable(
+        self, settings, hf_code: str
+    ):
+        from simulate.serializers.harness_job import HarnessPublicFailureSerializer
+        from simulate.services.hosted_harness_gateway import _apply_failure_attribution
+
+        settings.HARNESS_FAILURE_ATTRIBUTION_ENABLED = True
+        failure = {
+            "domain": "environment",
+            "stage": "validating_environment",
+            "code": "authoring_runtime_validation_failed",
+            "cause": "unknown",
+            "message": f"{hf_code}: surface does not match agent requirements",
+            "details": {
+                "harness_failure": {
+                    "domain": "environment",
+                    "stage": "understanding_agent",
+                    "code": hf_code,
+                    "retryable": False,
+                },
+            },
+        }
+        attempt = SimpleNamespace(
+            id=uuid4(),
+            job_id=uuid4(),
+            state="failed",
+            failure_attribution=None,
+            failure_signature=None,
+            incident_ref=None,
+            terminal_failure=dict(failure),
+        )
+        verdict, _ = _apply_failure_attribution(
+            attempt,
+            exit_code=78,
+            platform_cause=None,
+            guest=GuestFailureRecord(cause="unknown"),
+        )
+        assert verdict is not None
+        assert verdict.attribution == Attribution.USER_ACTIONABLE
+        assert verdict.code == "surface_mismatch"
+        assert verdict.evidence_source == "guest"
+        assert attempt.failure_attribution == Attribution.USER_ACTIONABLE
+        assert attempt.incident_ref is None
+        assert attempt.terminal_failure["public_code"] == "surface_mismatch"
+
+        for pub in (
+            public_failure_for_dict(failure, attempt=attempt, can_retry=True),
+            public_failure_for_dict(failure, can_retry=True),
+        ):
+            assert pub is not None
+            assert pub["attribution"] == Attribution.USER_ACTIONABLE
+            assert pub["code"] == "surface_mismatch"
+            assert pub["title"] == "Choose a different surface"
+            assert pub["title"] != "Your repo needs a change"
+            assert pub["message"] == COPY["surface_mismatch"]
+            assert "Retrying usually works." not in pub["message"]
+            assert pub["actions"] == ["edit_source", "retry"]
+            assert pub["charge_waived"] is False
+            assert pub["incident_ref"] is None
+            assert pub["retryable"] is True
+            ser = HarnessPublicFailureSerializer(data=pub)
+            assert ser.is_valid(), ser.errors
+
+    @pytest.mark.parametrize(
+        "hf_code",
+        [
+            "cua_endpoint_unreachable",
+            "cua_endpoint_auth_failed",
+            "cua_endpoint_timeout",
+            "cua_endpoint_protocol_error",
+            "desktop_environment_required",
+            "browser_environment_required",
+        ],
+    )
+    def test_harness_domain_stays_platform_internal_for_cua_and_surface_codes(
+        self, settings, hf_code: str
+    ):
+        from simulate.services.hosted_harness_gateway import _apply_failure_attribution
+
+        settings.HARNESS_FAILURE_ATTRIBUTION_ENABLED = True
+        failure = {
+            "domain": "environment",
+            "stage": "validating_environment",
+            "code": "authoring_runtime_validation_failed",
+            "cause": "unknown",
+            "details": {
+                "harness_failure": {"domain": "harness", "code": hf_code},
+            },
+        }
+        attempt = SimpleNamespace(
+            id=uuid4(),
+            job_id=uuid4(),
+            state="failed",
+            failure_attribution=None,
+            failure_signature=None,
+            incident_ref=None,
+            terminal_failure=dict(failure),
+        )
+        verdict, _ = _apply_failure_attribution(
+            attempt,
+            exit_code=78,
+            platform_cause=None,
+            guest=GuestFailureRecord(cause="unknown"),
+        )
+        assert verdict is not None
+        assert verdict.attribution == Attribution.PLATFORM_INTERNAL
+        assert verdict.code == "internal_error"
+        assert verdict.evidence_source == "guest"
+        assert attempt.incident_ref is not None
+        assert attempt.incident_ref.startswith("HX-")
+
+        pub = public_failure_for_dict(failure, can_retry=True)
+        assert pub is not None
+        assert pub["attribution"] == Attribution.PLATFORM_INTERNAL
+        assert pub["code"] == "internal_error"
+        assert pub["title"] == "Something went wrong on our side"
+        assert pub["charge_waived"] is False
+
+    @pytest.mark.parametrize(
+        "hf_code",
+        [
+            "cua_endpoint_unreachable",
+            "egress_blocked",
+            "tool_not_bound",
+        ],
+    )
+    def test_environment_domain_only_trusts_surface_mismatch_codes(self, hf_code: str):
+        failure = {
+            "domain": "environment",
+            "stage": "validating_environment",
+            "code": "authoring_runtime_validation_failed",
+            "cause": "unknown",
+            "details": {
+                "harness_failure": {"domain": "environment", "code": hf_code},
+            },
+        }
+        pub = public_failure_for_dict(failure, can_retry=True)
+        assert pub is not None
+        assert pub["attribution"] == Attribution.PLATFORM_INTERNAL
+        assert pub["code"] == "internal_error"
+        assert pub["charge_waived"] is False
+
+    @pytest.mark.parametrize(
+        "message",
+        [
+            "cua_endpoint authentication failed (HTTP 401)",
+            "cua_endpoint authentication failed (HTTP 403)",
+        ],
+    )
+    def test_cua_endpoint_auth_message_does_not_hit_credentials_rejected(
+        self, settings, message: str
+    ):
+        from simulate.services.harness_failure_attribution import (
+            provider_config_failure,
+        )
+        from simulate.services.hosted_harness_gateway import _apply_failure_attribution
+
+        assert provider_config_failure(message) is None
+
+        settings.HARNESS_FAILURE_ATTRIBUTION_ENABLED = True
+        failure = {
+            "domain": "environment",
+            "stage": "validating_environment",
+            "code": "authoring_runtime_validation_failed",
+            "cause": "unknown",
+            "message": message,
+            "details": {
+                "harness_failure": {
+                    "domain": "agent",
+                    "stage": "connecting_agent",
+                    "code": "cua_endpoint_auth_failed",
+                    "message": message,
+                },
+            },
+        }
+        attempt = SimpleNamespace(
+            id=uuid4(),
+            job_id=uuid4(),
+            state="failed",
+            failure_attribution=None,
+            failure_signature=None,
+            incident_ref=None,
+            terminal_failure=dict(failure),
+        )
+        verdict, _ = _apply_failure_attribution(
+            attempt,
+            exit_code=78,
+            platform_cause=None,
+            guest=GuestFailureRecord(cause="unknown"),
+        )
+        assert verdict is not None
+        assert verdict.attribution == Attribution.USER_ACTIONABLE
+        assert verdict.code == "cua_endpoint_auth_failed"
+        assert attempt.incident_ref is None
+
+        pub = public_failure_for_dict(failure, attempt=attempt, can_retry=True)
+        assert pub is not None
+        assert pub["code"] == "cua_endpoint_auth_failed"
+        assert pub["title"] == "Your CUA endpoint needs a change"
+        assert pub["message"] == COPY["cua_endpoint_auth_failed"]
+        assert pub["charge_waived"] is False
+        assert pub["incident_ref"] is None
+
+    def test_code_titles_apply_only_in_user_actionable_branch(self):
+        from simulate.services.harness_failure_attribution import _format_public_failure
+
+        pi = _format_public_failure(
+            attribution=Attribution.PLATFORM_INTERNAL,
+            code="cua_endpoint_unreachable",
+            fields={},
+            incident_ref="HX-ABCDEF12",
+            charge_waived=False,
+        )
+        assert pi["title"] == "Something went wrong on our side"
+
+        os_pub = _format_public_failure(
+            attribution=Attribution.OUTSIDE_SCOPE,
+            code="surface_mismatch",
+            fields={},
+            incident_ref=None,
+            charge_waived=False,
+        )
+        assert os_pub["title"] == "This agent isn't supported yet"
+
+    def test_top_level_cua_code_does_not_short_circuit_to_preflight_pi(self):
+        failure = {
+            "domain": "agent",
+            "stage": "connecting_agent",
+            "code": "cua_endpoint_auth_failed",
+            "details": {
+                "harness_failure": {
+                    "domain": "agent",
+                    "stage": "connecting_agent",
+                    "code": "cua_endpoint_auth_failed",
+                },
+            },
+        }
+        pub = public_failure_for_dict(failure, can_retry=True)
+        assert pub is not None
+        assert pub["attribution"] == Attribution.USER_ACTIONABLE
+        assert pub["code"] == "cua_endpoint_auth_failed"
+        assert pub["title"] == "Your CUA endpoint needs a change"
         assert pub["charge_waived"] is False

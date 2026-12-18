@@ -3,7 +3,12 @@
 import structlog
 from django_structlog.middlewares import RequestMiddleware
 
-from tfc.telemetry.middleware import is_skill_library_query, recorded_path
+from tfc.telemetry.middleware import (
+    WHY_COMPARE_PATH,
+    WHY_COMPARE_PATH_PATTERN,
+    is_skill_library_query,
+    recorded_path,
+)
 from tfc.utils.client_ip import get_client_ip
 from tfc.utils.path_redaction import redact_token_path
 
@@ -11,7 +16,12 @@ from .share_paths import redact_share_path
 
 # Paths whose query carries a credential: SSO callbacks, and the signed
 # tokens in notification unsubscribe and snooze links.
-_QUERY_DROPPED_PREFIXES = ("/saml2_auth/", "/accounts/notifications/")
+_QUERY_DROPPED_PREFIXES = (
+    "/saml2_auth/",
+    "/accounts/notifications/",
+    # The SSO step-up callback carries the IdP code and the one-time state.
+    "/accounts/step-up/sso/callback/",
+)
 
 
 class CallbackRequestMiddleware(RequestMiddleware):
@@ -30,6 +40,8 @@ class CallbackRequestMiddleware(RequestMiddleware):
 
     @staticmethod
     def format_request(request):
+        if WHY_COMPARE_PATH_PATTERN.match(request.path_info):
+            return f"{request.method} {WHY_COMPARE_PATH}"
         path = recorded_path(request)
         if path == request.path:
             path = request.get_full_path()

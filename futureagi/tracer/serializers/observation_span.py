@@ -30,6 +30,7 @@ from tracer.serializers.filters import (
 )
 from tracer.serializers.project import validate_project_move
 from tracer.serializers.trace import RUN_SCOPE_KEYS, RunScopeQueryMixin
+from tracer.services.clickhouse.v2.saved_tags_flag import saved_tags_enabled
 
 
 class ProjectScopeQueryParamField(serializers.CharField):
@@ -293,6 +294,11 @@ class ObservationSpanSerializer(serializers.ModelSerializer):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        # With FI_SAVED_TAGS_ENABLED on, tags change only through the tags
+        # endpoint, which writes the saved tags. Creation still takes them as
+        # source data.
+        if self.instance is not None and saved_tags_enabled():
+            self.fields["tags"].read_only = True
         request = self.context.get("request")
         if not request:
             return
@@ -463,10 +469,31 @@ class ObservationSpanSerializer(serializers.ModelSerializer):
         """
         Return span_attributes as the canonical source.
         Falls back to eval_attributes for old data.
+        Neither serves attachment references (``without_attachment_attributes``).
         """
+        from simulate.utils.recording_visibility import without_attachment_attributes
+
         if obj.span_attributes and obj.span_attributes != {}:
-            return obj.span_attributes
-        return obj.eval_attributes or {}
+            return without_attachment_attributes(obj.span_attributes)
+        return without_attachment_attributes(obj.eval_attributes or {})
+
+    # Span content this serializer serves with no attachment reference in it.
+    _CONTENT_FIELDS = ("input", "output", "metadata", "span_events")
+
+    def to_representation(self, instance):
+        """The span as stored, with no attachment reference in its content
+        (``without_attachment_references``): attachments are served only by
+        the trace and voice detail reads, beside their authorized projection.
+        """
+        from simulate.utils.recording_visibility import (
+            without_attachment_references,
+        )
+
+        data = super().to_representation(instance)
+        for field in self._CONTENT_FIELDS:
+            if field in data:
+                data[field] = without_attachment_references(data[field])
+        return data
 
 
 class SpanExportQuerySerializer(StrictInputSerializer):

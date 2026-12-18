@@ -6287,6 +6287,7 @@ _NO_FILE = object()  # an older guest image writes no cause file
         (78, "chat_target_timeout", "chat_target_timeout"),
         (78, "dependency_not_ready_in_time", "dependency_not_ready_in_time"),
         (78, "chat_ingress_unsupported", "chat_ingress_unsupported"),
+        (78, "egress_blocked", "egress_blocked"),
         (78, "unsupported_chat_ingress", "unknown"),
         (78, "RuntimeError: a held-back case", "unknown"),
         (78, ["agent_exited_before_ready"], "unknown"),
@@ -6339,7 +6340,11 @@ def test_reconcile_terminal_and_authoring_exits_never_retry(
 
     attempt.refresh_from_db()
     assert (attempt.terminal_failure or {}).get("cause") == stored
-    if exit_code == 78:
+    if stored == "egress_blocked":
+        assert attempt.terminal_failure["domain"] == "agent"
+        assert attempt.terminal_failure["code"] == "egress_blocked"
+        assert attempt.terminal_failure["retryable"] is False
+    elif exit_code == 78:
         assert attempt.terminal_failure["domain"] == "environment"
         assert attempt.terminal_failure["code"] == "authoring_runtime_validation_failed"
 
@@ -6870,6 +6875,15 @@ def test_a_failure_the_platform_set_is_not_retried_for_a_retryable_refusal(
     [
         (_refusal(), False),
         (_refusal(code="subfolder_not_found", stage="acquiring_source"), False),
+        (
+            _refusal(
+                domain="agent",
+                stage="validating_environment",
+                code="egress_blocked",
+                details={"blocked_hosts": ["api.stripe.com"]},
+            ),
+            True,
+        ),
         ("unreadable", False),
         (None, True),
     ],
@@ -6911,6 +6925,12 @@ def test_only_a_runtime_validation_failure_marks_the_bundle_cache_failed(
     assert mark_failed.called is marks_cache_failed
     if isinstance(refusal_file, dict):
         assert attempt.terminal_failure["code"] == refusal_file["code"]
+        if refusal_file["code"] == "egress_blocked":
+            from simulate.selectors.held_back import person_failure_message
+
+            message = person_failure_message(attempt.terminal_failure)
+            assert "api.stripe.com" in message
+            assert "Additional egress domains" in message
     else:
         assert attempt.terminal_failure["code"] == "authoring_runtime_validation_failed"
 
@@ -16897,6 +16917,47 @@ def test_launch_activate_slot_db_error_keeps_slot_unreleased_when_live_sandbox_d
     released_slot = SandboxSlot.no_workspace_objects.get(id=dec_confirmed.slot_id)
     assert released_slot.state == SandboxSlot.State.RELEASED
     assert released_slot.release_reason == "activate_slot_failed"
+
+
+def test_connector_egress_domains_includes_http_and_chat_endpoint_hosts():
+    for connector in ("http", "chat_endpoint"):
+        domains = _connector_egress_domains(
+            {
+                "agent": {
+                    "connector": connector,
+                    "mode": "connect_only",
+                    "config": {
+                        "url": "https://chat-agent.customer.example:8443/v1/chat/completions"
+                    },
+                }
+            },
+            {},
+        )
+        assert "chat-agent.customer.example" in domains
+
+    fallback_domains = _connector_egress_domains(
+        {
+            "agent": {
+                "connector": "chat_endpoint",
+                "mode": "connect_only",
+                "config": {"endpoint_url": "https://alt.customer.example/reply"},
+            }
+        },
+        {},
+    )
+    assert "alt.customer.example" in fallback_domains
+
+    endpoint_domains = _connector_egress_domains(
+        {
+            "agent": {
+                "connector": "http",
+                "mode": "connect_only",
+                "config": {"endpoint": "https://ep.customer.example/reply"},
+            }
+        },
+        {},
+    )
+    assert "ep.customer.example" in endpoint_domains
 
 
 @pytest.mark.django_db
