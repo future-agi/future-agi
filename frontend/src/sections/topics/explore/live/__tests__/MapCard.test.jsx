@@ -130,8 +130,9 @@ describe("the map's Explore card", () => {
     expect(
       screen.getByText("8 dots · each ≈ 90 sessions · refreshed nightly"),
     ).toBeInTheDocument();
+    // The map itself, named by its answer for a screen reader.
     expect(
-      screen.getByRole("group", { name: "Conversation map" }),
+      screen.getByRole("group", { name: payload.meta.answer.text }),
     ).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Open as full view" }));
     expect(onOpenFull).toHaveBeenCalled();
