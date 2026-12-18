@@ -45,7 +45,10 @@ def _make_user_with_2fa(email: str, *, enable_2fa: bool = True):
 def _assert_2fa_challenge_redirect(response, user, *, expected_auth: str):
     assert response.status_code == 302
     parsed = urlparse(response["Location"])
-    params = parse_qs(parsed.query)
+    query = parse_qs(parsed.query)
+    for name in ("challenge_token", "requires_two_factor", "methods", "next", "auth"):
+        assert name not in query
+    params = parse_qs(parsed.fragment)
     assert "sso_code" not in params
     assert "sso_token" not in params
     assert params.get("requires_two_factor") == ["true"]
@@ -266,3 +269,17 @@ class TestSSOTwoFactorEnforcement:
 
         issue_mock.assert_not_called()
         _assert_2fa_challenge_redirect(response, user, expected_auth="saml")
+
+
+def test_url_with_fragment_params_merges_existing_fragment_and_keeps_query():
+    url = views._url_with_fragment_params(
+        "https://app.example.test/dashboard?tab=1#keep=yes",
+        {"challenge_token": "tok", "next": "/a b"},
+    )
+    parsed = urlparse(url)
+    assert parse_qs(parsed.query) == {"tab": ["1"]}
+    assert parse_qs(parsed.fragment) == {
+        "keep": ["yes"],
+        "challenge_token": ["tok"],
+        "next": ["/a b"],
+    }

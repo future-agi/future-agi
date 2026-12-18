@@ -18,10 +18,14 @@ vi.mock("src/utils/axios", () => ({
   },
 }));
 
+import { paths } from "src/routes/paths";
+import { SS_KEY_TWO_FA_CHALLENGE } from "src/utils/sessionKeys";
 import {
   awaitPendingSsoHandoff,
   bootstrapSamlSession,
+  hasPendingSsoHandoff,
   isSafeSamlNext,
+  replaceLocationWithout,
   SAML_AUTH_GENERATION_KEY,
 } from "./saml-bootstrap";
 
@@ -182,6 +186,151 @@ describe("SSO and SAML bootstrap barrier", () => {
     expect(bootstrapSamlSession()).toBe(false);
     expect(localStorage.getItem("accessToken")).toBeNull();
     expect(axios.post).not.toHaveBeenCalled();
+  });
+
+  describe("replaceLocationWithout", () => {
+    it("leaves the location alone when none of the names is present", () => {
+      window.history.replaceState({ keep: 1 }, "", "/page?a=x%20y#tab");
+      replaceLocationWithout(["sso_code"]);
+      expect(window.location.search).toBe("?a=x%20y");
+      expect(window.location.hash).toBe("#tab");
+      expect(window.history.state).toEqual({ keep: 1 });
+    });
+
+    it("strips the fragment names and keeps an untouched query as written", () => {
+      window.history.replaceState(null, "", "/page?a=x%20y#sso_code=c&b=2");
+      replaceLocationWithout(["sso_code"]);
+      expect(window.location.search).toBe("?a=x%20y");
+      expect(window.location.hash).toBe("#b=2");
+    });
+
+    it("strips the query names and keeps a plain fragment", () => {
+      window.history.replaceState(null, "", "/page?sso_code=c&a=1#section");
+      replaceLocationWithout(["sso_code"], "/other");
+      expect(window.location.pathname).toBe("/other");
+      expect(window.location.search).toBe("?a=1");
+      expect(window.location.hash).toBe("#section");
+    });
+  });
+
+  describe("two-factor challenge arrival", () => {
+    const TOKEN = "challenge-token-value";
+    const stored = () =>
+      JSON.parse(sessionStorage.getItem(SS_KEY_TWO_FA_CHALLENGE));
+
+    it("stores a fragment challenge and replaces the URL with the two-factor page", () => {
+      localStorage.setItem("accessToken", "old-access");
+      localStorage.setItem("rememberMe", "true");
+      sessionStorage.setItem("organizationId", "org-b");
+      window.history.replaceState(
+        null,
+        "",
+        `/dashboard/develop#requires_two_factor=true&challenge_token=${TOKEN}&methods=totp%2Cpasskey%2Crecovery&next=%2Fdashboard%2Fobserve&auth=google`,
+      );
+
+      expect(bootstrapSamlSession()).toBe(false);
+
+      expect(stored()).toEqual({
+        challengeToken: TOKEN,
+        methods: ["totp", "passkey", "recovery"],
+      });
+      expect(window.location.pathname).toBe(paths.auth.jwt.twoFactor);
+      expect(window.location.search).toBe("");
+      expect(window.location.hash).toBe("");
+      expect(localStorage.getItem("redirectUrl")).toBe("/dashboard/observe");
+      expect(localStorage.getItem("accessToken")).toBeNull();
+      expect(localStorage.getItem("rememberMe")).toBeNull();
+      expect(sessionStorage.getItem("organizationId")).toBeNull();
+      expect(axios.defaults.headers.common).toEqual({});
+      expect(axios.post).not.toHaveBeenCalled();
+      expect(hasPendingSsoHandoff()).toBe(false);
+    });
+
+    it("reads a query challenge from an older backend and keeps other params", () => {
+      window.history.replaceState(
+        null,
+        "",
+        `/dashboard/develop?requires_two_factor=true&challenge_token=${TOKEN}&methods=totp&auth=github&tab=runs`,
+      );
+
+      expect(bootstrapSamlSession()).toBe(false);
+
+      expect(stored()).toEqual({ challengeToken: TOKEN, methods: ["totp"] });
+      expect(window.location.pathname).toBe(paths.auth.jwt.twoFactor);
+      expect(window.location.search).toBe("?tab=runs");
+      expect(window.location.href).not.toContain(TOKEN);
+    });
+
+    it("keeps an earlier OAuth return path over next", () => {
+      localStorage.setItem("redirectUrl", "/dashboard/earlier");
+      window.history.replaceState(
+        null,
+        "",
+        `/dashboard/develop#requires_two_factor=true&challenge_token=${TOKEN}&methods=totp&next=%2Fdashboard%2Fobserve&auth=microsoft`,
+      );
+
+      bootstrapSamlSession();
+
+      expect(localStorage.getItem("redirectUrl")).toBe("/dashboard/earlier");
+    });
+
+    it("replaces a stale return path with the SAML next", () => {
+      localStorage.setItem("redirectUrl", "/dashboard/stale");
+      window.history.replaceState(
+        null,
+        "",
+        `/dashboard/develop#requires_two_factor=true&challenge_token=${TOKEN}&methods=totp&next=%2Fdashboard%2Fobserve&auth=saml`,
+      );
+
+      bootstrapSamlSession();
+
+      expect(localStorage.getItem("redirectUrl")).toBe("/dashboard/observe");
+    });
+
+    it("drops an unsafe next", () => {
+      window.history.replaceState(
+        null,
+        "",
+        `/dashboard/develop#requires_two_factor=true&challenge_token=${TOKEN}&methods=totp&next=%2F%2Fevil.example&auth=saml`,
+      );
+
+      bootstrapSamlSession();
+
+      expect(localStorage.getItem("redirectUrl")).toBeNull();
+      expect(stored().challengeToken).toBe(TOKEN);
+    });
+
+    it("stores nothing for an empty challenge token", () => {
+      sessionStorage.setItem(
+        SS_KEY_TWO_FA_CHALLENGE,
+        JSON.stringify({ challengeToken: "earlier-challenge", methods: [] }),
+      );
+      window.history.replaceState(
+        null,
+        "",
+        "/dashboard/develop#requires_two_factor=true&challenge_token=&methods=totp&auth=google",
+      );
+
+      bootstrapSamlSession();
+
+      expect(sessionStorage.getItem(SS_KEY_TWO_FA_CHALLENGE)).toBeNull();
+      expect(window.location.pathname).toBe(paths.auth.jwt.twoFactor);
+    });
+
+    it("does nothing without requires_two_factor", () => {
+      localStorage.setItem("accessToken", "kept-access");
+      window.history.replaceState(
+        null,
+        "",
+        `/dashboard/develop?challenge_token=${TOKEN}&methods=totp`,
+      );
+
+      expect(bootstrapSamlSession()).toBe(false);
+
+      expect(sessionStorage.getItem(SS_KEY_TWO_FA_CHALLENGE)).toBeNull();
+      expect(localStorage.getItem("accessToken")).toBe("kept-access");
+      expect(window.location.pathname).toBe("/dashboard/develop");
+    });
   });
 
   it.each(["//evil.example", "https://evil.example", "/safe\\evil", "x"])(

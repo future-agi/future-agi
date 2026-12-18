@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, userEvent, waitFor } from "src/utils/test-utils";
 import { paths } from "src/routes/paths";
+import { SS_KEY_TWO_FA_CHALLENGE } from "src/utils/sessionKeys";
 import TwoFactorVerifyView from "../two-factor-verify-view";
 
 const mocks = vi.hoisted(() => ({
@@ -70,11 +71,10 @@ describe("two-factor verification post-login path", () => {
     window.history.replaceState({}, "", paths.auth.jwt.twoFactor);
     // A challenge left by the login step (the page-refresh path).
     sessionStorage.setItem(
-      "2fa_challenge",
+      SS_KEY_TWO_FA_CHALLENGE,
       JSON.stringify({
         challengeToken: "challenge-token-value",
         methods: ["totp"],
-        email: "user@example.com",
       }),
     );
     mocks.post.mockResolvedValue({

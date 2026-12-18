@@ -228,6 +228,23 @@ def _available_2fa_methods(user) -> list[str]:
     return methods
 
 
+def _url_with_fragment_params(target_url: str, params: dict[str, str]) -> str:
+    """Return target_url with params merged into its fragment, so they never
+    reach server logs or the Referer header."""
+    parts = urlsplit(target_url)
+    fragment_params = dict(parse_qsl(parts.fragment, keep_blank_values=True))
+    fragment_params.update(params)
+    return urlunsplit(
+        (
+            parts.scheme,
+            parts.netloc,
+            parts.path,
+            parts.query,
+            urlencode(fragment_params),
+        )
+    )
+
+
 def _sso_two_factor_redirect(user, *, next_path=None, auth=None):
     """Issue only a short-lived 2FA challenge (never an AuthToken) when an
     SSO or social sign-in account has a second factor enrolled."""
@@ -244,7 +261,7 @@ def _sso_two_factor_redirect(user, *, next_path=None, auth=None):
         params["next"] = next_path
     if auth:
         params["auth"] = auth
-    return HttpResponseRedirect(f"{default_next_url}?{urlencode(params)}")
+    return HttpResponseRedirect(_url_with_fragment_params(default_next_url, params))
 
 
 def _issue_sso_handoff_redirect(
@@ -262,19 +279,9 @@ def _issue_sso_handoff_redirect(
         {"access": str(access_token), "refresh": None},
         binder=binder,
     )
-    parts = urlsplit(target_url)
-    fragment_params = dict(parse_qsl(parts.fragment, keep_blank_values=True))
-    fragment_params.update({"sso_code": code, **params})
-    redirect_url = urlunsplit(
-        (
-            parts.scheme,
-            parts.netloc,
-            parts.path,
-            parts.query,
-            urlencode(fragment_params),
-        )
+    response = HttpResponseRedirect(
+        _url_with_fragment_params(target_url, {"sso_code": code, **params})
     )
-    response = HttpResponseRedirect(redirect_url)
     if new_org is not None:
         response["new_org"] = new_org
     set_binder_cookie(response, code, binder)
