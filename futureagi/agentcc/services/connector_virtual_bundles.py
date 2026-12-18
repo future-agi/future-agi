@@ -7,7 +7,7 @@ import os
 import re
 import secrets
 import time
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from typing import Any
 
 from django.conf import settings
@@ -27,6 +27,7 @@ from agentcc.services.config_push import (
 
 VIRTUAL_SERVERS_FLAG = "AGENTCC_MCP_VIRTUAL_SERVERS_ENABLED"
 MCP_VIRTUAL_SERVERS_DISABLED_CODE = "mcp_virtual_servers_disabled"
+GROUP_PRINCIPAL_PREFIX = "group:"
 BUNDLE_SLUG_INVALID = "bundle_slug_invalid"
 BUNDLE_SLUG_CONFLICT = "bundle_slug_conflicts_connector"
 BUNDLE_CONNECTORS_INVALID = "bundle_connectors_invalid"
@@ -178,6 +179,113 @@ def _collect_member_policies(
     return merged_excludes, merged_approval_tools, merged_deny_tools
 
 
+def normalize_allowed_groups(groups: Iterable[str] | None) -> list[str]:
+    """Normalize workspace group/team IDs (stripping any group: prefix, deduplicating)."""
+    if groups is None:
+        return []
+    seen: set[str] = set()
+    normalized: list[str] = []
+    for raw in groups:
+        if not isinstance(raw, str):
+            continue
+        cleaned = raw.strip()
+        if cleaned.startswith(GROUP_PRINCIPAL_PREFIX):
+            cleaned = cleaned[len(GROUP_PRINCIPAL_PREFIX) :].strip()
+        if not cleaned or cleaned in seen:
+            continue
+        seen.add(cleaned)
+        normalized.append(cleaned)
+    return normalized
+
+
+def extract_allowed_groups(virtual_server: Mapping[str, Any] | None) -> list[str]:
+    """Return workspace group/team IDs persisted under ``access.users``."""
+    if not isinstance(virtual_server, Mapping):
+        return []
+    access = virtual_server.get("access")
+    if not isinstance(access, Mapping):
+        return []
+    raw_users = access.get("users")
+    if not isinstance(raw_users, list):
+        return []
+    groups = [
+        entry[len(GROUP_PRINCIPAL_PREFIX) :].strip()
+        for entry in raw_users
+        if isinstance(entry, str) and entry.strip().startswith(GROUP_PRINCIPAL_PREFIX)
+    ]
+    return normalize_allowed_groups(groups)
+
+
+def _extract_direct_users(access: Mapping[str, Any] | None) -> list[str]:
+    if not isinstance(access, Mapping):
+        return []
+    raw_users = access.get("users")
+    if not isinstance(raw_users, list):
+        return []
+    return [
+        entry.strip()
+        for entry in raw_users
+        if isinstance(entry, str)
+        and entry.strip()
+        and not entry.strip().startswith(GROUP_PRINCIPAL_PREFIX)
+    ]
+
+
+def can_teammate_access_bundle(
+    virtual_server: Mapping[str, Any] | None,
+    *,
+    user_id: str | None = None,
+    user_group_ids: Iterable[str] = (),
+    key_id: str | None = None,
+    agent_id: str | None = None,
+) -> bool:
+    """Enforce virtual MCP bundle access across keys, agents, direct users, and groups.
+
+    Matches gateway semantics: when ``default_for_org`` is true or no principals
+    are configured, every org caller is allowed; otherwise the caller must match
+    at least one allowed key, agent, direct user, or workspace group/team.
+    """
+    if not isinstance(virtual_server, Mapping):
+        return False
+    access = virtual_server.get("access")
+    if not isinstance(access, Mapping):
+        return True
+    if access.get("default_for_org") is True:
+        return True
+
+    allowed_keys = {
+        k.strip()
+        for k in (access.get("keys") or [])
+        if isinstance(k, str) and k.strip()
+    }
+    allowed_agents = {
+        a.strip()
+        for a in (access.get("agents") or [])
+        if isinstance(a, str) and a.strip()
+    }
+    allowed_direct_users = set(_extract_direct_users(access))
+    allowed_groups = set(extract_allowed_groups(virtual_server))
+
+    if (
+        not allowed_keys
+        and not allowed_agents
+        and not allowed_direct_users
+        and not allowed_groups
+    ):
+        return True
+
+    if key_id and key_id.strip() in allowed_keys:
+        return True
+    if agent_id and agent_id.strip() in allowed_agents:
+        return True
+    if user_id and user_id.strip() in allowed_direct_users:
+        return True
+    caller_groups = set(normalize_allowed_groups(user_group_ids))
+    if allowed_groups and (caller_groups & allowed_groups):
+        return True
+    return False
+
+
 def list_virtual_bundles(org) -> list[dict[str, Any]]:
     """List persisted multi-connector Virtual MCP bundles for ``org``."""
     config = _active_org_config(org)
@@ -214,6 +322,7 @@ def list_virtual_bundles(org) -> list[dict[str, Any]]:
                 "mode": str(vs.get("mode") or "direct"),
                 "require_approval_for_write": req_write,
                 "approval": dict(approval),
+                "allowed_groups": extract_allowed_groups(vs),
             }
         )
     return bundles
@@ -228,6 +337,7 @@ def save_virtual_bundle(
     connectors: list[str],
     mode: str = "search",
     require_approval_for_write: bool = True,
+    allowed_groups: list[str] | None = None,
     actor=None,
 ) -> dict[str, Any]:
     """Persist a Virtual MCP bundle at ``mcp.virtual_servers[slug]`` and sync to gateway."""
@@ -373,10 +483,34 @@ def save_virtual_bundle(
             }
         else:
             bundle_vs["approval"] = {"require": "none"}
+        raw_existing_access = (
+            existing_vs.get("access") if isinstance(existing_vs, Mapping) else None
+        )
+        existing_access: Mapping[str, Any] = (
+            raw_existing_access if isinstance(raw_existing_access, Mapping) else {}
+        )
+        access_cfg: dict[str, Any] = {}
+        if existing_access.get("keys"):
+            access_cfg["keys"] = list(existing_access["keys"])
+        if existing_access.get("agents"):
+            access_cfg["agents"] = list(existing_access["agents"])
+        if existing_access.get("default_for_org") is True:
+            access_cfg["default_for_org"] = True
+        direct_users = _extract_direct_users(existing_access)
+        if allowed_groups is not None:
+            group_ids = normalize_allowed_groups(allowed_groups)
+        else:
+            group_ids = extract_allowed_groups(existing_vs)
+        combined_users = [
+            *direct_users,
+            *(f"{GROUP_PRINCIPAL_PREFIX}{gid}" for gid in group_ids),
+        ]
+        if combined_users:
+            access_cfg["users"] = combined_users
         if merged_deny_tools:
-            bundle_vs["access"] = {
-                "rules": [{"match": {}, "deny": sorted(merged_deny_tools)}]
-            }
+            access_cfg["rules"] = [{"match": {}, "deny": sorted(merged_deny_tools)}]
+        if access_cfg:
+            bundle_vs["access"] = access_cfg
 
         mcp["enabled"] = True
         mcp["virtual_servers"] = {**vservers, clean_slug: bundle_vs}
@@ -398,6 +532,7 @@ def save_virtual_bundle(
         "mode": saved_vs.get("mode", clean_mode),
         "require_approval_for_write": bool(require_approval_for_write),
         "approval": dict(saved_vs.get("approval") or {}),
+        "allowed_groups": extract_allowed_groups(saved_vs),
         "version": new_config.version,
         "gateway_synced": synced,
     }
@@ -418,7 +553,11 @@ __all__ = [
     "VirtualBundleError",
     "VirtualBundleInvalidError",
     "VirtualServersDisabledError",
+    "GROUP_PRINCIPAL_PREFIX",
+    "can_teammate_access_bundle",
+    "extract_allowed_groups",
     "list_virtual_bundles",
+    "normalize_allowed_groups",
     "save_virtual_bundle",
     "virtual_servers_enabled",
 ]
