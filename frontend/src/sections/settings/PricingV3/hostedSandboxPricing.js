@@ -19,14 +19,7 @@ export const HOSTED_SANDBOX_RATES = Object.freeze({
   ramUsdPerGibSecond: 0.00000417,
   egressUsdPerGb: 0.12,
   egressPremiumUsdPerGb: 0.16,
-  egressFreeGbDev: 1,
-  egressFreeGbTeam: 10,
-  egressFreeGbBusiness: 100,
-  egressFreeGbPerMonth: Object.freeze({
-    developer: 1,
-    team: 10,
-    business: 100,
-  }),
+  egressFreeGbPerMonth: 1,
   storageUsdPerGbMonth: 0.13,
   storageFreeGb: 5,
   snapshotUsdPerGbMonth: 0.05,
@@ -62,7 +55,6 @@ export const UNIFIED_PLANS = Object.freeze({
     maxSessionHours: 1,
     maxSessionSeconds: 3600,
     traceRetentionDays: 14,
-    egressFreeGbPerMonth: 1,
     gpuConcurrencyLabel: "1 concurrent GPU (T4–B200)",
     memoryLabel: "1 GB Living Memory · $0 recalls · Graph UI included",
     mcpLabel: "5 MCP servers · 20K free tool calls/mo",
@@ -105,7 +97,6 @@ export const UNIFIED_PLANS = Object.freeze({
     maxSessionHours: 8,
     maxSessionSeconds: 28800,
     traceRetentionDays: 30,
-    egressFreeGbPerMonth: 10,
     gpuConcurrencyLabel: "Up to 8 concurrent GPUs (T4–B200)",
     memoryLabel: "5 GB Living Memory · Automated Dreaming unlocked",
     mcpLabel: "25 MCP servers · 100K free tool calls/mo",
@@ -146,7 +137,6 @@ export const UNIFIED_PLANS = Object.freeze({
     maxSessionHours: 24,
     maxSessionSeconds: 86400,
     traceRetentionDays: 90,
-    egressFreeGbPerMonth: 100,
     gpuConcurrencyLabel: "Up to 32 concurrent GPUs (T4–B200)",
     memoryLabel: "25 GB Living Memory · Cryptographic ACLs + Eval Compiler",
     mcpLabel: "Unlimited MCP servers · 100K free tool calls/mo",
@@ -665,25 +655,6 @@ function roundUsd2(value) {
   return Math.round((value + Number.EPSILON) * 100) / 100;
 }
 
-function savingsPct(omegaUsd, competitorUsd) {
-  if (!Number.isFinite(competitorUsd) || competitorUsd <= 0) return 0;
-  return Math.max(0, Math.round(((competitorUsd - omegaUsd) / competitorUsd) * 1000) / 10);
-}
-
-/**
- * Monthly free outbound egress allowance (GB) for the given Unified V2 plan.
- */
-export function getEgressFreeGbForPlan(plan = "developer") {
-  const key = typeof plan === "string" ? plan.trim().toLowerCase() : "developer";
-  if (key === "business" || key === "enterprise") {
-    return HOSTED_SANDBOX_RATES.egressFreeGbPerMonth.business;
-  }
-  if (key === "team") {
-    return HOSTED_SANDBOX_RATES.egressFreeGbPerMonth.team;
-  }
-  return HOSTED_SANDBOX_RATES.egressFreeGbPerMonth.developer;
-}
-
 /**
  * Calculate metered hosted sandbox spend in USD after monthly free allowances.
  */
@@ -692,7 +663,6 @@ export function calculateHostedSandboxCost({
   gibHours = 0,
   egressGb = 0,
   storageGbMonths = 0,
-  plan = "developer",
 } = {}) {
   const cpuUsd = roundUsd(
     nonNegative(vcpuHours) * HOSTED_SANDBOX_RATES.cpuUsdPerVcpuHour,
@@ -702,7 +672,7 @@ export function calculateHostedSandboxCost({
   );
   const billableEgress = Math.max(
     0,
-    nonNegative(egressGb) - getEgressFreeGbForPlan(plan),
+    nonNegative(egressGb) - HOSTED_SANDBOX_RATES.egressFreeGbPerMonth,
   );
   const egressUsd = roundUsd(
     billableEgress * HOSTED_SANDBOX_RATES.egressUsdPerGb,
@@ -732,173 +702,6 @@ export function estimateSandboxSizeHourlyUsd(cpus, memoryMb) {
     nonNegative(cpus) * HOSTED_SANDBOX_RATES.cpuUsdPerVcpuHour +
       gib * HOSTED_SANDBOX_RATES.ramUsdPerGibHour,
   );
-}
-
-/**
- * Calculate full-stack monthly Omega cost (Sandboxes + GPUs + Snapshots +
- * Deployments + Living Memory / Postgres / Redis-KV / Object Store) and side-by-side
- * compute & seat comparison against Vercel, Modal, E2B/Daytona, and LangSmith.
- */
-export function calculateFullStackEstimate({
-  sandboxVcpuHours = 0,
-  sandboxGibHours = 0,
-  egressGb = 0,
-  storageGbMonths = 0,
-  snapshotGbMonths = 0,
-  gpuTierId = "none",
-  gpuHours = 0,
-  paused = false,
-  deploymentVcpuHours = 0,
-  deploymentGibHours = 0,
-  managedMemoryGb = 0,
-  managedPostgresCuHours = 0,
-  managedPostgresStorageGb = 0,
-  managedKvCommandsK = 0,
-  managedKvStorageGb = 0,
-  objectStorageGb = 0,
-  teamSeats = 0,
-  plan = "developer",
-} = {}) {
-  const activeSandboxVcpu = paused ? 0 : nonNegative(sandboxVcpuHours);
-  const activeSandboxGib = paused ? 0 : nonNegative(sandboxGibHours);
-  const baseSandbox = calculateHostedSandboxCost({
-    vcpuHours: activeSandboxVcpu,
-    gibHours: activeSandboxGib,
-    egressGb,
-    storageGbMonths,
-    plan,
-  });
-
-  const billableSnapshots = Math.max(
-    0,
-    nonNegative(snapshotGbMonths) - HOSTED_SANDBOX_RATES.snapshotFreeGb,
-  );
-  const snapshotUsd = roundUsd(
-    billableSnapshots * HOSTED_SANDBOX_RATES.snapshotUsdPerGbMonth,
-  );
-
-  const gpuTier = SANDBOX_GPU_TIERS.find((g) => g.id === gpuTierId) || null;
-  const activeGpuHours = paused || !gpuTier ? 0 : nonNegative(gpuHours);
-  const gpuUsd = roundUsd(
-    gpuTier ? activeGpuHours * gpuTier.usdPerGpuHour : 0,
-  );
-
-  const activeDeployVcpu = paused ? 0 : nonNegative(deploymentVcpuHours);
-  const activeDeployGib = paused ? 0 : nonNegative(deploymentGibHours);
-  const deploymentComputeUsd = roundUsd(
-    activeDeployVcpu * DEPLOYMENT_AND_STATE_RATES.deploymentCpuUsdPerVcpuHour +
-      activeDeployGib * DEPLOYMENT_AND_STATE_RATES.deploymentRamUsdPerGibHour,
-  );
-
-  const memoryUsd = roundUsd(
-    Math.max(
-      0,
-      nonNegative(managedMemoryGb) -
-        DEPLOYMENT_AND_STATE_RATES.managedMemoryFreeGbPerMonth,
-    ) * DEPLOYMENT_AND_STATE_RATES.managedMemoryUsdPerGbMonth,
-  );
-  const postgresComputeUsd = roundUsd(
-    Math.max(
-      0,
-      nonNegative(managedPostgresCuHours) -
-        DEPLOYMENT_AND_STATE_RATES.managedPostgresFreeCuHoursPerMonth,
-    ) * DEPLOYMENT_AND_STATE_RATES.managedPostgresComputeUsdPerCuHour,
-  );
-  const postgresStorageUsd = roundUsd(
-    Math.max(
-      0,
-      nonNegative(managedPostgresStorageGb) -
-        DEPLOYMENT_AND_STATE_RATES.managedPostgresFreeStorageGb,
-    ) * DEPLOYMENT_AND_STATE_RATES.managedPostgresStorageUsdPerGbMonth,
-  );
-  const kvCommands = nonNegative(managedKvCommandsK) * 1000;
-  const kvCommandsUsd = roundUsd(
-    (Math.max(
-      0,
-      kvCommands - DEPLOYMENT_AND_STATE_RATES.managedKvFreeCommandsPerMonth,
-    ) /
-      100_000) *
-      DEPLOYMENT_AND_STATE_RATES.managedKvUsdPer100kCommands,
-  );
-  const kvStorageUsd = roundUsd(
-    Math.max(
-      0,
-      nonNegative(managedKvStorageGb) -
-        DEPLOYMENT_AND_STATE_RATES.managedKvFreeStorageGb,
-    ) * DEPLOYMENT_AND_STATE_RATES.managedKvStorageUsdPerGbMonth,
-  );
-  const objectStorageUsd = roundUsd(
-    Math.max(
-      0,
-      nonNegative(objectStorageGb) -
-        DEPLOYMENT_AND_STATE_RATES.objectStorageFreeGb,
-    ) * DEPLOYMENT_AND_STATE_RATES.objectStorageUsdPerGbMonth,
-  );
-
-  const stateLayerUsd = roundUsd(
-    memoryUsd +
-      postgresComputeUsd +
-      postgresStorageUsd +
-      kvCommandsUsd +
-      kvStorageUsd +
-      objectStorageUsd,
-  );
-  const totalUsd = roundUsd(
-    baseSandbox.totalUsd +
-      snapshotUsd +
-      gpuUsd +
-      deploymentComputeUsd +
-      stateLayerUsd,
-  );
-
-  const totalCpuH = activeSandboxVcpu + activeDeployVcpu;
-  const totalGibH = activeSandboxGib + activeDeployGib;
-  const omegaComputeUsd = roundUsd(
-    baseSandbox.cpuUsd + baseSandbox.ramUsd + gpuUsd + deploymentComputeUsd,
-  );
-  const gpuModalUsd = gpuTier
-    ? activeGpuHours * gpuTier.modalReferenceUsdPerGpuHour
-    : 0;
-  const vercelComputeUsd = roundUsd2(
-    totalCpuH * COMPETITOR_PRICING_BENCHMARKS.vercel.cpuUsdPerVcpuHour +
-      totalGibH * COMPETITOR_PRICING_BENCHMARKS.vercel.ramUsdPerGibHour +
-      gpuModalUsd,
-  );
-  const modalComputeUsd = roundUsd2(
-    totalCpuH * COMPETITOR_PRICING_BENCHMARKS.modal.cpuUsdPerVcpuHour +
-      totalGibH * COMPETITOR_PRICING_BENCHMARKS.modal.ramUsdPerGibHour +
-      gpuModalUsd,
-  );
-  const e2bDaytonaComputeUsd = roundUsd2(
-    totalCpuH * COMPETITOR_PRICING_BENCHMARKS.e2b.cpuUsdPerVcpuHour +
-      totalGibH * COMPETITOR_PRICING_BENCHMARKS.e2b.ramUsdPerGibHour +
-      gpuModalUsd,
-  );
-  const seats = Math.floor(nonNegative(teamSeats));
-  const langsmithSeatCostUsd = roundUsd2(
-    seats * COMPETITOR_PRICING_BENCHMARKS.langsmith.plusSeatUsdMonthly,
-  );
-  const vercelSeatCostUsd = roundUsd2(
-    seats * COMPETITOR_PRICING_BENCHMARKS.vercel.seatUsdMonthly,
-  );
-
-  return {
-    sandboxUsd: roundUsd(baseSandbox.totalUsd + snapshotUsd),
-    gpuUsd,
-    deploymentComputeUsd,
-    stateLayerUsd,
-    totalUsd,
-    comparison: {
-      vercelComputeUsd,
-      modalComputeUsd,
-      e2bDaytonaComputeUsd,
-      langsmithSeatCostUsd,
-      vercelSeatCostUsd,
-      savingsVsVercelPct: savingsPct(omegaComputeUsd, vercelComputeUsd),
-      savingsVsModalPct: savingsPct(omegaComputeUsd, modalComputeUsd),
-      savingsVsE2bPct: savingsPct(omegaComputeUsd, e2bDaytonaComputeUsd),
-    },
-  };
 }
 
 // ── Monthly Spend Estimator (pure client-side math) ─────────────────────────

@@ -34,7 +34,6 @@ import {
   GatewayPageFrame,
 } from "../components/frame";
 import GatewayAdminOnly from "../components/GatewayAdminOnly";
-import RequestLoggingOffBanner from "../components/RequestLoggingOffBanner";
 import StackedRowCards from "../components/StackedRowCards";
 import useCardLayout from "../components/useCardLayout";
 import { useGatewayContext } from "../context/useGatewayContext";
@@ -595,11 +594,6 @@ export default function GatewayOverviewPage() {
   return frame(
     <>
       <GatewayQuickAccess />
-
-      <RequestLoggingOffBanner
-        logging={gatewayConfig?.logging}
-        storageMode={gatewayConfig?.gateway_log_storage_mode}
-      />
 
       {!healthy && checkedAddress && (
         <Alert severity="warning" action={checkButton("Check health")}>

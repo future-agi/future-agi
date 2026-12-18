@@ -321,7 +321,6 @@ export default function MonitoringSection() {
     >
       <RequestLoggingOffBanner
         logging={gatewayConfig?.data?.logging}
-        storageMode={gatewayConfig?.data?.gateway_log_storage_mode}
         sx={{ mb: 2 }}
       />
       <Typography

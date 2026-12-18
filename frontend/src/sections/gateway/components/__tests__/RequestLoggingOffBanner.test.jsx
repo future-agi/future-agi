@@ -235,24 +235,10 @@ describe("RequestLoggingOffBanner across gateway sections", () => {
   );
 
   it.each(sections)(
-    "shows the banner on $name when only gateway_log_storage_mode is off",
-    ({ element }) => {
-      mockState.config = {
-        gateway_log_storage_mode: "off",
-      };
-      render(element());
-      expect(
-        screen.getByTestId("request-logging-off-banner"),
-      ).toBeInTheDocument();
-    },
-  );
-
-  it.each(sections)(
     "hides the banner on $name when storage_mode is raw_050 and logging is on",
     ({ element }) => {
       mockState.config = {
         logging: { request_logging: true, storage_mode: "raw_050" },
-        gateway_log_storage_mode: "raw_050",
       };
       render(element());
       expect(screen.queryByTestId("request-logging-off-banner")).toBeNull();
