@@ -8,7 +8,11 @@ import structlog
 from django.conf import settings
 from jinja2.sandbox import SandboxedEnvironment
 
-from agentic_eval.core.llm.completion_result import EmptyCompletionError
+from agentic_eval.core.llm.completion_result import (
+    EmptyCompletionError,
+    ProviderRequestRefusalError,
+    is_blank,
+)
 from agentic_eval.core.llm.llm import LLM
 from agentic_eval.core.utils.jinja_utils import (
     PLACEHOLDER_PATTERN,
@@ -144,6 +148,8 @@ class CustomPromptEvaluator(LLM):
             model_name=model,
             provider=self.provider,
             api_key=api_key,
+            org_id=kwargs.get("organization_id") or kwargs.get("org_id"),
+            workspace_id=kwargs.get("workspace_id"),
         )
 
     @property
@@ -372,6 +378,7 @@ class CustomPromptEvaluator(LLM):
         required_keys = kwargs.get("required_keys", [])
         if not isinstance(required_keys, list):
             raise ValueError("required_keys must be a list")
+        optional_keys = kwargs.get("optional_keys") or []
 
         logger.info(
             "custom_prompt_eval_start",
@@ -386,12 +393,35 @@ class CustomPromptEvaluator(LLM):
         # Create template context from kwargs with context windowing for large values
         from .context_window import fit_to_context_with_metadata
 
+        # A mapping that lacks a template variable is a configuration error a
+        # retry cannot fix. Name every missing key at once, in the shape
+        # failed_evaluation_reason records as the run's reason, so the cell
+        # says what to map. Only the template's variable names are quoted,
+        # never their values. Optional keys may be left unmapped; they
+        # render as an empty string below.
+        missing = [
+            key
+            for key in required_keys
+            if key not in kwargs and key not in optional_keys
+        ]
+        if missing:
+            mapped = [key for key in required_keys if key in kwargs]
+            optional = (
+                [key for key in optional_keys if isinstance(key, str)]
+                if isinstance(optional_keys, list)
+                else []
+            )
+            raise ValueError(
+                f"Missing required input(s) for eval: {', '.join(map(str, missing))}. "
+                f"Required keys: {list(required_keys)}. Optional keys: {optional}. "
+                f"Mapped inputs: {mapped}. Map each missing key to a field "
+                "in this evaluator's variable mapping."
+            )
+
         template_context = {}
         truncated_fields: list[str] = []
         for key in required_keys:
-            if key not in kwargs:
-                raise ValueError(f"Missing required key in kwargs: {key}")
-            value = kwargs[key]
+            value = kwargs.get(key, "")
             # Apply context windowing for large values (traces, spans, JSON blobs)
             original_length = 0
             if isinstance(value, str):
@@ -668,7 +698,7 @@ class CustomPromptEvaluator(LLM):
                     check_internet=self.check_internet,
                     detected_media_types=detected_media_types,
                 )
-                if not chat_completion_response:
+                if is_blank(chat_completion_response):
                     raise EmptyCompletionError()
                 self.token_usage.update(turing_client.token_usage)
                 self.cost.update(turing_client.cost)
@@ -722,15 +752,49 @@ class CustomPromptEvaluator(LLM):
                 check_internet=self.check_internet,
                 has_few_shot=bool(self._few_shot_examples),
                 rendered_prompt_length=len(rendered_prompt) if rendered_prompt else 0,
-                exc_info=True,
+                exc_info=not isinstance(e, ProviderRequestRefusalError),
             )
             try:
                 from ee.turing.client import ModalityNotSupportedError
             except ImportError:
                 ModalityNotSupportedError = Exception
 
-            if isinstance(e, ModalityNotSupportedError):
+            if isinstance(e, (ModalityNotSupportedError, ProviderRequestRefusalError)):
                 raise
+            managed_error_cls: type[BaseException] | None = None
+            try:
+                from ee.licensing.activation_client import (
+                    ManagedServiceError as _ManagedServiceError,
+                )
+
+                if isinstance(_ManagedServiceError, type) and issubclass(
+                    _ManagedServiceError, BaseException
+                ):
+                    managed_error_cls = _ManagedServiceError
+            except ImportError:
+                managed_error_cls = None
+            if managed_error_cls is not None and isinstance(e, managed_error_cls):
+                code = getattr(e, "code", "") or ""
+                model_label = (
+                    getattr(self, "_model", None)
+                    or getattr(self, "model_name", None)
+                    or "This Turing model"
+                )
+                if code in ("NO_ENTERPRISE_LICENSE", "FEATURE_DENIED"):
+                    raise ValueError(
+                        f"{model_label} is not enabled on this install ({code}); "
+                        "use a decision model or your own provider key."
+                    ) from e
+                if code == "ACTIVATION_FAILED":
+                    raise ValueError(
+                        f"{model_label} could not be activated on this install ({code}); "
+                        "check license activation or use a decision model or your own provider key."
+                    ) from e
+                detail = str(e).strip()
+                raise ValueError(
+                    detail
+                    or f"{model_label} is unavailable on this install ({code or 'managed_service_error'})."
+                ) from e
             if not self._is_turing:
                 # Customer models: surface the actual error so they can debug
                 raise ValueError(error_msg) from e

@@ -165,6 +165,7 @@ class AgentFixIssueEpochSerializer(serializers.Serializer):
     )
     failure_code = serializers.CharField(allow_null=True)
     retryable = serializers.BooleanField()
+    continuable = serializers.BooleanField()
     limited_validation = serializers.BooleanField()
     # The winner's pull request, once it was opened.
     pull_request_url = serializers.CharField(allow_null=True)

@@ -20,6 +20,8 @@ class TestExecutionState:
     Used when workflow history exceeds CONTINUE_AS_NEW_THRESHOLD events.
     """
 
+    __test__ = False
+
     status: str
     total_calls: int
     completed_calls: int
@@ -47,6 +49,8 @@ class TestExecutionInput:
     the workflow is being resumed from a continue-as-new checkpoint.
     """
 
+    __test__ = False
+
     # Required identifiers
     test_execution_id: str
     run_test_id: str
@@ -70,6 +74,8 @@ class TestExecutionOutput:
     Returned when the workflow completes (successfully or with failure).
     """
 
+    __test__ = False
+
     status: str  # COMPLETED, FAILED, CANCELLED
 
     # Counters
@@ -88,6 +94,8 @@ class TestExecutionStatus:
 
     Returned by the get_status query to provide real-time execution progress.
     """
+
+    __test__ = False
 
     status: str  # PENDING, INITIALIZING, LAUNCHING, RUNNING, EVALUATING, FINALIZING, COMPLETED, FAILED, CANCELLING, CANCELLED
 

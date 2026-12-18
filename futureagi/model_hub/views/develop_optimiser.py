@@ -584,7 +584,8 @@ class DevelopOptimizer:
                     column=column,
                     source="optimization",
                     source_configs={
-                        "dataset_id": str(self.optimize_dataset.id),
+                        "dataset_id": str(self.dataset.id),
+                        "optimization_id": str(self.optimize_dataset.id),
                         "evaluation_id": str(eval_template.id),
                         "source": "optimization",
                     },
@@ -673,7 +674,7 @@ class DevelopOptimizer:
 class OptimizationDetailView(RetrieveAPIView):
     permission_classes = [IsAuthenticated]
     serializer_class = OptimizationDetailSerializer
-    queryset = OptimizationDataset.objects.all()
+    queryset = OptimizationDataset.no_workspace_objects.none()
 
     def get_queryset(self):
         return scoped_optimization_queryset(self.request)

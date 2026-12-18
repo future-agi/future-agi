@@ -23,28 +23,32 @@ import json
 import re
 import uuid
 from dataclasses import dataclass
-from typing import Any, Optional
+from typing import Any
 
 import structlog
 
+from agentic_eval.core.llm.completion_result import is_blank
 from agentic_eval.core.llm.llm import LLM
 from agentic_eval.core.utils.model_config import ModelConfigs
-from ee.turing.client import TuringClient
 from ee.agenthub.eval_orchestrator.prompts import ORCHESTRATOR_SYSTEM_PROMPT
 from ee.agenthub.eval_orchestrator.tools import (
     ORCHESTRATOR_TOOLS_BASE,
-    TOOL_SEARCH_KB,
-    TOOL_GET_FEEDBACK_EXAMPLES,
     TOOL_CALL_MCP,
+    TOOL_GET_FEEDBACK_EXAMPLES,
+    TOOL_SEARCH_KB,
 )
 from ee.agenthub.eval_orchestrator.usage import usage_entry
 from ee.agenthub.eval_orchestrator.utils import (
-    build_trace_outline,
-    serialize_span_full,
     _truncate,
+    build_trace_outline,
+    default_feedback_vectors,
+    serialize_span_full,
 )
+from ee.turing.client import TuringClient
 
 logger = structlog.get_logger(__name__)
+
+_TOOL_CALL_ERROR_MESSAGE = "Tool call failed."
 
 
 def _parse_kb_id(value: Any) -> uuid.UUID | None:
@@ -74,18 +78,19 @@ class EvalConfig:
     criteria: str  # raw eval criteria (may be vague)
     input_scope: str  # "span" | "trace" | "session" | "dataset_row" | "cell"
     source_id: str  # ID of the object being evaluated
-    choices: Optional[list] = (
+    choices: list | None = (
         None  # None → scorer mode (0.0–1.0), or ["Passed","Failed"], or custom labels
     )
 
-    eval_template_id: Optional[str] = None  # for feedback retrieval; None on first run
-    kb_id: Optional[str] = None  # connected KB id, or None
-    available_resources: Optional[dict] = None  # from gather_available_resources()
+    eval_template_id: str | None = None  # for feedback retrieval; None on first run
+    kb_id: str | None = None  # connected KB id, or None
+    available_resources: dict | None = None  # from gather_available_resources()
 
     # Caller scope. When set, data reads are limited to this organization and
     # workspace instead of the organization the source belongs to.
     organization_id: str | None = None
     workspace: Any = None  # accounts.models.Workspace
+    user: Any = None  # accounts.models.User
 
 
 class InputResolver:
@@ -128,7 +133,7 @@ class EvalOrchestrator:
         self,
         eval_config: EvalConfig,
         scout_brief: dict,
-        input_resolver: Optional[InputResolver] = None,
+        input_resolver: InputResolver | None = None,
     ) -> None:
         """
         Args:
@@ -161,8 +166,8 @@ class EvalOrchestrator:
         )
 
         if self._orchestrator_is_turing:
-            self.turing_client: Optional[TuringClient] = TuringClient()
-            self.llm: Optional[LLM] = None
+            self.turing_client: TuringClient | None = TuringClient()
+            self.llm: LLM | None = None
         else:
             self.turing_client = None
             self.llm = LLM(
@@ -182,10 +187,10 @@ class EvalOrchestrator:
         self.tools = self._build_tool_list()
 
         # Tracking state
-        self._final_result: Optional[dict] = None
+        self._final_result: dict | None = None
         self._investigation_complete: bool = False
         self._eval_calls: int = 0
-        self._model_used: Optional[str] = None
+        self._model_used: str | None = None
         self._resources_used: list = []
         self._drill_down_performed: bool = False
         self._orchestrator_turns: int = 0
@@ -203,7 +208,7 @@ class EvalOrchestrator:
         # when the agent doesn't explicitly pass the `media` parameter.
         self._detected_media: list[dict] = []
         # Cache org_id for scoping inspect queries
-        self._org_id: Optional[str] = self._resolve_organization_id()
+        self._org_id: str | None = self._resolve_organization_id()
         self._preload_media()
 
     # ------------------------------------------------------------------
@@ -313,12 +318,12 @@ class EvalOrchestrator:
     # ------------------------------------------------------------------
 
     @staticmethod
-    def _is_turing_model(model_name: Optional[str]) -> bool:
+    def _is_turing_model(model_name: str | None) -> bool:
         lower = (model_name or "").lower()
         return any(lower.startswith(p) for p in EvalOrchestrator.TURING_MODEL_PREFIXES)
 
     @staticmethod
-    def _parse_tool_call_from_response(content: str) -> Optional[dict]:
+    def _parse_tool_call_from_response(content: str) -> dict | None:
         """
         Extract a prompt-based tool call from the model's response.
 
@@ -466,7 +471,20 @@ class EvalOrchestrator:
     # Tool dispatcher
     # ------------------------------------------------------------------
 
-    def _execute_tool(self, tool_name: str, args: dict) -> dict:
+    def _allowed_tool_names(self) -> set[str]:
+        """Return the tool names offered in ``self.tools``."""
+        names: set[str] = set()
+        for tool in self.tools or ():
+            if not isinstance(tool, dict):
+                continue
+            fn = tool.get("function")
+            if isinstance(fn, dict):
+                name = fn.get("name")
+                if isinstance(name, str) and name:
+                    names.add(name)
+        return names
+
+    def _execute_tool(self, tool_name: Any, args: dict) -> dict:
         """Dispatch a tool call. Mirrors JudgeAgent._execute_tool()."""
         handlers = {
             "inspect_data": self._tool_inspect_data,
@@ -478,14 +496,18 @@ class EvalOrchestrator:
             "run_eval": self._tool_run_eval,
             "submit_result": self._tool_submit_result,
         }
+        if not isinstance(tool_name, str):
+            return {"error": f"Unknown tool: {tool_name}"}
         handler = handlers.get(tool_name)
         if not handler:
             return {"error": f"Unknown tool: {tool_name}"}
+        if tool_name not in self._allowed_tool_names():
+            return {"error": f"Tool not available: {tool_name}"}
         try:
             return handler(**args)
         except Exception as e:
             logger.error("Orchestrator tool failed", tool=tool_name, error=str(e))
-            return {"error": f"Tool '{tool_name}' failed: {str(e)}"}
+            return {"error": _TOOL_CALL_ERROR_MESSAGE}
 
     # ------------------------------------------------------------------
     # Investigation tools
@@ -522,10 +544,17 @@ class EvalOrchestrator:
         """Limit ``qs`` to the caller's organization and workspace.
 
         ``owner`` is the lookup path to the owning dataset or project.
+        Fails closed when no organization can be resolved.
         """
         org_id = self._org_id
-        if org_id:
-            qs = qs.filter(**{f"{owner}__organization_id": org_id})
+        if not org_id:
+            return qs.none()
+        qs = qs.filter(
+            **{
+                f"{owner}__organization_id": org_id,
+                f"{owner}__deleted": False,
+            }
+        )
         workspace = self.eval_config.workspace
         if workspace is not None:
             from model_hub.utils.workspace_scope import workspace_filter
@@ -536,10 +565,27 @@ class EvalOrchestrator:
         return qs
 
     def _inspect_span(self, span_id: str, depth: str) -> dict:
+        from django.core.exceptions import ValidationError
+
         from tracer.models.observation_span import ObservationSpan
 
-        qs = self._scope_to_caller(ObservationSpan.objects.all(), "project")
-        span = qs.get(id=span_id)
+        from .utils import ch_fetch_span
+
+        qs = self._scope_to_caller(
+            ObservationSpan.no_workspace_objects.all(), "project"
+        )
+        try:
+            span: Any = qs.get(id=span_id)
+        except (ObservationSpan.DoesNotExist, ValidationError, ValueError):
+            span = ch_fetch_span(
+                span_id,
+                organization_id=self._org_id,
+                workspace=self.eval_config.workspace,
+            )
+            if span is None:
+                raise ObservationSpan.DoesNotExist(
+                    f"Span {span_id} not found"
+                ) from None
         if depth == "overview":
             return {
                 "span_id": str(span.id),
@@ -555,19 +601,35 @@ class EvalOrchestrator:
             return serialize_span_full(span)
 
     def _inspect_trace(self, trace_id: str, depth: str) -> dict:
-        from tracer.models.trace import Trace
-        from tracer.models.observation_span import ObservationSpan
+        from django.core.exceptions import ValidationError
 
-        qs = self._scope_to_caller(Trace.objects.all(), "project")
-        trace = qs.get(id=trace_id)
-        spans = ObservationSpan.objects.filter(trace_id=trace_id).order_by(
-            "start_time", "created_at"
-        )
+        from tracer.models.observation_span import ObservationSpan
+        from tracer.models.trace import Trace
+
+        from .utils import ch_fetch_trace_and_spans
+
+        qs = self._scope_to_caller(Trace.no_workspace_objects.all(), "project")
+        try:
+            trace: Any = qs.get(id=trace_id)
+            spans: list[Any] = list(
+                self._scope_to_caller(
+                    ObservationSpan.no_workspace_objects.filter(trace_id=trace_id),
+                    "project",
+                ).order_by("start_time", "created_at")
+            )
+        except (Trace.DoesNotExist, ValidationError, ValueError):
+            trace, spans = ch_fetch_trace_and_spans(
+                trace_id,
+                organization_id=self._org_id,
+                workspace=self.eval_config.workspace,
+            )
+            if trace is None:
+                raise Trace.DoesNotExist(f"Trace {trace_id} not found") from None
         if depth == "overview":
             return {
                 "trace_id": str(trace.id),
                 "name": trace.name,
-                "span_count": spans.count(),
+                "span_count": len(spans),
                 "outline": build_trace_outline(trace, spans),
             }
         else:  # detail
@@ -580,41 +642,67 @@ class EvalOrchestrator:
             }
 
     def _inspect_session(self, session_id: str, depth: str) -> dict:
-        from tracer.models.trace_session import TraceSession
-        from tracer.models.trace import Trace
-        from tracer.models.observation_span import ObservationSpan
+        from django.core.exceptions import ValidationError
 
-        qs = self._scope_to_caller(TraceSession.objects.all(), "project")
-        session = qs.get(id=session_id)
-        traces = Trace.objects.filter(session_id=session_id)
+        from tracer.models.observation_span import ObservationSpan
+        from tracer.models.trace import Trace
+        from tracer.models.trace_session import TraceSession
+
+        from .utils import ch_fetch_session_traces
+
+        qs = self._scope_to_caller(TraceSession.no_workspace_objects.all(), "project")
+        try:
+            session = qs.get(id=session_id)
+            traces = self._scope_to_caller(
+                Trace.no_workspace_objects.filter(session_id=session_id), "project"
+            )
+            trace_pairs = [
+                (
+                    t,
+                    list(
+                        self._scope_to_caller(
+                            ObservationSpan.no_workspace_objects.filter(trace_id=t.id),
+                            "project",
+                        ).order_by("start_time", "created_at")
+                    ),
+                )
+                for t in traces
+            ]
+            resolved_session_id = str(session.id)
+        except (TraceSession.DoesNotExist, ValidationError, ValueError):
+            trace_pairs = ch_fetch_session_traces(
+                session_id,
+                organization_id=self._org_id,
+                workspace=self.eval_config.workspace,
+            )
+            if not trace_pairs:
+                raise TraceSession.DoesNotExist(
+                    f"Session {session_id} not found"
+                ) from None
+            resolved_session_id = str(session_id)
 
         if depth == "overview":
             return {
-                "session_id": str(session.id),
+                "session_id": resolved_session_id,
                 "traces": [
                     {
                         "trace_id": str(t.id),
                         "name": t.name,
-                        "span_count": ObservationSpan.objects.filter(
-                            trace_id=t.id
-                        ).count(),
+                        "span_count": len(tspans),
                     }
-                    for t in traces
+                    for t, tspans in trace_pairs
                 ],
             }
         else:  # detail
-            result = {"session_id": str(session.id), "traces": []}
-            for t in traces:
-                spans = ObservationSpan.objects.filter(trace_id=t.id).order_by(
-                    "start_time", "created_at"
-                )
+            result = {"session_id": resolved_session_id, "traces": []}
+            for t, tspans in trace_pairs:
                 result["traces"].append(
                     {
                         "trace_id": str(t.id),
                         "name": t.name,
                         "input": t.input,
                         "output": t.output,
-                        "spans": [serialize_span_full(s) for s in spans],
+                        "spans": [serialize_span_full(s) for s in tspans],
                     }
                 )
             return result
@@ -622,7 +710,7 @@ class EvalOrchestrator:
     _DATA_TYPE_TO_MEDIA = {"image": "image", "audio": "audio", "document": "pdf"}
 
     def _inspect_dataset_row(self, row_id: str, depth: str) -> dict:
-        from model_hub.models.develop_dataset import Row, Cell
+        from model_hub.models.develop_dataset import Cell, Row
 
         qs = self._scope_to_caller(Row.objects.all(), "dataset")
         row = qs.get(id=row_id)
@@ -673,17 +761,33 @@ class EvalOrchestrator:
         scope = self.eval_config.input_scope
         source_id = self.eval_config.source_id
         try:
+            from django.core.exceptions import ValidationError
+
+            from .utils import (
+                ch_fetch_session_traces,
+                ch_fetch_span,
+                ch_fetch_trace_and_spans,
+            )
+
             if scope == "cell":
                 from model_hub.models.develop_dataset import Cell
 
-                cell = Cell.objects.select_related("column").get(id=source_id)
+                cell = self._scope_to_caller(
+                    Cell.no_workspace_objects.select_related("column"),
+                    "row__dataset",
+                ).get(id=source_id)
                 self._collect_media(
                     getattr(cell.column, "data_type", "text"), cell.value
                 )
             elif scope == "dataset_row":
-                from model_hub.models.develop_dataset import Row, Cell
+                from model_hub.models.develop_dataset import Cell
 
-                cells = Cell.objects.filter(row_id=source_id).select_related("column")
+                cells = self._scope_to_caller(
+                    Cell.no_workspace_objects.filter(row_id=source_id).select_related(
+                        "column"
+                    ),
+                    "row__dataset",
+                )
                 for cell in cells:
                     self._collect_media(
                         getattr(cell.column, "data_type", "text"), cell.value
@@ -691,24 +795,70 @@ class EvalOrchestrator:
             elif scope == "span":
                 from tracer.models.observation_span import ObservationSpan
 
-                span = ObservationSpan.objects.get(id=source_id)
-                self._detect_media_in_text(span.input)
-                self._detect_media_in_text(span.output)
+                try:
+                    span: Any = self._scope_to_caller(
+                        ObservationSpan.no_workspace_objects.all(), "project"
+                    ).get(id=source_id)
+                except (ObservationSpan.DoesNotExist, ValidationError, ValueError):
+                    span = ch_fetch_span(
+                        source_id,
+                        organization_id=self._org_id,
+                        workspace=self.eval_config.workspace,
+                    )
+                if span is not None:
+                    self._detect_media_in_text(span.input)
+                    self._detect_media_in_text(span.output)
             elif scope == "trace":
                 from tracer.models.observation_span import ObservationSpan
 
-                spans = ObservationSpan.objects.filter(trace_id=source_id)
+                try:
+                    spans: list[Any] = list(
+                        self._scope_to_caller(
+                            ObservationSpan.no_workspace_objects.filter(
+                                trace_id=source_id
+                            ),
+                            "project",
+                        )
+                    )
+                except (ValidationError, ValueError):
+                    spans = []
+                if not spans:
+                    _, spans = ch_fetch_trace_and_spans(
+                        source_id,
+                        organization_id=self._org_id,
+                        workspace=self.eval_config.workspace,
+                    )
                 for span in spans:
                     self._detect_media_in_text(span.input)
                     self._detect_media_in_text(span.output)
             elif scope == "session":
-                from tracer.models.trace import Trace
                 from tracer.models.observation_span import ObservationSpan
+                from tracer.models.trace import Trace
 
-                trace_ids = Trace.objects.filter(session_id=source_id).values_list(
-                    "id", flat=True
-                )
-                spans = ObservationSpan.objects.filter(trace_id__in=trace_ids)
+                try:
+                    trace_ids = list(
+                        self._scope_to_caller(
+                            Trace.no_workspace_objects.filter(session_id=source_id),
+                            "project",
+                        ).values_list("id", flat=True)
+                    )
+                    spans = list(
+                        self._scope_to_caller(
+                            ObservationSpan.no_workspace_objects.filter(
+                                trace_id__in=trace_ids
+                            ),
+                            "project",
+                        )
+                    )
+                except (ValidationError, ValueError):
+                    spans = []
+                if not spans:
+                    ch_pairs = ch_fetch_session_traces(
+                        source_id,
+                        organization_id=self._org_id,
+                        workspace=self.eval_config.workspace,
+                    )
+                    spans = [sp for _, tspans in ch_pairs for sp in tspans]
                 for span in spans:
                     self._detect_media_in_text(span.input)
                     self._detect_media_in_text(span.output)
@@ -794,22 +944,18 @@ class EvalOrchestrator:
             if input_scope == "span":
                 span_ids = [source_id]
             elif input_scope == "trace":
-                span_ids = list(
-                    ObservationSpan.objects.filter(trace_id=source_id).values_list(
-                        "id", flat=True
-                    )
-                )
+                raw_spans = ObservationSpan.objects.filter(trace_id=source_id)
+                scoped_spans = self._scope_to_caller(raw_spans, "project")
+                span_ids = list(scoped_spans.values_list("id", flat=True))
             elif input_scope == "session":
                 from tracer.models.trace import Trace
 
-                trace_ids = Trace.objects.filter(session_id=source_id).values_list(
-                    "id", flat=True
-                )
-                span_ids = list(
-                    ObservationSpan.objects.filter(trace_id__in=trace_ids).values_list(
-                        "id", flat=True
-                    )
-                )
+                raw_traces = Trace.objects.filter(session_id=source_id)
+                scoped_traces = self._scope_to_caller(raw_traces, "project")
+                trace_ids = scoped_traces.values_list("id", flat=True)
+                raw_spans = ObservationSpan.objects.filter(trace_id__in=trace_ids)
+                scoped_spans = self._scope_to_caller(raw_spans, "project")
+                span_ids = list(scoped_spans.values_list("id", flat=True))
             else:
                 return {
                     "matches": [],
@@ -818,7 +964,8 @@ class EvalOrchestrator:
                 }
 
             kw_lower = keyword.lower()
-            for span in ObservationSpan.objects.filter(id__in=span_ids):
+            matching_spans = ObservationSpan.objects.filter(id__in=span_ids)
+            for span in self._scope_to_caller(matching_spans, "project"):
                 matched_fields = []
 
                 input_str = _truncate(span.input, 5000)
@@ -850,7 +997,7 @@ class EvalOrchestrator:
 
         except Exception as e:
             logger.error("_tool_search_data failed", error=str(e))
-            return {"error": str(e), "matches": [], "count": 0}
+            return {"error": _TOOL_CALL_ERROR_MESSAGE, "matches": [], "count": 0}
 
         return {"matches": results, "count": len(results)}
 
@@ -868,7 +1015,19 @@ class EvalOrchestrator:
         requested_uuid = _parse_kb_id(kb_id)
         if connected_uuid is None or requested_uuid != connected_uuid:
             return {"error": "Knowledge base not found.", "chunks": []}
-        kb_id = str(connected_uuid)
+        # The connected knowledge base must also belong to this evaluation's
+        # organization (and workspace, when one is set) before it is read.
+        from tfc.utils.storage import resolve_owned_kb_id
+
+        workspace = self.eval_config.workspace
+        owned_uuid = resolve_owned_kb_id(
+            connected_uuid,
+            organization_id=self._org_id,
+            workspace_id=getattr(workspace, "id", None) if workspace else None,
+        )
+        if owned_uuid is None:
+            return {"error": "Knowledge base not found.", "chunks": []}
+        kb_id = str(owned_uuid)
 
         try:
             chunks = KBIndexer().search(kb_id=kb_id, query=query, top_k=top_k)
@@ -877,9 +1036,9 @@ class EvalOrchestrator:
             return {"kb_id": kb_id, "query": query, "chunks": chunks}
         except Exception as e:
             logger.error("_tool_search_kb failed", kb_id=kb_id, error=str(e))
-            return {"error": str(e), "chunks": []}
+            return {"error": _TOOL_CALL_ERROR_MESSAGE, "chunks": []}
 
-    def _resolve_organization_id(self) -> Optional[str]:
+    def _resolve_organization_id(self) -> str | None:
         """
         Use the caller's organization when the config carries one. Otherwise
         derive organization_id from the source object — mirrors how
@@ -949,14 +1108,17 @@ class EvalOrchestrator:
         if scope == "cell":
             from model_hub.models.develop_dataset import Cell
 
-            cell = Cell.objects.select_related("column").get(id=source_id)
+            cells_with_col = Cell.objects.select_related("column")
+            cell_qs = self._scope_to_caller(cells_with_col, "row__dataset")
+            cell = cell_qs.get(id=source_id)
             return [cell.value or ""], [cell.column.name]
 
         if scope == "dataset_row":
-            from model_hub.models.develop_dataset import Row, Cell
+            from model_hub.models.develop_dataset import Cell, Row
             from model_hub.models.evals_metric import UserEvalMetric
 
-            row = Row.objects.get(id=source_id)
+            row_qs = self._scope_to_caller(Row.objects.all(), "dataset")
+            row = row_qs.get(id=source_id)
 
             # Use UserEvalMetric mapping to get required_key → cell value pairs.
             # Feedback is stored with required_keys as column names, so input_cols
@@ -993,19 +1155,37 @@ class EvalOrchestrator:
         # For span/trace/session: use the eval template's required_keys so that
         # input_cols match what was stored by data_formatter (e.g. ["output"] not
         # ["input", "output"]). Fall back to ["input", "output"] if unavailable.
-        try:
-            from model_hub.models.evals_metric import EvalTemplate
+        template_keys: list[Any] = []
+        template_id = self.eval_config.eval_template_id
+        org_id = self._org_id
+        if template_id and org_id:
+            try:
+                from django.db.models import Q
 
-            tmpl = EvalTemplate.objects.get(id=self.eval_config.eval_template_id)
-            required_keys = tmpl.config.get("required_keys") or []
-        except Exception:
-            required_keys = []
+                from model_hub.models.choices import OwnerChoices
+                from model_hub.models.evals_metric import EvalTemplate
+                from model_hub.utils.workspace_scope import workspace_filter
+
+                template_uuid = uuid.UUID(template_id)
+                ws_q = workspace_filter(self.eval_config.workspace)
+                org_scope = Q(organization_id=org_id) & ws_q
+                system_q = Q(owner=OwnerChoices.SYSTEM.value, organization__isnull=True)
+                tmpl = EvalTemplate.no_workspace_objects.filter(
+                    system_q | org_scope,
+                    id=template_uuid,
+                    deleted=False,
+                ).first()
+                if tmpl is not None:
+                    template_keys = tmpl.config.get("required_keys") or []
+            except Exception:
+                template_keys = []
 
         span_data = {}
         if scope == "span":
             from tracer.models.observation_span import ObservationSpan
 
-            span = ObservationSpan.objects.get(id=source_id)
+            span_qs = self._scope_to_caller(ObservationSpan.objects.all(), "project")
+            span = span_qs.get(id=source_id)
             span_data = {
                 "input": str(span.input or ""),
                 "output": str(span.output or ""),
@@ -1013,7 +1193,8 @@ class EvalOrchestrator:
         elif scope == "trace":
             from tracer.models.trace import Trace
 
-            trace = Trace.objects.get(id=source_id)
+            trace_qs = self._scope_to_caller(Trace.objects.all(), "project")
+            trace = trace_qs.get(id=source_id)
             span_data = {
                 "input": str(trace.input or ""),
                 "output": str(trace.output or ""),
@@ -1021,7 +1202,8 @@ class EvalOrchestrator:
         elif scope == "session":
             from tracer.models.trace_session import TraceSession
 
-            session = TraceSession.objects.get(id=source_id)
+            session_qs = self._scope_to_caller(TraceSession.objects.all(), "project")
+            session = session_qs.get(id=source_id)
             span_data = {
                 "input": str(session.input or ""),
                 "output": str(session.output or ""),
@@ -1029,9 +1211,9 @@ class EvalOrchestrator:
         else:
             return [], []
 
-        if required_keys:
-            values = [span_data.get(rk, "") for rk in required_keys]
-            return values, list(required_keys)
+        if template_keys:
+            values = [span_data.get(rk, "") for rk in template_keys]
+            return values, list(template_keys)
 
         # Final fallback: both input and output
         return [span_data["input"], span_data["output"]], ["input", "output"]
@@ -1050,6 +1232,10 @@ class EvalOrchestrator:
         if not self.eval_config.eval_template_id:
             return {"fewshots": "", "count": 0}
 
+        org_id = self._resolve_organization_id()
+        if not org_id:
+            return {"fewshots": "", "count": 0}
+
         from agentic_eval.core.embeddings.embedding_manager import EmbeddingManager
 
         inputs, input_cols = self._resolve_input_mapping()
@@ -1064,14 +1250,25 @@ class EvalOrchestrator:
         if not inputs:
             return {"fewshots": "", "count": 0}
 
+        workspace = self.eval_config.workspace
+        workspace_id = str(workspace.id) if workspace is not None else None
+
         em = EmbeddingManager()
         try:
+            if workspace is not None and workspace.is_default:
+                em.db_client.close()
+                em.db_client = default_feedback_vectors(
+                    org_id, self.eval_config.eval_template_id, str(workspace.id)
+                )
+                # The identity filter includes feedback written without a
+                # workspace tag and runs before the nearest-neighbor limit.
+                workspace_id = None
             examples = em.retrieve_avg_rag_based_examples(
                 eval_id=self.eval_config.eval_template_id,
                 inputs=inputs,
                 input_cols=input_cols,
-                organization_id=self._resolve_organization_id(),
-                workspace_id=None,  # feedback is stored without workspace_id in all write paths
+                organization_id=org_id,
+                workspace_id=workspace_id,
             )
             fewshots = em.process_examples(
                 examples,
@@ -1095,6 +1292,29 @@ class EvalOrchestrator:
         )
         return {"fewshots": fewshots, "count": count}
 
+    def _check_mcp_attempt(
+        self,
+        connector_id: Any,
+        organization_id: Any,
+        tool_name: str,
+        expected_target: tuple[str, str] | tuple[str, str, Any],
+    ) -> None:
+        """Recheck connector settings and caller access before an outbound
+        MCP request; raises ``AttemptRefused`` when unavailable."""
+        from ee.falcon_ai.mcp_proxy import AttemptRefused
+        from ee.falcon_ai.mcp_tools import check_connector_tool_attempt
+
+        error = check_connector_tool_attempt(
+            connector_id=connector_id,
+            tool_name=tool_name,
+            caller=self.eval_config.user,
+            workspace=self.eval_config.workspace,
+            organization_id=organization_id,
+            expected_target=expected_target,
+        )
+        if error:
+            raise AttemptRefused(error)
+
     def _tool_call_mcp(self, tool_name: str, params: dict) -> dict:
         """Invoke an external MCP tool via Falcon AI connectors."""
         # Verify tool is in the available resources
@@ -1106,42 +1326,174 @@ class EvalOrchestrator:
                 "error": f"MCP tool '{tool_name}' is not available. Available: {sorted(known_names)}"
             }
 
-        try:
-            from ee.falcon_ai.models import MCPConnector
-            from ee.falcon_ai.mcp_proxy import MCPConnectorProxy
+        unavailable = {
+            "tool_name": tool_name,
+            "result": {
+                "content": f"Tool '{tool_name}' is no longer available",
+                "is_error": True,
+            },
+        }
 
+        try:
             org_id = self._resolve_organization_id()
-            # Find the connector that has this tool
-            connectors = MCPConnector.objects.filter(
+            if not hasattr(self.eval_config, "user"):
+                return self._call_mcp_from_ambient_scope(tool_name, params, org_id)
+
+            from ee.falcon_ai.mcp_proxy import MCPConnectorProxy
+            from ee.falcon_ai.mcp_tools import (
+                _caller_has_connector_access,
+                _enabled_tool_schemas,
+            )
+            from ee.falcon_ai.models import MCPConnector
+            from ee.falcon_ai.tool_scope import current_tool_context
+
+            caller = self.eval_config.user
+            if not org_id or getattr(caller, "pk", None) is None:
+                return unavailable
+
+            workspace = getattr(self.eval_config, "workspace", None)
+            guard = getattr(current_tool_context(), "background_analysis", None)
+            if guard is not None:
+                guard.check()
+
+            from ee.agenthub.eval_orchestrator.utils import resolve_mcp_workspace_id
+
+            workspace_id = resolve_mcp_workspace_id(org_id, workspace)
+            if workspace_id is None:
+                return unavailable
+
+            # Find an accessible connector in the current workspace that currently exposes this tool
+            connectors = MCPConnector.no_workspace_objects.filter(
                 organization_id=org_id,
+                workspace_id=workspace_id,
                 is_active=True,
                 is_verified=True,
-            )
-            connector = None
-            for c in connectors:
-                discovered = c.discovered_tools or []
-                enabled = c.enabled_tool_names or []
-                for tool_schema in discovered:
-                    name = tool_schema.get("name", "")
-                    if name == tool_name:
-                        if not enabled or name in enabled:
-                            connector = c
-                            break
-                if connector:
+            ).select_related("organization")
+
+            connector: MCPConnector | None = None
+            for candidate in connectors:
+                has_tool = any(
+                    schema.get("name") == tool_name
+                    for schema in _enabled_tool_schemas(candidate)
+                )
+                if not has_tool:
+                    continue
+                if _caller_has_connector_access(candidate, caller, workspace):
+                    connector = candidate
                     break
 
-            if not connector:
-                return {"error": f"No connector found with tool '{tool_name}'"}
+            if connector is None:
+                return unavailable
+
+            connector_id = connector.id
+            connector_org_id = connector.organization_id
+            expected_target = (
+                connector.server_url,
+                connector.transport,
+                MCPConnectorProxy._credential_fingerprint(connector),
+            )
+            sent = False
+
+            def before_send() -> None:
+                nonlocal sent
+                if guard is not None:
+                    guard.check()
+                self._check_mcp_attempt(
+                    connector_id,
+                    connector_org_id,
+                    tool_name,
+                    expected_target,
+                )
+                sent = True
 
             proxy = MCPConnectorProxy()
-            result = proxy.execute_tool_sync(connector, tool_name, params)
+            if guard is not None:
+                proxy.background_analysis = guard
+            result = proxy.execute_tool_sync(
+                connector, tool_name, params, before_send=before_send
+            )
 
-            if "mcp" not in self._resources_used:
+            if sent and "mcp" not in self._resources_used:
                 self._resources_used.append("mcp")
             return {"tool_name": tool_name, "result": result}
         except Exception as e:
             logger.error("_tool_call_mcp failed", tool_name=tool_name, error=str(e))
-            return {"error": str(e)}
+            return {"error": _TOOL_CALL_ERROR_MESSAGE}
+
+    def _call_mcp_from_ambient_scope(
+        self, tool_name: str, params: dict, org_id: str | None
+    ) -> dict:
+        """Invoke an external MCP tool using the ambient tool context when
+        ``eval_config`` does not carry an explicit caller."""
+        from ee.falcon_ai.mcp_proxy import AttemptRefused, MCPConnectorProxy
+        from ee.falcon_ai.mcp_tools import _enabled_tool_schemas
+        from ee.falcon_ai.tool_scope import (
+            accessible_connectors,
+            connector_for_execution,
+            current_tool_context,
+        )
+
+        tool_ctx = current_tool_context()
+        if (
+            tool_ctx.user is None
+            or tool_ctx.organization is None
+            or tool_ctx.workspace is None
+            or (org_id and str(tool_ctx.organization.pk) != str(org_id))
+        ):
+            return {"error": "Connector is not available in this workspace."}
+
+        connectors = accessible_connectors(tool_ctx)
+        connector = None
+        for candidate in connectors:
+            if any(
+                schema.get("name") == tool_name
+                for schema in _enabled_tool_schemas(candidate)
+            ):
+                connector = candidate
+                break
+
+        if connector is None:
+            return {"error": "Connector is not available in this workspace."}
+
+        connector = connector_for_execution(connector.pk, tool_name, tool_ctx)
+        if connector is None:
+            return {"error": "Connector is not available in this workspace."}
+
+        connector_pk = connector.pk
+        connector_org_id = connector.organization_id
+        connector_workspace_id = connector.workspace_id
+        expected_target = (connector.server_url, connector.transport)
+        refused_before_send = False
+        sent = False
+
+        def _check_before_send() -> None:
+            nonlocal refused_before_send, sent
+            live = connector_for_execution(connector_pk, tool_name, tool_ctx)
+            if (
+                live is None
+                or live.organization_id != connector_org_id
+                or live.workspace_id != connector_workspace_id
+                or (live.server_url, live.transport) != expected_target
+            ):
+                if not sent:
+                    refused_before_send = True
+                raise AttemptRefused("Connector is not available in this workspace.")
+            sent = True
+
+        proxy = MCPConnectorProxy()
+        guard = getattr(tool_ctx, "background_analysis", None)
+        if guard is not None:
+            proxy.background_analysis = guard
+        try:
+            result = proxy.execute_tool_sync(
+                connector, tool_name, params, before_send=_check_before_send
+            )
+        except AttemptRefused as refused:
+            return {"error": str(refused)}
+
+        if not refused_before_send and "mcp" not in self._resources_used:
+            self._resources_used.append("mcp")
+        return {"tool_name": tool_name, "result": result}
 
     # ------------------------------------------------------------------
     # Criteria formalization tool
@@ -1151,7 +1503,7 @@ class EvalOrchestrator:
         self,
         raw_criteria: str,
         data_summary: str,
-        choices: Optional[list] = None,
+        choices: list | None = None,
         response_format: str = "custom",
     ) -> dict:
         """
@@ -1164,7 +1516,7 @@ class EvalOrchestrator:
             or flash_config.provider == self.TURING_PROVIDER
         )
         if flash_is_turing:
-            formalization_client: Optional[TuringClient] = TuringClient()
+            formalization_client: TuringClient | None = TuringClient()
             formalization_llm = None
         else:
             formalization_client = None
@@ -1237,7 +1589,7 @@ Respond with ONLY the JSON object, no markdown fences."""
                 "formalized_criteria": raw_criteria,
                 "choices": choices or ["Passed", "Failed"],
                 "response_format": "boolean",
-                "reasoning": f"Formalization failed ({e}); using raw criteria.",
+                "reasoning": "Formalization failed; using raw criteria.",
             }
 
     # ------------------------------------------------------------------
@@ -1287,8 +1639,8 @@ Respond with ONLY the JSON object, no markdown fences."""
         choices: list,
         model: str = "small",
         supplementary_context: str = "",
-        fewshots: Optional[list] = None,
-        media: Optional[list] = None,
+        fewshots: list | None = None,
+        media: list | None = None,
     ) -> dict:
         """
         Execute a single LLM judge call.
@@ -1314,7 +1666,7 @@ Respond with ONLY the JSON object, no markdown fences."""
             or model_config.provider == self.TURING_PROVIDER
         )
         if eval_is_turing:
-            eval_turing_client: Optional[TuringClient] = TuringClient()
+            eval_turing_client: TuringClient | None = TuringClient()
             eval_llm = None
         else:
             eval_turing_client = None
@@ -1365,7 +1717,14 @@ Respond with ONLY the JSON object, no markdown fences."""
                 usage = eval_llm.token_usage
         except Exception as e:
             logger.error("_tool_run_eval LLM call failed", model=model, error=str(e))
-            return {"error": f"Eval LLM call failed: {e}"}
+            return {"error": _TOOL_CALL_ERROR_MESSAGE}
+        # No verdict: never let the choice fallback below turn it into a pass.
+        # A reply with a missing, null or blank "result" carries no verdict either.
+        parsed = {} if is_blank(response) else self._parse_json_response(response)
+        verdict = parsed.get("result") if isinstance(parsed, dict) else None
+        if verdict is None or (isinstance(verdict, str) and not verdict.strip()):
+            logger.error("_tool_run_eval empty judge response", model=model)
+            return {"error": "Eval LLM call failed: Empty response from model"}
 
         # Track eval call stats
         self._eval_calls += 1
@@ -1384,7 +1743,7 @@ Respond with ONLY the JSON object, no markdown fences."""
         data: str,
         choices: list,
         supplementary_context: str = "",
-        fewshots: Optional[list] = None,
+        fewshots: list | None = None,
     ) -> str:
         """Build the prompt for the single LLM judge call."""
         parts = [f"## Evaluation Criteria\n{criteria}"]
@@ -1418,8 +1777,17 @@ Respond with ONLY the JSON object, no markdown fences."""
         images → {"type": "image_url", "image_url": {"url": ...}}
         audio  → {"type": "image_url", "image_url": {"url": ...}} (same block type)
         pdf    → {"type": "file", "file": {"file_id": ..., "format": "application/pdf"}}
+
+        Own-storage and non-HTTP media references are withheld instead of
+        being passed through as multimodal blocks.
         """
-        content: list = []
+        from agentic_eval.core.llm.judge_text_sanitizer import (
+            WITHHELD_REFERENCE_PLACEHOLDER,
+            is_withheld_judge_media_reference,
+            withhold_judge_text_references,
+        )
+
+        content: list[dict[str, Any]] = []
 
         for i, item in enumerate(media, 1):
             media_type = item.get("type", "")
@@ -1427,36 +1795,55 @@ Respond with ONLY the JSON object, no markdown fences."""
             if not url:
                 continue
 
+            withheld = is_withheld_judge_media_reference(url)
+            block: dict[str, Any]
             if media_type == "image":
+                block = (
+                    {"type": "text", "text": WITHHELD_REFERENCE_PLACEHOLDER}
+                    if withheld
+                    else {"type": "image_url", "image_url": {"url": url}}
+                )
                 content.extend(
                     [
                         {"type": "text", "text": f"<image_{i}>"},
-                        {"type": "image_url", "image_url": {"url": url}},
+                        block,
                         {"type": "text", "text": f"</image_{i}>"},
                     ]
                 )
             elif media_type == "audio":
+                block = (
+                    {"type": "text", "text": WITHHELD_REFERENCE_PLACEHOLDER}
+                    if withheld
+                    else {"type": "image_url", "image_url": {"url": url}}
+                )
                 content.extend(
                     [
                         {"type": "text", "text": f"<audio_{i}>"},
-                        {"type": "image_url", "image_url": {"url": url}},
+                        block,
                         {"type": "text", "text": f"</audio_{i}>"},
                     ]
                 )
             elif media_type == "pdf":
+                block = (
+                    {"type": "text", "text": WITHHELD_REFERENCE_PLACEHOLDER}
+                    if withheld
+                    else {
+                        "type": "file",
+                        "file": {"file_id": url, "format": "application/pdf"},
+                    }
+                )
                 content.extend(
                     [
                         {"type": "text", "text": f"<pdf_{i}>"},
-                        {
-                            "type": "file",
-                            "file": {"file_id": url, "format": "application/pdf"},
-                        },
+                        block,
                         {"type": "text", "text": f"</pdf_{i}>"},
                     ]
                 )
 
-        # Append the text prompt after all media blocks
-        content.append({"type": "text", "text": text_prompt})
+        # Append the sanitized text prompt after all media blocks
+        content.append(
+            {"type": "text", "text": withhold_judge_text_references(text_prompt)}
+        )
 
         return content
 

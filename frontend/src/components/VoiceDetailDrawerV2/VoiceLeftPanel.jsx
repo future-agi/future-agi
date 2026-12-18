@@ -1,4 +1,4 @@
-import React, { Fragment, useMemo, useState } from "react";
+import React, { Fragment, useEffect, useMemo, useState } from "react";
 import PropTypes from "prop-types";
 import { Box, Stack, Typography } from "@mui/material";
 import CompactTabs from "./CompactTabs";
@@ -8,6 +8,9 @@ import { getLoadingStateWithRespectiveStatus } from "src/sections/test-detail/co
 import PathAnalysisView from "./PathAnalysisView";
 import TranscriptView from "./TranscriptView";
 import VoiceAudioBridge from "./VoiceAudioBridge";
+import useVoiceAudioStore from "./voiceAudioStore";
+import { hasCallRecording } from "src/sections/test-detail/TestDetailDrawer/callRecording";
+import { ACTIVITY_SHAPE, ActivityGroup } from "./ActivityRow";
 import { LEFT_PANEL_TAB_SHAPE } from "./constants";
 
 const TABS = {
@@ -47,8 +50,14 @@ const VoiceLeftPanel = ({
   onTabChange,
   errorTurns = null,
   onOpenLogLine = null,
+  recordingVariant,
+  // Tool calls that ran during a traced call; other hosts pass nothing.
+  activity,
+  onSelectActivity,
 }) => {
   const isSimulate = data?.module === "simulate";
+  const clearPendingSeek = useVoiceAudioStore((s) => s.clearPendingSeek);
+  useEffect(() => () => clearPendingSeek(), [clearPendingSeek]);
   const [ownTab, setOwnTab] = useState(TABS.TRANSCRIPT);
   // A host that outlives this panel can hold the chosen tab itself.
   const currentTab = tab ?? ownTab;
@@ -64,6 +73,8 @@ const VoiceLeftPanel = ({
     const transcript = data?.transcript;
     return transcript?.filter((item) => item.speaker_role !== "system");
   }, [data]);
+  const hasTranscript = !!filteredTranscript?.length;
+  const hasRecording = hasCallRecording(data);
 
   const callExecutionId =
     data?.call_execution_id || (data?.id !== data?.trace_id ? data?.id : null);
@@ -157,14 +168,12 @@ const VoiceLeftPanel = ({
                     voiceAudioStore queues pending seeks for the next
                     mount — see store.seekTo().
 
-                    When there is no transcript the Recording block grows
-                    to fill the panel so its centered empty-state message
-                    ("No recording found …") sits in the middle instead
-                    of being pinned to the top. */}
+                    With neither a recording nor a transcript the block
+                    grows so "No recording found …" sits in the middle. */}
                 <Box
                   sx={{
                     flexShrink: 0,
-                    ...(filteredTranscript?.length
+                    ...(hasTranscript || hasRecording || activity?.length
                       ? {}
                       : {
                           flex: 1,
@@ -176,7 +185,10 @@ const VoiceLeftPanel = ({
                   }}
                 >
                   <ShowComponent
-                    condition={!!filteredTranscript?.length && !embedded}
+                    condition={
+                      (hasTranscript || hasRecording || !!activity?.length) &&
+                      !embedded
+                    }
                   >
                     <Typography
                       sx={{
@@ -191,9 +203,22 @@ const VoiceLeftPanel = ({
                       Recording
                     </Typography>
                   </ShowComponent>
-                  <VoiceAudioBridge data={data} />
+                  <VoiceAudioBridge
+                    data={data}
+                    recordingVariant={recordingVariant}
+                  />
                 </Box>
-                <ShowComponent condition={!!filteredTranscript?.length}>
+                {/* Embedded hosts say this themselves, under their own layout. */}
+                <ShowComponent
+                  condition={!hasTranscript && hasRecording && !embedded}
+                >
+                  <Typography
+                    sx={{ typography: "s2", color: "text.secondary", mt: 1 }}
+                  >
+                    No transcript was recorded for this call.
+                  </Typography>
+                </ShowComponent>
+                <ShowComponent condition={hasTranscript}>
                   <Box sx={{ flex: 1, minHeight: 0, display: "flex" }}>
                     <TranscriptView
                       transcript={filteredTranscript}
@@ -203,6 +228,19 @@ const VoiceLeftPanel = ({
                       embedded={embedded}
                       errorTurns={errorTurns}
                       onOpenLogLine={onOpenLogLine}
+                      activity={activity}
+                      onSelectActivity={onSelectActivity}
+                    />
+                  </Box>
+                </ShowComponent>
+                {/* No transcript, but the trace still says what ran. */}
+                <ShowComponent
+                  condition={!filteredTranscript?.length && !!activity?.length}
+                >
+                  <Box sx={{ flex: 1, minHeight: 0, overflow: "auto" }}>
+                    <ActivityGroup
+                      items={activity}
+                      onSelect={onSelectActivity}
                     />
                   </Box>
                 </ShowComponent>
@@ -249,6 +287,11 @@ VoiceLeftPanel.propTypes = {
   onTabChange: PropTypes.func,
   errorTurns: PropTypes.object,
   onOpenLogLine: PropTypes.func,
+  // Which player an attachment recording uses; Voice Observability keeps the
+  // default one.
+  recordingVariant: PropTypes.oneOf(["voice", "trace"]),
+  activity: PropTypes.arrayOf(ACTIVITY_SHAPE),
+  onSelectActivity: PropTypes.func,
 };
 
 export default VoiceLeftPanel;

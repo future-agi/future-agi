@@ -60,6 +60,8 @@ def test_r03_create_persists_mapping_before_version_snapshot(
             return_value=SimpleNamespace(id=uuid4(), name="jev-test"),
         ) as create,
         patch.object(EvalTemplateVersion.objects, "create_version") as version,
+        patch("model_hub.views.separate_evals.transaction.atomic", nullcontext),
+        patch("model_hub.views.separate_evals.audit_eval_template_change") as audit,
         patch("tfc.ee_gates._jev_denied_off_cloud", return_value=False),
     ):
         objects.return_value.exists.return_value = False
@@ -68,6 +70,8 @@ def test_r03_create_persists_mapping_before_version_snapshot(
             EvalTemplateCreateV2View, payload(output, mapping, choice_scores=scores)
         )
     assert result.status_code == 200, result.data
+    audit.assert_called_once()
+    assert audit.call_args.args[1] is create.return_value
     stored = create.call_args.kwargs["config"]["jev_mapping"]
     assert stored["question_type"] == question_type
     assert stored["revision"] == "jev-map-v1"
@@ -166,6 +170,7 @@ def test_r02_c19_update_existing_jev_allowed_after_capability_loss():
         patch.object(EvalTemplate.no_workspace_objects, "select_for_update") as locked,
         patch.object(EvalTemplateVersion.objects, "get_default", return_value=None),
         patch.object(template, "save") as save,
+        patch("model_hub.views.separate_evals.audit_eval_template_change") as audit,
         patch("tfc.ee_gates._jev_denied_off_cloud", return_value=True),
     ):
         visible.return_value.values.return_value.first.return_value = {
@@ -182,6 +187,8 @@ def test_r02_c19_update_existing_jev_allowed_after_capability_loss():
     assert template.model == "jev-latest"
     assert template.config["jev_mapping"]["revision"] == "jev-map-v1"
     save.assert_called_once()
+    audit.assert_called_once()
+    assert "description" in audit.call_args.kwargs["changed_fields"]
 
 
 def test_r14_model_change_denied_without_save():
@@ -230,6 +237,7 @@ def test_r03_version_omitted_mapping_defaults_from_template():
         patch.object(EvalTemplate.no_workspace_objects, "select_for_update") as locked,
         patch.object(EvalTemplateVersion.objects, "create_version") as create,
         patch.object(template, "save") as save,
+        patch("model_hub.views.separate_evals.audit_eval_template_change") as audit,
     ):
         visible.return_value.exists.return_value = True
         locked.return_value.get.return_value = template
@@ -252,6 +260,8 @@ def test_r03_version_omitted_mapping_defaults_from_template():
         == "jev-map-v1"
     )
     save.assert_called_once()
+    audit.assert_called_once()
+    assert audit.call_args.kwargs["route"] == "version-create"
 
 
 @pytest.mark.django_db
@@ -501,7 +511,10 @@ def test_r02_c19_detail_and_version_readback_under_denial():
         updated_at=timezone.now(),
     )
     with (
-        patch.object(EvalTemplate.no_workspace_objects, "get", return_value=template),
+        patch(
+            "model_hub.views.separate_evals._get_accessible_eval_template_for_request",
+            return_value=template,
+        ),
         patch.object(EvalTemplateVersion.objects, "filter") as versions,
         patch.object(EvalTemplateVersion.objects, "get_default", return_value=None),
         patch("tfc.ee_gates._jev_denied_off_cloud", return_value=True),
@@ -792,7 +805,7 @@ def test_playground_bills_jev_with_the_metering_events(auth_client, user, jev_ga
     billing = BillingConfig.get()
     assert event.event_type == "jev_evaluator"
     assert event.amount == billing.calculate_ai_credits(billing.get_eval_per_run_fee())
-    assert event.event_id == usage_event_id(result["log_id"], 1)
+    assert event.event_id == usage_event_id(result["log_id"])
     assert event.org_id == str(user.organization.id)
     assert event.properties["provider"] == "typesafe"
     assert event.properties["requested_model"] == "jev-latest"

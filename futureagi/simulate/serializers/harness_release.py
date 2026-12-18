@@ -6,7 +6,9 @@ from simulate.constants.harness_environment import (
     ADAPTATION_STATES,
     AGENT_TYPE_CHAT,
     AGENT_TYPE_VOICE,
+    FIT_PROGRESS_ID_PATTERN,
 )
+from simulate.credential_validation import check_credential_values
 from simulate.serializers.harness_image_world import (
     HarnessReleaseContainerImageSerializer,
 )
@@ -14,6 +16,7 @@ from simulate.serializers.harness_job import (
     CREDENTIAL_VALUE_MAX_CHARS,
     HOSTED_AGENT_MODELS,
     HarnessAgentSerializer,
+    is_valid_hosted_agent_model,
 )
 from simulate.serializers.harness_source_review import (
     HarnessDesignSourceSelectionSerializer,
@@ -133,6 +136,7 @@ class HarnessReleaseSerializer(serializers.Serializer):
     digest = serializers.CharField()
     name = serializers.CharField()
     system = serializers.BooleanField()
+    visibility = serializers.CharField(required=False)
     parent = HarnessReleaseParentSerializer(allow_null=True)
     provenance = HarnessReleaseProvenanceSerializer(many=True)
     tools = HarnessReleaseToolSerializer(many=True)
@@ -220,6 +224,12 @@ class HarnessReleaseAgentRequestSerializer(serializers.Serializer):
         ),
     )
 
+    def validate_credential_values(self, value):
+        problems = check_credential_values(value)
+        if problems:
+            raise serializers.ValidationError(problems)
+        return value
+
     def validate(self, attrs):
         if not attrs.get("suite_id") and not attrs.get("environment_id"):
             raise serializers.ValidationError(
@@ -237,9 +247,34 @@ class HarnessReleaseCustomizeRequestSerializer(serializers.Serializer):
     name = serializers.CharField(max_length=255)
     change = serializers.CharField(
         max_length=4000,
+        required=False,
+        allow_blank=True,
+        default="",
         help_text="What should change in the copy, in the person's words.",
     )
+    source_selection = HarnessDesignSourceSelectionSerializer(required=False)
     idempotency_key = serializers.CharField(max_length=255)
+
+    def validate(self, attrs):
+        selection = attrs.get("source_selection")
+        if selection is not None and not (
+            selection["document_ids"] or selection["knowledge_base"]
+        ):
+            raise serializers.ValidationError("Choose files or organization knowledge.")
+        if not attrs["change"].strip() and not selection:
+            raise serializers.ValidationError("Describe a change or attach sources.")
+        return attrs
+
+
+class _HostedAgentModelField(serializers.ChoiceField):
+    """Accepts curated hosted models as well as self-hosted gateway model IDs."""
+
+    def to_internal_value(self, data):
+        if isinstance(data, str):
+            cleaned = data.strip()
+            if is_valid_hosted_agent_model(cleaned):
+                return cleaned
+        self.fail("invalid_choice", input=data)
 
 
 class HarnessHostedAgentRequestSerializer(serializers.Serializer):
@@ -248,7 +283,7 @@ class HarnessHostedAgentRequestSerializer(serializers.Serializer):
     suite_id = serializers.UUIDField()
     name = serializers.CharField(max_length=255)
     instructions = serializers.CharField(max_length=65536)
-    model = serializers.ChoiceField(choices=HOSTED_AGENT_MODELS)
+    model = _HostedAgentModelField(choices=HOSTED_AGENT_MODELS)
     idempotency_key = serializers.CharField(max_length=255)
     parallelism = _parallelism_field()
 
@@ -314,15 +349,52 @@ class HarnessDesignDocumentResponseSerializer(serializers.Serializer):
 class HarnessReleaseFitRequestSerializer(serializers.Serializer):
     suite_id = serializers.UUIDField()
     agent_version_id = serializers.UUIDField()
+    retry_reading = serializers.BooleanField(required=False, default=False)
     pairing = serializers.DictField(
         child=serializers.CharField(allow_null=True), required=False
     )
+    # Any short id the page makes: a UUID where the browser can make one, else another random
+    # key (`crypto.randomUUID` is missing outside secure contexts), so the fit never fails on it.
+    progress_id = serializers.RegexField(
+        FIT_PROGRESS_ID_PATTERN,
+        max_length=64,
+        required=False,
+        help_text="An id the page makes, to read this fit's steps while it runs "
+        "(`GET harness-releases/fit/progress/{progress_id}/`): up to 64 letters, digits, "
+        "dashes or underscores.",
+    )
+
+
+class HarnessReleaseFitStepSerializer(serializers.Serializer):
+    key = serializers.ChoiceField(choices=("agent", "map", "count"))
+    label = serializers.CharField()  # type: ignore[assignment]  # the API field is named label, as Field's own
+    state = serializers.ChoiceField(
+        choices=("pending", "running", "done", "skipped", "failed")
+    )
+    detail = serializers.CharField(
+        allow_null=True,
+        help_text="What the step found, or why it failed.",
+    )
+
+
+class HarnessReleaseFitProgressSerializer(serializers.Serializer):
+    """Where a fit has got: every step, how many are finished, the one under way."""
+
+    steps = HarnessReleaseFitStepSerializer(many=True)
+    done = serializers.IntegerField()
+    total = serializers.IntegerField()
+    current = serializers.CharField(allow_null=True)
+    failed = serializers.BooleanField()
 
 
 class HarnessReleaseFitRowSerializer(serializers.Serializer):
     world = serializers.CharField()
     agent = serializers.CharField(allow_null=True)
     kind = serializers.ChoiceField(choices=("matched", "mapped", "missing"))
+    missing_fields = serializers.ListField(
+        child=serializers.CharField(),
+        help_text="Required fields with no corresponding declared agent argument. Pairing alone is not proof of compatibility.",
+    )
 
 
 class HarnessReleaseFitToolSerializer(serializers.Serializer):
@@ -353,6 +425,9 @@ class HarnessReleaseSplitCoverageSerializer(serializers.Serializer):
 class HarnessReleaseFitResponseSerializer(serializers.Serializer):
     """How the agent fits the release before anything is built."""
 
+    requires_mapping_review = serializers.BooleanField(
+        help_text="A paired route lacks required inputs. Review or change the mapping before running; these cases cannot be silently excluded."
+    )
     split_coverage = HarnessReleaseSplitCoverageSerializer(allow_null=True)
     agent = HarnessReleaseFitAgentSerializer()
     agent_tools = HarnessReleaseFitToolSerializer(many=True)
@@ -405,6 +480,14 @@ class HarnessAdaptationDesignSerializer(serializers.Serializer):
         ),
     )
     failure = serializers.JSONField(allow_null=True)
+    retry = serializers.JSONField(
+        required=False,
+        allow_null=True,
+        help_text=(
+            "For a failed adaptation: the request that starts it again (POST "
+            "harness-adaptations/ with a new idempotency_key). Null otherwise."
+        ),
+    )
     composition_id = serializers.UUIDField(allow_null=True)
     recovery = serializers.JSONField(
         required=False,

@@ -65,9 +65,17 @@ def version(agent, assistant, *, status="active", provider="vapi"):
 
 
 def credential(*, key="row-key", assistant="", provider="vapi", **links):
-    return ProviderCredentials.objects.create(
-        api_key=key, assistant_id=assistant, provider_type=provider, **links
+    is_raw_enc = isinstance(key, str) and key.startswith("enc::")
+    row = ProviderCredentials.objects.create(
+        api_key="" if is_raw_enc else key,
+        assistant_id=assistant,
+        provider_type=provider,
+        **links,
     )
+    if is_raw_enc:
+        ProviderCredentials.no_workspace_objects.filter(pk=row.pk).update(api_key=key)
+        row.refresh_from_db()
+    return row
 
 
 def test_activation_during_listing_keeps_the_pair_for_every_page_and_recording(
@@ -233,7 +241,10 @@ def test_direct_processing_uses_only_the_linked_agent(connection, monkeypatch):
     monkeypatch.setattr(poll, "normalize_vapi_data", normalize)
     poll.process_and_store_logs([{}], target)
     normalize.assert_called_once_with(
-        {}, api_key="definition-key", project_id=str(target.project_id)
+        {},
+        api_key="definition-key",
+        project_id=str(target.project_id),
+        organization_id=str(target.organization_id),
     )
     normalize.reset_mock()
     with pytest.raises(ValueError, match="Vapi API key"):

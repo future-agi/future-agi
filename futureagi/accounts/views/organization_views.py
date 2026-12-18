@@ -1,5 +1,7 @@
 import structlog
-from django.db import transaction
+from django.conf import settings
+from django.core.cache import cache
+from django.db import DatabaseError, transaction
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
@@ -17,15 +19,44 @@ from accounts.serializers.contracts import (
     OrganizationUpdateRequestSerializer,
     OrganizationUpdateResponseSerializer,
 )
+from accounts.services.scope_selection import credential_organization_id
 from accounts.services.workspace_membership import create_workspace_membership
 from accounts.utils import process_post_registration
-from tfc.constants.email import FREE_EMAIL_DOMAINS
+from tfc.constants.email import default_organization_name
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.general_methods import GeneralMethods
 
 logger = structlog.get_logger(__name__)
+
+
+def _seed_selfhost_mcp_default(organization):
+    from agentcc.services.config_push import OrgConfigRejected
+    from agentcc.services.org_config_service import seed_selfhost_mcp_default
+
+    try:
+        seed_selfhost_mcp_default(organization)
+    except (DatabaseError, OrgConfigRejected, ValueError):
+        logger.warning(
+            "agentcc_selfhost_mcp_seed_failed",
+            org_id=str(organization.id),
+            exc_info=True,
+        )
+
+
+def _provision_default_subscription(organization):
+    """Ensure a newly created organization has a default Free/Developer
+    OrganizationSubscription row so billing/upgrade/add-card endpoints work.
+    No-op when ``ee`` is absent.
+    """
+    try:
+        from ee.usage.utils.usage_entries import (
+            create_organization_subscription_if_not_exists,
+        )
+    except ImportError:
+        return None
+    return create_organization_subscription_if_not_exists(organization)
 
 
 class OrganizationCreateAPIView(APIView):
@@ -48,6 +79,10 @@ class OrganizationCreateAPIView(APIView):
     )
     def post(self, request):
         gm = GeneralMethods()
+        if credential_organization_id(request) is not None:
+            return gm.forbidden_response(
+                "An independent user session is required to create an organization."
+            )
         user = request.user
 
         # Only allow org-less users (membership is source of truth)
@@ -59,13 +94,7 @@ class OrganizationCreateAPIView(APIView):
 
         org_name = (request.validated_data.get("organization_name") or "").strip()
         if not org_name:
-            # Derive from email domain (same logic as first_signup in accounts/utils.py)
-            email_parts = user.email.split("@")
-            domain = email_parts[1] if len(email_parts) > 1 else ""
-            if domain in FREE_EMAIL_DOMAINS:
-                org_name = ""
-            else:
-                org_name = domain.split(".")[0]
+            org_name = default_organization_name(user.email)
 
         with transaction.atomic():
             # 1. Create Organization
@@ -121,12 +150,15 @@ class OrganizationCreateAPIView(APIView):
                 currentOrganizationId=str(organization.id),
             )
 
-        # 8. Trigger post-registration onboarding.
-        # Password is None since the user already has an account — the signup
-        # email portion will be a no-op or gracefully skipped.
+        _provision_default_subscription(organization)
+        _seed_selfhost_mcp_default(organization)
+
+        # 8. Trigger post-registration onboarding. The welcome email goes only
+        # to an account with no usable password, so a user who already signs
+        # in with a password gets none here.
         try:
             process_post_registration(
-                str(user.id), None, organization_id=str(organization.id)
+                str(user.id), organization_id=str(organization.id)
             )
         except Exception:
             logger.exception(
@@ -225,6 +257,10 @@ class CreateAdditionalOrganizationView(APIView):
     )
     def post(self, request):
         gm = GeneralMethods()
+        if credential_organization_id(request) is not None:
+            return gm.forbidden_response(
+                "An independent user session is required to create an organization."
+            )
         user = request.user
 
         org_name = (request.validated_data.get("name") or "").strip()
@@ -233,12 +269,65 @@ class CreateAdditionalOrganizationView(APIView):
         if not org_name:
             return gm.bad_request("Organization name is required.")
 
+        is_superuser = bool(getattr(user, "is_superuser", False))
+        max_orgs_per_user = int(getattr(settings, "MAX_ORGANIZATIONS_PER_USER", 5))
+        rate_limit_per_hour = int(
+            getattr(settings, "ORG_CREATE_RATE_LIMIT_PER_HOUR", 5)
+        )
+        rate_window_seconds = int(
+            getattr(settings, "ORG_CREATE_RATE_WINDOW_SECONDS", 3600)
+        )
+
+        # Rate-limit org creation per user to stop automated multi-org farming.
+        rate_key = f"org_create_rate:{user.pk}"
+        if not is_superuser and rate_limit_per_hour > 0:
+            try:
+                current_attempts = int(cache.get(rate_key) or 0)
+            except (OSError, TypeError, ValueError):
+                logger.warning(
+                    "org_creation_rate_cache_read_failed", user_id=str(user.pk)
+                )
+                current_attempts = 0
+            if current_attempts >= rate_limit_per_hour:
+                logger.warning(
+                    "org_creation_rate_limited",
+                    user_id=str(user.pk),
+                    attempts=current_attempts,
+                    limit=rate_limit_per_hour,
+                )
+                return gm.custom_error_response(
+                    status.HTTP_429_TOO_MANY_REQUESTS,
+                    "Too many organizations created recently. Please try again later.",
+                )
+
         with transaction.atomic():
-            # 1. Create Organization
-            organization = Organization.objects.create(
+            if not is_superuser and max_orgs_per_user > 0:
+                owned_count = OrganizationMembership.no_workspace_objects.filter(
+                    user=user,
+                    role=OrganizationRoles.OWNER,
+                    is_active=True,
+                    deleted=False,
+                ).count()
+                if owned_count >= max_orgs_per_user:
+                    logger.warning(
+                        "org_creation_cap_exceeded",
+                        user_id=str(user.pk),
+                        owned_count=owned_count,
+                        cap=max_orgs_per_user,
+                    )
+                    return gm.custom_error_response(
+                        status.HTTP_403_FORBIDDEN,
+                        f"Organization limit reached (maximum {max_orgs_per_user} organizations per user). Contact support to request an increase.",
+                    )
+
+            # 1. Create Organization (skip one-time signup promo credit on additional orgs)
+            organization = Organization(
                 name=org_name,
                 display_name=display_name or org_name,
             )
+            organization._skip_signup_credit = True  # type: ignore[attr-defined]
+            organization._created_by_user_id = str(user.pk)  # type: ignore[attr-defined]
+            organization.save(force_insert=True)
 
             # Safety net: set legacy FK only if user doesn't already belong to an org
             if not user.organization_id:
@@ -279,6 +368,18 @@ class CreateAdditionalOrganizationView(APIView):
                 organization=organization,
                 type="system",
             )
+
+        _provision_default_subscription(organization)
+        _seed_selfhost_mcp_default(organization)
+
+        if not is_superuser and rate_limit_per_hour > 0:
+            try:
+                if not cache.add(rate_key, 1, timeout=rate_window_seconds):
+                    cache.incr(rate_key)
+            except (OSError, TypeError, ValueError):
+                logger.warning(
+                    "org_creation_rate_cache_write_failed", user_id=str(user.pk)
+                )
 
         logger.info(
             "Additional organization created",

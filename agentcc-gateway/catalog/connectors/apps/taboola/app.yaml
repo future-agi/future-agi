@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "taboola"
+version: "1.0.1"
+name: "Taboola"
+description: "Open-web native advertising platform managing Backstage campaigns, content items, and CPC bids."
+vendor:
+  name: "Taboola"
+  domains:
+    - "taboola.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "native-advertising"
+  - "performance-marketing"
+  - "advertising"
+tags:
+  - "native-ads"
+  - "backstage"
+  - "publishers"
+  - "cpc"
+docsUrl: "https://developers.taboola.com/backstage-api/reference"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "sunset"
+  sunsetAt: "2026-12-14"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.taboola.com/backstage-api/reference"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

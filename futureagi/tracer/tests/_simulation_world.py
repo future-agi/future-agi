@@ -60,10 +60,11 @@ def _project(manager, organization, workspace, name, deleted=False, **extra):
 
 
 # The answer of each read for a trace it will not serve (a missing trace).
+# Every read answers a missing or out-of-scope trace or span with 404.
 REFUSED_STATUS = {
-    "trace": status.HTTP_400_BAD_REQUEST,
+    "trace": status.HTTP_404_NOT_FOUND,
     "voice": status.HTTP_404_NOT_FOUND,
-    "span": status.HTTP_400_BAD_REQUEST,
+    "span": status.HTTP_404_NOT_FOUND,
     "physical": status.HTTP_404_NOT_FOUND,
 }
 PHYSICAL_SERVICE = "svc"

@@ -1,12 +1,12 @@
 import PropTypes from "prop-types";
 import { Box, Typography } from "@mui/material";
 
-import { BUILD_TONES } from "../../buildEnvironment/buildTones";
 import SideDrawer from "../../components/SideDrawer";
 
 import CheckLine from "./CheckLine";
 import FixStatusChip from "./FixStatusChip";
 import {
+  candidateNumber,
   checksLine,
   displayState,
   fixName,
@@ -20,7 +20,7 @@ import {
 } from "./fixRunView";
 
 const num = { fontVariantNumeric: "tabular-nums" };
-const sectionTitle = { typography: "s2", fontWeight: 600, mb: 1 };
+const sectionTitle = { typography: "s1", fontWeight: 500, mb: 1 };
 const table = {
   border: "1px solid",
   borderColor: "divider",
@@ -66,6 +66,13 @@ CheckRows.propTypes = {
 // "How it was decided", laid out as the design's decision drawer: the evidence
 // for the kept trial, every finalist side by side, and the checks it passed.
 // When no trial was kept, each rejected trial shows the check that rejected it.
+const gapWords = (gap) =>
+  gap > 0
+    ? `No: practised tests did ${gap} pts better`
+    : gap < 0
+      ? `Yes: unseen tests did ${-gap} pts better`
+      : "Yes: both did the same";
+
 export default function FixDecisionDrawer({ fix, open, onClose }) {
   const winner = winnerOf(fix);
   const finalists = (fix.candidates || [])
@@ -80,25 +87,32 @@ export default function FixDecisionDrawer({ fix, open, onClose }) {
   const evidence = v
     ? [
         v.held_back_pass_rate && {
-          label: "Held-back scenarios",
+          label: "Tests it never saw",
           value: rate(v.held_back_pass_rate),
           change: gain(v.held_back_pass_rate),
+          delta: pts(v.held_back_pass_rate),
         },
         {
-          label: "Target scenarios",
+          label: "Tests it practised on",
           value: rate(v.target_pass_rate),
           change: gain(v.target_pass_rate),
+          delta: pts(v.target_pass_rate),
         },
         v.held_back_pass_rate && {
-          label: "Overfit gap",
-          value: `${pct(v.target_pass_rate[1]) - pct(v.held_back_pass_rate[1])} pts`,
+          // Practised minus never saw: which side did better, in words.
+          label: "Works on new cases",
+          value: gapWords(
+            pct(v.target_pass_rate[1]) - pct(v.held_back_pass_rate[1]),
+          ),
           change: "",
+          delta: 0,
         },
         {
           // The server counts each scenario once, however many of its checks broke.
           label: "Must-pass scenarios broken",
           value: String(winner.wording?.must_pass_broken ?? 0),
           change: "",
+          delta: 0,
         },
       ].filter(Boolean)
     : [];
@@ -110,7 +124,7 @@ export default function FixDecisionDrawer({ fix, open, onClose }) {
         </Typography>
         <Typography sx={{ typography: "s3", color: "text.subtitle", mb: 2 }}>
           {winner
-            ? `${fixName(fix)} · Candidate ${winner.attempt} kept`
+            ? `${fixName(fix)} · Candidate ${candidateNumber(winner, fix.candidates)} kept`
             : fixName(fix)}
         </Typography>
         <Box sx={{ ...table, p: 1.5, mb: 2 }}>
@@ -118,7 +132,7 @@ export default function FixDecisionDrawer({ fix, open, onClose }) {
             <FixStatusChip state={displayState(fix)} />
           </Box>
           {headline(fix) && (
-            <Typography sx={{ typography: "s2", fontWeight: 600, mt: 1 }}>
+            <Typography sx={{ typography: "s1", fontWeight: 600, mt: 1 }}>
               {headline(fix)}
             </Typography>
           )}
@@ -130,21 +144,26 @@ export default function FixDecisionDrawer({ fix, open, onClose }) {
               {evidence.map((e, i) => (
                 <Box
                   key={e.label}
-                  sx={{ ...rowSx(i), gridTemplateColumns: "1fr 160px 90px" }}
+                  sx={{ ...rowSx(i), gridTemplateColumns: "1fr 250px 90px" }}
                 >
                   <Typography
-                    sx={{ typography: "s3", color: "text.secondary" }}
+                    sx={{ typography: "s1", color: "text.secondary" }}
                   >
                     {e.label}
                   </Typography>
-                  <Typography sx={{ typography: "s3", ...num }}>
+                  <Typography sx={{ typography: "s1", ...num }}>
                     {e.value}
                   </Typography>
                   <Typography
                     sx={{
-                      typography: "s3",
+                      typography: "s1",
                       ...num,
-                      color: BUILD_TONES.green,
+                      color:
+                        e.delta > 0
+                          ? "status.success.fg"
+                          : e.delta < 0
+                            ? "status.danger.fg"
+                            : "text.tertiary",
                       textAlign: "right",
                     }}
                   >
@@ -160,14 +179,22 @@ export default function FixDecisionDrawer({ fix, open, onClose }) {
             <Typography sx={sectionTitle}>Finalists</Typography>
             <Box sx={table}>
               <Box
-                sx={{ ...rowSx(0), gridTemplateColumns: "1fr 90px 90px 80px" }}
+                sx={{
+                  ...rowSx(0),
+                  gridTemplateColumns: "1fr 130px 120px 80px",
+                }}
               >
-                {["Candidate", "Target", "Held back", "Result"].map((h) => (
+                {[
+                  "Candidate",
+                  "Tests it practised on",
+                  "Tests it never saw",
+                  "Result",
+                ].map((h) => (
                   <Typography
                     key={h}
                     sx={{
                       typography: "s3",
-                      fontWeight: 600,
+                      fontWeight: 500,
                       color: "text.subtitle",
                     }}
                   >
@@ -181,25 +208,25 @@ export default function FixDecisionDrawer({ fix, open, onClose }) {
                   data-testid={`finalist-${c.attempt}`}
                   sx={{
                     ...rowSx(1),
-                    gridTemplateColumns: "1fr 90px 90px 80px",
+                    gridTemplateColumns: "1fr 130px 120px 80px",
                   }}
                 >
                   <Typography
                     sx={{ typography: "s3", fontWeight: 600 }}
-                  >{`Candidate ${c.attempt}`}</Typography>
+                  >{`Candidate ${candidateNumber(c, fix.candidates)}`}</Typography>
                   <Typography sx={{ typography: "s3", ...num }}>
                     {c.verdict.target_pass_rate
                       ? `${pct(c.verdict.target_pass_rate[1])}%`
                       : "Pending"}
                   </Typography>
-                  <Typography sx={{ typography: "s3", ...num }}>
+                  <Typography sx={{ typography: "s1", ...num }}>
                     {c.verdict.held_back_pass_rate
                       ? `${pct(c.verdict.held_back_pass_rate[1])}%`
                       : "—"}
                   </Typography>
                   <Typography
                     sx={{
-                      typography: "s3",
+                      typography: "s1",
                       fontWeight: c.outcome === "winner" ? 600 : 400,
                     }}
                   >
@@ -241,7 +268,7 @@ export default function FixDecisionDrawer({ fix, open, onClose }) {
                 >
                   <Typography
                     sx={{ typography: "s3", fontWeight: 600, mb: 0.5 }}
-                  >{`Candidate ${c.attempt}`}</Typography>
+                  >{`Candidate ${candidateNumber(c, fix.candidates)}`}</Typography>
                   {c.verdict.tiers?.length > 0 ? (
                     rejectionChecks(
                       c.verdict.tiers,
@@ -254,7 +281,7 @@ export default function FixDecisionDrawer({ fix, open, onClose }) {
                   ) : (
                     // A verdict from before checks were recorded: its numbers in words.
                     <Typography
-                      sx={{ typography: "s3", color: "text.secondary" }}
+                      sx={{ typography: "s1", color: "text.secondary" }}
                     >
                       {oldVerdictLine(c.verdict)}
                     </Typography>

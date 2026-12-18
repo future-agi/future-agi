@@ -1,19 +1,28 @@
 import axios, { AxiosHeaders } from "axios";
+import { WORKSPACE_UNAVAILABLE_EVENT } from "src/contexts/workspaceUnavailableEvent";
+import {
+  claimWorkspaceRefusal,
+  WORKSPACE_RECOVERY_HANDLED,
+} from "src/contexts/workspaceRefusalHold";
 import { enqueueSnackbar } from "notistack";
 import {
   addToQueue,
   clearTokens,
   getIsRefreshing,
-  getRefreshToken,
   getRememberMe,
+  hasRefreshCredential,
   processQueue,
   refreshTokenRequest,
   setIsRefreshing,
   setSession,
 } from "src/auth/context/jwt/utils";
+import {
+  TOKEN_TRANSPORT_COOKIE,
+  TOKEN_TRANSPORT_HEADER,
+} from "src/auth/context/jwt/refresh-credential";
 import { isTransientRefreshError } from "src/auth/context/jwt/refresh-error";
 import { HOST_API } from "src/config-global";
-import { apiPath } from "src/api/contracts/api-surface";
+import { apiPath, uncontractedApiPath } from "src/api/contracts/api-surface";
 import {
   checkRequestContract,
   checkResponseContract,
@@ -23,14 +32,34 @@ import { resetPostHogUser } from "./PostHog/posthog";
 import logger from "./logger";
 import { RESPONSE_CODES } from "./constants";
 import { retryAfterSeconds } from "./retryAfter";
+import { parseRefusal, refusalMessage } from "./refusal";
 import { SS_KEY_ORG_ID, SS_KEY_WORKSPACE_ID } from "./sessionKeys";
 
 // ----------------------------------------------------------------------
 //
 const axiosInstance = axios.create({ baseURL: HOST_API });
 const MAX_PICKER_GET_URL_LENGTH = 8192;
+// Shared with queryErrorHandler without a dependency on the Axios client.
+const AXIOS_ERROR_REQUEST = Symbol.for("futureagi.axios.errorRequest");
+// The request path relative to the configured API base (`/api` on a
+// single-origin deploy), so endpoint provenance reads the same everywhere.
+const apiRelativePath = (path) => {
+  try {
+    const base = new URL(
+      HOST_API || "/",
+      window.location.href,
+    ).pathname.replace(/\/+$/, "");
+    return base && path.startsWith(`${base}/`) ? path.slice(base.length) : path;
+  } catch {
+    return path;
+  }
+};
 
-// Only source-declared read aliases use POST; unrelated reads remain GET.
+/**
+ * Only source-declared read aliases use POST; unrelated reads remain GET.
+ * @param {string} url
+ * @param {import("axios").AxiosRequestConfig} [config]
+ */
 export const readQuery = (url, { params = {}, ...config } = {}) => {
   const template = findReadQueryPostTemplate(url);
   if (!template) {
@@ -99,12 +128,75 @@ const avoidRedirect = [
   "/shared/",
 ];
 
+// The backend's code for an organization or workspace, named by a request,
+// that this user cannot use (futureagi/accounts/services/scope_selection.py).
+const SELECTION_UNAVAILABLE_CODE = "tenant_selection_unavailable";
+
+// The backend's code for a member below organization Admin who has no seat in
+// any workspace of the active organization (futureagi/accounts/no_workspace_access.py).
+const NO_WORKSPACE_ACCESS_CODE = "no_workspace_access";
+export const NO_WORKSPACE_ACCESS_EVENT = "no-workspace-access";
+
 const usesContextCredential = (config) =>
   /^Context(?:\s|$)/i.test(
     String(AxiosHeaders.from(config?.headers).get("Authorization") ?? ""),
   );
 
+// The calls that start, renew or end a browser session. They ask the API to
+// keep the refresh token in its HttpOnly cookie instead of the JSON body, and
+// send cookies so the API can set, read and clear it.
+const COOKIE_TOKEN_TRANSPORT_PATHS = [
+  "/accounts/token/",
+  "/accounts/token/refresh/",
+  "/accounts/logout/",
+  "/accounts/signup/",
+  "/accounts/change-password/",
+  "/accounts/passkey/authenticate/verify/",
+  "/accounts/2fa/verify/totp/",
+  "/accounts/2fa/verify/recovery/",
+  "/accounts/2fa/verify/passkey/",
+];
+const COOKIE_TOKEN_TRANSPORT_PREFIXES = ["/accounts/accept-invitation/"];
+
+const OMEGA_SESSION_EXCHANGE_PATH = "/accounts/omega/session-exchange";
+const OMEGA_REAUTHENTICATION_REQUIRED_CODE = "omega_reauthentication_required";
+
+const requestPathname = (config) => {
+  try {
+    return new URL(String(config?.url ?? ""), "http://relative.invalid")
+      .pathname;
+  } catch {
+    return "";
+  }
+};
+
+const isOmegaReauthenticationRequired = (error) => {
+  if (error?.response?.status !== RESPONSE_CODES.UNAUTHORIZED) return false;
+  if (error?.response?.data?.code !== OMEGA_REAUTHENTICATION_REQUIRED_CODE) {
+    return false;
+  }
+  const path = requestPathname(error?.config).replace(/\/+$/, "");
+  return path.endsWith(OMEGA_SESSION_EXCHANGE_PATH);
+};
+
+export const usesCookieTokenTransport = (config) => {
+  if (String(config?.method ?? "get").toLowerCase() !== "post") return false;
+  const path = requestPathname(config);
+  if (!path) return false;
+  return (
+    COOKIE_TOKEN_TRANSPORT_PATHS.some((suffix) => path.endsWith(suffix)) ||
+    COOKIE_TOKEN_TRANSPORT_PREFIXES.some((prefix) => path.includes(prefix))
+  );
+};
+
 axiosInstance.interceptors.request.use((config) => {
+  if (usesCookieTokenTransport(config)) {
+    config.headers = AxiosHeaders.from(config.headers).set(
+      TOKEN_TRANSPORT_HEADER,
+      TOKEN_TRANSPORT_COOKIE,
+    );
+    config.withCredentials = true;
+  }
   if (usesContextCredential(config)) {
     const headers = AxiosHeaders.from(config.headers);
     if (headers.has("X-Api-Key") || headers.has("X-Secret-Key")) {
@@ -133,11 +225,42 @@ axiosInstance.interceptors.response.use(
     // human JWT, refresh that session, or log the human out as a side effect.
     if (usesContextCredential(error?.config)) return Promise.reject(error);
 
+    // The gateway's operator credential failed, not the user's FA session.
+    // Keep the original error/response for the caller's administrator remedy,
+    // before either shared-link recovery or session refresh can mutate state.
+    if (
+      error?.response?.status === RESPONSE_CODES.UNAUTHORIZED &&
+      error?.response?.data?.code === "gateway_request_rejected"
+    ) {
+      return Promise.reject(error);
+    }
+
     const currentPath = window.location.href;
     const avoid = avoidRedirect.some((item) => currentPath.includes(item));
     const originalRequest = error?.config;
     const status = error?.response?.status;
     const url = error.config?.url;
+    const isWorkspaceUnavailable =
+      error?.response?.data?.code === "workspace_unavailable";
+    if (isWorkspaceUnavailable) {
+      const headers = originalRequest?.headers;
+      window.dispatchEvent(
+        new CustomEvent(WORKSPACE_UNAVAILABLE_EVENT, {
+          detail: {
+            // Only the create request's own typed 403 may claim its draft.
+            submissionId:
+              status === RESPONSE_CODES.FORBIDDEN
+                ? originalRequest?.falconSubmissionId
+                : undefined,
+            workspaceId:
+              headers?.get?.("X-Workspace-Id") ?? headers?.["X-Workspace-Id"],
+            organizationId:
+              headers?.get?.("X-Organization-Id") ??
+              headers?.["X-Organization-Id"],
+          },
+        }),
+      );
+    }
     const authEndpoints = [
       "/accounts/user-info/",
       "/accounts/token/",
@@ -156,28 +279,60 @@ axiosInstance.interceptors.response.use(
       );
     }
 
+    // Handle 403 with no_workspace_access code — user has no workspace seat
+    if (
+      status === RESPONSE_CODES.FORBIDDEN &&
+      error?.response?.data?.code === NO_WORKSPACE_ACCESS_CODE
+    ) {
+      window.dispatchEvent(
+        new CustomEvent(NO_WORKSPACE_ACCESS_EVENT, {
+          detail: error.response.data,
+        }),
+      );
+    }
+
+    // Handle 403 with no_active_organization — the account has no active
+    // organization membership (for example, an administrator removed it
+    // while this tab was open). Requests that need an organization answer
+    // this way, so open the org-removed screen, which offers creating or
+    // joining an organization, instead of an error on every panel.
+    if (
+      status === RESPONSE_CODES.FORBIDDEN &&
+      error?.response?.data?.code === "no_active_organization" &&
+      !avoid
+    ) {
+      window.location.href = "/auth/jwt/org-removed";
+    }
+
     // Handle 402 Payment Required — EE feature unavailable on OSS. Surface
     // the backend-provided message via the shared snackbar so every EE
     // endpoint gets consistent UX without each caller having to handle it.
     if (
       status === RESPONSE_CODES.PAYMENT_REQUIRED &&
+      !error?.config?.upgradeRefusalHandled &&
       error?.response?.data?.upgrade_required
     ) {
+      const upgradeRefusal = parseRefusal(error);
       const upgradeError = error.response.data.error;
-      enqueueSnackbar(
-        (typeof upgradeError === "string"
-          ? upgradeError
-          : upgradeError?.message) ||
-          "Not available on OSS. Upgrade your plan.",
-        { variant: "error" },
-      );
+      if (upgradeRefusal) {
+        enqueueSnackbar(refusalMessage(upgradeRefusal), { variant: "info" });
+      } else {
+        enqueueSnackbar(
+          (typeof upgradeError === "string"
+            ? upgradeError
+            : typeof upgradeError?.message === "string"
+              ? upgradeError.message
+              : "") || "Not available on OSS. Upgrade your plan.",
+          { variant: "error" },
+        );
+      }
     }
 
     // A signed-out viewer of a shared link has no session to refresh or end:
     // let the page show its own "Sign in required" screen.
     const signedOutOnSharedLink =
       window.location.pathname.startsWith("/shared/") &&
-      (!getRememberMe() || !getRefreshToken());
+      (!getRememberMe() || !hasRefreshCredential());
 
     // A dead session token on a shared link (nothing to refresh it with)
     // turns even a public link into a 401. Drop the session and ask once
@@ -195,18 +350,26 @@ axiosInstance.interceptors.response.use(
       return axiosInstance(originalRequest);
     }
 
+    // Omega session exchange refuses non-interactive/stale browser sessions
+    // (SSO, refreshed, or past max interactive age) with 401
+    // omega_reauthentication_required while the host session itself is still
+    // valid. Exempt it so non-remember-me users are not logged out and
+    // remember-me/SSO sessions do not refresh into another refusal.
+    const omegaReauthRequired = isOmegaReauthenticationRequired(error);
+
     // Handle 401 and try refresh
     if (
       status === RESPONSE_CODES.UNAUTHORIZED &&
       url !== endpoints.auth.refreshToken &&
       !originalRequest?._retry &&
-      !signedOutOnSharedLink
+      !signedOutOnSharedLink &&
+      !omegaReauthRequired
     ) {
-      const refreshToken = getRefreshToken();
+      const canRefresh = hasRefreshCredential();
       const rememberMe = getRememberMe();
 
       // 🚫 No refresh token or remember me: force logout
-      if (!rememberMe || !refreshToken) {
+      if (!rememberMe || !canRefresh) {
         setSession(null);
         resetPostHogUser();
         clearTokens();
@@ -243,11 +406,10 @@ axiosInstance.interceptors.response.use(
         }
 
         // 🪪 Save new token in storage + axios headers
-        // Workspace header is managed by WorkspaceProvider (reads from sessionStorage).
-        // Organization ID is read from the original request headers object.
-        const organizationId =
-          originalRequest?.headers?.["X-Organization-Id"] || null;
-        setSession(newAccessToken, organizationId);
+        // The tab's selection comes from sessionStorage only. A request's own
+        // organization header, such as an organization switch's destination,
+        // never becomes the default: the switch may still be turned away.
+        setSession(newAccessToken);
 
         // 🔄 Re-apply per-tab headers from sessionStorage (survives refresh)
         const wsId = sessionStorage.getItem(SS_KEY_WORKSPACE_ID);
@@ -257,6 +419,8 @@ axiosInstance.interceptors.response.use(
         const orgId = sessionStorage.getItem(SS_KEY_ORG_ID);
         if (orgId) {
           axiosInstance.defaults.headers.common["X-Organization-Id"] = orgId;
+        } else {
+          delete axiosInstance.defaults.headers.common["X-Organization-Id"];
         }
 
         // 🧠 Process queued requests
@@ -299,9 +463,25 @@ axiosInstance.interceptors.response.use(
     // No need to check for 401 here as the above refresh block handles it
     // a 403 (forbidden) error specifically from authentication endpoints
 
+    // On user-info this code refuses the tab's saved organization or
+    // workspace, not the session: the user stays signed in, and the start-up
+    // read (src/auth/bootstrap-current-user.js) forgets that selection and
+    // asks again without it.
+    const refusesOnlyTabSelection =
+      url?.includes("/accounts/user-info/") &&
+      error?.response?.data?.code === SELECTION_UNAVAILABLE_CODE;
+
+    // A member with no workspace seat stays signed in so the dashboard can
+    // render the workspace-access state instead of looping back to login.
+    const refusesNoWorkspaceAccess =
+      error?.response?.data?.code === NO_WORKSPACE_ACCESS_CODE;
+
     const isAuthError =
       status === RESPONSE_CODES.FORBIDDEN &&
-      authEndpoints.some((endpoint) => url?.includes(endpoint));
+      authEndpoints.some((endpoint) => url?.includes(endpoint)) &&
+      !isWorkspaceUnavailable &&
+      !refusesOnlyTabSelection &&
+      !refusesNoWorkspaceAccess;
 
     // Log the error for debugging (but don't log out for non-auth errors)
     if (
@@ -340,6 +520,13 @@ axiosInstance.interceptors.response.use(
       transportCode:
         error.code ||
         (!error.response && error.request ? "ERR_NETWORK" : undefined),
+      // Only browser-readable transport metadata, never body-supplied headers
+      // or the full request config (which can contain credentials).
+      ...(error.response?.headers?.["x-request-id"] !== undefined && {
+        responseHeaders: {
+          "x-request-id": error.response.headers["x-request-id"],
+        },
+      }),
       // Preserve only the validated admission wait, not all response headers.
       ...(status === 429 && {
         retryAfterSeconds: retryAfterSeconds(
@@ -349,6 +536,30 @@ axiosInstance.interceptors.response.use(
         ),
       }),
     };
+    if (isWorkspaceUnavailable && claimWorkspaceRefusal(errData)) {
+      customError.handledBy = WORKSPACE_RECOVERY_HANDLED;
+    } else {
+      delete customError.handledBy;
+    }
+
+    if (status === RESPONSE_CODES.BAD_REQUEST && url) {
+      try {
+        const requestUrl = axiosInstance.getUri({
+          ...originalRequest,
+          params: null,
+        });
+        Object.defineProperty(customError, AXIOS_ERROR_REQUEST, {
+          value: {
+            method: originalRequest.method,
+            path: apiRelativePath(
+              new URL(requestUrl, window.location.href).pathname,
+            ),
+          },
+        });
+      } catch {
+        // If the path can't be established, preserve the original rejection.
+      }
+    }
 
     return Promise.reject(customError);
   },
@@ -403,6 +614,57 @@ export const endpoints = {
     deleteKey: apiPath("/accounts/key/delete_secret_key/"),
     generateSecretKey: apiPath("/accounts/key/generate_secret_key/"),
   },
+  rlTraining: {
+    support: (environmentId) =>
+      apiPath("/simulate/api/rl-ui/{environment_id}/support/", {
+        environment_id: environmentId,
+      }),
+    runs: (environmentId) =>
+      apiPath("/simulate/api/rl-ui/{environment_id}/runs/", {
+        environment_id: environmentId,
+      }),
+    run: (environmentId, runRef) =>
+      apiPath("/simulate/api/rl-ui/{environment_id}/runs/{run_ref}/", {
+        environment_id: environmentId,
+        run_ref: runRef,
+      }),
+    runLogs: (environmentId, runRef) =>
+      apiPath("/simulate/api/rl-ui/{environment_id}/runs/{run_ref}/logs/", {
+        environment_id: environmentId,
+        run_ref: runRef,
+      }),
+    scenarios: (environmentId) =>
+      apiPath("/simulate/api/rl-ui/{environment_id}/scenarios/", {
+        environment_id: environmentId,
+      }),
+    passRules: (environmentId) =>
+      apiPath("/simulate/api/rl-ui/{environment_id}/pass-rules/", {
+        environment_id: environmentId,
+      }),
+    attempts: (environmentId) =>
+      apiPath("/simulate/api/rl-ui/{environment_id}/attempts/", {
+        environment_id: environmentId,
+      }),
+    attempt: (environmentId, attemptRef) =>
+      apiPath("/simulate/api/rl-ui/{environment_id}/attempts/{attempt_ref}/", {
+        environment_id: environmentId,
+        attempt_ref: attemptRef,
+      }),
+    attemptLog: (environmentId, attemptRef) =>
+      apiPath(
+        "/simulate/api/rl-ui/{environment_id}/attempts/{attempt_ref}/log/",
+        { environment_id: environmentId, attempt_ref: attemptRef },
+      ),
+    compare: (environmentId) =>
+      apiPath("/simulate/api/rl-ui/{environment_id}/compare/", {
+        environment_id: environmentId,
+      }),
+    locks: (environmentId) =>
+      apiPath("/simulate/api/rl-ui/{environment_id}/locks/", {
+        environment_id: environmentId,
+      }),
+    workspaceRuns: apiPath("/simulate/api/rl-ui/workspace/runs/"),
+  },
   accounts: {
     clients: apiPath("/accounts/clients/"),
   },
@@ -421,22 +683,26 @@ export const endpoints = {
     register: apiPath("/accounts/signup/"),
     user_onboarding_info: apiPath("/accounts/onboarding/"),
     passwordResetInitiate: apiPath("/accounts/password-reset-initiate/"),
+    changePassword: apiPath("/accounts/change-password/"),
     passwordReset: (uidb64, token) =>
       apiPath("/accounts/password-reset-confirm/{uidb64}/{token}/", {
         uidb64,
         token,
       }),
-    service: (provider, onboardingToken) =>
+    service: (provider, onboardingToken, { selectAccount = false } = {}) =>
       withQuery(apiPath("/saml2_auth/login/"), {
         provider,
         onboarding_token: onboardingToken || undefined,
+        select_account: selectAccount ? "true" : undefined,
       }),
     create_org: apiPath("/accounts/team/users/"),
     ssoLogin: (email) =>
       withQuery(apiPath("/saml2_auth/idp-login/"), { email }),
     logout: apiPath("/accounts/logout/"),
     refreshToken: apiPath("/accounts/token/refresh/"),
+    handoffRedeem: apiPath("/accounts/handoff/redeem/"),
     awsSignUp: apiPath("/accounts/aws-marketplace/signup/"),
+    awsLaunchClaim: apiPath("/accounts/aws-marketplace/launch-claim/"),
     gcpSignUp: apiPath("/accounts/gcp-marketplace/signup/"),
     config: apiPath("/accounts/config/"),
     createOrganization: apiPath("/accounts/organizations/create/"),
@@ -580,7 +846,12 @@ export const endpoints = {
   knowledge: {
     knowledgeBase: apiPath("/model-hub/knowledge-base/"),
     list: apiPath("/model-hub/knowledge-base/get/"),
+    // Pickers: every knowledge base of the organization as {id, name}.
+    pickerList: apiPath("/model-hub/knowledge-base/list/"),
+    dropdownList: apiPath("/model-hub/knowledge-base/list/"),
     files: apiPath("/model-hub/knowledge-base/files/"),
+    readiness: apiPath("/model-hub/knowledge-base/readiness/"),
+    retryFiles: apiPath("/model-hub/knowledge-base/files/retry/"),
     downloadFile: (kbId) =>
       apiPath("/model-hub/kb/{id}/download-file/", { id: kbId }),
   },
@@ -709,6 +980,8 @@ export const endpoints = {
       getCustomModal: apiPath("/model-hub/custom-models/"),
       createCustomModal: apiPath("/model-hub/custom_models/create/"),
       editCustomModel: apiPath("/model-hub/custom_models/edit/"),
+      customModelPrices: (id) =>
+        apiPath("/model-hub/custom_models/{id}/prices/", { id }),
       deleteModel: apiPath("/model-hub/custom_models/delete/"),
     },
     getLatestPrices: apiPath("/usage/get_latest_prices/"),
@@ -772,6 +1045,17 @@ export const endpoints = {
         dataset_id: datasetId,
       }),
     getDatasetList: () => apiPath("/model-hub/develops/get-datasets-names/"),
+    // Dataset access, the workspace's public-link policy and the audit log
+    // (api/develop/dataset-access.js).
+    datasetAccess: (datasetId) =>
+      apiPath("/model-hub/datasets/{dataset_id}/access/", {
+        dataset_id: datasetId,
+      }),
+    workspaceSharingPolicy: (workspaceId) =>
+      apiPath("/model-hub/workspaces/{workspace_id}/sharing-policy/", {
+        workspace_id: workspaceId,
+      }),
+    auditLog: apiPath("/model-hub/audit/"),
     getCellData: apiPath("/model-hub/develops/get-cell-data/"),
     getRowsDiff: apiPath("/model-hub/experiments/v2/row-diff/"),
     getDatasetColumns: (datasetId) =>
@@ -1288,6 +1572,15 @@ export const endpoints = {
         apiPath("/model-hub/experiments/v2/{experiment_id}/", {
           experiment_id: id,
         }),
+      ciSummary: (experimentId) =>
+        apiPath("/model-hub/experiments/v2/{experiment_id}/ci-summary/", {
+          experiment_id: experimentId,
+        }),
+      // GET · PUT · DELETE an experiment's run schedule
+      schedule: (experimentId) =>
+        apiPath("/model-hub/experiments/v2/{experiment_id}/schedule/", {
+          experiment_id: experimentId,
+        }),
       experimentListPaginated: apiPath("/model-hub/experiments/v2/list/"),
       experimentList: apiPath("/model-hub/experiment-detail/"),
       experimentDetail: (experimentId) =>
@@ -1306,6 +1599,18 @@ export const endpoints = {
         apiPath("/model-hub/experiments/{experiment_id}/add-eval/", {
           experiment_id: experimentId,
         }),
+      summaryEvaluators: (experimentId) =>
+        apiPath(
+          "/model-hub/experiments/v2/{experiment_id}/summary-evaluators/",
+          {
+            experiment_id: experimentId,
+          },
+        ),
+      summaryScores: (experimentId, runId) =>
+        apiPath(
+          "/model-hub/experiments/v2/{experiment_id}/runs/{run_id}/summary-scores/",
+          { experiment_id: experimentId, run_id: runId },
+        ),
       getSummary: (experimentId) =>
         apiPath("/model-hub/experiments/v2/{experiment_id}/stats/", {
           experiment_id: experimentId,
@@ -1371,11 +1676,228 @@ export const endpoints = {
           ),
       },
     },
+    datasetRows: {
+      // GET N7 runs across experiments for one row
+      runs: (datasetId, rowId) =>
+        apiPath("/model-hub/datasets/{dataset_id}/rows/{row_id}/runs/", {
+          dataset_id: datasetId,
+          row_id: rowId,
+        }),
+      // POST R6 add experiment results to a dataset (the target dataset's
+      // id, or `new`: datasets/new/rows/from-results/ is its own route)
+      fromResults: (targetDatasetId) =>
+        apiPath("/model-hub/datasets/{dataset_id}/rows/from-results/", {
+          dataset_id: targetDatasetId,
+        }),
+      // GET one row's activity (edits, runs, comments)
+      activity: (datasetId, rowId) =>
+        apiPath("/model-hub/datasets/{dataset_id}/rows/{row_id}/activity/", {
+          dataset_id: datasetId,
+          row_id: rowId,
+        }),
+    },
+    datasetRuns: {
+      // GET R1 runs on a dataset (leaderboard, pickers)
+      list: (datasetId) =>
+        apiPath("/model-hub/datasets/{dataset_id}/runs/", {
+          dataset_id: datasetId,
+        }),
+      // PUT · DELETE R2 pinned dataset baseline
+      baseline: (datasetId) =>
+        apiPath("/model-hub/datasets/{dataset_id}/baseline/", {
+          dataset_id: datasetId,
+        }),
+      // GET R3 results grid (+ summary on page 0)
+      results: (datasetId) =>
+        apiPath("/model-hub/datasets/{dataset_id}/results/", {
+          dataset_id: datasetId,
+        }),
+      // GET R5 analysis (Summary tab)
+      analysis: (datasetId) =>
+        apiPath("/model-hub/datasets/{dataset_id}/results/analysis/", {
+          dataset_id: datasetId,
+        }),
+    },
+    w5: {
+      // GET · PUT a dataset's custom result columns
+      resultColumns: (datasetId) =>
+        apiPath("/model-hub/datasets/{dataset_id}/result-columns/", {
+          dataset_id: datasetId,
+        }),
+      // GET the custom columns' values over a results view
+      resultColumnValues: (datasetId) =>
+        apiPath("/model-hub/datasets/{dataset_id}/result-columns/values/", {
+          dataset_id: datasetId,
+        }),
+      // GET · PUT a dataset's run metrics (formulas); GET ?runs= values
+      derivedMetrics: (datasetId) =>
+        apiPath("/model-hub/datasets/{dataset_id}/derived-metrics/", {
+          dataset_id: datasetId,
+        }),
+      // GET · PUT a dataset's classification setup; GET ?runs= metrics
+      classification: (datasetId) =>
+        apiPath("/model-hub/datasets/{dataset_id}/classification/", {
+          dataset_id: datasetId,
+        }),
+      // GET options / one result · POST run best of N
+      bestOf: (datasetId) =>
+        apiPath("/model-hub/datasets/{dataset_id}/best-of/", {
+          dataset_id: datasetId,
+        }),
+      // Analysis workbench paths, read through
+      // sections/common/Analysis/workbench/w5Api.js.
+      // GET two runs' rows matched by a key
+      resultsMatch: apiPath("/model-hub/results/match/"),
+      // GET · POST leaderboards across datasets
+      leaderboards: apiPath("/model-hub/leaderboards/"),
+      // GET · PATCH · DELETE one leaderboard
+      leaderboard: (leaderboardId) =>
+        apiPath("/model-hub/leaderboards/{leaderboard_id}/", {
+          leaderboard_id: leaderboardId,
+        }),
+      // GET · POST workspace tags (sections/common/Tags/useTags.js)
+      tags: apiPath("/model-hub/tags/"),
+      // PATCH · DELETE one tag
+      tag: (tagId) => apiPath("/model-hub/tags/{tag_id}/", { tag_id: tagId }),
+      // PUT the tags on one experiment
+      experimentTags: (experimentId) =>
+        apiPath("/model-hub/experiments/v2/{experiment_id}/tags/", {
+          experiment_id: experimentId,
+        }),
+    },
+    // Side by side task compare and its review state: hooks in
+    // api/develop/r3.js.
+    r3: {
+      // GET side-by-side task compare (?row=&runs=&trials=)
+      taskCompare: (datasetId) =>
+        apiPath("/model-hub/datasets/{dataset_id}/task-compare/", {
+          dataset_id: datasetId,
+        }),
+      // GET · POST per-user review state of one task (?row=&runs=)
+      taskReview: (datasetId) =>
+        apiPath("/model-hub/datasets/{dataset_id}/task-compare/review/", {
+          dataset_id: datasetId,
+        }),
+    },
     apiKey: {
       create: apiPath("/model-hub/api-keys/"),
       status: apiPath("/model-hub/develops/provider-status/"),
       update: apiPath("/model-hub/api-keys/"),
       delete: (id) => apiPath("/model-hub/api-keys/{id}/", { id: id }),
+    },
+    w9: {
+      datasetsQuery: apiPath("/model-hub/datasets/query/"),
+      datasetFolders: apiPath("/model-hub/dataset-folders/"),
+      datasetFolder: (folderId) =>
+        apiPath("/model-hub/dataset-folders/{folder_id}/", {
+          folder_id: folderId,
+        }),
+      datasetFoldersMove: apiPath("/model-hub/dataset-folders/move-datasets/"),
+      datasetStar: (datasetId) =>
+        apiPath("/model-hub/datasets/{dataset_id}/star/", {
+          dataset_id: datasetId,
+        }),
+    },
+    // Dataset splits (api/develop/dataset-splits.js, row-view.js). Callers
+    // append "membership/" to list, so it ends in a slash.
+    splits: {
+      list: (datasetId) =>
+        apiPath("/model-hub/datasets/{dataset_id}/splits/", {
+          dataset_id: datasetId,
+        }),
+      detail: (datasetId, splitId) =>
+        apiPath("/model-hub/datasets/{dataset_id}/splits/{split_id}/", {
+          dataset_id: datasetId,
+          split_id: splitId,
+        }),
+    },
+    // Dataset imports and saved import sources (api/develop/r2.js,
+    // sections/common/AddData/importSourcesApi.js). Served routes only.
+    r2: {
+      // POST preview · commit an import
+      imports: apiPath("/model-hub/datasets/imports/"),
+      // GET one import job
+      importJob: (jobId) =>
+        apiPath("/model-hub/datasets/imports/jobs/{job_id}/", {
+          job_id: jobId,
+        }),
+      // GET · POST a dataset's saved import sources
+      importSources: (datasetId) =>
+        apiPath("/model-hub/datasets/{dataset_id}/sources/", {
+          dataset_id: datasetId,
+        }),
+      // PATCH · DELETE one saved source
+      importSource: (datasetId, sourceId) =>
+        apiPath("/model-hub/datasets/{dataset_id}/sources/{source_id}/", {
+          dataset_id: datasetId,
+          source_id: sourceId,
+        }),
+      // POST refresh one saved source
+      importSourceRefresh: (datasetId, sourceId) =>
+        apiPath(
+          "/model-hub/datasets/{dataset_id}/sources/{source_id}/refresh/",
+          { dataset_id: datasetId, source_id: sourceId },
+        ),
+    },
+    // Dataset versions: list, one version (read / tag / description), the
+    // saved table of a version and its changes against another version.
+    versions: {
+      list: (datasetId) =>
+        apiPath("/model-hub/datasets/{dataset_id}/versions/", {
+          dataset_id: datasetId,
+        }),
+      detail: (datasetId, versionId) =>
+        apiPath("/model-hub/datasets/{dataset_id}/versions/{version_id}/", {
+          dataset_id: datasetId,
+          version_id: versionId,
+        }),
+      table: (datasetId, versionId) =>
+        apiPath(
+          "/model-hub/datasets/{dataset_id}/versions/{version_id}/table/",
+          { dataset_id: datasetId, version_id: versionId },
+        ),
+      changes: (datasetId, versionId) =>
+        apiPath(
+          "/model-hub/datasets/{dataset_id}/versions/{version_id}/changes/",
+          { dataset_id: datasetId, version_id: versionId },
+        ),
+    },
+    // Served runner routes only (src/api/develop/r4.js).
+    r4: {
+      connectMachines: apiPath("/model-hub/r4/connect/machines/"),
+      runActivity: (runId) =>
+        apiPath("/model-hub/r4/runs/{run_id}/activity/", { run_id: runId }),
+      runControl: (runId) =>
+        apiPath("/model-hub/r4/runs/{run_id}/control/", { run_id: runId }),
+    },
+    w7: {
+      // Decision trees: POST create, GET · PATCH, Test on a row, a run's paths
+      createDag: apiPath("/model-hub/eval-templates/create-dag/"),
+      dag: (templateId) =>
+        apiPath("/model-hub/eval-templates/{template_id}/dag/", {
+          template_id: templateId,
+        }),
+      dagExecuteAdhoc: apiPath("/model-hub/eval-templates/dag/execute-adhoc/"),
+      dagPaths: (templateId) =>
+        apiPath("/model-hub/eval-templates/{template_id}/dag/paths/", {
+          template_id: templateId,
+        }),
+      // Remote scorers: create, GET · PATCH, Test on one row, Score a run,
+      // the job's progress
+      createRemote: apiPath("/model-hub/eval-templates/create-remote/"),
+      remote: (templateId) =>
+        apiPath("/model-hub/eval-templates/{template_id}/remote/", {
+          template_id: templateId,
+        }),
+      remoteTest: apiPath("/model-hub/eval-templates/remote/test/"),
+      remoteScoreRun: (templateId) =>
+        apiPath("/model-hub/eval-templates/{template_id}/remote/score-run/", {
+          template_id: templateId,
+        }),
+      remoteJob: (jobId) =>
+        apiPath("/model-hub/eval-templates/remote/jobs/{job_id}/", {
+          job_id: jobId,
+        }),
     },
   },
   stripe: {
@@ -1407,6 +1929,41 @@ export const endpoints = {
     downloadInvoice: apiPath("/usage/download-invoice/"),
   },
   project: {
+    // Per-project run summary (Deployments list and Runs tab).
+    runSummary: (projectId) =>
+      apiPath("/tracer/project/{project_id}/run-summary/", {
+        project_id: projectId,
+      }),
+    runSummaries: () => apiPath("/tracer/project/run-summary/"),
+    // Per-project OTLP trace forwarding (Owner or Admin).
+    otlpForwarding: (projectId) =>
+      apiPath("/tracer/project/{project_id}/otlp-forwarding/", {
+        project_id: projectId,
+      }),
+    otlpForwardingTest: (projectId) =>
+      apiPath("/tracer/project/{project_id}/otlp-forwarding/test/", {
+        project_id: projectId,
+      }),
+    // Comments and @mentions on traces, spans and sessions.
+    observeComments: {
+      list: () => apiPath("/tracer/observe-comments/"),
+      counts: () => apiPath("/tracer/observe-comments/counts/"),
+      detail: (commentId) =>
+        apiPath("/tracer/observe-comments/{comment_id}/", {
+          comment_id: commentId,
+        }),
+    },
+    embeddingProjection: () => apiPath("/tracer/embedding-projection/"),
+    // Bulk export jobs and scheduled exports to a storage destination.
+    createBulkExport: apiPath("/tracer/bulk-exports/"),
+    bulkExportStatus: (jobId) =>
+      apiPath("/tracer/bulk-exports/{job_id}/", {
+        job_id: jobId,
+      }),
+    createExportSchedule: apiPath("/tracer/export-schedules/"),
+    testExportScheduleConnection: apiPath(
+      "/tracer/export-schedules/test-connection/",
+    ),
     projectExperimentList: apiPath("/tracer/project/"),
     projectObserveList: apiPath("/tracer/project/list_projects/"),
     updateProject: apiPath("/tracer/project/update_project_name/"),
@@ -1482,11 +2039,16 @@ export const endpoints = {
       apiPath("/tracer/insights/runs/{run_id}/stop/", { run_id: runId }),
     insightsRunUnits: (runId) =>
       apiPath("/tracer/insights/runs/{run_id}/units/", { run_id: runId }),
+    insightsRunSlice: (runId) =>
+      apiPath("/tracer/insights/runs/{run_id}/slice/", { run_id: runId }),
+    insightsRunEvals: (runId) =>
+      apiPath("/tracer/insights/runs/{run_id}/evals/", { run_id: runId }),
     insightsRunMedia: (runId) =>
       apiPath("/tracer/insights/runs/{run_id}/media/", { run_id: runId }),
     insightsRunAsk: (runId) =>
       apiPath("/tracer/insights/runs/{run_id}/ask/", { run_id: runId }),
     instantEvalRuns: () => apiPath("/tracer/instant-eval/runs/"),
+    instantEvalRecent: () => apiPath("/tracer/instant-eval/recent/"),
     instantEvalEstimate: () => apiPath("/tracer/instant-eval/estimate/"),
     instantEvalStart: () => apiPath("/tracer/instant-eval/start/"),
     instantEvalSummary: () => apiPath("/tracer/instant-eval/summary/"),
@@ -1712,6 +2274,8 @@ export const endpoints = {
     scan: apiPath("/simulate/agents/scan/"),
     scanDetail: (id) =>
       apiPath("/simulate/agents/scan/{scan_id}/", { scan_id: id }),
+    scanStop: (id) =>
+      apiPath("/simulate/agents/scan/{scan_id}/stop/", { scan_id: id }),
     connect: apiPath("/simulate/agents/connect/"),
     connected: apiPath("/simulate/agents/connected/"),
     connectAvailability: apiPath("/simulate/agents/connect/availability/"),
@@ -2021,6 +2585,13 @@ export const endpoints = {
       apiPath("/simulate/v3/test-executions/{test_execution_id}/asks/check/", {
         test_execution_id: id,
       }),
+    // The evaluations an ask about this run can use, each input with the kind
+    // the server proposes.
+    askEvaluations: (id) =>
+      apiPath(
+        "/simulate/v3/test-executions/{test_execution_id}/asks/evaluations/",
+        { test_execution_id: id },
+      ),
     askDetail: (id, askId) =>
       apiPath(
         "/simulate/v3/test-executions/{test_execution_id}/asks/{ask_id}/",
@@ -2031,6 +2602,48 @@ export const endpoints = {
         "/simulate/v3/test-executions/{test_execution_id}/asks/{ask_id}/stop/",
         { test_execution_id: id, ask_id: askId },
       ),
+    // Insights reports over a run's calls: saved reports, one report, a
+    // preview, the price, a start, one report run, its calls, and a question.
+    insightConfigs: (id) =>
+      apiPath(
+        "/simulate/v3/test-executions/{test_execution_id}/insights/configs/",
+        { test_execution_id: id },
+      ),
+    insightConfig: (id, configId) =>
+      apiPath(
+        "/simulate/v3/test-executions/{test_execution_id}/insights/configs/{config_id}/",
+        { test_execution_id: id, config_id: configId },
+      ),
+    insightPreview: (id) =>
+      apiPath(
+        "/simulate/v3/test-executions/{test_execution_id}/insights/preview/",
+        { test_execution_id: id },
+      ),
+    insightEstimate: (id) =>
+      apiPath(
+        "/simulate/v3/test-executions/{test_execution_id}/insights/estimate/",
+        { test_execution_id: id },
+      ),
+    insightRuns: (id) =>
+      apiPath(
+        "/simulate/v3/test-executions/{test_execution_id}/insights/runs/",
+        { test_execution_id: id },
+      ),
+    insightRun: (id, runId) =>
+      apiPath(
+        "/simulate/v3/test-executions/{test_execution_id}/insights/runs/{run_id}/",
+        { test_execution_id: id, run_id: runId },
+      ),
+    insightRunUnits: (id, runId) =>
+      apiPath(
+        "/simulate/v3/test-executions/{test_execution_id}/insights/runs/{run_id}/units/",
+        { test_execution_id: id, run_id: runId },
+      ),
+    insightRunAsk: (id, runId) =>
+      apiPath(
+        "/simulate/v3/test-executions/{test_execution_id}/insights/runs/{run_id}/ask/",
+        { test_execution_id: id, run_id: runId },
+      ),
   },
   // Sandbox logs across build, run, trial, scan, preflight, and epoch surfaces.
   sandboxLogs: {
@@ -2039,9 +2652,12 @@ export const endpoints = {
     environment: (envId) =>
       apiPath("/simulate/api/harness-environments/{id}/logs/", { id: envId }),
     run: (executionId) =>
-      apiPath("/simulate/v3/test-executions/{test_execution_id}/sandbox-logs/", {
-        test_execution_id: executionId,
-      }),
+      apiPath(
+        "/simulate/v3/test-executions/{test_execution_id}/sandbox-logs/",
+        {
+          test_execution_id: executionId,
+        },
+      ),
     trial: (callExecutionId) =>
       apiPath(
         "/simulate/v3/call-executions/{call_execution_id}/sandbox-logs/",
@@ -2282,6 +2898,14 @@ export const endpoints = {
       apiPath("/agentcc/gateways/{id}/remove-provider/", { id: id }),
     testPlayground: (id) =>
       apiPath("/agentcc/gateways/{id}/test-playground/", { id: id }),
+    testPlaygroundStream: (id) =>
+      uncontractedApiPath("/agentcc/gateways/{id}/test-playground-stream/", {
+        id,
+      }),
+    managedModels: uncontractedApiPath("/agentcc/managed-models/"),
+    managedModelsCatalog: uncontractedApiPath(
+      "/agentcc/managed-models/catalog/",
+    ),
     toggleGuardrail: (id) =>
       apiPath("/agentcc/gateways/{id}/toggle-guardrail/", { id: id }),
     updateGuardrail: (id) =>
@@ -2294,6 +2918,8 @@ export const endpoints = {
     mcpStatus: (id) =>
       apiPath("/agentcc/gateways/{id}/mcp-status/", { id: id }),
     mcpTools: (id) => apiPath("/agentcc/gateways/{id}/mcp-tools/", { id: id }),
+    mcpServedTools: (id) =>
+      uncontractedApiPath("/agentcc/gateways/{id}/mcp-served-tools/", { id }),
     updateMcpServer: (id) =>
       apiPath("/agentcc/gateways/{id}/update-mcp-server/", { id: id }),
     removeMcpServer: (id) =>
@@ -2306,6 +2932,84 @@ export const endpoints = {
       apiPath("/agentcc/gateways/{id}/mcp-resources/", { id: id }),
     mcpPrompts: (id) =>
       apiPath("/agentcc/gateways/{id}/mcp-prompts/", { id: id }),
+    readMcpResource: (id) =>
+      apiPath("/agentcc/gateways/{id}/mcp-resources/read/", { id: id }),
+    getMcpPrompt: (id) =>
+      apiPath("/agentcc/gateways/{id}/mcp-prompts/get/", { id: id }),
+    mcpApprovals: apiPath("/agentcc/mcp/approvals/"),
+    mcpApproval: (approvalId) =>
+      apiPath("/agentcc/mcp/approvals/{approval_id}/", {
+        approval_id: approvalId,
+      }),
+    mcpApprovalDetail: (approvalId) =>
+      apiPath("/agentcc/mcp/approvals/{approval_id}/", {
+        approval_id: approvalId,
+      }),
+    mcpApprovalDecision: (approvalId) =>
+      apiPath("/agentcc/mcp/approvals/{approval_id}/decision/", {
+        approval_id: approvalId,
+      }),
+    mcpToolCalls: apiPath("/agentcc/mcp/tool-calls/"),
+    mcpToolCallsExport: apiPath("/agentcc/mcp/tool-calls/export/"),
+    siemDestinations: apiPath("/agentcc/siem/destinations/"),
+    siemTestConnection: apiPath("/agentcc/siem/destinations/test-connection/"),
+    siemDestination: (id) =>
+      apiPath("/agentcc/siem/destinations/{id}/", { id }),
+    siemDeliveries: apiPath("/agentcc/siem/deliveries/"),
+    siemRetryDelivery: (id) =>
+      apiPath("/agentcc/siem/deliveries/{id}/retry/", { id }),
+    siemDiscardDelivery: (id) =>
+      apiPath("/agentcc/siem/deliveries/{id}/discard/", { id }),
+    mcpToolCall: (pk) => apiPath("/agentcc/mcp/tool-calls/{id}/", { id: pk }),
+    mcpConnections: apiPath("/agentcc/mcp/connect/"),
+    mcpConnectionTools: (serverId) =>
+      apiPath("/agentcc/mcp/connect/{server_id}/tools/", {
+        server_id: serverId,
+      }),
+    mcpCredentials: apiPath("/agentcc/mcp/credentials/"),
+    mcpCredential: (credentialId) =>
+      apiPath("/agentcc/mcp/credentials/{credential_id}/", {
+        credential_id: credentialId,
+      }),
+    mcpRotateCredential: (credentialId) =>
+      apiPath("/agentcc/mcp/credentials/{credential_id}/rotate/", {
+        credential_id: credentialId,
+      }),
+    mcpProbe: apiPath("/agentcc/mcp/probe/"),
+    mcpRegistry: apiPath("/agentcc/mcp-registry/"),
+    mcpRegistryEntry: (entryId) =>
+      apiPath("/agentcc/mcp-registry/{entry_id}/", {
+        entry_id: entryId,
+      }),
+    connectorCatalog: apiPath("/agentcc/connectors/catalog/"),
+    connectorVirtualBundles: apiPath("/agentcc/connectors/virtual-bundles/"),
+    connectorOAuthClients: apiPath("/agentcc/connectors/oauth-clients/"),
+    connectorOAuthClient: (credentialId) =>
+      apiPath("/agentcc/connectors/oauth-clients/{credential_id}/", {
+        credential_id: credentialId,
+      }),
+    connectorAdd: (appId) =>
+      apiPath("/agentcc/connectors/apps/{app_id}/add/", {
+        app_id: appId,
+      }),
+    connectorAddApp: (appId) =>
+      apiPath("/agentcc/connectors/apps/{app_id}/add/", {
+        app_id: appId,
+      }),
+    connectorConnection: (appId) =>
+      uncontractedApiPath("/agentcc/connectors/apps/{app_id}/connection/", {
+        app_id: appId,
+      }),
+    connectorAppConnection: (appId) =>
+      uncontractedApiPath("/agentcc/connectors/apps/{app_id}/connection/", {
+        app_id: appId,
+      }),
+    mcpAnalytics: (gatewayId) =>
+      apiPath("/agentcc/gateways/{gateway_id}/mcp-analytics/", {
+        gateway_id: gatewayId,
+      }),
+    mcpAnalyticsOrg: apiPath("/agentcc/mcp/analytics/"),
+    accountPoolsAnalytics: apiPath("/agentcc/account-pools/analytics/"),
     apiKeys: apiPath("/agentcc/api-keys/"),
     createApiKey: apiPath("/agentcc/api-keys/"),
     apiKeyDetail: (id) => apiPath("/agentcc/api-keys/{id}/", { id: id }),
@@ -2329,12 +3033,18 @@ export const endpoints = {
         session_id: sessionId,
       }),
     requestLogExport: apiPath("/agentcc/request-logs/export/"),
+    requestLogVolume: uncontractedApiPath("/agentcc/request-logs/volume/"),
     analyticsOverview: apiPath("/agentcc/analytics/overview/"),
     analyticsUsage: apiPath("/agentcc/analytics/usage-timeseries/"),
     analyticsCost: apiPath("/agentcc/analytics/cost-breakdown/"),
     analyticsLatency: apiPath("/agentcc/analytics/latency-stats/"),
     analyticsErrors: apiPath("/agentcc/analytics/error-breakdown/"),
     analyticsModels: apiPath("/agentcc/analytics/model-comparison/"),
+    managedCredits: apiPath("/agentcc/managed-credits/"),
+    providerCredentialTest: (id) =>
+      apiPath("/agentcc/provider-credentials/{id}/test/", { id: id }),
+    providerCredentialRotate: (id) =>
+      apiPath("/agentcc/provider-credentials/{id}/rotate/", { id: id }),
     orgConfig: {
       list: apiPath("/agentcc/org-configs/"),
       active: apiPath("/agentcc/org-configs/active/"),
@@ -2435,6 +3145,7 @@ export const endpoints = {
     github: {
       install: apiPath("/integrations/github/install/"),
       installComplete: apiPath("/integrations/github/install/complete/"),
+      installRequest: apiPath("/integrations/github/install/request/"),
     },
     connections: {
       list: apiPath("/integrations/connections/"),

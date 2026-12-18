@@ -1,0 +1,281 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.futureagi.com",
+    "sha256": "a22451b1ab19024ca53327533b7744afae78b5fff254ff5ed6d11dcac9a6dc6b"
+  },
+  "tools": [
+    {
+      "name": "run_standalone_eval",
+      "title": "Run Future AGI evaluation",
+      "description": "Run an online or offline evaluation template via Future AGI POST /sdk/api/v1/eval/.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/sdk/api/v1/eval/"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "eval_name": {
+            "type": "string",
+            "description": "Evaluation template name"
+          },
+          "inputs": {
+            "type": "object",
+            "description": "Evaluation input payload (input, output, context)",
+            "additionalProperties": true
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "eval_name",
+          "inputs"
+        ],
+        "x-origin": "https://api.futureagi.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_eval_templates",
+      "title": "List Future AGI evaluation templates",
+      "description": "List built-in and custom evaluation templates via GET /sdk/api/v1/get-evals/.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/sdk/api/v1/get-evals/"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://api.futureagi.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_eval_structure",
+      "title": "Get Future AGI evaluation schema",
+      "description": "Inspect required input fields and scoring rubric for an evaluation ID.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/sdk/api/v1/eval/{eval_id}/"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "eval_id": {
+            "type": "string",
+            "description": "Evaluation ID"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "eval_id"
+        ],
+        "x-origin": "https://api.futureagi.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "run_cicd_eval_pipeline",
+      "title": "Run Future AGI CI/CD eval pipeline",
+      "description": "Execute a CI/CD evaluation regression gate pipeline via POST /sdk/api/v1/evaluate-pipeline/.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/sdk/api/v1/evaluate-pipeline/"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_name": {
+            "type": "string",
+            "description": "Project name"
+          },
+          "eval_templates": {
+            "type": "array",
+            "description": "Eval template names",
+            "items": {
+              "type": "string"
+            }
+          },
+          "dataset_id": {
+            "type": "string",
+            "description": "Dataset ID"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "project_name",
+          "eval_templates"
+        ],
+        "x-origin": "https://api.futureagi.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_simulation_metrics",
+      "title": "Get Future AGI simulation metrics",
+      "description": "Retrieve agent simulation benchmark metrics via GET /sdk/api/v1/simulation/metrics/.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/sdk/api/v1/simulation/metrics/"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "description": "Optional simulation run ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.futureagi.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_datasets",
+      "title": "List Future AGI datasets",
+      "description": "List evaluation and golden datasets via GET /model-hub/develops/get-datasets/.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/model-hub/develops/get-datasets/"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://api.futureagi.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "query_dataset_rows",
+      "title": "Query Future AGI dataset rows",
+      "description": "Query rows and annotations from a Future AGI evaluation dataset.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/model-hub/datasets/query/"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dataset_id": {
+            "type": "string",
+            "description": "Dataset UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Max rows",
+            "minimum": 1,
+            "maximum": 500
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "dataset_id"
+        ],
+        "x-origin": "https://api.futureagi.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "ingest_otlp_traces",
+      "title": "Ingest OTLP traces to Future AGI TraceAI",
+      "description": "Export OpenTelemetry trace spans to Future AGI TraceAI OTLP HTTP endpoint.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/tracer/otlp/v1/traces"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "resourceSpans": {
+            "type": "array",
+            "description": "OTLP resourceSpans payloads",
+            "items": {
+              "type": "object"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "resourceSpans"
+        ],
+        "x-origin": "https://api.futureagi.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

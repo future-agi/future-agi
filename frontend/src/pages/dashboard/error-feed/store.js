@@ -1,5 +1,9 @@
 import { useMemo } from "react";
 import { create } from "src/utils/zustand";
+import { captureFalconRequest } from "src/sections/falcon-ai/store/falconRequestGuard";
+
+// The list's time range when the user has not picked one, in days.
+export const DEFAULT_TIME_RANGE = "30";
 
 /**
  * UI-only state for the Error Feed.
@@ -18,11 +22,15 @@ export const useErrorFeedStore = create((set, get) => ({
   selectedErrorType: "",
   selectedFixLayer: "",
   selectedSource: "",
-  timeRange: "7",
+  timeRange: DEFAULT_TIME_RANGE,
   sortBy: "lastSeen",
   sortDir: "desc",
   page: 0,
   pageSize: 25,
+  // Counts clearFilters calls. A clear can leave the stored search as it was
+  // (already empty), so the search box also watches this count to drop
+  // a search the user typed that hasn't been sent yet.
+  filtersClearedCount: 0,
 
   // ── Detail view state ──────────────────────────────────────────────────
   activeTab: "overview", // "overview" | "traces" | "trends" | "analyze"
@@ -57,6 +65,21 @@ export const useErrorFeedStore = create((set, get) => ({
   setSelectedFixLayer: (v) => set({ selectedFixLayer: v, page: 0 }),
   setSelectedSource: (v) => set({ selectedSource: v, page: 0 }),
   setTimeRange: (v) => set({ timeRange: v, page: 0 }),
+  // Clears the search and every filter the table counts as a filter. The
+  // time range is a window, not a filter, so it stays.
+  clearFilters: () =>
+    set((s) => ({
+      searchQuery: "",
+      selectedProject: "",
+      selectedEnvironment: "",
+      selectedStatus: "",
+      selectedSeverity: "",
+      selectedErrorType: "",
+      selectedFixLayer: "",
+      selectedSource: "",
+      page: 0,
+      filtersClearedCount: s.filtersClearedCount + 1,
+    })),
   setSortBy: (col) => {
     const { sortBy, sortDir } = get();
     if (sortBy === col) {
@@ -100,7 +123,8 @@ export const useErrorFeedStore = create((set, get) => ({
     set((s) => ({
       analyzePendingStartByCluster: {
         ...s.analyzePendingStartByCluster,
-        [clusterId]: value,
+        // The passive effect must retain the scope of the scheduling click.
+        [clusterId]: value ? captureFalconRequest() : null,
       },
     })),
   // Drops the pending-start flag for one cluster (removes the key rather
@@ -174,6 +198,8 @@ export const useErrorFeedApiParams = () => {
   ]);
 };
 
+// Whether the user has narrowed the list, so an empty list means nothing
+// matches rather than no errors. Any time range but the default counts.
 export const selectHasAttributeFilters = (state) =>
   Boolean(
     state.searchQuery ||
@@ -182,5 +208,6 @@ export const selectHasAttributeFilters = (state) =>
       state.selectedSeverity ||
       state.selectedErrorType ||
       state.selectedFixLayer ||
-      state.selectedSource,
+      state.selectedSource ||
+      state.timeRange !== DEFAULT_TIME_RANGE,
   );

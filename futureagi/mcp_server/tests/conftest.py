@@ -1,9 +1,12 @@
+import datetime
+
 import pytest
 from django.core.cache import cache
 
 from mcp_server.models.connection import MCPConnection
 from mcp_server.models.session import MCPSession
 from mcp_server.models.tool_config import MCPToolGroupConfig
+from mcp_server.rate_limiter import _day_key
 from tfc.middleware.workspace_context import (
     clear_workspace_context,
     set_workspace_context,
@@ -23,7 +26,7 @@ def _fresh_cache():
 def seed_call_counts(organization):
     def seed(count):
         minute_key = f"mcp_rl:min:{organization.id}"
-        day_key = f"mcp_rl:day:{organization.id}"
+        day_key = _day_key(str(organization.id), datetime.datetime.now(datetime.UTC))
         cache.delete(minute_key)
         cache.set(day_key, count, timeout=None)
         return minute_key, day_key
@@ -102,3 +105,15 @@ def mcp_session(mcp_connection):
         workspace=mcp_connection.workspace,
         transport="stdio",
     )
+
+
+@pytest.fixture
+def signed_in_client(user, workspace):
+    """API client carrying the user's own sign-in, as the web app sends it.
+
+    ``auth_client`` forces the user in with no token, the way a connected app's
+    call reaches the API, so endpoints that need the user's own sign-in refuse it.
+    """
+    from tfc.tests.sign_in import password_sign_in
+
+    return password_sign_in(user, workspace)

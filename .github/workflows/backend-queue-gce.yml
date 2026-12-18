@@ -57,7 +57,7 @@ jobs:
   relay:
     name: relay
     if: github.repository == 'future-agi/future-agi' && startsWith(github.ref, 'refs/heads/gh-readonly-queue/dev/')
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(github.repository == 'future-agi/future-agi' && startsWith(github.ref, 'refs/heads/gh-readonly-queue/dev/') && vars.MQ_FAST_RUNNER == 'gce' && '["self-hosted", "fagi-mq-fast"]' || '"ubuntu-latest"') }}
     # The merge group's plan job has a 12-minute timeout. The wait reads last
     # at 24 minutes (gce_route.SCHEDULES["relay"]) and its step stops at 27;
     # the copy, the capacity check and the four hand-overs are bounded by
@@ -73,6 +73,7 @@ jobs:
       shards: ${{ steps.capacity.outputs.shards }}
       db_artifact: ${{ steps.capacity.outputs.db_artifact }}
       db_recipe: ${{ steps.capacity.outputs.db_recipe }}
+      pytest_workers: ${{ steps.capacity.outputs.pytest_workers }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -108,6 +109,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           MAX: ${{ vars.GCE_MAX_CONCURRENT }}
+          GCE_PYTEST_WORKERS: ${{ vars.GCE_PYTEST_WORKERS }}
           PLAN: ${{ runner.temp }}/shard-plan/plan.json
           PARENT_RUN_ID: ${{ inputs.parent_run_id }}
           PARENT_RUN_ATTEMPT: ${{ inputs.parent_run_attempt }}
@@ -164,19 +166,20 @@ jobs:
     # "Pin rotation"). test_backend_ci_output.py fails if this is ever a
     # branch, tag or placeholder; a bad pin would only make a dispatched run
     # fail to start and send its group to hosted.
-    uses: future-agi/ci-runner-workflows/.github/workflows/backend-shards.yml@ec118c20b0e3497714a2da372694b2e7d5c3d09d
+    uses: future-agi/ci-runner-workflows/.github/workflows/backend-shards.yml@47abf4e7c9bf3901395eb97ff633ccb04b916874
     with:
       shards: ${{ needs.relay.outputs.shards }}
       # Must equal backend-ci.yml's PYTEST_MARKERS (test_backend_ci_output.py pins both).
-      pytest_markers: "not live_llm and not e2e and not vapi and not phone and not benchmark and not stress and not multiworker"
+      pytest_markers: "not live_llm and not e2e and not vapi and not phone and not benchmark and not stress and not multiworker and not attachment_load"
       db_artifact: ${{ needs.relay.outputs.db_artifact }}
       db_recipe: ${{ needs.relay.outputs.db_recipe }}
+      pytest_workers: ${{ needs.relay.outputs.pytest_workers }}
 
   pickup:
     name: pickup
     needs: relay
     if: needs.relay.outputs.go == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(github.repository == 'future-agi/future-agi' && startsWith(github.ref, 'refs/heads/gh-readonly-queue/dev/') && vars.MQ_FAST_RUNNER == 'gce' && '["self-hosted", "fagi-mq-fast"]' || '"ubuntu-latest"') }}
     # The script cancels on its own GCE_PICKUP_TIMEOUT_MIN (at most 13) + 20
     # minutes after it starts only if the watchdog has not started by then;
     # a running watchdog is waited for, at most 66 minutes in all at the
@@ -211,7 +214,7 @@ jobs:
     name: merge shard records
     needs: [relay, backend]
     if: ${{ !cancelled() && needs.relay.outputs.go == 'true' }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(github.repository == 'future-agi/future-agi' && startsWith(github.ref, 'refs/heads/gh-readonly-queue/dev/') && vars.MQ_FAST_RUNNER == 'gce' && '["self-hosted", "fagi-mq-fast"]' || '"ubuntu-latest"') }}
     timeout-minutes: 5
     # The artifact service uses the runner's own token; no GITHUB_TOKEN scope.
     permissions: {}

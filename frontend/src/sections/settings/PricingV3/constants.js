@@ -5,6 +5,22 @@
  * Labels are user-facing display names.
  */
 
+// ── Plan Alias Map ──────────────────────────────────────────────────────
+
+export const PLAN_ALIAS_MAP = Object.freeze({
+  free: "developer",
+  developer: "developer",
+  payg: "team",
+  startup: "team",
+  team: "team",
+  boost: "business",
+  scale: "business",
+  business: "business",
+  business_security: "business",
+  enterprise: "enterprise",
+  custom: "enterprise",
+});
+
 // ── Feature Labels (camelCase key → display label) ──────────────────────
 
 export const FEATURE_LABELS = {
@@ -18,7 +34,6 @@ export const FEATURE_LABELS = {
   has_synthetic_data: "Synthetic Data Generation",
   has_agentic_eval: "Agentic Evaluation",
   has_optimization: "Optimization",
-  has_scim: "SCIM Provisioning",
   has_project_rbac: "Project RBAC",
   has_custom_roles: "Custom Roles",
   has_data_masking: "Data Masking",
@@ -42,7 +57,76 @@ export const ADDON_ICONS = {
   boost: "solar:bolt-linear",
   scale: "solar:speedometer-middle-linear",
   enterprise: "solar:buildings-linear",
+  security_pack: "solar:shield-check-linear",
+  sandbox_burst: "solar:layers-linear",
 };
+
+// ── Security Pack contents ──────────────────────────────────────────────
+// What the Security Pack turns on, in billing.yaml order. The plans reply
+// sends these keys as the add-on's `included_features`; this list is the
+// fallback when it does not. IP allow-listing is not listed here: no
+// Security Pack entitlement enforces it, so it shows only when the reply
+// names it.
+export const SECURITY_PACK_FEATURE_KEYS = Object.freeze([
+  "saml_sso",
+  "hipaa_baa",
+  "audit_logs",
+  "data_masking",
+  "custom_roles",
+  "zdr_attestation",
+  "siem_export",
+]);
+
+export const SECURITY_PACK_FEATURE_LABELS = Object.freeze({
+  saml_sso: "SAML SSO",
+  hipaa_baa: "HIPAA BAA",
+  audit_logs: "audit-log export",
+  data_masking: "PII masking",
+  custom_roles: "custom roles",
+  ip_allowlist: "IP allow-listing",
+  zdr_attestation: "ZDR attestation",
+  siem_export: "SIEM/data-lake export",
+});
+// ── Add-on purchase availability ────────────────────────────────────────
+
+// Every key the billing API and the Plans page use for the Dedicated Warm Pool.
+export const WARM_POOL_ADDON_KEYS = Object.freeze([
+  "sandbox_burst",
+  "dedicated_warm_pool",
+  "concurrency_burst_pack",
+  "warm_pools",
+]);
+
+export const WARM_POOL_UNAVAILABLE_REASON =
+  "Dedicated Warm Pool reservations are temporarily unavailable. Elastic burst concurrency is included on your plan ($0 slot fee).";
+
+export const ADDON_UNAVAILABLE_REASON =
+  "This add-on is temporarily unavailable.";
+
+export function isWarmPoolAddonKey(key) {
+  return WARM_POOL_ADDON_KEYS.includes(key);
+}
+
+/**
+ * Whether the billing API currently sells this add-on.
+ *
+ * The Dedicated Warm Pool fails closed: buying it must reserve warm capacity
+ * for the org, so it can be bought only when the API sends
+ * features.purchase_enabled === true. Other add-ons stay purchasable unless
+ * the API sends purchase_enabled: false.
+ */
+export function isAddonPurchaseEnabled(addon) {
+  const features = addon?.features || {};
+  const flag = features.purchase_enabled ?? features.purchaseEnabled;
+  if (isWarmPoolAddonKey(addon?.key)) return flag === true;
+  return flag !== false;
+}
+
+export function addonUnavailableReason(key) {
+  return isWarmPoolAddonKey(key)
+    ? WARM_POOL_UNAVAILABLE_REASON
+    : ADDON_UNAVAILABLE_REASON;
+}
 
 // ── Add-on Descriptions (incremental value over previous tier) ──────────
 
@@ -56,7 +140,6 @@ export const ADDON_DESCRIPTIONS = {
   scale: [
     "Everything in Boost",
     "Unlimited resources",
-    "SCIM provisioning",
     "Custom roles",
     "Optimization",
     "1-year data retention",
@@ -123,7 +206,6 @@ export function getFeatureGroups(formatCompact) {
         { label: "Required Labels", key: "has_required_labels", type: "bool" },
         { label: "Project RBAC", key: "has_project_rbac", type: "bool" },
         { label: "Custom Roles", key: "has_custom_roles", type: "bool" },
-        { label: "SCIM Provisioning", key: "has_scim", type: "bool" },
         { label: "Audit Logs", key: "has_audit_logs", type: "bool" },
         { label: "Data Masking", key: "has_data_masking", type: "bool" },
         { label: "Optimization", key: "has_optimization", type: "bool" },
@@ -192,5 +274,178 @@ export function getFeatureGroups(formatCompact) {
   ];
 }
 
+// Comparison rows for the Developer / Team / Business / Enterprise plans.
+// Limits read the keys the plans reply sends for each V2 plan (or the
+// pricing_v2 catalog entry); "allPlans" rows are the capabilities
+// billing.yaml turns on for every plan.
+const formatV2Count = (v) => (v === -1 ? "Unlimited" : v.toLocaleString("en-US"));
+const formatV2Custom = (v) => (v === -1 ? "Custom" : v.toLocaleString("en-US"));
+const formatV2Days = (days) =>
+  days >= 365 && days % 365 === 0
+    ? `${days / 365} year${days >= 730 ? "s" : ""}`
+    : `${days} days`;
+
+export function getV2FeatureGroups() {
+  return [
+    {
+      name: "Included on every plan",
+      features: [
+        { label: "Traces & dashboards", allPlans: true },
+        { label: "Evaluations & Agentic Evaluation", allPlans: true },
+        { label: "Voice Simulation", allPlans: true },
+        { label: "Synthetic Data Generation", allPlans: true },
+        { label: "Knowledge Bases", allPlans: true },
+        { label: "Review Workflow", allPlans: true },
+        { label: "Optimization", allPlans: true },
+        { label: "Monitors & alerts", allPlans: true },
+        { label: "Project RBAC", allPlans: true },
+        { label: "OAuth SSO", allPlans: true },
+      ],
+    },
+    {
+      name: "Plan limits",
+      features: [
+        {
+          label: "Workspaces",
+          key: "workspaces",
+          type: "v2",
+          format: (v) => formatV2Count(v),
+        },
+        {
+          label: "Concurrent sandboxes",
+          key: "sandbox_concurrency",
+          type: "v2",
+          format: (v, plan) => {
+            const burst = plan.sandbox_elastic_concurrency;
+            return typeof burst === "number" && burst > v
+              ? `${formatV2Count(v)} (burst ${formatV2Count(burst)})`
+              : formatV2Count(v);
+          },
+        },
+        {
+          label: "Concurrent GPUs",
+          key: "gpu_concurrency",
+          type: "v2",
+          format: (v) => formatV2Custom(v),
+        },
+        {
+          label: "Max session length",
+          key: "max_session_hours",
+          type: "v2",
+          format: (v) => (v === -1 ? "Unlimited" : `${v} h`),
+        },
+        {
+          label: "AI Gateway rate limit",
+          key: "gateway_rpm",
+          type: "v2",
+          format: (v) => (v === -1 ? "Custom" : `${formatV2Count(v)} RPM`),
+        },
+        {
+          label: "MCP servers",
+          key: "mcp_servers_limit",
+          type: "v2",
+          format: (v) => formatV2Count(v),
+        },
+        {
+          label: "Included retention",
+          key: "retention_included_days",
+          type: "v2",
+          format: (v, plan) =>
+            `${formatV2Days(v)}${plan.retention_contract ? "+" : ""}`,
+        },
+      ],
+    },
+    {
+      name: "Security Pack",
+      features: [
+        { label: "SAML SSO", key: "has_saml_sso", type: "securityPack" },
+        { label: "HIPAA BAA", key: "has_hipaa_baa", type: "securityPack" },
+        { label: "Audit Logs", key: "has_audit_logs", type: "securityPack" },
+        { label: "Data Masking", key: "has_data_masking", type: "securityPack" },
+        { label: "Custom Roles", key: "has_custom_roles", type: "securityPack" },
+      ],
+    },
+  ];
+}
+
 // Keys to skip when building the dialog feature list
 export const SKIP_FEATURE_PREFIXES = ["free", "retention", "api", "ingestion"];
+
+// Canonical in-app rate card rows (Pricing V2)
+export const PLATFORM_RATE_CARD_ROWS = Object.freeze([
+  Object.freeze({
+    key: "sandboxes_deployments",
+    surface: "Sandboxes & Deployments (CPU / RAM)",
+    rate: "$0.048/vCPU-hr + $0.015/GiB-hr",
+    allowance: "10 vCPU-hr + 20 GiB-hr / mo free",
+    rule: "Active per-second compute only · paused, hibernated & approval-wait = $0",
+  }),
+  Object.freeze({
+    key: "ai_gateway_direct",
+    surface: "AI Gateway (Direct Model Usage)",
+    rate: "0.0% markup (1.0×)",
+    allowance: "$0 / req unlogged proxy",
+    rule: "Provider direct rate on BYOK & Managed AI Gateway calls · outside monthly minimum",
+  }),
+  Object.freeze({
+    key: "rl_environments",
+    surface: "RL Environments & Simulate",
+    rate: "Active sandbox compute + model credits + Evals",
+    allowance: "Active sandbox compute rates",
+    rule: "Active sandbox time ($0.048/vCPU-hr + $0.015/GiB-hr) + model credits ($0 model fee on BYOK) + Evals",
+  }),
+  Object.freeze({
+    key: "voice_simulation",
+    surface: "Voice Simulation",
+    rate: "$0.25/min Dev & Team · $0.20/min Business",
+    allowance: "Billed per second (10s min)",
+    rule: "All AI tokens included · real-call scoring $0.02/min",
+  }),
+  Object.freeze({
+    key: "evals",
+    surface: "Hosted Evals (Checks & Judges)",
+    rate: "$0.50 / 1K code checks · $1.00 / 1K judge runs",
+    allowance: "Local OSS SDK evals $0",
+    rule: "Judge runs drop to $0.75 / 1K above 1M/mo · deterministic code checks counted per run",
+  }),
+]);
+
+// Canonical deployment production tier limits aligned 1:1 with EE PRODUCTION_TIER_LIMITS (OME-1607)
+export const DEPLOYMENT_TIER_LIMITS = Object.freeze({
+  developer: Object.freeze({
+    tier: "developer",
+    label: "Developer",
+    maxConcurrentRuns: 20,
+    maxRunDurationHours: 1,
+    minReplicas: 0,
+    maxReplicas: 2,
+    haMultiAz: false,
+  }),
+  team: Object.freeze({
+    tier: "team",
+    label: "Team",
+    maxConcurrentRuns: 100,
+    maxRunDurationHours: 8,
+    minReplicas: 0,
+    maxReplicas: 10,
+    haMultiAz: false,
+  }),
+  business: Object.freeze({
+    tier: "business",
+    label: "Business",
+    maxConcurrentRuns: 1000,
+    maxRunDurationHours: 24,
+    minReplicas: 1,
+    maxReplicas: 50,
+    haMultiAz: true,
+  }),
+  enterprise: Object.freeze({
+    tier: "enterprise",
+    label: "Enterprise",
+    maxConcurrentRuns: 10000,
+    maxRunDurationHours: "unlimited",
+    minReplicas: 2,
+    maxReplicas: "unlimited",
+    haMultiAz: true,
+  }),
+});

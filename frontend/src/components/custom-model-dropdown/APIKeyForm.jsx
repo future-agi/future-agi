@@ -1,10 +1,19 @@
-import React, { useMemo } from "react";
-import { Box, Typography, useTheme } from "@mui/material";
+import React, { useMemo, useState } from "react";
+import {
+  Box,
+  IconButton,
+  InputAdornment,
+  Typography,
+  useTheme,
+} from "@mui/material";
 import { FormCodeEditor } from "../form-code-editor";
 import { ShowComponent } from "../show";
 import { editorOptions } from "./KeysHelper";
 import PropTypes from "prop-types";
 import FormTextFieldV2 from "../FormTextField/FormTextFieldV2";
+import Iconify from "src/components/iconify";
+import { replayBlockProps } from "src/utils/replay-block";
+import { AUTH_REPLAY_MASK_CLASS } from "src/utils/sessionReplayPolicy";
 import "react-json-view-lite/dist/index.css";
 import "./ApiKeyForm.css";
 
@@ -22,9 +31,36 @@ const APIKeyForm = ({
   size = "small",
   fullWidth = true,
   disabled = false,
+  fieldType = "password",
+  InputProps: callerInputProps,
   ...restProps
 }) => {
   const theme = useTheme();
+  const [shown, setShown] = useState(false);
+  const showToggle =
+    fieldType === "password" && !callerInputProps?.endAdornment;
+  const inputType = showToggle && shown ? "text" : fieldType;
+  const inputProps = showToggle
+    ? {
+        ...callerInputProps,
+        endAdornment: (
+          <InputAdornment position="end">
+            <IconButton
+              type="button"
+              edge="end"
+              size="small"
+              onClick={() => setShown((value) => !value)}
+              onMouseDown={(event) => event.preventDefault()}
+              aria-label={shown ? `Hide ${label}` : `Show ${label}`}
+            >
+              <Iconify
+                icon={shown ? "solar:eye-bold" : "solar:eye-closed-bold"}
+              />
+            </IconButton>
+          </InputAdornment>
+        ),
+      }
+    : callerInputProps;
 
   const formWrapperStyles = useMemo(
     () => ({
@@ -37,12 +73,14 @@ const APIKeyForm = ({
   );
 
   return (
-    <Box>
+    <Box {...replayBlockProps(AUTH_REPLAY_MASK_CLASS)}>
       <Box sx={formWrapperStyles}>
         <ShowComponent condition={showJsonField && !isJsonKey}>
           <FormTextFieldV2
             control={control}
             fieldName={fieldName}
+            fieldType={inputType}
+            autoComplete="off"
             label={label}
             placeholder={placeholder}
             onChange={onChange}
@@ -56,6 +94,7 @@ const APIKeyForm = ({
             onBlur={() => {}}
             disabled={disabled}
             {...restProps}
+            InputProps={inputProps}
           />
         </ShowComponent>
 
@@ -114,6 +153,8 @@ APIKeyForm.propTypes = {
   fullWidth: PropTypes.bool,
   sx: PropTypes.object,
   disabled: PropTypes.bool,
+  fieldType: PropTypes.string,
+  InputProps: PropTypes.object,
 };
 
 export default APIKeyForm;

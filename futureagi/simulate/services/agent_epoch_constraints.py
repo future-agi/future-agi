@@ -13,7 +13,9 @@ from simulate.pydantic_schemas.agent_fix import (
     AgentEpochConstraints,
     Surface,
     default_epoch_constraints,
+    mark_budget_in_usd_credits,
     model_key,
+    stored_budget_in_usd_credits,
 )
 from simulate.selectors.agent_epoch_constraints import (
     agent_configured_model,
@@ -61,7 +63,9 @@ def set_epoch_constraints(
             .first()
         )
         merged = merge_epoch_constraints(
-            existing.constraints if existing is not None else None,
+            stored_budget_in_usd_credits(dict(existing.constraints))
+            if existing is not None and isinstance(existing.constraints, Mapping)
+            else None,
             patch,
         )
         if merged is None:
@@ -70,7 +74,7 @@ def set_epoch_constraints(
             return None
         record, _ = AgentEpochConstraint.objects.update_or_create(
             agent_definition_id=agent.pk,
-            defaults={"constraints": merged},
+            defaults={"constraints": mark_budget_in_usd_credits(merged)},
         )
         agent._state.fields_cache["epoch_constraints_record"] = record
         return merged

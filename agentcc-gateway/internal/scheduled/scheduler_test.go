@@ -32,10 +32,11 @@ func TestExecuteJobDoesNotRequeueAToolRefusal(t *testing.T) {
 		{"wrapped refusal", fmt.Errorf("run: %w", models.ErrToolRefusal("unsupported_tool_policy", "x")), StatusFailed, 1},
 		{"same code from upstream", models.ErrBadRequest("invalid_tool_choice", "x"), StatusPending, 1},
 		{"ordinary failure", errors.New("upstream down"), StatusPending, 1},
+		{"metadata refusal", models.ErrBadRequest("metadata_required", "Missing required property: application"), StatusFailed, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			store := NewMemoryStore(10)
-			s := &Scheduler{store: store, executeFunc: func(json.RawMessage) (json.RawMessage, error) { return nil, tc.err }}
+			s := &Scheduler{store: store, executeAs: func(*ScheduledJob) (json.RawMessage, error) { return nil, tc.err }}
 			job := ScheduledJob{ID: "sched-synthetic", Status: StatusRunning, MaxAttempts: 3, Request: json.RawMessage(`{}`)}
 			if err := store.Create(&job); err != nil {
 				t.Fatal(err)
@@ -161,5 +162,69 @@ func TestFailedJobRecordsNoProviderCredential(t *testing.T) {
 		if !strings.Contains(logs.String(), "job failed permanently") {
 			t.Errorf("%s: no permanent-failure log line", name)
 		}
+	}
+}
+
+func TestFailedJobAndWebhookOmitRequestOrgSecret(t *testing.T) {
+	orgKey := "scheduled-org-unshaped-secret-" + strings.Repeat("5", 16)
+
+	logs := &lockedBuffer{}
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(logs, nil)))
+	defer slog.SetDefault(prev)
+
+	// Closed local server so webhook delivery fails and logs the delivery error.
+	closedSrv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	closedURL := closedSrv.URL + "/hook?token=" + orgKey
+	closedSrv.Close()
+
+	store := NewMemoryStore(10)
+	s := NewCredentialScheduler(store, func(job *ScheduledJob) (json.RawMessage, error) {
+		return nil, errors.New("upstream rejected org key " + orgKey)
+	}, time.Minute, time.Millisecond, 1, true)
+	defer s.Stop()
+	s.SetSecretProvider(func(job *ScheduledJob) []string {
+		return []string{orgKey}
+	})
+
+	job := &ScheduledJob{
+		ID:          "sched-org-secret-job",
+		Model:       "gpt-4o",
+		Status:      StatusPending,
+		MaxAttempts: 2,
+		WebhookURL:  closedURL,
+		Request:     json.RawMessage(`{"model":"gpt-4o"}`),
+	}
+	if err := store.Create(job); err != nil {
+		t.Fatalf("store.Create: %v", err)
+	}
+	s.executeJob(job)
+	if job.Status != StatusPending {
+		t.Fatalf("after attempt 1: status = %q, want %q", job.Status, StatusPending)
+	}
+	s.executeJob(job)
+	if job.Status != StatusFailed {
+		t.Fatalf("after attempt 2: status = %q, want %q", job.Status, StatusFailed)
+	}
+
+	// Wait briefly for the async fireWebhook failure log line.
+	for deadline := time.Now().Add(3 * time.Second); !strings.Contains(logs.String(), "webhook delivery failed"); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("webhook delivery failure was not logged")
+		}
+	}
+
+	if strings.Contains(job.Error, orgKey) {
+		t.Error("request org secret reached stored scheduled job error")
+	}
+	if !strings.Contains(job.Error, "upstream rejected org key") {
+		t.Errorf("stored scheduled job error lost diagnosis: %q", job.Error)
+	}
+	out := logs.String()
+	if strings.Contains(out, orgKey) {
+		t.Error("request org secret reached scheduler logs")
+	}
+	if !strings.Contains(out, "job failed, will retry") || !strings.Contains(out, "job failed permanently") {
+		t.Error("expected retry and permanent-failure log lines")
 	}
 }

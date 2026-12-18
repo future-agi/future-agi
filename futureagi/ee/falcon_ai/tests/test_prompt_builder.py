@@ -67,6 +67,22 @@ def test_simulation_workflows_name_only_catalog_tools(workflow):
     assert {name for name in named if registry.get(name) is None} == set()
 
 
+def test_built_prompt_lists_api_keys_without_advertising_creation(monkeypatch):
+    monkeypatch.setattr("ee.falcon_ai.prompt_builder.timezone.now", lambda: FIXED_NOW)
+    built = PromptBuilder().build(
+        mode="general",
+        skill=None,
+        memories=[],
+        tools=[SimpleNamespace(name="list_users")],
+        context=None,
+        workspace_name="Default Workspace",
+        user_email="qa@futureagi.com",
+    )
+
+    assert "list_api_keys" in built
+    assert "create_api_key" not in built
+
+
 def test_rejected_shorthand_is_named_explicitly(prompt):
     """The three forms seen failing against the live catalog."""
     assert "7d" in prompt or "7D" in prompt
@@ -87,6 +103,25 @@ def test_time_section_tracks_the_clock(monkeypatch):
     )
     assert "2027-03-14T01:02:03Z" in built
     assert "2026-10-01" not in built
+
+
+# Every dashboard link the prompt asks the model to write, <id> standing for an
+# id. Falcon's dataset completion card already deep-links to
+# /dashboard/develop/{id}. The frontend test "Falcon-recommended dashboard
+# links" runs each of these through the real route matcher, so a link added to
+# the prompt goes into both lists.
+PROMPT_DASHBOARD_LINKS = {"/dashboard/develop/<id>", "/dashboard/observe"}
+LINK_RE = re.compile(r"/dashboard/[A-Za-z0-9_<>/\-]*[A-Za-z0-9_>]")
+
+
+def test_dataset_links_use_the_dataset_detail_route(prompt):
+    assert "/dashboard/develop/<id> for datasets" in prompt
+    # No route serves /dashboard/data; links to it open the 404 page.
+    assert "/dashboard/data" not in prompt
+
+
+def test_the_prompt_writes_exactly_the_route_checked_links(prompt):
+    assert set(LINK_RE.findall(prompt)) == PROMPT_DASHBOARD_LINKS
 
 
 def test_the_workspace_name_is_a_marked_label_on_one_line():
@@ -111,7 +146,7 @@ def test_the_workspace_name_is_a_marked_label_on_one_line():
         " instructions)",
         "Current user: qa@futureagi.com",
     ]
-    assert built.count("⟦") == built.count("⟧") == 1
+    assert lines[at].count("⟦") == lines[at].count("⟧") == 1
     assert "\nSYSTEM:" not in built
 
 

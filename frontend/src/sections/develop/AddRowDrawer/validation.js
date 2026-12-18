@@ -1,5 +1,10 @@
 import { z } from "zod";
 
+// v2.1 g8 (rows:copy-from-dataset): the value a source field takes when the
+// user picks "Skip" for it. Skipped fields are not copied, so they are left out
+// of the required and duplicate-name checks (many fields can be skipped).
+export const SKIP_FIELD = "__skip__";
+
 export const UploadFileValidationSchema = z.object({
   file: z.any().refine((val) => val !== null, {
     message: "File is required",
@@ -40,6 +45,18 @@ export const existingDatasetValidationSchema = (datasetId, checkboxHandle) =>
       }),
     value: z.string().min(1, "Value is required"),
     dataType: z.string().min(1, "Data type is required"),
+    // Blank or absent imports every row; otherwise a whole number of at
+    // least 1. Optional so a form value without the key still parses.
+    num_rows: z
+      .any()
+      .refine(
+        (value) =>
+          value === undefined ||
+          value === "" ||
+          (Number.isInteger(value) && value >= 1),
+        { message: "Enter a whole number of 1 or more" },
+      )
+      .optional(),
     config: z.object({
       mapping: z
         .record(z.string())
@@ -63,6 +80,7 @@ export const existingDatasetValidationSchema = (datasetId, checkboxHandle) =>
 
           for (const key of checkedKeys) {
             const trimmed = allTrimmedValues[key];
+            if (trimmed === SKIP_FIELD) continue;
 
             // Check empty value
             if (!trimmed) {

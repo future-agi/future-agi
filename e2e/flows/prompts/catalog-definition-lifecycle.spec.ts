@@ -69,6 +69,7 @@ test('PROMPT-E2E-001: a mock-run prompt exposes its current evaluation configura
     workspaceId: actor.workspaceId, modelId: mockModel.id, promptName, bindingName, input, alpha, beta, verdict };
   const requests: { path: string; body: unknown }[] = [];
   const socketFrames: unknown[] = [];
+  const socketQueryKeys: string[][] = [];
   type SocketRecord = { url: string; at: number };
   let socketConstructions: SocketRecord[] = [];
   let savedAt = 0;
@@ -81,7 +82,7 @@ test('PROMPT-E2E-001: a mock-run prompt exposes its current evaluation configura
     window.WebSocket = new Proxy(window.WebSocket, {
       construct(Target, args) {
         const url = new URL(String(args[0]), window.location.href);
-        // Query strings contain auth tokens; construction timing needs only the path.
+        // Construction timing needs only the path; leave the query out.
         records.push({ url: `${url.origin}${url.pathname}`, at: performance.now() });
         return Reflect.construct(Target, args);
       },
@@ -137,7 +138,9 @@ test('PROMPT-E2E-001: a mock-run prompt exposes its current evaluation configura
   });
   page.on('websocket', ws => {
     if (new URL(ws.url()).pathname !== '/ws/prompt-stream/') return;
-    // Do not attach the socket URL: its query includes the auth token.
+    // The token travels in the subprotocol offer; record only the query
+    // parameter names, so a credential in the URL fails the run.
+    socketQueryKeys.push(Array.from(new URL(ws.url()).searchParams.keys()));
     ws.on('framesent', frame => socketFrames.push(JSON.parse(String(frame.payload))));
   });
   // Hold persistence, not a fabricated response, so slow browsers still exercise the race.
@@ -197,22 +200,48 @@ test('PROMPT-E2E-001: a mock-run prompt exposes its current evaluation configura
     await test.step('UI: create, name and configure the prompt from scratch', async () => {
       await page.goto('/dashboard/workbench/all', { waitUntil: 'domcontentloaded' });
       await page.getByRole('button', { name: 'Create prompt', exact: true }).first().click();
-      const draft = page.waitForResponse(r => new URL(r.url()).pathname === `${PROMPTS}create-draft/` &&
-        r.request().method() === 'POST', { timeout: UI_READY });
       await page.getByText('Start from scratch', { exact: true }).click();
-      const response = await draft;
-      expect(response.status()).toBe(200);
-      ids.promptId = (await response.json()).result.root_template;
-      await expect(page).toHaveURL(new RegExp(`/dashboard/workbench/create/${ids.promptId}`), { timeout: UI_READY });
+      // CreateNewPrompt opens an unsaved prompt; WorkbenchProvider creates the draft
+      // on the first rename, edit, save or run, so opening one creates nothing.
+      await expect(page).toHaveURL(/\/dashboard\/workbench\/create\/new(?:[?#]|$)/, { timeout: UI_READY });
+      // PromptCard/PromptEditor uses Quill. The default cards are system, user.
+      await expect(page.locator('.ql-editor[contenteditable="true"]')).toHaveCount(2, { timeout: UI_READY });
+      expect(requests.filter(r => r.path === `${PROMPTS}create-draft/`)).toHaveLength(0);
+      // Prompt loads (GET prompt-templates/<id>/) and the rename, in the order they land.
+      const loads: string[] = [];
+      const trackLoads = (r: import('@playwright/test').Response) => {
+        const path = new URL(r.url()).pathname;
+        if (path.startsWith(PROMPTS) && path.endsWith('/save-name/')) loads.push('save-name');
+        else if (r.request().method() === 'GET' && r.status() === 200 &&
+          /^[^/]+\/$/.test(path.slice(PROMPTS.length))) loads.push(path);
+      };
+      page.on('response', trackLoads);
       // PromptActions.jsx: the pencil next to the prompt name in the breadcrumb.
       await page.getByRole('button', { name: 'Rename prompt', exact: true }).click();
       await page.locator('input:focus').fill(promptName);
-      const named = page.waitForResponse(r => new URL(r.url()).pathname === `${PROMPTS}${ids.promptId}/save-name/`,
-        { timeout: UI_READY });
+      const draft = page.waitForResponse(r => new URL(r.url()).pathname === `${PROMPTS}create-draft/` &&
+        r.request().method() === 'POST', { timeout: UI_READY });
+      const named = page.waitForResponse(r => {
+        const path = new URL(r.url()).pathname;
+        return path.startsWith(PROMPTS) && path.endsWith('/save-name/');
+      }, { timeout: UI_READY });
       await page.locator('input:focus').press('Enter');
-      expect((await named).status()).toBe(200);
-      // PromptCard/PromptEditor uses Quill. The default cards are system, user.
-      await expect(page.locator('.ql-editor[contenteditable="true"]')).toHaveCount(2, { timeout: UI_READY });
+      const response = await draft;
+      expect(response.status()).toBe(200);
+      ids.promptId = (await response.json()).result.root_template;
+      const nameResponse = await named;
+      expect(new URL(nameResponse.url()).pathname).toBe(`${PROMPTS}${ids.promptId}/save-name/`);
+      expect(nameResponse.status()).toBe(200);
+      expect(requests.filter(r => r.path === `${PROMPTS}create-draft/`)).toHaveLength(1);
+      await expect(page).toHaveURL(new RegExp(`/dashboard/workbench/create/${ids.promptId}`), { timeout: UI_READY });
+      // save-name onSuccess invalidates ["prompt-latest-version"]; wait for that reload
+      // before selecting MODEL so WorkbenchProvider's [data] effect cannot overwrite
+      // the newly chosen model back to "".
+      await expect.poll(() => {
+        const renamed = loads.indexOf('save-name');
+        return renamed >= 0 && loads.slice(renamed + 1).includes(`${PROMPTS}${ids.promptId}/`);
+      }, { timeout: UI_READY }).toBe(true);
+      page.off('response', trackLoads);
       await page.locator('.ql-editor[contenteditable="true"]').nth(1).fill(input);
       await assertMockOnly();
       const isModelSave = (r: import('@playwright/test').Request) =>
@@ -222,7 +251,7 @@ test('PROMPT-E2E-001: a mock-run prompt exposes its current evaluation configura
       const modelSave = page.waitForRequest(isModelSave, { timeout: UI_READY });
       const modelSaved = page.waitForResponse(r => isModelSave(r.request()), { timeout: UI_READY });
       await page.getByText('Select Model', { exact: true }).click();
-      await page.getByPlaceholder('Select model', { exact: true }).fill(MODEL);
+      await page.getByPlaceholder('Search models', { exact: true }).fill(MODEL);
       await page.getByText(MODEL, { exact: true }).click();
       // ModelContainer applies selection after model-params resolves; this is local state, not persistence.
       await expect(page.getByText('Select Model', { exact: true })).toHaveCount(0, { timeout: UI_READY });
@@ -263,6 +292,7 @@ test('PROMPT-E2E-001: a mock-run prompt exposes its current evaluation configura
         .filter(s => new URL(s.url).pathname === '/ws/prompt-stream/'));
       expect(socketConstructions).toHaveLength(1);
       expect(socketConstructions[0].at).toBeGreaterThanOrEqual(savedAt);
+      expect(socketQueryKeys.flat()).not.toContain('token');
       expect(socketFrames).toEqual([{ type: 'run_template', template_id: ids.promptId, version: 'v1', is_run: 'prompt' }]);
       expect(version.prompt_config_snapshot.configuration.model).toBe(MODEL);
       expect(version.prompt_config_snapshot.messages.filter(m => m.role === 'user'))
@@ -279,8 +309,9 @@ test('PROMPT-E2E-001: a mock-run prompt exposes its current evaluation configura
       await page.getByRole('tab', { name: 'Evaluation', exact: true }).click();
       await page.getByRole('button', { name: 'Add Evaluations', exact: true }).click();
       // Wait for the actual drawer button: .last() can bind to the covered
-      // page button while the saved-eval list is still loading.
-      await page.getByText('All Evaluations', { exact: true }).locator('../..')
+      // page button while the saved-eval list is still loading. EvaluationDrawer's
+      // paper is role=dialog named "Evaluations" outside the experiment list.
+      await page.getByRole('dialog', { name: 'Evaluations', exact: true })
         .getByRole('button', { name: 'Add Evaluations', exact: true }).click();
       await page.getByPlaceholder('Search evaluations...').fill(evaluatorName);
       // EvalPickerList.jsx:800: row click expands details; its Add button

@@ -15,13 +15,19 @@ the row limit. The entry FKs are batch-resolved by the materializer later.
 
 from __future__ import annotations
 
+import logging
+import math
 import time
+import uuid
 from collections.abc import Iterable, Iterator
-from dataclasses import dataclass
+from contextvars import ContextVar
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from functools import partial
 from math import ceil
 from typing import TYPE_CHECKING, Any
+
+import structlog
 
 from tfc.routers import primary_required
 from tracer.models.eval_task import RowType, RunType
@@ -32,10 +38,16 @@ from tracer.services.clickhouse.read_budget import (
 )
 from tracer.services.clickhouse.v2 import get_reader
 from tracer.services.eval_tasks.cursor_policy import CONTINUOUS_MIN_PROOF_WINDOW
-from tracer.utils.filter_operators import split_comma_joined_uuid_members
+from tracer.utils.filter_operators import (
+    normalize_col_type,
+    normalize_filter_type,
+    split_comma_joined_uuid_members,
+)
 
 if TYPE_CHECKING:
     from tracer.models.eval_task import EvalTask
+
+logger = structlog.get_logger(__name__)
 
 # row_type → (UI list builder query type, identity column the builder emits).
 _BUILDER_BY_ROW_TYPE = {
@@ -182,7 +194,7 @@ def _annotation_label_ids_for_filters(
 
 def _eval_config_ids_for_filters(
     project_id: str,
-    ui_filters: list[dict[str, Any]],
+    ui_filters: list[Any],
 ) -> tuple[str, ...] | None:
     """Resolve one authoritative project config set for eval membership.
 
@@ -193,14 +205,32 @@ def _eval_config_ids_for_filters(
     empty project set and preserves positive-false/negative-true semantics.
     """
 
-    needs_eval_membership = any(
-        (item.get("column_id") or item.get("columnId")) == "has_eval"
-        for item in ui_filters
-        if isinstance(item, dict)
-    )
-    if not needs_eval_membership:
-        return None
+    for item in ui_filters:
+        if not isinstance(item, dict):
+            continue
+        if (item.get("column_id") or item.get("columnId")) != "has_eval":
+            continue
+        config = item.get("filter_config") or item.get("filterConfig")
+        if not isinstance(config, dict) or not config:
+            continue
+        # Explicit sources take precedence over native column names in translate().
+        col_type = config.get("col_type") or config.get("colType")
+        if col_type in {
+            "SPAN_ATTRIBUTE",
+            "EVAL_METRIC",
+            "ANNOTATION",
+            "SKILL",
+            "METRIC_FIELD",
+            "metric",
+        } or str(item.get("property_id") or "").startswith("metric_field:"):
+            continue
+        return project_eval_config_ids(project_id)
+    return None
 
+
+def project_eval_config_ids(
+    project_id: str, *, include_retired: bool = False
+) -> tuple[str, ...]:
     from django.db import DatabaseError
 
     from tracer.models.custom_eval_config import CustomEvalConfig
@@ -208,12 +238,16 @@ def _eval_config_ids_for_filters(
     try:
         # Primary: a config created or deleted moments ago changes the fence,
         # and the reconcile pass that consumes it advances the task cursor.
+        # A retired config still owns its result deletions, but cannot
+        # satisfy an active membership predicate.
+        configs = (
+            CustomEvalConfig.all_objects
+            if include_retired
+            else CustomEvalConfig.objects
+        )
         return tuple(
             str(config_id)
-            for config_id in CustomEvalConfig.objects.filter(
-                project_id=project_id,
-                deleted=False,
-            )
+            for config_id in configs.filter(project_id=project_id)
             .using("default")
             .values_list("id", flat=True)
         )
@@ -293,7 +327,9 @@ class ResolvedRowSet:
     continuous passes are deltas, where only C may be removed/requeued.
     ``covered_through`` is the exclusive arrival ceiling actually proven by a
     continuous delta. It may precede the requested wall-clock ceiling when a
-    stale cursor is caught up through bounded subwindows.
+    stale cursor is caught up through bounded subwindows. ``window_floor`` is
+    the inclusive arrival floor a continuous pass read from; it is reported in
+    the per-pass log only.
     """
 
     candidate_ids: tuple[str, ...]
@@ -301,6 +337,8 @@ class ResolvedRowSet:
     full_state: bool
     trace_filter_witnesses: tuple[TraceFilterWitness, ...] = ()
     covered_through: datetime | None = None
+    # Diagnostic only: two proofs of the same rows compare equal regardless.
+    window_floor: datetime | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True)
@@ -311,11 +349,16 @@ class _BoundedHistoricalResult:
 
 def _trace_any_span_filter_descriptors(
     ui_filters: list[dict[str, Any]],
+    *,
+    project_id: str | None = None,
 ) -> tuple[tuple[str, str], ...]:
-    """Return ``(column_id, col_type)`` in classifier witness order."""
+    """Return ``(column_id, col_type)`` in classifier witness order.
+
+    ``project_id`` is the task's project: the compiler uses it to decide
+    whether a JSON filter on a promoted content key must refuse."""
 
     from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
-        compile_trace_filter_plans,
+        partition_trace_filter_plans,
     )
 
     descriptors: list[tuple[str, str]] = []
@@ -326,7 +369,8 @@ def _trace_any_span_filter_descriptors(
         try:
             # The compiler itself skips native windows. A raw attribute with
             # the same name still occupies a classifier witness ordinal.
-            plans = compile_trace_filter_plans([item])
+            # Candidate residuals (e.g. native trace tags) project no witness.
+            plans, _ = partition_trace_filter_plans([item], project_ids=project_id)
         except (TypeError, ValueError):
             continue
         for plan in plans:
@@ -348,7 +392,7 @@ def _trace_filter_witnesses_from_rows(
     ui_filters: list[dict[str, Any]],
     project_id: str,
 ) -> tuple[TraceFilterWitness, ...]:
-    descriptors = _trace_any_span_filter_descriptors(ui_filters)
+    descriptors = _trace_any_span_filter_descriptors(ui_filters, project_id=project_id)
     witnesses: list[TraceFilterWitness] = []
     seen: set[tuple[str, int]] = set()
     for row in rows:
@@ -390,7 +434,7 @@ def _validated_trace_filter_witnesses(
     """Return a complete exact witness matrix or fail the buffered selection."""
 
     buffered_rows = list(rows)
-    descriptors = _trace_any_span_filter_descriptors(ui_filters)
+    descriptors = _trace_any_span_filter_descriptors(ui_filters, project_id=project_id)
     if not descriptors or not buffered_rows:
         return ()
     trace_ids = [str(row.get("trace_id") or "") for row in buffered_rows]
@@ -462,7 +506,7 @@ def _replay_historical_trace_filter_witnesses(
     fails closed rather than targeting a stale span in the evaluation mapping.
     """
 
-    descriptors = _trace_any_span_filter_descriptors(ui_filters)
+    descriptors = _trace_any_span_filter_descriptors(ui_filters, project_id=project_id)
     if not rows or not descriptors:
         return rows
 
@@ -807,6 +851,198 @@ def _filter_classifier_read_settings(builder: Any) -> dict[str, Any]:
     return settings
 
 
+_SESSION_USER_PRESENCE_OPS = frozenset({"is_null", "is_not_null"})
+_SESSION_USER_LOOKUP_TIMEOUT_MS = 30_000
+_CLICKHOUSE_CLIENT_LOGGER = "tracer.services.clickhouse.client"
+# Set while a session task's user labels are looked up.
+_session_user_lookup: ContextVar[bool] = ContextVar(
+    "session_user_lookup", default=False
+)
+
+
+def _without_user_lookup_failures(record: logging.LogRecord) -> bool:
+    # The ClickHouse client logs a failed read with the server's error text,
+    # and that text can quote the labels bound into the lookup. Its other
+    # records name only the statement's placeholders.
+    return record.levelno < logging.ERROR or not _session_user_lookup.get()
+
+
+def _session_user_labels(ui_filters: list[dict[str, Any]]) -> tuple[str, ...]:
+    """The user labels a session task's native User ID filters name, checked
+    before any read.
+
+    An operator the Sessions view can't apply is refused, and so is a positive
+    selection that names no user: read as the Sessions view reads it, that
+    filter would be dropped and every session would match.
+    """
+
+    from tracer.services.instant_eval_rows import _USER_OPS
+    from tracer.services.user_filter_capabilities import is_native_user_id_filter
+    from tracer.utils.filters import FilterEngine
+
+    labels: dict[str, None] = {}
+    for item in ui_filters:
+        if not is_native_user_id_filter(item):
+            continue
+        _, config = FilterEngine._normalize_filter_params(item)
+        op = config.get("filter_op") or "in"
+        if op not in _USER_OPS:
+            raise EvalTaskSelectionRejected(_SAFE_UNSUPPORTED_FILTER_MESSAGE)
+        if op in _SESSION_USER_PRESENCE_OPS:
+            continue
+        values = config.get("filter_value")
+        values = values if isinstance(values, list) else [values]
+        values = [str(value) for value in values if value not in (None, "")]
+        if not values and op in ("in", "equals"):
+            raise EvalTaskSelectionRejected(_SAFE_UNSUPPORTED_FILTER_MESSAGE)
+        labels.update(dict.fromkeys(values))
+    return tuple(labels)
+
+
+def _read_session_user_ids(
+    analytics: Any,
+    project_id: str,
+    labels: tuple[str, ...],
+    *,
+    cap_ms: int,
+) -> dict[str, list[str]]:
+    """Every label's user ids in this project, from one read.
+
+    Labels are external user identifiers, so the read runs with the driver's
+    statement logging, the client's failure record and the query span
+    suppressed, and a failure keeps only its error class. A timeout or brief
+    ClickHouse outage is retried later, as one in discovery is; any other
+    failure is raised. Either way the cursor never moves past sessions the
+    filter could not be checked against.
+    """
+
+    from tracer.services.clickhouse.client import _quiet_retained_driver
+
+    found: dict[str, list[str]] = {label: [] for label in labels}
+    if not labels:
+        return found
+    # Filter at the emitter: ancestor logger filters don't see propagated
+    # records. Adding the same filter again is a no-op.
+    logging.getLogger(_CLICKHOUSE_CLIENT_LOGGER).addFilter(
+        _without_user_lookup_failures
+    )
+    lookup = _session_user_lookup.set(True)
+    try:
+        with _quiet_retained_driver():
+            result = analytics.execute_ch_query(
+                "SELECT user_id, toString(end_user_id) AS end_user_id "
+                "FROM end_users FINAL "
+                "WHERE project_id = toUUID(%(project_id)s) AND is_deleted = 0 "
+                "AND user_id IN %(labels)s",
+                {"project_id": str(project_id), "labels": tuple(labels)},
+                timeout_ms=cap_ms,
+                settings={},
+                server_execution_cap_ms=cap_ms,
+            )
+    except Exception as exc:  # noqa: BLE001 - every failure is re-raised as one of two errors that carry no query text
+        # Stands in for the client's failure record: class, code and count only.
+        logger.warning(
+            "eval_task_session_user_lookup_failed",
+            error_type=type(exc).__name__,
+            error_code=getattr(exc, "code", None),
+            label_count=len(labels),
+        )
+        if (
+            not isinstance(exc, TimeoutError)
+            and not is_read_budget_error(exc)
+            and not is_clickhouse_query_error(exc)
+        ):
+            raise RuntimeError(f"User lookup failed: {type(exc).__name__}") from None
+        raise EvalTaskReadBudgetExceeded(_SAFE_READ_BUDGET_MESSAGE) from None
+    finally:
+        _session_user_lookup.reset(lookup)
+    for row in result.data or []:
+        ids = found.get(str(row.get("user_id")))
+        if ids is not None and row.get("end_user_id"):
+            ids.append(str(row["end_user_id"]))
+    return found
+
+
+def _combined_session_user_leaves(
+    leaves: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Resolved User ID leaves as the session classifier must read them.
+
+    The classifier answers a presence check alone and ignores any user id
+    leaf beside it. A user id leaf already requires a user, so "has a user"
+    beside one adds nothing; "has no user" beside one, or both presence checks
+    together, matches no session.
+    """
+
+    from tracer.services.clickhouse.query_builders.base import NIL_UUID
+
+    presence = {
+        leaf["filter_config"]["filter_op"]
+        for leaf in leaves
+        if leaf["filter_config"]["filter_op"] in _SESSION_USER_PRESENCE_OPS
+    }
+    by_id = [
+        leaf
+        for leaf in leaves
+        if leaf["filter_config"]["filter_op"] not in _SESSION_USER_PRESENCE_OPS
+    ]
+    if not presence or (not by_id and len(presence) == 1):
+        return leaves
+    if presence == {"is_not_null"}:
+        return by_id
+    return [
+        {
+            "column_id": "end_user_id",
+            "filter_config": {
+                "col_type": "SYSTEM_METRIC",
+                "filter_type": "text",
+                "filter_op": "in",
+                "filter_value": [NIL_UUID],
+            },
+        }
+    ]
+
+
+def _resolve_session_user_filters(
+    analytics: Any,
+    project_id: str,
+    ui_filters: list[dict[str, Any]],
+    *,
+    budget: Any | None = None,
+) -> list[dict[str, Any]]:
+    """A session task's native User ID filters, read as the Sessions view and
+    Ask read them: each user label resolved to that project's user ids on
+    every pass, so a user first seen after the task was saved is still
+    matched. The session builder can't read the label itself.
+
+    The lookup takes one statement of ``budget`` (the workflow's shared read
+    budget) when there is one, and one bounded statement otherwise.
+    """
+
+    from tracer.services.instant_eval_rows import _session_user_filters
+    from tracer.services.user_filter_capabilities import is_native_user_id_filter
+
+    native = [item for item in ui_filters if is_native_user_id_filter(item)]
+    if not native:
+        return ui_filters
+    labels = _session_user_labels(native)
+    found: dict[str, list[str]] = {}
+    if labels:
+        cap_ms = (
+            budget.timeout_ms()
+            if budget is not None
+            else _SESSION_USER_LOOKUP_TIMEOUT_MS
+        )
+        found = _read_session_user_ids(analytics, project_id, labels, cap_ms=cap_ms)
+    leaves = _session_user_filters(
+        project_id, native, lookup=lambda label: found.get(label, [])
+    )
+    return [
+        *(item for item in ui_filters if not is_native_user_id_filter(item)),
+        *_combined_session_user_leaves(leaves),
+    ]
+
+
 def _resolve_continuous_rows(
     task: EvalTask,
     *,
@@ -847,9 +1083,16 @@ def _resolve_continuous_rows(
         # This is a global predicate proof, not merely an empty arrival delta.
         # Mark it FULL so reconciliation can remove every pending stale row
         # without issuing any ClickHouse query.
-        return ResolvedRowSet((), (), True)
+        return ResolvedRowSet((), (), True, window_floor=floor)
     analytics = V2AnalyticsQueryService()
     try:
+        if task.row_type == RowType.SESSIONS:
+            # Checked before any read; the labels are resolved only once a
+            # candidate needs classifying.
+            _session_user_labels(ui_filters)
+        # Discovery reads the saved filters. Resolved user ids would hide the
+        # user changes a User ID filter depends on, such as a label moving to
+        # another user.
         discover = partial(
             discover_continuous_candidates,
             analytics,
@@ -884,6 +1127,14 @@ def _resolve_continuous_rows(
                 (),
                 full_state,
                 covered_through=candidates.covered_through,
+                window_floor=floor,
+            )
+        if task.row_type == RowType.SESSIONS:
+            ui_filters = _resolve_session_user_filters(
+                analytics,
+                str(task.project_id),
+                ui_filters,
+                budget=workflow_budget,
             )
 
         query_type, key_field = _BUILDER_BY_ROW_TYPE[task.row_type]
@@ -1047,6 +1298,7 @@ def _resolve_continuous_rows(
             full_state,
             witnesses,
             covered_through=candidates.covered_through,
+            window_floor=floor,
         )
     except EvalTaskReadBudgetExceeded:
         raise
@@ -1150,7 +1402,7 @@ def _resolve_bounded_historical_span_ids(
     trace_any_span_witnesses = bool(
         row_type == RowType.TRACES
         and include_trace_filter_witnesses
-        and _trace_any_span_filter_descriptors(ui_filters)
+        and _trace_any_span_filter_descriptors(ui_filters, project_id=str(project_id))
     )
     trace_witness_required = trace_any_span_witnesses
     builder_kwargs: dict[str, Any] = {
@@ -1564,6 +1816,217 @@ def _validated_task_filters(filters: dict | None) -> dict[str, Any]:
     return filters
 
 
+_SAMPLING_NORMAL_SPAN_COLUMNS = frozenset(
+    {
+        "project_id",
+        "observation_type",
+        "service_name",
+        "start_time",
+        "trace_id",
+        "id",
+        "parent_span_id",
+        "name",
+        "end_time",
+        "latency_ms",
+        "org_id",
+        "project_version_id",
+        "end_user_id",
+        "trace_session_id",
+        "prompt_version_id",
+        "prompt_label_id",
+        "custom_eval_config_id",
+        "status",
+        "status_message",
+        "model",
+        "provider",
+        "gen_ai_system",
+        "gen_ai_operation",
+        "operation_name",
+        "prompt_tokens",
+        "completion_tokens",
+        "total_tokens",
+        "cost",
+        "input",
+        "output",
+        "input_length",
+        "output_length",
+        "input_gcs_url",
+        "output_gcs_url",
+        "tags",
+        "span_events",
+        "eval_status",
+        "semconv_source",
+        "created_at",
+        "updated_at",
+        "streaming",
+        "temperature",
+        "top_p",
+        "max_tokens",
+        # Virtual/aggregate list columns
+        "duration",
+        "total_cost",
+        "traces_count",
+        "total_traces_count",
+        "spans_count",
+        "first_message",
+        "last_message",
+        "session_id",
+        "session",
+        "session_start",
+        "session_end",
+        "trace_name",
+        "display_trace_name",
+        "has_eval",
+        "has_annotation",
+        "annotator",
+        "my_annotations",
+    }
+)
+_SAMPLING_STRICT_UUID_COLUMNS = frozenset(
+    {
+        "org_id",
+        "project_id",
+        "project_version_id",
+        "trace_session_id",
+        "prompt_version_id",
+        "prompt_label_id",
+        "custom_eval_config_id",
+    }
+)
+_SAMPLING_NUMERIC_NO_COERCE_OPS = frozenset(
+    {
+        "is_null",
+        "is_not_null",
+        "contains",
+        "not_contains",
+        "starts_with",
+        "ends_with",
+        "regex",
+    }
+)
+
+
+def _validate_finite_number(value: Any, column_id: str) -> None:
+    if isinstance(value, bool):
+        raise ValueError(f"Filter '{column_id}' requires a numeric value.")
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"Filter '{column_id}' requires a numeric value.") from exc
+    if not math.isfinite(parsed):
+        raise ValueError(f"Filter '{column_id}' requires a finite numeric value.")
+
+
+def _validate_uuid_filter_value(value: Any, column_id: str) -> None:
+    try:
+        uuid.UUID(str(value))
+    except (TypeError, ValueError, AttributeError) as exc:
+        raise ValueError(f"Filter '{column_id}' requires a valid UUID value.") from exc
+
+
+def _validate_sample_ui_filters(ui_filters: list[dict[str, Any]]) -> None:
+    """Reject invalid annotation label UUIDs, unknown NORMAL columns, or bad casts before ClickHouse."""
+    from tracer.services.clickhouse.query_builders.filters import (
+        ClickHouseFilterBuilder,
+        normalize_filter_op,
+    )
+
+    promoted_columns = (
+        frozenset(ClickHouseFilterBuilder.SYSTEM_METRIC_MAP)
+        | frozenset(ClickHouseFilterBuilder._ENDUSER_STRING_COLUMNS)
+        | frozenset(ClickHouseFilterBuilder.VOICE_SYSTEM_METRIC_EXPRS)
+        | frozenset(ClickHouseFilterBuilder.VOICE_SYSTEM_METRIC_STR_MAP)
+        | frozenset(ClickHouseFilterBuilder.VOICE_SYSTEM_METRIC_STR_EXPRS)
+        | frozenset(ClickHouseFilterBuilder.VOICE_NORMALIZED_SYSTEM_METRIC_EXPRS)
+        | frozenset(ClickHouseFilterBuilder.VOICE_PUBLIC_ROOT_SYSTEM_METRIC_EXPRS)
+        | _SAMPLING_NORMAL_SPAN_COLUMNS
+    )
+
+    for item in ui_filters:
+        col_id = item.get("column_id") or item.get("columnId")
+        config = item.get("filter_config") or item.get("filterConfig") or {}
+        if not isinstance(col_id, str) or not col_id.strip():
+            raise ValueError("Filter column_id must be a non-empty string.")
+        if not isinstance(config, dict):
+            raise ValueError("Filter filter_config must be an object.")
+
+        raw_col_type = (
+            config.get("col_type")
+            or config.get("colType")
+            or ClickHouseFilterBuilder.NORMAL
+        )
+        col_type = normalize_col_type(str(raw_col_type))
+        if isinstance(raw_col_type, str) and raw_col_type.upper() == "METRIC_FIELD":
+            col_type = "METRIC_FIELD"
+        if col_id.startswith("metric_field:") or str(
+            item.get("property_id") or ""
+        ).startswith("metric_field:"):
+            continue
+
+        if col_type == ClickHouseFilterBuilder.ANNOTATION:
+            label_id = col_id.split("**", 1)[0]
+            try:
+                uuid.UUID(label_id)
+            except (ValueError, AttributeError, TypeError) as exc:
+                raise ValueError(
+                    "Annotation filter column_id must contain a valid UUID."
+                ) from exc
+            continue
+
+        if (
+            col_type == ClickHouseFilterBuilder.NORMAL
+            and col_id not in promoted_columns
+        ):
+            raise ValueError(f"Unsupported filter column: '{col_id}'.")
+
+        filter_op = normalize_filter_op(
+            config.get("filter_op") or config.get("filterOp")
+        )
+        filter_type = normalize_filter_type(
+            config.get("filter_type") or config.get("filterType")
+        )
+        filter_value = config.get("filter_value", config.get("filterValue"))
+
+        if (
+            col_type
+            in (ClickHouseFilterBuilder.NORMAL, ClickHouseFilterBuilder.SYSTEM_METRIC)
+            and filter_type == "number"
+            and filter_op not in _SAMPLING_NUMERIC_NO_COERCE_OPS
+        ):
+            if filter_op in ("between", "not_between"):
+                if not isinstance(filter_value, list | tuple) or len(filter_value) != 2:
+                    raise ValueError(
+                        f"Filter '{col_id}' range requires two numeric values."
+                    )
+                for member in filter_value:
+                    _validate_finite_number(member, col_id)
+            elif filter_op in ("in", "not_in"):
+                members = (
+                    list(filter_value)
+                    if isinstance(filter_value, list | tuple)
+                    else [filter_value]
+                )
+                for member in members:
+                    _validate_finite_number(member, col_id)
+            else:
+                _validate_finite_number(filter_value, col_id)
+
+        mapped_col = ClickHouseFilterBuilder.SYSTEM_METRIC_MAP.get(col_id, col_id)
+        if (
+            col_type
+            in (ClickHouseFilterBuilder.NORMAL, ClickHouseFilterBuilder.SYSTEM_METRIC)
+            and mapped_col in _SAMPLING_STRICT_UUID_COLUMNS
+            and filter_op in ("equals", "not_equals", "in", "not_in")
+        ):
+            members = (
+                list(filter_value)
+                if isinstance(filter_value, list | tuple)
+                else [filter_value]
+            )
+            for member in members:
+                _validate_uuid_filter_value(member, col_id)
+
+
 def _validated_date_range(task_filters: dict[str, Any]) -> list[Any] | None:
     if "date_range" not in task_filters or task_filters["date_range"] is None:
         return None
@@ -1767,6 +2230,7 @@ def _build_sample_query(
         source_table = resolved_source.value
         if row_type == RowType.SESSIONS:
             source_kwargs["resolved_source"] = resolved_source
+    _validate_sample_ui_filters(ui_filters)
     builder = get_v2_class(query_type)(
         project_id=str(project_id), filters=ui_filters, **source_kwargs
     )
@@ -1790,6 +2254,10 @@ def _build_sample_query(
             "resolved_candidate_spans_table": resolved_source.value,
             "observation_types": observation_types,
         }
+    if resolved_source is not None and row_type != RowType.VOICE_CALLS:
+        config_ids = _eval_config_ids_for_filters(project_id, ui_filters)
+        if config_ids is not None:
+            id_kwargs["project_eval_config_ids"] = config_ids
     inner_sql, params = builder.build_id_query(
         created_at_floor=created_at_floor,
         created_at_ceiling=created_at_ceiling,

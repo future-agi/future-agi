@@ -21,9 +21,15 @@ from agent_playground.services.dataset_bridge import (
     _get_exposed_input_display_names,
     execute_rows,
 )
+from agent_playground.utils.graph import (
+    get_linked_only_input_names,
+    get_usable_input_names,
+)
 from common.utils.pagination import paginate_queryset
 from model_hub.models.develop_dataset import Cell, Column, Row
 from tfc.routers import primary_required
+from tfc.temporal.agent_playground.client import GraphExecutionDeletedError
+from tfc.utils.base_viewset import reads_every_workspace_of
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 
@@ -54,8 +60,11 @@ class GraphDatasetViewSet(GenericViewSet):
 
     def get_queryset(self):
         """GraphDataset filtered by user's organization and workspace."""
-        organization = self.request.organization
-        workspace = self.request.workspace
+        organization = getattr(self.request, "organization", None)
+        workspace = getattr(self.request, "workspace", None)
+
+        if organization is None:
+            return GraphDataset.no_workspace_objects.none()
 
         queryset = GraphDataset.no_workspace_objects.select_related(
             "graph", "dataset"
@@ -64,8 +73,15 @@ class GraphDatasetViewSet(GenericViewSet):
             graph__is_template=False,
         )
 
-        if workspace:
-            queryset = queryset.filter(graph__workspace=workspace)
+        if workspace is not None:
+            if getattr(workspace, "organization_id", None) != getattr(
+                organization, "pk", None
+            ):
+                return GraphDataset.no_workspace_objects.none()
+            return queryset.filter(graph__workspace=workspace)
+
+        if not reads_every_workspace_of(self.request, organization):
+            return GraphDataset.no_workspace_objects.none()
 
         return queryset
 
@@ -113,7 +129,11 @@ class GraphDatasetViewSet(GenericViewSet):
             # Compute visible column names from the version's exposed input ports
             visible_names: set[str] | None = None
             if version:
-                visible_names = _get_exposed_input_display_names(version.id)
+                exposed_names = _get_exposed_input_display_names(version.id)
+                # Ports that mirror a graph this graph may not use are not
+                # shown as columns.
+                hidden_names = get_linked_only_input_names([version.id])
+                visible_names = exposed_names - hidden_names
 
             all_columns = Column.no_workspace_objects.filter(dataset=dataset).order_by(
                 "created_at"
@@ -313,10 +333,21 @@ class GraphDatasetViewSet(GenericViewSet):
             cell.value = serializer.validated_data["value"]
             cell.save()
 
+            column_name: str | None = cell.column.name
+            graph = graph_dataset.graph
+            versions = GraphVersion.no_workspace_objects.filter(graph=graph)
+            version_ids = list(versions.values_list("id", flat=True))
+            if column_name not in get_usable_input_names(version_ids):
+                # The name is shown only while a usable exposed port of some
+                # version carries it, as the dataset detail decides. A column
+                # left from a port that mirrors a graph this graph may not use
+                # keeps no name here after that port is renamed or deleted.
+                column_name = None
+
             return self._gm.success_response(
                 {
                     "column_id": cell.column_id,
-                    "column_name": cell.column.name,
+                    "column_name": column_name,
                     "value": cell.value,
                 }
             )
@@ -375,6 +406,8 @@ class GraphDatasetViewSet(GenericViewSet):
             return self._gm.not_found(get_error_message("GRAPH_DATASET_NOT_FOUND"))
         except GraphVersion.DoesNotExist:
             return self._gm.not_found(get_error_message("GRAPH_VERSION_NOT_ACTIVE"))
+        except GraphExecutionDeletedError:
+            return self._gm.not_found(get_error_message("GRAPH_NOT_FOUND"))
         except ValueError as e:
             return self._gm.bad_request(str(e))
         except Exception as e:

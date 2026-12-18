@@ -1,6 +1,5 @@
 """Dashboard API endpoints for MCP configuration."""
 
-from django.conf import settings
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -9,6 +8,7 @@ from rest_framework.views import APIView
 from mcp_server.constants import DEFAULT_TOOL_GROUPS, TOOL_GROUPS
 from mcp_server.models.connection import MCPConnection
 from mcp_server.models.tool_config import MCPToolGroupConfig
+from mcp_server.public_url import mcp_public_url
 from mcp_server.serializers.connection import (
     MCPConnectionSerializer,
     MCPConnectionUpdateSerializer,
@@ -19,9 +19,9 @@ from mcp_server.serializers.contracts import (
     MCPToolGroupsResponseSerializer,
 )
 from mcp_server.serializers.tool_config import MCPToolGroupConfigUpdateSerializer
+from mcp_server.usage_helpers import get_or_create_connection
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import build_error_envelope
-from tracer.utils.sdk_urls import sdk_api_url
 
 
 class MCPConfigView(APIView):
@@ -30,11 +30,11 @@ class MCPConfigView(APIView):
     permission_classes = [IsAuthenticated]
 
     def _get_mcp_url(self):
-        """Build the public MCP endpoint URL: MCP_SERVER_HOST when set, else the
-        API's public URL. Off Future AGI Cloud that is FI_API_PUBLIC_URL, not
-        BASE_URL, which keeps its in-container default while ./bin/install
-        moves the published port."""
-        host = getattr(settings, "MCP_SERVER_HOST", None) or sdk_api_url()
+        """Build the public MCP endpoint URL from the one MCP public URL, which
+        OAuth discovery and the transport's host allowlist also use. Off Future
+        AGI Cloud its fallback is FI_API_PUBLIC_URL, not BASE_URL, which keeps
+        its in-container default while ./bin/install moves the published port."""
+        host = mcp_public_url()
         return f"{host}/mcp" if host else None
 
     @swagger_auto_schema(
@@ -54,20 +54,12 @@ class MCPConfigView(APIView):
                 status=403,
             )
 
-        try:
-            connection = MCPConnection.no_workspace_objects.get(
-                user=user,
-                workspace=workspace,
-                deleted=False,
-            )
-        except MCPConnection.DoesNotExist:
-            connection = MCPConnection(
-                user=user,
-                organization=organization,
-                workspace=workspace,
-            )
-            connection.save()
-            MCPToolGroupConfig(connection=connection).save()
+        connection = get_or_create_connection(
+            user,
+            organization,
+            workspace,
+            connection_mode="remote",
+        )
 
         serializer = MCPConnectionSerializer(connection)
         result = serializer.data
@@ -95,13 +87,17 @@ class MCPConfigView(APIView):
                 status=403,
             )
 
-        try:
-            connection = MCPConnection.no_workspace_objects.get(
+        connection = (
+            MCPConnection.no_workspace_objects.filter(
                 user=user,
+                organization=organization,
                 workspace=workspace,
                 deleted=False,
             )
-        except MCPConnection.DoesNotExist:
+            .order_by("created_at", "pk")
+            .first()
+        )
+        if connection is None:
             return Response(
                 build_error_envelope("No MCP connection found", status_code=404),
                 status=404,
@@ -132,14 +128,28 @@ class MCPToolGroupsView(APIView):
     )
     def get(self, request):
         user = request.user
+        organization = request.organization
         workspace = request.workspace
 
-        try:
-            connection = MCPConnection.no_workspace_objects.get(
+        if not organization:
+            return Response(
+                build_error_envelope("No organization context", status_code=403),
+                status=403,
+            )
+
+        connection = (
+            MCPConnection.no_workspace_objects.filter(
                 user=user,
+                organization=organization,
                 workspace=workspace,
                 deleted=False,
             )
+            .order_by("created_at", "pk")
+            .first()
+        )
+        try:
+            if connection is None:
+                raise MCPConnection.DoesNotExist
             config = connection.tool_config
         except (MCPConnection.DoesNotExist, MCPToolGroupConfig.DoesNotExist):
             return Response(
@@ -185,23 +195,13 @@ class MCPToolGroupsView(APIView):
                 status=403,
             )
 
-        try:
-            connection = MCPConnection.no_workspace_objects.get(
-                user=user,
-                workspace=workspace,
-                deleted=False,
-            )
-        except MCPConnection.DoesNotExist:
-            connection = MCPConnection(
-                user=user,
-                organization=organization,
-                workspace=workspace,
-            )
-            connection.save()
-
-        config, _ = MCPToolGroupConfig.no_workspace_objects.get_or_create(
-            connection=connection,
+        connection = get_or_create_connection(
+            user,
+            organization,
+            workspace,
+            connection_mode="remote",
         )
+        config = MCPToolGroupConfig.no_workspace_objects.get(connection=connection)
 
         if "enabled_groups" in request.validated_data:
             config.enabled_groups = request.validated_data["enabled_groups"]

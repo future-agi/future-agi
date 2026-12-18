@@ -1,5 +1,7 @@
 import json
+import math
 
+from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import serializers
 
 from accounts.serializers.user import UserSerializer
@@ -7,6 +9,7 @@ from tfc.utils.api_serializers import (
     ApiErrorObjectSerializer,
     ApiErrorResponseSerializer,
 )
+from tfc.utils.email_fields import IDNAEmailField
 from tfc.utils.serializer_fields import JsonValueField
 from tfc.utils.ssrf_guard import SsrfBlocked
 from tfc.utils.webhook_delivery import validate_webhook_url
@@ -17,6 +20,7 @@ from tracer.models.monitor import (
     ThresholdCalculationMethodChoices,
     UserAlertMonitor,
     UserAlertMonitorLog,
+    mask_delivery_credential,
 )
 from tracer.models.observation_span import ObservationSpan
 from tracer.models.project import Project
@@ -26,7 +30,8 @@ from tracer.serializers.filters import (
     filter_list_field,
     filter_list_query_param_field,
 )
-from tracer.utils.monitor import uses_choice_threshold
+from tracer.utils.monitor import monitor_eval_output, uses_choice_threshold
+from tracer.validators import validate_slack_webhook_url
 
 OBSERVATION_SPAN_TYPES = [t[0] for t in ObservationSpan.OBSERVATION_SPAN_TYPES]
 
@@ -110,12 +115,48 @@ class UserAlertMonitorSerializer(serializers.ModelSerializer):
     metric_name = serializers.SerializerMethodField()
     # Switching from email to webhook explicitly clears the email channel.
     notification_emails = serializers.ListField(
-        child=serializers.EmailField(), required=False, allow_empty=True
+        child=IDNAEmailField(), required=False, allow_empty=True
     )
+    slack_webhook_url = serializers.URLField(
+        max_length=200, required=False, allow_null=True, allow_blank=True
+    )
+    webhook_url = serializers.URLField(
+        max_length=200, required=False, allow_null=True, allow_blank=True
+    )
+    pagerduty_routing_key = serializers.CharField(
+        max_length=255, required=False, allow_null=True, allow_blank=True
+    )
+    dynatrace_api_token = serializers.CharField(
+        max_length=255, required=False, allow_null=True, allow_blank=True
+    )
+    slack_configured = serializers.SerializerMethodField()
+    webhook_configured = serializers.SerializerMethodField()
+    pagerduty_configured = serializers.SerializerMethodField()
+    dynatrace_configured = serializers.SerializerMethodField()
+
+    def build_standard_field(self, field_name, model_field):
+        if field_name in ("slack_webhook_url", "webhook_url"):
+            return serializers.URLField, {
+                "required": False,
+                "allow_blank": True,
+                "allow_null": True,
+                "max_length": 200,
+            }
+        if field_name in ("pagerduty_routing_key", "dynatrace_api_token"):
+            return serializers.CharField, {
+                "required": False,
+                "allow_blank": True,
+                "allow_null": True,
+                "max_length": 255,
+            }
+        return super().build_standard_field(field_name, model_field)
 
     class Meta:
         model = UserAlertMonitor
         fields = "__all__"
+        extra_kwargs = {
+            "slack_webhook_url": {"validators": [validate_slack_webhook_url]},
+        }
         read_only_fields = (
             "last_checked_at",
             "last_derived_run_id",
@@ -148,11 +189,128 @@ class UserAlertMonitorSerializer(serializers.ModelSerializer):
 
     def validate_webhook_url(self, value):
         if value:
+            if (
+                self.instance is not None
+                and isinstance(value, str)
+                and "****" in value
+                and value == mask_delivery_credential(self.instance.webhook_url)
+            ):
+                return self.instance.webhook_url
             try:
                 validate_webhook_url(value)
             except SsrfBlocked as error:
                 raise serializers.ValidationError(str(error)) from None
         return value
+
+    def _is_switching_channel_away_from(self, field_name: str) -> bool:
+        raw = getattr(self, "initial_data", None)
+        if not isinstance(raw, dict):
+            return False
+        if field_name == "dynatrace_api_token":
+            if (
+                "dynatrace_environment_url" in raw
+                and not str(raw.get("dynatrace_environment_url") or "").strip()
+            ):
+                return True
+        other_channels = (
+            "notification_emails",
+            "slack_webhook_url",
+            "webhook_url",
+            "pagerduty_routing_key",
+            "dynatrace_environment_url",
+        )
+        for other in other_channels:
+            if other == field_name:
+                continue
+            other_val = raw.get(other)
+            if isinstance(other_val, list) and len(other_val) > 0:
+                return True
+            if isinstance(other_val, str) and other_val.strip():
+                return True
+        return False
+
+    def _preserve_existing_secret_on_masked_or_blank_patch(
+        self, field_name: str, value
+    ):
+        if self.instance is None:
+            return value
+        stored = getattr(self.instance, field_name, None)
+        if not stored:
+            return value
+        if (
+            isinstance(value, str)
+            and "****" in value
+            and value == mask_delivery_credential(stored)
+        ):
+            return stored
+        if self.partial:
+            raw_initial = (
+                self.initial_data.get(field_name)
+                if isinstance(getattr(self, "initial_data", None), dict)
+                else value
+            )
+            if raw_initial is None or (
+                isinstance(raw_initial, str)
+                and raw_initial != ""
+                and not raw_initial.strip()
+            ):
+                return stored
+            if (
+                field_name in ("pagerduty_routing_key", "dynatrace_api_token")
+                and value == ""
+                and not self._is_switching_channel_away_from(field_name)
+            ):
+                return stored
+        return value
+
+    def validate_slack_webhook_url(self, value):
+        if value:
+            if (
+                self.instance is not None
+                and isinstance(value, str)
+                and "****" in value
+                and value == mask_delivery_credential(self.instance.slack_webhook_url)
+            ):
+                return self.instance.slack_webhook_url
+            try:
+                validate_webhook_url(value)
+            except SsrfBlocked as error:
+                raise serializers.ValidationError(str(error)) from None
+        return value
+
+    def validate_pagerduty_routing_key(self, value):
+        return self._preserve_existing_secret_on_masked_or_blank_patch(
+            "pagerduty_routing_key", value
+        )
+
+    def validate_dynatrace_api_token(self, value):
+        return self._preserve_existing_secret_on_masked_or_blank_patch(
+            "dynatrace_api_token", value
+        )
+
+    def get_slack_configured(self, obj) -> bool:
+        return bool(getattr(obj, "slack_webhook_url", None))
+
+    def get_webhook_configured(self, obj) -> bool:
+        return bool(getattr(obj, "webhook_url", None))
+
+    def get_pagerduty_configured(self, obj) -> bool:
+        return bool(getattr(obj, "pagerduty_routing_key", None))
+
+    def get_dynatrace_configured(self, obj) -> bool:
+        return bool(getattr(obj, "dynatrace_api_token", None))
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        for field_name in (
+            "slack_webhook_url",
+            "webhook_url",
+            "pagerduty_routing_key",
+            "dynatrace_api_token",
+        ):
+            if data.get(field_name):
+                data[field_name] = mask_delivery_credential(data[field_name])
+        return data
 
     def validate_notification_emails(self, value):
         if value and len(value) > 5:
@@ -246,6 +404,10 @@ class UserAlertMonitorSerializer(serializers.ModelSerializer):
                 )
 
             eval_template = custom_eval_config.eval_template
+            if monitor_eval_output(eval_template) is None:
+                raise serializers.ValidationError(
+                    {"metric": "This evaluation output is not supported for alerts."}
+                )
             choices = (
                 eval_template.choices if uses_choice_threshold(eval_template) else None
             )
@@ -361,6 +523,15 @@ class UserAlertMonitorSerializer(serializers.ModelSerializer):
                 full_data["organization"] = self.instance.organization
         else:
             full_data = validated_data
+
+        # Enabling a muted row can reuse a destination saved before validation.
+        if self.instance and self.instance.is_mute and data.get("is_mute") is False:
+            try:
+                validate_slack_webhook_url(full_data.get("slack_webhook_url"))
+            except DjangoValidationError as exc:
+                raise serializers.ValidationError(
+                    {"slack_webhook_url": exc.messages}
+                ) from None
 
         project = full_data.get("project")
         organization = full_data.get("organization")
@@ -640,11 +811,56 @@ class UserAlertMonitorMetricOptionsResponseSerializer(serializers.Serializer):
 class UserAlertMonitorDetailSerializer(serializers.ModelSerializer):
     metric_name = serializers.SerializerMethodField()
     created_by = UserSerializer(read_only=True)
+    slack_configured = serializers.SerializerMethodField()
+    webhook_configured = serializers.SerializerMethodField()
+    pagerduty_configured = serializers.SerializerMethodField()
+    dynatrace_configured = serializers.SerializerMethodField()
+
+    def build_standard_field(self, field_name, model_field):
+        if field_name in ("slack_webhook_url", "webhook_url"):
+            return serializers.URLField, {
+                "required": False,
+                "allow_blank": True,
+                "allow_null": True,
+                "max_length": 200,
+            }
+        if field_name in ("pagerduty_routing_key", "dynatrace_api_token"):
+            return serializers.CharField, {
+                "required": False,
+                "allow_blank": True,
+                "allow_null": True,
+                "max_length": 255,
+            }
+        return super().build_standard_field(field_name, model_field)
 
     class Meta:
         model = UserAlertMonitor
         # fields = "__all__"
         exclude = ["deleted_at", "deleted", "organization", "logs"]
+
+    def get_slack_configured(self, obj) -> bool:
+        return bool(getattr(obj, "slack_webhook_url", None))
+
+    def get_webhook_configured(self, obj) -> bool:
+        return bool(getattr(obj, "webhook_url", None))
+
+    def get_pagerduty_configured(self, obj) -> bool:
+        return bool(getattr(obj, "pagerduty_routing_key", None))
+
+    def get_dynatrace_configured(self, obj) -> bool:
+        return bool(getattr(obj, "dynatrace_api_token", None))
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        for field_name in (
+            "slack_webhook_url",
+            "webhook_url",
+            "pagerduty_routing_key",
+            "dynatrace_api_token",
+        ):
+            if data.get(field_name):
+                data[field_name] = mask_delivery_credential(data[field_name])
+        return data
 
     def get_metric_name(self, obj):
         if obj.metric_type == MonitorMetricTypeChoices.EVALUATION_METRICS.value:
@@ -843,3 +1059,12 @@ class FetchGraphResponseSerializer(serializers.Serializer):
 
     status = serializers.BooleanField(default=True)
     result = FetchGraphResultField()
+
+
+def threshold_words(value):
+    """Return human-readable text for non-finite threshold floats, or None."""
+    if value is None or math.isfinite(value):
+        return None
+    if math.isnan(value):
+        return "Not a number"
+    return "Infinity" if value > 0 else "-Infinity"

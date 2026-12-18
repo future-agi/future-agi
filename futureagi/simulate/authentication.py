@@ -7,7 +7,7 @@ import secrets
 from typing import TYPE_CHECKING, NamedTuple
 from uuid import UUID
 
-from django.conf import settings
+from django.core.exceptions import ValidationError
 from rest_framework import status
 from rest_framework.authentication import BaseAuthentication, get_authorization_header
 from rest_framework.exceptions import (
@@ -39,12 +39,9 @@ class InternalServiceAuthentication(BaseAuthentication):
         if len(parts) != 2 or parts[0].lower() != b"bearer":
             return None
 
-        configured_secret = getattr(settings, "INTERNAL_API_SECRET", "")
-        if not configured_secret:
-            return None
+        from tfc.utils.internal_secret import matches_internal_api_secret
 
-        # Compared as bytes: compare_digest refuses non-ASCII str input.
-        if not secrets.compare_digest(parts[1], configured_secret.encode("utf-8")):
+        if not matches_internal_api_secret(parts[1]):
             return None
         # Authentication has already consumed the bearer credential. Do not
         # retain the fleet-wide secret on request.auth for downstream code or
@@ -99,7 +96,7 @@ class HarnessAttemptAuthentication(BaseAuthentication):
             attempt = HostedHarnessAttempt.no_workspace_objects.select_related(
                 "job", "job__organization"
             ).get(id=attempt_id)
-        except HostedHarnessAttempt.DoesNotExist as exc:
+        except (ValidationError, ValueError, HostedHarnessAttempt.DoesNotExist) as exc:
             raise HostedHarnessError(
                 "attempt_not_found",
                 "attempt was not found",
@@ -169,7 +166,12 @@ class AgentFixEngineAuthentication(BaseAuthentication):
             fix_run = AgentFixRun.no_workspace_objects.select_related(
                 "organization"
             ).get(id=fix_run_id)
-        except (UnicodeDecodeError, ValueError, AgentFixRun.DoesNotExist) as exc:
+        except (
+            UnicodeDecodeError,
+            ValidationError,
+            ValueError,
+            AgentFixRun.DoesNotExist,
+        ) as exc:
             raise refuse(
                 "authentication_invalid", "the fix run bearer is invalid"
             ) from exc
@@ -198,6 +200,15 @@ class TrainerApiKeyAuthentication(APIKeyAuthentication):
 
     def authenticate(self, request):
         supplied = request.headers.get("X-API-Key")
+        if not supplied:
+            parts = get_authorization_header(request).split()
+            if len(parts) == 2 and parts[0].lower() == b"bearer":
+                try:
+                    token = parts[1].decode("utf-8")
+                except UnicodeDecodeError:
+                    return None
+                if ":" in token:
+                    supplied = token
         if not supplied:
             return None
         api_key, _, secret_key = supplied.partition(":")
@@ -256,7 +267,11 @@ class HarnessConversationAuthentication(BaseAuthentication):
             lease = HostedHarnessConversationLease.no_workspace_objects.select_related(
                 "conversation", "conversation__organization"
             ).get(conversation_id=conversation_id)
-        except HostedHarnessConversationLease.DoesNotExist as exc:
+        except (
+            ValidationError,
+            ValueError,
+            HostedHarnessConversationLease.DoesNotExist,
+        ) as exc:
             raise HostedHarnessError(
                 "conversation_lease_not_found",
                 "conversation lease was not found",
