@@ -1025,9 +1025,7 @@ def _prefetch_event_batch_context(
             key: (exec_id, call_id)
             for key, exec_id, call_id in HostedHarnessExecution.no_workspace_objects.filter(
                 job_id=attempt.job_id, execution_key__in=scenario_keys
-            ).values_list(
-                "execution_key", "id", "call_execution_id"
-            )
+            ).values_list("execution_key", "id", "call_execution_id")
         }
         missing_keys = [key for key in scenario_keys if key not in execution_by_key]
         if missing_keys:
@@ -1035,9 +1033,7 @@ def _prefetch_event_batch_context(
                 key: (scen_id, call_id)
                 for key, scen_id, call_id in HostedHarnessScenario.no_workspace_objects.filter(
                     job_id=attempt.job_id, scenario_key__in=missing_keys
-                ).values_list(
-                    "scenario_key", "id", "call_execution_id"
-                )
+                ).values_list("scenario_key", "id", "call_execution_id")
             }
     return _EventBatchContext(
         existing_by_id=existing_by_id,
@@ -3490,11 +3486,11 @@ def _apply_target_metrics(call: CallExecution, target: dict[str, Any] | None) ->
     )
     usage = target.get("usage") or {}
     metrics = dict(call.conversation_metrics_data or {})
-    for field in _TARGET_TOKEN_FIELDS.values():
-        metrics.pop(field, None)
-    for source, field in _TARGET_TOKEN_FIELDS.items():
+    for field_name in _TARGET_TOKEN_FIELDS.values():
+        metrics.pop(field_name, None)
+    for source, field_name in _TARGET_TOKEN_FIELDS.items():
         if usage.get(source) is not None:
-            metrics[field] = usage[source]
+            metrics[field_name] = usage[source]
     call.conversation_metrics_data = metrics
     metadata = dict(getattr(call, "call_metadata", None) or {})
     provider_end_reason = target.get("provider_end_reason")
