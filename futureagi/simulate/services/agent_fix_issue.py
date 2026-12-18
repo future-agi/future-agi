@@ -820,11 +820,15 @@ def advance_issue_job(job_id: str) -> bool:
     else:
         tree_check = check_tree(run_tree(completed.baseline_run))
     with transaction.atomic():
-        job = (
-            AgentFixIssueJob.no_workspace_objects.select_for_update(of=("self",))
-            .select_related("baseline_run", "created_by")
-            .get(id=job_id)
-        )
+        try:
+            job = (
+                AgentFixIssueJob.no_workspace_objects.select_for_update(of=("self",))
+                .select_related("baseline_run", "created_by")
+                .get(id=job_id)
+            )
+        except AgentFixIssueJob.DoesNotExist:
+            logger.info("agent_fix_issue_job_missing", job=job_id)
+            return True
         if job.ending or job.fix_run_id is not None:
             return True
         run = job.baseline_run
@@ -932,6 +936,19 @@ def _end(job_id: Any, ending: IssueJobEnding) -> AgentFixIssueJob | None:
             return None
         _set_ending(job, ending)
     return job
+
+
+def close_issue_job(job_id: str, *, code: str, message: str) -> None:
+    """Durably end an open issue job after repeated workflow failures.
+
+    Safe if the job was already ended, launched an epoch, or deleted.
+    """
+    try:
+        stopped = _end(job_id, IssueJobEnding(code=code, message=message))
+    except AgentFixIssueJob.DoesNotExist:
+        return
+    if stopped is not None and stopped.baseline_run is not None:
+        _cancel_run(stopped.baseline_run)
 
 
 def _cancel_run(run: HostedHarnessJob) -> None:
