@@ -3106,13 +3106,13 @@ def _run_tool_evaluation_standalone(
                 )
                 merged_tool_outputs.update(phase2_tool_outputs)
                 locked.tool_outputs = merged_tool_outputs
-                locked.save(update_fields=["tool_outputs"])
+                locked.save(update_fields=["tool_outputs", "updated_at"])
             call_execution.tool_outputs = merged_tool_outputs
         else:
             if cancel_event is not None and cancel_event.is_set():
                 return
             call_execution.tool_outputs = dict(phase2_tool_outputs)
-            call_execution.save(update_fields=["tool_outputs"])
+            call_execution.save(update_fields=["tool_outputs", "updated_at"])
         logger.info(
             f"Successfully completed tool evaluation for call {call_execution.id} "
             f"- evaluated {len(tool_calls_data)} tool call(s)"
