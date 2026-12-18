@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import functools
+import hashlib
 import json
 import uuid
 from collections.abc import Iterator
@@ -12,10 +13,11 @@ from itertools import islice
 from typing import Any, get_args
 
 import structlog
-from django.db.models import QuerySet
+from django.db.models import Count, Max, QuerySet
 from django.http import Http404
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
+from django.utils.http import parse_etags
 from drf_yasg import openapi
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework import serializers, status
@@ -1699,6 +1701,59 @@ def _withhold_call_detail(
         withhold_every_url(data)
 
 
+def _relation_stamp(relation: Any) -> tuple[int, str]:
+    agg = relation.aggregate(n=Count("id"), max_u=Max("updated_at"))
+    max_u = agg.get("max_u")
+    return (int(agg.get("n") or 0), max_u.isoformat() if max_u else "")
+
+
+def _call_detail_etag(call: CallExecution) -> str:
+    """Compute a weak ETag from lightweight call, eval, metadata, and related-row stamps."""
+    test_exec = getattr(call, "test_execution", None)
+    run_test = getattr(test_exec, "run_test", None) if test_exec is not None else None
+    fingerprint = {
+        "id": str(call.id),
+        "updated_at": call.updated_at.isoformat() if call.updated_at else "",
+        "status": call.status,
+        "eval_outputs": call.eval_outputs,
+        "call_metadata": call.call_metadata,
+        "test_execution_updated_at": (
+            test_exec.updated_at.isoformat()
+            if test_exec is not None and getattr(test_exec, "updated_at", None)
+            else ""
+        ),
+        "run_test_updated_at": (
+            run_test.updated_at.isoformat()
+            if run_test is not None and getattr(run_test, "updated_at", None)
+            else ""
+        ),
+        "transcripts": _relation_stamp(call.transcripts),
+        "chat_messages": _relation_stamp(call.chat_messages),
+        "snapshots": _relation_stamp(call.snapshots),
+    }
+    digest = hashlib.sha256(
+        json.dumps(fingerprint, sort_keys=True, default=str).encode("utf-8")
+    ).hexdigest()[:24]
+    return f'W/"{digest}"'
+
+
+def _strip_weak_prefix(tag: str) -> str:
+    stripped = tag.strip()
+    if stripped.startswith(("W/", "w/")):
+        return stripped[2:]
+    return stripped
+
+
+def _if_none_match_matches(header_value: str | None, etag: str) -> bool:
+    if not header_value:
+        return False
+    target = _strip_weak_prefix(etag)
+    for candidate in parse_etags(header_value):
+        if candidate == "*" or _strip_weak_prefix(candidate) == target:
+            return True
+    return False
+
+
 class CallExecutionV3DetailView(APIView):
     permission_classes = [IsAuthenticated]
 
@@ -1707,6 +1762,11 @@ class CallExecutionV3DetailView(APIView):
         operation_id="simulate_v3_call_execution_detail",
     )
     def get(self, request, call_execution_id, *args, **kwargs):
+        lightweight_call = _call_for_request(request, call_execution_id)
+        etag = _call_detail_etag(lightweight_call)
+        cache_headers = {"ETag": etag, "Cache-Control": "private, no-cache"}
+        if _if_none_match_matches(request.META.get("HTTP_IF_NONE_MATCH"), etag):
+            return Response(status=status.HTTP_304_NOT_MODIFIED, headers=cache_headers)
         call = _call_for_request(
             request,
             call_execution_id,
@@ -1719,7 +1779,10 @@ class CallExecutionV3DetailView(APIView):
                 "test_execution__simulator_agent",
             ).prefetch_related("transcripts", "chat_messages", "snapshots"),
         )
-        return Response(build_call_execution_detail(call, request=request))
+        return Response(
+            build_call_execution_detail(call, request=request),
+            headers=cache_headers,
+        )
 
 
 def _call_for_request(
