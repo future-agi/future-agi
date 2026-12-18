@@ -938,6 +938,19 @@ def _end(job_id: Any, ending: IssueJobEnding) -> AgentFixIssueJob | None:
     return job
 
 
+def close_issue_job(job_id: str, *, code: str, message: str) -> None:
+    """Durably end an open issue job after repeated workflow failures.
+
+    Safe if the job was already ended, launched an epoch, or deleted.
+    """
+    try:
+        stopped = _end(job_id, IssueJobEnding(code=code, message=message))
+    except AgentFixIssueJob.DoesNotExist:
+        return
+    if stopped is not None and stopped.baseline_run is not None:
+        _cancel_run(stopped.baseline_run)
+
+
 def _cancel_run(run: HostedHarnessJob) -> None:
     """Cancel the baseline. Nothing but its workflow reads the cancel request, so when
     the workflow cannot be told, the gateway cancels the run itself."""

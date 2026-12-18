@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from temporalio.exceptions import ActivityError, RetryState
 
 from simulate.temporal.types.agent_fix import (
+    AgentFixIssueCloseInput,
     AgentFixIssueInput,
     AgentFixIssueLook,
     AgentFixVerifyInput,
@@ -59,12 +60,16 @@ def test_advance_issue_job_returns_true_when_job_deleted():
 
 
 def test_agent_fix_issue_workflow_terminates_after_consecutive_errors():
-    calls = 0
+    advance_calls = 0
+    close_calls: list[AgentFixIssueCloseInput] = []
 
-    async def _fake_activity(*_args, **_kwargs):
-        nonlocal calls
-        calls += 1
-        if calls > 15:
+    async def _fake_activity(name, arg, *_args, **_kwargs):
+        nonlocal advance_calls
+        if name == "close_agent_fix_issue":
+            close_calls.append(arg)
+            return None
+        advance_calls += 1
+        if advance_calls > 15:
             raise AssertionError("workflow looped past consecutive error cap")
         raise _activity_error("advance_agent_fix_issue")
 
@@ -84,7 +89,49 @@ def test_agent_fix_issue_workflow_terminates_after_consecutive_errors():
     ):
         asyncio.run(AgentFixIssueWorkflow().run(AgentFixIssueInput(job_id="job-1")))
 
-    assert calls == agent_fix_issue_workflow._MAX_OUTAGE_ERRORS
+    assert advance_calls == agent_fix_issue_workflow._MAX_OUTAGE_ERRORS
+    assert len(close_calls) == 1
+    assert close_calls[0].job_id == "job-1"
+    assert close_calls[0].code == "issue_epoch_unavailable"
+
+
+def test_close_issue_job_sets_ending_and_cancels_baseline_run():
+    from simulate.services import agent_fix_issue
+
+    baseline_run = SimpleNamespace(id="run-1")
+    stopped_job = SimpleNamespace(id="job-1", baseline_run=baseline_run)
+
+    with (
+        patch.object(agent_fix_issue, "_end", return_value=stopped_job) as end_mock,
+        patch.object(agent_fix_issue, "_cancel_run") as cancel_mock,
+    ):
+        agent_fix_issue.close_issue_job(
+            "job-1",
+            code="issue_epoch_unavailable",
+            message="The issue epoch could not be advanced after repeated errors.",
+        )
+
+    assert end_mock.call_count == 1
+    assert end_mock.call_args.args[0] == "job-1"
+    assert end_mock.call_args.args[1].code == "issue_epoch_unavailable"
+    cancel_mock.assert_called_once_with(baseline_run)
+
+
+def test_close_issue_job_ignores_deleted_job():
+    from simulate.services import agent_fix_issue
+
+    does_not_exist = agent_fix_issue.AgentFixIssueJob.DoesNotExist
+    with (
+        patch.object(agent_fix_issue, "_end", side_effect=does_not_exist("missing")),
+        patch.object(agent_fix_issue, "_cancel_run") as cancel_mock,
+    ):
+        agent_fix_issue.close_issue_job(
+            "deleted-job",
+            code="issue_epoch_unavailable",
+            message="missing",
+        )
+
+    cancel_mock.assert_not_called()
 
 
 def test_agent_fix_issue_workflow_continues_as_new_when_suggested():

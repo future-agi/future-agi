@@ -7,7 +7,11 @@ from temporalio.common import RetryPolicy
 from temporalio.exceptions import ActivityError, CancelledError
 
 from simulate.temporal.constants import AGENT_FIX_ISSUE_TICK_SECONDS, QUEUE_RUNNER
-from simulate.temporal.types.agent_fix import AgentFixIssueInput, AgentFixIssueLook
+from simulate.temporal.types.agent_fix import (
+    AgentFixIssueCloseInput,
+    AgentFixIssueInput,
+    AgentFixIssueLook,
+)
 
 _LOOK_RETRY = RetryPolicy(
     maximum_attempts=3,
@@ -70,6 +74,18 @@ class AgentFixIssueWorkflow:
                         "Agent fix issue job %s ending after %d consecutive errors",
                         input.job_id,
                         consecutive_errors,
+                    )
+                    await workflow.execute_activity(
+                        "close_agent_fix_issue",
+                        AgentFixIssueCloseInput(
+                            job_id=input.job_id,
+                            code="issue_epoch_unavailable",
+                            message="The issue epoch could not be advanced after repeated errors.",
+                        ),
+                        task_queue=QUEUE_RUNNER,
+                        start_to_close_timeout=timedelta(minutes=1),
+                        schedule_to_close_timeout=timedelta(hours=1),
+                        retry_policy=RetryPolicy(maximum_interval=timedelta(minutes=1)),
                     )
                     return
                 await workflow.sleep(_OUTAGE_PAUSE)
