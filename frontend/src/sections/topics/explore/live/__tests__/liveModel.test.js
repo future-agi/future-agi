@@ -701,6 +701,19 @@ describe("attention side cards", () => {
       "60 sessions asked for “CI”",
     );
   });
+  it("words a row's week and a Fix first row's unresolved share", () => {
+    // A list row carries its period; a Fix first row its unresolved count.
+    expect(
+      featureRequest({
+        name: "Change delivery address",
+        sessions: 3410,
+        unresolved: 3001,
+        periodDays: 7,
+      }),
+    ).toBe(
+      "3,410 sessions asked for “Change delivery address” this week and the AI could not do it (88% unresolved). The agent has no tool for it.",
+    );
+  });
 });
 
 describe("live split columns", () => {

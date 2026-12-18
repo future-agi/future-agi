@@ -1277,6 +1277,7 @@ function ReadyDashboard({
         canReorder={!topicQuery(query) && !filters.length}
         onOrder={() => change({ sort: POSITION_SORT.id })}
         onDone={finishEditing}
+        onOpenTopic={(id) => open({ id, lens: lensId })}
       />
     );
   else if (map)

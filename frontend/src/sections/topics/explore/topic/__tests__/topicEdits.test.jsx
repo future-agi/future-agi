@@ -77,6 +77,23 @@ describe("runTopicEdit", () => {
     );
   });
 
+  it("opens the topic a change made from its toast, beside Undo", async () => {
+    const openTopic = vi.fn();
+    await runTopicEdit({
+      projectId: "p1",
+      lens: "want",
+      body: { op: "add", name: "Flaky test retry" },
+      message: "Added",
+      openTopic,
+    });
+    const [, options] = h.snack.mock.calls.at(-1);
+    render(<>{options.action("snack-1")}</>);
+    expect(screen.getByRole("button", { name: "Undo" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Open topic" }));
+    expect(openTopic).toHaveBeenCalledWith("t1");
+    expect(h.close).toHaveBeenCalledWith("snack-1");
+  });
+
   it("refreshes nothing without a query client", async () => {
     await runTopicEdit({
       projectId: "p1",

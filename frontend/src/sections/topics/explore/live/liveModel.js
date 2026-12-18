@@ -516,6 +516,8 @@ export function liveRows(overview, changes, split, basic = false, days = 14) {
       tooltip: card?.tooltip || null,
       filteredNote: card?.filtered_note || null,
       sparkline: (topic.sparkline ?? []).slice(-days),
+      // The period's length, for words such as "this week".
+      periodDays: days,
       // The server's 14 days whatever the period, so a card's chart spans the
       // same days with a change card or without one.
       trend: topic.sparkline ?? [],
@@ -766,11 +768,14 @@ export function smoothPath(points, from = 0, to = points.length - 1) {
 // words. `days` names the period: 7 is "this week".
 export function featureRequest(topic, { days } = {}) {
   const many = topic.units?.many || "sessions";
-  const period = days === 7 ? "this week" : "in this period";
+  // A row of the list carries its period's length (periodDays).
+  const period =
+    (days ?? topic.periodDays) === 7 ? "this week" : "in this period";
   const asked = Number.isFinite(topic.sessions)
     ? `${topic.sessions.toLocaleString("en-US")} ${many}`
     : `Some ${many}`;
-  const unresolved = topic.outcomes?.unresolved;
+  // A Fix first row carries its unresolved count rather than outcomes.
+  const unresolved = topic.outcomes?.unresolved ?? topic.unresolved;
   const share =
     Number.isFinite(unresolved) && topic.sessions > 0
       ? Math.round((100 * unresolved) / topic.sessions)

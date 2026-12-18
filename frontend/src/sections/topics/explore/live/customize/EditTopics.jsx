@@ -210,6 +210,7 @@ export default function EditTopics({
   canReorder = true,
   onOrder,
   onDone,
+  onOpenTopic,
 }) {
   const client = useQueryClient();
   const history = useEditHistory(projectId, lens.id);
@@ -267,6 +268,7 @@ export default function EditTopics({
         extra.onDone?.(result);
       },
       onUndone: () => setChanges((n) => Math.max(0, n - 1)),
+      openTopic: extra.openTopic,
     });
   const toggle = (id) =>
     setSelected((before) => {
@@ -752,7 +754,9 @@ export default function EditTopics({
           units={units}
           onClose={() => setDrawer(null)}
           onAdd={(fields) =>
-            edit({ op: "add", ...fields }, addedText(fields.name, lens.name))
+            edit({ op: "add", ...fields }, addedText(fields.name, lens.name), {
+              openTopic: onOpenTopic,
+            })
           }
         />
       )}
@@ -780,4 +784,6 @@ EditTopics.propTypes = {
   onOrder: PropTypes.func,
   // Done: `{changed, version}`.
   onDone: PropTypes.func.isRequired,
+  // Opens a topic's page by its id (the Added toast's Open topic).
+  onOpenTopic: PropTypes.func,
 };
