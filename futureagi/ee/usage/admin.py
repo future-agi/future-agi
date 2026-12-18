@@ -548,6 +548,20 @@ class PlanEntitlementAdminForm(forms.ModelForm):
         return cleaned
 
 
+class OrganizationRetentionPolicyAdminForm(forms.ModelForm):
+    """Refuse retention policy saves in admin when the cloud deletion worker is absent."""
+
+    class Meta:
+        model = OrganizationRetentionPolicy
+        fields = "__all__"
+
+    def clean(self):
+        cleaned = super().clean() or self.cleaned_data
+        if not retention_enforcement_available():
+            raise forms.ValidationError(RETENTION_UNENFORCED_MESSAGE)
+        return cleaned
+
+
 @admin.register(PlanEntitlement)
 class PlanEntitlementAdmin(admin.ModelAdmin):
     form = PlanEntitlementAdminForm
@@ -1613,6 +1627,7 @@ admin.AdminSite.get_urls = _patched_get_urls
 
 @admin.register(OrganizationRetentionPolicy)
 class OrganizationRetentionPolicyAdmin(admin.ModelAdmin):
+    form = OrganizationRetentionPolicyAdminForm
     list_display = (
         "organization",
         "data_type",

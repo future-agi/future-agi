@@ -365,6 +365,17 @@ def test_env_example_never_turns_on_a_risky_opt_in(key: str, why: str) -> None:
     )
 
 
+def test_trace_retention_keys_are_documented_and_keep_everything() -> None:
+    keys = {
+        "TRACE_RETENTION_DAYS",
+        "TRACE_RETENTION_GRACE_DAYS",
+        "TRACE_RETENTION_CH_CLUSTER",
+    }
+    assert keys <= documented_keys() & read_keys()
+    # Shipping a window would delete data on the first --apply.
+    assert dict(env_example()[0]).get("TRACE_RETENTION_DAYS", "0") == "0"
+
+
 def test_backend_ci_runs_when_a_file_read_here_changes() -> None:
     """A PR that edits only deploy/env-reference.toml, .env.example, the two
     scripts, a file the reference links to, or bin/dev (which

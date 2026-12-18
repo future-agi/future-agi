@@ -160,7 +160,8 @@ class RehearsalDriverTests(unittest.TestCase):
                      'ERROR_FEED_REFERENCE_PREPARE','ERROR_FEED_REFERENCE_CHUNK','ERROR_FEED_REFERENCE_VERIFY',
                      'MODEL_HUB_ROW_REFERENCE_PREPARE','MODEL_HUB_ROW_REFERENCE_CHUNK','MODEL_HUB_ROW_REFERENCE_VERIFY',
                      'MODEL_HUB_QUEUEITEM_REFERENCE_PREPARE','MODEL_HUB_QUEUEITEM_REFERENCE_CHUNK','MODEL_HUB_QUEUEITEM_REFERENCE_VERIFY',
-                     'MODEL_HUB_SCORE_REFERENCE_PREPARE','MODEL_HUB_SCORE_REFERENCE_CHUNK','MODEL_HUB_SCORE_REFERENCE_VERIFY'):
+                     'MODEL_HUB_SCORE_REFERENCE_PREPARE','MODEL_HUB_SCORE_REFERENCE_CHUNK','MODEL_HUB_SCORE_REFERENCE_VERIFY',
+                     'MODEL_HUB_CELL_REFERENCE_PREPARE','MODEL_HUB_CELL_REFERENCE_CHUNK','MODEL_HUB_CELL_REFERENCE_VERIFY'):
             with self.subTest(name=name): compile(getattr(shipping,name),'<fixed-product-operation>','exec')
 
     def test_call_snapshot_dispatches_at_registered_scale(self):
@@ -366,11 +367,12 @@ class RehearsalDriverTests(unittest.TestCase):
             row_plan = shipping.model_hub_row_reference_plan(rows)
             qi_plan = shipping.model_hub_queueitem_reference_plan(rows)
             sc_plan = shipping.model_hub_score_reference_plan(rows)
-            for plan in (row_plan, qi_plan, sc_plan):
+            cell_plan = shipping.model_hub_cell_reference_plan(rows)
+            for plan in (row_plan, qi_plan, sc_plan, cell_plan):
                 self.assertEqual(sum(plan.values()), rows)
                 self.assertTrue(all(v > 0 for v in plan.values()))
         from scripts import update_rehearsal_model_hub_reference as model_hub_reference
-        for name in ('ROW', 'QUEUEITEM', 'SCORE'):
+        for name in ('ROW', 'QUEUEITEM', 'SCORE', 'CELL'):
             verify = getattr(shipping, f'MODEL_HUB_{name}_REFERENCE_VERIFY')[len(model_hub_reference._MODEL_HUB_REFERENCE_COMMON):]
             self.assertIn('with transaction.atomic():\n    read_only()', verify)
             self.assertLess(verify.index('read_only()'), verify.index('instances('))

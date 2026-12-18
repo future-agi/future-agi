@@ -307,7 +307,11 @@ class ScheduledGuard:
             # any other bytes (an edit adopted as its baseline) must not be normalized back into the baseline.
             require(self.approved_env_sha256 is not None
                     and record['env_recovery']['before_sha256'] == self.approved_env_sha256, ReasonCode.ENV_CONFLICT)
-            fresh.overlay_env(record['found_values'])
+            overlay = dict(record['found_values'])
+            pepper_found = getattr(engine, '_pending_pepper_found', None)
+            if pepper_found:
+                overlay.update(pepper_found)
+            fresh.overlay_env(overlay)
         config, profile, deployment = fingerprints(fresh)
         require((config, profile, deployment) == (self.prepared.config_fingerprint,
                                                  self.prepared.profile_fingerprint,
