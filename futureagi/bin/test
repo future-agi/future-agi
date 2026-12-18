@@ -95,7 +95,7 @@ show_help() {
     echo "  up            Start test services"
     echo "  down          Stop test services"
     echo "  logs          Show service logs"
-    echo "  reset         Reset and migrate the test_tfc database"
+    echo "  reset         Recreate the test services (drops all test data) and migrate test_tfc"
     echo "  status        Show service status"
     echo ""
     echo "Options:"
