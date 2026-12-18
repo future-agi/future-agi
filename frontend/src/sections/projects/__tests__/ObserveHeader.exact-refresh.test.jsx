@@ -416,6 +416,91 @@ describe("ObserveHeader exact aggregation refresh state", () => {
 
   it.each([
     [
+      "simulator voice-calls project",
+      "/dashboard/observe/project-1/llm-tracing",
+      { source: "simulator" },
+      {},
+    ],
+    [
+      "users tab",
+      "/dashboard/observe/project-1/users",
+      { source: "traces" },
+      {},
+    ],
+    [
+      "sessions tab",
+      "/dashboard/observe/project-1/sessions",
+      { source: "traces" },
+      {},
+    ],
+    [
+      "spans tab",
+      "/dashboard/observe/project-1/llm-tracing",
+      { source: "traces" },
+      { selectedTab: "spans" },
+    ],
+  ])(
+    "suppresses passive refresh when polling is off on %s",
+    (_label, pathname, projectDetail, extraProps) => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date("2026-12-18T03:00:00Z"));
+      resetPassiveListRefreshThrottle();
+      h.getStorage.mockReturnValue(false);
+      h.pathname = pathname;
+      h.projectDetail = projectDetail;
+      const events = [];
+      const listener = (event) => events.push(event.detail);
+      window.addEventListener(OBSERVE_LIST_REFRESH_EVENT, listener);
+
+      render(
+        <ObserveHeader
+          text="LLM Tracing"
+          refreshData={vi.fn()}
+          {...extraProps}
+        />,
+      );
+
+      act(() => vi.advanceTimersByTime(PASSIVE_LIST_REFRESH_INTERVAL_MS * 2));
+      act(() => window.dispatchEvent(new Event("focus")));
+      act(() => document.dispatchEvent(new Event("visibilitychange")));
+      expect(events).toHaveLength(0);
+
+      window.removeEventListener(OBSERVE_LIST_REFRESH_EVENT, listener);
+    },
+  );
+
+  it("defers passive interval ticks while the user is actively interacting", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-18T03:00:00Z"));
+    resetPassiveListRefreshThrottle();
+    h.getStorage.mockReturnValue(false);
+    const events = [];
+    const listener = (event) => events.push(event.detail);
+    window.addEventListener(OBSERVE_LIST_REFRESH_EVENT, listener);
+
+    renderHeader();
+
+    // User clicks/filters mid-window: the 30s tick must not clobber page 1.
+    act(() => vi.advanceTimersByTime(PASSIVE_LIST_REFRESH_INTERVAL_MS - 5_000));
+    act(() => window.dispatchEvent(new Event("pointerdown")));
+    act(() => vi.advanceTimersByTime(5_000));
+    expect(events).toHaveLength(0);
+
+    // Once idle for a full passive interval, the next tick fires.
+    act(() => vi.advanceTimersByTime(PASSIVE_LIST_REFRESH_INTERVAL_MS));
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      observeId: "project-1",
+      passive: true,
+      target: "trace",
+      reason: "interval",
+    });
+
+    window.removeEventListener(OBSERVE_LIST_REFRESH_EVENT, listener);
+  });
+
+  it.each([
+    [
       "LLM Tracing",
       "/dashboard/observe/project-1/llm-tracing",
       "/tracer/trace/get_trace_export_data/",

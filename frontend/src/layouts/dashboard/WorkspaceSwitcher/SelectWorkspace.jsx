@@ -33,7 +33,7 @@ import {
 } from "./workspaceChoice";
 
 const SelectWorkspaceChild = React.forwardRef(
-  ({ setOpen }, popperTimeoutRef) => {
+  ({ setOpen, switchingRef }, popperTimeoutRef) => {
     const {
       currentWorkspaceId,
       currentWorkspaceDisplayName,
@@ -87,11 +87,28 @@ const SelectWorkspaceChild = React.forwardRef(
       }
     };
 
-    useEffect(() => () => switchRequest.current?.abort(), []);
+    useEffect(
+      () => () => {
+        if (switchingRef) switchingRef.current = false;
+        switchRequest.current?.abort();
+      },
+      [switchingRef],
+    );
+
+    const clearPendingCloseTimeout = () => {
+      if (popperTimeoutRef?.current) {
+        clearTimeout(popperTimeoutRef.current);
+        popperTimeoutRef.current = null;
+      }
+    };
 
     const chooseWorkspace = (workspace) => {
       if (workspace.id === currentWorkspaceId) return;
+      clearPendingCloseTimeout();
       const landing = workspaceSwitchLanding(pathname);
+      // Guard blur/leave synchronously before disabling the clicked row causes
+      // the browser to blur it back into the parent Popover focus trap.
+      if (switchingRef) switchingRef.current = true;
       const token = workspaceSwitch.run(
         workspace,
         () => {
@@ -107,6 +124,7 @@ const SelectWorkspaceChild = React.forwardRef(
         },
         {
           onSuccess: (choice) => {
+            if (switchingRef) switchingRef.current = false;
             switchRequest.current = null;
             markWorkspaceSwitchFocus();
             setOpen(false);
@@ -118,8 +136,17 @@ const SelectWorkspaceChild = React.forwardRef(
             });
             applyWorkspaceChoice(choice, currentOrganizationId, wsLevel);
           },
+          onError: () => {
+            if (switchingRef) switchingRef.current = false;
+          },
+          onStale: () => {
+            if (switchingRef) switchingRef.current = false;
+          },
         },
       );
+      if (!token && switchingRef) {
+        switchingRef.current = false;
+      }
       // The row will be disabled. Keep focus inside the flyout so Escape
       // still dismisses it and a successful switch can restore its anchor.
       // Only when focus is already in it (keyboard): after a mouse press the
@@ -168,17 +195,15 @@ const SelectWorkspaceChild = React.forwardRef(
       <Box
         ref={panelRef}
         tabIndex={-1}
+        onMouseDown={clearPendingCloseTimeout}
         onPointerEnter={(event) => {
           if (event.pointerType !== "mouse") return;
-          // Clear any existing timeout when entering popper
-          if (popperTimeoutRef.current) {
-            clearTimeout(popperTimeoutRef.current);
-            popperTimeoutRef.current = null;
-          }
+          clearPendingCloseTimeout();
           setOpen(true);
         }}
         onPointerLeave={(event) => {
           if (event.pointerType !== "mouse") return;
+          if (workspaceSwitch.pending || switchingRef?.current) return;
           if (event.currentTarget.contains(document.activeElement)) return;
           // Add a small delay before closing
           popperTimeoutRef.current = setTimeout(() => {
@@ -343,23 +368,32 @@ SelectWorkspaceChild.displayName = "SelectWorkspaceChild";
 
 SelectWorkspaceChild.propTypes = {
   setOpen: PropTypes.func,
+  switchingRef: PropTypes.shape({ current: PropTypes.bool }),
 };
 
 const SelectWorkspace = React.forwardRef(
-  ({ open, anchorEl, setOpen, autoFocus, openedByTouch }, popperTimeoutRef) => (
-    <SwitcherSubmenu
-      open={open}
-      anchorEl={anchorEl}
-      setOpen={setOpen}
-      autoFocus={autoFocus}
-      openedByTouch={openedByTouch}
-      label="Workspaces"
-    >
-      {(changeOpen) => (
-        <SelectWorkspaceChild setOpen={changeOpen} ref={popperTimeoutRef} />
-      )}
-    </SwitcherSubmenu>
-  ),
+  ({ open, anchorEl, setOpen, autoFocus, openedByTouch }, popperTimeoutRef) => {
+    const switchingRef = useRef(false);
+    return (
+      <SwitcherSubmenu
+        open={open}
+        anchorEl={anchorEl}
+        setOpen={setOpen}
+        autoFocus={autoFocus}
+        openedByTouch={openedByTouch}
+        preventCloseRef={switchingRef}
+        label="Workspaces"
+      >
+        {(changeOpen) => (
+          <SelectWorkspaceChild
+            setOpen={changeOpen}
+            switchingRef={switchingRef}
+            ref={popperTimeoutRef}
+          />
+        )}
+      </SwitcherSubmenu>
+    );
+  },
 );
 
 SelectWorkspace.displayName = "SelectWorkspace";

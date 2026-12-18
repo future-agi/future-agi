@@ -39,6 +39,7 @@ import ProjectChangesLink from "src/sections/topics/why/ProjectChangesLink";
 import ProjectAgentLink from "./ProjectAgentLink";
 import { ObserveIconButton } from "./SharedComponents";
 import { useGetProjectDetails } from "src/api/project/project-detail";
+import { PROJECT_SOURCE } from "src/utils/constants";
 import {
   canRunPassiveListRefresh,
   FOCUS_LIST_REFRESH_MIN_GAP_MS,
@@ -84,6 +85,7 @@ const ObserveHeader = ({
   const [isExportingCsv, setIsExportingCsv] = useState(false);
   const aggregationRefreshSourcesRef = useRef(new Set());
   const currentPageRef = useRef(1);
+  const lastInteractionAtRef = useRef(0);
   const [autoRefresh, _setAutoRefresh] = useState(
     () => getStorage("autoRefresh") ?? false,
   );
@@ -112,6 +114,17 @@ const ObserveHeader = ({
   const isLLMTracingTab = currentPath.includes("/llm-tracing");
   const isSessionsTab = currentPath.includes("/sessions");
   const isUsersTab = currentPath.includes("/users");
+  const activeObserveTab =
+    selectedTab ??
+    headerConfig?.selectedTab ??
+    new URLSearchParams(location.search || "").get("selectedTab") ??
+    "trace";
+  const isSimulatorProject =
+    projectDetail?.source === PROJECT_SOURCE.SIMULATOR;
+  const passiveTraceRefreshEnabled =
+    isLLMTracingTab &&
+    !isSimulatorProject &&
+    (activeObserveTab === "trace" || activeObserveTab === "traces");
 
   const handleBack = () => {
     if (window.history.length > 2) {
@@ -139,6 +152,14 @@ const ObserveHeader = ({
         return;
       }
       if (
+        reason === "interval" &&
+        lastInteractionAtRef.current > 0 &&
+        Date.now() - lastInteractionAtRef.current <
+          PASSIVE_LIST_REFRESH_INTERVAL_MS
+      ) {
+        return;
+      }
+      if (
         reason !== "interval" &&
         !canRunPassiveListRefresh(FOCUS_LIST_REFRESH_MIN_GAP_MS)
       ) {
@@ -147,7 +168,7 @@ const ObserveHeader = ({
       markPassiveListRefresh();
       window.dispatchEvent(
         new CustomEvent(OBSERVE_LIST_REFRESH_EVENT, {
-          detail: { observeId, passive: true, reason },
+          detail: { observeId, passive: true, target: "trace", reason },
         }),
       );
     };
@@ -174,8 +195,18 @@ const ObserveHeader = ({
       };
     }
 
+    // Passive trace freshness applies only to non-simulator Trace lists.
+    // Simulator voice calls, Users, Sessions, and Spans must not receive
+    // unsolicited background refreshes when auto-refresh is off.
+    if (!passiveTraceRefreshEnabled) {
+      return undefined;
+    }
+
+    const markUserInteraction = () => {
+      lastInteractionAtRef.current = Date.now();
+    };
     // Even when 10s polling is off, keep page 1 fresh for newly ingested traces
-    // on a lower-frequency passive cadence and when the tab regains focus.
+    // on a lower-frequency passive cadence (when idle) and when the tab regains focus.
     intervalId = setInterval(
       () => dispatchPassiveRefresh("interval"),
       PASSIVE_LIST_REFRESH_INTERVAL_MS,
@@ -186,16 +217,22 @@ const ObserveHeader = ({
       }
     };
     const handleWindowFocus = () => dispatchPassiveRefresh("focus");
+    window.addEventListener("pointerdown", markUserInteraction, {
+      passive: true,
+    });
+    window.addEventListener("keydown", markUserInteraction, { passive: true });
     document.addEventListener("visibilitychange", handleVisibilityChange);
     window.addEventListener("focus", handleWindowFocus);
     return () => {
       if (intervalId) {
         clearInterval(intervalId);
       }
+      window.removeEventListener("pointerdown", markUserInteraction);
+      window.removeEventListener("keydown", markUserInteraction);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
       window.removeEventListener("focus", handleWindowFocus);
     };
-  }, [autoRefresh, observeId]);
+  }, [autoRefresh, observeId, passiveTraceRefreshEnabled]);
 
   useEffect(() => {
     const handlePageChanged = (event) => {
