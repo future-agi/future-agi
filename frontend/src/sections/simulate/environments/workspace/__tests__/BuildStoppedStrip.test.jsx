@@ -353,7 +353,7 @@ describe("BuildStoppedStrip attribution rendering", () => {
       code: "design_waiting",
       title: "Waiting for your answer",
       message:
-        "The design is waiting for your answer. Continue it to answer and carry on.",
+        "Nobody answered the design's question in time, so it paused. Continue it to answer and carry on.",
       actions: ["continue"],
       incident_ref: null,
       charge_waived: false,

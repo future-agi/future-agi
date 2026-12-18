@@ -230,7 +230,8 @@ COPY: Mapping[str, str] = {
         "and model name, then try again."
     ),
     "design_waiting": (
-        "The design is waiting for your answer. Continue it to answer and carry on."
+        "Nobody answered the design's question in time, so it paused. "
+        "Continue it to answer and carry on."
     ),
     "design_unfinished": (
         "The design ran out of time. Continue it from where it stopped."
