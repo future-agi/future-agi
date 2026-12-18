@@ -26,7 +26,7 @@ const Versions = ({ selectedVersion, onVersionChange }) => {
           version_number: v.version_number,
           created_at: v.created_at,
           commitMessage: v.commit_message ?? v.commitMessage ?? "",
-          commit_message: v.commit_message ?? v.commitMessage ?? "",
+          commit_message: v.commit_message ?? "",
           status: v.status,
           isDraft: v.status === VERSION_STATUS.DRAFT,
           base_version: v.base_version ?? null,

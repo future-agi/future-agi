@@ -6,6 +6,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import SaveAgentDialog from "../SaveAgentDialog";
 import { useAgentPlaygroundStore } from "../../store";
 import { NODE_TYPES } from "../../utils/constants";
+import { fToNow } from "src/utils/format-time";
 
 const mockSaveAgent = vi.fn();
 // Version details by id; an Error value makes that query fail.
@@ -275,6 +276,25 @@ describe("SaveAgentDialog changelog", () => {
     );
     expect(screen.getByTestId("save-code-original")).toBeInTheDocument();
     expect(screen.getByTestId("save-code-modified")).toBeInTheDocument();
+  });
+
+  it("times each row by the version's created_at", () => {
+    mockDetails["draft-1"] = {
+      ...mockDetails["draft-1"],
+      created_at: "2026-01-02T00:00:00Z",
+      updated_at: "2026-06-01T00:00:00Z",
+    };
+    mockDetails["active-1"] = {
+      ...mockDetails["active-1"],
+      created_at: "2025-01-01T00:00:00Z",
+    };
+    renderDialog();
+    expect(
+      screen.getByTestId("save-changelog-row-Prompt node"),
+    ).toHaveTextContent(`Version created ${fToNow("2026-01-02T00:00:00Z")}`);
+    expect(
+      screen.getByTestId("save-changelog-row-Research Agent"),
+    ).toHaveTextContent(`Version created ${fToNow("2025-01-01T00:00:00Z")}`);
   });
 
   it("diffs the draft against its base_version, not the latest version", () => {

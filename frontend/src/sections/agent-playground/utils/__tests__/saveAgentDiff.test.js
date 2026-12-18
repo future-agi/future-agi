@@ -4,8 +4,6 @@ import {
   buildAgentDefinitionFileName,
   buildDefinitionDocument,
   classifySaveChanges,
-  countLineChanges,
-  defaultDerivesPorts,
   definitionToJson,
   describeConfigChange,
   pairNodesByName,
@@ -219,11 +217,64 @@ describe("buildAgentDefinitionFileName", () => {
   });
 });
 
-describe("countLineChanges", () => {
-  it("counts added and removed lines", () => {
-    const { added, removed } = countLineChanges("a\nb\n", "a\nc\n");
-    expect(added).toBe(1);
-    expect(removed).toBe(1);
+describe("line counts", () => {
+  const count = (rows, type) => rows.filter((row) => row.type === type).length;
+  const sum = (rows, key) => rows.reduce((total, row) => total + row[key], 0);
+
+  it("totals equal the highlighted rows and the per-node plus other counts", () => {
+    const result = classifySaveChanges({
+      previousSnapshot: snapshot(
+        [
+          node("a", "Alpha", { prompt: "old" }),
+          node("b", "Beta"),
+          node("c", "Gamma"),
+          node("d", "Delta"),
+        ],
+        [
+          { source_node_id: "a", target_node_id: "b" },
+          { source_node_id: "b", target_node_id: "c" },
+        ],
+      ),
+      currentSnapshot: snapshot(
+        [
+          node("a2", "Alpha", { prompt: "brand new prompt" }),
+          node("b2", "Beta"),
+          node("c2", "Gamma"),
+          node("z2", "Zeta"),
+        ],
+        [
+          { source_node_id: "a2", target_node_id: "c2" },
+          { source_node_id: "b2", target_node_id: "z2" },
+        ],
+      ),
+    });
+    const { totals, aligned, perNode, otherLines } = result;
+    expect(totals.added).toBe(count(aligned.right, "added"));
+    expect(totals.removed).toBe(count(aligned.left, "removed"));
+    expect(totals.added).toBe(sum(perNode, "added") + otherLines.added);
+    expect(totals.removed).toBe(sum(perNode, "removed") + otherLines.removed);
+    expect(otherLines.added).toBeGreaterThan(0);
+  });
+
+  it("gives unchanged and rerouted nodes no line changes", () => {
+    const result = classifySaveChanges({
+      previousSnapshot: snapshot(
+        [node("a", "Alpha"), node("b", "Beta")],
+        [{ source_node_id: "a", target_node_id: "b" }],
+      ),
+      currentSnapshot: snapshot([
+        node("a2", "Alpha"),
+        node("b2", "Beta"),
+        node("z2", "Zeta"),
+      ]),
+    });
+    const byName = Object.fromEntries(
+      result.perNode.map((row) => [row.name, row]),
+    );
+    expect(byName.Alpha.status).toBe(CHANGE_STATUS.REROUTED);
+    expect(byName.Alpha).toMatchObject({ added: 0, removed: 0 });
+    expect(byName.Beta).toMatchObject({ added: 0, removed: 0 });
+    expect(byName.Zeta.added).toBeGreaterThan(0);
   });
 });
 
@@ -268,7 +319,7 @@ describe("generic node config", () => {
     expect(result.entries[0].status).toBe(CHANGE_STATUS.UNCHANGED);
   });
 
-  it("skips server-derived ports, so a port id or order change is no diff", () => {
+  it("skips ports for nodes the injected predicate marks as derived", () => {
     const result = classifySaveChanges({
       previousSnapshot: snapshot([
         genericNode("a", "Router", { n: 2 }, [branchPort("refund")]),
@@ -279,12 +330,13 @@ describe("generic node config", () => {
           branchPort("else"),
         ]),
       ]),
+      derivesPorts: (n) => n.name === "Router",
     });
     expect(result.entries[0].status).toBe(CHANGE_STATUS.UNCHANGED);
     expect(result.currentJson).not.toContain('"else"');
   });
 
-  it("takes an injected derivesPorts predicate", () => {
+  it("compares ports by default", () => {
     const result = classifySaveChanges({
       previousSnapshot: snapshot([
         genericNode("a", "Router", { n: 2 }, [branchPort("refund")]),
@@ -292,23 +344,9 @@ describe("generic node config", () => {
       currentSnapshot: snapshot([
         genericNode("b", "Router", { n: 2 }, [branchPort("else")]),
       ]),
-      derivesPorts: () => false,
     });
     expect(result.entries[0].status).toBe(CHANGE_STATUS.UPDATED);
     expect(result.entries[0].description).toBe("Ports changed");
-  });
-
-  it("defaultDerivesPorts follows the flag, then the node kind", () => {
-    expect(defaultDerivesPorts({ derives_ports: true })).toBe(true);
-    expect(
-      defaultDerivesPorts({ derives_ports: false, config: { a: 1 } }),
-    ).toBe(false);
-    expect(defaultDerivesPorts(genericNode("a", "A", { a: 1 }))).toBe(true);
-    expect(defaultDerivesPorts(genericNode("a", "A", {}))).toBe(false);
-    expect(defaultDerivesPorts(node("a", "Prompt"))).toBe(false);
-    expect(defaultDerivesPorts({ type: "subgraph", config: { a: 1 } })).toBe(
-      false,
-    );
   });
 
   it("keeps prompt node bodies free of config", () => {
@@ -317,47 +355,6 @@ describe("generic node config", () => {
       currentSnapshot: snapshot([{ ...node("b", "P"), config: { x: 2 } }]),
     });
     expect(result.entries[0].status).toBe(CHANGE_STATUS.UNCHANGED);
-  });
-});
-
-describe("connection ports", () => {
-  const nodes = (suffix) => [
-    genericNode(`r${suffix}`, "Router", { n: 1 }),
-    node(`t${suffix}`, "Refund step"),
-  ];
-
-  it("reroutes when only the branch of a connection changes", () => {
-    const result = classifySaveChanges({
-      previousSnapshot: snapshot(nodes("1"), [
-        {
-          source_node_id: "r1",
-          target_node_id: "t1",
-          source_port_name: "refund",
-        },
-      ]),
-      currentSnapshot: snapshot(nodes("2"), [
-        {
-          source_node_id: "r2",
-          target_node_id: "t2",
-          source_port_name: "else",
-        },
-      ]),
-    });
-    const byName = Object.fromEntries(
-      result.entries.map((e) => [e.name, e.status]),
-    );
-    expect(byName.Router).toBe(CHANGE_STATUS.REROUTED);
-    expect(byName["Refund step"]).toBe(CHANGE_STATUS.REROUTED);
-    expect(result.currentDocument.connections).toEqual([
-      { from: "Router", to: "Refund step", port: "else" },
-    ]);
-  });
-
-  it("omits the port key when the connection has none", () => {
-    const doc = buildDefinitionDocument(
-      snapshot(nodes("1"), [{ source_node_id: "r1", target_node_id: "t1" }]),
-    );
-    expect(doc.connections).toEqual([{ from: "Router", to: "Refund step" }]);
   });
 });
 

@@ -5,6 +5,7 @@ import { useTheme } from "@mui/material/styles";
 import Iconify from "src/components/iconify";
 import { enqueueSnackbar } from "notistack";
 import { statusColors } from "src/utils/runStatus";
+import { copyToClipboard } from "src/utils/copyToClipboard";
 
 const LINE_ROLE = { added: "success", removed: "danger" };
 
@@ -97,12 +98,55 @@ DiffPane.propTypes = {
   testId: PropTypes.string,
 };
 
+function LineStatsRow({ label, lines, testId }) {
+  const theme = useTheme();
+  const added = statusColors(theme, "success");
+  const removed = statusColors(theme, "danger");
+  return (
+    <Stack direction="row" justifyContent="space-between" data-testid={testId}>
+      <Typography variant="caption" noWrap sx={{ maxWidth: 90 }}>
+        {label}
+      </Typography>
+      <Typography variant="caption">
+        {lines.added ? (
+          <Box component="span" sx={{ color: added.fg }}>
+            +{lines.added}
+          </Box>
+        ) : null}
+        {lines.added && lines.removed ? " " : null}
+        {lines.removed ? (
+          <Box component="span" sx={{ color: removed.fg }}>
+            -{lines.removed}
+          </Box>
+        ) : null}
+        {!lines.added && !lines.removed ? (
+          <Box component="span" sx={{ color: "text.disabled" }}>
+            0
+          </Box>
+        ) : null}
+      </Typography>
+    </Stack>
+  );
+}
+
+const LINES_SHAPE = PropTypes.shape({
+  added: PropTypes.number,
+  removed: PropTypes.number,
+});
+
+LineStatsRow.propTypes = {
+  label: PropTypes.string.isRequired,
+  lines: LINES_SHAPE.isRequired,
+  testId: PropTypes.string,
+};
+
 export default function SaveAgentCodeTab({
   fileName,
   currentJson = "",
   aligned = { left: [], right: [] },
   totals = { added: 0, removed: 0 },
   perNode = [],
+  otherLines = { added: 0, removed: 0 },
   hasBaseline = false,
   modifiedTitle = "Modified",
 }) {
@@ -110,12 +154,11 @@ export default function SaveAgentCodeTab({
   const added = statusColors(theme, "success");
   const removed = statusColors(theme, "danger");
   const handleCopy = useCallback(async () => {
-    try {
-      await navigator.clipboard.writeText(currentJson);
-      enqueueSnackbar("Definition copied", { variant: "success" });
-    } catch (error) {
-      enqueueSnackbar("Could not copy definition", { variant: "error" });
-    }
+    const copied = await copyToClipboard(currentJson);
+    enqueueSnackbar(
+      copied ? "Definition copied" : "Could not copy definition",
+      { variant: copied ? "success" : "error" },
+    );
   }, [currentJson]);
 
   const handleDownload = useCallback(() => {
@@ -213,35 +256,20 @@ export default function SaveAgentCodeTab({
           </Box>
           <Stack spacing={0.75} sx={{ maxHeight: 180, overflowY: "auto" }}>
             {perNode.map((node) => (
-              <Stack
+              <LineStatsRow
                 key={node.name}
-                direction="row"
-                justifyContent="space-between"
-                data-testid={`save-code-node-stats-${node.name}`}
-              >
-                <Typography variant="caption" noWrap sx={{ maxWidth: 90 }}>
-                  {node.name}
-                </Typography>
-                <Typography variant="caption">
-                  {node.added ? (
-                    <Box component="span" sx={{ color: added.fg }}>
-                      +{node.added}
-                    </Box>
-                  ) : null}
-                  {node.added && node.removed ? " " : null}
-                  {node.removed ? (
-                    <Box component="span" sx={{ color: removed.fg }}>
-                      -{node.removed}
-                    </Box>
-                  ) : null}
-                  {!node.added && !node.removed ? (
-                    <Box component="span" sx={{ color: "text.disabled" }}>
-                      0
-                    </Box>
-                  ) : null}
-                </Typography>
-              </Stack>
+                label={node.name}
+                lines={node}
+                testId={`save-code-node-stats-${node.name}`}
+              />
             ))}
+            {otherLines.added || otherLines.removed ? (
+              <LineStatsRow
+                label="Connections and layout"
+                lines={otherLines}
+                testId="save-code-other-stats"
+              />
+            ) : null}
           </Stack>
         </Stack>
       </Stack>
@@ -256,10 +284,7 @@ SaveAgentCodeTab.propTypes = {
     left: PropTypes.array,
     right: PropTypes.array,
   }),
-  totals: PropTypes.shape({
-    added: PropTypes.number,
-    removed: PropTypes.number,
-  }),
+  totals: LINES_SHAPE,
   perNode: PropTypes.arrayOf(
     PropTypes.shape({
       name: PropTypes.string.isRequired,
@@ -267,6 +292,7 @@ SaveAgentCodeTab.propTypes = {
       removed: PropTypes.number,
     }),
   ),
+  otherLines: LINES_SHAPE,
   hasBaseline: PropTypes.bool,
   modifiedTitle: PropTypes.string,
 };

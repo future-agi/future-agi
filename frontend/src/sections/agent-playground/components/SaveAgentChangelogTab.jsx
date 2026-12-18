@@ -42,7 +42,9 @@ export default function SaveAgentChangelogTab({ entries = [] }) {
       sx={{ maxHeight: 320, overflowY: "auto", pr: 0.5 }}
     >
       {entries.map((entry) => {
-        const timeLabel = entry.occurredAt ? fToNow(entry.occurredAt) : "";
+        const timeLabel = entry.occurredAt
+          ? `Version created ${fToNow(entry.occurredAt)}`
+          : "";
         return (
           <Stack
             key={`${entry.status}-${entry.id || entry.name}`}

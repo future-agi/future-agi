@@ -49,9 +49,11 @@ export default function useVersionDiff({
     return classifySaveChanges({
       previousSnapshot: base.data || { nodes: [], connections: [] },
       currentSnapshot: head.data,
+      // Version details carry only `created_at`: each row shows when the
+      // version holding its current body was created.
       occurredAt: {
-        previous: base.data?.updated_at || base.data?.created_at || null,
-        current: head.data.updated_at || head.data.created_at || null,
+        previous: base.data?.created_at || null,
+        current: head.data.created_at || null,
       },
     });
   }, [head.data, base.data]);

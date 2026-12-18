@@ -1,6 +1,5 @@
 import { diffLines } from "diff";
 import { jsonDiff } from "src/sections/common/Values/jsonDiff";
-import { API_NODE_TYPES } from "./constants";
 import { buildVersionPayload } from "./versionPayloadUtils";
 
 export const CHANGE_STATUS = {
@@ -56,10 +55,6 @@ function targetId(connection) {
   return connection?.target_node_id || connection?.targetNodeId;
 }
 
-function sourcePortName(connection) {
-  return connection?.source_port_name ?? connection?.sourcePortName ?? null;
-}
-
 function nodeConfig(node) {
   const config = node?.config;
   if (!config || typeof config !== "object" || Array.isArray(config)) {
@@ -69,17 +64,10 @@ function nodeConfig(node) {
 }
 
 /**
- * True when the server derives this node's ports from its `config`, so a
- * port diff would only repeat the config diff. LLM prompt and agent nodes
- * keep their ports.
+ * Default: no node type derives its ports from `config`, so ports are compared.
+ * Pass a predicate when the server starts deriving ports for some node types.
  */
-export function defaultDerivesPorts(node = {}) {
-  if (typeof node.derives_ports === "boolean") return node.derives_ports;
-  if (typeof node.derivesPorts === "boolean") return node.derivesPorts;
-  if (node.type === API_NODE_TYPES.SUBGRAPH) return false;
-  if (node.prompt_template || node.promptTemplate) return false;
-  return nodeConfig(node) !== null;
-}
+const noDerivedPorts = () => false;
 
 function normalizeMessageContent(content) {
   if (typeof content === "string") {
@@ -147,7 +135,7 @@ function canonicalPorts(ports = []) {
  */
 export function canonicalNodeBody(
   node = {},
-  { derivesPorts = defaultDerivesPorts } = {},
+  { derivesPorts = noDerivedPorts } = {},
 ) {
   const body = {
     name: nodeName(node),
@@ -204,8 +192,7 @@ export function toComparableSnapshot(source = {}) {
   if (nodes.some((node) => node?.data != null) || edges.length > 0) {
     return toGraphSnapshot(buildVersionPayload(nodes, edges));
   }
-  // API version detail: compare as served, so `config` and connection ports
-  // are kept.
+  // API version detail: compare as served, so `config` is kept.
   return { nodes, connections };
 }
 
@@ -218,18 +205,14 @@ function namedConnections(snapshot) {
   return (snapshot.connections || []).map((connection) => {
     const fromId = sourceId(connection);
     const toId = targetId(connection);
-    const named = {
+    return {
       from: names.get(fromId) || fromId,
       to: names.get(toId) || toId,
     };
-    const port = sourcePortName(connection);
-    if (port) named.port = port;
-    return named;
   });
 }
 
-const connectionKey = (connection) =>
-  `${connection.from}\0${connection.port || ""}\0${connection.to}`;
+const connectionKey = (connection) => `${connection.from}\0${connection.to}`;
 
 function incidentConnectionSet(snapshot, name) {
   return new Set(
@@ -364,18 +347,6 @@ export function describeChange(status, previousBody, currentBody) {
   }
 }
 
-export function countLineChanges(original, current) {
-  const parts = diffLines(original || "", current || "");
-  let added = 0;
-  let removed = 0;
-  parts.forEach((part) => {
-    const lines = splitDiffLines(part.value);
-    if (part.added) added += lines.length;
-    else if (part.removed) removed += lines.length;
-  });
-  return { added, removed };
-}
-
 export function computeAlignedLineDiff(original, current) {
   const parts = diffLines(original || "", current || "");
   const left = [];
@@ -461,16 +432,49 @@ export function definitionToJson(document) {
   return stableStringify(document);
 }
 
-function nodeDocument(snapshot, node, options) {
-  const name = nodeName(node);
-  return {
-    node: canonicalNodeBody(node, options),
-    connections: namedConnections(snapshot)
-      .filter(
-        (connection) => connection.from === name || connection.to === name,
-      )
-      .sort(byConnectionKey),
+/**
+ * Map each 1-based line of a definition document to the node whose body it
+ * belongs to. A node's closing-brace line, connections and brackets stay
+ * unowned, so a trailing comma added after a node is not counted against it.
+ */
+function lineOwners(document) {
+  const lines = splitDiffLines(definitionToJson(document));
+  const owners = new Array(lines.length + 1).fill(null);
+  let line = lines.indexOf('  "nodes": [') + 2;
+  if (line < 2) return owners;
+  document.nodes.forEach((body) => {
+    const count = splitDiffLines(definitionToJson(body)).length;
+    for (let i = 0; i < count - 1; i += 1) owners[line + i] = body.name;
+    line += count;
+  });
+  return owners;
+}
+
+/**
+ * Count the highlighted rows of the aligned diff once, and split them by node
+ * so the totals always equal the per-node counts plus the other lines.
+ */
+function attributeLineChanges(aligned, previousOwners, currentOwners) {
+  const totals = { added: 0, removed: 0 };
+  const otherLines = { added: 0, removed: 0 };
+  const nodeLines = new Map();
+  const tally = (name, key) => {
+    totals[key] += 1;
+    if (name == null) {
+      otherLines[key] += 1;
+      return;
+    }
+    if (!nodeLines.has(name)) nodeLines.set(name, { added: 0, removed: 0 });
+    nodeLines.get(name)[key] += 1;
   };
+  aligned.left.forEach((row) => {
+    if (row.type === "removed")
+      tally(previousOwners[row.lineNumber], "removed");
+  });
+  aligned.right.forEach((row) => {
+    if (row.type === "added") tally(currentOwners[row.lineNumber], "added");
+  });
+  return { totals, nodeLines, otherLines };
 }
 
 const STATUS_ORDER = {
@@ -497,7 +501,7 @@ export function classifySaveChanges({
   previousSnapshot = { nodes: [], connections: [] },
   currentSnapshot = { nodes: [], connections: [] },
   occurredAt = {},
-  derivesPorts = defaultDerivesPorts,
+  derivesPorts = noDerivedPorts,
 } = {}) {
   const options = { derivesPorts };
   const previous = toComparableSnapshot(previousSnapshot);
@@ -577,28 +581,17 @@ export function classifySaveChanges({
   const currentDoc = buildDefinitionDocument(current, options);
   const previousJson = definitionToJson(previousDoc);
   const currentJson = definitionToJson(currentDoc);
-  const totals = countLineChanges(previousJson, currentJson);
   const aligned = computeAlignedLineDiff(previousJson, currentJson);
-
-  const perNode = entries.map((entry) => {
-    const prevNode =
-      previous.nodes.find((node) => nodeName(node) === entry.name) || null;
-    const nextNode =
-      current.nodes.find((node) => nodeName(node) === entry.name) || null;
-    const prevJson = prevNode
-      ? definitionToJson(nodeDocument(previous, prevNode, options))
-      : "";
-    const nextJson = nextNode
-      ? definitionToJson(nodeDocument(current, nextNode, options))
-      : "";
-    const lines = countLineChanges(prevJson, nextJson);
-    return {
-      name: entry.name,
-      status: entry.status,
-      added: lines.added,
-      removed: lines.removed,
-    };
-  });
+  const { totals, nodeLines, otherLines } = attributeLineChanges(
+    aligned,
+    lineOwners(previousDoc),
+    lineOwners(currentDoc),
+  );
+  const perNode = entries.map((entry) => ({
+    name: entry.name,
+    status: entry.status,
+    ...(nodeLines.get(entry.name) || { added: 0, removed: 0 }),
+  }));
 
   return {
     entries,
@@ -609,6 +602,7 @@ export function classifySaveChanges({
     totals,
     aligned,
     perNode,
+    otherLines,
     hasBaseline: previous.nodes.length > 0 || previous.connections.length > 0,
   };
 }
