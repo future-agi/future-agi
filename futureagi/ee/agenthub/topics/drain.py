@@ -13,6 +13,13 @@ cost nothing.
 With ``lenses`` given (a new grouping on a live project), only those lenses'
 answers and vectors are merged into the stored readings; units without a
 reading are left to the sweep.
+
+A unit with no text to read is skipped, never read from nothing or from a
+preview, and counted under its reason (``SKIP_REASONS``): ``content_unavailable``
+when a root's full content could not be read (lost or corrupt trajectory
+items, the kill switch; the loader then gives it no text at all), and
+``no_text`` when the loader found no readable input or output. A skipped unit
+is not a failure: it does not hold the sweep's watermark.
 """
 
 from __future__ import annotations
@@ -48,6 +55,8 @@ VECTOR_DECIMALS = 4
 DATA_WINDOW = timedelta(days=31)
 _NONE_WORDS = ("", "none", "null")
 _TURN = re.compile(r"\[Turn (\d+)\]")
+CONTENT_UNAVAILABLE, NO_TEXT = "content_unavailable", "no_text"
+SKIP_REASONS = (CONTENT_UNAVAILABLE, NO_TEXT)
 
 
 def _now() -> datetime:
@@ -389,6 +398,34 @@ def _ready(unit_id, numbers, existing, config, now, reason) -> bool:
     return True
 
 
+def skip_reason(unit_text) -> str | None:
+    """Why a unit is not read: ``content_unavailable`` when a root's full
+    content could not be read, ``no_text`` when it has no readable text (or
+    the loader gave it none); None when it has text to read."""
+    if unit_text is None:
+        return NO_TEXT
+    if getattr(unit_text, "content_unavailable", False):
+        return CONTENT_UNAVAILABLE
+    if not str(getattr(unit_text, "content", "") or "").strip():
+        return NO_TEXT
+    return None
+
+
+def _count_skipped(totals: dict, skipped: dict[str, int], project, reason) -> None:
+    """Adds a batch's skipped units to the totals, by reason, and logs the
+    counts (never any unit text)."""
+    totals["skipped"] += sum(skipped.values())
+    by_reason = totals["skipped_reasons"]
+    for why, n in skipped.items():
+        by_reason[why] = by_reason.get(why, 0) + n
+    logger.info(
+        "topics_drain_units_skipped",
+        project_id=str(project.pk),
+        reason=reason,
+        **skipped,
+    )
+
+
 def _unit_data(project_id, unit, unit_ids, window):
     try:
         from tracer.services.topics import unit_data
@@ -444,13 +481,21 @@ def _drain_batch(
     from ee.agenthub.topics.discover import _retained, _retention_cutoff
 
     cutoff = _retention_cutoff(str(project.id))
-    ready = [
-        texts[unit_id]
-        for unit_id in batch
-        if unit_id in texts
-        and _retained(texts[unit_id], cutoff)
-        and _ready(unit_id, numbers.get(unit_id), existing, config, now, reason)
-    ]
+    ready: list = []
+    skipped: dict[str, int] = {}
+    for unit_id in batch:
+        if not _ready(unit_id, numbers.get(unit_id), existing, config, now, reason):
+            continue
+        unit_text = texts.get(unit_id)
+        # Before the retention check: a unit with no text has no arrival
+        # either, and would otherwise drop out as expired with no reason.
+        why = skip_reason(unit_text)
+        if why is not None:
+            skipped[why] = skipped.get(why, 0) + 1
+        elif _retained(unit_text, cutoff):
+            ready.append(unit_text)
+    if skipped:
+        _count_skipped(totals, skipped, project, reason)
     if not ready:
         return
     spend = Spend()
@@ -564,10 +609,12 @@ def drain_units(
     heartbeat=None,
 ) -> dict:
     """Reads, stores and sorts the units, BATCH at a time. Returns ``{read,
-    summarised, basic, failed, billed_credits, paused}``. A project whose
-    credits ran out is paused before the next batch (``paused``: True).
-    ``billing.CreditCheckUnavailable`` is raised for the caller to retry:
-    nothing is read unchecked."""
+    summarised, basic, failed, skipped, skipped_reasons, billed_credits,
+    paused}``: ``skipped`` counts the units with no text to read, and
+    ``skipped_reasons`` how many for each reason that occurred
+    (``SKIP_REASONS``). A project whose credits ran out is paused before the
+    next batch (``paused``: True). ``billing.CreditCheckUnavailable`` is
+    raised for the caller to retry: nothing is read unchecked."""
     from tracer.models.project import Project
     from tracer.models.topics import TopicConfig
     from tracer.services.topics import store
@@ -577,6 +624,8 @@ def drain_units(
         "summarised": 0,
         "basic": 0,
         "failed": 0,
+        "skipped": 0,
+        "skipped_reasons": {},
         "billed_credits": 0.0,
         "paused": False,
     }
@@ -647,6 +696,7 @@ def drain_units(
         read=totals["read"],
         basic=totals["basic"],
         failed=totals["failed"],
+        skipped=totals["skipped"],
         paused=totals["paused"],
     )
     return totals
