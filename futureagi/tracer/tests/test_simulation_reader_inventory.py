@@ -2223,6 +2223,20 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "_touched_survivor_map_subquery": _SURVIVOR_MAP,
         "latest_physical_span_rows_sql": _SESSION_OR_USER,
     },
+    "tracer.services.clickhouse.v2.retention": {
+        "execute": filed(
+            NOT_A_USER_READ,
+            why="operator trace retention command (manage.py ch_trace_retention)",
+        ),
+        "Planner._plan_partition": filed(
+            NOT_A_USER_READ,
+            why="operator trace retention command (manage.py ch_trace_retention)",
+        ),
+        "Planner._projects": filed(
+            NOT_A_USER_READ,
+            why="operator trace retention command (manage.py ch_trace_retention)",
+        ),
+    },
     "tracer.services.clickhouse.v2.saved_tags_writer": {
         "span_project_in_scope": filed(
             PROJECT_SET,
@@ -3552,6 +3566,7 @@ TOKEN_FILES = {
     "tracer/utils/eval.py": "verifies span trace project org parity across simulation projects as well",
     "tracer/views/observe_media.py": "collector media offload endpoint checks settings for any live project, simulation ones included",
     "ee/agenthub/insights/evidence.py": "Resolves simulation project ownership for legacy call recording keys.",
+    "tracer/services/clickhouse/v2/retention.py": "trace retention resolves every project's org, simulation ones included, so their expired traces are deleted too",
     "tracer/utils/pii_settings.py": "resolves name-wide PII redaction across all live projects including hidden simulation projects",
 }
 
@@ -3718,6 +3733,8 @@ def operator_tooling(module):
         or last == "oss_native_bootstrap"
         or module == "tracer.services.clickhouse.v2.backfill"
         or module == "tracer.services.clickhouse.v2.validate"
+        # Run only by manage.py ch_trace_retention.
+        or module == "tracer.services.clickhouse.v2.retention"
         or last.startswith("migrate_")
         # Enterprise operator scripts, run by hand inside the backend container.
         or module.startswith("ee.cloud.internal.scripts.")

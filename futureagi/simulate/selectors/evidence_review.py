@@ -14,6 +14,7 @@ from collections import Counter, defaultdict
 from typing import Any
 from uuid import UUID
 
+import structlog
 from django.db.models import Q
 from django.db.models.fields.json import KeyTextTransform
 
@@ -50,6 +51,8 @@ from tracer.models.project import Project
 from tracer.models.trace_error_analysis import TraceErrorGroup
 from tracer.selectors.observe_evidence import SourceKind, observe_evidence
 from tracer.utils.pii_scrubber import REDACTION_TOKENS
+
+logger = structlog.get_logger(__name__)
 
 # The turns a peek shows; the rest are counted.
 PEEK_TURNS = 6
@@ -553,13 +556,26 @@ def _tools(evidence, world: dict[str, Any]) -> list[dict[str, Any]]:
 def peek(project: Project, kind: SourceKind, source_id: str) -> dict[str, Any] | None:
     """One Observe source at a glance: its first turns and its tool calls,
     redacted. None when the project holds no such source."""
-    evidence = observe_evidence(project, kind, [source_id]).get(source_id)
+    try:
+        evidence = observe_evidence(project, kind, [source_id]).get(source_id)
+    except Exception as exc:  # noqa: BLE001 - Observe lookup errors map to 503
+        logger.warning(
+            "evidence_peek_source_unreadable",
+            project_id=str(project.id),
+            source_kind=str(kind),
+            error_type=type(exc).__name__,
+        )
+        raise HostedHarnessError(
+            "evidence_sources_unreadable",
+            "Could not read the source from Observe; try again",
+            status_code=503,
+        ) from exc
     if evidence is None:
         return None
-    turns = evidence.turns[:PEEK_TURNS]
+    turns = (evidence.turns or ())[:PEEK_TURNS]
     calls = evidence.tool_calls or ()
     texts = redacted_texts(
-        [turn.text for turn in turns] + [call.name for call in calls]
+        [turn.text or "" for turn in turns] + [call.name or "" for call in calls]
     )
     failed = any(call.failed for call in calls)
     return {
@@ -567,9 +583,11 @@ def peek(project: Project, kind: SourceKind, source_id: str) -> dict[str, Any] |
             {"role": turn.role, "text": text}
             for turn, text in zip(turns, texts[: len(turns)], strict=True)
         ],
-        "turns_more": len(evidence.turns) - len(turns) + evidence.turns_omitted,
+        "turns_more": max(
+            0, len(evidence.turns or ()) - len(turns) + (evidence.turns_omitted or 0)
+        ),
         "tool_calls": [
-            {"name": name, "failed": call.failed}
+            {"name": name, "failed": bool(call.failed)}
             for call, name in zip(calls, texts[len(turns) :], strict=True)
         ],
         # Observe never records the starting state.

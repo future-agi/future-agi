@@ -246,6 +246,8 @@ export default function SyntheticSummaryDrawer() {
     setOpenEditDrawer,
     setOpenConfirmEdit,
     failedToGenerateData,
+    setFailedToGenerateData,
+    setSyntheticGenerationError,
     openConfirmEdit,
   } = useEditSyntheticDataStore();
   const navigate = useNavigate();
@@ -253,6 +255,14 @@ export default function SyntheticSummaryDrawer() {
 
   const { data: tableData } = useQuery(
     getDatasetQueryOptions(dataset, 0, [], [], "", { enabled: false }),
+  );
+  const tableResult = tableData?.data?.result;
+  const generationFailed = Boolean(
+    failedToGenerateData ||
+      tableResult?.synthetic_dataset_status === "failed" ||
+      tableResult?.dataset_config?.synthetic_generation_status === "failed" ||
+      tableResult?.synthetic_dataset_error ||
+      tableResult?.dataset_config?.synthetic_generation_error,
   );
 
   const { data, isLoading } = useQuery({
@@ -274,6 +284,8 @@ export default function SyntheticSummaryDrawer() {
       return axios.put(endpoints.develop.updateSyntheticDataset(dataset), body);
     },
     onSuccess: (res) => {
+      setFailedToGenerateData(false);
+      setSyntheticGenerationError(null);
       refreshGrid?.();
       setOpenSummaryDrawer(false);
       enqueueSnackbar(res?.data?.result?.message || "Dataset updated", {
@@ -363,7 +375,7 @@ export default function SyntheticSummaryDrawer() {
             justifyContent={"flex-end"}
             gap={2}
           >
-            <ShowComponent condition={Boolean(failedToGenerateData)}>
+            <ShowComponent condition={generationFailed}>
               <Button
                 disabled={isUpdating || !data}
                 onClick={handleRegenerate}

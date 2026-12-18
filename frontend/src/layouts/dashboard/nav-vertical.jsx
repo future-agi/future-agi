@@ -20,7 +20,6 @@ import GatewayRailScroll from "src/sections/gateway/shell/GatewayRailScroll";
 
 import { NAV } from "../config-layout";
 import {
-  useNavData,
   useNavUpgradeData,
   useNavSettingsData,
   useNavDashBoardData,
@@ -30,18 +29,31 @@ import {
 import WorkspaceSwitcher from "./WorkspaceSwitcher/WorkspaceSwitcher";
 import { useSettingsOpen, syncSettingsOpen } from "./states";
 
-import { Button, Typography } from "@mui/material";
+import { Button, IconButton, Typography } from "@mui/material";
+import { useShellNavData } from "./useShellNavData";
+import SearchCommandsButton from "src/sections/common/CommandPalette/SearchCommandsButton";
 import SVGColor from "src/components/svg-color";
 import { useNavigate } from "react-router";
 
 // ----------------------------------------------------------------------
 
-export default function NavVertical({ openNav, onCloseNav, temporary = false }) {
+const PANEL_LIST_SX = {
+  flex: 1,
+  minHeight: 0,
+  overflowX: "hidden",
+  overflowY: "auto",
+};
+
+export default function NavVertical({
+  openNav,
+  onCloseNav,
+  temporary = false,
+}) {
   const { user } = useAuthContext();
   const pathname = usePathname();
   const lgUp = useResponsive("up", "md");
   const navigate = useNavigate();
-  const navData = useNavData();
+  const navData = useShellNavData();
   const navUpgradeData = useNavUpgradeData();
   const navSettingsData = useNavSettingsData();
   const navDashboardData = useNavDashBoardData();
@@ -55,6 +67,11 @@ export default function NavVertical({ openNav, onCloseNav, temporary = false }) 
   );
   const activeWorkspaceId = wsMatch ? wsMatch[1] : null;
   const workspaceNav = useWorkspaceSettingsNav(activeWorkspaceId);
+  const navSlotProps = {
+    currentRole: user?.role,
+    gap: 0,
+    ...(!lgUp && { rowHeight: 44 }),
+  };
 
   const previousPath = useRef(pathname);
   useEffect(() => {
@@ -74,9 +91,12 @@ export default function NavVertical({ openNav, onCloseNav, temporary = false }) 
 
   const renderContent = (
     <Box
+      component="nav"
+      id="dashboard-navigation"
+      aria-label="Main navigation"
       sx={{
         height: 1,
-        width: NAV.W_VERTICAL - 40,
+        width: 1,
         position: "relative",
         overflow: "hidden",
         display: "flex",
@@ -95,15 +115,35 @@ export default function NavVertical({ openNav, onCloseNav, temporary = false }) 
           pt: "8px",
         }}
       >
-        <NavBrandRow showCollapse={!temporary && lgUp} />
+        <Stack
+          direction="row"
+          alignItems="center"
+          justifyContent="space-between"
+        >
+          <NavBrandRow showCollapse={!temporary && lgUp} />
+          {(temporary || !lgUp) && (
+            <IconButton
+              aria-label="Close navigation"
+              onClick={onCloseNav}
+              size="small"
+              sx={{ mr: 0.5 }}
+            >
+              <SVGColor
+                src="/assets/icons/custom/lucide--x.svg"
+                width={18}
+                height={18}
+              />
+            </IconButton>
+          )}
+        </Stack>
         <WorkspaceSwitcher />
+        <Box sx={{ flexShrink: 0, pt: "12px" }}>
+          <SearchCommandsButton />
+        </Box>
         {!onGateway && (
           <NavSectionVertical
             data={navDashboardData}
-            slotProps={{
-              currentRole: user?.role,
-              gap: 0,
-            }}
+            slotProps={navSlotProps}
           />
         )}
       </Stack>
@@ -127,13 +167,7 @@ export default function NavVertical({ openNav, onCloseNav, temporary = false }) 
               },
             }}
           >
-            <NavSectionVertical
-              data={navData}
-              slotProps={{
-                currentRole: user?.role,
-                gap: 0,
-              }}
-            />
+            <NavSectionVertical data={navData} slotProps={navSlotProps} />
           </Scrollbar>
         </Box>
       )}
@@ -217,13 +251,10 @@ export default function NavVertical({ openNav, onCloseNav, temporary = false }) 
                 {workspaceNav.name}
               </Typography>
             </Box>
-            <Box sx={{ flex: 1, overflow: "hidden" }}>
+            <Box sx={PANEL_LIST_SX}>
               <NavSectionVertical
                 data={workspaceNav.data}
-                slotProps={{
-                  currentRole: user?.role,
-                  gap: 0,
-                }}
+                slotProps={navSlotProps}
                 sx={{
                   paddingTop: 1,
                 }}
@@ -265,13 +296,10 @@ export default function NavVertical({ openNav, onCloseNav, temporary = false }) 
                 </Button>
               </Box>
             </Box>
-            <Box sx={{ flex: 1, overflow: "hidden" }}>
+            <Box sx={PANEL_LIST_SX}>
               <NavSectionVertical
                 data={navSettingsData}
-                slotProps={{
-                  currentRole: user?.role,
-                  gap: 0,
-                }}
+                slotProps={navSlotProps}
                 sx={{
                   paddingTop: 1.5,
                 }}
