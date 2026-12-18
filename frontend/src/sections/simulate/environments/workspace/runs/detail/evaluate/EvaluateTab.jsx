@@ -292,18 +292,22 @@ export default function EvaluateTab({
 
       {/* ── ask, or read the answers ── */}
       <Box sx={{ minWidth: 0 }}>
-        <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 2.5 }}>
-          {/* A saved result open: no tab is showing, so either opens. */}
-          <SegmentedTabs
-            value={isComposing ? mode : false}
-            onChange={(_, value) =>
-              (!isComposing || value !== mode) && compose(null, value)
-            }
+        {isComposing && (
+          <Stack
+            direction="row"
+            alignItems="center"
+            spacing={1}
+            sx={{ mb: 2.5 }}
           >
-            <Tab value={MODES.ASK} label="Ask a question" />
-            <Tab value={MODES.EVALUATION} label="Use an evaluation" />
-          </SegmentedTabs>
-        </Stack>
+            <SegmentedTabs
+              value={mode}
+              onChange={(_, value) => value !== mode && compose(null, value)}
+            >
+              <Tab value={MODES.ASK} label="Ask a question" />
+              <Tab value={MODES.EVALUATION} label="Use an evaluation" />
+            </SegmentedTabs>
+          </Stack>
+        )}
 
         {isComposing ? (
           isLoading ? null : mode === MODES.EVALUATION ? (
