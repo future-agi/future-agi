@@ -5,7 +5,7 @@ import { ConfirmDialog } from "src/components/custom-dialog";
 import Iconify from "src/components/iconify";
 import { MOVABLE_PIECES } from "src/api/simulate-environments/versions";
 import { VERSIONS_COPY } from "../workspace.constants";
-import { named } from "../agents/agentVersionStatus";
+import { named, numbered } from "../agents/agentVersionStatus";
 
 const COPY = VERSIONS_COPY.makeDefault;
 
@@ -60,7 +60,7 @@ export default function MakeDefaultConfirm({
               ? COPY.rollBack.pending
               : COPY.rollBack.confirm(
                   COPY.rollBack.shortPieces[shown.current.piece],
-                  label,
+                  numbered(shown.current.version),
                 )
             : pending
               ? COPY.pending

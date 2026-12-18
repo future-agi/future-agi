@@ -18,7 +18,7 @@ import {
   useEnvironmentVersions,
   useMoveDefault,
 } from "src/api/simulate-environments/versions";
-import { named } from "./agents/agentVersionStatus";
+import { named, numbered } from "./agents/agentVersionStatus";
 import {
   REVIEW_COPY,
   VERSIONS_COPY,
@@ -275,7 +275,7 @@ export default function EnvVersionPin({ env, onHistory, onReview }) {
                     }
                     sx={{ mt: 0.75 }}
                   >
-                    {pin.rollBack(named(v))}
+                    {pin.rollBack(numbered(v))}
                   </Button>
                 </ViewerLock>
               )}
