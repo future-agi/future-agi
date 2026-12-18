@@ -24,6 +24,7 @@ from ee.usage.exceptions import UsageLimitExceeded
 from ee.usage.schemas.events import CheckResult
 from ee.usage.services.balance_cache import ERROR_CODE as BALANCE_EXHAUSTED
 from ee.usage.services.balance_cache import EXHAUSTED_REASON, FROZEN_REASONS
+from model_hub.utils import composite_execution
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tfc.utils.email_unsubscribe import CATEGORY_LABELS, EVAL_BLOCKED_BY_PLAN
@@ -229,6 +230,68 @@ class TestClassificationUnit:
         assert classify_eval_logger_block(reason_only) is None
         assert classify_eval_logger_block(partial) is None
         assert classify_eval_logger_block(non_plan) is None
+
+    def test_composite_child_refused_by_api_call_log_records_status_code(self):
+        child = SimpleNamespace(id=uuid.uuid4(), name="Toxicity")
+        link = SimpleNamespace(order=0)
+        children = {}
+        with (
+            patch.object(
+                composite_execution, "resolve_child_binding", return_value=({}, None)
+            ),
+            patch("model_hub.views.utils.evals.run_eval_func") as run_eval,
+        ):
+            for status in ("rate_limited", "insufficient_credits"):
+                run_eval.side_effect = ValueError("API call not allowed : ", status)
+                children[status] = composite_execution._execute_child(
+                    child_template=child,
+                    link=link,
+                    weight=1.0,
+                    mapping={},
+                    config={},
+                    model=None,
+                    org=None,
+                    workspace=None,
+                    input_data_types={},
+                    row_context=None,
+                    span_context=None,
+                    trace_context=None,
+                    session_context=None,
+                    call_context=None,
+                    error_localizer=False,
+                    source="eval_task",
+                    resolved_version=None,
+                )
+
+        rate_limited = children["rate_limited"]
+        credits = children["insufficient_credits"]
+        assert (rate_limited.status, rate_limited.error, rate_limited.reason) == (
+            "failed",
+            "rate_limited",
+            RATE_LIMIT_MESSAGE,
+        )
+        assert (credits.status, credits.error, credits.reason) == (
+            "failed",
+            "insufficient_credits",
+            CREDITS_MESSAGE,
+        )
+
+        def composite(*results):
+            return _entry(
+                status=EvalEntryStatus.COMPLETED,
+                error=False,
+                error_message=None,
+                output_metadata={"children": [r.model_dump() for r in results]},
+            )
+
+        assert (
+            classify_eval_logger_block(composite(rate_limited, rate_limited))
+            == EvalBlockCause.RATE_LIMIT
+        )
+        assert (
+            classify_eval_logger_block(composite(credits))
+            == EvalBlockCause.INSUFFICIENT_CREDITS
+        )
 
     def test_non_plan_limit_errors_are_not_classified(self):
         for text in NON_PLAN_LIMIT_TEXTS:

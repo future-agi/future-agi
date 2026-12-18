@@ -43,7 +43,11 @@ from tfc.routers import force_primary, primary_required
 from tfc.temporal import temporal_activity
 from tfc.utils.case import to_camel_case, to_snake_case
 from tfc.utils.error_codes import UsageLimitDeclined, get_error_for_api_status
-from tfc.utils.evaluation_denials import DENIAL_CODE_KEY, EvaluationDenied
+from tfc.utils.evaluation_denials import (
+    DENIAL_CODE_KEY,
+    EvaluationDenied,
+    api_call_refusal_status,
+)
 from tracer.models.custom_eval_config import CustomEvalConfig, EvalOutputType
 from tracer.models.eval_task import EvalTask
 from tracer.models.observation_span import (
@@ -2465,32 +2469,10 @@ def _run_failure_text(error: BaseException) -> str:
         return str(error)
     if isinstance(error, (UsageLimitDeclined, EvaluationDenied)):
         return str(error)
-    status = _api_call_refusal_status(error)
+    status = api_call_refusal_status(error)
     if status is not None:
         return str(get_error_for_api_status(status))
     return failed_evaluation_reason(error)
-
-
-_PLAN_REFUSAL_STATUSES = frozenset(
-    {
-        APICallStatusChoices.RATE_LIMITED.value,
-        APICallStatusChoices.INSUFFICIENT_CREDITS.value,
-    }
-)
-
-
-def _api_call_refusal_status(error: BaseException) -> str | None:
-    """The plan refusal status of an ``API call not allowed`` error, or None."""
-    if (
-        isinstance(error, ValueError)
-        and len(error.args) > 1
-        and isinstance(error.args[0], str)
-        and error.args[0].startswith("API call not allowed")
-    ):
-        status = str(error.args[1]).lower()
-        if status in _PLAN_REFUSAL_STATUSES:
-            return status
-    return None
 
 
 def _denial_metadata(error: BaseException | str) -> dict[str, str]:
@@ -2501,7 +2483,7 @@ def _denial_metadata(error: BaseException | str) -> dict[str, str]:
     elif isinstance(error, UsageLimitDeclined):
         code = error.error_code
     elif isinstance(error, BaseException):
-        code = _api_call_refusal_status(error)
+        code = api_call_refusal_status(error)
     return {DENIAL_CODE_KEY: code} if code else {}
 
 
