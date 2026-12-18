@@ -344,6 +344,47 @@ def _cross(project, lens, other_lens, window, unit_ids) -> dict:
     return {(str(r["topic_id"]), str(r["other"])): int(r["n"]) for r in rows}
 
 
+class _WantReads:
+    """What the peaks and "mix changed" cards read of What users want, read
+    once for both: the units sorted into a topic of each grouping, and the
+    want topics' counts with their resolution rate. Those counts are the
+    want Topics list's own grouped read (no users), so they come from its
+    copy when the list was read on this window (``analytics.shared_read``)."""
+
+    def __init__(self, project, lens, window, unit_ids):
+        self.project = project
+        self.lens = lens
+        self.window = window
+        self.unit_ids = unit_ids
+        self._cross = None
+        self._rows = None
+
+    def cross(self) -> dict:
+        if self._cross is None:
+            self._cross = _cross(
+                self.project, self.lens, "want", self.window, self.unit_ids
+            )
+        return self._cross
+
+    def rows(self) -> dict:
+        if self._rows is None:
+            stamp = analytics.data_stamp(
+                analytics._latest_read(self.project),
+                analytics._taxonomy_version(self.project, "want"),
+                analytics.topics_stamp(self.project, "want"),
+            )
+            self._rows = analytics.topic_aggregates(
+                self.project,
+                "want",
+                window=self.window,
+                unit_ids=self.unit_ids,
+                measure_id="resolution_rate",
+                with_users=False,
+                _stamp=stamp,
+            )
+        return self._rows
+
+
 def _cheaper_model(project, lens, topic_id, window, unit_ids, resolution, cost):
     """The cheapest model that already serves the topic at its resolution
     (within 2 points) on 30+ units: {"model", "cost", "n", "resolution"}
@@ -572,6 +613,8 @@ def _cards_body(
     # A worse change is a drop where higher is better, else a rise.
     move = "drop" if hib else "rise"
     start, end = window
+    # Peaks and "mix changed" read What users want: once, for both.
+    want_reads = _WantReads(project, lens, window, unit_ids)
 
     # The window's units and the measure over them, read once and kept beside
     # the Topics list's (whose read is the same).
@@ -1000,19 +1043,12 @@ def _cards_body(
 
     # Peaks: a topic that over-indexes on one request (falls short, generic).
     def peaks():
-        cross = _cross(project, lens, "want", window, unit_ids)
+        cross = want_reads.cross()
         if not cross:
             return
         # Only the want topics' sizes: no users (a distinct count costs more
         # than the rest of the read).
-        want_rows = analytics.topic_aggregates(
-            project,
-            "want",
-            window=window,
-            unit_ids=unit_ids,
-            measure_id=None,
-            with_users=False,
-        )
+        want_rows = want_reads.rows()
         want_names = {
             str(t.id): t.name
             for t in Topic.objects.filter(
@@ -1160,9 +1196,7 @@ def _cards_body(
                 )
             take(kind)
     else:
-        _mix_changed(
-            candidates, project, lens, window, unit_ids, start, measure_id, words
-        )
+        _mix_changed(candidates, project, lens, start, want_reads)
         take("regression", GENERIC_DROPS)
         peaks()
         take("peaks", GENERIC_PEAKS)
@@ -1282,7 +1316,7 @@ def _concentration_cards(
         )
 
 
-def _mix_changed(candidates, project, lens, window, unit_ids, start, measure_id, words):
+def _mix_changed(candidates, project, lens, start, want_reads: _WantReads):
     """Generic drops caused by a new request joining the topic: a want topic
     first seen in the window that is 10%+ of the topic's units."""
     drops = candidates.get("regression") or []
@@ -1301,15 +1335,8 @@ def _mix_changed(candidates, project, lens, window, unit_ids, start, measure_id,
     }
     if not new_want:
         return
-    cross = _cross(project, lens, "want", window, unit_ids)
-    want_rows = analytics.topic_aggregates(
-        project,
-        "want",
-        window=window,
-        unit_ids=unit_ids,
-        measure_id="resolution_rate",
-        with_users=False,
-    )
+    cross = want_reads.cross()
+    want_rows = want_reads.rows()
     for candidate in drops:
         tid = candidate["topic_id"]
         n = candidate.get("_n") or sum(v for (t, _), v in cross.items() if t == tid)
