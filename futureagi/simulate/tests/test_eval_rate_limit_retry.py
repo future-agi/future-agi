@@ -8,13 +8,13 @@ from unittest.mock import MagicMock, patch
 from uuid import uuid4
 
 import pytest
-from agentic_eval.core_evals.fi_utils.exceptions import EvalConfigError
 from django.utils import timezone
+
+from agentic_eval.core_evals.fi_utils.exceptions import EvalConfigError
 from model_hub.models.choices import StatusType
+from simulate.services import test_executor as te
 from tfc.utils.error_codes import UsageLimitDeclined
 from tfc.utils.evaluation_denials import EvaluationDenied, EvaluationRateLimited
-
-from simulate.services import test_executor as te
 
 
 def _make_fake_call_and_config():

@@ -700,7 +700,7 @@ def _is_rate_limit_error(exc: BaseException) -> bool:
         return True
     if type(exc).__name__ == "RateLimitError":
         return True
-    return get_usage_error_code(exc) == "RATE_LIMITED"
+    return bool(get_usage_error_code(exc) == "RATE_LIMITED")
 
 
 def _extract_rate_limit_retry_after(exc: BaseException) -> float | None:
@@ -710,7 +710,7 @@ def _extract_rate_limit_retry_after(exc: BaseException) -> float | None:
     if isinstance(exc, EvaluationRateLimited):
         reset_at = _parse_reset_at(exc.details.get("reset_at"))
         if reset_at is not None:
-            wait = (reset_at - timezone.now()).total_seconds()
+            wait = float((reset_at - timezone.now()).total_seconds())
             if 0 < wait <= _EVAL_RATE_LIMIT_MAX_BACKOFF_SECONDS:
                 return wait
     response = getattr(exc, "response", None)
@@ -731,14 +731,14 @@ def _rate_limit_backoff_seconds(
     attempt: int, *, retry_after: float | None = None
 ) -> float:
     """Compute bounded exponential backoff with jitter for a rate-limited judge call."""
-    base = min(
+    base: float = min(
         _EVAL_RATE_LIMIT_MAX_BACKOFF_SECONDS,
         _EVAL_RATE_LIMIT_BASE_DELAY_SECONDS * (2**attempt),
     )
     if retry_after is not None and retry_after > 0:
         base = min(_EVAL_RATE_LIMIT_MAX_BACKOFF_SECONDS, max(base, retry_after))
     jitter = random.uniform(0.0, min(1.0, base * 0.5))
-    return min(_EVAL_RATE_LIMIT_MAX_BACKOFF_SECONDS, base + jitter)
+    return float(min(_EVAL_RATE_LIMIT_MAX_BACKOFF_SECONDS, base + jitter))
 
 
 class TestExecutor:
