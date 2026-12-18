@@ -1067,3 +1067,50 @@ def test_hydrate_ref_prefixes_whitespace_ref_project_id_blocked():
     )
     assert items.queries == 0
     assert out[0].state == th.CONTENT_MISSING
+
+
+def test_hydrate_session_page_rows_org_scope_hydrates_authorized_and_blocks_other():
+    from tracer.services.clickhouse.v2.query_builders.session_list import (
+        SESSION_MESSAGES_UNAVAILABLE_KEY,
+        hydrate_session_page_rows,
+    )
+
+    ref_a, items_a = _make_project_ref(PROJECT, "org-project-a-message")
+    ref_b, items_b = _make_project_ref(THIRD_PROJECT, "org-project-b-message")
+    ref_other, items_other = _make_project_ref(OTHER_PROJECT, "foreign-org-secret")
+    items = _Items({**items_a, **items_b, **items_other})
+
+    rows = [
+        {"session_id": "s-a", "first_message": ref_a},
+        {"session_id": "s-b", "first_message": ref_b},
+        {"session_id": "s-other", "first_message": ref_other},
+    ]
+    hydrate_session_page_rows(
+        rows,
+        items,
+        state=TrajectoryReadState.READY,
+        surface="session_list",
+        project_id=None,
+        project_ids=[PROJECT, THIRD_PROJECT],
+    )
+    assert items.queries == 2
+    assert "org-project-a-message" in rows[0]["first_message"]
+    assert SESSION_MESSAGES_UNAVAILABLE_KEY not in rows[0]
+    assert "org-project-b-message" in rows[1]["first_message"]
+    assert SESSION_MESSAGES_UNAVAILABLE_KEY not in rows[1]
+    assert "foreign-org-secret" not in rows[2]["first_message"]
+    assert rows[2][SESSION_MESSAGES_UNAVAILABLE_KEY] == ["first_message"]
+
+    # Empty org project list still fails closed with zero items queries.
+    empty_items = _Items(items_a)
+    empty_rows = [{"session_id": "s-empty", "first_message": ref_a}]
+    hydrate_session_page_rows(
+        empty_rows,
+        empty_items,
+        state=TrajectoryReadState.READY,
+        surface="session_list",
+        project_id=None,
+        project_ids=[],
+    )
+    assert empty_items.queries == 0
+    assert empty_rows[0][SESSION_MESSAGES_UNAVAILABLE_KEY] == ["first_message"]
