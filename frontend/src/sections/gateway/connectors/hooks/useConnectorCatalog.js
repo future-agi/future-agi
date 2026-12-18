@@ -28,7 +28,6 @@ import { MY_CONNECTIONS_QUERY_KEY } from "./useMyConnections";
 import { recordAppliedCatalogAdd } from "./useAppliedCatalogReadiness";
 import { withOAuthSwitchRead } from "./useMCPSwitch";
 import { mcpSwitch } from "../mcp-turn-on";
-import { enrichFallbackCatalogApp } from "../managed-pricing";
 import { registerCatalogHostSelectors } from "../tool-router-client";
 
 // The connector catalog API and the MCP credential vault. The
@@ -45,7 +44,10 @@ async function fetchCatalog({ onPartial, signal } = {}) {
   const fetchPage = async (page) => {
     const config = { params: { limit: PAGE_SIZE, page } };
     if (signal) config.signal = signal;
-    const { data } = await axios.get(endpoints.gateway.connectorCatalog, config);
+    const { data } = await axios.get(
+      endpoints.gateway.connectorCatalog,
+      config,
+    );
     return data;
   };
 
@@ -53,7 +55,7 @@ async function fetchCatalog({ onPartial, signal } = {}) {
   if (signal?.aborted) {
     return { apps: [], catalog: first.catalog || null };
   }
-  const apps = [...(first.results || []).map(enrichFallbackCatalogApp)];
+  const apps = [...(first.results || [])];
   let catalog = first.catalog || null;
   registerCatalogHostSelectors(apps);
 
@@ -81,7 +83,7 @@ async function fetchCatalog({ onPartial, signal } = {}) {
       const responses = await Promise.all(batch.map((p) => fetchPage(p)));
       if (signal?.aborted) break;
       for (const data of responses) {
-        const pageApps = (data.results || []).map(enrichFallbackCatalogApp);
+        const pageApps = data.results || [];
         apps.push(...pageApps);
         registerCatalogHostSelectors(pageApps);
         catalog = data.catalog || catalog;
@@ -98,11 +100,15 @@ async function fetchCatalog({ onPartial, signal } = {}) {
     if (signal?.aborted) break;
     const data = await fetchPage(page);
     if (signal?.aborted) break;
-    const pageApps = (data.results || []).map(enrichFallbackCatalogApp);
+    const pageApps = data.results || [];
     apps.push(...pageApps);
     registerCatalogHostSelectors(pageApps);
     catalog = data.catalog || catalog;
-    if (!data.next || (Number.isInteger(data.total_pages) && page >= data.total_pages)) break;
+    if (
+      !data.next ||
+      (Number.isInteger(data.total_pages) && page >= data.total_pages)
+    )
+      break;
     onPartial?.({ apps: [...apps], catalog, _partial: true });
   }
   return { apps, catalog, _partial: false };
@@ -174,12 +180,18 @@ export function useConnectorCatalog({
   });
 
   if (!catalog || !enabled) {
-    return { ...query, data: undefined, isLoadingMore: false, isComplete: false };
+    return {
+      ...query,
+      data: undefined,
+      isLoadingMore: false,
+      isComplete: false,
+    };
   }
   const partialData =
     progressive && progressive.keySig === keySig ? progressive.data : undefined;
   const data = query.data ?? partialData;
-  const isPartial = Boolean(data?._partial) || Boolean(partialData && !query.data);
+  const isPartial =
+    Boolean(data?._partial) || Boolean(partialData && !query.data);
   return {
     ...query,
     data,
@@ -225,8 +237,11 @@ export function useConnectorCatalogSearch({
     queryFn: async ({ signal }) => {
       const config = { params: { limit: PAGE_SIZE, page: 1, q: debounced } };
       if (signal) config.signal = signal;
-      const { data } = await axios.get(endpoints.gateway.connectorCatalog, config);
-      const apps = (data.results || []).map(enrichFallbackCatalogApp);
+      const { data } = await axios.get(
+        endpoints.gateway.connectorCatalog,
+        config,
+      );
+      const apps = data.results || [];
       registerCatalogHostSelectors(apps);
       return { apps, catalog: data.catalog || null };
     },
@@ -332,7 +347,9 @@ function useSubmitAdd(gatewayId, onResult, setPending) {
   return useCallback(
     async (appId, body) => {
       if (typeof endpoints.gateway?.connectorAdd !== "function") {
-        throw new Error("Connector catalog routes are not available on this deployment.");
+        throw new Error(
+          "Connector catalog routes are not available on this deployment.",
+        );
       }
       try {
         const { data } = await axios.post(
