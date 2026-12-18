@@ -57,6 +57,9 @@ _PG_TYPES = {
     "surface_measurement_status": "varchar(32) NULL",
     "next_attempt_at": "timestamptz NULL",
     "upstream_wait": "jsonb NULL",
+    "folder_id": "uuid NULL",
+    "value_updated_at": "timestamptz NULL",
+    "failure_reason": "text NULL",
     "target_speaks_first": "boolean NULL",
     "prompt_tokens": "integer NULL",
     "pass_rate": "numeric(5,2) NULL",
@@ -422,6 +425,8 @@ def test_fresh_install_creates_peerdb_shaped_tables_and_all_dependents(pg, ch, c
         "cdc_003_agent_definition_fields.sql",
         "cdc_004_call_execution_fields.sql",
         "cdc_005_eval_logger_retry_fields.sql",
+        "cdc_006_datasets_experiments_v2_fields.sql",
+        "cdc_007_dataset_status_and_failure_reason.sql",
     }
     assert [e for e in ch.events if e[0] == "ADD"] == [
         ("ADD", "usage_apicalllog", column) for _, column in DERIVED
@@ -431,6 +436,8 @@ def test_fresh_install_creates_peerdb_shaped_tables_and_all_dependents(pg, ch, c
             "cdc_003_agent_definition_fields.sql",
             "cdc_004_call_execution_fields.sql",
             "cdc_005_eval_logger_retry_fields.sql",
+            "cdc_006_datasets_experiments_v2_fields.sql",
+            "cdc_007_dataset_status_and_failure_reason.sql",
         )
         for table, col in upgrade.MIGRATIONS[name]
     ]
@@ -513,6 +520,35 @@ def test_install_type_mismatch_leaves_peerdb_capture_and_destination_untouched(
 
     with pytest.raises(
         core.BootstrapError, match=r"simulate_agent_definition\.production_project_id"
+    ):
+        _install(pg, ch, config, takeover_peerdb=True)
+
+    assert cdc.peerdb_objects(pg, ch) == before
+    assert not cdc._outbox_exists(pg)
+    assert ch.writes == writes and not ch.versions and not ch.insert_log
+
+
+def test_call_execution_status_mismatch_leaves_peerdb_capture_and_destination_untouched(
+    pg, ch, config
+):
+    # cdc_004 adds a nullable String; a NOT NULL source column maps to String,
+    # which the packaged ADD would not reproduce.
+    pg.execute(
+        "UPDATE simulate_call_execution SET surface_measurement_status = 'measured'"
+        " WHERE surface_measurement_status IS NULL"
+    )
+    pg.execute(
+        "ALTER TABLE simulate_call_execution ALTER COLUMN surface_measurement_status "
+        "SET NOT NULL"
+    )
+    pg.execute("CREATE PUBLICATION peerflow_pub_fi_cdc FOR TABLE tracer_trace")
+    before = cdc.peerdb_objects(pg, ch)
+    assert before["publications"] == ["peerflow_pub_fi_cdc"]
+    writes = list(ch.writes)
+
+    with pytest.raises(
+        core.BootstrapError,
+        match=r"simulate_call_execution\.surface_measurement_status",
     ):
         _install(pg, ch, config, takeover_peerdb=True)
 

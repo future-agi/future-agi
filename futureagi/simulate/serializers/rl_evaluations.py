@@ -4,6 +4,7 @@ only once terminal); the split is not a field."""
 
 from rest_framework import serializers
 
+from simulate.credential_validation import STORED_PREFIX_ERROR, has_encrypted_prefix
 from simulate.serializers.rl_runs import RlReleaseRefSerializer
 
 
@@ -14,6 +15,11 @@ class RlEvaluationPolicySerializer(serializers.Serializer):
     base_url = serializers.CharField(max_length=2048)
     api_key = serializers.CharField(write_only=True, trim_whitespace=True)
     model = serializers.CharField(required=False, allow_blank=True, max_length=200)
+
+    def validate_api_key(self, value):
+        if has_encrypted_prefix(value):
+            raise serializers.ValidationError(STORED_PREFIX_ERROR)
+        return value
 
     def to_internal_value(self, data):
         if isinstance(data, dict) and set(data) - set(self.fields):

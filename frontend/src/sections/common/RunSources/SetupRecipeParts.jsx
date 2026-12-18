@@ -53,7 +53,9 @@ export function TryNoKeysLine({ command, onCopied, onSampleRows, nRows }) {
         <Button
           size="small"
           onClick={onSampleRows}
-          startIcon={<Iconify icon="mdi:download-outline" width={14} />}
+          startIcon={
+            <Iconify icon="solar:download-minimalistic-linear" width={14} />
+          }
           data-testid="download-sample-rows-top"
           sx={{ typography: "s2", px: 0.5, color: "text.secondary" }}
         >
@@ -108,14 +110,14 @@ export function CopyAllSetupBlock({ recipe, wrap, onCopied }) {
             placement="top"
           >
             <IconButton
+              size="small"
               onClick={() => setShown((v) => !v)}
               aria-label={shown ? "Hide the keys" : "Show the keys"}
               aria-pressed={shown}
               data-testid="copy-all-reveal-keys"
-              sx={{ width: 28, height: 28 }}
             >
               <Iconify
-                icon={shown ? "mdi:eye-off-outline" : "mdi:eye-outline"}
+                icon={shown ? "solar:eye-closed-linear" : "solar:eye-linear"}
                 width={16}
               />
             </IconButton>

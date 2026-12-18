@@ -69,7 +69,7 @@ func anthropicToolUseFromResponse(t *testing.T, resp *geminiResponse, stream boo
 	chunks <- *chunk
 	chunks <- models.StreamChunk{Choices: []models.StreamChoice{{FinishReason: &finish}}}
 	close(chunks)
-	events, errs := anthropicwire.New().StreamEventsFromCanonical(context.Background(), chunks)
+	events, errs := anthropicwire.New().StreamEventsFromCanonical(context.Background(), nil, chunks)
 	var blocks []wireBlock
 	for frame := range events {
 		for _, line := range strings.Split(string(frame), "\n") {

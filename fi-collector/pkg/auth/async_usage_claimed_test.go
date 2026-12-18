@@ -46,13 +46,6 @@ func assertClaimedWritten(t *testing.T, rdb *redis.Client, mr *miniredis.Minired
 	if !mr.Exists(key) || mr.TTL(key) != claim.TTL {
 		t.Fatalf("claim exists=%v ttl=%s, want ttl %s", mr.Exists(key), mr.TTL(key), claim.TTL)
 	}
-	counterKey := ObserveIngestKey(goldenOrg, time.Now().UTC())
-	if gotCounter, err := mr.Get(counterKey); err != nil || gotCounter != "10000" {
-		t.Fatalf("ingest counter %s = %q (%v), want 10000", counterKey, gotCounter, err)
-	}
-	if ttl := mr.TTL(counterKey); ttl != observeIngestCounterTTL {
-		t.Fatalf("ingest counter %s ttl %s, want %s", counterKey, ttl, observeIngestCounterTTL)
-	}
 }
 
 // TestBufferedClaimedEventWrittenWhenQueueFull: with the worker's queue full,

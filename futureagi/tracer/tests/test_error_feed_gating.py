@@ -157,6 +157,7 @@ class TestTwoTierGating:
             "protect",
             "instant_eval",
             "insights",
+            "topics",
             "fix_my_agent",
             "audit_logs",
             "scim",
@@ -178,7 +179,10 @@ class TestTwoTierGating:
 
         # Jev is Community (open off-cloud); Error Feed, Instant eval,
         # Insights, Epoch, managed AI, and Enterprise security/governance/
-        # privacy/retention features are Enterprise-only off-cloud.
+        # privacy/retention features are Enterprise-only off-cloud. Topics is
+        # entitled as part of Insights, so it is Enterprise-only too: unlocked,
+        # it would run free off-cloud while the Insights grant that opens it
+        # stays locked.
         assert OSS_LOCKED_FEATURES == frozenset(
             {
                 "falcon_ai",
@@ -187,6 +191,7 @@ class TestTwoTierGating:
                 "error_feed",
                 "instant_eval",
                 "insights",
+                "topics",
                 "fix_my_agent",
                 "audit_logs",
                 "scim",

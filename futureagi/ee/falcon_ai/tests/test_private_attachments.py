@@ -20,12 +20,12 @@ SYNTHETIC_PNG = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDRfake-png-bytes"
 
 class _FakeObjectResponse:
     def __init__(self, payload: bytes):
-        self._payload = payload
+        self._stream = io.BytesIO(payload)
         self.closed = False
         self.released = False
 
-    def read(self) -> bytes:
-        return self._payload
+    def read(self, amt: int = -1) -> bytes:
+        return self._stream.read(amt)
 
     def close(self) -> None:
         self.closed = True
@@ -175,7 +175,7 @@ class TestPrivateFalconAttachments:
         assert owner_resp.status_code == 200
         assert owner_resp.content == SYNTHETIC_PDF
         assert owner_resp["Content-Type"] == "application/pdf"
-        assert owner_resp["Content-Disposition"].startswith("inline;")
+        assert owner_resp["Content-Disposition"].startswith("attachment;")
         assert owner_resp["Content-Security-Policy"] == "sandbox"
         assert owner_resp["X-Content-Type-Options"] == "nosniff"
         assert "no-store" in owner_resp["Cache-Control"]
@@ -314,6 +314,11 @@ class TestPrivateFalconAttachments:
             storage_url=f"http://localhost:9005/{UPLOAD_BUCKET_NAME}/{object_key}",
         )
 
+        from ee.falcon_ai import consumers as falcon_consumers
+
+        monkeypatch.setattr(
+            falcon_consumers, "_get_attachment_storage_client", lambda: sdk
+        )
         monkeypatch.setattr(
             "httpx.get",
             Mock(side_effect=AssertionError("Must not fetch private image over HTTP")),
@@ -324,6 +329,7 @@ class TestPrivateFalconAttachments:
         consumer.organization = user.organization
         consumer.organization_id = str(user.organization_id)
         consumer.workspace = workspace
+        consumer.workspace_id = str(workspace.id)
 
         loaded = await consumer._load_file_contents([str(falcon_file.id)])
         assert len(loaded["images"]) == 1
@@ -334,3 +340,32 @@ class TestPrivateFalconAttachments:
 
         meta = await consumer._get_files_metadata([str(falcon_file.id)])
         assert meta[0]["url"] == f"/falcon-ai/files/{falcon_file.id}/"
+
+    @pytest.mark.parametrize(
+        "filename,content_type,payload",
+        [
+            ("chart.png", "image/png", b"\x89PNG\r\n\x1a\nfake-png"),
+            ("notes.txt", "text/plain", b"hello falcon"),
+        ],
+    )
+    def test_safe_listed_uploads_also_force_attachment_disposition(
+        self,
+        auth_client,
+        conversation,
+        private_storage,
+        filename,
+        content_type,
+        payload,
+    ):
+        upload = SimpleUploadedFile(filename, payload, content_type=content_type)
+        upload_resp = auth_client.post(
+            "/falcon-ai/files/upload/",
+            {"file": upload, "conversation_id": str(conversation.id)},
+            format="multipart",
+        )
+        assert upload_resp.status_code == 201
+        download_resp = auth_client.get(upload_resp.data["result"]["url"])
+        assert download_resp.status_code == 200
+        assert download_resp["Content-Disposition"].startswith("attachment;")
+        assert download_resp["X-Content-Type-Options"] == "nosniff"
+        assert download_resp["Content-Security-Policy"] == "sandbox"

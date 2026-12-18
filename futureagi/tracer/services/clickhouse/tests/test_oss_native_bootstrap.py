@@ -32,7 +32,7 @@ DEFAULT_NAMES = (
     "trajectory_items "
     "trace_dict end_users_dict trace_sessions_dict spans spans_per_session "
     "spans_hourly_rollup trace_count_rollup spans_per_session_mv "
-    "spans_hourly_rollup_mv trace_count_rollup_mv"
+    "spans_hourly_rollup_mv trace_count_rollup_mv saved_tags"
 ).split()
 # Independent expected aggregate result headers, not inferred by production code.
 DT = "DateTime('UTC')"
@@ -425,7 +425,34 @@ def test_empty_partial_prefix_can_be_explicitly_resumed():
     assert native.bootstrap_native(client, database=DATABASE) == tuple(
         DEFAULT_NAMES[9:]
     )
-    assert len(client.writes) == 7
+    assert len(client.writes) == 8
+
+
+def test_missing_saved_tags_alone_is_added_over_retained_rows():
+    client = MemoryClient(complete=True)
+    client.remove("saved_tags")
+    client.data["spans"] = True
+    assert native.bootstrap_native(client, database=DATABASE) == ("saved_tags",)
+    assert len(client.writes) == 1
+
+
+@pytest.mark.parametrize("other", ["trace_count_rollup_mv", "end_users_dict"])
+def test_missing_saved_tags_with_another_object_over_retained_rows_refuses(other):
+    # The exemption covers the additive tables only: any other missing object
+    # still makes the layout partial, and retained rows refuse it.
+    client = MemoryClient(complete=True)
+    client.remove("saved_tags")
+    client.remove(other)
+    client.data["spans"] = True
+    with pytest.raises(native.NativeBootstrapError, match="retained rows"):
+        native.bootstrap_native(client, database=DATABASE)
+    assert not client.writes
+
+
+def test_additive_exemption_keeps_both_040_and_041_tables():
+    # A merge with the 040 bootstrap upgrade must keep both exemptions, or a
+    # retained install with 040 and 041 both pending is refused.
+    assert native._ADDITIVE == frozenset({"trajectory_items", "saved_tags"})
 
 
 @pytest.mark.parametrize("field,value", [(0, "String"), (1, "DEFAULT"), (2, "'wrong'")])
@@ -907,6 +934,29 @@ def test_current_fact_opt_in_adds_only_packaged_immutable_tables():
 def test_current_fact_bootstrap_option_requires_explicit_boolean(value):
     with pytest.raises(native.NativeBootstrapError):
         native.native_definitions(DATABASE, include_current_lists=value)
+
+
+def test_native_table_contract_errors_preserve_column_names_without_defaults():
+    client = MemoryClient(complete=True)
+    client.columns["spans"]["latency_ms"] = (
+        "Int32",
+        "DEFAULT",
+        "'secret-default-value'",
+    )
+    with pytest.raises(native.NativeBootstrapError) as caught:
+        native.bootstrap_native(client, database=DATABASE)
+    message = str(caught.value)
+    assert "spans: incompatible native table contract" in message
+    assert "spans.latency_ms" in message
+    assert "secret-default-value" not in message
+
+    client2 = MemoryClient(complete=True)
+    client2.columns["spans"]["extra_unexpected_col"] = ("String", "", "")
+    with pytest.raises(native.NativeBootstrapError) as caught2:
+        native.bootstrap_native(client2, database=DATABASE)
+    message2 = str(caught2.value)
+    assert "spans: incompatible native table contract" in message2
+    assert "extra_unexpected_col" in message2
 
 
 def _pre040_client(*, rows=True, keep=()):

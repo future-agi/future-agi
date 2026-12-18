@@ -22,6 +22,7 @@ tables, and strictly idempotent across repeated runs.
 
 from __future__ import annotations
 
+import importlib
 import json
 import os
 import uuid
@@ -29,7 +30,7 @@ from typing import Any
 
 from django.conf import settings
 from django.core.management.base import BaseCommand
-from django.db import DEFAULT_DB_ALIAS, DatabaseError, transaction
+from django.db import DEFAULT_DB_ALIAS, transaction
 
 HOSTED_ENV_TYPES = frozenset({"prod", "production", "staging"})
 BATCH_SIZE = 500
@@ -114,10 +115,34 @@ def _is_ephemeral_integration_key() -> bool:
         .strip()
         .lower()
     )
-    return (
-        env_type == "local"
-        and not os.environ.get("INTEGRATION_ENCRYPTION_KEY", "").strip()
+    has_persistent_key = bool(
+        os.environ.get("INTEGRATION_ENCRYPTION_KEY", "").strip()
+        or os.environ.get("INTEGRATION_ENCRYPTION_KEYS", "").strip()
+        or str(getattr(settings, "INTEGRATION_ENCRYPTION_KEY", "") or "").strip()
+        or str(getattr(settings, "INTEGRATION_ENCRYPTION_KEYS", "") or "").strip()
     )
+    return env_type == "local" and not has_persistent_key
+
+
+def _batched_null_update(qs, field: str, default: Any, *, using: str) -> int:
+    """Update ``field=default`` on ``isnull`` rows in bounded keyset chunks."""
+    updated = 0
+    last_pk: Any = None
+    while True:
+        chunk_qs = qs.filter(**{f"{field}__isnull": True})
+        if last_pk is not None:
+            chunk_qs = chunk_qs.filter(pk__gt=last_pk)
+        pks = list(chunk_qs.order_by("pk").values_list("pk", flat=True)[:BATCH_SIZE])
+        if not pks:
+            break
+        with transaction.atomic(using=using):
+            updated += qs.filter(pk__in=pks, **{f"{field}__isnull": True}).update(
+                **{field: default}
+            )
+        last_pk = pks[-1]
+        if len(pks) < BATCH_SIZE:
+            break
+    return updated
 
 
 def _prune_dataset_column_order_chunk(
@@ -163,10 +188,9 @@ def reconcile_datasets(using: str = DEFAULT_DB_ALIAS) -> dict[str, int]:
     order_pruned = 0
     qs = Dataset._base_manager.using(using)
 
-    with transaction.atomic(using=using):
-        null_fixed += qs.filter(dataset_config__isnull=True).update(dataset_config={})
-        null_fixed += qs.filter(column_config__isnull=True).update(column_config={})
-        null_fixed += qs.filter(eval_reasons__isnull=True).update(eval_reasons=[])
+    null_fixed += _batched_null_update(qs, "dataset_config", {}, using=using)
+    null_fixed += _batched_null_update(qs, "column_config", {}, using=using)
+    null_fixed += _batched_null_update(qs, "eval_reasons", [], using=using)
 
     chunk: list[tuple[Any, list[Any], list[uuid.UUID]]] = []
     for dataset in (
@@ -196,19 +220,18 @@ def reconcile_experiments(using: str = DEFAULT_DB_ALIAS) -> dict[str, int]:
     """Ensure legacy v1/v2 experiment rows never hold NULL JSON configs."""
     from model_hub.models.experiments import ExperimentDatasetTable, ExperimentsTable
 
-    legacy_table_fixed = 0
-    dataset_table_fixed = 0
-    with transaction.atomic(using=using):
-        legacy_table_fixed += (
-            ExperimentsTable._base_manager.using(using)
-            .filter(prompt_config__isnull=True)
-            .update(prompt_config=[])
-        )
-        dataset_table_fixed += (
-            ExperimentDatasetTable._base_manager.using(using)
-            .filter(legacy_prompt_config__isnull=True)
-            .update(legacy_prompt_config={})
-        )
+    legacy_table_fixed = _batched_null_update(
+        ExperimentsTable._base_manager.using(using),
+        "prompt_config",
+        [],
+        using=using,
+    )
+    dataset_table_fixed = _batched_null_update(
+        ExperimentDatasetTable._base_manager.using(using),
+        "legacy_prompt_config",
+        {},
+        using=using,
+    )
     return {
         "legacy_experiments_normalized": legacy_table_fixed,
         "experiment_dataset_tables_normalized": dataset_table_fixed,
@@ -261,7 +284,7 @@ def reconcile_prompts(using: str = DEFAULT_DB_ALIAS) -> dict[str, int]:
         if hasattr(PromptBaseTemplate, "create_default_sample_templates"):
             created_tpls = PromptBaseTemplate.create_default_sample_templates()
             templates_created = len(created_tpls) if created_tpls else 0
-    except (ImportError, DatabaseError):
+    except ImportError:
         templates_created = 0
 
     return {
@@ -275,16 +298,19 @@ def reconcile_monitor_delivery_credentials(
     *,
     encrypt_fn=None,
     prefix: str | None = None,
+    batch_size: int = BATCH_SIZE,
 ) -> dict[str, Any]:
     """Idempotently encrypt any legacy plaintext UserAlertMonitor delivery URLs at rest.
 
-    Only runs when EncryptedDeliveryField / encrypt_delivery_credential is active
-    on tracer.models.monitor (or explicitly supplied in tests) and a persistent
-    encryption key is configured. Safe to run repeatedly; leaves NULL/empty/already-
-    encrypted rows untouched and never leaks webhook URLs in logs.
+    Filters plaintext candidates directly in SQL using keyset pagination in short
+    atomic batches with ``FOR UPDATE``, leaving NULL, empty, and already-encrypted
+    rows untouched and never encrypting under ephemeral local keys.
     """
     from tracer.models import monitor as monitor_mod
     from tracer.models.monitor import UserAlertMonitor
+
+    if batch_size < 1:
+        raise ValueError("batch_size must be at least 1")
 
     resolved_encrypt = encrypt_fn or getattr(
         monitor_mod, "encrypt_delivery_credential", None
@@ -298,82 +324,331 @@ def reconcile_monitor_delivery_credentials(
     from django.db import connections
     from psycopg import sql
 
-    qs = UserAlertMonitor._base_manager.using(using)
     conn = connections[using]
-    tbl_ident = sql.Identifier(UserAlertMonitor._meta.db_table)
+    table_name = UserAlertMonitor._meta.db_table
+    tbl_ident = sql.Identifier(table_name)
     pk_ident = sql.Identifier(UserAlertMonitor._meta.pk.column)
+    candidate_fields = getattr(
+        monitor_mod,
+        "MONITOR_DELIVERY_CREDENTIAL_FIELDS",
+        (
+            "slack_webhook_url",
+            "webhook_url",
+            "pagerduty_routing_key",
+            "dynatrace_api_token",
+        ),
+    )
     with conn.cursor() as cursor:
-        cursor.execute(
-            sql.SQL(
-                "SELECT {pk}, slack_webhook_url, webhook_url FROM {tbl} "
-                "WHERE slack_webhook_url IS NOT NULL OR webhook_url IS NOT NULL"
-            ).format(pk=pk_ident, tbl=tbl_ident)
-        )
-        raw_rows = cursor.fetchall()
-
-    pending: list[tuple[Any, dict[str, str]]] = []
-    for pk, slack_raw, webhook_raw in raw_rows:
-        updates: dict[str, str] = {}
-        if (
-            isinstance(slack_raw, str)
-            and slack_raw
-            and not slack_raw.startswith(resolved_prefix)
-        ):
-            updates["slack_webhook_url"] = slack_raw
-        if (
-            isinstance(webhook_raw, str)
-            and webhook_raw
-            and not webhook_raw.startswith(resolved_prefix)
-        ):
-            updates["webhook_url"] = webhook_raw
-        if updates:
-            pending.append((pk, updates))
-
-    if not pending:
+        existing_cols = {
+            col.name
+            for col in conn.introspection.get_table_description(cursor, table_name)
+        }
+    cred_fields = tuple(f for f in candidate_fields if f in existing_cols)
+    if not cred_fields:
         return {"monitor_rows_encrypted": 0, "status": "clean"}
 
+    col_idents = sql.SQL(", ").join(sql.Identifier(f) for f in cred_fields)
+    prefix_like = f"{resolved_prefix}%"
+    plaintext_pred = sql.SQL(" OR ").join(
+        sql.SQL("({col} IS NOT NULL AND {col} <> '' AND {col} NOT LIKE %s)").format(
+            col=sql.Identifier(f)
+        )
+        for f in cred_fields
+    )
+
+    def _pending_plaintext_count() -> int:
+        with conn.cursor() as cursor:
+            cursor.execute(
+                sql.SQL("SELECT COUNT(*) FROM {tbl} WHERE {pred}").format(
+                    tbl=tbl_ident, pred=plaintext_pred
+                ),
+                [prefix_like] * len(cred_fields),
+            )
+            return int(cursor.fetchone()[0])
+
+    skip_status: str | None = None
     if encrypt_fn is None and _is_ephemeral_integration_key():
+        skip_status = "skipped_ephemeral_key"
+    elif encrypt_fn is None and monitor_mod._delivery_fernet() is None:
+        skip_status = "skipped_no_key"
+    if skip_status is not None:
+        pending_count = _pending_plaintext_count()
+        if not pending_count:
+            return {"monitor_rows_encrypted": 0, "status": "clean"}
         return {
             "monitor_rows_encrypted": 0,
-            "pending_plaintext_rows": len(pending),
-            "status": "skipped_ephemeral_key",
+            "pending_plaintext_rows": pending_count,
+            "status": skip_status,
         }
 
     encrypted_rows = 0
-    for idx in range(0, len(pending), BATCH_SIZE):
-        chunk = pending[idx : idx + BATCH_SIZE]
+    last_pk: Any = None
+    while True:
         with transaction.atomic(using=using):
-            pks = [pk for pk, _ in chunk]
+            where_sql = sql.SQL("({pred})").format(pred=plaintext_pred)
+            params: list[Any] = [prefix_like] * len(cred_fields)
+            if last_pk is not None:
+                where_sql = sql.SQL("{pk} > %s AND ({pred})").format(
+                    pk=pk_ident, pred=plaintext_pred
+                )
+                params = [last_pk, *params]
+            params.append(batch_size)
             with conn.cursor() as cursor:
                 cursor.execute(
                     sql.SQL(
-                        "SELECT {pk}, slack_webhook_url, webhook_url FROM {tbl} "
-                        "WHERE {pk} = ANY(%s) FOR UPDATE"
-                    ).format(pk=pk_ident, tbl=tbl_ident),
-                    [pks],
+                        "SELECT {pk}, {cols} FROM {tbl} "
+                        "WHERE {where} ORDER BY {pk} LIMIT %s FOR UPDATE"
+                    ).format(
+                        pk=pk_ident,
+                        cols=col_idents,
+                        tbl=tbl_ident,
+                        where=where_sql,
+                    ),
+                    params,
                 )
-                locked = {
-                    r[0]: {"slack_webhook_url": r[1], "webhook_url": r[2]}
-                    for r in cursor.fetchall()
-                }
-            for pk, _ in chunk:
-                row = locked.get(pk)
-                if row is None:
-                    continue
-                updates = {}
-                for field in ("slack_webhook_url", "webhook_url"):
-                    val = row.get(field)
+                locked_rows = cursor.fetchall()
+            if not locked_rows:
+                break
+            for row in locked_rows:
+                pk = row[0]
+                last_pk = pk
+                assignments: list[sql.Composable] = []
+                update_params: list[Any] = []
+                for field, val in zip(cred_fields, row[1:], strict=True):
                     if (
                         isinstance(val, str)
                         and val
                         and not val.startswith(resolved_prefix)
                     ):
-                        updates[field] = resolved_encrypt(val)
-                if updates:
-                    qs.filter(pk=pk).update(**updates)
+                        encrypted_val = resolved_encrypt(val)
+                        if (
+                            isinstance(encrypted_val, str)
+                            and encrypted_val != val
+                            and encrypted_val.startswith(resolved_prefix)
+                        ):
+                            assignments.append(
+                                sql.SQL("{col} = %s").format(col=sql.Identifier(field))
+                            )
+                            update_params.append(encrypted_val)
+                if assignments:
+                    update_params.append(pk)
+                    with conn.cursor() as cursor:
+                        cursor.execute(
+                            sql.SQL("UPDATE {tbl} SET {sets} WHERE {pk} = %s").format(
+                                tbl=tbl_ident,
+                                sets=sql.SQL(", ").join(assignments),
+                                pk=pk_ident,
+                            ),
+                            update_params,
+                        )
                     encrypted_rows += 1
+        if len(locked_rows) < batch_size:
+            break
 
+    if encrypted_rows == 0:
+        return {"monitor_rows_encrypted": 0, "status": "clean"}
     return {"monitor_rows_encrypted": encrypted_rows, "status": "encrypted"}
+
+
+def reconcile_model_hub_credentials(
+    using: str = DEFAULT_DB_ALIAS,
+) -> dict[str, Any]:
+    """Idempotently encrypt any legacy Model Hub provider, secret, and custom model credentials.
+
+    Runs only after rolling deploy completes (or in standalone upgrades) and
+    skips when an ephemeral per-process local key is active.
+    """
+    from model_hub.utils.credential_encryption import (
+        backfill_provider_credentials,
+        count_pending_provider_credentials,
+        has_persistent_encryption_key,
+        should_write_fernet_credentials,
+    )
+
+    pending = count_pending_provider_credentials(using=using)
+    if pending["total"] == 0:
+        return {
+            "status": "clean",
+            "api_keys_encrypted": 0,
+            "secrets_encrypted": 0,
+            "custom_models_encrypted": 0,
+        }
+
+    if not should_write_fernet_credentials():
+        return {
+            "status": "skipped_write_fernet_disabled",
+            "pending_rows": pending["total"],
+            "api_keys_encrypted": 0,
+            "secrets_encrypted": 0,
+            "custom_models_encrypted": 0,
+        }
+
+    if _is_ephemeral_integration_key():
+        return {
+            "status": "skipped_ephemeral_key",
+            "pending_rows": pending["total"],
+            "api_keys_encrypted": 0,
+            "secrets_encrypted": 0,
+            "custom_models_encrypted": 0,
+        }
+
+    if not has_persistent_encryption_key():
+        return {
+            "status": "skipped_no_encryption_key",
+            "pending_rows": pending["total"],
+            "api_keys_encrypted": 0,
+            "secrets_encrypted": 0,
+            "custom_models_encrypted": 0,
+        }
+
+    counts = backfill_provider_credentials(using=using)
+    return {
+        "status": "encrypted",
+        "api_keys_encrypted": counts["api_keys_encrypted"],
+        "secrets_encrypted": counts["secrets_encrypted"],
+        "custom_models_encrypted": counts["custom_models_encrypted"],
+    }
+
+
+def reconcile_org_api_keys(*, using: str = DEFAULT_DB_ALIAS) -> dict[str, Any]:
+    """Idempotently seal legacy plaintext OrgApiKey secrets once persistent keys exist."""
+    from accounts import api_secrets
+    from accounts.management.commands.seal_org_api_keys import (
+        inspect_status,
+        run_backfill,
+        seal_columns_present,
+    )
+    from accounts.services.org_api_key_secret import (
+        has_api_secret_pepper,
+        has_persistent_encryption_key,
+    )
+    from integrations.services.credentials import EncryptionKeyNotConfigured
+
+    if not seal_columns_present(using=using):
+        return {
+            "sealed": 0,
+            "updated": 0,
+            "status": "skipped_schema_not_migrated",
+        }
+
+    status_counts = inspect_status(using=using)
+    if (
+        status_counts["legacy_plaintext"] == 0
+        and status_counts["needs_hash_or_hint"] == 0
+    ):
+        return {"sealed": 0, "updated": 0, **status_counts, "status": "clean"}
+
+    try:
+        has_key = has_persistent_encryption_key()
+    except EncryptionKeyNotConfigured:
+        return {
+            "sealed": 0,
+            "updated": 0,
+            **status_counts,
+            "status": "skipped_invalid_key",
+        }
+    if not has_key:
+        return {
+            "sealed": 0,
+            "updated": 0,
+            **status_counts,
+            "status": "skipped_ephemeral_key",
+        }
+
+    try:
+        has_pepper = has_api_secret_pepper()
+    except api_secrets.ApiSecretConfigError:
+        return {
+            "sealed": 0,
+            "updated": 0,
+            **status_counts,
+            "status": "skipped_invalid_pepper",
+        }
+    if not has_pepper:
+        return {
+            "sealed": 0,
+            "updated": 0,
+            **status_counts,
+            "status": "skipped_unconfigured_pepper",
+        }
+
+    return run_backfill(batch_size=BATCH_SIZE, using=using)
+
+
+def reconcile_mcp_usage(using: str = DEFAULT_DB_ALIAS) -> dict[str, int]:
+    """Idempotently replace raw publish_skill file payloads in legacy MCPUsageRecords with digests."""
+    try:
+        from mcp_server.usage_helpers import scrub_publish_skill_usage_records
+    except ImportError:
+        return {"publish_skill_records_scrubbed": 0}
+    return {
+        "publish_skill_records_scrubbed": scrub_publish_skill_usage_records(using=using)
+    }
+
+
+def _keyset_null_update(qs, field: str, default: Any, *, using: str) -> int:
+    """Update ``field=default`` where ``isnull`` in bounded 500-row keyset chunks."""
+    updated = 0
+    last_pk: Any = None
+    while True:
+        chunk_qs = qs.filter(**{f"{field}__isnull": True})
+        if last_pk is not None:
+            chunk_qs = chunk_qs.filter(pk__gt=last_pk)
+        pks = list(chunk_qs.order_by("pk").values_list("pk", flat=True)[:BATCH_SIZE])
+        if not pks:
+            break
+        with transaction.atomic(using=using):
+            updated += qs.filter(pk__in=pks, **{f"{field}__isnull": True}).update(
+                **{field: default}
+            )
+        last_pk = pks[-1]
+        if len(pks) < BATCH_SIZE:
+            break
+    return updated
+
+
+def reconcile_v2_dataset_experiment_state(
+    using: str = DEFAULT_DB_ALIAS,
+) -> dict[str, int]:
+    """Normalize legacy NULL JSON fields on DatasetVersion / ExperimentRun in bounded batches."""
+    normalized = {
+        "dataset_versions_normalized": 0,
+        "dataset_version_items_normalized": 0,
+        "experiment_runs_normalized": 0,
+    }
+    try:
+        dv_mod = importlib.import_module("model_hub.models.dataset_versions")
+        DatasetVersion = getattr(dv_mod, "DatasetVersion", None)
+        DatasetVersionItem = getattr(dv_mod, "DatasetVersionItem", None)
+    except ImportError:
+        DatasetVersion = None
+        DatasetVersionItem = None
+    if DatasetVersion is not None:
+        normalized["dataset_versions_normalized"] = _keyset_null_update(
+            DatasetVersion._base_manager.using(using),
+            "metadata",
+            {},
+            using=using,
+        )
+    if DatasetVersionItem is not None:
+        mgr = DatasetVersionItem._base_manager.using(using)
+        normalized["dataset_version_items_normalized"] = _keyset_null_update(
+            mgr, "input", {}, using=using
+        ) + _keyset_null_update(mgr, "metadata", {}, using=using)
+
+    try:
+        exp_mod = importlib.import_module("model_hub.models.experiments")
+        ExperimentRun = getattr(exp_mod, "ExperimentRun", None)
+    except ImportError:
+        ExperimentRun = None
+    if ExperimentRun is not None:
+        mgr = ExperimentRun._base_manager.using(using)
+        normalized["experiment_runs_normalized"] = (
+            _keyset_null_update(mgr, "metadata", {}, using=using)
+            + _keyset_null_update(mgr, "model_config", {}, using=using)
+            + _keyset_null_update(mgr, "evaluator_versions", [], using=using)
+        )
+    return normalized
 
 
 def reconcile_all(
@@ -388,11 +663,17 @@ def reconcile_all(
     if effective_phase in ("all", "expand"):
         summary["datasets"] = reconcile_datasets(using=using)
         summary["experiments"] = reconcile_experiments(using=using)
+        summary["dataset_experiment_v2"] = reconcile_v2_dataset_experiment_state(
+            using=using
+        )
         summary["evals"] = reconcile_evals(using=using)
         summary["prompts"] = reconcile_prompts(using=using)
 
     if effective_phase in ("all", "post-rollout"):
         summary["monitors"] = reconcile_monitor_delivery_credentials(using=using)
+        summary["model_hub_credentials"] = reconcile_model_hub_credentials(using=using)
+        summary["org_api_keys"] = reconcile_org_api_keys(using=using)
+        summary["mcp_usage"] = reconcile_mcp_usage(using=using)
 
     return summary
 

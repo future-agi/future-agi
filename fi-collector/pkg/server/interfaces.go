@@ -56,6 +56,14 @@ type Metering interface {
 	CheckUsage(ctx context.Context, orgID, eventType string, amount int64) auth.CheckResult
 }
 
+// IngestMeter is implemented by *auth.Metering so pre-body and post-decode
+// admission enforce quota and pause flags on the dimension the organization
+// bills and pauses on ("storage" by default, or "tracing_events" in events mode).
+type IngestMeter interface {
+	CheckIngest(ctx context.Context, orgID string, amount int64) auth.CheckResult
+	CheckIngestPayload(ctx context.Context, orgID string, tracingUnits, payloadBytes int64) auth.CheckResult
+}
+
 // IngestBytesMeter is implemented by *auth.Metering to enforce the Developer
 // 1 GB/month byte-based admission cap once decoded payload bytes are known.
 type IngestBytesMeter interface {

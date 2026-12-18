@@ -291,6 +291,10 @@ def test_metering_zero_free_allowance_never_means_unlimited(monkeypatch):
         "_eval_check_quota",
         lambda key, limit, amount: -1 if (limit >= 0 and amount > limit) else 0,
     )
+    # The Redis quota path is under test; Cloud's V2 admission is tested in ee.
+    monkeypatch.setattr(
+        metering, "_check_cloud_v2_usage_admission", lambda *a, **kw: None
+    )
 
     # With no wallet balance, 0 free allowance MUST block (never unlimited)
     res = metering.check_usage("org-zero", "turing_large_evaluator")
@@ -298,7 +302,8 @@ def test_metering_zero_free_allowance_never_means_unlimited(monkeypatch):
     assert res.error_code == "FREE_TIER_LIMIT"
     assert res.limit == 0.0
     assert res.upgrade_cta is not None
-    assert res.upgrade_cta.plan == "team"
+    # A legacy free plan is pointed at Pay-as-you-go (OME-2292).
+    assert res.upgrade_cta.plan == "payg"
 
 
 def test_simulate_v2_run_limit_pricing_and_sandbox_usage_emission(monkeypatch):
@@ -549,40 +554,18 @@ def test_eval_result_bytes_and_sim_recording_bytes_emitters(monkeypatch):
     assert emitted[1].amount == 262144
 
 
-def test_text_call_unit_aligned_to_tokens_across_voice_large_and_test_executor(
-    monkeypatch,
-):
-    from ee.voice.temporal.activities.voice_large import _resolve_text_call_tokens
+def test_text_call_billed_in_tokens_by_the_chat_executor(monkeypatch):
     from simulate.services import test_executor
-
-    assert (
-        _resolve_text_call_tokens(SimpleNamespace(call_metadata={"total_tokens": 1850}))
-        == 1850
-    )
-    assert (
-        _resolve_text_call_tokens(
-            SimpleNamespace(
-                call_metadata={},
-                provider_call_data={
-                    "usage": {"prompt_tokens": 400, "completion_tokens": 250}
-                },
-            )
-        )
-        == 650
-    )
-    assert (
-        _resolve_text_call_tokens(
-            SimpleNamespace(
-                call_metadata={},
-                provider_call_data={},
-                transcript="Hello world " * 40,
-            )
-        )
-        == len("Hello world " * 40) // 4
-    )
 
     emitted = []
     monkeypatch.setattr("ee.usage.services.emitter.emit", lambda ev: emitted.append(ev))
+    # The watermark claim is a conditional UPDATE on the call row, covered by
+    # the simulate billing tests; here it is granted so only the unit is read.
+    monkeypatch.setattr(
+        test_executor,
+        "advance_text_call_billed_watermark",
+        lambda call_execution, total_tokens: (0, int(total_tokens)),
+    )
     ok = test_executor.emit_text_call_usage(
         SimpleNamespace(id=uuid4()),
         org_id=uuid4(),
@@ -597,6 +580,47 @@ def test_text_call_unit_aligned_to_tokens_across_voice_large_and_test_executor(
     assert emitted[0].properties["unit"] == "tokens"
 
 
+@pytest.mark.asyncio
+async def test_voice_cost_activity_never_bills_a_text_call(monkeypatch):
+    """A chat call is billed by the chat executor under text_call_usage_event_id.
+
+    The voice workflow's cost activity must not bill it again under its own
+    event id, and must never bill a token count estimated from the transcript.
+    """
+    from unittest.mock import AsyncMock, MagicMock
+
+    from temporalio.testing import ActivityEnvironment
+
+    from ee.voice.temporal.activities import voice_large
+    from simulate.temporal.types.activities import DeductCostInput
+
+    text_call = SimpleNamespace(
+        id=uuid4(),
+        simulation_call_type=voice_large.CallExecution.SimulationCallType.TEXT,
+        duration_seconds=95,
+        started_at=None,
+        call_metadata={},
+        provider_call_data={},
+        transcript="Hello world " * 40,
+        test_execution=SimpleNamespace(
+            run_test=SimpleNamespace(organization_id=uuid4())
+        ),
+    )
+    manager = MagicMock()
+    manager.select_related.return_value.aget = AsyncMock(return_value=text_call)
+    monkeypatch.setattr(voice_large.CallExecution, "objects", manager)
+    monkeypatch.setattr(voice_large, "close_old_connections", lambda: None)
+    emitted = []
+    monkeypatch.setattr("ee.usage.services.emitter.emit", emitted.append)
+
+    await ActivityEnvironment().run(
+        voice_large.deduct_call_cost,
+        DeductCostInput(call_id=str(text_call.id), org_id="org", cost=0),
+    )
+
+    assert emitted == []
+
+
 def test_checkout_ee_callers_unpinned_from_stale_sha_and_release_images_sends_ee_sha():
     workflows_dir = REPO_ROOT / ".github" / "workflows"
     stale_sha = "6e68eb2e584790252b18ab085e14c9c95cb7c55a"
@@ -607,7 +631,7 @@ def test_checkout_ee_callers_unpinned_from_stale_sha_and_release_images_sends_ee
             f"Stale checkout-ee pin still present in {wf.name}"
         )
         caller_count += text.count("future-agi/future-agi/.github/actions/checkout-ee@")
-    assert caller_count == 7
+    assert caller_count == 8
 
     release_wf = (workflows_dir / "release-images.yml").read_text()
     assert "client_payload[ee_sha]" in release_wf

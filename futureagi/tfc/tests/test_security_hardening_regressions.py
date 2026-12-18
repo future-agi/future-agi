@@ -203,7 +203,8 @@ def test_rl_episode_metering_ignores_sandbox_platform_failure_claim_and_enforces
         )
         assert len(emitted) == 1
         assert emitted[0]["record"]["amount"] == 1
-        assert emitted[0]["record"]["failure_domain"] is None
+        # A sandbox-claimed platform failure is recorded as the agent's.
+        assert emitted[0]["record"]["failure_domain"] == "agent"
 
         emitted.clear()
         rl_sessions._emit_episode_usage(
@@ -397,6 +398,8 @@ def test_monitor_delivery_credentials_encrypt_decrypt_and_mask():
             "id": "m1",
             "slack_webhook_url": secret,
             "webhook_url": "https://example.com/hook/tok-abcdef",
+            "pagerduty_routing_key": "pd-routing-key-secret-1234",
+            "dynatrace_api_token": "dt0c01.PUB.SECRETTOKEN9876",
         },
     ):
         rep = ser.to_representation(SimpleNamespace(id="m1"))
@@ -404,6 +407,10 @@ def test_monitor_delivery_credentials_encrypt_decrypt_and_mask():
     assert "SECRETVALUE" not in rep["slack_webhook_url"]
     assert "****" in rep["webhook_url"]
     assert "tok-abcdef" not in rep["webhook_url"]
+    assert "****" in rep["pagerduty_routing_key"]
+    assert "pd-routing-key-secret" not in rep["pagerduty_routing_key"]
+    assert "****" in rep["dynatrace_api_token"]
+    assert "SECRETTOKEN" not in rep["dynatrace_api_token"]
 
 
 # ---------------------------------------------------------------------------
@@ -607,7 +614,11 @@ def test_drf_parser_blocks_byte_transform_charsets_and_oversize_and_accept_bomb(
             )
 
     neg = BoundedContentNegotiation()
-    ok_req = SimpleNamespace(META={"HTTP_ACCEPT": "application/json"}, query_params={})
+    ok_req = SimpleNamespace(
+        META={"HTTP_ACCEPT": "application/json"},
+        headers={"Accept": "application/json"},
+        query_params={},
+    )
     renderer, _ = neg.select_renderer(ok_req, [JSONRenderer()])
     assert isinstance(renderer, JSONRenderer)
 
@@ -636,7 +647,6 @@ def test_drf_parser_blocks_byte_transform_charsets_and_oversize_and_accept_bomb(
 def test_licensing_uses_domain_separated_hmac_and_activation_proof(monkeypatch):
     from ee.licensing import activation_client, heartbeat
     from ee.licensing.validator import (
-        derive_activation_proof,
         derive_heartbeat_key,
         hash_key,
         verify_hmac_constant_time,
@@ -739,7 +749,18 @@ def test_licensing_uses_domain_separated_hmac_and_activation_proof(monkeypatch):
         tok = activation_client._activate()
 
     assert tok is not None
-    ts = act_captured["headers"]["X-FutureAGI-Activation-Timestamp"]
-    proof = act_captured["headers"]["X-FutureAGI-Activation-Proof"]
-    expected_proof = derive_activation_proof(raw_key, "inst-1", ts)
-    assert verify_hmac_constant_time(proof, expected_proof) is True
+    # The control plane takes the raw key over TLS and checks a fresh body
+    # proof; the stored hash is never sent as a credential.
+    body = act_captured["json"]
+    assert not act_captured["headers"]
+    assert "license_key_hash" not in body
+    assert body["license_key"] == raw_key
+    ts = body["activation_timestamp"]
+    assert isinstance(ts, int)
+    expected_proof = hmac.new(
+        raw_key.encode(),
+        f"futureagi-activation-v2:inst-1:{ts}".encode(),
+        "sha256",
+    ).hexdigest()
+    assert verify_hmac_constant_time(body["activation_proof"], expected_proof) is True
+    assert body["activation_proof"] != stored_hash

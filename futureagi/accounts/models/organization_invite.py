@@ -2,7 +2,8 @@ import uuid
 from datetime import timedelta
 from typing import Any
 
-from django.db import models, transaction
+from django.db import IntegrityError, models, transaction
+from django.db.models import F
 from django.db.models.functions import Collate, Lower
 from django.utils import timezone
 
@@ -259,7 +260,9 @@ class OrganizationInvite(BaseModel):
             org_membership = (
                 OrganizationMembership.all_objects.select_for_update()
                 .filter(user=user, organization=self.organization)
-                .order_by("deleted", "-updated_at")
+                .order_by(
+                    "deleted", F("deleted_at").desc(nulls_last=True), "-updated_at"
+                )
                 .first()
             )
             if not restore_removed and self.is_for_removed_membership(
@@ -269,16 +272,46 @@ class OrganizationInvite(BaseModel):
                     "This invite cannot restore a removed or deactivated membership."
                 )
             if org_membership is None:
-                org_membership = OrganizationMembership(
-                    user=user, organization=self.organization
-                )
-            org_membership.level = self.level
-            org_membership.role = Level.to_org_string(self.level)
-            org_membership.invited_by = self.invited_by
-            org_membership.is_active = True
-            org_membership.deleted = False
-            org_membership.deleted_at = None
-            org_membership.save()
+                try:
+                    with transaction.atomic():
+                        org_membership = OrganizationMembership.objects.create(
+                            user=user,
+                            organization=self.organization,
+                            level=self.level,
+                            role=Level.to_org_string(self.level),
+                            invited_by=self.invited_by,
+                            is_active=True,
+                            deleted=False,
+                            deleted_at=None,
+                        )
+                except IntegrityError:
+                    org_membership = (
+                        OrganizationMembership.all_objects.select_for_update()
+                        .filter(user=user, organization=self.organization)
+                        .order_by(
+                            "deleted",
+                            F("deleted_at").desc(nulls_last=True),
+                            "-updated_at",
+                        )
+                        .first()
+                    )
+                    if org_membership is None:
+                        raise
+                    org_membership.level = self.level
+                    org_membership.role = Level.to_org_string(self.level)
+                    org_membership.invited_by = self.invited_by
+                    org_membership.is_active = True
+                    org_membership.deleted = False
+                    org_membership.deleted_at = None
+                    org_membership.save()
+            else:
+                org_membership.level = self.level
+                org_membership.role = Level.to_org_string(self.level)
+                org_membership.invited_by = self.invited_by
+                org_membership.is_active = True
+                org_membership.deleted = False
+                org_membership.deleted_at = None
+                org_membership.save()
 
             # 2. Create workspace memberships
             granted_workspaces = []
@@ -329,7 +362,7 @@ class OrganizationInvite(BaseModel):
             from accounts.models.audit_log import AuditAction, AuditScope
             from tfc.utils.audit import log_audit
 
-            case_twins = list(
+            pending_twins = list(
                 type(self)
                 .objects.select_for_update()
                 .filter(
@@ -340,6 +373,23 @@ class OrganizationInvite(BaseModel):
                 .exclude(pk=self.pk)
                 .order_by("pk")
             )
+            # A twin addressed to another account's exact email belongs to
+            # that account, not to this acceptance.
+            other_account_emails = (
+                set(
+                    User.objects.filter(email__iexact=self.target_email)
+                    .exclude(pk=user.pk)
+                    .values_list("email", flat=True)
+                )
+                if pending_twins
+                else set()
+            )
+            case_twins = [
+                twin
+                for twin in pending_twins
+                if twin.target_email not in other_account_emails
+                and twin.accepted_by_id in (None, user.pk)
+            ]
             if case_twins:
                 granted_ws_ids = {ws.id for ws in granted_workspaces}
                 now = timezone.now()

@@ -1,8 +1,9 @@
 schema: "connector-manifest/v1#provider"
 app: "discourse"
 id: "futureagi-rest"
-version: "1.0.0"
+version: "1.0.3"
 kind: "rest"
+hostKind: "self_hosted"
 publisher: "futureagi"
 vendorStatus:
   label: "unknown"
@@ -22,7 +23,7 @@ auth:
       secret: true
       label: "Discourse API key"
       help: "API credential from your Discourse developer settings."
-      helpUrl: "https://docs.discourse.org/"
+      helpUrl: "https://docs.discourse.org/openapi.json"
     - in: "header"
       name: "X-Discourse-URL"
       secret: false
@@ -34,7 +35,7 @@ auth:
       placeholder: "https://community.your-company.com"
       label: "Discourse forum URL"
       help: "Your Discourse forum base URL, e.g. https://community.your-company.com."
-      helpUrl: "https://docs.discourse.org/"
+      helpUrl: "https://docs.discourse.org/openapi.json"
   verify:
     tool: "list_forum_topics"
 tools:
@@ -45,7 +46,7 @@ pricing:
   model: "vendor_plan"
 upstream:
   spec:
-    url: "https://docs.discourse.org/"
+    url: "https://docs.discourse.org/openapi.json"
     format: "openapi-3"
     sha256: "ff45c28b1ef42a213e529c644b19fbd37b5f75c5526af127a1ec674720c086ae"
     licence: "Vendor API specification at discourse.org"
@@ -53,10 +54,11 @@ quality:
   tier: "listed"
   owner: "connectors"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-17"
 sources:
   - fact: "upstream.spec"
-    url: "https://docs.discourse.org/"
+    url: "https://docs.discourse.org/openapi.json"
     fetchedAt: "2026-12-04"
 x-omega:
   ee: "exclude"

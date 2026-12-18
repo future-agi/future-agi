@@ -107,7 +107,7 @@ const firstOf = (items, more) =>
     : items.join(", ") || more;
 
 /* World: what the environment is, in one line each, and its sections in full on request. */
-function WorldTab({ world, onUse }) {
+function WorldTab({ world, onUse, onCustomize }) {
   const [details, setDetails] = useState(false);
   const isLockedBenchmark = Boolean(world.benchmarkRelease?.isLocked);
   const tables = Object.entries(world.records).filter(([, n]) => n > 0);
@@ -296,7 +296,21 @@ function WorldTab({ world, onUse }) {
         </Stack>
       )}
 
-      <Stack direction="row" justifyContent="flex-end" sx={{ pt: 0.5 }}>
+      <Stack
+        direction="row"
+        justifyContent="flex-end"
+        spacing={1}
+        sx={{ pt: 0.5 }}
+      >
+        <Button
+          size="small"
+          variant="outlined"
+          color="inherit"
+          onClick={onCustomize}
+          sx={{ ...BTN_SX, borderColor: "divider" }}
+        >
+          {isLockedBenchmark ? "Copy to edit" : "Customize"}
+        </Button>
         <Button
           size="small"
           variant="contained"
@@ -314,6 +328,7 @@ function WorldTab({ world, onUse }) {
 WorldTab.propTypes = {
   world: PropTypes.object.isRequired,
   onUse: PropTypes.func.isRequired,
+  onCustomize: PropTypes.func.isRequired,
 };
 
 const suiteLabel = (suite) =>
@@ -456,10 +471,12 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
     onBusyChange?.(true);
     setError(null);
     try {
+      const versionSuffix =
+        world.versionNumber != null ? ` v${world.versionNumber}` : "";
       const created = await createHarnessAdaptation({
         suite_id: suite.id,
         agent_version_id: version.id,
-        name: `${displayWorldName} · ${agent.name}`,
+        name: `${displayWorldName}${versionSuffix} · ${agent.name}`,
         idempotency_key: keys[mode],
         pairing: pairingOf(fit.rows),
         mode,
@@ -488,11 +505,15 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
 
   const { verdict, none, measurable, requiresMappingReview } =
     fit && fitQuery.counted ? fitVerdict(fit) : {};
+  const isChatEndpoint =
+    modality === "text" &&
+    (effectiveAgent?.provider === "others" ||
+      effectiveAgent?.source === "others");
   // An agent with no tools of its own has nothing to pair when the world requires tools.
-  // Locked public benchmarks bind canonical world tools directly on the backend, so zero-tool
-  // or partial-tool user agents can always connect and run.
+  // Locked public benchmarks and HTTP/OpenAI chat endpoints run without provider tool patching.
   const noAgentTools =
     !isLockedBenchmark &&
+    !isChatEndpoint &&
     Boolean(fit && fitQuery.counted) &&
     (fit.rows || []).length > 0 &&
     !(fit.agent_tools || []).length;
@@ -667,6 +688,7 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
                 counting={!fitQuery.counted}
                 disabled={submitting}
                 lockedBenchmark={isLockedBenchmark}
+                conversationOnly={isChatEndpoint}
                 onPair={pair}
                 onOtherWorld={onOtherWorld}
               />
@@ -725,6 +747,7 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
                     isLockedBenchmark ? "task" : "scenario",
                   ),
                   `release ${world.releaseName}`,
+                  world.versionNumber != null && `version ${world.versionNumber}`,
                 ]
                   .filter(Boolean)
                   .join(" · ")}
@@ -1096,7 +1119,14 @@ export default function ReadyEnvironmentPanel({
           {...tabProps("customize")}
         />
       </Tabs>
-      {panel("world", <WorldTab world={world} onUse={() => show("start")} />)}
+      {panel(
+        "world",
+        <WorldTab
+          world={world}
+          onUse={() => show("start")}
+          onCustomize={() => show("customize")}
+        />,
+      )}
       {panel(
         "start",
         <UseTab

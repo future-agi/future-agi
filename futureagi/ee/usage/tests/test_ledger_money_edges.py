@@ -341,3 +341,11 @@ def test_invoice_rows_name_no_statement_route_until_it_exists(
     assert (invoice["kind"], invoice["statement_url"]) == ("usage", None)
     # The route the link used to name is not served in phase 2a.
     assert auth_client.get(f"{BASE}/statements/2026-10/").status_code == 404
+
+
+@pytest.fixture(autouse=True)
+def _mount_ledger_catalog():
+    from ee.usage.tests.ledger_support import with_catalog
+
+    with with_catalog():
+        yield

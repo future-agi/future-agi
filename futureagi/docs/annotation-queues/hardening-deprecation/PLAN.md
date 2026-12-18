@@ -2,7 +2,7 @@
 
 Status: **Sprint 1 + Phase 1 + Phase 2 SHIPPED**, Phase 3+4 deferred to a careful migration window.
 Last updated: 2026-05-01.
-Owner: nikhilpareek@futureagi.com.
+Owner: the maintainer.
 Branch: `dev`.
 
 ## What shipped in this pass

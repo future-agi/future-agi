@@ -1,14 +1,19 @@
 import { useMemo } from "react";
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQueries, useQuery } from "@tanstack/react-query";
 import { useDebounce } from "src/hooks/use-debounce";
+import { DATE_OPTIONS } from "src/sections/projects/LLMTracing/DateRangePill";
 import {
   MAX_POPULATION,
   collectPopulation,
 } from "src/sections/projects/observePopulation";
 import {
+  CUSTOM,
   datePresetOf,
+  presetWindow,
   scopeApiFilters,
+  withDate,
 } from "src/sections/projects/observeScope";
+import { formatCount } from "../instantEvalUnits";
 import { estimateAsk } from "../useInstantEval";
 
 // What a new question is about, as the server counts it: the view's rows
@@ -176,17 +181,49 @@ export function choiceCost(estimate, size, questions = 1) {
   };
 }
 
+/** A scope's topic as the server reads it, `{lens, topic_id}`, or null. */
+export const topicRef = (scope) =>
+  scope?.topic?.topic_id
+    ? { lens: scope.topic.lens, topic_id: scope.topic.topic_id }
+    : null;
+
+// The server's refusals to count a topic, worded for the person: Topics is
+// off, the topic is no longer the project's, or the question asks about
+// another unit than the one Topics counts. Asking again changes none of them.
+const TOPIC_REFUSALS = new Set([
+  "topics_off",
+  "topic_not_found",
+  "topic_unit_mismatch",
+]);
+
+/**
+ * Why the server won't count a topic, in its own words, or null for any
+ * other failure. The app's axios rejects with the response's error envelope;
+ * a raw Axios error carries it under `response`.
+ */
+export function topicRefusal(error) {
+  const data = error?.response?.data || error || {};
+  if (!TOPIC_REFUSALS.has(data.code)) return null;
+  const said = [data.message, data.detail, data.result].find(
+    (text) => typeof text === "string" && text.trim(),
+  );
+  return said || null;
+}
+
 /**
  * The scope of a new question: the server's count and estimate for the
- * scope's rows (its filters and date window), or for exactly the rows handed
- * over. Edits settle before the count is read again, and the last count stays
- * on screen while the next one is read. When the server can't read the
- * filters, the page collects the newest rows itself and hands them over.
+ * scope's rows (its filters and date window), for every unit of a topic in
+ * its date window, or for exactly the rows handed over. Edits settle before
+ * the count is read again, and the last count stays on screen while the next
+ * one is read. When the server can't read the filters, the page collects the
+ * newest rows itself and hands them over.
  */
 export function useAskScope({ projectId, unit, scope, sampleSize = null }) {
+  // A topic is counted by the server, in the window alone.
+  const hasTopic = Boolean(topicRef(scope));
   const handed = useMemo(
-    () => (scope?.ids?.length ? scope.ids.map(String) : null),
-    [scope?.ids],
+    () => (scope?.ids?.length && !hasTopic ? scope.ids.map(String) : null),
+    [scope?.ids, hasTopic],
   );
   // Users handed over are read inside the view's window, so its filters ride
   // along with their ids; other rows named by id need none.
@@ -198,6 +235,7 @@ export function useAskScope({ projectId, unit, scope, sampleSize = null }) {
       search: users && !handed ? scope?.search || undefined : undefined,
       datePreset: handed ? undefined : datePresetOf(scope?.dateOption),
       label: scope?.label || undefined,
+      topic: topicRef(scope) || undefined,
     }),
     [handed, users, scope],
   );
@@ -205,6 +243,7 @@ export function useAskScope({ projectId, unit, scope, sampleSize = null }) {
   const settledKey = useDebounce(readKey, SCOPE_SETTLE_MS);
   const settled = useMemo(() => JSON.parse(settledKey), [settledKey]);
   const { filters, search, datePreset, label } = settled;
+  const settledTopic = settled.topic;
   const query = useQuery({
     queryKey: [
       "ask-estimate",
@@ -221,6 +260,7 @@ export function useAskScope({ projectId, unit, scope, sampleSize = null }) {
           unit,
           filters,
           ids: handed ? handed.slice(0, MAX_HANDOVER) : undefined,
+          topic: settledTopic,
           search,
           datePreset,
           label,
@@ -229,7 +269,8 @@ export function useAskScope({ projectId, unit, scope, sampleSize = null }) {
         return { estimate, fallbackIds: null };
       } catch (error) {
         const status = error?.response?.status ?? error?.statusCode;
-        if (handed || status !== 422) throw error;
+        // A topic is never swapped for the view's newest rows.
+        if (handed || settledTopic || status !== 422) throw error;
         // Filters the server can't count: read the newest rows the grid shows
         // and ask about exactly those.
         const population = await collectPopulation({
@@ -254,7 +295,9 @@ export function useAskScope({ projectId, unit, scope, sampleSize = null }) {
       users && current.state.data?.estimate?.population_is_lower_bound
         ? COUNTING_POLL_MS
         : false,
-    retry: 1,
+    // Asked again once, unless the server refused the topic: that answer
+    // stands.
+    retry: (failures, error) => failures < 1 && !topicRefusal(error),
     meta: { errorHandled: true },
   });
   const ids = handed ? handed.slice(0, MAX_HANDOVER) : query.data?.fallbackIds;
@@ -291,6 +334,7 @@ export function useAskScope({ projectId, unit, scope, sampleSize = null }) {
         projectId,
         unit,
         filters,
+        topic: settledTopic,
         search,
         datePreset,
         label,
@@ -311,6 +355,9 @@ export function useAskScope({ projectId, unit, scope, sampleSize = null }) {
     estimate,
     ids: ids || null,
     handedOver: Boolean(handed),
+    // The topic asked about ({lens, topic_id, name, total}): read by the
+    // server, so nothing is handed over.
+    topic: hasTopic ? scope.topic : null,
     tooMany: Boolean(handed && handed.length > MAX_HANDOVER),
     fallback: Boolean(query.data?.fallbackIds),
     // Still counting users: a start needn't wait, it counts them all.
@@ -322,6 +369,8 @@ export function useAskScope({ projectId, unit, scope, sampleSize = null }) {
     isLoading: query.isLoading,
     isUpdating: updating,
     isError: query.isError,
+    // Why the server won't count the topic, in its words (null otherwise).
+    refusal: hasTopic && query.isError ? topicRefusal(query.error) : null,
     refetch: query.refetch,
     // The typed size's own estimate, once it is for that size. While it is
     // read (or if it can't be), the size is costed from reading every row.
@@ -355,4 +404,72 @@ export function withSampleChoice(estimate, sample) {
       choice,
     ],
   };
+}
+
+// The date presets a scope's date menu offers, each of which is counted.
+const COUNTED_PRESETS = DATE_OPTIONS.map((option) => option.key).filter(
+  (key) => key !== CUSTOM,
+);
+
+/**
+ * What each date preset would hold with the scope's filters (and a Users
+ * search), as the server counts a question's rows: {"7D": "1,280"}. Read
+ * only once `enabled`, so a date menu that is never opened costs nothing; a
+ * count still being read, or that failed, is left out.
+ */
+export function usePresetCounts({ projectId, unit, scope, enabled }) {
+  const users = unit === "users";
+  const baseKey = JSON.stringify({
+    filters: scope?.filters || [],
+    search: users ? scope?.search || "" : "",
+  });
+  // Each window is resolved now, as a pick of it would be, and is part of
+  // its count's key: a count read before midnight is never shown for the
+  // next day's window.
+  const windows = COUNTED_PRESETS.map((key) => presetWindow(key));
+  const results = useQueries({
+    queries: COUNTED_PRESETS.map((key, index) => ({
+      queryKey: [
+        "ask-preset-count",
+        projectId,
+        unit,
+        key,
+        baseKey,
+        windows[index],
+      ],
+      enabled: Boolean(enabled && projectId),
+      queryFn: ({ signal }) => {
+        const next = withDate(scope, key, windows[index]);
+        return estimateAsk({
+          projectId,
+          unit,
+          filters: scopeApiFilters(next),
+          search: users ? next.search || undefined : undefined,
+          datePreset: datePresetOf(key),
+          signal,
+        });
+      },
+      staleTime: 60_000,
+      // Users still being counted: read again until the count is exact, or
+      // a read fails.
+      refetchInterval: (current) =>
+        users &&
+        current.state.status !== "error" &&
+        current.state.data?.population_is_lower_bound
+          ? COUNTING_POLL_MS
+          : false,
+      retry: false,
+      meta: { errorHandled: true },
+    })),
+  });
+  const counts = {};
+  COUNTED_PRESETS.forEach((key, index) => {
+    const estimate = results[index]?.isError ? null : results[index]?.data;
+    if (estimate)
+      counts[key] = formatCount(
+        estimate.population ?? 0,
+        estimate.population_is_lower_bound,
+      );
+  });
+  return counts;
 }

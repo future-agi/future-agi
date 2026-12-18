@@ -23,6 +23,166 @@ type DuplicateFinding struct {
 	SharedValue  string `json:"sharedValue"`
 }
 
+// SharedMCPURLAllowlist lists distinct products that legitimately share one
+// vendor MCP endpoint, so FindDuplicates, CheckDuplicates and
+// CheckSharedMCPURLs do not report them as twins: Microsoft Outlook and
+// Microsoft Teams both use the WorkIQ server but are separate products.
+// Pair keys are sorted alphabetically.
+var SharedMCPURLAllowlist = map[[2]string]string{
+	{"microsoft-outlook", "microsoft-teams"}: "distinct Microsoft 365 products sharing the WorkIQ MCP endpoint",
+}
+
+// SharedMCPURLPendingConsolidation lists "<app>-mcp" twins that still share
+// a vendor MCP endpoint with their base app and wait to be consolidated into
+// it (the twin sunset with replacedBy, its provider moved to the base app).
+// CheckSharedMCPURLs tolerates these known pairs; FindDuplicates still
+// reports them. Remove a pair once it is consolidated: the repository
+// catalog test fails on an entry whose apps no longer share an endpoint.
+// Pair keys are sorted alphabetically.
+var SharedMCPURLPendingConsolidation = map[[2]string]string{
+	{"expo", "expo-eas-mcp"}:               "https://mcp.expo.dev/mcp",
+	{"hcp-terraform", "hcp-terraform-mcp"}: "https://mcp.terraform.io/mcp",
+	{"honeybadger", "honeybadger-mcp"}:     "https://mcp.honeybadger.io/mcp",
+	{"honeycomb", "honeycomb-mcp"}:         "https://mcp.honeycomb.io/mcp",
+	{"jam-dev", "jam-dev-mcp"}:             "https://mcp.jam.dev/mcp",
+	{"launchdarkly", "launchdarkly-mcp"}:   "https://mcp.launchdarkly.com/mcp",
+	{"linear", "linear-remote-mcp"}:        "https://mcp.linear.app/mcp",
+	{"neon", "neon-mcp"}:                   "https://mcp.neon.tech/mcp",
+	{"new-relic", "new-relic-mcp"}:         "https://mcp.newrelic.com/mcp",
+	{"ngrok", "ngrok-mcp"}:                 "https://mcp.ngrok.com/mcp",
+	{"northflank", "northflank-mcp"}:       "https://mcp.northflank.com/mcp",
+	{"prisma", "prisma-mcp"}:               "https://mcp.prisma.io/mcp",
+	{"render", "render-mcp"}:               "https://mcp.render.com/mcp",
+	{"rootly", "rootly-mcp"}:               "https://mcp.rootly.com/mcp",
+	{"sentry", "sentry-mcp"}:               "https://mcp.sentry.dev/mcp",
+	{"supabase", "supabase-mcp"}:           "https://mcp.supabase.com/mcp",
+	{"trulioo", "trulioo-mcp"}:             "https://mcp.trulioo.com/mcp",
+	{"upstash", "upstash-mcp"}:             "https://mcp.upstash.com/mcp",
+	{"vercel", "vercel-mcp"}:               "https://mcp.vercel.com",
+}
+
+// sortedPair returns a and b as an alphabetically sorted pair key.
+func sortedPair(a, b string) [2]string {
+	if a > b {
+		a, b = b, a
+	}
+	return [2]string{a, b}
+}
+
+// IsAllowedSharedMCPPair reports whether two distinct app IDs are explicitly
+// allowlisted to share a vendor MCP endpoint.
+func IsAllowedSharedMCPPair(a, b string) bool {
+	_, ok := SharedMCPURLAllowlist[sortedPair(a, b)]
+	return ok
+}
+
+// activeVendorMCPURLGroups maps each normalized static HTTP vendor_mcp
+// transport.url to the active apps whose active providers use it, each app
+// once per URL, in catalog order.
+func activeVendorMCPURLGroups(cat *Catalog) map[string][]*App {
+	urlToApps := map[string][]*App{}
+	if cat == nil {
+		return urlToApps
+	}
+	for _, app := range cat.Apps {
+		if app.Lifecycle.Status == "sunset" || app.Lifecycle.Status == StatusTest {
+			continue
+		}
+		seenForApp := map[string]bool{}
+		for _, p := range app.Providers {
+			if p.Lifecycle.Status == "sunset" || p.Lifecycle.Status == StatusTest || p.Kind != KindVendorMCP || p.Transport.Kind != "http" {
+				continue
+			}
+			norm, ok := NormalizeMCPURL(p.Transport.URL)
+			if !ok || seenForApp[norm] {
+				continue
+			}
+			seenForApp[norm] = true
+			urlToApps[norm] = append(urlToApps[norm], app)
+		}
+	}
+	return urlToApps
+}
+
+// CheckSharedMCPURLs is the catalog lint for shared vendor MCP endpoints. It
+// fails when two active apps use the same static vendor_mcp transport.url,
+// unless the pair is in SharedMCPURLAllowlist (distinct products) or
+// SharedMCPURLPendingConsolidation (known twins not yet consolidated). A
+// product reachable with several auth methods is one app with several
+// providers, not one app per auth method.
+func CheckSharedMCPURLs(cat *Catalog) error {
+	var errs []error
+	for _, f := range FindDuplicates(cat) {
+		if f.Reason != DuplicateReasonSharedMCPURL {
+			continue
+		}
+		if _, pending := SharedMCPURLPendingConsolidation[sortedPair(f.CanonicalApp, f.DuplicateApp)]; pending {
+			continue
+		}
+		errs = append(errs, fmt.Errorf("%s; if they are distinct products, add the pair to manifest.SharedMCPURLAllowlist", f))
+	}
+	return errors.Join(errs...)
+}
+
+// StaleSharedMCPURLEntries names each SharedMCPURLAllowlist and
+// SharedMCPURLPendingConsolidation pair whose apps no longer share an active
+// static vendor MCP endpoint in cat, sorted, so both lists only shrink as
+// twins are consolidated.
+func StaleSharedMCPURLEntries(cat *Catalog) []string {
+	sharing := map[[2]string]bool{}
+	for _, apps := range activeVendorMCPURLGroups(cat) {
+		for i := range apps {
+			for j := i + 1; j < len(apps); j++ {
+				sharing[sortedPair(apps[i].ID, apps[j].ID)] = true
+			}
+		}
+	}
+	var stale []string
+	for name, list := range map[string]map[[2]string]string{
+		"SharedMCPURLAllowlist":            SharedMCPURLAllowlist,
+		"SharedMCPURLPendingConsolidation": SharedMCPURLPendingConsolidation,
+	} {
+		for pair := range list {
+			if !sharing[pair] {
+				stale = append(stale, fmt.Sprintf("%s %s/%s", name, pair[0], pair[1]))
+			}
+		}
+	}
+	slices.Sort(stale)
+	return stale
+}
+
+// ResolveAppAlias resolves an app ID in cat, following lifecycle.replacedBy
+// pointers when an app has been sunset into a canonical replacement. Returns
+// the resolved app (or nil if not found) and the chain of visited alias IDs.
+func ResolveAppAlias(cat *Catalog, id string) (*App, []string) {
+	if cat == nil || strings.TrimSpace(id) == "" {
+		return nil, nil
+	}
+	cur := strings.TrimSpace(id)
+	var chain []string
+	seen := map[string]bool{}
+	for {
+		if seen[cur] {
+			return cat.App(cur), chain
+		}
+		seen[cur] = true
+		app := cat.App(cur)
+		if app == nil {
+			return nil, chain
+		}
+		if app.Lifecycle.Status == "sunset" && strings.TrimSpace(app.Lifecycle.ReplacedBy) != "" {
+			next := strings.TrimSpace(app.Lifecycle.ReplacedBy)
+			if cat.App(next) != nil {
+				chain = append(chain, cur)
+				cur = next
+				continue
+			}
+		}
+		return app, chain
+	}
+}
+
 func (d DuplicateFinding) String() string {
 	switch d.Reason {
 	case DuplicateReasonSharedMCPURL:
@@ -133,24 +293,7 @@ func FindDuplicates(cat *Catalog) []DuplicateFinding {
 	}
 
 	// Rule 1: Shared static HTTP vendor_mcp transport.url across distinct active apps.
-	urlToApps := map[string][]*App{}
-	for _, app := range cat.Apps {
-		if app.Lifecycle.Status == "sunset" || app.Lifecycle.Status == StatusTest {
-			continue
-		}
-		seenForApp := map[string]bool{}
-		for _, p := range app.Providers {
-			if p.Lifecycle.Status == "sunset" || p.Lifecycle.Status == StatusTest || p.Kind != KindVendorMCP || p.Transport.Kind != "http" {
-				continue
-			}
-			norm, ok := NormalizeMCPURL(p.Transport.URL)
-			if !ok || seenForApp[norm] {
-				continue
-			}
-			seenForApp[norm] = true
-			urlToApps[norm] = append(urlToApps[norm], app)
-		}
-	}
+	urlToApps := activeVendorMCPURLGroups(cat)
 	urls := make([]string, 0, len(urlToApps))
 	for u := range urlToApps {
 		urls = append(urls, u)
@@ -164,6 +307,9 @@ func FindDuplicates(cat *Catalog) []DuplicateFinding {
 		slices.SortFunc(apps, compareCanonicalApp)
 		canon := apps[0]
 		for _, dup := range apps[1:] {
+			if IsAllowedSharedMCPPair(canon.ID, dup.ID) {
+				continue
+			}
 			record(DuplicateReasonSharedMCPURL, canon, dup, u)
 		}
 	}

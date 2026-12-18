@@ -116,7 +116,8 @@ READY_HANDLING: dict[str, str] = {
     "tracer/services/clickhouse/schema.py": "legacy schema DDL text, no reader",
     "tracer/services/clickhouse/span_attribute_lookups.py": (
         "the simulator lookup reads only the fixed fi.simulator.call_execution_id "
-        "key of attributes_extra, never a promoted key or a sentinel; the module's "
+        "key of attributes_extra, and the call-execution lookup only its fixed "
+        "eval_attributes key, never a promoted key or a sentinel; the module's "
         "other SQL reads only the typed attribute maps, which are never "
         "compacted; scoped_trace_ids takes its filter SQL from the filter "
         "builder, which has its own entry, and answers None (never the "
@@ -335,6 +336,13 @@ CONTENT_READY_HANDLING: dict[str, str] = {
         "TrajectoryHydrationUnavailable refuse the capture (503 "
         "capture_unavailable); the NOT_READY statement is unchanged"
     ),
+    "model_hub/services/dataset_imports.py": (
+        "gap: trace_match_items copies each root span's stored input into the "
+        "imported row and can match rows on it, so an items_v1 row gives it "
+        "the preview, not the full input; recorded, not handled. The "
+        "collector's dormant-mode refusal (Config.RequireDormant) keeps every "
+        "row inline in this release, so no items_v1 row reaches it yet"
+    ),
     "tracer/services/clickhouse/cluster_rca_spans.py": (
         "trace and session root I/O project the pointers in one argMin tuple and "
         "_hydrate_rca_rows hydrates and raises on a missing side; the text "
@@ -356,6 +364,14 @@ CONTENT_READY_HANDLING: dict[str, str] = {
         "runs only while NOT_READY"
     ),
     "tracer/services/clickhouse/v2/physical_span_detail_reads.py": HYDRATES_OR_REFUSES,
+    "tracer/services/clickhouse/v2/query_builders/why_behaviour.py": (
+        "gap: transcript_query cuts each LLM and tool span's stored input and "
+        "output to MAX_TEXT_CHARS for the Why explainer's example pair "
+        "(tracer/services/why/pairs.py), so an items_v1 row gives it the "
+        "preview, not the full text; recorded, not handled. The collector's "
+        "dormant-mode refusal (Config.RequireDormant) keeps every row inline "
+        "in this release, so no items_v1 row reaches it yet"
+    ),
     "tracer/services/clickhouse/v2/span_reader.py": (
         "full rows are hydrated (hydrate_chspans / hydrate_span_dicts); the "
         "activity heads are cut from content refs (hydrate_ref_prefixes) and a "

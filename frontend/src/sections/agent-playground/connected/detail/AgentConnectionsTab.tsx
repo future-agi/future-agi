@@ -28,6 +28,7 @@ import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import { paths } from "src/routes/paths";
 import PlatformLogo from "src/sections/simulate/environments/components/PlatformLogo";
 import { PLATFORM_LOGOS } from "src/sections/simulate/environments/components/platformLogos";
+import { noCodeChangesLabel } from "./versionLabels";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 import { CONNECTED_AGENTS_PATH } from "../../agentsTabs";
 import {
@@ -271,16 +272,24 @@ export default function AgentConnectionsTab() {
       {
         onSuccess: (data: {
           up_to_date?: boolean;
-          version?: { version_name_display?: string };
+          version?: {
+            version_name_display?: string;
+            no_code_changes_from?: number | null;
+          };
         }) => {
           const label = data?.version?.version_name_display || "This version";
           const current = isProviderSource(agent.source)
             ? `${label} already matches what's on ${sourceLabel(agent.source)}`
             : `${label} is already at the latest commit`;
+          const unchanged = noCodeChangesLabel(
+            data?.version?.no_code_changes_from,
+          );
           enqueueSnackbar(
             data?.up_to_date
               ? current
-              : `${label} created; it is being checked`,
+              : `${label} created; it is being checked${
+                  unchanged ? `. ${unchanged}` : ""
+                }`,
             { variant: data?.up_to_date ? "info" : "success" },
           );
         },

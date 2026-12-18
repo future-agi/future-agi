@@ -29,6 +29,7 @@ import { RouterLink } from "src/routes/components";
 import { paths } from "src/routes/paths";
 import { fToNow } from "src/utils/format-time";
 import { CAPABILITY, useFeatureAllowed } from "src/hooks/useCapabilities";
+import CapabilityGate from "src/components/capability-gate";
 import {
   useDebugAnalysis,
   useRunDetail,
@@ -44,11 +45,13 @@ import {
 } from "src/api/simulate-environments/runEvals";
 import {
   useRerunCallsInRun,
+  useRerunEvalsInRun,
   useResumeRun,
 } from "src/api/simulate-environments/rerunScenarios";
 import {
-  formatRunCredits,
+  formatCreditLimit,
   formatRunCreditsWithUnit,
+  parseCredits,
 } from "src/api/simulate-environments/runCost";
 
 import SectionCard from "../../../components/SectionCard";
@@ -103,6 +106,8 @@ import RunAnalytics from "./RunAnalytics";
 import ReliabilityHeadline from "./ReliabilityHeadline";
 import RunAgainMenu from "./RunAgainMenu";
 import RunReport from "./RunReport";
+import GraderAgreementPanel from "./calibration/GraderAgreementPanel";
+import { REVIEWABLE_RUN_STATUSES } from "src/api/simulate-environments/runCalibration";
 import RunLogsTab from "./RunLogsTab";
 import OfficialBenchmarkScoreCard from "./OfficialBenchmarkScoreCard";
 import {
@@ -113,6 +118,7 @@ import useCallListNavigation from "./useCallListNavigation";
 import { trialsOf } from "./trialsOf";
 import useOpenCallParam from "./useOpenCallParam";
 import EvaluateTab from "./evaluate/EvaluateTab";
+import RunInsightsTab from "./insights/RunInsightsTab";
 import {
   UNKNOWN_COUNTS_REASON,
   debugFailuresBlockedReason,
@@ -205,6 +211,7 @@ export default function RunDetail({
     trials: showTrials && selfImprovementOpen,
     analytics: true,
     evaluate: backed,
+    insights: backed,
     report: showReportTab,
     logs: true,
   };
@@ -304,6 +311,7 @@ export default function RunDetail({
   // either holds both.
   const evalRun = useRunEvalActions({ envId: env?.id, executionId });
   const rerunInRun = useRerunCallsInRun(executionId);
+  const rerunEvalsInRun = useRerunEvalsInRun(executionId);
   const access = useSimulationAccess();
 
   const { allowed: fixAllowed } = useFeatureAllowed(CAPABILITY.FIX_MY_AGENT);
@@ -312,6 +320,8 @@ export default function RunDetail({
   const queryClient = useQueryClient();
 
   const executionStatus = identity?.executionStatus ?? null;
+  // A finished run's grader verdicts can be reviewed and calibrated.
+  const reviewable = REVIEWABLE_RUN_STATUSES.has(executionStatus);
   const scoringPending = identity?.scoringPending === true;
   const previous = useRef(null);
   useEffect(() => {
@@ -473,8 +483,8 @@ export default function RunDetail({
     runCost && runCost.reason !== "billing_off" && !fixRun,
   );
   const runLimitText =
-    runCost?.max_credits != null && Number(runCost.max_credits) > 0
-      ? ` · limit ${formatRunCredits(Number(runCost.max_credits))}`
+    (parseCredits(runCost?.max_credits) ?? 0) > 0
+      ? ` · limit ${formatCreditLimit(runCost.max_credits)}`
       : "";
   const harnessJobId = location.state?.harnessJobId ?? null;
   const resumeState = identity?.resume;
@@ -488,7 +498,7 @@ export default function RunDetail({
       split: identity?.split ?? undefined,
     },
     seed: identity?.seed ?? undefined,
-    maxCredits: runCost?.max_credits ?? undefined,
+    maxCredits: parseCredits(runCost?.max_credits) ?? undefined,
   };
 
   // A check run opened from a fix carries the fix page as its way back; it is
@@ -1198,6 +1208,7 @@ export default function RunDetail({
             )}
             <Tab value="analytics" label="Analytics" />
             {backed && <Tab value="evaluate" label="Evaluate" />}
+            {backed && <Tab value="insights" label="Insights" />}
             {showReportTab && <Tab value="report" label="Report" />}
             <Tab value="logs" label="Logs" />
           </CustomTabs>
@@ -1245,8 +1256,9 @@ export default function RunDetail({
                     : null
                 }
                 initialFilters={tableHandoff.filters}
-                // Ticked calls re-run either inside this run (their rows are
-                // refilled in place) or as a new simulation, through the same
+                // Ticked calls re-run inside this run (their rows are refilled
+                // in place), are graded again inside it (evals only, no new
+                // calls), or re-run as a new simulation, through the same
                 // start as any run: that one opens the new run. It opens on All
                 // scenarios with the ticked ones, as a split runs whole.
                 onRerunScenarios={
@@ -1262,6 +1274,7 @@ export default function RunDetail({
                     : null
                 }
                 onRerunInRun={fixRun ? null : rerunInRun.mutate}
+                onRerunEvalsInRun={fixRun ? null : rerunEvalsInRun.mutate}
                 onAskCalls={backed && !fixRun ? askCalls : null}
                 askDisabledReason={askDisabledReason}
                 onLoadErrorChange={setCallsError}
@@ -1276,7 +1289,9 @@ export default function RunDetail({
                         ? "Starting the run…"
                         : rerunInRun.isPending
                           ? "Starting the re-run…"
-                          : null
+                          : rerunEvalsInRun.isPending
+                            ? "Starting the eval re-run…"
+                            : null
                 }
               />
             </>
@@ -1317,6 +1332,12 @@ export default function RunDetail({
               onOpenCalls={openCallsWith}
             />
           )}
+          {tab === "analytics" && (
+            <GraderAgreementPanel
+              executionId={executionId}
+              reviewable={reviewable}
+            />
+          )}
 
           {/* Questions asked of this run's saved calls. No licence check
               here: the server's check says why an ask can't run, and the
@@ -1338,6 +1359,61 @@ export default function RunDetail({
               askFor={askFor}
               onAskCallsUsed={() => setAskFor(null)}
             />
+          )}
+
+          {/* Reports on this run's saved calls, as Observe's Insights. A
+              licensed feature, as on Observe: without it the tab shows the
+              upgrade gate. Mounted only while open, so its reads wait for it.
+              A finding's Improve agent opens the Launch fix dialog on the
+              finding's scenarios, the finding as its opening note. */}
+          {tab === "insights" && backed && (
+            <CapabilityGate feature={CAPABILITY.INSIGHTS} label="Insights">
+              <RunInsightsTab
+                executionId={executionId}
+                runLabel={
+                  fixRun
+                    ? `Check run ${fixRun.label}`
+                    : identity
+                      ? `Run ${identity.ordinal}`
+                      : "This run"
+                }
+                disabledReason={
+                  !access.canRun
+                    ? "You don't have permission to run reports on this run."
+                    : live
+                      ? "Wait for this run to finish before reporting on its trials."
+                      : null
+                }
+                onOpenCall={(callId) => openById(callId)}
+                onShowCalls={(callIds) =>
+                  openCallsWith({ callExecutionId: callIds })
+                }
+                onImproveAgent={
+                  canOfferEpoch && access.canRun
+                    ? ({ scenarioKeys, brief }) => {
+                        // Only a case that failed can be a target: a passing one is also a
+                        // must-pass case, and the server refuses a fix whose targets passed.
+                        const fixable = new Set(
+                          (fixOptions?.scenarios ?? [])
+                            .filter((one) => one.failing_sub_goals?.length)
+                            .map((one) => one.key),
+                        );
+                        const keys = scenarioKeys.filter((key) =>
+                          fixable.has(key),
+                        );
+                        // With none of the finding's cases fixable the form opens on its own
+                        // suggestion, so the finding's brief does not go beside cases it
+                        // does not describe.
+                        setFixTargets({
+                          keys: keys.length ? keys : undefined,
+                          note: keys.length ? brief || undefined : undefined,
+                        });
+                        setFixLaunching(true);
+                      }
+                    : undefined
+                }
+              />
+            </CapabilityGate>
           )}
 
           {tab === "report" && showReportTab && (
@@ -1426,6 +1502,7 @@ export default function RunDetail({
 
       <CallDrawer
         task={openTask}
+        reviewable={reviewable}
         trials={trialsOf(callNav.rows, openTask)}
         onPickTrial={(id) => {
           const row = callNav.rows.find((one) => one.id === id);

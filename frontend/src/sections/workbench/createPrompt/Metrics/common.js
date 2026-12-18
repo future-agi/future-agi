@@ -322,7 +322,10 @@ export const getMetricsListColumnDefs = (col) => {
     },
     cellRendererSelector: (params) => {
       const value = params.value;
-      const column = params?.colDef?.context?.sourceColumn;
+      const column =
+        params?.colDef?.context?.sourceColumn ??
+        params?.colDef?.context?.col ??
+        params?.colDef?.col;
       const colId = column?.id;
 
       // A side listed in content_unavailable holds only a preview. Route it to

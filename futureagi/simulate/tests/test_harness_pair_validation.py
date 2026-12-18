@@ -639,6 +639,41 @@ class TestTerminalPaths:
         )
         assert validation.finish_validation(job.id) is None
 
+    def test_egress_blocked_check_fails_pairing_instead_of_retrying(
+        self, user, workspace, storage
+    ):
+        from simulate.tests.test_harness_versioning_runs import _run
+
+        environment = _built(_pending(user, workspace, storage, "pv-egress"))
+        job = _start(environment).job
+        HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
+            state=HostedHarnessJob.State.FAILED,
+            failure={
+                "domain": "agent",
+                "stage": "validating_environment",
+                "code": "egress_blocked",
+                "message": "Outbound call to api.stripe.com blocked",
+                "details": {"blocked_hosts": ["api.stripe.com"]},
+            },
+        )
+
+        assert validation.finish_validation(job.id) == "failed"
+
+        row = _row(environment)
+        assert row.state == HarnessAssembledBundle.State.FAILED
+        assert row.error["code"] == "egress_blocked"
+        assert row.error["blocked_hosts"] == ["api.stripe.com"]
+        with pytest.raises(HostedHarnessError) as refused:
+            _run(environment, key="after-egress-fail")
+        body = refused.value.as_dict()
+        assert body["error"] == "pair_failed"
+        assert body["reason_code"] == "egress_blocked"
+        assert "api.stripe.com" in body["reason"]
+        assert (
+            "Additional egress domains (security.allowed_egress_domains)"
+            in body["reason"]
+        )
+
 
 class TestRunGate:
     def test_only_validation_failures_gate_runs(self, user, workspace, storage):
@@ -1168,6 +1203,58 @@ class TestNewerChoiceWins:
 
 
 class TestRetriedMoves:
+    @pytest.mark.parametrize(
+        ("configured", "error"),
+        [
+            ("", "public_base_url_missing"),
+            ("http://platform.example", "public_base_url_invalid"),
+            ("https://platform.example/", None),
+        ],
+    )
+    def test_nudge_revalidation_checks_the_callback_url(
+        self,
+        user,
+        workspace,
+        storage,
+        settings,
+        django_capture_on_commit_callbacks,
+        configured,
+        error,
+    ):
+        environment, a1, a2 = _with_a2(user, workspace, storage, "pv-nudge-url")
+        move_agent_default(environment, a2.id, expected_default_id=a1.id, user=user)
+        first = _move_job(environment, a2)
+        # The previous check settled, but the worker stopped before retrying the move.
+        with patch.object(validation, "_finish_move"):
+            assert _end(first, state="failed", code="sandbox_disappeared") == "retry"
+
+        settings.HARNESS_PUBLIC_BASE_URL = configured
+        with (
+            patch(START_WORKFLOW) as start,
+            django_capture_on_commit_callbacks(execute=True),
+        ):
+            rebuild.check_nudges(environment.id)
+
+        retry = (
+            HostedHarnessJob.no_workspace_objects.filter(
+                environment=environment, agent_version=a2
+            )
+            .exclude(id=first.id)
+            .get()
+        )
+        if error:
+            start.assert_not_called()
+            assert retry.state == "failed"
+            assert retry.terminal_at is not None
+            assert retry.failure["code"] == error
+            assert "callback URL" in retry.failure["message"]
+        else:
+            start.assert_called_once()
+            assert start.call_args.args[:2] == (
+                str(retry.id),
+                "https://platform.example",
+            )
+
     def test_an_infrastructure_ending_validates_the_move_once_more(
         self, user, workspace, storage
     ):

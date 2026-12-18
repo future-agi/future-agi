@@ -26,6 +26,7 @@ from accounts.authentication import (
     login_service_unavailable_result,
 )
 from accounts.middleware.refresh_cookie import cookie_refresh_token
+from accounts.middleware.require_2fa import org_2fa_grace_end
 from accounts.models import User
 from accounts.models.auth_token import (
     AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES,
@@ -60,6 +61,7 @@ from accounts.services.auth_security_rate import (
 from accounts.services.simulate_access import restrict_simulate_to_environments
 from accounts.services.token_service import (
     CredentialStateChanged,
+    invalidate_password_reset_tokens,
     issue_tokens,
     lock_current_user,
 )
@@ -116,7 +118,8 @@ def _finish_password_step(user, remember_me):
             "methods": methods,
         }
     else:
-        result = issue_tokens(user)
+        # The password was checked by the caller of this step.
+        result = issue_tokens(user, interactive=True)
     from accounts.views.signup import record_confirmed_signup_domain
 
     record_confirmed_signup_domain(user)
@@ -235,7 +238,8 @@ class CustomTokenObtainPairView(TokenObtainPairView):
         reserved_for = None
         try:
             validated_data = request.validated_data
-            email = validated_data["email"].lower()
+            raw_email = validated_data["email"]
+            email = raw_email.lower()
             remember_me = validated_data.get("remember_me", False)
             client_ip = get_auth_peer(request)
 
@@ -273,7 +277,9 @@ class CustomTokenObtainPairView(TokenObtainPairView):
             try:
                 # Query without an is_active filter: a deactivated account is
                 # reported only once its password has been verified.
-                user = User.objects.select_related("organization").get(email=email)
+                from accounts.services.invite_identity import resolve_account_by_email
+
+                user = resolve_account_by_email(raw_email)
                 account_id = str(user.id)
             except User.DoesNotExist:
                 _hash_unknown_account_password(validated_data["password"])
@@ -348,6 +354,8 @@ class CustomTokenObtainPairView(TokenObtainPairView):
             if tokens.get("requires_two_factor"):
                 return Response(tokens, status=status.HTTP_200_OK)
 
+            invalidate_password_reset_tokens(user)
+
             _first_active_membership = _select_login_membership(user)
 
             # If user has no active org membership, signal frontend for org setup
@@ -394,6 +402,9 @@ class CustomTokenObtainPairView(TokenObtainPairView):
             # No-op without HUBSPOT_API_TOKEN; otherwise runs off the request
             # path, so HubSpot can never slow down or fail a login.
             record_hubspot_login(user)
+            from accounts.utils import retry_pending_invite_acceptance_reporting
+
+            retry_pending_invite_acceptance_reporting(user)
 
             properties = get_mixpanel_properties(
                 user=user, mode=MixpanelModes.EMAIL.value
@@ -603,6 +614,14 @@ def _profile_membership(request, user):
     return memberships.order_by("created_at", "pk").first()
 
 
+def _user_info_response(data: dict) -> Response:
+    from tfc.middleware.jwt_auth import WS_AUTH_UID_CAPABILITY_HEADER
+
+    response = Response(data)
+    response[WS_AUTH_UID_CAPABILITY_HEADER] = "1"
+    return response
+
+
 @swagger_auto_schema(
     method="get",
     responses={200: UserInfoResponseSerializer, **ACCOUNTS_ERROR_RESPONSES},
@@ -663,7 +682,7 @@ def get_user_info(request):
         data["ws_level"] = None
         data["effective_level"] = None
         data["restrict_simulate_to_environments"] = False
-        return Response(data)
+        return _user_info_response(data)
 
     # Override the serialized organization with the resolved current org
     # (UserSerializer always serializes user.organization FK which may differ
@@ -743,34 +762,52 @@ def get_user_info(request):
             )
 
         except Workspace.DoesNotExist:
-            # Fallback to default workspace if current workspace not found
+            # Fallback to an accessible workspace if the pinned workspace was removed.
+            fallback_workspace = None
             try:
                 default_workspace = Workspace.objects.get(
                     organization=current_org, is_default=True, is_active=True
                 )
-                if not user.can_access_workspace(default_workspace):
-                    raise Workspace.DoesNotExist
-                data["default_workspace_id"] = str(default_workspace.id)
-                data["default_workspace_name"] = default_workspace.name
+                if user.can_access_workspace(default_workspace):
+                    fallback_workspace = default_workspace
+            except Workspace.DoesNotExist:
+                pass
+
+            if fallback_workspace is None:
+                for ws_mem in (
+                    WorkspaceMembership.no_workspace_objects.filter(
+                        user=user,
+                        workspace__organization=current_org,
+                        workspace__is_active=True,
+                        workspace__deleted=False,
+                        is_active=True,
+                    )
+                    .select_related("workspace")
+                    .order_by("pk")
+                ):
+                    if user.can_access_workspace(ws_mem.workspace):
+                        fallback_workspace = ws_mem.workspace
+                        break
+
+            if fallback_workspace is not None:
+                data["default_workspace_id"] = str(fallback_workspace.id)
+                data["default_workspace_name"] = fallback_workspace.name
                 data["default_workspace_display_name"] = (
-                    default_workspace.display_name or default_workspace.name
+                    fallback_workspace.display_name or fallback_workspace.name
                 )
 
-                # Get user's role in default workspace
                 try:
                     workspace_membership = WorkspaceMembership.no_workspace_objects.get(
-                        workspace=default_workspace, user=user, is_active=True
+                        workspace=fallback_workspace, user=user, is_active=True
                     )
                     workspace_role = workspace_membership.role
                 except WorkspaceMembership.DoesNotExist:
                     workspace_role = None
 
-                # Determine effective role based on hierarchy
                 data["default_workspace_role"] = get_effective_workspace_role(
                     current_org_role, workspace_role
                 )
-
-            except Workspace.DoesNotExist:
+            else:
                 data["default_workspace_id"] = None
                 data["default_workspace_name"] = None
                 data["default_workspace_display_name"] = None
@@ -862,15 +899,11 @@ def get_user_info(request):
         and not user.has_2fa_enabled
     ):
         data["org_2fa_required"] = True
-        if current_org.require_2fa_enforced_at:
-            from datetime import timedelta
-
-            grace_end = current_org.require_2fa_enforced_at + timedelta(
-                days=current_org.require_2fa_grace_period_days
-            )
+        grace_end = org_2fa_grace_end(current_org)
+        if grace_end is not None:
             data["org_2fa_grace_ends_at"] = grace_end.isoformat()
 
-    return Response(data)
+    return _user_info_response(data)
 
 
 def _workspace_scope_q(workspace, *, relation_prefix="", organization_id=None):

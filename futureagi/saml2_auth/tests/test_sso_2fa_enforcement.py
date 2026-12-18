@@ -46,6 +46,7 @@ def _assert_2fa_challenge_redirect(response, user, *, expected_auth: str):
     assert response.status_code == 302
     parsed = urlparse(response["Location"])
     params = parse_qs(parsed.query)
+    assert "sso_code" not in params
     assert "sso_token" not in params
     assert params.get("requires_two_factor") == ["true"]
     assert params.get("auth") == [expected_auth]
@@ -95,9 +96,7 @@ class TestSSOTwoFactorEnforcement:
         )
         _assert_2fa_challenge_redirect(response, user, expected_auth="google")
 
-    def test_google_auth0_callback_without_2fa_still_issues_sso_token(
-        self, monkeypatch
-    ):
+    def test_google_auth0_callback_without_2fa_issues_sso_code(self, monkeypatch):
         _, user = _make_user_with_2fa("google-no2fa@example.test", enable_2fa=False)
         client = APIClient()
         state = start_oauth_login(client, "google")["state"]
@@ -127,8 +126,11 @@ class TestSSOTwoFactorEnforcement:
             reverse("auth0_callback"), {"code": "synthetic-code", "state": state}
         )
         assert response.status_code == 302
-        params = parse_qs(urlparse(response["Location"]).query)
-        assert "sso_token" in params
+        parsed_location = urlparse(response["Location"])
+        assert "sso_code" not in parse_qs(parsed_location.query)
+        params = parse_qs(parsed_location.fragment)
+        assert "sso_code" in params
+        assert "sso_token" not in params
         assert "challenge_token" not in params
         assert AuthToken.objects.filter(user=user).count() == 1
 
@@ -256,8 +258,10 @@ class TestSSOTwoFactorEnforcement:
         issue_mock = MagicMock(return_value="should-not-be-minted")
         monkeypatch.setattr(views, "issue_token", issue_mock)
 
+        from saml2_auth.oauth_state import saml_binder_cookie_name
+
         client = APIClient()
-        client.cookies[f"fai_saml_b_{attempt.id.hex[:16]}"] = "binder-1"
+        client.cookies[saml_binder_cookie_name(attempt.id)] = "binder-1"
         response = client.get(reverse("complete"), {"c": candidate.candidate_key})
 
         issue_mock.assert_not_called()

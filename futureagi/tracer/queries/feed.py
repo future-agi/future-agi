@@ -639,10 +639,10 @@ def list_clusters(
             )
         )
         order = "-severity_order" if sort_dir == "desc" else "severity_order"
-        qs = qs.order_by(order, "-last_seen")
+        qs = qs.order_by(order, "-last_seen", "id")
     else:
         order = f"-{sort_by}" if sort_dir == "desc" else sort_by
-        qs = qs.order_by(order)
+        qs = qs.order_by(order, "id")
 
     total = qs.count()
     clusters = list(qs[offset : offset + limit])
@@ -735,7 +735,7 @@ def get_cluster_detail(
     )
     if project_ids is not None:
         qs = qs.filter(project_id__in=project_ids)
-    cluster = qs.filter(cluster_id=cluster_id).first()
+    cluster = qs.filter(cluster_id=cluster_id).order_by("id").first()
     if not cluster:
         return None
     # Only grouping writes issue state; eval and older scan issues have none.

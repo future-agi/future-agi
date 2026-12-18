@@ -1,4 +1,4 @@
-import { SYSTEMONE_API_FORMAT } from "./utils";
+import { DEEPGRAM_API_FORMAT, SYSTEMONE_API_FORMAT } from "./utils";
 
 // Only non-secret saved metadata or a standard Bedrock runtime hostname can
 // identify a region. An unknown legacy endpoint must never imply us-east-1.
@@ -13,9 +13,11 @@ export function bedrockRegionFromConfig(config = {}) {
   try {
     const url = new URL(config.base_url ?? config.baseUrl ?? "");
     if (url.protocol !== "https:") return "";
-    return url.hostname.match(
-      /^bedrock-runtime(?:-fips)?\.([a-z]{2}(?:-[a-z0-9]+)+-\d+)\.amazonaws\.com(?:\.cn)?$/,
-    )?.[1] || "";
+    return (
+      url.hostname.match(
+        /^bedrock-runtime(?:-fips)?\.([a-z]{2}(?:-[a-z0-9]+)+-\d+)\.amazonaws\.com(?:\.cn)?$/,
+      )?.[1] || ""
+    );
   } catch {
     return "";
   }
@@ -40,6 +42,7 @@ export const bedrockBaseUrl = (region) =>
 //   list.
 
 export const REGISTRY_HOSTS = Object.freeze([
+  // Anyscale Endpoints was sunset; kept with endpoints: [] so no org key is routed there.
   {
     id: "anyscale",
     displayName: "Anyscale",
@@ -49,6 +52,17 @@ export const REGISTRY_HOSTS = Object.freeze([
     apiPathPrefix: "/v1",
     endpoints: [],
     docsUrl: "https://docs.anyscale.com/llm/serving",
+    status: "preset",
+  },
+  {
+    id: "api-route",
+    displayName: "API Route",
+    apiFormat: "openai",
+    extraFormats: [],
+    baseUrl: "https://global.api-route.com",
+    apiPathPrefix: "/v1",
+    endpoints: ["chat"],
+    docsUrl: "https://www.api-route.com/integrations",
     status: "preset",
   },
   {
@@ -71,6 +85,17 @@ export const REGISTRY_HOSTS = Object.freeze([
     apiPathPrefix: "/v1",
     endpoints: ["chat"],
     docsUrl: "https://inference-docs.cerebras.ai/resources/openai",
+    status: "preset",
+  },
+  {
+    id: "deepseek",
+    displayName: "DeepSeek",
+    apiFormat: "openai",
+    extraFormats: [],
+    baseUrl: "https://api.deepseek.com",
+    apiPathPrefix: "/v1",
+    endpoints: ["chat"],
+    docsUrl: "https://api-docs.deepseek.com/api/create-chat-completion",
     status: "preset",
   },
   {
@@ -140,16 +165,17 @@ export const REGISTRY_HOSTS = Object.freeze([
     docsUrl: "https://openrouter.ai/docs/quickstart",
     status: "preset",
   },
+  // Perplexity Sonar chat completions serve /chat/completions with no /v1 prefix
+  // (see agentcc-gateway/internal/config/config.go APIPathPrefix doc).
   {
     id: "perplexity",
     displayName: "Perplexity",
     apiFormat: "openai",
     extraFormats: [],
     baseUrl: "https://api.perplexity.ai",
-    apiPathPrefix: "/v1",
-    endpoints: [],
-    docsUrl:
-      "https://docs.perplexity.ai/docs/agent-api/migrate-from-sonar/how-to",
+    apiPathPrefix: "",
+    endpoints: ["chat"],
+    docsUrl: "https://docs.perplexity.ai/api-reference/chat-completions-post",
     status: "preset",
   },
   {
@@ -161,6 +187,18 @@ export const REGISTRY_HOSTS = Object.freeze([
     apiPathPrefix: "/v1",
     endpoints: [],
     docsUrl: "https://replicate.com/docs/reference/http",
+    status: "preset",
+  },
+  {
+    id: "telnyx",
+    displayName: "Telnyx",
+    apiFormat: "openai",
+    extraFormats: [],
+    baseUrl: "https://api.telnyx.com/v2/ai",
+    apiPathPrefix: "/openai",
+    endpoints: ["chat"],
+    docsUrl:
+      "https://developers.telnyx.com/docs/inference/openai-compatibility",
     status: "preset",
   },
   {
@@ -211,8 +249,10 @@ export function claimsEndpoints(host) {
 // Key hints the vendors print on their own keys. Anything else gets a plain
 // "Enter your <vendor> API key".
 const KEY_PLACEHOLDERS = {
+  deepseek: "sk-...",
   groq: "gsk_...",
   openrouter: "sk-or-...",
+  perplexity: "pplx-...",
   xai: "xai-...",
   huggingface: "hf_...",
   azure: "Enter your Azure API key",
@@ -231,9 +271,10 @@ function registryPreset(host) {
       ...host.extraFormats.map((format) => format.apiFormat),
     ],
     docsUrl: host.docsUrl,
-    modelIdHelp: host.id === "azure"
-      ? "Use the deployment names configured in your Azure resource."
-      : undefined,
+    modelIdHelp:
+      host.id === "azure"
+        ? "Use the deployment names configured in your Azure resource."
+        : undefined,
     source: "registry",
   };
 }
@@ -279,7 +320,8 @@ const NATIVE_PRESETS = {
     authType: "gcp",
     supportedFormats: ["gemini"],
     docsUrl: "https://cloud.google.com/vertex-ai/generative-ai/docs",
-    modelIdHelp: "Use model IDs available to your Google Cloud project and location.",
+    modelIdHelp:
+      "Use model IDs available to your Google Cloud project and location.",
     source: "native",
   },
   bedrock: {
@@ -289,7 +331,8 @@ const NATIVE_PRESETS = {
     authType: "aws",
     supportedFormats: ["bedrock"],
     docsUrl: "https://docs.aws.amazon.com/bedrock/",
-    modelIdHelp: "Use model or inference profile IDs enabled for your AWS account in the selected region.",
+    modelIdHelp:
+      "Use model or inference profile IDs enabled for your AWS account in the selected region.",
     source: "native",
   },
   cohere: {
@@ -299,6 +342,17 @@ const NATIVE_PRESETS = {
     keyPlaceholder: "Enter your Cohere API key",
     supportedFormats: ["openai"],
     docsUrl: "https://docs.cohere.com/docs/compatibility-api",
+    source: "native",
+  },
+  // The gateway's native Deepgram adapter (speech-to-text and text-to-speech).
+  // Its host-root base URL takes no OpenAI path prefix.
+  deepgram: {
+    label: "Deepgram",
+    baseUrl: "https://api.deepgram.com",
+    apiFormat: DEEPGRAM_API_FORMAT,
+    keyPlaceholder: "Enter your Deepgram API key",
+    supportedFormats: [DEEPGRAM_API_FORMAT],
+    docsUrl: "https://developers.deepgram.com/docs/introduction",
     source: "native",
   },
 };
@@ -365,15 +419,25 @@ export const PROVIDER_GROUPS = Object.freeze([
       "cerebras",
       "cohere",
       "deepinfra",
+      "deepseek",
       "fireworks",
       "groq",
       "huggingface",
       "mistral",
+      "perplexity",
+      "telnyx",
       "together",
       "xai",
     ],
   },
-  { label: "Routers and gateways", ids: ["openrouter", "vercel-ai-gateway"] },
+  {
+    label: "Speech and audio providers",
+    ids: ["deepgram"],
+  },
+  {
+    label: "Routers and gateways",
+    ids: ["api-route", "openrouter", "vercel-ai-gateway"],
+  },
   {
     label: "Decision-model providers",
     ids: ["typesafe", "perplexity-decider", "custom-systemone"],

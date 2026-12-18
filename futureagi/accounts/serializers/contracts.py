@@ -187,10 +187,16 @@ class AccountsUserProfileResponseSerializer(serializers.Serializer):
     org_name = serializers.CharField(allow_blank=True, allow_null=True)
 
 
+class CreatedGatewayKeyRefSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    name = serializers.CharField()
+
+
 class AccountsBulkUserMutationItemSerializer(serializers.Serializer):
     user_id = serializers.UUIDField()
     message = serializers.CharField(required=False)
     error = serializers.CharField(required=False)
+    created_gateway_keys = CreatedGatewayKeyRefSerializer(many=True, required=False)
 
 
 class PublicRegionConfigSerializer(serializers.Serializer):
@@ -616,6 +622,34 @@ class OrgTwoFactorPolicyResponseSerializer(serializers.Serializer):
     require_2fa = serializers.BooleanField()
     require_2fa_grace_period_days = serializers.IntegerField()
     require_2fa_enforced_at = serializers.DateTimeField(allow_null=True)
+
+
+class OrgTwoFactorAffectedKeySerializer(serializers.Serializer):
+    """A personal API key whose user has no second factor."""
+
+    id = serializers.UUIDField()
+    name = serializers.CharField(allow_blank=True)
+    type = serializers.CharField()
+    api_key = serializers.CharField(help_text="The key's public part, masked.")
+    workspace_id = serializers.UUIDField(allow_null=True)
+    workspace_name = serializers.CharField(allow_null=True, allow_blank=True)
+    created_at = serializers.DateTimeField()
+    expires_at = serializers.DateTimeField(allow_null=True)
+    user_id = serializers.UUIDField()
+    user_name = serializers.CharField(allow_blank=True)
+    user_email = serializers.CharField()
+
+
+class OrgTwoFactorAffectedKeysResponseSerializer(serializers.Serializer):
+    """The personal API keys the organization's Require-2FA policy stops.
+
+    Keys are listed whatever the policy's state, so admins can preview it.
+    """
+
+    require_2fa = serializers.BooleanField()
+    status = serializers.ChoiceField(choices=["off", "grace", "enforced"])
+    grace_ends_at = serializers.DateTimeField(allow_null=True)
+    keys = OrgTwoFactorAffectedKeySerializer(many=True)
 
 
 class PasskeyRegisterVerifyResponseSerializer(serializers.Serializer):

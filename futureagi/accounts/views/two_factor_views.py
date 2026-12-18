@@ -4,6 +4,7 @@ import structlog
 from django.core.cache import cache
 from django.core.exceptions import ObjectDoesNotExist
 from django.db import transaction
+from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 from rest_framework.permissions import AllowAny, BasePermission, IsAuthenticated
 from rest_framework.response import Response
@@ -11,9 +12,14 @@ from rest_framework.throttling import UserRateThrottle
 from rest_framework.views import APIView
 from webauthn.helpers import base64url_to_bytes
 
-from accounts.models.user import User
+from accounts.middleware.require_2fa import org_2fa_grace_end
+from accounts.models.organization_membership import OrganizationMembership
+from accounts.models.totp_device import UserTOTPDevice
+from accounts.models.user import OrgApiKey, User
+from accounts.models.webauthn_credential import WebAuthnCredential
 from accounts.permissions import (
     RefusesSupportSession,
+    RefusesWorkspaceBoundKey,
     RequiresIndependentAuth,
     RequiresPersonalSignIn,
     RequiresUserSignIn,
@@ -22,6 +28,7 @@ from accounts.serializers.contracts import (
     ACCOUNTS_ERROR_RESPONSES,
     AccountsEmptyRequestSerializer,
     AccountsTokenPairResponseSerializer,
+    OrgTwoFactorAffectedKeysResponseSerializer,
     OrgTwoFactorPolicyResponseSerializer,
     PasskeyOptionsResponseSerializer,
     RecoveryCodesRegenerateResponseSerializer,
@@ -67,6 +74,9 @@ from accounts.services.webauthn_service import (
     get_authentication_options,
     verify_authentication,
 )
+from model_hub.models.api_key import mask_key
+from tfc.constants.roles import OrganizationRoles
+from tfc.permissions.rbac import IsOrganizationAdmin
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.client_ip import get_client_ip, trusted_proxies_configured
 from tfc.utils.general_methods import GeneralMethods
@@ -82,6 +92,26 @@ WEBAUTHN_AUTH_CHALLENGE_KEY = "webauthn_auth_challenge:{}"
 _TOTP_SETUP_ERRORS = frozenset(
     {"A confirmed TOTP device already exists for this user."}
 )
+
+
+def _compute_new_org_flag(user: User) -> bool:
+    """Match POST /accounts/token/: True only when login org is_new and user is Owner."""
+    membership = (
+        OrganizationMembership.no_workspace_objects.filter(
+            user=user,
+            is_active=True,
+            deleted=False,
+        )
+        .select_related("organization")
+        .order_by("created_at")
+        .first()
+    )
+    if membership is None or membership.organization is None:
+        return False
+    return bool(
+        membership.organization.is_new
+        and membership.role == OrganizationRoles.OWNER.value
+    )
 
 
 class TOTPRateThrottle(UserRateThrottle):
@@ -317,12 +347,12 @@ class TwoFactorVerifyTOTPView(APIView):
         # Consume challenge and issue tokens
         consume_challenge(challenge_id)
         try:
-            tokens = issue_tokens(user)
+            tokens = issue_tokens(user, interactive=True)
         except CredentialStateChanged:
             log_challenge_outcome("failed", user.id, method="totp")
             return self._gm.bad_request("Credentials changed; sign in again.")
         log_challenge_outcome("passed", user.id, method="totp")
-        return Response(tokens)
+        return Response({**tokens, "new_org": _compute_new_org_flag(user)})
 
 
 class TwoFactorVerifyRecoveryView(APIView):
@@ -362,7 +392,7 @@ class TwoFactorVerifyRecoveryView(APIView):
                         "Invalid or already used recovery code."
                     )
                 consume_challenge(challenge_id)
-                tokens = issue_tokens(user)
+                tokens = issue_tokens(user, interactive=True)
         except CredentialStateChanged:
             consume_challenge(challenge_id)
             log_challenge_outcome("failed", user.id, method="recovery")
@@ -371,7 +401,7 @@ class TwoFactorVerifyRecoveryView(APIView):
 
         # Add warning if low on recovery codes
         remaining = get_remaining_count(user)
-        response_data = {**tokens}
+        response_data = {**tokens, "new_org": _compute_new_org_flag(user)}
         if remaining <= 2:
             response_data["recovery_codes_warning"] = (
                 f"You have {remaining} recovery codes remaining."
@@ -479,12 +509,12 @@ class TwoFactorVerifyPasskeyView(APIView):
 
         consume_challenge(challenge_id)
         try:
-            tokens = issue_tokens(user)
+            tokens = issue_tokens(user, interactive=True)
         except CredentialStateChanged:
             log_challenge_outcome("failed", user.id, method="passkey")
             return self._gm.bad_request("Credentials changed; sign in again.")
         log_challenge_outcome("passed", user.id, method="passkey")
-        return Response(tokens)
+        return Response({**tokens, "new_org": _compute_new_org_flag(user)})
 
 
 class RecoveryCodesView(APIView):
@@ -692,5 +722,109 @@ class OrgTwoFactorPolicyView(APIView):
                 "require_2fa": org.require_2fa,
                 "require_2fa_grace_period_days": org.require_2fa_grace_period_days,
                 "require_2fa_enforced_at": org.require_2fa_enforced_at,
+            }
+        )
+
+
+# Personal key types: the Require-2FA policy checks the user each one acts as.
+TWO_FACTOR_CHECKED_KEY_TYPES = ("user", "mcp")
+# Bound the preview payload so large organizations stay fast without pagination churn.
+AFFECTED_KEYS_MAX_ROWS = 200
+
+
+class OrgTwoFactorAffectedKeysView(APIView):
+    """GET /accounts/organization/2fa-policy/affected-keys/ - Keys the policy stops.
+
+    Lists the organization's usable personal API keys whose user has no second
+    factor (no confirmed authenticator app and no passkey), with that user.
+    Once the grace period ends these keys get ``2fa_required`` on the REST API
+    and over Langfuse Basic auth; machine keys are never listed. Keys are listed
+    whether or not the policy is on, so admins can preview it. Organization
+    admins and owners only, from an organization-wide caller: a workspace-bound
+    key and a support session cannot read it.
+    """
+
+    permission_classes = [
+        IsAuthenticated,
+        IsOrganizationAdmin,
+        RefusesWorkspaceBoundKey,
+        RefusesSupportSession,
+    ]
+    _gm = GeneralMethods()
+
+    @validated_request(
+        responses={
+            200: OrgTwoFactorAffectedKeysResponseSerializer,
+            **ACCOUNTS_ERROR_RESPONSES,
+        }
+    )
+    def get(self, request):
+        org = getattr(request, "organization", None)
+        if not org:
+            return self._gm.bad_request("No organization context.")
+
+        now = timezone.now()
+        grace_end = org_2fa_grace_end(org) if org.require_2fa else None
+        if not org.require_2fa:
+            policy_status = "off"
+        elif grace_end is not None and now < grace_end:
+            policy_status = "grace"
+        else:
+            policy_status = "enforced"
+
+        # The same active-membership and second-factor tests as APIKeyAuthentication.
+        is_active_member = OrganizationMembership.no_workspace_objects.filter(
+            user_id=OuterRef("user_id"),
+            organization=org,
+            is_active=True,
+            deleted=False,
+        )
+        has_totp = UserTOTPDevice.objects.filter(
+            user_id=OuterRef("user_id"), confirmed=True
+        )
+        has_passkey = WebAuthnCredential.objects.filter(user_id=OuterRef("user_id"))
+        keys = (
+            OrgApiKey.no_workspace_objects.filter(
+                organization=org,
+                deleted=False,
+                enabled=True,
+                type__in=TWO_FACTOR_CHECKED_KEY_TYPES,
+                user__is_active=True,
+            )
+            .filter(Q(expires_at__isnull=True) | Q(expires_at__gt=now))
+            .filter(Exists(is_active_member), ~Exists(has_totp), ~Exists(has_passkey))
+            .select_related("user", "workspace")
+            .order_by("user__email", "created_at", "id")[:AFFECTED_KEYS_MAX_ROWS]
+        )
+
+        rows: list[dict[str, object]] = []
+        for key in keys:
+            user = key.user
+            if user is None:
+                continue
+            workspace = key.workspace
+            workspace_name = workspace.name if workspace is not None else None
+            rows.append(
+                {
+                    "id": key.id,
+                    "name": key.name,
+                    "type": key.type,
+                    "api_key": mask_key(key.api_key),
+                    "workspace_id": key.workspace_id,
+                    "workspace_name": workspace_name,
+                    "created_at": key.created_at,
+                    "expires_at": key.expires_at,
+                    "user_id": user.id,
+                    "user_name": user.name,
+                    "user_email": user.email,
+                }
+            )
+
+        return Response(
+            {
+                "require_2fa": org.require_2fa,
+                "status": policy_status,
+                "grace_ends_at": grace_end,
+                "keys": rows,
             }
         )

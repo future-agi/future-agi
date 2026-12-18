@@ -12,8 +12,10 @@ import {
   checksLine,
   describeChecks,
   headline,
+  heldBackCountOf,
   pct,
   provenOnTargetsOnly,
+  resultSentence,
   verdictCards,
   verifiedHeldBackLabel,
   winnerOf,
@@ -26,47 +28,52 @@ const line = { typography: "s3", color: "text.subtitle" };
 // A rate card reads from → to, the gap in points; a cost or reply-time card
 // comes already worded.
 const cardValue = (card) => {
-  // The gap's size; its note says which side did better.
-  if (card.id === "gap") return `${Math.abs(card.value)} pts`;
   if (card.from != null) return `${card.from}% → ${card.to}%`;
   return card.value;
 };
 
 function Card({ card }) {
   const value = cardValue(card);
+  // Two lines, the label and the value; a card's why reads on hover.
   return (
-    <Box
-      data-testid={`verdict-card-${card.id}`}
-      sx={{ px: 2, py: 0.875, minWidth: 0 }}
-    >
-      <Typography noWrap sx={line}>
-        {card.label}
-      </Typography>
-      <Stack direction="row" alignItems="baseline" spacing={1}>
-        <Typography noWrap sx={{ typography: "s1", fontWeight: 600, ...num }}>
-          {value}
+    <Tooltip arrow describeChild title={card.note || ""} enterDelay={400}>
+      <Box
+        data-testid={`verdict-card-${card.id}`}
+        sx={{ px: 2, py: 0.875, minWidth: 0 }}
+      >
+        <Typography noWrap sx={line}>
+          {card.label}
         </Typography>
-        {!!card.delta && (
+        <Stack direction="row" alignItems="baseline" spacing={1}>
           <Typography
             noWrap
             sx={{
-              typography: "s3",
+              typography: "s1",
               fontWeight: 600,
               ...num,
-              color: card.delta > 0 ? "status.success.fg" : "status.danger.fg",
+              // Works on new cases? answered No is a warning.
+              ...(card.ok === false && { color: "status.warning.fg" }),
             }}
           >
-            {`${card.delta > 0 ? "↑" : "↓"} ${Math.abs(card.delta)} pts`}
+            {value}
           </Typography>
-        )}
-      </Stack>
-      {/* A why that does not fit on one line reads in full on hover. */}
-      <Tooltip arrow describeChild title={card.note} enterDelay={400}>
-        <Typography noWrap sx={line}>
-          {card.note}
-        </Typography>
-      </Tooltip>
-    </Box>
+          {!!card.delta && (
+            <Typography
+              noWrap
+              sx={{
+                typography: "s3",
+                fontWeight: 600,
+                ...num,
+                color:
+                  card.delta > 0 ? "status.success.fg" : "status.danger.fg",
+              }}
+            >
+              {`${card.delta > 0 ? "↑" : "↓"} ${Math.abs(card.delta)} pts`}
+            </Typography>
+          )}
+        </Stack>
+      </Box>
+    </Tooltip>
   );
 }
 Card.propTypes = { card: PropTypes.object.isRequired };
@@ -408,6 +415,17 @@ export default function FixVerdict({ fix }) {
   const limited = !!fix.limited_validation;
   const provenOnTargets = provenOnTargetsOnly(fix);
   const verifiedLabel = verifiedHeldBackLabel(fix);
+  const heldCount = heldBackCountOf(fix);
+  // The line says the result plainly; the server's own sentence reads on hover.
+  const sentence = resultSentence(fix);
+  const title = (
+    <Typography
+      data-testid="verdict-sentence"
+      sx={{ typography: "s1", fontWeight: 600 }}
+    >
+      {sentence || text}
+    </Typography>
+  );
   return (
     <Box
       sx={{
@@ -429,16 +447,29 @@ export default function FixVerdict({ fix }) {
           <StatusBadge role="warning" size="sm" label="Limited validation" />
         )}
         {!limited && verifiedLabel && (
-          <StatusBadge
-            status="passed"
-            label={verifiedLabel}
-            size="sm"
-            data-testid="verified-held-back-badge"
-          />
+          <Tooltip
+            arrow
+            describeChild
+            title={`The proposed version was run again on the ${heldCount ? `${heldCount} ` : ""}tests it never saw and the must-pass tests after it was picked.`}
+            enterDelay={400}
+          >
+            <span>
+              <StatusBadge
+                status="passed"
+                label={verifiedLabel}
+                size="sm"
+                data-testid="verified-held-back-badge"
+              />
+            </span>
+          </Tooltip>
         )}
-        <Typography sx={{ typography: "s1", fontWeight: 600 }}>
-          {text}
-        </Typography>
+        {sentence ? (
+          <Tooltip arrow describeChild title={text} enterDelay={400}>
+            {title}
+          </Tooltip>
+        ) : (
+          title
+        )}
       </Stack>
       {limited && <HeldBackTally fix={fix} winner={winner} />}
       {provenOnTargets && (

@@ -77,7 +77,9 @@ const VideoCellRenderer = ({
                 />
               )}
               <Iconify
-                icon={error ? "mdi:filmstrip-off" : "mdi:play"}
+                icon={
+                  error ? "solar:danger-circle-linear" : "solar:play-linear"
+                }
                 width={14}
                 sx={{
                   position: "absolute",

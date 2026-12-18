@@ -336,7 +336,7 @@ const ShortcutSheet = ({
             {tab === "glossary" ? "Glossary" : "Keyboard shortcuts"}
           </Typography>
           <IconButton size="small" aria-label="Close" onClick={onClose}>
-            <Iconify icon="mdi:close" width={18} />
+            <Iconify icon="solar:close-linear" width={18} />
           </IconButton>
         </Stack>
         <Tabs
@@ -367,7 +367,7 @@ const ShortcutSheet = ({
           InputProps={{
             startAdornment: (
               <InputAdornment position="start">
-                <Iconify icon="mdi:magnify" width={18} />
+                <Iconify icon="solar:magnifer-linear" width={18} />
               </InputAdornment>
             ),
           }}

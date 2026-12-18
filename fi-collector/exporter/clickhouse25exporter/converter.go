@@ -81,7 +81,39 @@ const (
 	// observationTypeUnknown is the fallback for an absent/unrecognized span
 	// kind — mirrors Python get_observation_type, which returns "unknown".
 	observationTypeUnknown = "unknown"
+
+	// The LiveKit SDK marks no conversation root. A call's true root is
+	// `job_entrypoint` when tracing is set up before the job starts, or
+	// `agent_session` when it is set up inside the entrypoint (the LiveKit
+	// README Quick Start, with no job_entrypoint span). With attachments
+	// enabled, an untyped, parentless span of either name carrying
+	// `lk.job_id` is the call's conversation root, so a LiveKit call with a
+	// recording is listed in Voice. Mirrors Python
+	// tracer.utils.otel.resolve_observation_type.
+	liveKitJobIDKey             = "lk.job_id"
+	observationTypeConversation = "conversation"
 )
+
+// liveKitJobRootNames are the span names a LiveKit call's root can carry.
+var liveKitJobRootNames = map[string]struct{}{"job_entrypoint": {}, "agent_session": {}}
+
+// attachmentsEnabled mirrors Django's FI_ATTACHMENTS_ENABLED (default off):
+// with it unset the converter's output is unchanged.
+var attachmentsEnabled = strings.ToLower(os.Getenv("FI_ATTACHMENTS_ENABLED")) == "true"
+
+// liveKitJobRoot reports an untyped LiveKit job root that is a Voice call.
+func liveKitJobRoot(observationType, parentID, name string, attrsStr map[string]string) bool {
+	return attachmentsEnabled &&
+		observationType == observationTypeUnknown &&
+		parentID == "" &&
+		isLiveKitJobRootName(name) &&
+		attrsStr[liveKitJobIDKey] != ""
+}
+
+func isLiveKitJobRootName(name string) bool {
+	_, ok := liveKitJobRootNames[name]
+	return ok
+}
 
 // knownObservationTypes mirrors ObservationSpan.OBSERVATION_SPAN_TYPES; the
 // read layer filters LOWERCASE, so store lowercased + validated.
@@ -445,6 +477,21 @@ func ConvertWithOptions(ctx context.Context, traces ptrace.Traces, pricer Pricer
 		}
 	}
 
+	// Propagate non-empty SDK tag.tags from any span (including child spans)
+	// onto the batch's curated Trace row so trace-level Tag filters find SDK tags
+	// without unindexed span-table scans.
+	for _, r := range rows {
+		tags, _ := r["tags"].(string)
+		if tags == "" || tags == "[]" {
+			continue
+		}
+		pid, _ := r["project_id"].(string)
+		tid, _ := r["trace_id"].(string)
+		if pid != "" && tid != "" {
+			ids.AddTraceTags(pid, tid, tags)
+		}
+	}
+
 	report.DedupApplied = dedupApplied
 	if dedupApplied {
 		report.ProjectIDs = sortedCapped(projectSet, trajectory.MaxUsageProjectIDs)
@@ -544,6 +591,9 @@ func collectTraceWithIO(ids *curatedwriter.Batch, row map[string]any, rawProject
 	if vid, ok := row["project_version_id"].(string); ok {
 		t.ProjectVersionID = vid
 	}
+	if tags, ok := row["tags"].(string); ok && tags != "" && tags != "[]" {
+		t.Tags = tags
+	}
 	ids.AddTrace(t)
 	return true
 }
@@ -642,7 +692,9 @@ func spanToRow(
 	// when that slug has no exact key.
 	cost := hot.Cost
 	nonAdditive := normalization.NonAdditive(span.Attributes())
-	trackCost := nonAdditive || attrsStr["fi.normalization.profile"] != ""
+	qualifiedProfile := attrsStr["fi.normalization.profile"] != ""
+	hasTokenUsage := hot.PromptTokens > 0 || hot.CompletionTokens > 0 || hot.TotalTokens > 0
+	trackCost := nonAdditive || qualifiedProfile || (resolveObservationType(attrsStr) == "llm" && hasTokenUsage)
 	if nonAdditive {
 		cost = 0
 	}
@@ -652,7 +704,7 @@ func spanToRow(
 	// Explicit reported USD (including zero) still takes precedence. Unqualified
 	// legacy producers keep their existing compatibility path.
 	unknownDetailedCost := false
-	if trackCost && !nonAdditive && !hot.CostUserSet {
+	if qualifiedProfile && !nonAdditive && !hot.CostUserSet {
 		for _, key := range []string{
 			"gen_ai.usage.cache_read_tokens", "gen_ai.usage.cache_write_tokens",
 			"gen_ai.usage.cache_read.input_tokens", "gen_ai.usage.cache_write.input_tokens",
@@ -755,6 +807,9 @@ func spanToRow(
 	observationType := resolveObservationType(attrsStr)
 	if observationType == observationTypeUnknown && fromOpenRouter {
 		observationType = openRouterUntypedSpanType
+	}
+	if liveKitJobRoot(observationType, parentID, span.Name(), attrsStr) {
+		observationType = observationTypeConversation
 	}
 
 	// Inputs/outputs: the first non-empty content key in inputContentKeys /

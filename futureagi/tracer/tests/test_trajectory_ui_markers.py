@@ -250,7 +250,9 @@ def _render_voice(monkeypatch, rows):
     monkeypatch.setattr(
         "tracer.views.trace._simulation_context_for_voice_call", lambda **_: {}
     )
-    request = SimpleNamespace(organization=None, user=None)
+    # The detail reads the request organization; the simulation context
+    # it is passed to is stubbed above.
+    request = SimpleNamespace(organization=SimpleNamespace(id=None), user=None)
     detail = TraceDetailRead(PROJECT_ID, tuple(rows), (), (), (), 2, 1.0)
     return TraceView()._voice_call_detail_clickhouse(request, TRACE_ID, detail, [])
 

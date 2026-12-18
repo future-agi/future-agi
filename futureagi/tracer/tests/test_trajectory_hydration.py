@@ -776,6 +776,8 @@ def test_ch_span_reader_hydrates_get_list_and_export(settings):
             self.queries = []
 
         def query(self, sql, parameters=None, settings=None):
+            if "FROM saved_tags" in sql:
+                return SimpleNamespace(result_rows=[])
             self.queries.append((sql, parameters))
             if "FROM trajectory_items" in sql:
                 return SimpleNamespace(
@@ -1114,6 +1116,8 @@ def test_dataset_export_child_tree_and_columns_projection_hydrate_items_v1(setti
             self.queries: list[str] = []
 
         def query(self, sql, parameters=None, settings=None):
+            if "FROM saved_tags" in sql:
+                return SimpleNamespace(result_rows=[])
             self.queries.append(sql)
 
             class _Res:
@@ -1345,7 +1349,7 @@ def test_disabled_mode_sql_has_zero_trajectory_columns(settings, monkeypatch):
     monkeypatch.setattr(
         cluster_rca_spans,
         "_execute_read",
-        lambda q, _p: captured_rca_sql.append(("cluster_rca_spans", q)) or [],
+        lambda q, _p, **_kw: captured_rca_sql.append(("cluster_rca_spans", q)) or [],
     )
     cluster_rca_spans.list_spans_in_traces(PROJECT_ID, [TRACE_ID])
     cluster_rca_spans.search_spans_in_traces(PROJECT_ID, [TRACE_ID], "needle")
@@ -1605,13 +1609,13 @@ def test_rca_reads_project_created_at_with_pointers_and_strip_it(monkeypatch):
     monkeypatch.setattr(
         cluster_rca_spans,
         "_execute_read",
-        lambda q, _p: sent.append(q) or [],
+        lambda q, _p, **_kw: sent.append(q) or [],
     )
     # In a compacted scope the search runs on the raising executor.
     monkeypatch.setattr(
         cluster_rca_spans,
         "_execute_read_raising",
-        lambda q, _p: sent.append(q) or [],
+        lambda q, _p, **_kw: sent.append(q) or [],
     )
     with trajectory_hydration.pinned_read_state(READY):
         cluster_rca_spans.list_spans_in_traces(PROJECT_ID, [TRACE_ID])

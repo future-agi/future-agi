@@ -11,18 +11,28 @@ items could not be read: ``content_state`` records the side as missing) is:
 A span whose items are not readable yet (``TrajectoryHydrationUnavailable``)
 is not a deleted span: the source reads raise, and both exports answer a
 retryable 503 instead of writing blank rows or exporting the item as
-deleted. Only the add path, which reads a source for its identity and status
-alone, keeps its fail-open. A ClickHouse error that is not a trajectory read
-error keeps the exports' fail-open read. The items list page marks such an
-item (``content_pending``) and renders the rest, and the preview backfill
-skips only the chunk that holds it.
+deleted. Only the reads that use a source for its identity and status alone
+(the add path, the score locators below) keep their fail-open. A ClickHouse
+error that is not a trajectory read error fails the export too (its strict
+source read answers the export's own 503), never exports the items as
+deleted. The items list page marks a span whose items are not readable yet
+(``content_pending``) and renders the rest, and the preview backfill skips
+only the chunk that holds it.
 
 A span whose content was rebuilt in full, and an inline span, export as
 before. The CH reader is stubbed as in ``test_annotation_queues_ch_sources``.
+
+The score locators (``span_locators_for_queue_item``, used by annotation
+submit and import) need only a span's trace and project ids: a span whose
+content read fails is located from an identity-only read, or falls back as on
+any other ClickHouse error, while a content read of the same span still
+raises. Import reads only the locators; submit first reads the span's
+SpanNotes target, which stays strict.
 """
 
 import uuid
 from dataclasses import replace
+from types import SimpleNamespace
 from unittest import mock
 
 import pytest
@@ -49,6 +59,7 @@ from tracer.services.clickhouse.v2.trajectory_hydration import (
     CONTENT_UNAVAILABLE_KEY,
     CSV_UNAVAILABLE_PREFIX,
     ENCODING_ITEMS_V1,
+    TrajectoryContentUnavailable,
     TrajectoryHydrationUnavailable,
 )
 
@@ -456,3 +467,200 @@ class TestPreviewBackfillSkipsOnlyAnUnreadableChunk:
         for item in others:
             item.refresh_from_db()
             assert "the full question" in item.source_preview["input_preview"]
+
+
+class _ContentReadFailsReaderCM(_MultiSpanReaderCM):
+    """The hydrating reader when a span's content read fails with *error*:
+    every full span read raises it, while the identity-only reads (project
+    and trace ids, no content column) still answer."""
+
+    def __init__(self, spans, error):
+        super().__init__(spans)
+        self._error = error
+        self.content_reads = 0
+
+    def _content_read(self, *_args, **_kwargs):
+        self.content_reads += 1
+        raise self._error
+
+    list_by_ids = get = roots_by_trace_ids = _content_read
+
+    def scope_by_ids(self, span_ids, *, project_ids=None):
+        ids = {str(span_id) for span_id in span_ids}
+        allowed = None if project_ids is None else {str(p) for p in project_ids}
+        return {
+            str(span.id): SimpleNamespace(
+                project_id=str(span.project_id), trace_id=str(span.trace_id)
+            )
+            for span in self._spans
+            if str(span.id) in ids
+            and (allowed is None or str(span.project_id) in allowed)
+        }
+
+
+class _ContentAndIdentityReadsFailReaderCM(_ContentReadFailsReaderCM):
+    """As above, and the identity-only reads fail with a ClickHouse error."""
+
+    def _unreachable(self, *_args, **_kwargs):
+        # What clickhouse-connect raises for a refused connection.
+        from clickhouse_connect.driver.exceptions import OperationalError
+
+        raise OperationalError("Code: 210. Connection refused")
+
+    newest_span_projects = scope_by_ids = _unreachable
+
+
+# (error factory, retryable): a span whose items are not visible yet, a
+# deterministic refusal (the same read fails the same way until the data
+# changes), and content that is gone.
+_CONTENT_READ_ERRORS = {
+    "items_not_yet_visible": (
+        lambda: TrajectoryHydrationUnavailable("items_not_yet_visible"),
+        True,
+    ),
+    "deterministic_refusal": (
+        lambda: TrajectoryHydrationUnavailable("items_query_row_cap"),
+        False,
+    ),
+    "content_gone": (
+        lambda: TrajectoryContentUnavailable(surface="span_reader"),
+        False,
+    ),
+}
+
+
+def _legacy_span_item(organization, workspace, user, project, span, *, pinned=True):
+    """A span item that caches no trace id (added before it was recorded), so
+    its score locators need a source read. Unless *pinned*, it records no
+    project either."""
+    queue = _queue(organization, workspace, user, project)
+    item = _span_item(organization, workspace, queue, span, project)
+    cleared = {"source_preview": None, "metadata": {}}
+    if not pinned:
+        cleared["project"] = None
+    QueueItem.all_objects.filter(id=item.id).update(**cleared)
+    item.refresh_from_db()
+    return item
+
+
+@pytest.mark.django_db
+class TestScoreLocatorsReadOnlyTheSpanIdentity:
+    @pytest.mark.parametrize(
+        ("make_error", "retryable"),
+        list(_CONTENT_READ_ERRORS.values()),
+        ids=list(_CONTENT_READ_ERRORS),
+    )
+    def test_locators_survive_a_content_read_error_and_content_reads_refuse(
+        self, organization, workspace, user, make_error, retryable
+    ):
+        from model_hub.utils.annotation_queue_helpers import (
+            _batch_ch_spans,
+            _ch_span_for_item,
+            resolve_source_object,
+            span_locators_for_queue_item,
+        )
+
+        project = _project(organization, workspace)
+        pid = str(project.id)
+        span = _make_chspan(project_id=project.id)
+        item = _legacy_span_item(organization, workspace, user, project, span)
+        error = make_error()
+        assert getattr(error, "retryable", False) is retryable
+        reader = _ContentReadFailsReaderCM([span], error)
+
+        with (
+            mock.patch(CH_READER_PATH, return_value=reader),
+            capture_logs() as logs,
+        ):
+            trace_id, tracer_project_id = span_locators_for_queue_item(
+                item, organization=organization, workspace=workspace
+            )
+
+        # The full read was tried and failed; the identity read located it.
+        assert reader.content_reads == 1
+        assert trace_id == str(span.trace_id)
+        assert str(tracer_project_id) == pid
+        unavailable = [
+            log
+            for log in logs
+            if log["event"] == "ch_source_identity_content_unavailable"
+        ]
+        assert len(unavailable) == 1
+        assert unavailable[0]["caller"] == "span_locators"
+        assert unavailable[0]["error_type"] == type(error).__name__
+
+        # Every content read of the same span still refuses.
+        with mock.patch(CH_READER_PATH, return_value=reader):
+            for read in (
+                lambda: _ch_span_for_item(span.id, project_ids=[pid]),
+                lambda: _batch_ch_spans([span.id], project_id=pid),
+                lambda: resolve_source_object(
+                    QueueItemSourceType.OBSERVATION_SPAN.value,
+                    span.id,
+                    organization=organization,
+                    workspace=workspace,
+                    project_id=project.id,
+                ),
+            ):
+                with pytest.raises(type(error)):
+                    read()
+
+    def test_unpinned_item_takes_both_locators_from_the_identity_read(
+        self, organization, workspace, user
+    ):
+        from model_hub.utils.annotation_queue_helpers import (
+            span_locators_for_queue_item,
+        )
+
+        project = _project(organization, workspace)
+        span = _make_chspan(project_id=project.id)
+        item = _legacy_span_item(
+            organization, workspace, user, project, span, pinned=False
+        )
+        assert item.project_id is None
+        reader = _ContentReadFailsReaderCM(
+            [span], TrajectoryHydrationUnavailable("items_query_row_cap")
+        )
+
+        with mock.patch(CH_READER_PATH, return_value=reader):
+            located = span_locators_for_queue_item(
+                item, organization=organization, workspace=workspace
+            )
+
+        assert reader.content_reads == 1
+        assert located == (str(span.trace_id), str(project.id))
+
+    @pytest.mark.parametrize(
+        "make_error",
+        [make for make, _retryable in _CONTENT_READ_ERRORS.values()],
+        ids=list(_CONTENT_READ_ERRORS),
+    )
+    def test_locators_fall_back_as_on_a_clickhouse_error_when_identity_fails(
+        self, organization, workspace, user, make_error
+    ):
+        from model_hub.utils.annotation_queue_helpers import (
+            span_locators_for_queue_item,
+        )
+
+        project = _project(organization, workspace)
+        span = _make_chspan(project_id=project.id)
+        item = _legacy_span_item(organization, workspace, user, project, span)
+
+        def locate(reader):
+            with mock.patch(CH_READER_PATH, return_value=reader):
+                return span_locators_for_queue_item(
+                    item, organization=organization, workspace=workspace
+                )
+
+        generic = locate(_SpanReadsFailReaderCM([span]))
+        reader = _ContentAndIdentityReadsFailReaderCM([span], make_error())
+        with capture_logs() as logs:
+            located = locate(reader)
+
+        assert reader.content_reads == 1
+        assert any(log["event"] == "ch_source_identity_error" for log in logs)
+        # The same answer a ClickHouse outage gets: the item's own project,
+        # no trace id, and no error into the score write.
+        assert located == generic
+        assert located[0] is None
+        assert str(located[1]) == str(project.id)

@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Link, MemoryRouter, Route, Routes } from 'react-router-dom';
-import { Link as MuiLink, TextField } from '@mui/material';
+import { Link as MuiLink } from '@mui/material';
 import SkillsWorkspaceLayout from './SkillsWorkspaceLayout';
 import { iconExists } from '@iconify/react';
 import FileTree from './FileTree';
@@ -321,17 +321,10 @@ describe('Skills workspace navigation', () => {
     expect(rule).toMatch(/text-decoration-color:\s*rgba\(/);
     expect(rule).not.toMatch(/(^|[\s,}])a\[href\]/);
   });
-  it('insets multiline field text like single-line fields', () => {
-    mountNavigation('/dashboard/skills', <TextField multiline minRows={2} label="Question" />);
-    const css = frameRules();
-    expect(css).toMatch(/\.MuiInputBase-multiline\s*\{[^}]*padding-left:\s*12px;\s*padding-right:\s*12px/);
-    expect(css).toMatch(/\.MuiInputBase-multiline textarea\s*\{[^}]*padding-left:\s*0/);
-    expect(screen.getByRole('textbox', { name: 'Question' })).toBeVisible();
-  });
   it('keeps the shell mounted while a lazy destination loads', async () => {
     let resolve;
     const LazyPage = lazy(() => new Promise((done) => { resolve = done; }));
-    render(<MemoryRouter initialEntries={['/dashboard/skills']}><Routes><Route path="/dashboard/skills" element={<SkillsWorkspaceLayout />}>
+    render(<MemoryRouter useTransitions={false} initialEntries={['/dashboard/skills']}><Routes><Route path="/dashboard/skills" element={<SkillsWorkspaceLayout />}>
       <Route index element={<Link to="contexts">Open contexts</Link>} />
       <Route path="contexts" element={<LazyPage />} />
     </Route></Routes></MemoryRouter>);

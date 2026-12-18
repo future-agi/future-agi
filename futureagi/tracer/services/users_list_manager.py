@@ -129,6 +129,24 @@ _USER_LIST_READ_SETTINGS = {
     "max_bytes_to_read": 36 * 1024 * 1024 * 1024,
     "max_memory_usage": 36 * 1024 * 1024 * 1024,
     "timeout_overflow_mode": "throw",
+    # The ClickHouse 25.3 default, pinned so a server profile or an upgrade
+    # cannot change it under the reads this manager sends. The Users survivor
+    # maps (the seeded map of the candidate page, the dimension and session
+    # maps) filter ``*_id_remap FINAL`` on the non-key ``new_id``. That filter
+    # is exact only after the FINAL merge: moved to PREWHERE it reads an
+    # old_id's stale version, which can put that id back in a group it has
+    # left and change the group's survivor. Only reads sent with these
+    # settings carry it; the seeded candidate page also states it in its own
+    # SETTINGS clause. Instant eval's own reads (``_read``) do not send these
+    # settings; they send the pin in ``instant_eval_users._READ_SETTINGS``
+    # (its per-user replay goes through this manager and sends these).
+    "optimize_move_to_prewhere_if_final": 0,
+    # The seeded candidate page renders the project scope in its seed as well
+    # as in its other CTEs, and clickhouse-driver inlines the id tuple into
+    # the query text, so a workspace-wide page carries it four times. The
+    # 256 KiB default would cap the projects a workspace page can serve; the
+    # attribute seed read already sends this larger limit.
+    "max_query_size": 4 * 1024 * 1024,
 }
 _USER_LIST_RESULT_BYTES = 32 * 1024 * 1024
 _USER_LIST_ATTR_RESULT_ROWS = 50_000

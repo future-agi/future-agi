@@ -60,6 +60,7 @@ from common.utils.pagination import paginate_queryset
 from model_hub.models.choices import DatasetSourceChoices
 from model_hub.models.develop_dataset import Dataset
 from tfc.routers import primary_required
+from tfc.utils.base_viewset import reads_every_workspace_of
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 
@@ -132,19 +133,36 @@ class GraphViewSet(ModelViewSet):
                 return Graph.no_workspace_objects.none()
             return Graph.no_workspace_objects.filter(is_template=True)
 
-        organization = self.request.organization
-        workspace = self.request.workspace
+        organization = getattr(self.request, "organization", None)
+        workspace = getattr(self.request, "workspace", None)
 
-        queryset = (
-            Graph.no_workspace_objects.filter(
-                organization=organization, is_template=False
+        if organization is None:
+            queryset = Graph.no_workspace_objects.none()
+        elif workspace is not None:
+            if getattr(workspace, "organization_id", None) != getattr(
+                organization, "pk", None
+            ):
+                queryset = Graph.no_workspace_objects.none()
+            else:
+                queryset = (
+                    Graph.no_workspace_objects.filter(
+                        organization=organization,
+                        workspace=workspace,
+                        is_template=False,
+                    )
+                    .select_related("created_by")
+                    .prefetch_related("collaborators")
+                )
+        elif reads_every_workspace_of(self.request, organization):
+            queryset = (
+                Graph.no_workspace_objects.filter(
+                    organization=organization, is_template=False
+                )
+                .select_related("created_by")
+                .prefetch_related("collaborators")
             )
-            .select_related("created_by")
-            .prefetch_related("collaborators")
-        )
-
-        if workspace:
-            queryset = queryset.filter(workspace=workspace)
+        else:
+            queryset = Graph.no_workspace_objects.none()
 
         if (
             self.action == "retrieve_version"
@@ -170,12 +188,9 @@ class GraphViewSet(ModelViewSet):
     def _locked_graphs(self):
         # Serialize version creation with deletion, locking only the live parent,
         # not the nullable created_by join in the scoped queryset.
-        return (
-            self.get_queryset()
-            .using("default")
-            .filter(workspace=self.request.workspace)
-            .select_for_update(of=("self",))
-        )
+        # get_queryset() already enforces exact workspace scope when a workspace
+        # is resolved and org-wide scope only for verified org admins/owners.
+        return self.get_queryset().using("default").select_for_update(of=("self",))
 
     def get_object(self, *, for_update=False):
         queryset = self._locked_graphs() if for_update else self.get_queryset()
@@ -752,12 +767,16 @@ class GraphViewSet(ModelViewSet):
         """
         try:
             current_graph = self.get_object()
-            workspace_id = getattr(request.workspace, "pk", None)
-            if (
-                not current_graph.is_template
-                and current_graph.workspace_id != workspace_id
-            ):
-                raise Graph.DoesNotExist
+            workspace = getattr(request, "workspace", None)
+            workspace_id = getattr(workspace, "pk", None)
+            if not current_graph.is_template:
+                if workspace is not None:
+                    if current_graph.workspace_id != workspace_id:
+                        raise Graph.DoesNotExist
+                elif not reads_every_workspace_of(
+                    request, getattr(request, "organization", None)
+                ):
+                    raise Graph.DoesNotExist
 
             # Use the same live version scope as saving a reference. Templates
             # can reference other system templates, never private graphs.

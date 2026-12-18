@@ -30,6 +30,7 @@ import {
 import {
   useEnvironment,
   canRunHeader,
+  isVersioningPending,
   stageOutputsToWorld,
   harnessEnvironmentKey,
   harnessEnvironmentQuery,
@@ -71,6 +72,7 @@ import {
   SOURCE_REVIEW_STAGES,
   STATUS_META,
 } from "../myEnvironments.constants";
+import { waitingCapacityTooltip } from "./runs/runs.constants";
 import ChatSplitPane from "../components/ChatSplitPane";
 import EmptyState from "../components/EmptyState";
 import BuilderConsole from "../buildEnvironment/console/BuilderConsole";
@@ -96,6 +98,8 @@ import VersionBar from "./VersionBar";
 import WorkspaceDraftBar from "./drafts/WorkspaceDraftBar";
 import TemplateLockBanner from "./TemplateLockBanner";
 import WorkspacePanels from "./WorkspacePanels";
+import RlTrainingDrawer from "./rl/RlTrainingDrawer";
+import rlNotReadyReason from "./rl/rlNotReadyReason";
 import RunDialog from "./run/RunDialog";
 import useFixInChat from "./run/readiness/useFixInChat";
 import { inlineRunError } from "./run/runErrors";
@@ -400,6 +404,12 @@ export default function EnvironmentWorkspace() {
   // { ids, trials, initialPicks, seed, request, collapsed } of the run awaiting version picks.
   const [runDialog, setRunDialog] = useState(null);
   const runRequests = useRef(0);
+  // Wait for the harness job read to settle versioning before allowing a run.
+  const versioningPending = isVersioningPending(
+    source,
+    env,
+    jobQuery.isPending,
+  );
   // Where runs go through the run plan.
   const planned = source === "harness" && Boolean(env?.versioning?.enabled);
   // The review of the unsaved changes; WorkspaceDraftBar keeps it in the URL.
@@ -532,6 +542,7 @@ export default function EnvironmentWorkspace() {
       navigate(runSimulationTarget(env));
       return;
     }
+    if (versioningPending) return;
     if (env?.versioning?.enabled) {
       runMutation.reset();
       runRequests.current += 1;
@@ -787,7 +798,9 @@ export default function EnvironmentWorkspace() {
           job={designJob.job}
           conversation={designJob.conversation}
           stage={designJob.status?.stage}
-          failure={designJob.status?.failure}
+          failure={
+            designJob.status?.failure ?? designJob.status?.public_failure
+          }
         />
       </Box>
     ) : null;
@@ -1352,6 +1365,7 @@ export default function EnvironmentWorkspace() {
       runnableScenarioCount != null
         ? !!envState.agent && runnableScenarioCount > 0
         : canRun,
+      { versioningPending },
     );
   const runReason = (reason) =>
     roleCanRun ? reason : WORKSPACE_COPY.viewer.run;
@@ -1393,12 +1407,25 @@ export default function EnvironmentWorkspace() {
   const renamed = Boolean(env && backed && backedName);
   const addingApprovedSources =
     addingSources && approvedSourceReview?.state !== "accepted";
+  const waitingForCapacity =
+    building &&
+    !stopping &&
+    jobStatus?.capacity_queue?.state === "waiting_for_capacity";
   const displayEnv =
-    renamed || composition || designJob || addingSources
+    renamed || composition || designJob || addingSources || waitingForCapacity
       ? {
           ...env,
           ...(renamed ? { name: backedName } : {}),
           ...(composition ? { composition } : {}),
+          ...(waitingForCapacity
+            ? {
+                status: ENV_STATUS.WAITING_FOR_CAPACITY,
+                statusLabel: STATUS_META.waiting_for_capacity.label,
+                statusTooltip: waitingCapacityTooltip(
+                  jobStatus?.capacity_queue?.reason,
+                ),
+              }
+            : {}),
           ...(addingSources
             ? {
                 status: addingApprovedSources
@@ -1420,6 +1447,11 @@ export default function EnvironmentWorkspace() {
             : {}),
         }
       : env;
+  // rl-access and the lock routes exist only with versioning on (they 404 otherwise). The drawer,
+  // the header button and Training runs share it; rl-access itself says whether RL can train here.
+  const rlOn = backed && !locked && Boolean(displayEnv?.versioning?.enabled);
+  // Until the build is ready nothing can lock, so RL shows but stays disabled.
+  const rlBlockedReason = rlNotReadyReason(displayEnv?.buildStatus);
 
   // Overview summary tiles need the detail's real counts: the job poll (which
   // drives
@@ -1540,6 +1572,7 @@ export default function EnvironmentWorkspace() {
       graphData={graphData}
       contractChat={contractChat}
       contractScenarios={contractScenarios}
+      rlTraining={rlOn}
       tabWaits={waitsByTab}
       onStartRun={startRunFromTab}
       runDialogOpen={Boolean(runDialog) && !runDialog.collapsed}
@@ -1618,6 +1651,8 @@ export default function EnvironmentWorkspace() {
           undefined
         }
         selectionActive={selectionActive}
+        rlTraining={rlOn}
+        rlBlockedReason={rlBlockedReason}
         scenarioCount={
           backedScenarioCount != null
             ? Math.max(0, backedScenarioCount - unscorable.size)
@@ -1808,6 +1843,7 @@ export default function EnvironmentWorkspace() {
         )}
       </Box>
       {runDialogEl}
+      {rlOn && !rlBlockedReason && <RlTrainingDrawer env={displayEnv} />}
       {backed && (
         <LogsDrawer
           open={buildLogsOpen}

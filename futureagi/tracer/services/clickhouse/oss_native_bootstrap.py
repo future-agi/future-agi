@@ -104,6 +104,15 @@ _BACKFILL = {
     "spans_v2_dead_letter": ("003_dead_letter.sql", 1, 0),
     "backfill_checkpoints": ("006_backfill_checkpoints.sql", 1, 0),
 }
+# The UI-owned saved-tags table. It is created last and is additive: an install
+# that already holds data gains it without the retained-rows refusal below,
+# because it depends on no other object and nothing else depends on it.
+_SAVED_TAGS = ("saved_tags", ("041_saved_tags.sql", 1, 0))
+# Tables a retained install may gain on their own: new, empty, referenced by no
+# retained row. 040's trajectory_items is listed too, so a release that also
+# packages 040 here keeps both exemptions: with 040 and 041 both pending over
+# retained rows, the missing set is exactly these and the bootstrap goes on.
+_ADDITIVE = frozenset({"trajectory_items", _SAVED_TAGS[0]})
 _EXTRAS = (
     (
         "007_additional_projections.sql",
@@ -393,6 +402,8 @@ def native_definitions(
         sql = _qualify_reference(sql, "FROM", "spans", database)
         sql = _qualify_reference(sql, "TO", name, database)
         result[name + "_mv"] = sql
+    name, spec = _SAVED_TAGS
+    result[name] = _without_ttl(_statement(spec, f"CREATE TABLE IF NOT EXISTS {name}"))
     for name, sql in result.items():
         kind = (
             "MATERIALIZED VIEW"
@@ -507,9 +518,9 @@ def _check_spans(row, columns, ddl, database):
             allow_additions=True,
             additions=_TRAJECTORY_ADDITIONS,
         )
-    except core.BootstrapError:
+    except core.BootstrapError as exc:
         raise NativeBootstrapError(
-            "spans: incompatible native table contract"
+            f"spans: incompatible native table contract ({exc})"
         ) from None
     return tuple(column for column in _TRAJECTORY_COLUMNS if column not in columns)
 
@@ -577,9 +588,9 @@ def _inspect(client, database, definitions):
             _identity(row[-1], name, "DICTIONARY", database)
             try:
                 core._check_dependent(name, row, ddl)
-            except core.BootstrapError:
+            except core.BootstrapError as exc:
                 raise NativeBootstrapError(
-                    f"{name}: incompatible native dictionary"
+                    f"{name}: incompatible native dictionary ({exc})"
                 ) from None
         elif name == "spans":
             _identity(row[-1], name, "TABLE", database)
@@ -590,9 +601,9 @@ def _inspect(client, database, definitions):
                 core._check_table(
                     name, row, columns[name], {}, ddl, database=database, native=True
                 )
-            except core.BootstrapError:
+            except core.BootstrapError as exc:
                 raise NativeBootstrapError(
-                    f"{name}: incompatible native table contract"
+                    f"{name}: incompatible native table contract ({exc})"
                 ) from None
     # An existing spans whose 040 store is incomplete gets the named upgrade.
     # trajectory_items then belongs to the upgrade, not to the CREATE list, and
@@ -606,7 +617,8 @@ def _inspect(client, database, definitions):
         if upgrade:
             missing = tuple(name for name in missing if name != "trajectory_items")
     # Do not start partial initialization over retained rows (including tombstones).
-    if missing:
+    # A missing additive table alone is not a partial layout.
+    if set(missing) - _ADDITIVE:
         for name, row in tables.items():
             if row[0] in {"ReplacingMergeTree", "AggregatingMergeTree", "MergeTree"}:
                 if _rows(client, f"SELECT 1 FROM {database}.{name} LIMIT 1", width=1):
@@ -669,7 +681,10 @@ def _inspect(client, database, definitions):
                     f"{name}: incompatible inferred aggregate header"
                 )
             if name in tables:
-                core._check_view_columns(name, columns[name], header)
+                try:
+                    core._check_view_columns(name, columns[name], header)
+                except core.BootstrapError as exc:
+                    raise NativeBootstrapError(str(exc)) from None
     return missing, upgrade
 
 

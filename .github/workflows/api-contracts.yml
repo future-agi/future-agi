@@ -116,6 +116,9 @@ jobs:
     outputs:
       contracts: ${{ steps.filter.outputs.contracts }}
       queue_target: ${{ steps.queue.outputs.target }}
+      strict_contract_check: ${{ steps.strict.outputs.strict || 'true' }}
+      strict_swagger_check: ${{ steps.strict.outputs.strict_swagger || 'true' }}
+      strict_mcp_check: ${{ steps.strict.outputs.strict_mcp || 'true' }}
     steps:
       - uses: actions/checkout@v4
         if: github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
@@ -133,32 +136,50 @@ jobs:
           printf 'target=%s\n' "${BASE_REF#refs/heads/}" >> "$GITHUB_OUTPUT"
       - name: Resolve landed base
         id: landed
-        if: github.event_name == 'merge_group'
+        if: github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
         uses: actions/github-script@v7
         with:
           retries: 3
           result-encoding: string
           script: |
-            const { head_sha, base_ref } = context.payload.merge_group;
-            const branchPrefix = 'refs/heads/';
-            if (!base_ref?.startsWith(branchPrefix) || base_ref === branchPrefix) {
-              throw new Error(`Invalid merge group target ref: ${base_ref}`);
+            const commitSha = /^[0-9a-f]{40}$/;
+            const { merge_group: group, pull_request: pr } = context.payload;
+            let basehead;
+            if (group) {
+              const { head_sha, base_ref } = group;
+              const branchPrefix = 'refs/heads/';
+              if (!base_ref?.startsWith(branchPrefix) || base_ref === branchPrefix) {
+                throw new Error(`Invalid merge group target ref: ${base_ref}`);
+              }
+              // merge_group.base_sha is the entry ahead in the queue, which may itself carry
+              // unlanded contract changes; relevance is decided against what has landed.
+              const branch = base_ref.slice(branchPrefix.length);
+              basehead = `${branch}...${head_sha}`;
+            } else if (pr) {
+              const base = pr.base?.sha;
+              const head = pr.head?.sha;
+              if (!commitSha.test(base ?? '') || !commitSha.test(head ?? '')) {
+                throw new Error('Invalid pull request base or head SHA');
+              }
+              // Compare against the merge base so contract files that landed on the
+              // target branch after this PR branched do not count as this PR's changes.
+              basehead = `${base}...${head}`;
+            } else {
+              throw new Error('Expected a merge_group or pull_request event');
             }
-            // merge_group.base_sha is the entry ahead in the queue, which may itself carry
-            // unlanded contract changes; relevance is decided against what has landed.
-            const branch = base_ref.slice(branchPrefix.length);
             const { data: comparison } = await github.request('GET /repos/{owner}/{repo}/compare/{basehead}', {
-              ...context.repo, basehead: `${branch}...${head_sha}`,
+              ...context.repo, basehead, per_page: 1,
             });
             const landedBase = comparison.merge_base_commit?.sha;
-            if (!landedBase) throw new Error('Cannot resolve landed base for merge group');
+            if (!landedBase) throw new Error('Cannot resolve landed base');
+            if (!commitSha.test(landedBase)) throw new Error(`Invalid landed base: ${landedBase}`);
             // A head already on the target has no diff; do not report a passing path-filter skip.
-            if (landedBase === head_sha) throw new Error('Empty merge group: head already landed on target branch');
+            if (group && landedBase === group.head_sha) throw new Error('Empty merge group: head already landed on target branch');
             return landedBase;
       - name: Select contract checks
         id: filter
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || steps.landed.outputs.result }}
+          BASE_SHA: ${{ steps.landed.outputs.result }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
           PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
         run: |
@@ -260,6 +281,60 @@ jobs:
             contracts=true
           fi
           echo "contracts=$contracts" >> "$GITHUB_OUTPUT"
+
+      - name: Determine contract drift enforcement mode
+        id: strict
+        if: steps.filter.outputs.contracts == 'true'
+        env:
+          BASE_SHA: ${{ steps.landed.outputs.result }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          # Enforce strict committed-contract diff checks on push, merge_group,
+          # non-dev PR targets (main / release/*), or any PR that explicitly
+          # touches contract or generated frontend files. Pure backend PRs
+          # targeting dev still run full OpenAPI schema generation and contract
+          # tests, while post-submit api-contracts-sync.yml reconciles dev's
+          # committed swagger.json and generated frontend contracts.
+          if [[ "$GITHUB_EVENT_NAME" != "pull_request" || "$BASE_REF" != "dev" ]]; then
+            echo 'strict=true' >> "$GITHUB_OUTPUT"
+            echo 'strict_swagger=true' >> "$GITHUB_OUTPUT"
+            echo 'strict_mcp=true' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          swagger_paths=(
+            'api_contracts/**'
+            'frontend/src/api/contracts/**'
+            'frontend/src/generated/api-contracts/**'
+            'frontend/scripts/generate-*.mjs'
+            'frontend/scripts/check-*contract*.mjs'
+          )
+          mcp_paths=(
+            'futureagi/mcp_server/catalog/**'
+            '.github/workflows/api-contracts.yml'
+          )
+          if git --glob-pathspecs diff --quiet --no-renames "$BASE_SHA" "$HEAD_SHA" -- "${swagger_paths[@]}"; then
+            strict_swagger=false
+          else
+            status=$?
+            [[ $status == 1 ]] || exit "$status"
+            strict_swagger=true
+          fi
+          if git --glob-pathspecs diff --quiet --no-renames "$BASE_SHA" "$HEAD_SHA" -- "${mcp_paths[@]}"; then
+            strict_mcp=false
+          else
+            status=$?
+            [[ $status == 1 ]] || exit "$status"
+            strict_mcp=true
+          fi
+          strict=false
+          if [[ "$strict_swagger" == "true" || "$strict_mcp" == "true" ]]; then
+            strict=true
+          fi
+          echo "strict=${strict}" >> "$GITHUB_OUTPUT"
+          echo "strict_swagger=${strict_swagger}" >> "$GITHUB_OUTPUT"
+          echo "strict_mcp=${strict_mcp}" >> "$GITHUB_OUTPUT"
 
       - name: Verify merge group provenance
         if: github.event_name == 'merge_group' && steps.filter.outputs.contracts == 'true'
@@ -431,7 +506,7 @@ jobs:
       swagger_stale: ${{ steps.swagger.outputs.stale }}
     services:
       postgres:
-        image: postgres:15
+        image: mirror.gcr.io/library/postgres:15
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -444,7 +519,7 @@ jobs:
           --health-timeout 5s
           --health-retries 5
       redis:
-        image: redis:7
+        image: mirror.gcr.io/library/redis:7
         ports:
           - 16379:6379
         options: >-
@@ -523,7 +598,7 @@ jobs:
             -v "$PWD/.ci/clickhouse-test-config.xml:/etc/clickhouse-server/config.d/test-overrides.xml:ro" \
             -v "$PWD/.ci/clickhouse-storage-policy.xml:/etc/clickhouse-server/config.d/001_storage_policy.xml:ro" \
             -v "$GITHUB_WORKSPACE/deploy/clickhouse/config.d/zz-access-control.xml:/etc/clickhouse-server/config.d/zz-access-control.xml:ro" \
-            clickhouse/clickhouse-server:25.3-alpine
+            mirror.gcr.io/clickhouse/clickhouse-server:25.3-alpine
 
           for i in {1..60}; do
             if curl -fsS http://127.0.0.1:18123/ping >/dev/null; then
@@ -602,10 +677,28 @@ jobs:
 
       - name: Check generated Swagger schema
         working-directory: .
-        run: git diff --exit-code api_contracts/openapi/swagger.json
+        env:
+          STRICT_CONTRACT_CHECK: ${{ needs.changes.outputs.strict_swagger_check }}
+        run: |
+          if ! git diff --exit-code api_contracts/openapi/swagger.json; then
+            if [[ "${STRICT_CONTRACT_CHECK:-true}" == "false" ]]; then
+              echo "::notice::OpenAPI schema generated cleanly; committed api_contracts/openapi/swagger.json differs from dev and will be reconciled post-merge by api-contracts-sync.yml."
+            else
+              exit 1
+            fi
+          fi
 
       - name: Check generated MCP tool manifest
-        run: uv run python ../scripts/generate-mcp-tools.py --check
+        env:
+          STRICT_CONTRACT_CHECK: ${{ needs.changes.outputs.strict_mcp_check }}
+        run: |
+          if ! uv run python ../scripts/generate-mcp-tools.py --check; then
+            if [[ "${STRICT_CONTRACT_CHECK:-true}" == "false" ]]; then
+              echo "::notice::Committed futureagi/mcp_server/catalog/tools.generated.json differs from dev and will be reconciled post-merge by api-contracts-sync.yml."
+            else
+              exit 1
+            fi
+          fi
 
       # The Swagger check leaves the regenerated schema in the working tree;
       # refresh the MCP manifest from it and publish only those two files.
@@ -719,7 +812,7 @@ jobs:
   # API Contracts Pass does not wait for it.
   frontend-contracts-regen:
     needs: [changes, backend-contracts]
-    if: always() && needs.backend-contracts.outputs.swagger_stale == 'true' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    if: always() && needs.backend-contracts.result == 'failure' && needs.backend-contracts.outputs.swagger_stale == 'true' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:

@@ -129,6 +129,7 @@ export default function VirtualServerDrawer({
   baseUrl,
   serverIds,
   connectorIds = [],
+  trustedServers = [],
   tools,
   inventory = { known: true },
   keys,
@@ -204,6 +205,19 @@ export default function VirtualServerDrawer({
       ),
     [form, entry, tools],
   );
+
+  // Each candidate with what the gateway needs to decide its approval: its
+  // hints and whether its server's hints are trusted.
+  const approvalPreview = useMemo(() => {
+    const trusted = new Set(trustedServers);
+    return preview.map((tool) => ({
+      ref: tool.ref,
+      server: tool.server,
+      names: tool.approvalNames,
+      annotations: tool.annotations,
+      serverTrusted: trusted.has(tool.server),
+    }));
+  }, [preview, trustedServers]);
 
   const toolPatterns = useMemo(() => {
     const options = [];
@@ -541,6 +555,7 @@ export default function VirtualServerDrawer({
           <ApprovalPolicyFields
             policy={entry?.approval}
             disabled={!canEdit || patch.isPending}
+            toolsPreview={inventory.known ? approvalPreview : undefined}
             onChange={(approvalPatch, approvalError) =>
               setForm((prev) => ({ ...prev, approvalPatch, approvalError }))
             }
@@ -690,6 +705,7 @@ VirtualServerDrawer.propTypes = {
   baseUrl: PropTypes.string,
   serverIds: PropTypes.arrayOf(PropTypes.string).isRequired,
   connectorIds: PropTypes.arrayOf(PropTypes.string),
+  trustedServers: PropTypes.arrayOf(PropTypes.string),
   tools: PropTypes.array.isRequired,
   inventory: PropTypes.shape(ToolInventoryNotice.propTypes),
   keys: PropTypes.array.isRequired,

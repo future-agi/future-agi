@@ -3,6 +3,7 @@ import json
 from rest_framework import serializers
 
 from tfc.utils.serializer_fields import JSON_VALUE_SCHEMA, JsonValueField
+from tracer.models.custom_eval_config import EvalOutputType
 from tracer.models.project import Project
 from tracer.models.project_version import ProjectVersion
 from tracer.models.trace import Trace
@@ -26,6 +27,7 @@ from tracer.serializers.usage_coverage import (
     CaptureCoverageSerializer,
     CostCoverageSerializer,
 )
+from tracer.services.clickhouse.v2.saved_tags_flag import saved_tags_enabled
 from tracer.services.simulation_visibility import (
     SIMULATION_FILTER_CHOICES,
     SIMULATION_FILTER_EXCLUDE,
@@ -69,6 +71,11 @@ class TraceSerializer(serializers.ModelSerializer):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        # With FI_SAVED_TAGS_ENABLED on, tags change only through the tags
+        # endpoint, which writes the saved tags. Creation still takes them as
+        # source data.
+        if self.instance is not None and saved_tags_enabled():
+            self.fields["tags"].read_only = True
         # References resolve only within the projects the request can read now;
         # without a request they resolve to nothing.
         projects = project_queryset_for_request(self.context.get("request"))
@@ -420,6 +427,26 @@ class TraceNavigationResponseSerializer(serializers.Serializer):
 class TracePropertiesResponseSerializer(serializers.Serializer):
     status = serializers.BooleanField(default=True)
     result = serializers.ListField(child=serializers.CharField())
+
+
+class TraceEvalNamesQuerySerializer(serializers.Serializer):
+    project_id = serializers.UUIDField()
+    eval_id = serializers.UUIDField(required=False)
+    name = serializers.CharField(
+        required=False, allow_blank=True, trim_whitespace=False
+    )
+
+
+class TraceEvalOptionSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    name = serializers.CharField(allow_null=True, allow_blank=True)
+    output_type = serializers.ChoiceField(choices=EvalOutputType.choices)
+    choices = serializers.ListField(child=JsonValueField(), allow_null=True)
+
+
+class TraceEvalNamesResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = TraceEvalOptionSerializer(many=True)
 
 
 class _ExtraSessionCellsMixin:

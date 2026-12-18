@@ -115,7 +115,17 @@ def billing(monkeypatch, standalone_eval_result):
 @pytest.fixture
 def workflow():
     with patch("tfc.temporal.evaluations.start_evaluation_workflow") as start:
-        yield start
+
+        def _start_batch(*, evaluation_ids, max_concurrent=None, workflow_id=None):
+            for eval_id in evaluation_ids:
+                start(evaluation_id=eval_id)
+            return workflow_id or "batch-wf-id"
+
+        with patch(
+            "tfc.temporal.evaluations.start_evaluation_batch_workflow",
+            side_effect=_start_batch,
+        ):
+            yield start
 
 
 def _body(template, shape, **changes):

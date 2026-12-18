@@ -365,14 +365,31 @@ type PendingOAuthStore interface {
 	SweepExpiredPending(now time.Time) int
 }
 
+// StoredQuotaUsage holds persisted daily token and monthly USD usage counters for one account.
+type StoredQuotaUsage struct {
+	DailyResetDay     string  `json:"daily_reset_day,omitempty"`
+	DailyTokensUsed   int64   `json:"daily_tokens_used,omitempty"`
+	MonthlyResetMonth string  `json:"monthly_reset_month,omitempty"`
+	MonthlyUSDUsed    float64 `json:"monthly_usd_used,omitempty"`
+}
+
+// QuotaStore persists per-account daily token and monthly USD usage across restarts and replicas.
+type QuotaStore interface {
+	IncrementQuotaUsage(accountID, dayKey, monthKey string, tokens int64, usd float64) (dailyTokens int64, monthlyUSD float64, ok bool)
+	GetQuotaUsage(accountID, dayKey, monthKey string) (dailyTokens int64, monthlyUSD float64, ok bool)
+	DeleteQuotaUsage(accountID string)
+}
+
 // FileStore is a thread-safe, JSON-atomic persistent store backed by disk (or in-memory when path == "").
 type FileStore struct {
 	mu                 sync.RWMutex
 	path               string
 	accounts           map[string]*Account
+	byWorkspace        map[string]map[string]*Account
 	policies           map[string]PoolPolicy
 	oauthClientConfigs map[string]map[string]StoredOAuthClientConfig
 	pendingOAuth       map[string]StoredPendingOAuth
+	quotaUsage         map[string]StoredQuotaUsage
 }
 
 type persistedState struct {
@@ -381,6 +398,7 @@ type persistedState struct {
 	Policies           map[string]PoolPolicy                         `json:"policies,omitempty"`
 	OAuthClientConfigs map[string]map[string]StoredOAuthClientConfig `json:"oauth_client_configs,omitempty"`
 	PendingOAuth       map[string]StoredPendingOAuth                 `json:"pending_oauth,omitempty"`
+	QuotaUsage         map[string]StoredQuotaUsage                   `json:"quota_usage,omitempty"`
 }
 
 // NewFileStore opens or initializes an atomic JSON store at path.
@@ -389,9 +407,11 @@ func NewFileStore(path string) (*FileStore, error) {
 	fs := &FileStore{
 		path:               strings.TrimSpace(path),
 		accounts:           make(map[string]*Account),
+		byWorkspace:        make(map[string]map[string]*Account),
 		policies:           make(map[string]PoolPolicy),
 		oauthClientConfigs: make(map[string]map[string]StoredOAuthClientConfig),
 		pendingOAuth:       make(map[string]StoredPendingOAuth),
+		quotaUsage:         make(map[string]StoredQuotaUsage),
 	}
 	if fs.path != "" {
 		if err := fs.load(); err != nil {
@@ -423,7 +443,9 @@ func (s *FileStore) load() error {
 	}
 	for _, a := range st.Accounts {
 		if a != nil && a.ID != "" {
-			s.accounts[a.ID] = cloneAccount(a)
+			cp := cloneAccount(a)
+			s.accounts[cp.ID] = cp
+			s.indexAccountLocked(cp)
 		}
 	}
 	for ws, pol := range st.Policies {
@@ -449,6 +471,11 @@ func (s *FileStore) load() error {
 	for state, entry := range st.PendingOAuth {
 		if state != "" && now.Before(entry.ExpiresAt) {
 			s.pendingOAuth[state] = entry
+		}
+	}
+	for aid, qu := range st.QuotaUsage {
+		if aid != "" {
+			s.quotaUsage[aid] = qu
 		}
 	}
 	return nil
@@ -500,12 +527,20 @@ func (s *FileStore) persistLocked() error {
 		}
 	}
 
+	var quotaUsageCopy map[string]StoredQuotaUsage
+	if len(s.quotaUsage) > 0 {
+		quotaUsageCopy = make(map[string]StoredQuotaUsage, len(s.quotaUsage))
+		for aid, qu := range s.quotaUsage {
+			quotaUsageCopy[aid] = qu
+		}
+	}
 	payload, err := json.MarshalIndent(persistedState{
 		Version:            2,
 		Accounts:           list,
 		Policies:           policies,
 		OAuthClientConfigs: oauthCfgs,
 		PendingOAuth:       pending,
+		QuotaUsage:         quotaUsageCopy,
 	}, "", "  ")
 	if err != nil {
 		return fmt.Errorf("encoding account pool store: %w", err)
@@ -544,31 +579,58 @@ func (s *FileStore) persistLocked() error {
 	return nil
 }
 
-// Count returns the number of accounts stored for workspaceID (or all accounts when workspaceID == "").
+func (s *FileStore) indexAccountLocked(a *Account) {
+	if a == nil || a.ID == "" {
+		return
+	}
+	if s.byWorkspace == nil {
+		s.byWorkspace = make(map[string]map[string]*Account)
+	}
+	wsMap := s.byWorkspace[a.WorkspaceID]
+	if wsMap == nil {
+		wsMap = make(map[string]*Account)
+		s.byWorkspace[a.WorkspaceID] = wsMap
+	}
+	wsMap[a.ID] = a
+}
+
+func (s *FileStore) unindexAccountLocked(a *Account) {
+	if a == nil || a.ID == "" || s.byWorkspace == nil {
+		return
+	}
+	if wsMap := s.byWorkspace[a.WorkspaceID]; wsMap != nil {
+		delete(wsMap, a.ID)
+		if len(wsMap) == 0 {
+			delete(s.byWorkspace, a.WorkspaceID)
+		}
+	}
+}
+
+// Count returns the number of accounts stored for workspaceID (or all accounts when workspaceID == "") in O(1).
 func (s *FileStore) Count(workspaceID string) int {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if workspaceID == "" {
 		return len(s.accounts)
 	}
-	n := 0
-	for _, a := range s.accounts {
-		if a.WorkspaceID == workspaceID {
-			n++
-		}
-	}
-	return n
+	return len(s.byWorkspace[workspaceID])
 }
 
 // List returns deep copies of all accounts belonging to workspaceID (or all if workspaceID == "").
 func (s *FileStore) List(workspaceID string) []*Account {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	out := make([]*Account, 0, len(s.accounts))
-	for _, a := range s.accounts {
-		if workspaceID != "" && a.WorkspaceID != workspaceID {
-			continue
+	var src map[string]*Account
+	if workspaceID != "" {
+		src = s.byWorkspace[workspaceID]
+		if len(src) == 0 {
+			return nil
 		}
+	} else {
+		src = s.accounts
+	}
+	out := make([]*Account, 0, len(src))
+	for _, a := range src {
 		out = append(out, cloneAccount(a))
 	}
 	sort.Slice(out, func(i, j int) bool {
@@ -600,10 +662,17 @@ func (s *FileStore) Put(acct *Account) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	prev, existed := s.accounts[acct.ID]
-	s.accounts[acct.ID] = cloneAccount(acct)
+	if existed {
+		s.unindexAccountLocked(prev)
+	}
+	cp := cloneAccount(acct)
+	s.accounts[acct.ID] = cp
+	s.indexAccountLocked(cp)
 	if err := s.persistLocked(); err != nil {
+		s.unindexAccountLocked(cp)
 		if existed {
 			s.accounts[acct.ID] = prev
+			s.indexAccountLocked(prev)
 		} else {
 			delete(s.accounts, acct.ID)
 		}
@@ -629,9 +698,13 @@ func (s *FileStore) Update(id string, fn func(*Account) error) (*Account, error)
 	if err := fn(cp); err != nil {
 		return nil, err
 	}
+	s.unindexAccountLocked(cur)
 	s.accounts[id] = cp
+	s.indexAccountLocked(cp)
 	if err := s.persistLocked(); err != nil {
+		s.unindexAccountLocked(cp)
 		s.accounts[id] = cur
+		s.indexAccountLocked(cur)
 		return nil, err
 	}
 	return cloneAccount(cp), nil
@@ -652,8 +725,10 @@ func (s *FileStore) DeleteDurable(id string) (bool, error) {
 		return false, nil
 	}
 	delete(s.accounts, id)
+	s.unindexAccountLocked(a)
 	if err := s.persistLocked(); err != nil {
 		s.accounts[id] = a
+		s.indexAccountLocked(a)
 		return false, err
 	}
 	a.Ciphertext = ""
@@ -866,4 +941,66 @@ func cloneAccount(a *Account) *Account {
 		cp.LastModelsSyncAt = &t
 	}
 	return &cp
+}
+
+// IncrementQuotaUsage atomically increments and persists daily token and monthly USD usage.
+func (s *FileStore) IncrementQuotaUsage(accountID, dayKey, monthKey string, tokens int64, usd float64) (int64, float64, bool) {
+	if accountID == "" {
+		return 0, 0, false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	qu := s.quotaUsage[accountID]
+	if qu.DailyResetDay != dayKey {
+		qu.DailyResetDay = dayKey
+		qu.DailyTokensUsed = 0
+	}
+	if qu.MonthlyResetMonth != monthKey {
+		qu.MonthlyResetMonth = monthKey
+		qu.MonthlyUSDUsed = 0
+	}
+	if tokens > 0 {
+		qu.DailyTokensUsed += tokens
+	}
+	if usd > 0 {
+		qu.MonthlyUSDUsed += usd
+	}
+	s.quotaUsage[accountID] = qu
+	_ = s.persistLocked()
+	return qu.DailyTokensUsed, qu.MonthlyUSDUsed, true
+}
+
+// GetQuotaUsage returns persisted daily token and monthly USD usage for the current window.
+func (s *FileStore) GetQuotaUsage(accountID, dayKey, monthKey string) (int64, float64, bool) {
+	if accountID == "" {
+		return 0, 0, false
+	}
+	s.mu.RLock()
+	qu, ok := s.quotaUsage[accountID]
+	s.mu.RUnlock()
+	if !ok {
+		return 0, 0, true
+	}
+	daily := qu.DailyTokensUsed
+	if qu.DailyResetDay != dayKey {
+		daily = 0
+	}
+	monthly := qu.MonthlyUSDUsed
+	if qu.MonthlyResetMonth != monthKey {
+		monthly = 0
+	}
+	return daily, monthly, true
+}
+
+// DeleteQuotaUsage removes persisted quota usage for a deleted account.
+func (s *FileStore) DeleteQuotaUsage(accountID string) {
+	if accountID == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.quotaUsage[accountID]; ok {
+		delete(s.quotaUsage, accountID)
+		_ = s.persistLocked()
+	}
 }

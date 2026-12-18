@@ -179,3 +179,57 @@ test('authoring fixtures have valid V2 seals, and forged certificates do not cha
   assert.equal(digests[0], digests[1]);
   assert.notEqual(digests[0], digests[2]);
 });
+
+test('a reading session makes one model call on the run token it was handed, and journals no token', async (t) => {
+  const seen = [];
+  const platform = (await import('node:http')).createServer(async (req, res) => {
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    seen.push({ path: req.url, auth: req.headers.authorization, body: JSON.parse(body) });
+    res.writeHead(seen.length === 1 ? 200 : 401, { 'content-type': 'application/json' });
+    res.end(JSON.stringify(seen.length === 1 ? { content: [{ type: 'text', text: 'ok' }] } : { error: 'authentication_invalid' }));
+  });
+  platform.listen(0, '127.0.0.1');
+  await once(platform, 'listening');
+  t.after(() => platform.close());
+  const listener = net.createServer();
+  listener.listen(0, '127.0.0.1');
+  await once(listener, 'listening');
+  const port = listener.address().port;
+  await new Promise((resolve) => listener.close(resolve));
+  const child = spawn(process.execPath, ['e2e/stack/mock-daytona/server.mjs'], {
+    cwd: new URL('../../', import.meta.url), stdio: 'pipe',
+    env: { ...process.env, PORT: String(port), PLATFORM_URL: `http://127.0.0.1:${platform.address().port}` },
+  });
+  t.after(async () => { const ended = once(child, 'exit'); child.kill(); await ended; });
+  const base = `http://127.0.0.1:${port}`;
+  for (let attempt = 0; ; attempt++) {
+    try { await fetch(`${base}/health`); break; } catch { assert.ok(attempt < 100, 'mock did not start'); await delay(25); }
+  }
+  const post = async (path, data) => (await fetch(base + path, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) })).json();
+  const box = await post('/api/sandbox', { labels: { 'futureagi.agent_scan': 'scan-one' } });
+  // The run-token prefix on a value that was never issued.
+  const runToken = 'fagi_ep_rd_never-issued';
+  const form = new FormData();
+  form.append('files[0].path', '/run/futureagi/simulator-secrets.json');
+  form.append('files[0].file', new Blob([JSON.stringify({
+    AGENTCC_BASE_URL: 'https://platform.e2e.invalid/simulate/api/agent-reading-model',
+    AGENTCC_API_KEY: runToken, ALK_HARNESS_MODEL: 'claude-fixture',
+  })]), 'simulator-secrets.json');
+  await fetch(`${base}/toolbox/${box.id}/files/bulk-upload`, { method: 'POST', body: form });
+  await post(`/toolbox/${box.id}/process/session`, { sessionId: 'agent-reading' });
+  await post(`/toolbox/${box.id}/process/session/agent-reading/exec`, { command: 'read' });
+  await post(`/toolbox/${box.id}/process/session/agent-reading/exec`, { command: 'read again' });
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0].path, '/simulate/api/agent-reading-model/v1/messages');
+  assert.equal(seen[0].auth, `Bearer ${runToken}`);
+  assert.equal(seen[0].body.model, 'claude-fixture');
+  const { modelCalls } = await (await fetch(`${base}/model-calls`)).json();
+  assert.deepEqual(modelCalls.map(({ sandboxId, labels, keyKind, status }) => ({ sandboxId, labels, keyKind, status })),
+    [{ sandboxId: box.id, labels: { 'futureagi.agent_scan': 'scan-one' }, keyKind: 'run-token', status: 200 }]);
+  const replay = await post('/model-calls/replay', { sandboxId: box.id });
+  assert.equal(replay.status, 401);
+  const served = JSON.stringify([modelCalls, (await (await fetch(`${base}/journal`)).json()), replay]);
+  assert.ok(!served.includes(runToken), 'the run token is never served back');
+});

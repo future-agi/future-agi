@@ -46,14 +46,14 @@ HAVE_YAML = importlib.util.find_spec("yaml") is not None  # CI installs PyYAML
 IMAGES = {
     "futureagi/Dockerfile.oss": {
         "licenses": WITH_EE,
-        "user": "root",
+        "user": "1000:1000",
         "stopsignal": "SIGTERM",
         "healthcheck": True,
         "floating": set(),
     },
     "deploy/standalone/Dockerfile": {
         "licenses": WITH_EE,
-        "user": "root",
+        "user": "10001:10001",
         "stopsignal": "SIGTERM",
         "healthcheck": True,
         # :latest for a build from the newest release's tag; a release
@@ -67,7 +67,7 @@ IMAGES = {
     },
     "frontend/Dockerfile": {
         "licenses": APACHE,
-        "user": "root",
+        "user": "101:101",
         "stopsignal": "SIGQUIT",
         "healthcheck": True,
         "floating": set(),
@@ -97,7 +97,7 @@ IMAGES = {
     },
     "futureagi/code-executor/Dockerfile": {
         "licenses": APACHE,
-        "user": "root",
+        "user": "65534:65534",
         "stopsignal": "SIGTERM",
         "healthcheck": True,
         # An immutable version tag, published before the release builds this.
@@ -1842,8 +1842,10 @@ class CodeExecutorBasePin(unittest.TestCase):
     """scripts/code-executor-base-pin.sh, the one parse of the base tag
     futureagi/code-executor/Dockerfile pins (backend-ci.yml, release-images.yml)."""
 
-    def pin(self, arg_line: str | None = None) -> subprocess.CompletedProcess:
-        args = ["bash", str(BASE_PIN)]
+    def pin(
+        self, arg_line: str | None = None, flags: tuple[str, ...] = ()
+    ) -> subprocess.CompletedProcess:
+        args = ["bash", str(BASE_PIN), *flags]
         with tempfile.TemporaryDirectory() as tmp:
             if arg_line is not None:
                 dockerfile = Path(tmp) / "Dockerfile"
@@ -1878,6 +1880,24 @@ class CodeExecutorBasePin(unittest.TestCase):
             with self.subTest(ref=ref):
                 proc = self.pin(f"  ARG CODE_EXECUTOR_BASE={ref}")
                 self.assertEqual((proc.returncode, proc.stdout), (0, f"{version}\n"))
+
+    def test_digest_prints_the_pinned_digest_or_an_empty_line(self):
+        # backend-ci.yml passes it to scripts/code-executor-base-pin-check.py,
+        # which requires a pinned digest to be the index the tag resolves to.
+        digest = "sha256:" + "a" * 64
+        for ref, printed in (
+            ("futureagi/code-executor-base:v1.2.3", ""),
+            (f"futureagi/code-executor-base:v1.2.3@{digest}", digest),
+            (f"futureagi/code-executor-base:v1.2.3-rc.1@{digest}", digest),
+        ):
+            with self.subTest(ref=ref):
+                proc = self.pin(f"ARG CODE_EXECUTOR_BASE={ref}", ("--digest",))
+                self.assertEqual((proc.returncode, proc.stdout), (0, f"{printed}\n"))
+        proc = self.pin(
+            "ARG CODE_EXECUTOR_BASE=futureagi/code-executor-base:latest", ("--digest",)
+        )
+        self.assertEqual((proc.returncode, proc.stdout), (1, ""))
+        self.assertIn("::error file=", proc.stderr)
 
     def test_anything_else_fails_with_an_annotation(self):
         for line in (
@@ -2285,7 +2305,7 @@ class FrontendEntrypoint(unittest.TestCase):
     def test_default_listener_is_http_only(self):
         result, listen = self.run_entrypoint()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(listen, "listen 80;\nlisten [::]:80;\n")
+        self.assertEqual(listen, "listen 8080;\nlisten [::]:8080;\n")
 
     def test_config_js_writes_and_escapes_ui_feature_flags(self):
         def generate(**settings):
@@ -2311,19 +2331,31 @@ class FrontendEntrypoint(unittest.TestCase):
 
         default_config = generate()
         self.assertIn('  VITE_INSIGHTS_HUB: "",\n', default_config)
+        self.assertIn('  VITE_TOPICS_TAB: "",\n', default_config)
+        self.assertIn('  VITE_TOPICS_EXPLORE: "",\n', default_config)
+        self.assertIn('  VITE_WHY_EXPLAINER: "",\n', default_config)
         self.assertIn('  VITE_SKILL_TRACES: "",\n', default_config)
 
         enabled_config = generate(
             VITE_INSIGHTS_HUB="on",
+            VITE_TOPICS_TAB="on",
+            VITE_TOPICS_EXPLORE="on",
+            VITE_WHY_EXPLAINER="on",
             VITE_SKILL_TRACES="true",
         )
         self.assertIn('  VITE_INSIGHTS_HUB: "on",\n', enabled_config)
+        self.assertIn('  VITE_TOPICS_TAB: "on",\n', enabled_config)
+        self.assertIn('  VITE_TOPICS_EXPLORE: "on",\n', enabled_config)
+        self.assertIn('  VITE_WHY_EXPLAINER: "on",\n', enabled_config)
         self.assertIn('  VITE_SKILL_TRACES: "true",\n', enabled_config)
 
         tricky_hub = 'on";window.__pwned=1;//\\tail'
         tricky_skills = 'true\\"\\\\end'
         escaped_config = generate(
             VITE_INSIGHTS_HUB=tricky_hub,
+            VITE_TOPICS_TAB=tricky_hub,
+            VITE_TOPICS_EXPLORE=tricky_skills,
+            VITE_WHY_EXPLAINER=tricky_hub,
             VITE_SKILL_TRACES=tricky_skills,
         )
         self.assertIn(
@@ -2331,7 +2363,19 @@ class FrontendEntrypoint(unittest.TestCase):
             escaped_config,
         )
         self.assertIn(
+            '  VITE_TOPICS_TAB: "on\\";window.__pwned=1;//\\\\tail",\n',
+            escaped_config,
+        )
+        self.assertIn(
+            '  VITE_WHY_EXPLAINER: "on\\";window.__pwned=1;//\\\\tail",\n',
+            escaped_config,
+        )
+        self.assertIn(
             '  VITE_SKILL_TRACES: "true\\\\\\"\\\\\\\\end",\n',
+            escaped_config,
+        )
+        self.assertIn(
+            '  VITE_TOPICS_EXPLORE: "true\\\\\\"\\\\\\\\end",\n',
             escaped_config,
         )
         if shutil.which("node"):
@@ -2352,6 +2396,9 @@ class FrontendEntrypoint(unittest.TestCase):
             values = json.loads(parsed.stdout)
             self.assertEqual(values["VITE_INSIGHTS_HUB"], tricky_hub)
             self.assertEqual(values["VITE_SKILL_TRACES"], tricky_skills)
+            self.assertEqual(values["VITE_TOPICS_TAB"], tricky_hub)
+            self.assertEqual(values["VITE_TOPICS_EXPLORE"], tricky_skills)
+            self.assertEqual(values["VITE_WHY_EXPLAINER"], tricky_hub)
 
     def test_requires_at_least_one_listener_and_tls_files(self):
         result, _ = self.run_entrypoint(
@@ -2399,7 +2446,7 @@ class FrontendEntrypoint(unittest.TestCase):
                 FRONTEND_TLS_RELOAD_INTERVAL="1",
             )
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertNotIn("listen 80;", listen)
+            self.assertNotIn("listen 8080;", listen)
             self.assertIn("listen 8443 ssl;", listen)
             self.assertIn("listen [::]:8443 ssl;", listen)
             self.assertIn("ssl_protocols TLSv1.2 TLSv1.3;", listen)
@@ -2764,6 +2811,10 @@ class Workflows(unittest.TestCase):
         self.assertEqual(
             manifest["uses"], "./.github/workflows/release-update-manifest.yml"
         )
+        # OME-1646: the release gate runs the full backend suite at the tag
+        # (test_image_release_backend_gate.py); it builds no image.
+        gate = jobs.pop("backend_tests")
+        self.assertEqual(gate["uses"], "./.github/workflows/backend-ci.yml")
         for name, job in jobs.items():
             if "uses" in job:
                 with self.subTest(job=name):
@@ -2891,6 +2942,7 @@ class Workflows(unittest.TestCase):
             [
                 "guard",
                 "approve",
+                "backend_tests",
                 "build",
                 "serving-gpu",
                 "code-executor-base",
@@ -3015,7 +3067,7 @@ class Workflows(unittest.TestCase):
         # futureagi/standalone is FROM the -slim digest; nothing else is.
         self.assertEqual(
             jobs["standalone-inputs"]["needs"],
-            ["guard", "approve", "build", "backend-slim"],
+            ["guard", "approve", "backend_tests", "build", "backend-slim"],
         )
         pin = jobs["standalone-inputs"]["steps"][-1]["run"]
         self.assertIn('pin BACKEND_IMAGE futureagi/future-agi "${VERSION}-slim"', pin)

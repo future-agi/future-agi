@@ -1843,6 +1843,69 @@ class Migration(migrations.Migration):
             with self.subTest(operation=op):
                 self.assertTrue(self.risks(op))
 
+    def test_alter_field_tightening_to_not_null_flagged_on_low_volume_table(self):
+        state = self.state.clone()
+        for op in (
+            migrations.CreateModel(
+                "ColdConfig",
+                [
+                    ("id", models.BigAutoField(primary_key=True)),
+                    ("label", models.CharField(max_length=20, null=True)),
+                ],
+                options={"db_table": "cold_config"},
+            ),
+        ):
+            op.state_forwards("fixed_label", state)
+        risks = gate.operation_risks(
+            migrations.AlterField(
+                "coldconfig", "label", models.CharField(max_length=20, default="")
+            ),
+            "fixed_label",
+            state,
+            REGISTRY,
+        )
+        self.assertIn("not_null", {r["risk_class"] for r in risks})
+
+    def test_alter_field_dropping_db_default_on_not_null_flagged_on_low_volume_table(
+        self,
+    ):
+        state = self.state.clone()
+        for op in (
+            migrations.CreateModel(
+                "ColdConfig",
+                [
+                    ("id", models.BigAutoField(primary_key=True)),
+                    (
+                        "label",
+                        models.CharField(max_length=20, default="", db_default=""),
+                    ),
+                ],
+                options={"db_table": "cold_config"},
+            ),
+        ):
+            op.state_forwards("fixed_label", state)
+        risks = gate.operation_risks(
+            migrations.AlterField(
+                "coldconfig", "label", models.CharField(max_length=20, default="")
+            ),
+            "fixed_label",
+            state,
+            REGISTRY,
+        )
+        self.assertIn("not_null", {r["risk_class"] for r in risks})
+
+        safe_risks = gate.operation_risks(
+            migrations.AlterField(
+                "coldconfig",
+                "label",
+                models.CharField(max_length=20, default="a", db_default="a"),
+            ),
+            "fixed_label",
+            state,
+            REGISTRY,
+        )
+        self.assertNotIn("not_null", {r["risk_class"] for r in safe_risks})
+
     def test_not_null_python_default_without_db_default_requires_review(self):
         for field in (
             models.IntegerField(),
@@ -2102,6 +2165,148 @@ print("no egress")
                 REGISTRY,
                 "0003_placeholder.py",
             )
+
+    def _cold_child_state(
+        self,
+        *,
+        db_constraint: bool,
+        target: str = "fixed_label.Event",
+        managed: bool = True,
+    ):
+        from django.db import migrations, models
+        from django.db.migrations.state import ProjectState
+
+        state = ProjectState()
+        for op in (
+            migrations.CreateModel(
+                "Event",
+                [("id", models.AutoField(primary_key=True))],
+                options={"db_table": "hot_events"},
+            ),
+            migrations.CreateModel(
+                "OtherParent",
+                [("id", models.AutoField(primary_key=True))],
+                options={"db_table": "other_hot_parent"},
+            ),
+            migrations.CreateModel(
+                "ColdTarget",
+                [("id", models.AutoField(primary_key=True))],
+                options={"db_table": "cold_target"},
+            ),
+            migrations.CreateModel(
+                "Child",
+                [
+                    ("id", models.AutoField(primary_key=True)),
+                    (
+                        "ref",
+                        models.ForeignKey(
+                            target,
+                            null=True,
+                            db_index=False,
+                            db_constraint=db_constraint,
+                            on_delete=models.CASCADE,
+                        ),
+                    ),
+                ],
+                options={"db_table": "cold_child", "managed": managed},
+            ),
+        ):
+            op.state_forwards("fixed_label", state)
+        return state
+
+    def test_alter_field_enabling_db_constraint_reports_parent_lock(self):
+        from django.db import migrations, models
+
+        state = self._cold_child_state(db_constraint=False)
+        op = migrations.AlterField(
+            "child",
+            "ref",
+            models.ForeignKey(
+                "fixed_label.Event",
+                null=True,
+                db_index=False,
+                db_constraint=True,
+                on_delete=models.CASCADE,
+            ),
+        )
+        risks = gate.operation_risks(op, "fixed_label", state, REGISTRY)
+        self.assertIn(hot_parent_lock("AlterField", "postgres:cold_child"), risks)
+
+    def test_alter_field_disabling_db_constraint_reports_parent_lock(self):
+        from django.db import migrations, models
+
+        state = self._cold_child_state(db_constraint=True)
+        op = migrations.AlterField(
+            "child",
+            "ref",
+            models.ForeignKey(
+                "fixed_label.Event",
+                null=True,
+                db_index=False,
+                db_constraint=False,
+                on_delete=models.CASCADE,
+            ),
+        )
+        risks = gate.operation_risks(op, "fixed_label", state, REGISTRY)
+        self.assertIn(hot_parent_lock("AlterField", "postgres:cold_child"), risks)
+
+    def test_alter_field_retargeting_fk_reports_both_old_and_new_parent_locks(self):
+        from django.db import migrations, models
+
+        registry = {
+            **REGISTRY,
+            "tables": [
+                *REGISTRY["tables"],
+                {
+                    "database": "postgres",
+                    "table": "other_hot_parent",
+                    "reason": "test",
+                    "source": "test",
+                },
+            ],
+        }
+        state = self._cold_child_state(db_constraint=True, target="fixed_label.Event")
+        op = migrations.AlterField(
+            "child",
+            "ref",
+            models.ForeignKey(
+                "fixed_label.OtherParent",
+                null=True,
+                db_index=False,
+                db_constraint=True,
+                on_delete=models.CASCADE,
+            ),
+        )
+        risks = gate.operation_risks(op, "fixed_label", state, registry)
+        self.assertIn(hot_parent_lock("AlterField", "postgres:cold_child"), risks)
+        self.assertIn(
+            {
+                "table": "postgres:other_hot_parent",
+                "risk_class": "constraint",
+                "operation": "AlterField",
+                "lock": "SHARE ROW EXCLUSIVE",
+                "via": "postgres:cold_child",
+            },
+            risks,
+        )
+
+    def test_alter_field_unmanaged_model_reports_no_parent_lock(self):
+        from django.db import migrations, models
+
+        state = self._cold_child_state(db_constraint=False, managed=False)
+        op = migrations.AlterField(
+            "child",
+            "ref",
+            models.ForeignKey(
+                "fixed_label.Event",
+                null=True,
+                db_index=False,
+                db_constraint=True,
+                on_delete=models.CASCADE,
+            ),
+        )
+        risks = gate.operation_risks(op, "fixed_label", state, REGISTRY)
+        self.assertEqual(risks, [])
 
 
 if __name__ == "__main__":

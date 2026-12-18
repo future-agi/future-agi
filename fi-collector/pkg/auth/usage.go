@@ -371,11 +371,15 @@ var errNoUsageEmitter = errors.New("usage emitter disabled")
 // EmitStorageBatch writes storage-mode observe_add events in one MULTI/EXEC
 // (claims and XADDs together, so the stream order is the claim order) under
 // the caller's ctx deadline. The records' billing mode was resolved when the
-// request was accepted. Each written record also adds its amount to the
-// org's monthly ingest byte counter (ObserveIngestKey of its AcceptedAt), as
-// EmitIngestion and EmitIngestionClaimed do, whether or not it is first. A
-// record with a zero amount writes nothing and succeeds (FirstBilled only
-// without a claim). Results are in record order.
+// request was accepted. A record with a zero amount writes nothing and
+// succeeds (FirstBilled only without a claim). Results are in record order.
+//
+// Each record that is billed (written, and FirstBilled) adds its amount to
+// the org's monthly ingest byte counter (ObserveIngestKey for its AcceptedAt,
+// INCRBY then EXPIRE NX, as EmitIngestion's counter), in one pipeline after
+// the transaction, under the same ctx. A record that was not written, or
+// whose claim was already held (a duplicate the consumer drops), adds
+// nothing.
 func (u *UsageEmitter) EmitStorageBatch(ctx context.Context, recs []StorageUsageRecord) []StorageEmitResult {
 	res := make([]StorageEmitResult, len(recs))
 	if u == nil || u.rdb == nil {
@@ -425,20 +429,14 @@ func (u *UsageEmitter) EmitStorageBatch(ctx context.Context, recs []StorageUsage
 				"properties": string(body),
 			},
 		})
-		// The monthly ingest byte counter the request-time paths keep,
-		// in the same transaction as the event, so it is added once. Plain
-		// EXPIRE, not EXPIRE NX: a server without NX would reject it at
-		// queue time and abort the whole transaction, events included.
-		counterKey := ObserveIngestKey(r.OrgID, r.AcceptedAt)
-		pipe.IncrBy(ctx, counterKey, amount)
-		pipe.Expire(ctx, counterKey, observeIngestCounterTTL)
 		queued++
 	}
 	if queued == 0 {
 		return res
 	}
 	_, execErr := pipe.Exec(ctx)
-	for i := range recs {
+	counterTotals := make(map[string]int64)
+	for i, r := range recs {
 		c := cmds[i]
 		if c.xadd == nil {
 			continue
@@ -457,6 +455,16 @@ func (u *UsageEmitter) EmitStorageBatch(ctx context.Context, recs []StorageUsage
 			continue
 		}
 		res[i].FirstBilled = claimFirst(c.claim)
+		if res[i].FirstBilled {
+			at := r.AcceptedAt
+			if at.IsZero() {
+				at = time.Now()
+			}
+			counterTotals[ObserveIngestKey(r.OrgID, at)] += r.Properties.Amount()
+		}
+	}
+	if len(counterTotals) > 0 {
+		u.flushIngestCounters(ctx, counterTotals)
 	}
 	if execErr != nil {
 		u.log.Warn("usage event batch emit failed", "err", execErr, "records", queued)
@@ -505,6 +513,12 @@ func claimFirst(claim *redis.BoolCmd) bool {
 // ClaimedFailedUnbuffered in UsageSnapshot) and logged as a "usage loss" line
 // with that reason: by the loss reporter, or at once when there is no
 // worker. With a worker it is also counted in Failed.
+//
+// The claimed event carries EmitIngestion's monthly ingest byte counter
+// increment (ObserveIngestKey at acceptance, payloadBytes). It is added only
+// when this event's claim was first and its XADD returned its entry id, so a
+// duplicate claim or a refused write counts nothing. The branches above that
+// take EmitIngestion count through it, as on dev.
 func (u *UsageEmitter) EmitIngestionClaimed(orgID string, numTraces, numSpans int, payloadBytes int64, dedupKey string, claim *BilledClaim) {
 	if u == nil {
 		return

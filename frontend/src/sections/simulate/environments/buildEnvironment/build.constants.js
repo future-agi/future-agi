@@ -34,6 +34,7 @@ export const DERIVING_LABEL = {
 const NOT_WHILE_BUILDING = new Set([
   "actors",
   "runs",
+  "rl-training",
   "improvements",
   "versions",
   "composition",

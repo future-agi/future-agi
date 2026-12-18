@@ -1,6 +1,6 @@
 import uuid
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import pytest
 from rest_framework import status
@@ -60,7 +60,16 @@ def reader_auth(monkeypatch):
     monkeypatch.setattr(auth, "_resolve_organization", lambda *_: organization)
     monkeypatch.setattr(auth, "_get_requested_workspace", lambda *_: workspace)
     monkeypatch.setattr(
-        "accounts.authentication.decode_token", lambda _: (user, "fixture-token", None)
+        "accounts.authentication.decode_token",
+        lambda _, **kwargs: (user, "fixture-token", None),
+    )
+    monkeypatch.setattr(
+        "accounts.middleware.require_2fa.enforce_org_2fa_for_request",
+        lambda *a, **kw: None,
+    )
+    monkeypatch.setattr(
+        "ee.usage.middleware.rate_limit.check_org_api_rate_limit",
+        lambda *a, **kw: None,
     )
     clear_workspace_context()
     yield auth, user, workspace, access
@@ -85,12 +94,16 @@ def test_reader_real_authentication_get_post_parity(reader_auth, path):
 
     auth, user, workspace, access = reader_auth
     assert user.can_write_to_workspace(workspace) is False
-    for method in ("GET", "POST"):
-        request = _read_auth_request(path, method)
-        assert auth.authenticate(request) == (user, "fixture-token")
-        assert request.workspace is workspace
-        assert request.organization is workspace.organization
-        assert get_current_workspace() is workspace
+    with patch(
+        "ee.usage.middleware.rate_limit.check_org_api_rate_limit",
+        return_value=None,
+    ):
+        for method in ("GET", "POST"):
+            request = _read_auth_request(path, method)
+            assert auth.authenticate(request) == (user, "fixture-token")
+            assert request.workspace is workspace
+            assert request.organization is workspace.organization
+            assert get_current_workspace() is workspace
     access.assert_called_with(workspace)
 
 

@@ -38,3 +38,27 @@ def start_agent_prompt_optimiser_workflow(
         task_queue=task_queue,
     )
     return handle.id
+
+
+def agent_prompt_optimiser_workflow_running(run_id: str) -> bool:
+    """Return True while the prompt-optimiser workflow for ``run_id`` is RUNNING."""
+    from asgiref.sync import async_to_sync
+
+    return async_to_sync(_agent_prompt_optimiser_workflow_running_async)(run_id)
+
+
+async def _agent_prompt_optimiser_workflow_running_async(run_id: str) -> bool:
+    from temporalio.client import WorkflowExecutionStatus
+    from temporalio.service import RPCError, RPCStatusCode
+
+    from tfc.temporal.common.client import get_client
+
+    client = await get_client()
+    handle = client.get_workflow_handle(_workflow_id(run_id))
+    try:
+        description = await handle.describe()
+    except RPCError as exc:
+        if exc.status == RPCStatusCode.NOT_FOUND:
+            return False
+        raise
+    return description.status == WorkflowExecutionStatus.RUNNING

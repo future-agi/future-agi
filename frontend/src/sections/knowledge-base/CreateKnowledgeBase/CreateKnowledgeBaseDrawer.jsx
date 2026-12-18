@@ -1,5 +1,6 @@
 import SideDrawer from "src/components/side-drawer";
 import {
+  Alert,
   Box,
   Button,
   IconButton,
@@ -15,6 +16,7 @@ import Iconify from "src/components/iconify";
 import HelperText from "src/sections/develop-detail/Common/HelperText";
 import UploadKnowledgeBaseFile from "./UploadKnowledgeBaseFile";
 import UploadKnowledgeBaseSDK from "./UploadKnowledgeBaseSDK";
+import SelectDatasetSource from "./SelectDatasetSource";
 import SingleFileDetail from "./SingleFileDetail";
 import { getFileExtension } from "src/utils/utils";
 import { LoadingButton } from "@mui/lab";
@@ -24,6 +26,7 @@ import axios, { endpoints } from "src/utils/axios";
 import { useNavigate, useParams } from "react-router";
 import SdkInfoDialog from "./SdkInfoDialog";
 import { useKnowledgeBaseList } from "src/api/knowledge-base/files";
+import { useKnowledgeBaseReadiness } from "src/api/knowledge-base/readiness";
 import { ConfirmDialog } from "src/components/custom-dialog";
 import { useDebounce } from "src/hooks/use-debounce";
 import { RESPONSE_CODES } from "src/utils/constants";
@@ -33,6 +36,13 @@ import { isPrototypeMode } from "src/utils/prototype";
 
 const tabItems = [
   { label: "Upload", value: "Upload", disabled: false },
+  {
+    label: "From dataset",
+    value: "FromDataset",
+    disabled: false,
+    // creation-only: an existing KB's dataset-derived content isn't editable here
+    hideOnAddFiles: true,
+  },
   {
     label: "Import from SDK",
     value: "ImprortfromSDK",
@@ -63,7 +73,11 @@ const CreateKnowledgeBaseDrawerChild = ({
 }) => {
   const navigate = useNavigate();
   const [currentTab, setCurrentTab] = useState("Upload");
+  const [dataset, setDataset] = useState(null);
+  const [columnIds, setColumnIds] = useState([]);
   const { refetch: refetchKnowledgeBaseList } = useKnowledgeBaseList();
+  const { data: readiness } = useKnowledgeBaseReadiness();
+  const indexingUnavailable = readiness && readiness.ready === false;
 
   const [showSdkInfo, setShowSdkInfo] = useState(false);
 
@@ -187,6 +201,14 @@ const CreateKnowledgeBaseDrawerChild = ({
     createKnowledgeBase(formData);
   };
 
+  const onCreateFromDataset = (data) => {
+    const formData = new FormData();
+    formData.append("name", data?.name);
+    formData.append("dataset_id", dataset.value);
+    columnIds.forEach((columnId) => formData.append("column_ids", columnId));
+    createKnowledgeBase(formData);
+  };
+
   const handleCloseSdkInfo = () => {
     setShowSdkInfo(false);
   };
@@ -298,6 +320,14 @@ const CreateKnowledgeBaseDrawerChild = ({
               gap: "16px",
             }}
           >
+            {indexingUnavailable && (
+              <Alert
+                severity="warning"
+                data-testid="kb-indexing-readiness-notice"
+              >
+                {readiness.message}
+              </Alert>
+            )}
             <Box sx={{ display: "flex", gap: "16px", flexDirection: "column" }}>
               {!knowledgeId && (
                 // All fields Here
@@ -342,6 +372,7 @@ const CreateKnowledgeBaseDrawerChild = ({
                       (tab) =>
                         !isPrototypeMode() || tab.value !== "ImprortfromSDK",
                     )
+                    .filter((tab) => !(knowledgeId && tab.hideOnAddFiles))
                     .map((tab) => (
                       <Tab
                         disabled={tab.disabled}
@@ -360,6 +391,15 @@ const CreateKnowledgeBaseDrawerChild = ({
                     isPending={isPending}
                     handleShowSdkInfo={handleShowSdkInfo}
                     control={control}
+                  />
+                )}
+                {currentTab === "FromDataset" && (
+                  <SelectDatasetSource
+                    dataset={dataset}
+                    setDataset={setDataset}
+                    columnIds={columnIds}
+                    setColumnIds={setColumnIds}
+                    disabled={isPending}
                   />
                 )}
                 {currentTab === "ImprortfromSDK" && !isPrototypeMode() && (
@@ -443,6 +483,26 @@ const CreateKnowledgeBaseDrawerChild = ({
             >
               <Typography typography="s1" fontWeight={"fontWeightSemiBold"}>
                 {knowledgeId ? "Add" : "Create"}
+              </Typography>
+            </LoadingButton>
+          </Box>
+        )}
+        {currentTab === "FromDataset" && (
+          <Box marginTop={"auto"}>
+            <LoadingButton
+              disabled={!dataset || columnIds.length === 0}
+              loading={isPending}
+              fullWidth
+              type="button"
+              variant="contained"
+              color="primary"
+              onClick={handleSubmit(onCreateFromDataset)}
+              sx={{
+                py: "8px",
+              }}
+            >
+              <Typography typography="s1" fontWeight={"fontWeightSemiBold"}>
+                Create
               </Typography>
             </LoadingButton>
           </Box>

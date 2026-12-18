@@ -51,7 +51,7 @@ from tracer.utils.pii_scrubber import (
     scrub_pii_in_value,
     scrub_span_attributes,
 )
-from tracer.utils.pii_settings import get_pii_settings_for_projects
+from tracer.utils.pii_settings import get_pii_settings_for_projects, project_workspace
 from tracer.utils.retell import PROVIDER_LOG_ISSUE_MESSAGES, normalize_retell_data
 from tracer.utils.twilio_calls import normalize_twilio_data
 from tracer.utils.usage_emit import emit_span_ingestion_usage
@@ -144,13 +144,26 @@ def fetch_observability_logs(
                 "last_fetched_at",
                 "created_at",
                 "poll_state__retell_started_at",
+                "poll_state__retell__last_terminal_error",
             )
             provider_ids = []
-            for pid, kind, watermark, created_at, started_at in rows.iterator():
+            for (
+                pid,
+                kind,
+                watermark,
+                created_at,
+                started_at,
+                terminal_error,
+            ) in rows.iterator():
                 provider_ids.append(pid)
                 if kind == ProviderChoices.RETELL:
                     _log_watermark_age(
-                        pid, timezone.now(), watermark, created_at, started_at
+                        pid,
+                        timezone.now(),
+                        watermark,
+                        created_at,
+                        started_at,
+                        terminal_error=terminal_error,
                     )
             random.shuffle(
                 provider_ids
@@ -248,6 +261,8 @@ def fetch_logs_for_provider(
     except requests.HTTPError as exc:
         status = getattr(getattr(exc, "response", None), "status_code", None)
         if provider.provider == ProviderChoices.RETELL and status in (401, 403):
+            if scheduled:
+                _record_retell_terminal_error(provider, "auth_failed")
             logger.error(
                 "retell_auth_failed", provider_id=str(provider_id), status_code=status
             )
@@ -267,6 +282,8 @@ def fetch_logs_for_provider(
             )
         return None
     except RetellConfigurationError as exc:
+        if scheduled and provider.provider == ProviderChoices.RETELL:
+            _record_retell_terminal_error(provider, "configuration_error")
         logger.error(
             "retell_configuration_error",
             provider_id=str(provider_id),
@@ -311,6 +328,16 @@ def _write_retell_state(provider_id, retell_state: dict) -> bool:
 
     logger.warning("provider_poll_state_write_conflict", provider_id=str(provider_id))
     return False
+
+
+def _record_retell_terminal_error(provider, reason: str) -> None:
+    """Persist a non-transient Retell auth/config failure so repeated cycles do not
+    re-emit retell_watermark_stale errors until a poll succeeds again."""
+    state = _read_retell_state(provider)
+    if state.get("last_terminal_error") == reason:
+        return
+    state["last_terminal_error"] = reason
+    _write_retell_state(provider.id, state)
 
 
 def _advance_watermark(provider_id, new: datetime) -> int:  # monotonic
@@ -583,6 +610,8 @@ def _poll_retell_provider(
             )
         except RetellCursorRejected as exc:
             return _restart_window(provider_id, state, cause=exc.cause)
+        # Reaching Retell cleanly proves credentials and config are valid again.
+        state.pop("last_terminal_error", None)
         if page.listing_id:
             window["listing_id"] = page.listing_id
         # An empty listing is a paging fault, not page instability: judge it
@@ -879,7 +908,11 @@ def _log_counts(provider_id, mode, pages_stored, page, counts):
     )
 
 
-def _log_watermark_age(provider_id, now, watermark, created_at, started_at):
+def _log_watermark_age(
+    provider_id, now, watermark, created_at, started_at, terminal_error=None
+):
+    if terminal_error:
+        return
     baseline = created_at
     if isinstance(started_at, str):
         try:
@@ -1421,11 +1454,12 @@ _PII_ENGINES_UNAVAILABLE = (
 # The scrubber's token for a phone number.
 _PHONE_TOKEN = "<PHONE_NUMBER>"
 # Span attributes that carry call content but that the scrubber's content-key
-# rule skips (raw_log has its own step, _scrub_raw_log).
+# rule skips (raw_log has its own step, _scrub_raw_log; ``metadata`` is
+# scrubbed by ``scrub_span_attributes`` via ``_scrub_metadata`` so call links
+# survive).
 _VOICE_PII_KEYS = frozenset(
     {
         "provider_transcript",
-        "metadata",  # Retell: the customer's own call metadata
         "call_logs",  # Vapi
         ConversationAttributes.PROVIDER_LOG_ISSUES,
     }
@@ -1578,12 +1612,12 @@ def _pii_redaction_enabled(project) -> bool:
     if metadata and metadata.get("pii_redaction_enabled"):
         return True
     try:
-        # The project as the batch path names it: (name, trace type) in its
-        # workspace, the organization's default one when it has none.
+        # The project's name in its workspace, of any trace type. A project
+        # without a workspace is read among the other projects without one.
         enabled = get_pii_settings_for_projects(
             {(project.name, project.trace_type)},
             str(project.organization_id),
-            project.workspace_id,
+            project_workspace(project),
         )
     except Exception as exc:  # noqa: BLE001 - any lookup failure redacts
         logger.warning(
@@ -1762,6 +1796,22 @@ def _rebuild_call_log_bodies(entries: list) -> None:
         entry["body"] = str(body or "")[:_CALL_LOG_BODY_CHARS]
 
 
+def scrub_call_logs(value: object) -> object:
+    """Scrub Vapi ``call_logs`` entries with the pulled-call redaction rules.
+
+    Masks DTMF keypad events whole, redacts remaining text strictly, re-cuts
+    each entry's ``body`` from its scrubbed ``payload`` body so no split PII
+    fragment survives, and masks keypad-entry text markers.
+    """
+    if isinstance(value, list):
+        masked = _masked_keypad_call_logs(value)
+        scrubbed = scrub_pii_in_value(masked, strict=True)
+        if isinstance(scrubbed, list):
+            _rebuild_call_log_bodies(scrubbed)
+        return _masked_keypad_entries(scrubbed)
+    return _masked_keypad_entries(scrub_pii_in_value(value, strict=True))
+
+
 def _rebuilt_provider_log_issues(issues_json, messages) -> str:
     """The Retell provider-log issues with each message cut again from its
     whole message, scrubbed, so no fragment the first cut split (and the
@@ -1806,16 +1856,13 @@ def _scrub_pulled_call(normalized_data: dict, provider: str) -> None:
             # The batch path's rule. It returns a new dict; the steps below
             # work on that one.
             attrs = scrub_span_attributes(attrs, strict=True)
-            if isinstance(attrs.get("call_logs"), list):
-                attrs["call_logs"] = _masked_keypad_call_logs(attrs["call_logs"])
             for key, value in list(attrs.items()):
                 if key == "raw_log":
                     attrs[key] = _scrub_raw_log(value, provider)
+                elif key == "call_logs":
+                    attrs[key] = scrub_call_logs(value)
                 elif key in _VOICE_PII_KEYS or key.endswith(_VOICE_PII_KEY_SUFFIXES):
                     attrs[key] = scrub_pii_in_value(value, strict=True)
-            call_logs = attrs.get("call_logs")
-            if isinstance(call_logs, list):
-                _rebuild_call_log_bodies(call_logs)
             if issue_messages is not None and issues_json is not None:
                 attrs[issues_key] = _rebuilt_provider_log_issues(
                     issues_json, issue_messages

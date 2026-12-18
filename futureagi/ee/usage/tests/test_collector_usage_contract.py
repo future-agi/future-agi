@@ -194,7 +194,7 @@ def _drain():
 @requires_cloud_billing
 @pytest.mark.parametrize("first", ["deduped_storage", "raw_shadow"])
 def test_collector_repeated_event_id_is_billed_once_either_order(
-    billing_stream, organization, first
+    billing_stream, organization, first, django_capture_on_commit_callbacks
 ):
     """Two collector events for one event id (a re-poll answered under another
     billing basis while a rollout restarts pods) are logged and counted once:
@@ -211,7 +211,10 @@ def test_collector_repeated_event_id_is_billed_once_either_order(
         fields["org_id"] = str(organization.id)
         fields["event_id"] = event_id
         billing_stream.xadd(STREAM_KEY, fields)
-    _drain()
+    # The consumer pushes its Redis counter deltas on commit; the test
+    # transaction never commits, so run those callbacks as a real commit would.
+    with django_capture_on_commit_callbacks(execute=True):
+        _drain()
 
     rows = list(UsageEventLog.objects.filter(event_id=event_id))
     assert len(rows) == 1
@@ -221,12 +224,15 @@ def test_collector_repeated_event_id_is_billed_once_either_order(
     assert rows[0].amount_raw == want
     assert rows[0].properties["billing_basis"] == first
 
-    # The consumer counts an event in the period of its own timestamp.
-    period = by_name[first]["fields"]["timestamp"][:7]
+    # The consumer counts an event in the period of its own timestamp, under the
+    # dimension it resolved for this organization: a Pricing V2 dimension counts
+    # display units (observe_add: GB), a legacy one raw units. Either way the
+    # counter holds the first event alone, not the sum of both.
+    row = rows[0]
+    assert row.period == by_name[first]["fields"]["timestamp"][:7]
     counter = billing_stream.get(
-        f"usage:{organization.id}:{call_type.dimension}:{period}"
+        f"usage:{organization.id}:{row.dimension}:{row.period}"
     )
-    assert (
-        counter is not None
-        and Decimal(counter.decode() if isinstance(counter, bytes) else counter) == want
-    )
+    assert counter is not None
+    counted = Decimal(counter.decode() if isinstance(counter, bytes) else counter)
+    assert counted.quantize(Decimal("0.000001")) in {row.amount_raw, row.amount_display}

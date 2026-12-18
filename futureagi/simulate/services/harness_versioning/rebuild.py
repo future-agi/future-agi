@@ -651,7 +651,18 @@ def _after_close(environment_id: str, *, dispatched: bool) -> None:
                 return
             conversation_id, ref, waiting = handed
             if ref:
-                tasks.schedule_sandbox_stop(conversation_id, ref)
+                try:
+                    tasks.schedule_sandbox_stop(conversation_id, ref)
+                except Exception:  # noqa: BLE001 - durable marker covers the stop
+                    logger.exception(
+                        "harness_nudge_sandbox_stop_failed conversation=%s",
+                        conversation_id,
+                    )
+                    from simulate.services.chat_sandbox_cleanup import (
+                        retain_pending_sandbox_stop,
+                    )
+
+                    retain_pending_sandbox_stop(conversation_id, ref)
             if nudges._head(environment_id) is None:
                 return
             if waiting:
@@ -1899,7 +1910,13 @@ def _validate(
     taken = _taken_at(nudge)
     if suite is None or environment_version is None or taken is None:
         return
-    paired = member_rows(locked, (suite.documents or {}).get("scenarios") or [])
+    documents = (suite.documents or {}).get("scenarios") or []
+    # A version that counts scenarios but keeps no documents for them (a backfill that
+    # lost its archive) pairs none: pairing its empty list would remove every row.
+    if documents or not suite.scenario_count:
+        paired = member_rows(locked, documents)
+    else:
+        paired = []
     # Only proofs made after the turn started count: no clock-skew allowance (Q1).
     _validation(
         suite, environment_version, proofs, paired, locked, taken + PROOF_CLOCK_SKEW
@@ -2165,8 +2182,17 @@ def tick_nudges(*, limit: int = 200) -> dict[str, int]:
         job_id__in=environments, state__in=OPEN
     ).update(updated_at=now)
     unmade = [one for one in unfinished_moves(limit=limit) if one not in environments]
-    for environment_id in (*environments, *unmade):
-        tasks.schedule_nudge_check_task(environment_id)
+    to_check = (*environments, *unmade)
+    for position, environment_id in enumerate(to_check):
+        try:
+            tasks.schedule_nudge_check_task(environment_id)
+        except Exception:  # noqa: BLE001 - the next tick checks the rest
+            logger.exception(
+                "harness_nudge_tick_schedule_failed environment=%s skipped=%d",
+                environment_id,
+                len(to_check) - position - 1,
+            )
+            break
     # A retry that finds the environment still busy re-records it: it waits a while.
     versions = _fair(
         HarnessAgentVersionRuntime.no_workspace_objects.filter(
@@ -2178,10 +2204,18 @@ def tick_nudges(*, limit: int = 200) -> dict[str, int]:
         .values_list("organization_id", "agent_version_id"),
         DEFERRED_RETRIES,
     )
-    for version_id in versions:
-        tasks.schedule_deferred_activations(version_id)
+    for position, version_id in enumerate(versions):
+        try:
+            tasks.schedule_deferred_activations(version_id)
+        except Exception:  # noqa: BLE001 - the next tick retries the rest
+            logger.exception(
+                "harness_deferred_activation_tick_schedule_failed version=%s skipped=%d",
+                version_id,
+                len(versions) - position - 1,
+            )
+            break
     return {
-        "environments": len(environments) + len(unmade),
+        "environments": len(to_check),
         "versions": len(versions),
         "fixes": fix_check.tick(limit=limit),
     }

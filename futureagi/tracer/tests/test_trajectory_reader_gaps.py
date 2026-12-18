@@ -240,7 +240,8 @@ def test_observe_lists_and_export_answer_503_for_trajectory_errors(error, retry_
     view = TraceView()
     view.request = voice_request
     with (
-        patch("tracer.views.trace._project_queryset_for_request"),
+        # The voice list reads the project in the request's own scope.
+        patch("tracer.views.trace.request_project_queryset"),
         patch("tracer.views.trace.V2AnalyticsQueryService"),
         patch.object(
             TraceView, "_list_voice_calls_clickhouse", side_effect=error
@@ -790,8 +791,22 @@ def test_eval_playground_trace_row_reads_spans_whole_during_a_hydration_lag(
 
 
 @pytest.mark.django_db
-def test_playground_metadata_read_never_hydrates(monkeypatch, organization, full):
+def test_playground_metadata_read_never_hydrates(
+    monkeypatch, organization, workspace, full
+):
+    from model_hub.models.ai_model import AIModel
     from model_hub.views import separate_evals
+    from tracer.models.project import Project
+
+    # The playground reads only traces in the caller's own projects.
+    Project.objects.create(
+        id=PROJECT_ID,
+        name="Playground trace project",
+        organization=organization,
+        workspace=workspace,
+        model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+        trace_type="observe",
+    )
 
     class _Lagging(FakeReader):
         # The hydrating read: items of an items_v1 span not visible yet.
@@ -907,7 +922,7 @@ def test_rca_dev_text_search_is_guarded_while_pointers_are_projected(monkeypatch
 
     seen: list[str] = []
 
-    def capture(query, params):
+    def capture(query, params, **_kwargs):
         seen.append(query)
         return []
 
@@ -939,7 +954,7 @@ def test_rca_dev_text_search_on_an_items_v1_row_is_a_typed_error(monkeypatch):
     class _Marker(Exception):
         code = trajectory_sql.THROW_IF_ERROR_CODE
 
-    def compacted_row(query, params):
+    def compacted_row(query, params, **_kwargs):
         # What ClickHouse answers when the guard meets an items_v1 row.
         raise _Marker(
             "Code: 395. DB::Exception: "
@@ -959,8 +974,9 @@ def test_rca_dev_text_search_on_an_items_v1_row_is_a_typed_error(monkeypatch):
                 search(PROJECT_ID, [TRACE_ID], "needle")
             assert caught.value.code == "logical_content_unavailable"
 
-    # Any other failure keeps the dev read's behaviour: logged, no matches.
-    def unreachable(query, params):
+    # Any other failure keeps the dev read's behaviour: logged, and the page
+    # reads as unread (None), not as no matches.
+    def unreachable(query, params, **_kwargs):
         raise RuntimeError("Code: 210. Connection refused")
 
     monkeypatch.setattr(cluster_rca_spans, "_execute_read_raising", unreachable)
@@ -968,7 +984,10 @@ def test_rca_dev_text_search_on_an_items_v1_row_is_a_typed_error(monkeypatch):
         pinned_read_state(TrajectoryReadState.READY),
         trajectory_sql.pinned_compacted_scope(False),
     ):
-        assert cluster_rca_spans.search_trace_ids(PROJECT_ID, [TRACE_ID], "x") == []
+        assert cluster_rca_spans.search_trace_ids(PROJECT_ID, [TRACE_ID], "x") == (
+            None,
+            None,
+        )
 
 
 # --------------------------------------------------------------------------- #

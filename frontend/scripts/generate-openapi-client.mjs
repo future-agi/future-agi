@@ -6,6 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { generate } from "orval";
+import { attachmentTransport } from "./attachment-client.mjs";
 import prettier from "prettier";
 import { checkGeneratedOutput } from "./lib/check-generated-output.mjs";
 
@@ -238,6 +239,8 @@ const AGENT_FIX_ISSUE_NULLABLE_REFS = {
   AgentFixRecheckSpec: [],
   AgentFixRecheckPreview: [],
   AgentFixNotify: [],
+  // An undecided design has no agent_type yet.
+  AgentFixListEnvironment: [],
   AgentFixDisposition: [],
   AgentFixCandidate: ["verdict"],
   AgentFixCandidateDetail: ["verdict"],
@@ -343,6 +346,8 @@ const NULLABLE_FIELDS_ONLY = {
   EvalBindingSummary: ["name", "avg_score"],
   // A template reports no total when none of its bindings has anything graded.
   EvalTemplateSummary: ["total_pass_rate", "total_avg", "total_choices_avg"],
+  // A run with no optimiser analysis yet returns { response: null, status: "completed" }.
+  OptimiserAnalysisResultPayload: ["response"],
 };
 const NULLABLE_REFS = {
   // A checking or paused adaptation has no final proof, failure, or composition yet.
@@ -393,9 +398,22 @@ const NULLABLE_REFS = {
   ManagedSettingItem: ["last_plan"],
   // SDK URLs are null on Future AGI Cloud, where the SDK defaults apply.
   DeploymentInfoResult: ["sdk_urls"],
+  // A comparison with no day both groups ran has no grid or sides, and a grid
+  // cell with too few traces is null.
+  WhyCompareResult: ["interaction_grid", "sides"],
+  WhyGridColumn: ["with", "without"],
   // RL access attempts: a "train my model" episode has no trainer session, and an
   // attempt still running has no reward, end or grading yet.
   RlAccessSession: [],
+  RlAccessResponse: ["lock", "trainer_key"],
+  RlAccessLock: [],
+  RlAccessTrainerKey: [],
+  RlUiWorkspaceRunRow: ["active_lock", "run"],
+  RlUiRunRow: ["lock", "held_out"],
+  RlUiRunDetail: ["lock"],
+  RlUiSupport: ["lock"],
+  RlUiCompareTraining: [],
+  RlUiCompareHeadline: [],
 };
 
 function hasNullableFields(name) {
@@ -403,6 +421,8 @@ function hasNullableFields(name) {
     name.startsWith("SimulationEvidence") ||
     name.startsWith("AgentFixIssue") ||
     name in NULLABLE_REFS ||
+    // A group with no root span in the window has no mean latency.
+    name === "WhyAlsoMoved" ||
     name === "AgentFixEpochIssue" ||
     // The launch form's parts of an agent: a part it may change has no reason.
     name === "AgentFixLaunchSurface" ||
@@ -515,6 +535,7 @@ function normalizeManagementSpec(spec) {
     AutoReloadSettingsRequest: ["autoreload_maxcharge"],
     EvalTask: ["filters"],
     EvalTaskUpdateRequest: ["filters"],
+    EvalTemplateDetailResponseResult: ["choices"],
   };
   function sharedSchema(name, schema) {
     const fields = sharedNullableFields[name];
@@ -541,6 +562,8 @@ function normalizeManagementSpec(spec) {
       schemas: Object.fromEntries(
         Object.entries(spec.components?.schemas || {}).map(([name, schema]) => [
           name,
+          name === "AttachmentImportRequest" ||
+          name === "AttachmentImportResponse" ||
           name.startsWith("HostUpdateStatusResponse") ||
           // Busy pauses have no measured row count; both the pause and its rows can be null.
           name === "MetricCalculationPaused" ||
@@ -888,7 +911,7 @@ async function runGeneration(schemaPath, swagger, outputDir, mutatorPath) {
     "headers: ApiResponseHeaders",
     "Axios response headers",
   );
-  fs.writeFileSync(apiOutputPath, api);
+  fs.writeFileSync(apiOutputPath, attachmentTransport(api));
 
   const promptConfigNullableFields = Object.entries(
     swagger.definitions.PromptConfig.properties,
@@ -1081,6 +1104,7 @@ export type SpanAttributeTopValueApiValue = JsonValueApi;`,
       "EvalRollupEvalApiChoicesMap",
       "EvalRollupEvalApiAggregate",
       "EvidenceLabelApiValue",
+      "HarnessStageOutputApiData",
       "ModelListEntryApiBestFor",
       "ModelListEntryApiUseCase",
       "ModelListEntryApiCutoff",
@@ -1856,7 +1880,7 @@ export type ${jsonAlias} = JsonValueApi;`,
     zod = assertReplaceRegexInNamedBlock(
       zod,
       "export const CallWebsocketCreateBody =",
-      /zod\.record\(zod\.string\(\), zod\.object\(\{\n\n\}\)\.passthrough\(\)\.describe\('Any valid JSON value\.'\)\)/,
+      /zod\.record\(zod\.string\(\), zod\.looseObject\(\{\n\n\}\)\.describe\('Any valid JSON value\.'\)\)/,
       "zod.union([zod.string(), zod.record(zod.string(), jsonValueSchema)])",
       "CallWebsocketCreateBody legacy text or object message",
     );
@@ -1903,11 +1927,11 @@ export type ${jsonAlias} = JsonValueApi;`,
       ['"label": zod.string().min(1)', "label"],
       ['"origin": zod.string().min(1)', "origin"],
       ['"bundle_digest": zod.string().min(1)', "bundle_digest"],
-      ['"built_at": zod.string().datetime({"offset":true})', "built_at"],
+      ['"built_at": zod.iso.datetime({"offset":true})', "built_at"],
       ['"hash": zod.string().min(1)', "hash"],
-      ['"parent_id": zod.string().uuid()', "parent_id"],
+      ['"parent_id": zod.uuid()', "parent_id"],
       [
-        '"derived_from_agent_version_id": zod.string().uuid()',
+        '"derived_from_agent_version_id": zod.uuid()',
         "derived_from_agent_version_id",
       ],
       ['"scenario_count": zod.number()', "scenario_count"],
@@ -1938,7 +1962,7 @@ export type ${jsonAlias} = JsonValueApi;`,
       zod = assertReplaceRegexInNamedBlock(
         zod,
         `export const ${response} =`,
-        /("locked_versions": zod\.array\(\s*zod\.object\(\{\s*"id": zod\.string\(\)\.uuid\(\),\s*"label": zod\.string\(\)\.min\(1\))\.nullable\(\)/,
+        /("locked_versions": zod\.array\(\s*zod\.object\(\{\s*"id": zod\.uuid\(\),\s*"label": zod\.string\(\)\.min\(1\))\.nullable\(\)/,
         "$1",
         `${response}.locked_versions.label required`,
       );
@@ -1947,15 +1971,15 @@ export type ${jsonAlias} = JsonValueApi;`,
     for (const response of VERSIONS_RESPONSES) {
       for (const [pattern, label] of [
         [
-          /("preflight_report": zod\.object\(\{\s*\}\)\.passthrough\(\)(?:\.describe\([^)]*\))?)/g,
+          /("preflight_report": zod\.looseObject\(\{\s*\}\)(?:\.describe\([^)]*\))?)/g,
           "preflight_report",
         ],
         [
-          /("preflighted_at": zod\.string\(\)\.datetime\(\{[^}]*\}\))/g,
+          /("preflighted_at": zod\.iso\.datetime\(\{[^}]*\}\))/g,
           "preflighted_at",
         ],
         [
-          /("check_started_at": zod\.string\(\)\.datetime\(\{[^}]*\}\)(?:\.describe\([^)]*\))?)/g,
+          /("check_started_at": zod\.iso\.datetime\(\{[^}]*\}\)(?:\.describe\([^)]*\))?)/g,
           "check_started_at",
         ],
         [
@@ -1976,7 +2000,7 @@ export type ${jsonAlias} = JsonValueApi;`,
         ],
         [/("pickable": zod\.boolean\(\)(?:\.describe\([^)]*\))?)/g, "pickable"],
         [
-          /("source": zod\.object\(\{\s*\}\)\.passthrough\(\)(?:\.describe\([^)]*\))?)/g,
+          /("source": zod\.looseObject\(\{\s*\}\)(?:\.describe\([^)]*\))?)/g,
           "source",
         ],
         [/("prompt": zod\.string\(\)(?:\.describe\([^)]*\))?)/g, "prompt"],
@@ -2043,32 +2067,32 @@ export type ${jsonAlias} = JsonValueApi;`,
     zod = assertReplaceInNamedBlock(
       zod,
       "export const SimulateApiHarnessEnvironmentsDraftsSaveDraftsBody =",
-      '"expected_parent_id": zod.string().uuid()',
-      '"expected_parent_id": zod.string().uuid().nullable()',
+      '"expected_parent_id": zod.uuid()',
+      '"expected_parent_id": zod.uuid().nullable()',
       "SimulateApiHarnessEnvironmentsDraftsSaveDraftsBody.expected_parent_id nullable",
     );
     zod = assertReplaceInNamedBlock(
       zod,
       "export const SimulateApiHarnessEnvironmentsVersionsMoveDefaultBody =",
-      '"expected_default_id": zod.string().uuid()',
-      '"expected_default_id": zod.string().uuid().nullable()',
+      '"expected_default_id": zod.uuid()',
+      '"expected_default_id": zod.uuid().nullable()',
       "SimulateApiHarnessEnvironmentsVersionsMoveDefaultBody.expected_default_id nullable",
     );
     zod = assertReplaceInNamedBlock(
       zod,
       "export const SimulateApiHarnessEnvironmentsVersionsVersionDiffResponse =",
-      `"diff": zod.object({
+      `"diff": zod.looseObject({
 
-}).passthrough()`,
-      `"diff": zod.object({
+})`,
+      `"diff": zod.looseObject({
 
-}).passthrough().nullable()`,
+}).nullable()`,
       "SimulateApiHarnessEnvironmentsVersionsVersionDiffResponse.diff nullable",
     );
     zod = assertReplaceRegexInNamedBlock(
       zod,
       "export const SimulateApiHarnessEnvironmentsVersionsVersionDiffResponse =",
-      /("snapshot_diff": zod\.object\(\{\s*\}\)\.passthrough\(\))\.optional\(\)/g,
+      /("snapshot_diff": zod\.looseObject\(\{\s*\}\))\.optional\(\)/g,
       "$1.nullish()",
       "SimulateApiHarnessEnvironmentsVersionsVersionDiffResponse.snapshot_diff nullable",
     );
@@ -2155,11 +2179,11 @@ export type ${jsonAlias} = JsonValueApi;`,
         ],
         [/("(?:additions|deletions|files_total)": zod\.number\(\))/g, "counts"],
         [
-          /("(?:environment_diff|summary)": zod\.object\(\{\s*\}\)\.passthrough\(\))/g,
+          /("(?:environment_diff|summary)": zod\.looseObject\(\{\s*\}\))/g,
           "documents",
         ],
         [
-          /("(?:from_environment_version_id|card_message_id)": zod\.string\(\)\.uuid\(\))/g,
+          /("(?:from_environment_version_id|card_message_id)": zod\.uuid\(\))/g,
           "ids",
         ],
         [
@@ -2168,7 +2192,7 @@ export type ${jsonAlias} = JsonValueApi;`,
           "objects",
         ],
         [
-          /("(?:closed_at|answered_at)": zod\.string\(\)\.datetime\(\{[^}]*\}\))/g,
+          /("(?:closed_at|answered_at)": zod\.iso\.datetime\(\{[^}]*\}\))/g,
           "times",
         ],
       ]) {
@@ -2188,7 +2212,7 @@ export type ${jsonAlias} = JsonValueApi;`,
       zod = assertReplaceRegexInNamedBlock(
         zod,
         `export const ${body} = zod.object({`,
-        /("(?:agent|environment|suite)_version_id": zod\.string\(\)\.uuid\(\))\.optional\(\)/g,
+        /("(?:agent|environment|suite)_version_id": zod\.uuid\(\))\.optional\(\)/g,
         "$1.nullish()",
         `${body} version picks nullable`,
       );
@@ -2230,29 +2254,43 @@ const jsonValueSchema: zod.ZodType<JsonValue> =
       zod.boolean(),
       zod.null(),
       zod.array(jsonValueSchema),
-      zod.record(jsonValueSchema),
+      zod.record(zod.string(), jsonValueSchema),
     ]),
   );`,
       "recursive JSON zod schema",
     );
     zod = assertReplaceRegex(
       zod,
-      /(export const ApiTracesSpanAttributeDetailListResponse = zod\.object\(\{[\s\S]*?"top_values": zod\.array\(zod\.object\(\{\n {2}"value": )zod\.object\(\{\n\n\}\)\.passthrough\(\)\.describe\('Any valid JSON value\.'\),/,
+      /(export const ApiTracesSpanAttributeDetailListResponse = zod\.object\(\{[\s\S]*?"top_values": zod\.array\(zod\.object\(\{\n {2}"value": )zod\.looseObject\(\{\n\n\}\)\.describe\('Any valid JSON value\.'\),/,
       "$1jsonValueSchema.describe('Any valid JSON value.'),",
       "SpanAttributeTopValue zod value → recursive JSON value",
     );
     zod = assertReplaceRegex(
       zod,
-      /(export const ApiTracesSpanAttributeValuesListResponse = zod\.object\(\{[\s\S]*?"result": zod\.array\(zod\.object\(\{\n {2}"value": )zod\.object\(\{\n\n\}\)\.passthrough\(\)\.describe\('Any valid JSON value\.'\),/,
+      /(export const ApiTracesSpanAttributeValuesListResponse = zod\.object\(\{[\s\S]*?"result": zod\.array\(zod\.object\(\{\n {2}"value": )zod\.looseObject\(\{\n\n\}\)\.describe\('Any valid JSON value\.'\),/,
       "$1jsonValueSchema.describe('Any valid JSON value.'),",
       "SpanAttributeValue zod value → recursive JSON value",
     );
     zod = assertReplaceRegex(
       zod,
-      /(export const TracerDashboardFilterValuesResponse = zod\.object\(\{[\s\S]*?"values": zod\.array\(zod\.object\(\{\n {2}"value": )zod\.object\(\{\n\n\}\)\.passthrough\(\)\.describe\('Any valid JSON value\.'\),/,
+      /(export const TracerDashboardFilterValuesResponse = zod\.object\(\{[\s\S]*?"values": zod\.array\(zod\.object\(\{\n {2}"value": )zod\.looseObject\(\{\n\n\}\)\.describe\('Any valid JSON value\.'\),/,
       "$1jsonValueSchema.describe('Any valid JSON value.'),",
       "DashboardFilterValueOption zod value → recursive JSON value",
     );
+
+    for (const responseName of [
+      "SimulateApiHarnessJobsListResponseItem",
+      "SimulateApiHarnessJobsReadResponse",
+      "SimulateApiHarnessJobsCancelResponse",
+    ]) {
+      zod = assertReplaceRegexInNamedBlock(
+        zod,
+        `export const ${responseName} = zod.object({`,
+        /("stage_outputs": zod\.array\(zod\.object\(\{[^}]*"data": )zod\.looseObject\(\{\s*\}\)(?=\.describe\('Any valid JSON value\.'\))/,
+        "$1jsonValueSchema",
+        `${responseName}.stage_outputs data → recursive JSON value`,
+      );
+    }
 
     // Both detail endpoints expose the same typed rollup. Scope scalar
     // rewrites to that property so provider-level fields keep their own rules.
@@ -2264,7 +2302,7 @@ const jsonValueSchema: zod.ZodType<JsonValue> =
       zod = assertReplaceRegexInNamedBlock(
         zod,
         declaration,
-        /zod\.object\(\{\n\n\}\)\.passthrough\(\)(?=(?:\.(?:optional|nullish|nullable)\(\)|\.default\([^)]*\))*\.describe\('Any valid JSON value\.'\))/g,
+        /zod\.looseObject\(\{\n\n\}\)(?=(?:\.(?:optional|nullish|nullable)\(\)|\.default\([^)]*\))*\.describe\('Any valid JSON value\.'\))/g,
         "jsonValueSchema",
         `${responseName} JSON values → recursive JSON value`,
       );
@@ -2314,7 +2352,7 @@ const jsonValueSchema: zod.ZodType<JsonValue> =
     zod = assertReplaceRegexInNamedBlock(
       zod,
       modelListResponse,
-      /zod\.object\(\{\n\n\}\)\.passthrough\(\)(?=(?:\.(?:optional|nullish|nullable)\(\)|\.default\([^)]*\))*\.describe\('Any valid JSON value\.'\))/g,
+      /zod\.looseObject\(\{\n\n\}\)(?=(?:\.(?:optional|nullish|nullable)\(\)|\.default\([^)]*\))*\.describe\('Any valid JSON value\.'\))/g,
       "jsonValueSchema",
       "ModelHubApiModelsListListResponse provider metadata → JSON value",
     );
@@ -2331,7 +2369,7 @@ const jsonValueSchema: zod.ZodType<JsonValue> =
       zod = assertReplaceRegexInNamedBlock(
         zod,
         `export const ${exportName} = zod.object({`,
-        /zod\.object\(\{\n\n\}\)\.passthrough\(\)(?=(?:\.(?:optional|nullish|nullable)\(\)|\.default\([^)]*\))*\.describe\('Any valid JSON value\.'\))/g,
+        /zod\.looseObject\(\{\n\n\}\)(?=(?:\.(?:optional|nullish|nullable)\(\)|\.default\([^)]*\))*\.describe\('Any valid JSON value\.'\))/g,
         "jsonValueSchema",
         `${exportName} JSON cells → recursive JSON value`,
       );
@@ -2341,19 +2379,19 @@ const jsonValueSchema: zod.ZodType<JsonValue> =
     zod = assertReplaceRegexInNamedBlock(
       zod,
       conversationEvidenceResponse,
-      /zod\.object\(\{\n\n\}\)\.passthrough\(\)(?=(?:\.(?:optional|nullish|nullable)\(\)|\.default\([^)]*\))*\.describe\('Any valid JSON value\.'\))/g,
+      /zod\.looseObject\(\{\n\n\}\)(?=(?:\.(?:optional|nullish|nullable)\(\)|\.default\([^)]*\))*\.describe\('Any valid JSON value\.'\))/g,
       "jsonValueSchema",
       "conversation evidence JSON values → recursive JSON value",
     );
     zod = assertReplaceRegexInNamedBlock(
       zod,
       "export const TracerInternalErrorFeedV2AttemptsSimulationEvidenceCreateResponse = zod.object({",
-      /zod\.object\(\{\n\n\}\)\.passthrough\(\)(?=(?:\.(?:optional|nullish|nullable)\(\)|\.default\([^)]*\))*\.describe\('Any valid JSON value\.'\))/g,
+      /zod\.looseObject\(\{\n\n\}\)(?=(?:\.(?:optional|nullish|nullable)\(\)|\.default\([^)]*\))*\.describe\('Any valid JSON value\.'\))/g,
       "jsonValueSchema",
       "simulation evidence JSON values → recursive JSON value",
     );
     for (const [anchor, label] of [
-      [/("end_time": zod\.string\(\)\.datetime\([^)]*\))/, "end_time"],
+      [/("end_time": zod\.iso\.datetime\([^)]*\))/, "end_time"],
       [/("agent_instructions": zod\.string\(\))/, "agent_instructions"],
       [/("duration_seconds": zod\.number\(\))/, "duration_seconds"],
       [/("start": zod\.number\(\))/, "turn start"],
@@ -2383,19 +2421,19 @@ const jsonValueSchema: zod.ZodType<JsonValue> =
       zod = assertReplaceRegexInNamedBlock(
         zod,
         evidenceImportResponse,
-        /zod\.object\(\{\n\n\}\)\.passthrough\(\)(?=(?:\.(?:optional|nullish|nullable)\(\)|\.default\([^)]*\))*\.describe\('Any valid JSON value\.'\))/g,
+        /zod\.looseObject\(\{\n\n\}\)(?=(?:\.(?:optional|nullish|nullable)\(\)|\.default\([^)]*\))*\.describe\('Any valid JSON value\.'\))/g,
         "jsonValueSchema",
         "evidence label values → recursive JSON value",
       );
       for (const [anchor, label] of [
-        [/("project_id": zod\.string\(\)\.uuid\(\))/, "project_id"],
-        [/("dataset_id": zod\.string\(\)\.uuid\(\))/, "dataset_id"],
-        [/("agent_version_id": zod\.string\(\)\.uuid\(\))/, "agent_version_id"],
+        [/("project_id": zod\.uuid\(\))/, "project_id"],
+        [/("dataset_id": zod\.uuid\(\))/, "dataset_id"],
+        [/("agent_version_id": zod\.uuid\(\))/, "agent_version_id"],
         [/("changed_since_import": zod\.boolean\(\))/, "changed_since_import"],
-        [/("started_at": zod\.string\(\)\.datetime\([^)]*\))/, "started_at"],
-        [/("ended_at": zod\.string\(\)\.datetime\([^)]*\))/, "ended_at"],
+        [/("started_at": zod\.iso\.datetime\([^)]*\))/, "started_at"],
+        [/("ended_at": zod\.iso\.datetime\([^)]*\))/, "ended_at"],
         [/("duplicate_of": zod\.object\(\{[^{}]*\}\))/, "duplicate_of"],
-        [/("at": zod\.string\(\)\.datetime\([^)]*\))/, "turn at"],
+        [/("at": zod\.iso\.datetime\([^)]*\))/, "turn at"],
       ]) {
         zod = assertReplaceRegexInNamedBlock(
           zod,
@@ -2410,7 +2448,7 @@ const jsonValueSchema: zod.ZodType<JsonValue> =
     zod = assertReplaceRegexInNamedBlock(
       zod,
       "export const SimulateApiHarnessEnvironmentsEvidenceImportCaseResponse = zod.object({",
-      /zod\.object\(\{\n\n\}\)\.passthrough\(\)(?=(?:\.(?:optional|nullish|nullable)\(\)|\.default\([^)]*\))*\.describe\('Any valid JSON value\.'\))/g,
+      /zod\.looseObject\(\{\n\n\}\)(?=(?:\.(?:optional|nullish|nullable)\(\)|\.default\([^)]*\))*\.describe\('Any valid JSON value\.'\))/g,
       "jsonValueSchema",
       "evidence case draft JSON values → recursive JSON value",
     );
@@ -2418,7 +2456,7 @@ const jsonValueSchema: zod.ZodType<JsonValue> =
     zod = assertReplaceRegexInNamedBlock(
       zod,
       "export const SimulateApiHarnessEnvironmentsEvidenceImportsAddEvidenceCasesBody = zod.object({",
-      /("id": zod\.string\(\)\.uuid\(\))/g,
+      /("id": zod\.uuid\(\))/g,
       "$1.nullable()",
       "evidence Add draft ids nullable",
     );
@@ -2840,32 +2878,32 @@ const jsonValueSchema: zod.ZodType<JsonValue> =
     zod = assertReplaceInNamedBlock(
       zod,
       "export const AgentccApiKeysBulkListResponse = zod.object({",
-      '"expires_at": zod.string().datetime({"offset":true})',
-      '"expires_at": zod.string().datetime({"offset":true}).nullable()',
+      '"expires_at": zod.iso.datetime({"offset":true})',
+      '"expires_at": zod.iso.datetime({"offset":true}).nullable()',
       "AgentccApiKeysBulkListResponse.expires_at nullable",
     );
 
-    // x-string-or-array: orval generates zod.object({}).passthrough() for these
+    // x-string-or-array: orval generates zod.looseObject({}) for these
     // fields. Use the unique description emitted by StringOrArrayField as anchor.
     zod = assertReplace(
       zod,
-      `zod.object({\n\n}).passthrough().describe('Plain text string or array of content-part objects.')`,
+      `zod.looseObject({\n\n}).describe('Plain text string or array of content-part objects.')`,
       `zod.union([zod.string(), zod.array(zod.unknown())]).describe('Plain text string or array of content-part objects.')`,
       "x-string-or-array zod (required) → union(string, array)",
     );
 
-    // x-string-or-object: orval generates zod.object({}).passthrough() for these
+    // x-string-or-object: orval generates zod.looseObject({}) for these
     // fields too. Use the unique description emitted by StringOrObjectField as anchor.
     zod = assertReplace(
       zod,
-      `zod.object({\n\n}).passthrough().optional().describe('String or JSON object.')`,
-      `zod.union([zod.string(), zod.object({}).passthrough()]).optional().describe('String or JSON object.')`,
+      `zod.looseObject({\n\n}).optional().describe('String or JSON object.')`,
+      `zod.union([zod.string(), zod.looseObject({})]).optional().describe('String or JSON object.')`,
       "x-string-or-object zod (optional) → union(string, object)",
     );
     zod = assertReplace(
       zod,
-      `zod.object({\n\n}).passthrough().nullish().describe('String or JSON object.')`,
-      `zod.union([zod.string(), zod.object({}).passthrough()]).nullish().describe('String or JSON object.')`,
+      `zod.looseObject({\n\n}).nullish().describe('String or JSON object.')`,
+      `zod.union([zod.string(), zod.looseObject({})]).nullish().describe('String or JSON object.')`,
       "x-string-or-object zod (nullable) → nullable union(string, object)",
     );
     // Default variant: fields declared with a default (e.g.
@@ -2876,8 +2914,8 @@ const jsonValueSchema: zod.ZodType<JsonValue> =
     // silently regress to object-only for exactly these sites again.
     zod = assertReplaceRegex(
       zod,
-      /zod\.object\(\{\n\n\}\)\.passthrough\(\)\.default\((\w+)\)\.describe\('String or JSON object\.'\)/g,
-      "zod.union([zod.string(), zod.object({}).passthrough()]).default($1).describe('String or JSON object.')",
+      /zod\.looseObject\(\{\n\n\}\)\.default\((\w+)\)\.describe\('String or JSON object\.'\)/g,
+      "zod.union([zod.string(), zod.looseObject({})]).default($1).describe('String or JSON object.')",
       "x-string-or-object zod (default) → union(string, object)",
     );
     // Required variant: kept for forward-compat. No StringOrObjectField is
@@ -2885,8 +2923,8 @@ const jsonValueSchema: zod.ZodType<JsonValue> =
     // soft — silent no-op is fine because the optional variant above is the
     // one that locks today's behavior.
     zod = zod.replaceAll(
-      `zod.object({\n\n}).passthrough().describe('String or JSON object.')`,
-      `zod.union([zod.string(), zod.object({}).passthrough()]).describe('String or JSON object.')`,
+      `zod.looseObject({\n\n}).describe('String or JSON object.')`,
+      `zod.union([zod.string(), zod.looseObject({})]).describe('String or JSON object.')`,
     );
 
     // additionalProperties:true on PromptModelParams / PromptConfiguration:
@@ -2933,7 +2971,7 @@ const jsonValueSchema: zod.ZodType<JsonValue> =
     zod = assertReplaceRegexInNamedBlock(
       zod,
       "export const ModelHubTestEvaluationCreateBody =",
-      /("variable_keys": )zod\.object\(\{\s*\}\)\.passthrough\(\)/,
+      /("variable_keys": )zod\.looseObject\(\{\s*\}\)/,
       "$1jsonValueSchema",
       "TestEvalTemplate.variable_keys JSON value",
     );
@@ -2977,7 +3015,7 @@ const jsonValueSchema: zod.ZodType<JsonValue> =
     zod = assertReplaceRegexInNamedBlock(
       zod,
       taskDetailsDeclaration,
-      /zod\.object\(\{\n\n\}\)\.passthrough\(\)(?=(?:\.(?:optional|nullish|nullable)\(\)|\.default\([^)]*\))*\.describe\('Any valid JSON value\.'\))/g,
+      /zod\.looseObject\(\{\n\n\}\)(?=(?:\.(?:optional|nullish|nullable)\(\)|\.default\([^)]*\))*\.describe\('Any valid JSON value\.'\))/g,
       "jsonValueSchema",
       "task details mapping/config recursive JSON values",
     );
@@ -2998,7 +3036,7 @@ const jsonValueSchema: zod.ZodType<JsonValue> =
         zod,
         taskDetailsDeclaration,
         new RegExp(
-          `("${field}": zod\\.(?:string|number)\\(\\)(?:\\.(?:uuid|datetime)\\([^)]*\\))?)(?=,|\\n)`,
+          `("${field}": zod\\.(?:(?:string|number|uuid)\\(\\)|iso\\.datetime\\([^)]*\\)))(?=,|\\n)`,
           "g",
         ),
         "$1.nullable()",
@@ -3034,11 +3072,16 @@ const jsonValueSchema: zod.ZodType<JsonValue> =
       zod = assertReplaceRegexInNamedBlock(
         zod,
         `export const ${name} =`,
-        /("expires_at": zod\.string\(\)\.datetime\(\{[^}]*\}\))/g,
+        /("expires_at": zod\.iso\.datetime\(\{[^}]*\}\))/g,
         "$1.nullable()",
         `${name}.expires_at nullable`,
       );
     }
+    // PostgreSQL UUID columns accept any 32-hex UUID (including deterministic
+    // seed/fixture UUIDs whose version/variant nibbles are outside RFC 4122
+    // v1-v8). Zod v4's `zod.guid()` preserves Zod v3's `zod.string().uuid()`
+    // semantics while still rejecting malformed non-UUID strings.
+    zod = zod.replace(/\bzod\.uuid\(\)/g, "zod.guid()");
     fs.writeFileSync(zodOutputPath, zod);
   }
   await formatGeneratedFiles(outputDir);

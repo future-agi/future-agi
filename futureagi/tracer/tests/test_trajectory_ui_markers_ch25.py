@@ -210,7 +210,9 @@ def _voice_detail(chdb, monkeypatch, project, state):
             include_annotations=False,
             deadline_ms=6000,
         )
-    request = SimpleNamespace(organization=None, user=None)
+    # The detail reads the request organization; the simulation context
+    # it is passed to is stubbed above.
+    request = SimpleNamespace(organization=SimpleNamespace(id=None), user=None)
     response = TraceView()._voice_call_detail_clickhouse(request, T4, detail, [])
     assert response.status_code == 200, response.data
     TraceVoiceCallDetailResponseSerializer(data=response.data).is_valid(

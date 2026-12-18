@@ -1,4 +1,5 @@
 import axios from "src/utils/axios";
+import { apiPath } from "src/api/contracts/api-surface";
 
 import { isEmbedDoc } from "./protocol";
 
@@ -31,8 +32,10 @@ import { isEmbedDoc } from "./protocol";
 // omega-embed-1.additions.json.
 export const EMBED_MODELS_MESSAGE = "embed.models";
 export const EMBED_MODELS_REQUEST_MESSAGE = "embed.models.request";
-export const CONSOLE_MODELS_PATH = "/agentcc/console-models/";
-export const RUN_AUTHORIZATIONS_PATH = "/agentcc/console-run/authorizations/";
+export const CONSOLE_MODELS_PATH = apiPath("/agentcc/console-models/");
+export const RUN_AUTHORIZATIONS_PATH = apiPath(
+  "/agentcc/console-run/authorizations/",
+);
 // A listed model id is at most 200 characters.
 export const MODEL_ID_MAX_LENGTH = 200;
 // The Console reads the authorization strictly: a string without whitespace,

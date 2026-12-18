@@ -62,8 +62,9 @@ class EvalListItem(BaseModel):
 
     id: str
     name: str
+    display_name: str | None = None
     template_type: Literal["single", "composite"]
-    eval_type: Literal["llm", "code", "agent"]
+    eval_type: Literal["llm", "code", "agent", "dag", "remote"]
     output_type: Literal["pass_fail", "percentage", "deterministic"]
     owner: Literal["system", "user"]
     created_by_name: str
@@ -171,7 +172,7 @@ class EvalDetailResponse(BaseModel):
     name: str
     description: str | None = None
     template_type: Literal["single", "composite"] = "single"
-    eval_type: Literal["llm", "code", "agent"] = "llm"
+    eval_type: Literal["llm", "code", "agent", "dag", "remote"] = "llm"
     instructions: str | None = None
     model: str | None = None
     output_type: Literal["pass_fail", "percentage", "deterministic"] = "percentage"
@@ -303,9 +304,8 @@ class EvalVersionItem(BaseModel):
     choice_scores: dict | None = None
     error_localizer_enabled: bool | None = None
     multi_choice: bool | None = None
+    choices: list | dict | None = None
     eval_tags: list = Field(default_factory=list)
-    # Derived from config_snapshot for FE label rendering.
-    choices: list = Field(default_factory=list)
     choices_map: dict = Field(default_factory=dict)
 
 

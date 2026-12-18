@@ -76,9 +76,55 @@ var frontierModelSpecs = []FrontierModelSpec{
 			Streaming: true, ResponseSchema: true, SystemMessages: true, PromptCaching: true, Reasoning: true,
 		},
 	},
+	{
+		ID: "gpt-6.1-terra", Provider: "openai",
+		Aliases:           []string{"gpt-6.1-terra-pro"},
+		FallbackProviders: []string{"azure", "openrouter"},
+		MaxInputTokens:    922000, MaxOutputTokens: 128000,
+		InputPerMTok: 1.00, OutputPerMTok: 5.00, CachedInputPerM: 0.05,
+		SourceURL: "https://openai.com/api/pricing/",
+		Capabilities: CapabilityFlags{
+			FunctionCalling: true, ParallelToolCalls: true, Vision: true, PDFInput: true,
+			Streaming: true, ResponseSchema: true, SystemMessages: true, PromptCaching: true, Reasoning: true,
+		},
+	},
+	{
+		ID: "gpt-6-luna", Provider: "openai",
+		Aliases:           []string{"gpt-6-luna-pro"},
+		FallbackProviders: []string{"azure", "openrouter"},
+		MaxInputTokens:    922000, MaxOutputTokens: 128000,
+		InputPerMTok: 0.10, OutputPerMTok: 0.50, CachedInputPerM: 0.01,
+		SourceURL: "https://openai.com/api/pricing/",
+		Capabilities: CapabilityFlags{
+			FunctionCalling: true, ParallelToolCalls: true, Vision: true, PDFInput: true,
+			Streaming: true, ResponseSchema: true, SystemMessages: true, PromptCaching: true, Reasoning: true,
+		},
+	},
+	{
+		ID: "gpt-5.4", Provider: "openai",
+		FallbackProviders: []string{"azure", "openrouter"},
+		MaxInputTokens:    1050000, MaxOutputTokens: 128000,
+		InputPerMTok: 2.50, OutputPerMTok: 15.00, CachedInputPerM: 0.25,
+		SourceURL: "https://openai.com/api/pricing/",
+		Capabilities: CapabilityFlags{
+			FunctionCalling: true, ParallelToolCalls: true, Vision: true, PDFInput: true,
+			Streaming: true, ResponseSchema: true, SystemMessages: true, PromptCaching: true, Reasoning: true,
+		},
+	},
+	{
+		ID: "gpt-5.4-mini", Provider: "openai",
+		FallbackProviders: []string{"azure", "openrouter"},
+		MaxInputTokens:    272000, MaxOutputTokens: 128000,
+		InputPerMTok: 0.75, OutputPerMTok: 4.50, CachedInputPerM: 0.075,
+		SourceURL: "https://openai.com/api/pricing/",
+		Capabilities: CapabilityFlags{
+			FunctionCalling: true, ParallelToolCalls: true, Vision: true, PDFInput: true,
+			Streaming: true, ResponseSchema: true, SystemMessages: true, PromptCaching: true, Reasoning: true,
+		},
+	},
 	// OpenAI (legacy / retiring)
 	{
-		ID: "gpt-5", Provider: "openai",
+		ID: "gpt-5", Provider: "openai", // calendar:allow deprecated frontier metadata entry
 		FallbackProviders: []string{"azure", "openrouter"},
 		MaxInputTokens:    272000, MaxOutputTokens: 128000,
 		InputPerMTok: 1.25, OutputPerMTok: 10.00, CachedInputPerM: 0.125,
@@ -90,7 +136,7 @@ var frontierModelSpecs = []FrontierModelSpec{
 		},
 	},
 	{
-		ID: "gpt-5-mini", Provider: "openai",
+		ID: "gpt-5-mini", Provider: "openai", // calendar:allow deprecated frontier metadata entry
 		FallbackProviders: []string{"azure", "openrouter"},
 		MaxInputTokens:    272000, MaxOutputTokens: 128000,
 		InputPerMTok: 0.25, OutputPerMTok: 2.00, CachedInputPerM: 0.025,
@@ -102,7 +148,7 @@ var frontierModelSpecs = []FrontierModelSpec{
 		},
 	},
 	{
-		ID: "gpt-5-nano", Provider: "openai",
+		ID: "gpt-5-nano", Provider: "openai", // calendar:allow deprecated frontier metadata entry
 		FallbackProviders: []string{"azure", "openrouter"},
 		MaxInputTokens:    272000, MaxOutputTokens: 128000,
 		InputPerMTok: 0.05, OutputPerMTok: 0.40, CachedInputPerM: 0.005,
@@ -164,7 +210,7 @@ var frontierModelSpecs = []FrontierModelSpec{
 		},
 	},
 	{
-		ID: "o3", Provider: "openai",
+		ID: "o3", Provider: "openai", // calendar:allow deprecated frontier metadata entry
 		FallbackProviders: []string{"azure", "openrouter"},
 		MaxInputTokens:    200000, MaxOutputTokens: 100000,
 		InputPerMTok: 2.00, OutputPerMTok: 8.00, CachedInputPerM: 0.50,
@@ -180,6 +226,8 @@ var frontierModelSpecs = []FrontierModelSpec{
 		FallbackProviders: []string{"azure", "openrouter"},
 		MaxInputTokens:    200000, MaxOutputTokens: 100000,
 		InputPerMTok: 1.10, OutputPerMTok: 4.40, CachedInputPerM: 0.55,
+		DeprecationDate: "2026-10-23",
+		SourceURL:       "https://platform.openai.com/docs/deprecations",
 		Capabilities: CapabilityFlags{
 			FunctionCalling: true, ParallelToolCalls: true,
 			Streaming: true, ResponseSchema: true, SystemMessages: true, PromptCaching: true, Reasoning: true,
@@ -294,6 +342,8 @@ var frontierModelSpecs = []FrontierModelSpec{
 		FallbackProviders: []string{"bedrock", "vertex", "openrouter"},
 		MaxInputTokens:    200000, MaxOutputTokens: 64000,
 		InputPerMTok: 3.00, OutputPerMTok: 15.00, CachedInputPerM: 0.30,
+		DeprecationDate: "2026-02-19",
+		SourceURL:       "https://docs.anthropic.com/en/docs/about-claude/model-deprecations",
 		Capabilities: CapabilityFlags{
 			FunctionCalling: true, ParallelToolCalls: true, Vision: true, PDFInput: true,
 			Streaming: true, ResponseSchema: true, SystemMessages: true, PromptCaching: true, Reasoning: true,
@@ -305,6 +355,8 @@ var frontierModelSpecs = []FrontierModelSpec{
 		FallbackProviders: []string{"bedrock", "vertex", "openrouter"},
 		MaxInputTokens:    200000, MaxOutputTokens: 8192,
 		InputPerMTok: 3.00, OutputPerMTok: 15.00, CachedInputPerM: 0.30,
+		DeprecationDate: "2025-10-01",
+		SourceURL:       "https://docs.anthropic.com/en/docs/about-claude/model-deprecations",
 		Capabilities: CapabilityFlags{
 			FunctionCalling: true, ParallelToolCalls: true, Vision: true, PDFInput: true,
 			Streaming: true, ResponseSchema: true, SystemMessages: true, PromptCaching: true,
@@ -316,6 +368,8 @@ var frontierModelSpecs = []FrontierModelSpec{
 		FallbackProviders: []string{"bedrock", "vertex", "openrouter"},
 		MaxInputTokens:    200000, MaxOutputTokens: 8192,
 		InputPerMTok: 0.80, OutputPerMTok: 4.00, CachedInputPerM: 0.08,
+		DeprecationDate: "2025-10-01",
+		SourceURL:       "https://docs.anthropic.com/en/docs/about-claude/model-deprecations",
 		Capabilities: CapabilityFlags{
 			FunctionCalling: true, ParallelToolCalls: true, Vision: true,
 			Streaming: true, ResponseSchema: true, SystemMessages: true, PromptCaching: true,
@@ -487,6 +541,8 @@ var frontierModelSpecs = []FrontierModelSpec{
 		FallbackProviders: []string{"azure", "openrouter"},
 		MaxInputTokens:    256000, MaxOutputTokens: 65536,
 		InputPerMTok: 1.25, OutputPerMTok: 2.50, CachedInputPerM: 0.20,
+		DeprecationDate: "2026-05-15",
+		SourceURL:       "https://docs.x.ai/docs/models",
 		Capabilities: CapabilityFlags{
 			FunctionCalling: true, ParallelToolCalls: true, Vision: true,
 			Streaming: true, ResponseSchema: true, SystemMessages: true, PromptCaching: true, Reasoning: true,
@@ -497,6 +553,8 @@ var frontierModelSpecs = []FrontierModelSpec{
 		FallbackProviders: []string{"azure", "openrouter"},
 		MaxInputTokens:    131072, MaxOutputTokens: 32768,
 		InputPerMTok: 1.25, OutputPerMTok: 2.50, CachedInputPerM: 0.20,
+		DeprecationDate: "2026-05-15",
+		SourceURL:       "https://docs.x.ai/docs/models",
 		Capabilities: CapabilityFlags{
 			FunctionCalling: true, ParallelToolCalls: true,
 			Streaming: true, ResponseSchema: true, SystemMessages: true, PromptCaching: true,
@@ -507,6 +565,8 @@ var frontierModelSpecs = []FrontierModelSpec{
 		FallbackProviders: []string{"azure", "openrouter"},
 		MaxInputTokens:    131072, MaxOutputTokens: 32768,
 		InputPerMTok: 1.25, OutputPerMTok: 2.50, CachedInputPerM: 0.20,
+		DeprecationDate: "2026-02-28",
+		SourceURL:       "https://docs.x.ai/docs/models",
 		Capabilities: CapabilityFlags{
 			FunctionCalling: true, ParallelToolCalls: true,
 			Streaming: true, ResponseSchema: true, SystemMessages: true, PromptCaching: true, Reasoning: true,
@@ -714,10 +774,14 @@ func (s FrontierModelSpec) toModelInfo(id, provider string) *ModelInfo {
 }
 
 // addFrontierModels registers reference fallback entries for canonical frontier
-// and open-weight models (plus their provider-qualified and fallback-provider
-// aliases) when absent from the maintained pricing table. Existing pricing and
-// context limits from litellm.json or runtime-refreshed pricing data are never
-// overwritten.
+// and open-weight models (plus their provider-qualified aliases) when absent
+// from the maintained pricing table. Existing pricing and context limits from
+// litellm.json or runtime-refreshed pricing data are never overwritten.
+//
+// It adds no "<fallback provider>/<model>" entries: a spec's price is its own
+// vendor's, and a fallback provider such as OpenRouter or Azure does not charge
+// it (OME-1486). Fallback routing reads FallbackProviders through
+// ResolveFallbackChain.
 func addFrontierModels(bundled map[string]*ModelInfo) {
 	for _, spec := range frontierModelSpecs {
 		upsertFrontierModel(bundled, spec.ID, spec.Provider, spec)
@@ -729,15 +793,6 @@ func addFrontierModels(bundled map[string]*ModelInfo) {
 			upsertFrontierModel(bundled, alias, spec.Provider, spec)
 			if !strings.Contains(alias, "/") {
 				upsertFrontierModel(bundled, spec.Provider+"/"+alias, spec.Provider, spec)
-			}
-		}
-		for _, fb := range spec.FallbackProviders {
-			if fb == "" || fb == spec.Provider {
-				continue
-			}
-			key := fb + "/" + spec.ID
-			if _, exists := bundled[key]; !exists {
-				bundled[key] = spec.toModelInfo(key, fb)
 			}
 		}
 	}
@@ -818,6 +873,14 @@ func FrontierCatalog() []*ModelInfo {
 			}
 			if existing.DeprecationDate != "" {
 				info.DeprecationDate = existing.DeprecationDate
+			}
+		}
+		// The vendored table keys some vendors' models only under their
+		// provider prefix ("xai/grok-4"), so a retirement it records there
+		// must reach the catalog entry too.
+		if info.DeprecationDate == "" && spec.Provider != "" {
+			if qualified, ok := base[spec.Provider+"/"+spec.ID]; ok && qualified != nil && qualified.DeprecationDate != "" {
+				info.DeprecationDate = qualified.DeprecationDate
 			}
 		}
 		out = append(out, info)
