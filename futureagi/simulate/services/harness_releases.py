@@ -2649,6 +2649,11 @@ def _settle_adaptation(
             "updated_at",
         ]
     )
+    from simulate.services.hosted_harness_key_retirement import (
+        schedule_job_sandbox_key_retirement,
+    )
+
+    schedule_job_sandbox_key_retirement(job.id)
     # The builder has finished; nothing it asked is left to answer.
     HostedHarnessConversation.no_workspace_objects.filter(job=job).update(
         blocking_input=None, updated_at=now
@@ -3770,6 +3775,11 @@ def _settle_customization(
             "updated_at",
         ]
     )
+    from simulate.services.hosted_harness_key_retirement import (
+        schedule_job_sandbox_key_retirement,
+    )
+
+    schedule_job_sandbox_key_retirement(job.id)
     HostedHarnessConversation.no_workspace_objects.filter(job=job).update(
         blocking_input=None, updated_at=now
     )

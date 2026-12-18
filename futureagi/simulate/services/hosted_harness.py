@@ -91,6 +91,10 @@ _CAPABILITY_SCHEMA_VERSION = "futureagi.harness-capabilities.v1"
 _JOB_SCHEMA_VERSION = "futureagi.harness-job.v1"
 _TOKEN_TAIL_SECONDS = 120 + 300
 
+from simulate.services.hosted_harness_key_retirement import (
+    schedule_job_sandbox_key_retirement,
+)
+
 logger = structlog.get_logger(__name__)
 
 
@@ -3331,6 +3335,7 @@ def _launch_hosted_rerun_workflow(job: HostedHarnessJob, base_url: str) -> None:
                     "updated_at",
                 ]
             )
+            schedule_job_sandbox_key_retirement(locked.id)
             project_terminal_job_onto_run(locked, now)
         raise HostedHarnessError(
             "scheduler_unavailable",
@@ -4918,6 +4923,7 @@ def _close_unstarted(job: HostedHarnessJob, reason: str) -> None:
             "updated_at",
         ]
     )
+    schedule_job_sandbox_key_retirement(job.id)
     _hide_run_test(job)
 
 
@@ -5328,6 +5334,7 @@ def request_cancellation(job: HostedHarnessJob, reason: str) -> HostedHarnessJob
                     *(["payload"] if closed_review else []),
                 ]
             )
+            schedule_job_sandbox_key_retirement(locked.id)
             return locked
         cleared_parked = False
         canceled_parked = False
@@ -5397,6 +5404,7 @@ def request_cancellation(job: HostedHarnessJob, reason: str) -> HostedHarnessJob
                         *(["payload"] if (closed_review or cleared_parked) else []),
                     ]
                 )
+                schedule_job_sandbox_key_retirement(locked.id)
                 HostedHarnessConversation.no_workspace_objects.filter(
                     job=locked
                 ).update(
@@ -5466,6 +5474,7 @@ def request_cancellation(job: HostedHarnessJob, reason: str) -> HostedHarnessJob
                         *(["payload"] if closed_review else []),
                     ]
                 )
+                schedule_job_sandbox_key_retirement(locked.id)
                 project_terminal_job_onto_run(locked, now)
                 return locked
         if not canceled_parked:
@@ -6778,6 +6787,7 @@ def _settle_job(
             )
         )
     )
+    schedule_job_sandbox_key_retirement(job.id)
     if (
         was_failed
         and job.state == HostedHarnessJob.State.COMPLETED
@@ -6912,6 +6922,8 @@ def fail_unscheduled(
             "message": message,
         },
     )
+    if marked:
+        schedule_job_sandbox_key_retirement(job.id)
     return now if marked else None
 
 
