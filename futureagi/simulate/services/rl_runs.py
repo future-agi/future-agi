@@ -419,6 +419,8 @@ def start_run(
                 suite_version_id=lock.suite_version_id,
             ),
             extra_metadata=extra_metadata,
+            max_credits=body.get("max_credits"),
+            apply_policy=True,
         )
     except Exception:
         _forget_policy_key(environment.organization_id, secret.name)
