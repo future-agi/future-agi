@@ -19,18 +19,32 @@ const (
 	// defaultShutdownDrainTimeout fits comfortably within typical Kubernetes
 	// terminationGracePeriodSeconds while giving buffers time to flush cleanly.
 	defaultShutdownDrainTimeout = 20 * time.Second
+	// minShutdownDrainTimeout preserves the 4s post-shutdown request-log flush
+	// guarantee even when server.shutdown_timeout (or the env override) is lower.
+	minShutdownDrainTimeout = 4 * time.Second
+	// defaultCloserFallbackTimeout bounds audit and OTel Close calls when the
+	// shared drain budget has already been exhausted so closers still execute
+	// without hanging pod termination.
+	defaultCloserFallbackTimeout = 2 * time.Second
 )
 
 // resolveShutdownDrainTimeout determines the bounded deadline for draining
 // buffered in-memory state after HTTP listeners stop accepting new requests.
+// It never returns less than minShutdownDrainTimeout (4s).
 func resolveShutdownDrainTimeout(cfg *config.Config) time.Duration {
 	if raw := strings.TrimSpace(os.Getenv(envShutdownDrainTimeout)); raw != "" {
 		if d, err := time.ParseDuration(raw); err == nil && d > 0 {
+			if d < minShutdownDrainTimeout {
+				return minShutdownDrainTimeout
+			}
 			return d
 		}
 		slog.Warn("ignoring invalid shutdown drain timeout env", "env", envShutdownDrainTimeout)
 	}
 	if cfg != nil && cfg.Server.ShutdownTimeout > 0 && cfg.Server.ShutdownTimeout < defaultShutdownDrainTimeout {
+		if cfg.Server.ShutdownTimeout < minShutdownDrainTimeout {
+			return minShutdownDrainTimeout
+		}
 		return cfg.Server.ShutdownTimeout
 	}
 	return defaultShutdownDrainTimeout
@@ -59,36 +73,57 @@ type shutdownDrainSummary struct {
 	Duration            time.Duration
 }
 
-// runBoundedCall invokes fn and waits for it to return or ctx to expire so a
-// stalled sink cannot block pod termination past the drain deadline.
-func runBoundedCall(ctx context.Context, fn func()) bool {
+// remainingDeadline returns how much time remains on ctx, or 0 if ctx is nil,
+// already done, or has no deadline.
+func remainingDeadline(ctx context.Context) time.Duration {
+	if ctx == nil || ctx.Err() != nil {
+		return 0
+	}
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		return 0
+	}
+	rem := time.Until(deadline)
+	if rem < 0 {
+		return 0
+	}
+	return rem
+}
+
+// runBoundedCall always invokes fn bounded by ctx, falling back to a fresh
+// bounded timeout of fallback when ctx is nil, has no deadline, has already
+// expired, or has less than fallback remaining. This ensures audit and OTel
+// closers always run without blocking pod termination indefinitely.
+func runBoundedCall(ctx context.Context, fallback time.Duration, fn func()) bool {
 	if fn == nil {
 		return false
 	}
-	if ctx != nil && ctx.Err() != nil {
-		return true
+	if fallback <= 0 {
+		fallback = defaultCloserFallbackTimeout
+	}
+	callCtx := ctx
+	var cancel context.CancelFunc
+	if callCtx == nil || callCtx.Err() != nil || remainingDeadline(callCtx) < fallback {
+		callCtx, cancel = context.WithTimeout(context.Background(), fallback)
+		defer cancel()
 	}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		fn()
 	}()
-	if ctx == nil {
-		<-done
-		return false
-	}
 	select {
 	case <-done:
 		return false
-	case <-ctx.Done():
+	case <-callCtx.Done():
 		return true
 	}
 }
 
-// executeGracefulShutdown stops accepting new requests, drains in-memory
-// buffered credit/metering/log/telemetry state within drainCtx before closing
-// Redis, and logs a secret-free summary of drained and remaining counts.
-func executeGracefulShutdown(serverCtx, drainCtx context.Context, t shutdownDrainTargets) shutdownDrainSummary {
+// executeGracefulShutdown stops accepting new requests, then starts a fresh
+// drainTimeout window to flush buffered credit, metering, log, and telemetry
+// state before closing Redis, and logs a secret-free summary.
+func executeGracefulShutdown(serverCtx context.Context, drainTimeout time.Duration, t shutdownDrainTargets) shutdownDrainSummary {
 	start := time.Now()
 	var summary shutdownDrainSummary
 
@@ -99,32 +134,54 @@ func executeGracefulShutdown(serverCtx, drainCtx context.Context, t shutdownDrai
 		}
 	}
 
+	// Start the post-shutdown drain deadline AFTER stopServer returns so slow
+	// or timed-out in-flight requests never starve buffered flushes.
+	if drainTimeout <= 0 {
+		drainTimeout = defaultShutdownDrainTimeout
+	}
+	drainCtx, drainCancel := context.WithTimeout(context.Background(), drainTimeout)
+	defer drainCancel()
+
 	// Flush Redis-backed in-memory buffers while the Redis client is still open.
 	if t.drainCredits != nil {
 		summary.Credits = t.drainCredits(drainCtx)
 	}
 	if t.drainMCPCredits != nil {
-		if drainCtx == nil || drainCtx.Err() == nil {
+		if drainCtx.Err() == nil {
 			summary.MCPPendingBefore, summary.MCPPendingRemaining = t.drainMCPCredits(drainCtx)
 		} else {
 			summary.TimedOut = true
 		}
 	}
 	if t.closeLogging != nil {
-		t.closeLogging(drainCtx)
+		logCtx := drainCtx
+		var logCancel context.CancelFunc
+		logMin := minShutdownDrainTimeout
+		if drainTimeout < logMin {
+			logMin = drainTimeout
+		}
+		if remainingDeadline(drainCtx) < logMin {
+			logCtx, logCancel = context.WithTimeout(context.Background(), logMin)
+			defer logCancel()
+		}
+		t.closeLogging(logCtx)
 	}
 	if t.droppedLogs != nil {
 		summary.LogsDropped = t.droppedLogs()
 	}
 
-	summary.AuditTimedOut = runBoundedCall(drainCtx, t.closeAudit)
-	summary.OTelTimedOut = runBoundedCall(drainCtx, t.closeOTel)
+	closerFallback := defaultCloserFallbackTimeout
+	if drainTimeout < closerFallback {
+		closerFallback = drainTimeout
+	}
+	summary.AuditTimedOut = runBoundedCall(drainCtx, closerFallback, t.closeAudit)
+	summary.OTelTimedOut = runBoundedCall(drainCtx, closerFallback, t.closeOTel)
 
 	if t.closeRedis != nil {
 		t.closeRedis()
 	}
 
-	if summary.Credits.TimedOut || summary.AuditTimedOut || summary.OTelTimedOut || (drainCtx != nil && drainCtx.Err() != nil) {
+	if summary.Credits.TimedOut || summary.AuditTimedOut || summary.OTelTimedOut || drainCtx.Err() != nil {
 		summary.TimedOut = true
 	}
 	summary.Duration = time.Since(start)

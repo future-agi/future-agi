@@ -44,6 +44,25 @@ func TestResolveShutdownDrainTimeout(t *testing.T) {
 	if got := resolveShutdownDrainTimeout(cfg); got != defaultShutdownDrainTimeout {
 		t.Fatalf("non-positive env fallback = %v, want %v", got, defaultShutdownDrainTimeout)
 	}
+
+	// Never fall below the 4s log-flush bound even when shutdown_timeout or env is shorter.
+	t.Setenv(envShutdownDrainTimeout, "200ms")
+	if got := resolveShutdownDrainTimeout(cfg); got != minShutdownDrainTimeout {
+		t.Fatalf("short env drain timeout = %v, want %v", got, minShutdownDrainTimeout)
+	}
+
+	t.Setenv(envShutdownDrainTimeout, "")
+	shortCfg := config.DefaultConfig()
+	shortCfg.Server.ShutdownTimeout = 300 * time.Millisecond
+	if got := resolveShutdownDrainTimeout(shortCfg); got != minShutdownDrainTimeout {
+		t.Fatalf("short shutdown_timeout floor = %v, want %v", got, minShutdownDrainTimeout)
+	}
+
+	midCfg := config.DefaultConfig()
+	midCfg.Server.ShutdownTimeout = 10 * time.Second
+	if got := resolveShutdownDrainTimeout(midCfg); got != 10*time.Second {
+		t.Fatalf("mid shutdown_timeout = %v, want 10s", got)
+	}
 }
 
 func TestExecuteGracefulShutdown_DrainsBufferedStateBeforeClosingRedis(t *testing.T) {
@@ -161,10 +180,7 @@ func TestExecuteGracefulShutdown_DrainsBufferedStateBeforeClosingRedis(t *testin
 
 	serverCtx, serverCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer serverCancel()
-	drainCtx, drainCancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer drainCancel()
-
-	summary := executeGracefulShutdown(serverCtx, drainCtx, shutdownDrainTargets{
+	summary := executeGracefulShutdown(serverCtx, 5*time.Second, shutdownDrainTargets{
 		stopServer: func(context.Context) error {
 			mu.Lock()
 			order = append(order, "stop_server")
@@ -249,19 +265,18 @@ func TestExecuteGracefulShutdown_BoundedTimeoutDoesNotHang(t *testing.T) {
 	defer close(blockCh)
 
 	serverCtx := context.Background()
-	drainCtx, cancel := context.WithTimeout(context.Background(), 60*time.Millisecond)
-	defer cancel()
-
-	var redisClosed atomic.Bool
+	var auditCalled, otelCalled, redisClosed atomic.Bool
 	start := time.Now()
-	summary := executeGracefulShutdown(serverCtx, drainCtx, shutdownDrainTargets{
+	summary := executeGracefulShutdown(serverCtx, 60*time.Millisecond, shutdownDrainTargets{
 		stopServer: func(context.Context) error {
 			return errors.New("server shutdown deadline exceeded")
 		},
 		closeAudit: func() {
+			auditCalled.Store(true)
 			<-blockCh
 		},
 		closeOTel: func() {
+			otelCalled.Store(true)
 			<-blockCh
 		},
 		closeRedis: func() {
@@ -276,11 +291,186 @@ func TestExecuteGracefulShutdown_BoundedTimeoutDoesNotHang(t *testing.T) {
 	if summary.ServerErr == nil {
 		t.Fatal("expected ServerErr to be preserved")
 	}
-	if !summary.TimedOut || !summary.AuditTimedOut {
-		t.Fatalf("expected TimedOut=true and AuditTimedOut=true, got %+v", summary)
+	if !auditCalled.Load() || !otelCalled.Load() {
+		t.Fatalf("expected both audit and OTel closers to be invoked boundedly; audit=%v otel=%v", auditCalled.Load(), otelCalled.Load())
+	}
+	if !summary.TimedOut || !summary.AuditTimedOut || !summary.OTelTimedOut {
+		t.Fatalf("expected TimedOut=true, AuditTimedOut=true, OTelTimedOut=true, got %+v", summary)
 	}
 	if !redisClosed.Load() {
 		t.Fatal("expected closeRedis to still execute even after drain timeout")
+	}
+}
+
+func TestExecuteGracefulShutdown_StopServerOutlastsDrainStillFlushesAll(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		serverErr error
+	}{
+		{name: "server_shutdown_times_out", serverErr: context.DeadlineExceeded},
+		{name: "server_shutdown_clean_but_slower_than_drain", serverErr: nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var deliveredCount atomic.Int64
+			webhook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var payload struct {
+					Records []json.RawMessage `json:"logs"`
+				}
+				if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				deliveredCount.Add(int64(len(payload.Records)))
+				w.WriteHeader(http.StatusOK)
+			}))
+			defer webhook.Close()
+
+			logPlugin := loggingplugin.New(config.RequestLoggingConfig{Enabled: true}, tenant.NewStore())
+			flusher := loggingplugin.NewLogFlusher(webhook.URL, "", time.Hour, 100)
+			logPlugin.SetFlusher(flusher)
+			flusherCtx, flusherCancel := context.WithCancel(context.Background())
+			defer flusherCancel()
+			go flusher.Run(flusherCtx)
+
+			rc := models.AcquireRequestContext()
+			rc.RequestID = "req-slow-stop-server"
+			rc.Model = "gpt-4o"
+			rc.Provider = "openai"
+			logPlugin.ProcessResponse(context.Background(), rc)
+			rc.Release()
+
+			var mu sync.Mutex
+			var order []string
+			var creditsCtxOK, mcpCtxOK, logCtxOK, auditCalled, otelCalled, redisClosed atomic.Bool
+
+			const drainTimeout = 100 * time.Millisecond
+			summary := executeGracefulShutdown(context.Background(), drainTimeout, shutdownDrainTargets{
+				stopServer: func(context.Context) error {
+					// Outlast drainTimeout by >2x to prove drainCtx starts AFTER stopServer returns.
+					time.Sleep(250 * time.Millisecond)
+					mu.Lock()
+					order = append(order, "stop_server")
+					mu.Unlock()
+					return tc.serverErr
+				},
+				drainCredits: func(ctx context.Context) creditsplugin.DrainSummary {
+					if ctx.Err() == nil {
+						creditsCtxOK.Store(true)
+					}
+					mu.Lock()
+					order = append(order, "credits_drain")
+					mu.Unlock()
+					return creditsplugin.DrainSummary{KeysAttempted: 1, UnrecordedFlushed: 1}
+				},
+				drainMCPCredits: func(ctx context.Context) (int, int) {
+					if ctx.Err() == nil {
+						mcpCtxOK.Store(true)
+					}
+					mu.Lock()
+					order = append(order, "mcp_drain")
+					mu.Unlock()
+					return 1, 0
+				},
+				closeLogging: func(ctx context.Context) {
+					if ctx.Err() == nil {
+						logCtxOK.Store(true)
+					}
+					mu.Lock()
+					order = append(order, "logging_close")
+					mu.Unlock()
+					logPlugin.CloseContext(ctx)
+				},
+				droppedLogs: logPlugin.Dropped,
+				closeAudit: func() {
+					auditCalled.Store(true)
+					mu.Lock()
+					order = append(order, "audit_close")
+					mu.Unlock()
+				},
+				closeOTel: func() {
+					otelCalled.Store(true)
+					mu.Lock()
+					order = append(order, "otel_close")
+					mu.Unlock()
+				},
+				closeRedis: func() {
+					redisClosed.Store(true)
+					mu.Lock()
+					order = append(order, "redis_close")
+					mu.Unlock()
+				},
+			})
+
+			if !errors.Is(summary.ServerErr, tc.serverErr) {
+				t.Fatalf("ServerErr = %v, want %v", summary.ServerErr, tc.serverErr)
+			}
+			if summary.TimedOut {
+				t.Fatalf("unexpected TimedOut=true: %+v", summary)
+			}
+			if !creditsCtxOK.Load() || summary.Credits.UnrecordedFlushed != 1 {
+				t.Fatalf("credits drain did not get live post-shutdown context: ok=%v summary=%+v", creditsCtxOK.Load(), summary.Credits)
+			}
+			if !mcpCtxOK.Load() || summary.MCPPendingBefore != 1 || summary.MCPPendingRemaining != 0 {
+				t.Fatalf("mcp drain did not get live post-shutdown context: ok=%v before=%d rem=%d", mcpCtxOK.Load(), summary.MCPPendingBefore, summary.MCPPendingRemaining)
+			}
+			if !logCtxOK.Load() || deliveredCount.Load() != 1 {
+				t.Fatalf("logging flush failed after slow stopServer: ctxOK=%v delivered=%d", logCtxOK.Load(), deliveredCount.Load())
+			}
+			if !auditCalled.Load() || !otelCalled.Load() || !redisClosed.Load() {
+				t.Fatalf("closers skipped: audit=%v otel=%v redis=%v", auditCalled.Load(), otelCalled.Load(), redisClosed.Load())
+			}
+			mu.Lock()
+			gotOrder := append([]string(nil), order...)
+			mu.Unlock()
+			wantOrder := []string{"stop_server", "credits_drain", "mcp_drain", "logging_close", "audit_close", "otel_close", "redis_close"}
+			if strings.Join(gotOrder, ",") != strings.Join(wantOrder, ",") {
+				t.Fatalf("order = %v, want %v", gotOrder, wantOrder)
+			}
+		})
+	}
+}
+
+func TestExecuteGracefulShutdown_ExpiredDrainStillRunsLoggingAuditAndOTelBounded(t *testing.T) {
+	var logCalled, auditCalled, otelCalled, redisClosed atomic.Bool
+	var logCtxErr, auditDone, otelDone atomic.Bool
+
+	summary := executeGracefulShutdown(context.Background(), 50*time.Millisecond, shutdownDrainTargets{
+		drainCredits: func(ctx context.Context) creditsplugin.DrainSummary {
+			// Exhaust the shared drainCtx completely before logging/audit/OTel run.
+			<-ctx.Done()
+			return creditsplugin.DrainSummary{TimedOut: true}
+		},
+		closeLogging: func(ctx context.Context) {
+			logCalled.Store(true)
+			logCtxErr.Store(ctx.Err() != nil)
+		},
+		closeAudit: func() {
+			auditCalled.Store(true)
+			auditDone.Store(true)
+		},
+		closeOTel: func() {
+			otelCalled.Store(true)
+			otelDone.Store(true)
+		},
+		closeRedis: func() {
+			redisClosed.Store(true)
+		},
+	})
+
+	if !summary.TimedOut {
+		t.Fatalf("expected TimedOut=true when drainCredits exhausted drainCtx, got %+v", summary)
+	}
+	if !logCalled.Load() || logCtxErr.Load() {
+		t.Fatalf("expected closeLogging to receive a fresh bounded context; called=%v ctxErr=%v", logCalled.Load(), logCtxErr.Load())
+	}
+	if !auditCalled.Load() || !auditDone.Load() || summary.AuditTimedOut {
+		t.Fatalf("expected closeAudit to run and complete boundedly; called=%v timedOut=%v", auditCalled.Load(), summary.AuditTimedOut)
+	}
+	if !otelCalled.Load() || !otelDone.Load() || summary.OTelTimedOut {
+		t.Fatalf("expected closeOTel to run and complete boundedly; called=%v timedOut=%v", otelCalled.Load(), summary.OTelTimedOut)
+	}
+	if !redisClosed.Load() {
+		t.Fatal("expected closeRedis to run")
 	}
 }
 

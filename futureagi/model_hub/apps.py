@@ -109,6 +109,7 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
         "create_stripe_products",
         "generate_invoices",
         "grandfather_autoreload_consent",
+        "ledger_legacy_backfill_repair",
         "provision_billing_v2_stripe",
         "reconcile_usage_from_event_log",
         "run_contract_invoicing",
@@ -356,6 +357,45 @@ def _harness_backfill_check_only(options: list[str]) -> bool:
     return True
 
 
+def _ledger_legacy_backfill_repair_read_only(options: list[str]) -> bool:
+    """Permit read-only ``ledger_legacy_backfill_repair`` dry runs (no ``--apply``).
+
+    Only exact non-mutating options pass so argparse abbreviations (such as
+    ``--ap`` for ``--apply``) and unknown future flags stay blocked unless
+    explicitly authorized as an operator mutation.
+    """
+    index = 0
+    while index < len(options):
+        token = options[index]
+        following = options[index + 1] if index + 1 < len(options) else ""
+        if token in {"-h", "--help", "--json", "--fail-on-skipped"}:
+            index += 1
+        elif token == "--phase" and following in {
+            "all",
+            "buckets",
+            "payment-intents",
+        }:
+            index += 2
+        elif token in {"--org-id", "--cursor"} and _is_uuid(following):
+            index += 2
+        elif (
+            token
+            in {
+                "--batch-size",
+                "--limit",
+                "--lock-timeout-ms",
+                "--statement-timeout-ms",
+            }
+            and following.isdigit()
+        ):
+            index += 2
+        elif token == "--database" and following and not following.startswith("-"):
+            index += 2
+        else:
+            return False
+    return True
+
+
 def guarded_management_command(argv: list[str]) -> str | None:
     """Return a Django command forbidden during mutation-free startup."""
 
@@ -371,6 +411,11 @@ def guarded_management_command(argv: list[str]) -> str | None:
         return None
     if command == "harness_versions_backfill" and _harness_backfill_check_only(
         argv[argv.index(command) + 1 :]
+    ):
+        return None
+    if (
+        command == "ledger_legacy_backfill_repair"
+        and _ledger_legacy_backfill_repair_read_only(argv[argv.index(command) + 1 :])
     ):
         return None
     if command == "migrate":

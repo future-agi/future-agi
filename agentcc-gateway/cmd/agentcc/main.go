@@ -796,8 +796,7 @@ func main() {
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), cfg.Server.ShutdownTimeout)
 		defer cancel()
 
-		drainCtx, drainCancel := context.WithTimeout(context.Background(), resolveShutdownDrainTimeout(cfg))
-		defer drainCancel()
+		drainTimeout := resolveShutdownDrainTimeout(cfg)
 
 		targets := shutdownDrainTargets{
 			stopServer:      srv.Shutdown,
@@ -823,8 +822,9 @@ func main() {
 		}
 
 		// When requests outlast shutdown_timeout, still flush buffered state
-		// within drainCtx before closing Redis, then exit 1.
-		summary := executeGracefulShutdown(shutdownCtx, drainCtx, targets)
+		// within a fresh post-shutdown drainTimeout window before closing Redis,
+		// then exit 1.
+		summary := executeGracefulShutdown(shutdownCtx, drainTimeout, targets)
 		if summary.ServerErr != nil {
 			os.Exit(1)
 		}
