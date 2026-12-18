@@ -377,6 +377,55 @@ jobs:
             echo "executor_base=$pin"
             echo "scope=$(jq -cn --arg sha "$GITHUB_SHA" --arg base "$policy" '{version:0,mode:"full",reason:"legacy policy base",tested_commit:$sha,policy_base:$base}')"
           } >> "$GITHUB_OUTPUT"
+      - name: Released migrations stay in the tree
+        # A database updated from a release keeps every migration that release
+        # shipped; a tree that lacks one cannot be updated to. Compares the
+        # migration file names at the newest release tag with this tree
+        # (futureagi/.ci/released_migrations.py; names only, no network, tags
+        # and trees come from this full-depth checkout). A pull request and a
+        # merge group into dev fail only for a name they remove; a push, the
+        # release gate, a change into main and every other event fail for any
+        # name missing. A failure here skips every job that needs this one: a
+        # push to dev tests nothing until the release is merged back.
+        # Run the policy commit's copy, never the candidate's, so a change
+        # cannot switch the guard off. The policy commit of a pull request is
+        # the first parent of its test merge; of a merge group, its merge base
+        # with the landed branch, never the group's own base sha, which can be
+        # an earlier entry's unlanded head (a deletion there would pass as
+        # debt, and its guard would run). The change that adds the file has no
+        # policy copy and runs its own.
+        env:
+          BASE_REF: ${{ github.base_ref || steps.queue.outputs.target }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          [[ $(git rev-parse HEAD) == "$GITHUB_SHA" ]]
+          args=(--event "$GITHUB_EVENT_NAME" --target "${BASE_REF:-}" --ref "${GITHUB_REF:-}")
+          case "$GITHUB_EVENT_NAME" in
+            pull_request)
+              read -r first second extra <<< "$(git show -s --format=%P HEAD)"
+              [[ -z ${extra:-} && ${second:-} == "$PR_HEAD" ]]
+              policy=$first
+              args+=(--head-sha "$PR_HEAD") ;;
+            merge_group)
+              [[ -n ${BASE_REF:-} ]]
+              policy=$(git merge-base HEAD "refs/remotes/origin/$BASE_REF")
+              args+=(--merge-group-base "$policy") ;;
+            *) policy=$GITHUB_SHA ;;
+          esac
+          [[ $policy =~ ^[0-9a-f]{40}$ && ! $policy =~ ^0+$ ]]
+          file=futureagi/.ci/released_migrations.py
+          copy=$RUNNER_TEMP/released_migrations.py
+          # Check presence separately: an unreadable policy commit is not a
+          # base that predates the guard, and must never run the candidate's.
+          entry=$(git ls-tree "$policy" -- "$file")
+          if [[ -n $entry ]]; then
+            git show "$policy:$file" > "$copy"
+          else
+            echo "::notice title=Released migrations::The base commit has no copy of the guard; running this commit's own."
+            git show "$GITHUB_SHA:$file" > "$copy"
+          fi
+          python3 -I "$copy" "${args[@]}"
       - id: overlay
         env:
           PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}

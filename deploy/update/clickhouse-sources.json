@@ -373,6 +373,11 @@
       "sha256": "4f21b03a002642f8baa672ad1a8cfaf365458437d6337453f8ddbb0eac770ca9"
     },
     {
+      "pattern": "fi-collector/pkg/auth/allowances_test.go",
+      "reason": "Inspected `routingDatabase(t)` (pgresolver_test.go): the two CREATE TABLE statements run in the disposable per-test PostgreSQL database named by OBS_TEST_PG_DSN, standing in for usage_organizationsubscription and usage_planentitlement; they are never sent to ClickHouse. The database is dropped with FORCE during t.Cleanup.",
+      "sha256": "48d73c94afbefb032d6b5b276936a52de2e07c1da84dbe290ae43156e9fd4351"
+    },
+    {
       "pattern": "fi-collector/pkg/auth/billingmode_pg_test.go",
       "reason": "Inspected `routingDatabase(t)` (pgresolver_test.go): it creates a disposable per-test database on the loopback PostgreSQL named by OBS_TEST_PG_DSN. This CREATE VIEW is executed by pgx there and uses pg_sleep to delay the cold billing-mode lookup; it is never sent to ClickHouse. The database is dropped with FORCE during t.Cleanup.",
       "sha256": "9c2fbfde35ad9b35ff4db59c2cdd62e94726d2a1e6f8665e09dfe53c7eddfda1"

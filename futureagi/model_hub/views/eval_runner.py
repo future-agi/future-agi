@@ -3159,6 +3159,12 @@ class EvaluationRunner:
             resolved_organization_id = dataset.organization_id
             resolved_workspace_id = dataset.workspace_id
 
+        resolved_actor_user_id = (
+            actor_user_id if actor_user_id is not None else self.actor_user_id
+        )
+        if resolved_actor_user_id is None and self.user_eval_metric is not None:
+            resolved_actor_user_id = getattr(self.user_eval_metric, "user_id", None)
+
         create_kwargs = {
             "eval_class": self.eval_class,
             "eval_template": self.eval_template,
@@ -3173,8 +3179,8 @@ class EvaluationRunner:
                 str(resolved_workspace_id) if resolved_workspace_id else None
             ),
             "actor_user_id": (
-                str(actor_user_id if actor_user_id is not None else self.actor_user_id)
-                if (actor_user_id is not None or self.actor_user_id is not None)
+                str(resolved_actor_user_id)
+                if resolved_actor_user_id is not None
                 else None
             ),
             "version_number": self.version_number,
