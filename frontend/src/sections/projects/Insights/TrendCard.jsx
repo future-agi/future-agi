@@ -1,11 +1,11 @@
 import Section from "src/components/section";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import PropTypes from "prop-types";
-import { Box, Button, Stack, Typography } from "@mui/material";
+import { Box, Button, Stack, Tooltip, Typography } from "@mui/material";
 import { useTheme } from "@mui/material/styles";
 import Iconify from "src/components/iconify";
 import { useInsightsHub } from "src/sections/insights-hub/hubContext";
-import { OTHER_ID, buildAreaSeries } from "./insightsDistribution";
+import { OTHER_ID, REST_ID, buildAreaSeries } from "./insightsDistribution";
 import { formatCount, formatPercent, formatWhen } from "./insightsFormat";
 import { nearestIndex, tickLabels, trendGeometry } from "./insightsTrend";
 import { StackedBar, Swatch } from "./parts";
@@ -294,7 +294,90 @@ TrendChart.propTypes = {
   onSelectRun: PropTypes.func.isRequired,
 };
 
+/**
+ * The categories folded into the legend's "N more", each with its share of
+ * the run, largest first; [] for any other item.
+ */
+function restMembers(item) {
+  if (item?.id !== REST_ID || !Array.isArray(item.members)) return [];
+  const total = item.share > 0 ? item.count / item.share : 0;
+  return item.members
+    .map((member) => ({
+      ...member,
+      color: member.color || item.color,
+      share: total ? (member.count || 0) / total : undefined,
+    }))
+    .sort((a, b) => (b.count || 0) - (a.count || 0));
+}
+
+function RestItem({ item, open, onToggle }) {
+  const members = restMembers(item);
+  const tip = members
+    .map((member) =>
+      Number.isFinite(member.share)
+        ? `${member.name} · ${formatPercent(member.share)}`
+        : member.name,
+    )
+    .join("\n");
+  return (
+    <Stack component="li" direction="row" spacing={0.75} alignItems="center">
+      <Swatch color={item.color} size={8} />
+      <Tooltip
+        title={<Box sx={{ whiteSpace: "pre-line" }}>{tip}</Box>}
+        arrow
+        describeChild
+      >
+        <Typography
+          variant="caption"
+          component="button"
+          type="button"
+          aria-expanded={open}
+          onClick={onToggle}
+          sx={{
+            p: 0,
+            border: 0,
+            bgcolor: "transparent",
+            font: "inherit",
+            typography: "s1",
+            color: "text.secondary",
+            cursor: "pointer",
+            "&:hover": { color: "text.primary" },
+            "&:focus-visible": {
+              outline: "2px solid",
+              outlineColor: "border.focus",
+            },
+          }}
+        >
+          {open ? "Show fewer" : item.name}
+        </Typography>
+      </Tooltip>
+      {!open && item.share !== undefined && (
+        <Typography
+          variant="caption"
+          color="text.secondary"
+          sx={{ fontVariantNumeric: "tabular-nums", flexShrink: 0 }}
+        >
+          {formatPercent(item.share)}
+        </Typography>
+      )}
+    </Stack>
+  );
+}
+
+RestItem.propTypes = {
+  item: PropTypes.object.isRequired,
+  open: PropTypes.bool.isRequired,
+  onToggle: PropTypes.func.isRequired,
+};
+
 function TrendLegend({ items, onCategory }) {
+  // "N more" opens into the categories it holds, each one clickable.
+  const [restOpen, setRestOpen] = useState(false);
+  const shown = restOpen
+    ? items.flatMap((item) =>
+        item.id === REST_ID ? [...restMembers(item), item] : [item],
+      )
+    : items;
   return (
     <Stack
       direction="row"
@@ -305,7 +388,16 @@ function TrendLegend({ items, onCategory }) {
       component="ul"
       sx={{ m: 0, p: 0, listStyle: "none" }}
     >
-      {items.map((item) => {
+      {shown.map((item) => {
+        if (item.id === REST_ID)
+          return (
+            <RestItem
+              key={item.id}
+              item={item}
+              open={restOpen}
+              onToggle={() => setRestOpen((value) => !value)}
+            />
+          );
         const clickable =
           onCategory && item.id !== OTHER_ID && !item.muted && !item.absent;
         return (

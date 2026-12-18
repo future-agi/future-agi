@@ -703,6 +703,9 @@ export default function ReportPage({
       runId: run?.id,
       unit: run?.unit || config?.unit,
       openCategory,
+      // In the hub a category named on the page (a finding's chip, the
+      // share card) is focused in the table below, as the design does.
+      pickCategory,
       openExample,
     }),
     [
@@ -712,6 +715,7 @@ export default function ReportPage({
       run?.unit,
       config?.unit,
       openCategory,
+      pickCategory,
       openExample,
     ],
   );

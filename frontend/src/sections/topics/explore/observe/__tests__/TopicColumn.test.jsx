@@ -18,10 +18,8 @@ vi.mock("../useObserveTopicColumn", () => ({
   useLensTopics: (...args) => reads.lens(...args),
 }));
 
-import TopicColumnHeader, {
-  lensMenuTopics,
-  topicFilterSearch,
-} from "../TopicColumnHeader";
+import TopicColumnHeader from "../TopicColumnHeader";
+import { lensMenuTopics, topicFilterSearch } from "../topicColumnMenu";
 import TopicColumnCell from "../TopicColumnCell";
 import { topicColumnDef } from "../topicColumnDef";
 import {

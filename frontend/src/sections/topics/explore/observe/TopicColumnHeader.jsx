@@ -20,49 +20,20 @@ import {
 import { enqueueSnackbar } from "notistack";
 import Iconify from "src/components/iconify";
 import { HUB_TABS, hubPath } from "src/sections/insights-hub/insightsHubLinks";
-import { compactCount, liveTopicHref } from "../live/liveModel";
-import {
-  TOPIC_BACK_PARAM,
-  TOPIC_FILTER_PARAM,
-  TOPIC_NAME_PARAM,
-  readTopicFilter,
-  topicParam,
-  withoutTopicFilter,
-} from "../topicSessionsLink";
+import { compactCount } from "../live/liveModel";
+import { readTopicFilter, withoutTopicFilter } from "../topicSessionsLink";
 import { useLensTopics } from "./useObserveTopicColumn";
+import {
+  HEADER_TIP,
+  lensMenuTopics,
+  topicFilterSearch,
+} from "./topicColumnMenu";
 
 // The Topic column's header: its name, and a menu that filters the list to
 // one topic (the topics of each lens, most first, with a search), opens
 // Topics, or clears the topic filter. The filter rides in the address as
 // the list's `topic` parameter, the same one a topic's "Open in Sessions"
 // sets, so the "Topic is <name>" bar above the list and its count follow.
-
-export const HEADER_TIP =
-  "New column from Insights › Topics. Click to filter by topic.";
-
-/** The menu's rows for one lens: its topics, most first, matching `words`. */
-export function lensMenuTopics(overview, words = "") {
-  const query = words.trim().toLowerCase();
-  return (overview?.topics ?? [])
-    .filter(
-      (topic) =>
-        topic?.id &&
-        topic.name &&
-        (!query || topic.name.toLowerCase().includes(query)),
-    )
-    .sort((a, b) => (b.sessions ?? 0) - (a.sessions ?? 0));
-}
-
-/** The address of the list filtered to a topic, keeping its other params. */
-export function topicFilterSearch(search, { projectId, lens, topic }) {
-  const param = topicParam(lens, topic.id);
-  if (!param) return null;
-  const params = new URLSearchParams(withoutTopicFilter(search));
-  params.set(TOPIC_FILTER_PARAM, param);
-  params.set(TOPIC_NAME_PARAM, String(topic.name ?? "").slice(0, 160));
-  params.set(TOPIC_BACK_PARAM, liveTopicHref(projectId, lens, topic.id));
-  return `?${params}`;
-}
 
 export default function TopicColumnHeader({ displayName, projectId, lenses }) {
   const anchor = useRef(null);

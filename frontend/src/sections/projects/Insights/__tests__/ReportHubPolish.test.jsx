@@ -542,6 +542,34 @@ describe("Edit report drawer", () => {
     expect(screen.queryByText("This run stays as it is.")).toBeNull();
   });
 
+  // As the design: the scope reads as it is, its editor a click away.
+  it("shows a date-and-filters scope read-only until Change scope", () => {
+    renderIn(
+      <EditDrawer
+        open
+        projectId="p1"
+        config={{
+          ...config,
+          scope: {
+            preset: "7D",
+            label: "Past 7D",
+            filters: [],
+          },
+        }}
+        hasRun
+        scopeLabel="Past 7D"
+        onClose={() => {}}
+        onRunNow={() => {}}
+      />,
+      { hub: true },
+    );
+    expect(screen.getByTestId("edit-scope")).toHaveTextContent(/^Scope/);
+    expect(screen.queryByText("Which data")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Change scope" }));
+    expect(screen.getByText("Which data")).toBeInTheDocument();
+    expect(screen.queryByTestId("edit-scope")).toBeNull();
+  });
+
   // As the design warns under the question.
   it("says a new question finds new categories", () => {
     renderDrawer({ hub: true });
