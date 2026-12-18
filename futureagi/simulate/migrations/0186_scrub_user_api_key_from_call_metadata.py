@@ -68,7 +68,7 @@ UPDATE_SAFETY = {
         "table-wide lock, and is strictly idempotent on re-run."
     ),
     "reviewer": "nik13",
-    "review": "https://github.com/future-agi/future-agi/pull/10262#discussion_r4907088514",
+    "review": "https://github.com/future-agi/future-agi/pull/12696#discussion_r4971505453",
     "large_volume_rehearsal": True,
 }
 

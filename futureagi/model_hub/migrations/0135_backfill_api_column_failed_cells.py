@@ -199,7 +199,7 @@ UPDATE_SAFETY = {
         "never leaves converted cells under a Completed column; strictly idempotent."
     ),
     "reviewer": "nik13",
-    "review": "https://github.com/future-agi/future-agi/pull/10262#discussion_r4907088524",
+    "review": "https://github.com/future-agi/future-agi/pull/12696#discussion_r4971505474",
     "large_volume_rehearsal": True,
 }
 

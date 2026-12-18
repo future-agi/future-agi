@@ -91,7 +91,7 @@ UPDATE_SAFETY = {
         "keyset pagination in 500-row chunks with idempotent Greatest() updates."
     ),
     "reviewer": "nik13",
-    "review": "https://github.com/future-agi/future-agi/pull/10262#discussion_r4907088520",
+    "review": "https://github.com/future-agi/future-agi/pull/12696#discussion_r4971505467",
     "large_volume_rehearsal": True,
 }
 
