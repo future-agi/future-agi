@@ -690,6 +690,18 @@ def test_what_changed_is_read_from_its_copy(world):
     assert second == first
 
 
+@pytest.mark.django_db(transaction=True)
+def test_a_topic_page_read_at_once_is_the_page_read_in_turn(world, monkeypatch):
+    # Outside a transaction the page's parts are read at once, each in its
+    # own thread and connection; one after another, they give the same page.
+    at_once = detail(world)
+    falls_short = detail(world, name="tool", measure_id="ended_badly")
+    cache.clear()
+    monkeypatch.setattr(analytics, "prefetch", lambda calls: [c() for c in calls])
+    assert detail(world) == at_once
+    assert detail(world, name="tool", measure_id="ended_badly") == falls_short
+
+
 def test_a_topic_page_is_read_from_its_copy(world):
     first = detail(world)
     with CaptureQueriesContext(connection) as warm:

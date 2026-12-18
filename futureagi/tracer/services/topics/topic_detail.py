@@ -1748,22 +1748,45 @@ def _card(kind: str, prop: dict, **fields) -> dict:
     return card
 
 
-def _measure_card(ctx, prop: dict, filters=()) -> dict | None:
+def _card_batch(ctx, props: list[dict]):
+    """The topic's units read once with the values of every one of
+    ``props`` (``split.read_batch``), so each card splits them without
+    reading them again; None when the split module cannot."""
     split = _optional("split")
-    if split is None:
+    if split is None or not props or not hasattr(split, "read_batch"):
         return None
-    res = split.split(
+    return split.read_batch(
         ctx.project,
         lens=ctx.lens,
-        prop=prop,
+        props=props,
         measure_id=ctx.measure_id,
         window=ctx.window,
         unit_ids=ctx.unit_ids,
         topic_ids=[ctx.tid],
-        source="live",
-        run_id=None,
-        filters=list(filters or []),
     )
+
+
+def _measure_card(ctx, prop: dict, filters=(), batch=None) -> dict | None:
+    split = _optional("split")
+    if split is None:
+        return None
+    if batch is not None:
+        # The same split over the units the batch read (a blocked split
+        # names no other property, which a card never shows).
+        res = split.split_batch(batch, prop=prop, filters=list(filters or []))
+    else:
+        res = split.split(
+            ctx.project,
+            lens=ctx.lens,
+            prop=prop,
+            measure_id=ctx.measure_id,
+            window=ctx.window,
+            unit_ids=ctx.unit_ids,
+            topic_ids=[ctx.tid],
+            source="live",
+            run_id=None,
+            filters=list(filters or []),
+        )
     found = res.get("property") or {}
     prop_out = _prop_out(prop)
     for name in ("label", "value_type"):
@@ -2150,12 +2173,14 @@ def _auto_concentration(ctx) -> list[dict]:
             incidence.sort(key=lambda card: -card.get("_ratio", 0.0))
             cards.append(_strip(incidence[0]))
     lead_key = cards[0]["property"]["key"] if cards else None
+    others = [prop for prop in suggested if prop["key"] != lead_key]
+    # One read of the topic's units for every card, not one per card.
+    batch = _safe("concentration_batch", None, _card_batch, ctx, others)
     measure_cards = [
         card
         for card in (
-            _safe("concentration_measure", None, _measure_card, ctx, prop)
-            for prop in suggested
-            if prop["key"] != lead_key
+            _safe("concentration_measure", None, _measure_card, ctx, prop, batch=batch)
+            for prop in others
         )
         if card and card["values"]
     ]
@@ -2166,8 +2191,11 @@ def _auto_concentration(ctx) -> list[dict]:
         # "No clear gap", so a topic can always be broken down by group (the
         # design's concentrated() keeps its first candidate).
         fallback = _safe("concentration_fallback", [], _fallback_props, ctx)
+        batch = _safe("concentration_batch", None, _card_batch, ctx, fallback)
         for prop in fallback:
-            card = _safe("concentration_measure", None, _measure_card, ctx, prop)
+            card = _safe(
+                "concentration_measure", None, _measure_card, ctx, prop, batch=batch
+            )
             if card and card["values"]:
                 cards.append(card)
                 break
@@ -2237,29 +2265,86 @@ def detail(
     return result
 
 
+def _at_once(calls: dict) -> dict:
+    """``{name: fn()}`` for independent parts of the page, read at once
+    (``analytics.prefetch``: each in its own thread and connection, one
+    after another inside a transaction), so the page waits for the slowest
+    rather than for their sum. A part whose thread failed is read again
+    here."""
+    out: dict = {}
+    analytics = _optional("analytics")
+    prefetch = getattr(analytics, "prefetch", None)
+    if prefetch is not None:
+
+        def keep(name, fn):
+            return lambda: out.__setitem__(name, fn())
+
+        prefetch([keep(name, fn) for name, fn in calls.items()])
+    for name, fn in calls.items():
+        if name not in out:
+            out[name] = fn()
+    return out
+
+
 def _detail_body(ctx) -> dict:
-    """The page apart from its markers, alert and why links (``detail``)."""
-    row = _topic_row(ctx)
-    result = _envelope(ctx, row)
-    signals = _safe("signals", {}, _signals, ctx)
-    row["silent_failure"] = _safe(
-        "silent_failure", False, _silent_failure, ctx, signals
+    """The page apart from its markers, alert and why links (``detail``).
+
+    The parts read at once, in two rounds: the topic's own numbers (which
+    every part reads) first, then every part that needs only them, then the
+    parts that read the topic's row. Each part reads what it read before,
+    so the page is the same."""
+    # Cheap and read by the numbers below: once, before anything runs.
+    _ = (ctx.measure, ctx.prev_window)
+    _at_once(
+        {
+            "now": lambda: ctx.summary_now,
+            "prev": lambda: ctx.summary_prev,
+            "scope": lambda: ctx.summary_scope,
+        }
     )
+    parts = _at_once(
+        {
+            "row": lambda: _topic_row(ctx),
+            "signals": lambda: _safe("signals", {}, _signals, ctx),
+            "goal": lambda: _safe("goal", {}, _goal, ctx),
+            "errors": lambda: _safe("errors", None, _errors, ctx),
+            "subtopics": lambda: _safe("subtopics", [], _subtopics, ctx),
+            "cross_lens": lambda: _safe("cross_lens", [], _cross_lens, ctx),
+            "concentration": lambda: _safe(
+                "concentration", [], _auto_concentration, ctx
+            ),
+        }
+    )
+    row = parts["row"]
+    signals = parts["signals"]
+    # These read the row, or what its read left (``ctx.row_context``).
+    late = _at_once(
+        {
+            "silent_failure": lambda: _safe(
+                "silent_failure", False, _silent_failure, ctx, signals
+            ),
+            "route": lambda: _safe("route", None, _route, ctx, row),
+            "metrics": lambda: _safe("metrics", [], _metrics, ctx, row),
+            "series": lambda: _safe("series", [], _series, ctx),
+        }
+    )
+    result = _envelope(ctx, row)
+    row["silent_failure"] = late["silent_failure"]
     row["chips"] = _page_chips(row)
-    goal = _safe("goal", {}, _goal, ctx)
+    goal = parts["goal"]
     result.update(
         goal=goal.get("goal"),
         goal_why=goal.get("goal_why"),
         count_goal=goal.get("count_goal"),
         measure_average=goal.get("measure_average"),
-        errors=_safe("errors", None, _errors, ctx),
-        route=_safe("route", None, _route, ctx, row),
-        metrics=_safe("metrics", [], _metrics, ctx, row),
-        series=_safe("series", [], _series, ctx),
-        subtopics=_safe("subtopics", [], _subtopics, ctx),
-        cross_lens=_safe("cross_lens", [], _cross_lens, ctx),
+        errors=parts["errors"],
+        route=late["route"],
+        metrics=late["metrics"],
+        series=late["series"],
+        subtopics=parts["subtopics"],
+        cross_lens=parts["cross_lens"],
         signals=signals,
-        concentration=_safe("concentration", [], _auto_concentration, ctx),
+        concentration=parts["concentration"],
     )
     return result
 
