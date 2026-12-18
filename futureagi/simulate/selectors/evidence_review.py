@@ -84,6 +84,9 @@ STOPPED_MESSAGES: dict[str, str] = {
         "Drafting stopped: your organization has reached its usage limit. Raise"
         " the limit, then draft again."
     ),
+    "prod_disabled": (
+        "Drafting stopped: scenarios from production are turned off in this workspace."
+    ),
 }
 _PHASE_STATE = {
     IssueJobPhase.MEASURING: "measuring",
