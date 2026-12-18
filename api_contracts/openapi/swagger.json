@@ -146550,6 +146550,229 @@
             },
             "parameters": []
         },
+        "/usage/admin/packs/": {
+            "get": {
+                "operationId": "usage_admin_packs_list",
+                "description": "GET / POST /usage/admin/packs/: list or create add-on pack definitions.",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": ""
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "usage"
+                ]
+            },
+            "post": {
+                "operationId": "usage_admin_packs_create",
+                "description": "GET / POST /usage/admin/packs/: list or create add-on pack definitions.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/BillingPackCreate"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/BillingPackDefinitionResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "usage"
+                ]
+            },
+            "parameters": []
+        },
+        "/usage/admin/packs/{slug}/": {
+            "get": {
+                "operationId": "usage_admin_packs_read",
+                "description": "GET / PATCH / PUT / DELETE /usage/admin/packs/<slug>/.",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": ""
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "usage"
+                ]
+            },
+            "put": {
+                "operationId": "usage_admin_packs_update",
+                "description": "GET / PATCH / PUT / DELETE /usage/admin/packs/<slug>/.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/BillingPackUpdate"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/BillingPackDefinitionResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "usage"
+                ]
+            },
+            "patch": {
+                "operationId": "usage_admin_packs_partial_update",
+                "description": "GET / PATCH / PUT / DELETE /usage/admin/packs/<slug>/.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/BillingPackUpdate"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/BillingPackDefinitionResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "usage"
+                ]
+            },
+            "delete": {
+                "operationId": "usage_admin_packs_delete",
+                "description": "GET / PATCH / PUT / DELETE /usage/admin/packs/<slug>/.",
+                "parameters": [],
+                "responses": {
+                    "204": {
+                        "description": ""
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "usage"
+                ]
+            },
+            "parameters": [
+                {
+                    "name": "slug",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/usage/admin/packs/{slug}/assign/": {
+            "post": {
+                "operationId": "usage_admin_packs_assign_create",
+                "description": "POST / DELETE /usage/admin/packs/<slug>/assign/: superuser org enrollment.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/AdminOrgPackAssign"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/OrgPackResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "usage"
+                ]
+            },
+            "delete": {
+                "operationId": "usage_admin_packs_assign_delete",
+                "description": "POST / DELETE /usage/admin/packs/<slug>/assign/: superuser org enrollment.",
+                "parameters": [],
+                "responses": {
+                    "204": {
+                        "description": ""
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "usage"
+                ]
+            },
+            "parameters": [
+                {
+                    "name": "slug",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/usage/admin/pricing/": {
             "get": {
                 "operationId": "usage_admin_pricing_list",
@@ -153656,6 +153879,189 @@
                 ]
             },
             "parameters": []
+        },
+        "/usage/v2/packs/": {
+            "get": {
+                "operationId": "usage_v2_packs_list",
+                "description": "GET /usage/v2/packs/: list active add-on packs and resolved flags for caller org.",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": ""
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "usage"
+                ]
+            },
+            "parameters": []
+        },
+        "/usage/v2/packs/{slug}/": {
+            "post": {
+                "operationId": "usage_v2_packs_create",
+                "description": "POST /usage/v2/packs/<slug>/detach/ or DELETE /usage/v2/packs/<slug>/.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/OrgPackDetachRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/OrgPackDetachResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "usage"
+                ]
+            },
+            "delete": {
+                "operationId": "usage_v2_packs_delete",
+                "description": "POST /usage/v2/packs/<slug>/detach/ or DELETE /usage/v2/packs/<slug>/.",
+                "parameters": [],
+                "responses": {
+                    "204": {
+                        "description": ""
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "usage"
+                ]
+            },
+            "parameters": [
+                {
+                    "name": "slug",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/usage/v2/packs/{slug}/attach/": {
+            "post": {
+                "operationId": "usage_v2_packs_attach_create",
+                "description": "POST /usage/v2/packs/<slug>/attach/: attach a free ($0) eligible pack to caller org.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/OrgPackAttach"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/OrgPackAttachResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "usage"
+                ]
+            },
+            "parameters": [
+                {
+                    "name": "slug",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/usage/v2/packs/{slug}/detach/": {
+            "post": {
+                "operationId": "usage_v2_packs_detach_create",
+                "description": "POST /usage/v2/packs/<slug>/detach/ or DELETE /usage/v2/packs/<slug>/.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/OrgPackDetachRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/OrgPackDetachResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "usage"
+                ]
+            },
+            "delete": {
+                "operationId": "usage_v2_packs_detach_delete",
+                "description": "POST /usage/v2/packs/<slug>/detach/ or DELETE /usage/v2/packs/<slug>/.",
+                "parameters": [],
+                "responses": {
+                    "204": {
+                        "description": ""
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "usage"
+                ]
+            },
+            "parameters": [
+                {
+                    "name": "slug",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
         },
         "/usage/v2/payment-methods/": {
             "get": {
@@ -255445,7 +255851,8 @@
                     "type": "string",
                     "enum": [
                         "provider_busy",
-                        "provider_refused"
+                        "provider_refused",
+                        "gateway_denied"
                     ]
                 }
             },
@@ -366038,6 +366445,375 @@
                 }
             }
         },
+        "BillingPackCreate": {
+            "required": [
+                "slug",
+                "name"
+            ],
+            "type": "object",
+            "properties": {
+                "slug": {
+                    "title": "Slug",
+                    "type": "string",
+                    "maxLength": 64,
+                    "minLength": 1
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "maxLength": 128,
+                    "minLength": 1
+                },
+                "description": {
+                    "title": "Description",
+                    "type": "string",
+                    "default": ""
+                },
+                "monthly_price_usd": {
+                    "title": "Monthly price usd",
+                    "type": "string",
+                    "format": "decimal",
+                    "default": "0.00"
+                },
+                "stripe_price_id": {
+                    "title": "Stripe price id",
+                    "type": "string",
+                    "default": "",
+                    "maxLength": 128
+                },
+                "stripe_price_env": {
+                    "title": "Stripe price env",
+                    "type": "string",
+                    "default": "",
+                    "maxLength": 128
+                },
+                "entitlement_flags": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "maxLength": 64,
+                        "minLength": 1
+                    },
+                    "default": []
+                },
+                "enterprise_only_flags": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "maxLength": 64,
+                        "minLength": 1
+                    },
+                    "default": []
+                },
+                "eligible_plans": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "maxLength": 32,
+                        "minLength": 1
+                    },
+                    "default": []
+                },
+                "included_in_plans": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "maxLength": 32,
+                        "minLength": 1
+                    },
+                    "default": []
+                },
+                "max_quantity": {
+                    "title": "Max quantity",
+                    "type": "integer",
+                    "default": 1,
+                    "minimum": 1
+                },
+                "is_active": {
+                    "title": "Is active",
+                    "type": "boolean",
+                    "default": true
+                },
+                "metadata": {
+                    "title": "Metadata",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    },
+                    "default": {}
+                }
+            }
+        },
+        "BillingPackDefinitionResponse": {
+            "required": [
+                "slug",
+                "name",
+                "description",
+                "monthly_price_usd",
+                "stripe_price_id",
+                "stripe_price_env",
+                "entitlement_flags",
+                "enterprise_only_flags",
+                "eligible_plans",
+                "included_in_plans",
+                "max_quantity",
+                "is_active",
+                "metadata"
+            ],
+            "type": "object",
+            "properties": {
+                "slug": {
+                    "title": "Slug",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "description": {
+                    "title": "Description",
+                    "type": "string"
+                },
+                "monthly_price_usd": {
+                    "title": "Monthly price usd",
+                    "type": "number"
+                },
+                "stripe_price_id": {
+                    "title": "Stripe price id",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "stripe_price_env": {
+                    "title": "Stripe price env",
+                    "type": "string"
+                },
+                "entitlement_flags": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "enterprise_only_flags": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "eligible_plans": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "included_in_plans": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "max_quantity": {
+                    "title": "Max quantity",
+                    "type": "integer"
+                },
+                "is_active": {
+                    "title": "Is active",
+                    "type": "boolean"
+                },
+                "metadata": {
+                    "title": "Metadata",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    }
+                }
+            }
+        },
+        "BillingPackUpdate": {
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "maxLength": 128,
+                    "minLength": 1
+                },
+                "description": {
+                    "title": "Description",
+                    "type": "string"
+                },
+                "monthly_price_usd": {
+                    "title": "Monthly price usd",
+                    "type": "string",
+                    "format": "decimal"
+                },
+                "stripe_price_id": {
+                    "title": "Stripe price id",
+                    "type": "string",
+                    "maxLength": 128
+                },
+                "stripe_price_env": {
+                    "title": "Stripe price env",
+                    "type": "string",
+                    "maxLength": 128
+                },
+                "entitlement_flags": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "maxLength": 64,
+                        "minLength": 1
+                    }
+                },
+                "enterprise_only_flags": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "maxLength": 64,
+                        "minLength": 1
+                    }
+                },
+                "eligible_plans": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "maxLength": 32,
+                        "minLength": 1
+                    }
+                },
+                "included_in_plans": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "maxLength": 32,
+                        "minLength": 1
+                    }
+                },
+                "max_quantity": {
+                    "title": "Max quantity",
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "is_active": {
+                    "title": "Is active",
+                    "type": "boolean"
+                },
+                "metadata": {
+                    "title": "Metadata",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    }
+                }
+            }
+        },
+        "AdminOrgPackAssign": {
+            "required": [
+                "organization_id"
+            ],
+            "type": "object",
+            "properties": {
+                "organization_id": {
+                    "title": "Organization id",
+                    "type": "string",
+                    "maxLength": 64,
+                    "minLength": 1
+                },
+                "plan_key": {
+                    "title": "Plan key",
+                    "type": "string",
+                    "default": "",
+                    "maxLength": 32
+                },
+                "quantity": {
+                    "title": "Quantity",
+                    "type": "integer",
+                    "default": 1,
+                    "minimum": 1
+                },
+                "stripe_subscription_item_id": {
+                    "title": "Stripe subscription item id",
+                    "type": "string",
+                    "default": "",
+                    "maxLength": 128
+                },
+                "bypass_plan_eligibility": {
+                    "title": "Bypass plan eligibility",
+                    "type": "boolean",
+                    "default": true
+                }
+            }
+        },
+        "OrgPackResponse": {
+            "required": [
+                "id",
+                "organization_id",
+                "pack",
+                "status",
+                "quantity",
+                "stripe_subscription_item_id",
+                "activated_at",
+                "canceled_at",
+                "metadata"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "organization_id": {
+                    "title": "Organization id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "pack": {
+                    "$ref": "#/definitions/BillingPackDefinitionResponse"
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "quantity": {
+                    "title": "Quantity",
+                    "type": "integer"
+                },
+                "stripe_subscription_item_id": {
+                    "title": "Stripe subscription item id",
+                    "type": "string"
+                },
+                "activated_at": {
+                    "title": "Activated at",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "canceled_at": {
+                    "title": "Canceled at",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "metadata": {
+                    "title": "Metadata",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    }
+                }
+            }
+        },
         "AdminPricingTier": {
             "required": [
                 "dimension",
@@ -367975,6 +368751,124 @@
                 },
                 "result": {
                     "$ref": "#/definitions/UsageNotificationsResult"
+                }
+            }
+        },
+        "OrgPackDetachRequest": {
+            "type": "object",
+            "properties": {}
+        },
+        "OrgPackDetachResponse": {
+            "required": [
+                "organization_id",
+                "slug",
+                "status",
+                "pack_flags"
+            ],
+            "type": "object",
+            "properties": {
+                "organization_id": {
+                    "title": "Organization id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "slug": {
+                    "title": "Slug",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "pack_flags": {
+                    "title": "Pack flags",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "boolean"
+                    }
+                }
+            }
+        },
+        "OrgPackAttach": {
+            "type": "object",
+            "properties": {
+                "quantity": {
+                    "title": "Quantity",
+                    "type": "integer",
+                    "default": 1,
+                    "minimum": 1
+                }
+            }
+        },
+        "OrgPackAttachResponse": {
+            "required": [
+                "id",
+                "organization_id",
+                "pack",
+                "status",
+                "quantity",
+                "stripe_subscription_item_id",
+                "activated_at",
+                "canceled_at",
+                "metadata",
+                "pack_flags"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "organization_id": {
+                    "title": "Organization id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "pack": {
+                    "$ref": "#/definitions/BillingPackDefinitionResponse"
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "quantity": {
+                    "title": "Quantity",
+                    "type": "integer"
+                },
+                "stripe_subscription_item_id": {
+                    "title": "Stripe subscription item id",
+                    "type": "string"
+                },
+                "activated_at": {
+                    "title": "Activated at",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "canceled_at": {
+                    "title": "Canceled at",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "metadata": {
+                    "title": "Metadata",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    }
+                },
+                "pack_flags": {
+                    "title": "Pack flags",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "boolean"
+                    }
                 }
             }
         },

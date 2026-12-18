@@ -6,6 +6,17 @@ from datetime import UTC, datetime
 
 from django.utils import timezone as django_timezone
 
+from tfc.constants.api_calls import APICallStatusChoices
+
+DENIAL_CODE_KEY = "denial_code"
+
+_PLAN_REFUSAL_STATUSES = frozenset(
+    {
+        APICallStatusChoices.RATE_LIMITED.value,
+        APICallStatusChoices.INSUFFICIENT_CREDITS.value,
+    }
+)
+
 
 class EvaluationDenied(Exception):
     """A policy refusal, not an evaluator or billing infrastructure failure."""
@@ -106,6 +117,20 @@ def raise_if_rate_limited(api_call_log):
         raise EvaluationRateLimited(
             details=raw_config if isinstance(raw_config, dict) else {}
         )
+
+
+def api_call_refusal_status(error: BaseException) -> str | None:
+    """The plan refusal status of an ``API call not allowed`` error, or None."""
+    if (
+        isinstance(error, ValueError)
+        and len(error.args) > 1
+        and isinstance(error.args[0], str)
+        and error.args[0].startswith("API call not allowed")
+    ):
+        status = str(error.args[1]).lower()
+        if status in _PLAN_REFUSAL_STATUSES:
+            return status
+    return None
 
 
 def raise_if_evaluation_denied(result):
