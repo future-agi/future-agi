@@ -97,6 +97,16 @@ func InternalServiceListener(next http.Handler) http.Handler {
 	})
 }
 
+// IsInternalListener reports whether the request arrived on the dedicated
+// internal listener (InternalServiceListener).
+func IsInternalListener(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	internal, _ := ctx.Value(internalListenerContextKey{}).(bool)
+	return internal
+}
+
 // Observe authenticates outside RequestID so public ingress always returns 401
 // and even a request-header parsing refusal is audited. It precedes CORS too. Raw credentials are removed before any downstream reader sees
 // them; only the private in-process attempt crosses that boundary.

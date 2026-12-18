@@ -1324,6 +1324,12 @@ class ExperimentRunner:
             if exp_id is not None:
                 effective_run_prompt_config.setdefault("experiment_id", str(exp_id))
             effective_run_prompt_config.setdefault("row_id", str(row.id))
+            exp_dataset_id = getattr(self.experiment, "dataset_id", None)
+            if exp_dataset_id is not None:
+                effective_run_prompt_config.setdefault(
+                    "dataset_id", str(exp_dataset_id)
+                )
+            effective_run_prompt_config.setdefault("source", "experiment")
             effective_run_prompt_config.setdefault("column_id", str(column.id))
 
             run_prompt = RunPrompt(
@@ -1704,6 +1710,11 @@ def _process_row_impl(
         effective_run_prompt_config.setdefault("trace_id", row_trace_id)
         effective_run_prompt_config.setdefault("experiment_id", str(experiment_id))
         effective_run_prompt_config.setdefault("row_id", str(row_id))
+        if getattr(experiment, "dataset_id", None) is not None:
+            effective_run_prompt_config.setdefault(
+                "dataset_id", str(experiment.dataset_id)
+            )
+        effective_run_prompt_config.setdefault("source", "experiment")
         effective_run_prompt_config.setdefault("column_id", str(column_id))
 
         run_prompt = RunPrompt(
