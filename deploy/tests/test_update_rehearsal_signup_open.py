@@ -62,6 +62,8 @@ class RehearsalSignupOpenTests(unittest.TestCase):
                 # The app after the upgrade runs the current compose file.
                 compose = root / "docker-compose.yml"
                 compose.write_bytes((ROOT / "docker-compose.yml").read_bytes())
+                # A release's example that closes sign-up is overwritten.
+                (root / ".env.example").write_text("SIGNUP_MODE=closed\n")
                 harness = Mock(
                     root=root,
                     project="rehearsal",
@@ -92,6 +94,14 @@ class RehearsalSignupOpenTests(unittest.TestCase):
                         prepare(harness)
                 environment = app_environment(root / ".env", compose)
                 self.assertEqual(environment.get("SIGNUP_MODE"), "open")
+                # One line, so a closed example value is replaced, not left
+                # for a later line to override.
+                signup_lines = [
+                    line
+                    for line in (root / ".env").read_text().splitlines()
+                    if line.startswith("SIGNUP_MODE=")
+                ]
+                self.assertEqual(signup_lines, ["SIGNUP_MODE=open"])
 
     def test_rehearsal_refuses_an_app_without_open_signup(self):
         from scripts.update_rehearsal_shipping import require_rehearsal_signup_open
@@ -108,6 +118,43 @@ class RehearsalSignupOpenTests(unittest.TestCase):
         require_rehearsal_signup_open(
             {"services": {"app": {"environment": {"SIGNUP_MODE": "open"}}}}
         )
+
+    def test_product_harness_refuses_an_app_without_open_signup(self):
+        from deploy.tests.update_e2e.real_automatic import ProductHarness
+        from deploy.tests.update_e2e.test_real_automatic_harness import model
+
+        for signup in (None, "closed", "open"):
+            with (
+                self.subTest(signup=signup),
+                tempfile.TemporaryDirectory(dir=Path.home()) as tmp,
+            ):
+                harness = ProductHarness(Path(tmp), ROOT, "fagi-upd-e2e-real-unit")
+                harness.root.mkdir(mode=0o700)
+                (harness.root / "docker-compose.yml").write_text("fixture")
+                resolved = model(harness.project)
+                environment = resolved["services"]["app"]["environment"]
+                environment.pop("SIGNUP_MODE")
+                if signup is not None:
+                    environment["SIGNUP_MODE"] = signup
+                with (
+                    patch.object(harness, "install_updater"),
+                    patch.object(
+                        harness, "docker", return_value=SimpleNamespace(stdout=b"")
+                    ),
+                    patch.object(
+                        harness,
+                        "dc",
+                        return_value=SimpleNamespace(
+                            stdout=json.dumps(resolved).encode()
+                        ),
+                    ),
+                    patch.object(harness, "record"),
+                ):
+                    if signup == "open":
+                        harness.prepare("sha256:" + "a" * 64, version="v1.53.0")
+                        continue
+                    with self.assertRaisesRegex(ValueError, "sign-up open"):
+                        harness.prepare("sha256:" + "a" * 64, version="v1.53.0")
 
     def boot_model(self, environment):
         from deploy.tests.test_update_rehearsal_image_identity import IMAGE
