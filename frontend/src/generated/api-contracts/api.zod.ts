@@ -8042,17 +8042,7 @@ export const AgentccGatewaysTestPlaygroundStreamBody = zod.object({
   tool_choice: zod.looseObject({}).optional().describe("Any valid JSON value."),
 });
 
-export const AgentccGatewaysTestPlaygroundStreamResponse = zod.object({
-  status: zod.boolean(),
-  result: zod.object({
-    status_code: zod.number(),
-    body: zod.looseObject({}),
-    guardrail_headers: zod.record(zod.string(), zod.string().min(1)),
-    model: zod.string().min(1),
-    blocked: zod.boolean(),
-    warned: zod.boolean(),
-  }),
-});
+export const AgentccGatewaysTestPlaygroundStreamResponse = zod.string();
 
 /**
  * Send a real chat completion through the gateway to test guardrails.

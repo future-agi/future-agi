@@ -601,3 +601,283 @@ def test_playground_stream_emits_safe_error_frame_and_revokes_key_on_timeout(
     assert events[0][0] == "error"
     assert "secret-internal-host" not in events[0][1]["message"]
     revoke_key.assert_called_once_with("playground-err-key")
+
+
+class _TrackingStreamContext:
+    def __init__(self, response):
+        self._response = response
+        self.closed = False
+
+    def __enter__(self):
+        return self._response
+
+    def __exit__(self, exc_type, exc, tb):
+        self.closed = True
+        return False
+
+
+@pytest.mark.django_db
+def test_playground_stream_stops_and_cleans_up_when_org_membership_revoked_mid_stream(
+    auth_client, user, organization, settings
+):
+    from accounts.models.organization_membership import OrganizationMembership
+
+    settings.STREAM_ACCESS_RECHECK_SECONDS = 0
+    consumed = []
+
+    class _MultiChunkSSEResponse:
+        status_code = 200
+        headers = {"content-type": "text/event-stream"}
+
+        def iter_lines(self):
+            for idx, piece in enumerate(["First", " Second", " Secret"]):
+                consumed.append(idx)
+                yield (
+                    "data: "
+                    + json.dumps(
+                        {"choices": [{"index": 0, "delta": {"content": piece}}]}
+                    )
+                )
+            yield "data: [DONE]"
+
+    ctx = _TrackingStreamContext(_MultiChunkSSEResponse())
+    with (
+        patch("agentcc.services.gateway_client.httpx.Client") as http_client,
+        patch("agentcc.services.gateway_client.GatewayClient.revoke_key") as revoke_key,
+        patch(
+            "agentcc.views.gateway.AgentccGatewayViewSet._ensure_org_config_pushed",
+            return_value=True,
+        ),
+        patch(
+            "agentcc.views.gateway.AgentccGatewayViewSet._create_playground_api_key",
+            return_value=("playground-org-revoke-key", "sk-org-revoke-test"),
+        ),
+    ):
+        stream_call = http_client.return_value.__enter__.return_value.stream
+        stream_call.return_value = ctx
+
+        response = auth_client.post(
+            _RoutedStreamBase.URL,
+            {"prompt": "Stream secret", "model": "openai/gpt-4o-mini"},
+            format="json",
+        )
+        assert response.status_code == 200
+        iterator = iter(response.streaming_content)
+        first_frame = next(iterator)
+        second_frame = next(iterator)
+        assert b"event: meta" in (
+            first_frame if isinstance(first_frame, bytes) else first_frame.encode()
+        )
+        assert b"First" in (
+            second_frame if isinstance(second_frame, bytes) else second_frame.encode()
+        )
+        assert consumed == [0]
+
+        OrganizationMembership.no_workspace_objects.filter(
+            user=user, organization=organization
+        ).update(is_active=False)
+
+        remaining = list(iterator)
+
+    assert remaining == []
+    assert consumed == [0]
+    assert ctx.closed is True
+    revoke_key.assert_called_once_with("playground-org-revoke-key")
+
+
+@pytest.mark.django_db
+def test_playground_stream_stops_and_cleans_up_when_workspace_membership_revoked_mid_stream(
+    organization, workspace, settings
+):
+    from accounts.models.workspace import WorkspaceMembership
+    from accounts.tests.test_rbac_regressions import (
+        Level,
+        _jwt_client,
+        _make_workspace_user,
+    )
+    from tfc.constants.roles import OrganizationRoles
+
+    settings.STREAM_ACCESS_RECHECK_SECONDS = 0
+    member = _make_workspace_user(
+        organization,
+        workspace,
+        org_role=OrganizationRoles.MEMBER,
+        org_level=Level.MEMBER,
+        ws_role=OrganizationRoles.WORKSPACE_MEMBER,
+        ws_level=Level.WORKSPACE_MEMBER,
+        prefix="stream-ws-member",
+    )
+    client = _jwt_client(member, organization, workspace)
+    consumed = []
+
+    class _MultiChunkSSEResponse:
+        status_code = 200
+        headers = {"content-type": "text/event-stream"}
+
+        def iter_lines(self):
+            for idx, piece in enumerate(["Allowed", " Blocked"]):
+                consumed.append(idx)
+                yield (
+                    "data: "
+                    + json.dumps(
+                        {"choices": [{"index": 0, "delta": {"content": piece}}]}
+                    )
+                )
+            yield "data: [DONE]"
+
+    ctx = _TrackingStreamContext(_MultiChunkSSEResponse())
+    with (
+        patch("agentcc.services.gateway_client.httpx.Client") as http_client,
+        patch("agentcc.services.gateway_client.GatewayClient.revoke_key") as revoke_key,
+        patch(
+            "agentcc.views.gateway.AgentccGatewayViewSet._ensure_org_config_pushed",
+            return_value=True,
+        ),
+        patch(
+            "agentcc.views.gateway.AgentccGatewayViewSet._create_playground_api_key",
+            return_value=("playground-ws-revoke-key", "sk-ws-revoke-test"),
+        ),
+    ):
+        stream_call = http_client.return_value.__enter__.return_value.stream
+        stream_call.return_value = ctx
+
+        response = client.post(
+            _RoutedStreamBase.URL,
+            {"prompt": "Stream secret", "model": "openai/gpt-4o-mini"},
+            format="json",
+        )
+        assert response.status_code == 200
+        iterator = iter(response.streaming_content)
+        next(iterator)  # meta
+        delta_frame = next(iterator)  # first delta
+        assert b"Allowed" in (
+            delta_frame if isinstance(delta_frame, bytes) else delta_frame.encode()
+        )
+        assert consumed == [0]
+
+        WorkspaceMembership.no_workspace_objects.filter(
+            user=member, workspace=workspace
+        ).update(is_active=False)
+
+        remaining = list(iterator)
+
+    assert remaining == []
+    assert consumed == [0]
+    assert ctx.closed is True
+    revoke_key.assert_called_once_with("playground-ws-revoke-key")
+
+
+@pytest.mark.django_db
+def test_playground_stream_completes_tool_calls_with_active_membership_rechecks(
+    auth_client, settings
+):
+    settings.STREAM_ACCESS_RECHECK_SECONDS = 0
+    chunks = [
+        {
+            "choices": [
+                {
+                    "index": 0,
+                    "delta": {
+                        "content": "Checking...",
+                        "tool_calls": [
+                            {
+                                "index": 0,
+                                "id": "call_valid_1",
+                                "type": "function",
+                                "function": {
+                                    "name": "get_weather",
+                                    "arguments": '{"city":',
+                                },
+                            }
+                        ],
+                    },
+                    "finish_reason": None,
+                }
+            ]
+        },
+        {
+            "choices": [
+                {
+                    "index": 0,
+                    "delta": {
+                        "tool_calls": [
+                            {
+                                "index": 0,
+                                "function": {"arguments": '"London"}'},
+                            }
+                        ]
+                    },
+                    "finish_reason": "tool_calls",
+                }
+            ]
+        },
+    ]
+    sse_lines = [f"data: {json.dumps(c)}" for c in chunks] + ["data: [DONE]"]
+    ctx = _TrackingStreamContext(_FakeSSEResponse(sse_lines))
+
+    with (
+        patch("agentcc.services.gateway_client.httpx.Client") as http_client,
+        patch("agentcc.services.gateway_client.GatewayClient.revoke_key") as revoke_key,
+        patch(
+            "agentcc.views.gateway.AgentccGatewayViewSet._ensure_org_config_pushed",
+            return_value=True,
+        ),
+        patch(
+            "agentcc.views.gateway.AgentccGatewayViewSet._create_playground_api_key",
+            return_value=("playground-valid-key", "sk-valid-test"),
+        ),
+    ):
+        stream_call = http_client.return_value.__enter__.return_value.stream
+        stream_call.return_value = ctx
+
+        response = auth_client.post(
+            _RoutedStreamBase.URL,
+            {"prompt": "Weather in London?", "model": "openai/gpt-4o-mini"},
+            format="json",
+        )
+        assert response.status_code == 200
+        events = _decode_stream_frames(response)
+
+    assert [name for name, _ in events] == ["meta", "delta", "delta", "done"]
+    assembled = accumulate_tool_calls(
+        [payload for name, payload in events if name == "delta"]
+    )
+    assert len(assembled) == 1
+    assert json.loads(assembled[0]["function"]["arguments"]) == {"city": "London"}
+    assert ctx.closed is True
+    revoke_key.assert_called_once_with("playground-valid-key")
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "url",
+    [
+        "/agentcc/gateways/default/test-playground/",
+        "/agentcc/gateways/default/test-playground-stream/",
+    ],
+)
+def test_prepare_playground_call_revokes_temp_key_when_pick_default_model_raises(
+    auth_client, url
+):
+    with (
+        patch("agentcc.services.gateway_client.GatewayClient.revoke_key") as revoke_key,
+        patch(
+            "agentcc.views.gateway.AgentccGatewayViewSet._ensure_org_config_pushed",
+            return_value=True,
+        ),
+        patch(
+            "agentcc.views.gateway.AgentccGatewayViewSet._create_playground_api_key",
+            return_value=("playground-leaked-key", "sk-leaked-test"),
+        ),
+        patch(
+            "agentcc.views.gateway.AgentccGatewayViewSet._pick_default_model",
+            side_effect=RuntimeError("provider lookup failed"),
+        ),
+    ):
+        response = auth_client.post(url, {"prompt": "Hello"}, format="json")
+
+    assert response.status_code >= 400
+    assert "provider lookup failed" not in response.content.decode(
+        "utf-8", errors="ignore"
+    )
+    revoke_key.assert_called_once_with("playground-leaked-key")

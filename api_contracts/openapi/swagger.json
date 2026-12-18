@@ -14038,9 +14038,9 @@
                 ],
                 "responses": {
                     "200": {
-                        "description": "",
+                        "description": "Server-Sent Events stream of playground chat completion chunks.",
                         "schema": {
-                            "$ref": "#/definitions/GatewayPlaygroundTestResponse"
+                            "type": "string"
                         }
                     },
                     "400": {
@@ -14056,6 +14056,9 @@
                         }
                     }
                 },
+                "produces": [
+                    "text/event-stream"
+                ],
                 "tags": [
                     "agentcc"
                 ],

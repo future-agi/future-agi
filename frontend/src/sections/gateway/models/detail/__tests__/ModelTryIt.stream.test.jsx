@@ -1,5 +1,5 @@
 import React from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 import axios, { endpoints } from "src/utils/axios";
@@ -192,6 +192,10 @@ describe("ModelTryIt unmocked streamGatewayTest SSE relay", () => {
     expect(telemetry).toHaveTextContent("12 in / 6 out");
   });
 
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
   it("keeps testsUnavailable gate disabled when delegatedPlaygroundAvailable is false", () => {
     render(
       <ModelTryIt
@@ -207,5 +211,79 @@ describe("ModelTryIt unmocked streamGatewayTest SSE relay", () => {
     ).toBeInTheDocument();
     expect(screen.getByTestId("try-run-btn")).toBeDisabled();
     expect(axios.post).not.toHaveBeenCalled();
+  });
+
+  it("passes strict response contract validation (VITE_API_CONTRACT_STRICT_RESPONSES=true) on text/event-stream SSE responses", async () => {
+    vi.stubEnv("VITE_API_CONTRACT_STRICT_RESPONSES", "true");
+
+    const sseBody =
+      sseFrame("meta", {
+        status_code: 200,
+        guardrail_headers: {},
+        blocked: false,
+        warned: false,
+        model: "openai/gpt-4o-mini",
+      }) +
+      sseFrame("delta", {
+        tool_calls: [
+          {
+            index: 0,
+            id: "call_strict_1",
+            type: "function",
+            function: {
+              name: "get_weather",
+              arguments: '{"location":"Tokyo"}',
+            },
+          },
+        ],
+      }) +
+      sseFrame("done", {
+        status_code: 200,
+        guardrail_headers: {},
+        blocked: false,
+        warned: false,
+        model: "openai/gpt-4o-mini",
+        finish_reason: "tool_calls",
+      });
+
+    const realAxiosModule = await vi.importActual("src/utils/axios");
+    const realAxios = realAxiosModule.default;
+    const { checkResponseContract } = await vi.importActual(
+      "src/api/contracts/openapi-contract-lazy",
+    );
+
+    const requestUrl =
+      realAxiosModule.endpoints.gateway.testPlaygroundStream("gw-1");
+    const fulfilledResponse = {
+      status: 200,
+      statusText: "OK",
+      headers: { "content-type": "text/event-stream" },
+      config: { url: requestUrl, method: "post" },
+      data: sseBody,
+    };
+
+    // Real strict response contract validation accepts text/event-stream string body
+    await expect(checkResponseContract(fulfilledResponse)).resolves.toBe(
+      fulfilledResponse,
+    );
+
+    // Real axios response interceptor + streamGatewayTest succeeds under strict responses
+    const originalAdapter = realAxios.defaults.adapter;
+    realAxios.defaults.adapter = async (config) => ({
+      status: 200,
+      statusText: "OK",
+      headers: { "content-type": "text/event-stream" },
+      config,
+      data: sseBody,
+    });
+    try {
+      const response = await realAxios.post(requestUrl, {
+        prompt: "Weather in Tokyo?",
+        model: "openai/gpt-4o-mini",
+      });
+      expect(response.data).toBe(sseBody);
+    } finally {
+      realAxios.defaults.adapter = originalAdapter;
+    }
   });
 });

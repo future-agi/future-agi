@@ -12,6 +12,7 @@ from django.core.cache import cache
 from django.db import DatabaseError, transaction
 from django.db.models import Count, Max, Q, Sum
 from django.utils import timezone
+from drf_yasg import openapi
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError as DRFValidationError
@@ -19,7 +20,10 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ViewSet
 
 from accounts.permissions import RefusesSupportSession
-from accounts.stream_access import IncrementalStreamingHttpResponse
+from accounts.stream_access import (
+    IncrementalStreamingHttpResponse,
+    stream_while_member,
+)
 from agentcc.guardrail_config_validation import (
     GuardrailSecretNotKept,
     canonical_check_name,
@@ -2406,35 +2410,41 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             client, org_id, user_id=request.user.pk
         )
         if not api_key:
+            self._revoke_playground_key(client, playground_key_id)
             return None, self._gm.bad_request(
                 "Could not obtain an API key for playground testing"
             )
 
-        if not model:
-            model = self._pick_default_model(request, org_id=org_id)
+        try:
             if not model:
-                self._revoke_playground_key(client, playground_key_id)
-                return None, self._gm.bad_request(
-                    "No model specified and no providers configured. "
-                    "Please specify a model or configure a provider first."
-                )
+                model = self._pick_default_model(request, org_id=org_id)
+                if not model:
+                    self._revoke_playground_key(client, playground_key_id)
+                    return None, self._gm.bad_request(
+                        "No model specified and no providers configured. "
+                        "Please specify a model or configure a provider first."
+                    )
 
-        return (
-            {
-                "client": client,
-                "playground_key_id": playground_key_id,
-                "api_key": api_key,
-                "prompt": prompt,
-                "model": model,
-                "system_prompt": system_prompt,
-                "temperature": temperature,
-                "max_tokens": max_tokens,
-                "top_p": top_p,
-                "tools": tools,
-                "tool_choice": tool_choice,
-            },
-            None,
-        )
+            return (
+                {
+                    "client": client,
+                    "organization": self._current_org(request) or org_id,
+                    "playground_key_id": playground_key_id,
+                    "api_key": api_key,
+                    "prompt": prompt,
+                    "model": model,
+                    "system_prompt": system_prompt,
+                    "temperature": temperature,
+                    "max_tokens": max_tokens,
+                    "top_p": top_p,
+                    "tools": tools,
+                    "tool_choice": tool_choice,
+                },
+                None,
+            )
+        except BaseException:
+            self._revoke_playground_key(client, playground_key_id)
+            raise
 
     @validated_request(
         request_serializer=GatewayPlaygroundTestRequestSerializer,
@@ -2503,9 +2513,13 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
     @validated_request(
         request_serializer=GatewayPlaygroundTestRequestSerializer,
         responses={
-            200: GatewayPlaygroundTestResponseSerializer,
+            200: openapi.Response(
+                description="Server-Sent Events stream of playground chat completion chunks.",
+                schema=openapi.Schema(type=openapi.TYPE_STRING),
+            ),
             **GATEWAY_BAD_REQUEST_RESPONSES,
         },
+        produces=["text/event-stream"],
         reject_unknown_fields=True,
     )
     @action(detail=True, methods=["post"], url_path="test-playground-stream")
@@ -2521,6 +2535,14 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
         client = prep["client"]
         playground_key_id = prep["playground_key_id"]
         model = prep["model"]
+        organization = prep["organization"]
+        revoked = False
+
+        def _revoke_once():
+            nonlocal revoked
+            if not revoked:
+                revoked = True
+                self._revoke_playground_key(client, playground_key_id)
 
         def _event_stream():
             try:
@@ -2541,10 +2563,38 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 log_failure(logger, "test_playground_stream_error", e)
                 yield sse("error", {"message": GATEWAY_FAILED})
             finally:
-                self._revoke_playground_key(client, playground_key_id)
+                _revoke_once()
+
+        def _guarded_stream():
+            guarded = stream_while_member(_event_stream(), request, organization)
+            try:
+                yield from guarded
+            finally:
+                close = getattr(guarded, "close", None)
+                if close is not None:
+                    close()
+                _revoke_once()
+
+        class _ClosableStream:
+            def __init__(self, inner):
+                self._inner = inner
+
+            def __iter__(self):
+                return self
+
+            def __next__(self):
+                return next(self._inner)
+
+            def close(self):
+                try:
+                    close = getattr(self._inner, "close", None)
+                    if close is not None:
+                        close()
+                finally:
+                    _revoke_once()
 
         response = IncrementalStreamingHttpResponse(
-            _event_stream(),
+            _ClosableStream(_guarded_stream()),
             content_type="text/event-stream",
         )
         response["Cache-Control"] = "no-cache"

@@ -18964,7 +18964,7 @@ export const agentccGatewaysTestMcpTool = async (
 };
 
 export type agentccGatewaysTestPlaygroundStreamResponse200 = {
-  data: GatewayPlaygroundTestResponseApi;
+  data: string;
   status: 200;
 };
 
