@@ -1,5 +1,3 @@
-from typing import Any
-
 """Read-only judge improvement over a scoped, reproducibly split labelled set."""
 
 import hashlib
@@ -7,6 +5,7 @@ import json
 import time
 from collections import defaultdict
 from copy import deepcopy
+from typing import Any
 
 from django.db.models import F
 from rest_framework.exceptions import APIException, NotFound, ValidationError
@@ -454,7 +453,6 @@ def _generate(
 
 def _build_judge(template, instructions, model, organization, workspace, deadline):
     from evaluations.engine.instance import create_eval_instance
-
     from evaluations.engine.registry import get_eval_class
 
     _check_deadline(deadline)

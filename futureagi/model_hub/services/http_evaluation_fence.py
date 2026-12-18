@@ -117,7 +117,8 @@ def validate_http_eval_input(
 def fence_http_evaluation_write(function):
     @wraps(function)
     def guarded(self, *args, **kwargs):
-        with http_evaluation_write(self.source_configs.get("http_context")):
+        context = (getattr(self, "source_configs", None) or {}).get("http_context")
+        with http_evaluation_write(context):
             return function(self, *args, **kwargs)
 
     return guarded

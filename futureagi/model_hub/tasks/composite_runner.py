@@ -31,10 +31,9 @@ import logging
 from typing import Any
 
 from django.db import transaction
-
-from evaluations.usage_step import log_unreadable_step
 from django.db.models import prefetch_related_objects
 
+from evaluations.usage_step import log_unreadable_step
 from model_hub.models.choices import (
     CellStatus,
     ModelChoices,
@@ -99,7 +98,7 @@ class CompositeEvaluationRunner:
             self._usage_run = _workflow_run()
         except ImportError:
             self._usage_run = None
-        except Exception:
+        except Exception:  # noqa: BLE001 - fail open so step-id lookup never blocks eval billing
             log_unreadable_step()
             self._usage_run = None
 

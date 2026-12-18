@@ -1,5 +1,3 @@
-from typing import Any
-
 """Statistics over stored verdicts; no model calls or live-definition rescoring."""
 
 import ast
@@ -7,6 +5,7 @@ import json
 import math
 from collections import Counter
 from decimal import Decimal
+from typing import Any
 
 
 def nonblank(value):

@@ -328,3 +328,186 @@ class TestEvalAgreementAndImproveRoutes:
                 mock_imp.assert_called_once()
             else:
                 assert resp.status_code == 400
+
+
+class TestEvalTemplateLifecycleEndToEndAndTenancy:
+    def test_public_create_export_import_composite_jury_agreement_and_cross_scope_404(
+        self, auth_client, user, organization, workspace
+    ):
+        from accounts.models import Organization, User, Workspace
+        from conftest import WorkspaceAwareAPIClient
+
+        create_resp = auth_client.post(
+            "/model-hub/eval-templates/create-v2/",
+            {
+                "name": "lifecycle-code-eval",
+                "description": "Portable code evaluator",
+                "eval_type": "code",
+                "code": "def evaluate(output):\n    return True\n",
+                "code_language": "python",
+                "output_type": "pass_fail",
+                "pass_threshold": 0.5,
+            },
+            format="json",
+        )
+        assert create_resp.status_code in (200, 201), create_resp.data
+        child1_id = create_resp.data["result"]["id"]
+
+        export_resp = auth_client.get(f"/model-hub/eval-templates/{child1_id}/export/")
+        assert export_resp.status_code == 200, export_resp.data
+        doc = export_resp.data["result"]
+        assert doc["format"] == "futureagi-evaluator/1"
+        assert doc["kind"] == "code"
+
+        import_resp = auth_client.post(
+            "/model-hub/eval-templates/import/",
+            doc,
+            format="json",
+        )
+        assert import_resp.status_code == 200, import_resp.data
+        child2_id = import_resp.data["result"]["id"]
+        assert import_resp.data["result"]["name"] == "lifecycle-code-eval-imported"
+
+        comp_resp = auth_client.post(
+            "/model-hub/eval-templates/create-composite/",
+            {
+                "name": "lifecycle-jury-composite",
+                "description": "Composite with jury",
+                "child_template_ids": [child1_id, child2_id],
+                "aggregation_enabled": True,
+                "aggregation_function": "weighted_avg",
+            },
+            format="json",
+        )
+        assert comp_resp.status_code in (200, 201), comp_resp.data
+        comp_id = comp_resp.data["result"]["id"]
+
+        jury_payload = {
+            "seats": [
+                {
+                    "id": "seat-code-1",
+                    "kind": "eval",
+                    "child_id": child1_id,
+                    "weight": 1.0,
+                },
+                {
+                    "id": "seat-check-1",
+                    "kind": "check",
+                    "check_key": "schema_valid",
+                    "weight": 0.5,
+                },
+            ]
+        }
+        put_jury = auth_client.put(
+            f"/model-hub/eval-templates/{comp_id}/composite/jury/config/",
+            jury_payload,
+            format="json",
+        )
+        assert put_jury.status_code == 200, put_jury.data
+        assert len(put_jury.data["result"]["seats"]) == 2
+
+        default_ver = EvalTemplateVersion.objects.get_default(
+            EvalTemplate.no_workspace_objects.get(id=comp_id)
+        )
+        assert default_ver is not None
+        assert default_ver.is_default is True
+        assert (
+            len((default_ver.config_snapshot or {}).get("jury", {}).get("seats", []))
+            == 2
+        )
+
+        get_jury = auth_client.get(
+            f"/model-hub/eval-templates/{comp_id}/composite/jury/config/"
+        )
+        assert get_jury.status_code == 200, get_jury.data
+        assert len(get_jury.data["result"]["seats"]) == 2
+
+        jury_report = auth_client.get(
+            f"/model-hub/eval-templates/{comp_id}/composite/jury/"
+        )
+        assert jury_report.status_code == 200, jury_report.data
+
+        agreement_resp = auth_client.get(
+            f"/model-hub/eval-templates/{child1_id}/agreement/"
+        )
+        assert agreement_resp.status_code == 200, agreement_resp.data
+
+        # Sibling workspace in same org and distinct org -> 404 across lifecycle routes
+        other_ws = Workspace.objects.create(
+            name="other-ws-lifecycle", organization=organization
+        )
+        sibling_ws_client = WorkspaceAwareAPIClient()
+        sibling_ws_client.force_authenticate(user=user)
+        sibling_ws_client.set_workspace(other_ws)
+
+        other_org = Organization.objects.create(name="other-org-lifecycle")
+        other_org_ws = Workspace.objects.create(
+            name="other-org-ws", organization=other_org
+        )
+        other_user = User.objects.create_user(
+            email="other-org-lifecycle@example.com",
+            password="password123",
+            organization=other_org,
+        )
+        other_org_client = WorkspaceAwareAPIClient()
+        other_org_client.force_authenticate(user=other_user)
+        other_org_client.set_workspace(other_org_ws)
+
+        for scoped_client in (sibling_ws_client, other_org_client):
+            assert (
+                scoped_client.get(
+                    f"/model-hub/eval-templates/{child1_id}/export/"
+                ).status_code
+                == 404
+            )
+            assert (
+                scoped_client.get(
+                    f"/model-hub/eval-templates/{comp_id}/composite/jury/config/"
+                ).status_code
+                == 404
+            )
+            assert (
+                scoped_client.put(
+                    f"/model-hub/eval-templates/{comp_id}/composite/jury/config/",
+                    jury_payload,
+                    format="json",
+                ).status_code
+                == 404
+            )
+            assert (
+                scoped_client.get(
+                    f"/model-hub/eval-templates/{comp_id}/composite/jury/"
+                ).status_code
+                == 404
+            )
+            assert (
+                scoped_client.get(
+                    f"/model-hub/eval-templates/{child1_id}/agreement/"
+                ).status_code
+                == 404
+            )
+            assert (
+                scoped_client.post(
+                    f"/model-hub/eval-templates/{child1_id}/improve/",
+                    {
+                        "source_key": f"{uuid.uuid4()}:{uuid.uuid4()}",
+                        "draft_share": 50,
+                        "seed": "tenancy-seed",
+                    },
+                    format="json",
+                ).status_code
+                == 404
+            )
+            assert (
+                scoped_client.get(
+                    f"/model-hub/eval-templates/{child1_id}/versions/1/preview/?run_id={uuid.uuid4()}"
+                ).status_code
+                == 404
+            )
+
+        del_resp = auth_client.post(
+            "/model-hub/eval-templates/bulk-delete/",
+            {"template_ids": [comp_id, child1_id, child2_id]},
+            format="json",
+        )
+        assert del_resp.status_code == 200, del_resp.data

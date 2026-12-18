@@ -237,13 +237,14 @@ def test_every_caller_states_make_default():
             ):
                 calls.append((relative, node.lineno, node))
 
-    # 19 includes the external metric versions (model_hub/services/
+    # 20 includes the external metric versions (model_hub/services/
     # external_metrics.py), the Insights demo seed's Ask evaluators
     # (tracer/management/commands/_insights_demo_ask.py), the decision-tree
-    # evaluator create (model_hub/views/dag_eval.py) and the remote scorer
-    # create (model_hub/views/remote_eval.py).
-    assert len(calls) == 19, (
-        f"expected 19 EvalTemplateVersion.objects.create_version calls, "
+    # evaluator create (model_hub/views/dag_eval.py), the remote scorer
+    # create (model_hub/views/remote_eval.py) and the composite jury config
+    # save (model_hub/views/composite_jury.py).
+    assert len(calls) == 20, (
+        f"expected 20 EvalTemplateVersion.objects.create_version calls, "
         f"found {len(calls)}: {[(str(r), ln) for r, ln, _ in calls]}"
     )
 

@@ -100,6 +100,19 @@ import json
 import threading
 from typing import Any
 
+from model_hub.utils.run_prompt_errors import endpoint_status_message
+from tfc.utils.ssrf_guard import (
+    ENDPOINT_ERROR_MESSAGES,
+    AsyncGuardedHTTPTransport,
+    EndpointBlocked,
+    GuardedHTTPTransport,
+    GuardedRequestError,
+    check_endpoint_url,
+    is_metadata_or_forwarding_header,
+    is_stripped_endpoint_header,
+    model_endpoint_policy,
+)
+
 mark_paid_dispatch: Any
 try:
     from agentic_eval.core.utils.paid_dispatch import (
@@ -113,20 +126,6 @@ except ImportError:
         return None
 
     mark_paid_dispatch = _noop_mark_paid_dispatch
-
-
-from model_hub.utils.run_prompt_errors import endpoint_status_message
-from tfc.utils.ssrf_guard import (
-    ENDPOINT_ERROR_MESSAGES,
-    AsyncGuardedHTTPTransport,
-    EndpointBlocked,
-    GuardedHTTPTransport,
-    GuardedRequestError,
-    check_endpoint_url,
-    is_metadata_or_forwarding_header,
-    is_stripped_endpoint_header,
-    model_endpoint_policy,
-)
 
 # Keys of a stored model configuration that name a base URL litellm (or the
 # custom handler) connects to.
@@ -1553,7 +1552,6 @@ def guarded_completion(**kwargs):
         managed_binding_in,
         managed_chat_completion,
     )
-
     from tfc.temporal.experiments.provider_policy import (
         OWN_KEY_ONLY,
         active_budget,
@@ -1594,7 +1592,6 @@ async def guarded_acompletion(**kwargs):
         managed_binding_in,
         managed_chat_completion_async,
     )
-
     from tfc.temporal.experiments.provider_policy import (
         OWN_KEY_ONLY,
         abounded_call,

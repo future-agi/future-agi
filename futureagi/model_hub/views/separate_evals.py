@@ -93,8 +93,6 @@ from model_hub.serializers.contracts import (
     EvalTemplateChoicesInspector,
     EvalTemplateCreateResponseSerializer,
     EvalTemplateCreateV2RequestSerializer,
-    EvaluatorDocumentSerializer,
-    EvaluatorExportResponseSerializer,
     EvalTemplateDetailResponseSerializer,
     EvalTemplateListChartsRequestSerializer,
     EvalTemplateListChartsResponseSerializer,
@@ -107,6 +105,8 @@ from model_hub.serializers.contracts import (
     EvalTemplateVersionListResponseSerializer,
     EvalTemplateVersionResponseSerializer,
     EvalTemplateVersionRestoreResponseSerializer,
+    EvaluatorDocumentSerializer,
+    EvaluatorExportResponseSerializer,
     EvalUsageQuerySerializer,
     EvalUsageStatsResponseResultSerializer,
     EvalUsageStatsResponseSerializer,
@@ -3461,7 +3461,14 @@ class EvalTemplateCreateV2View(APIView):
         reject_unknown_fields=True,
     )
     def post(self, request, *args, **kwargs):
-        return self.create_from_validated(request, request.validated_data)
+        try:
+            return self.create_from_validated(request, request.validated_data)
+        except Exception as exc:  # noqa: BLE001
+            logger.exception(
+                "eval_template_create_failed",
+                error_type=type(exc).__name__,
+            )
+            return self._gm.bad_request("Evaluation template could not be created")
 
     def create_from_validated(self, request, data):
         """Create from fields that already passed the create serializer.

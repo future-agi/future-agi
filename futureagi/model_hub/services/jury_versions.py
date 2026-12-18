@@ -162,13 +162,20 @@ def resolve_jury_runtime(metric, org, workspace):
     children, aggregation and pass threshold (no saved links, so the runner
     reads the live ones). The default version it resolves only stamps the run.
     """
+    from evaluations.engine.version_switch import build_from_version_enabled
+
     template = metric.template
     binding_version = (metric.config or {}).get("config", {}).get("jury_version_id")
-    selected = metric.pinned_version_id or binding_version
+    build_from_version = build_from_version_enabled()
+    selected = (
+        metric.pinned_version_id if build_from_version else None
+    ) or binding_version
     if not selected:
         if not (template.config or {}).get("jury"):
             return template, None, None
         require_jury_scope(template, org, workspace)
+        if not build_from_version:
+            return template, None, None
         return template, None, EvalTemplateVersion.objects.get_default(template)
     version, uses_jury = select_composite_version(template, selected)
     if not uses_jury:

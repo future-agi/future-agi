@@ -5,9 +5,9 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextvars import ContextVar
 from copy import deepcopy
-from typing import Any
 from datetime import datetime
 from types import SimpleNamespace
+from typing import Any
 
 import structlog
 
@@ -35,11 +35,11 @@ from analytics.utils import (
 )
 from common.utils.data_injection import normalize as _di_normalize
 from evaluations.constants import FUTUREAGI_EVAL_TYPES  # noqa: E402
-from evaluations.usage_step import log_unreadable_step
 from evaluations.engine.refusals import (
     INPUT_TOO_LARGE_NOT_SENT,
     input_too_large_refusal,
 )
+from evaluations.usage_step import log_unreadable_step
 from model_hub.models.choices import (
     CellStatus,
     ModelChoices,
@@ -75,6 +75,11 @@ from model_hub.serializers.eval_runner import (
 )
 from model_hub.services import eval_template_audit
 from model_hub.services.eval_template_audit import audit_eval_template_change
+from model_hub.services.http_evaluation_fence import (  # noqa: E402
+    fence_http_evaluation_write,
+    http_evaluation_write,
+)
+from model_hub.services.row_failures import EVALUATION_FAILED_MESSAGE  # noqa: E402
 from model_hub.utils.eval_metadata import (
     EvaluationMetadataUnavailable,
     read_evaluation_column_types,
@@ -83,11 +88,6 @@ from model_hub.utils.eval_metadata import (
 from model_hub.utils.eval_prompt_variables import sync_required_keys_from_prompt
 from model_hub.utils.eval_result_columns import infer_eval_result_column_data_type
 from model_hub.utils.eval_usage_log_config import merge_under_server_fields
-from model_hub.services.row_failures import EVALUATION_FAILED_MESSAGE  # noqa: E402
-from model_hub.services.http_evaluation_fence import (  # noqa: E402
-    fence_http_evaluation_write,
-    http_evaluation_write,
-)
 from model_hub.utils.eval_version_choices import version_choice_config  # noqa: E402
 from model_hub.utils.evals import prepare_user_eval_config  # noqa: E402
 from model_hub.utils.evaluation_connections import (  # noqa: E402
@@ -106,8 +106,8 @@ from tfc.constants.api_calls import APICallStatusChoices
 from tfc.middleware.workspace_context import get_current_workspace
 from tfc.telemetry import wrap_for_thread
 from tfc.utils.api_contracts import validated_request
-from tfc.utils.default_on import on_unless_turned_off
 from tfc.utils.base_viewset import no_workspace_q
+from tfc.utils.default_on import on_unless_turned_off
 from tfc.utils.error_codes import (
     UsageLimitDeclined,
     get_error_for_api_status,
@@ -229,7 +229,7 @@ def _workflow_run():
         return info.workflow_id, info.workflow_run_id
     except ImportError:
         return None
-    except Exception:
+    except Exception:  # noqa: BLE001 - fail open so step-id lookup never blocks eval billing
         log_unreadable_step()
         return None
 
@@ -1836,9 +1836,10 @@ class EvaluationRunner:
             # Only selected dataset runs let a saved False override legacy flags.
             if "error_localizer_enabled" in run_config:
                 return bool(run_config["error_localizer_enabled"])
+        effective_template = getattr(self, "eval_template", None) or metric.template
         return bool(
             metric.error_localizer
-            or getattr(metric.template, "error_localizer_enabled", False)
+            or getattr(effective_template, "error_localizer_enabled", False)
         )
 
     def _process_eval_result(self, row, mappings, *, selected_row=False):
@@ -2149,8 +2150,9 @@ class EvaluationRunner:
             "input_tokens": int(input_token_count),
         }
         # ``source_configs`` are set by the code that constructs the runner.
-        if self.source_configs:
-            server_fields.update(self.source_configs)
+        source_configs = getattr(self, "source_configs", None) or {}
+        if source_configs:
+            server_fields.update(source_configs)
         # Version stamp for the Usage tab. A working-copy run records no
         # version; otherwise the version this runner resolved is written over
         # any version source_configs carried, so the record names the version
@@ -2295,7 +2297,9 @@ class EvaluationRunner:
             return
         # Guard: don't write cell if experiment was cancelled while this
         # thread was running in the ThreadPoolExecutor.
-        experiment_id = self.source_configs.get("experiment_id")
+        experiment_id = (getattr(self, "source_configs", None) or {}).get(
+            "experiment_id"
+        )
         if experiment_id:
             from model_hub.services.experiment_utils import is_experiment_cancelled
 
@@ -4859,7 +4863,6 @@ class NativeEvaluationRunner(EvaluationRunner):
                 )
         from model_hub.services.experiment_run_writes import RunWriteError
         from model_hub.services.experiment_utils import is_user_eval_stopped
-
         from tfc.temporal.experiments.run_policy import experiment_write_lock
 
         # An evaluator call already sent when the experiment is stopped was
@@ -5038,7 +5041,6 @@ class NativeEvaluationRunner(EvaluationRunner):
             return
         from model_hub.services.experiment_run_writes import RunWriteError
         from model_hub.services.experiment_utils import is_experiment_cancelled
-
         from tfc.temporal.experiments.run_policy import experiment_write_lock
 
         self._native_row_ids = row_ids
@@ -5078,7 +5080,6 @@ class NativeEvaluationRunner(EvaluationRunner):
         AGENT_NOT_SCORED).
         """
         from model_hub.services.experiment_utils import is_user_eval_stopped
-
         from tfc.temporal.experiments.run_policy import (
             experiment_write_lock,
             failed_row_values,
@@ -5148,7 +5149,6 @@ class NativeEvaluationRunner(EvaluationRunner):
             is_experiment_cancelled,
             is_user_eval_stopped,
         )
-
         from tfc.temporal.experiments.run_policy import (
             experiment_write_lock,
             write_failed_row_cells,

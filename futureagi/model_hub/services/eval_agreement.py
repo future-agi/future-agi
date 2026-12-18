@@ -1,11 +1,10 @@
-from typing import Any
-
 """Bounded, tenant-scoped join of saved eval cells and unified human scores."""
 
 import json
 import math
 import random
 from collections import defaultdict
+from typing import Any
 
 from django.db.models import F, Q
 from django.db.models.functions import Coalesce

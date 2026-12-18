@@ -1,10 +1,9 @@
-from typing import Any
-
 """Preview immutable scores and optionally score up to 20 stored outputs without writes."""
 
 import json
 import re
 from copy import deepcopy
+from typing import Any
 from uuid import UUID
 
 from django.db.models import Q
@@ -39,13 +38,13 @@ from model_hub.services.results_catalog import (
 )
 from model_hub.services.results_grid import assessed_scores
 from model_hub.services.results_root_causes import pinned_score_passes
+from model_hub.utils import workspace_scope as _workspace_scope_mod
 from model_hub.utils.workspace_scope import (
     request_organization,
     request_workspace,
     scoped_dataset_queryset,
 )
-
-from model_hub.utils import workspace_scope as _workspace_scope_mod
+from tfc.middleware.workspace_context import workspace_scope_is_empty
 
 
 def _fallback_eval_picker_workspace_filter(request=None, field_name="workspace"):
@@ -68,8 +67,6 @@ eval_picker_workspace_filter = getattr(
     _fallback_eval_picker_workspace_filter,
 )
 
-
-from tfc.middleware.workspace_context import workspace_scope_is_empty
 
 DIFF_FIELDS = (
     ("criteria", "instructions", "Rubric / prompt"),
