@@ -445,10 +445,12 @@ def test_run_eval_with_timeout_cancels_and_joins_worker_before_returning():
         reached_provider.set()
         return "should-not-complete"
 
+    started = time.monotonic()
     with pytest.raises(TimeoutError):
         _run_eval_with_timeout(slow_engine, object(), timeout_seconds=0.02)
+    assert time.monotonic() - started < 0.12
 
-    time.sleep(0.05)
+    time.sleep(0.32)
     assert not reached_provider.is_set()
 
 
@@ -554,5 +556,5 @@ def test_run_eval_enforces_deadline_for_composite_templates():
                 timeout_seconds=0.02,
             )
 
-    time.sleep(0.05)
+    time.sleep(0.32)
     assert not child_provider_called.is_set()

@@ -548,17 +548,23 @@ def _remaining_timeout(deadline: float | None) -> float | None:
     return remaining
 
 
-def _cancel_worker_thread(worker: threading.Thread, join_budget: float = 0.5) -> None:
-    """Interrupt a timed-out worker thread with ``TimeoutError`` and join it."""
-    ident = worker.ident
-    if ident is None or not worker.is_alive():
-        return
-    stop_at = time.monotonic() + join_budget
-    while worker.is_alive() and time.monotonic() < stop_at:
-        ctypes.pythonapi.PyThreadState_SetAsyncExc(
+def _cancel_worker_thread(
+    worker: threading.Thread,
+    cleaning_up: threading.Event,
+    cancel_lock: threading.Lock,
+    join_budget: float = 0.05,
+) -> None:
+    """Inject ``TimeoutError`` once into a timed-out worker and perform a bounded join."""
+    with cancel_lock:
+        ident = worker.ident
+        if ident is None or not worker.is_alive() or cleaning_up.is_set():
+            return
+        res = ctypes.pythonapi.PyThreadState_SetAsyncExc(
             ctypes.c_ulong(ident), ctypes.py_object(TimeoutError)
         )
-        worker.join(timeout=0.02)
+        if res > 1:
+            ctypes.pythonapi.PyThreadState_SetAsyncExc(ctypes.c_ulong(ident), None)
+    worker.join(timeout=join_budget)
 
 
 def _run_eval_with_timeout(
@@ -572,6 +578,8 @@ def _run_eval_with_timeout(
 
     done = threading.Event()
     cancelled = threading.Event()
+    cleaning_up = threading.Event()
+    cancel_lock = threading.Lock()
     outcome: dict[str, Any] = {}
 
     def _worker() -> None:
@@ -590,6 +598,8 @@ def _run_eval_with_timeout(
             if not cancelled.is_set():
                 outcome["error"] = exc
         finally:
+            with cancel_lock:
+                cleaning_up.set()
             if close_old_connections is not None:
                 close_old_connections()
             done.set()
@@ -598,7 +608,7 @@ def _run_eval_with_timeout(
     worker.start()
     if not done.wait(timeout=timeout_seconds):
         cancelled.set()
-        _cancel_worker_thread(worker)
+        _cancel_worker_thread(worker, cleaning_up, cancel_lock)
         raise TimeoutError(
             f"Evaluation exceeded synchronous timeout of {timeout_seconds:.2f}s."
         )
