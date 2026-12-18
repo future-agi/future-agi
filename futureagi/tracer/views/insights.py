@@ -463,6 +463,11 @@ class InsightDraftResponseSerializer(serializers.Serializer):
     result = InsightDraftResultSerializer()
 
 
+class InsightSetupProblemSerializer(serializers.Serializer):
+    code = serializers.CharField()
+    message = serializers.CharField()
+
+
 class InsightEstimateResultSerializer(serializers.Serializer):
     population = serializers.IntegerField()
     population_is_lower_bound = serializers.BooleanField()
@@ -486,6 +491,10 @@ class InsightEstimateResultSerializer(serializers.Serializer):
     # The largest sample (10 or more) the credits left pay for.
     credit_max_sample = serializers.IntegerField(allow_null=True)
     credit_message = serializers.CharField(allow_null=True)
+    # Why no report can run here until an administrator changes the setup
+    # (code "license" or "model_setup", and the reason); null when a run can
+    # start. A run started anyway is refused with the same reason.
+    setup_problem = InsightSetupProblemSerializer(allow_null=True, required=False)
 
 
 class InsightEstimateResponseSerializer(serializers.Serializer):
@@ -797,6 +806,30 @@ def _pipeline():
     except ImportError:
         return None
     return draft, pipeline, InsightModelError
+
+
+def _setup_problem() -> dict | None:
+    """Why no report can run on this install until an administrator changes
+    its setup, as a run's first step would fail with it (``{code,
+    message}``: Future AGI's managed models with no license key); None when
+    a run can start. The agent engine reads on its own models, so only the
+    built-in engine's are asked about. Never asks the managed service, and
+    never blocks on its own failure."""
+    try:
+        from ee.agenthub.insights import agent as insight_agent
+        from ee.agenthub.insights.llm import setup_refusal
+    except ImportError:
+        return None
+    try:
+        if insight_agent.enabled():
+            return None
+        refused = setup_refusal()
+    except Exception:  # noqa: BLE001 - a preflight that can't tell lets the run try
+        logger.warning("insight_setup_preflight_failed", exc_info=True)
+        return None
+    if refused is None:
+        return None
+    return {"code": refused.code, "message": str(refused)}
 
 
 def _billing():
@@ -1500,6 +1533,8 @@ class InsightEstimateView(InsightsLicenseRequired, APIView):
                 }
             )
         unit = data["unit"]
+        # A run that can't start here says why before it is offered.
+        setup = {"setup_problem": _setup_problem()}
         if "population_size" in data:
             handed = data["population_size"]
             reads = min(data.get("sample_size") or DEFAULT_SAMPLE, handed)
@@ -1511,6 +1546,7 @@ class InsightEstimateView(InsightsLicenseRequired, APIView):
                     "window": None,
                     "sample_ids": [],
                     **_credit_estimate(_org(request), reads, unit, project),
+                    **setup,
                 }
             )
         scope = normalize_scope(data["scope"])
@@ -1543,6 +1579,7 @@ class InsightEstimateView(InsightsLicenseRequired, APIView):
                 "window": _window(population),
                 "sample_ids": [rid for rid, _ in first],
                 **_credit_estimate(_org(request), reads, unit, project),
+                **setup,
             }
         )
 
@@ -1570,6 +1607,15 @@ class InsightRunCreateView(InsightsLicenseRequired, APIView):
         denied = _gate(self._gm, org)
         if denied:
             return denied
+        # A run the install can't complete is refused before anything is
+        # saved, with the reason the run would have failed with.
+        setup = _setup_problem()
+        if setup is not None:
+            return self._gm.custom_error_response(
+                status.HTTP_503_SERVICE_UNAVAILABLE,
+                setup["message"],
+                code=setup["code"],
+            )
         scope = normalize_scope(data.get("scope"))
         config = None
         if data.get("config_id"):

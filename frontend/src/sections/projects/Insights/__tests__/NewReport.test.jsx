@@ -339,6 +339,33 @@ describe("NewReport in the Insights hub", () => {
     await waitFor(() => expect(run).toBeEnabled());
     expect(screen.queryByText("Add a question to run the report")).toBeNull();
   });
+
+  it("keeps Run report off, saying why, where reports can't run", async () => {
+    const reason =
+      "Insights couldn't use Future AGI's managed models: they need an Enterprise license.";
+    mocks.post.mockImplementation((url, body) =>
+      url === "/tracer/insights/estimate/"
+        ? ok({
+            population: 108,
+            population_is_lower_bound: false,
+            sample_size: Math.min(body.sample_size || 300, 108),
+            setup_problem: { code: "license", message: reason },
+          })
+        : ok({ run_id: "run-1", config_id: "config-1" }),
+    );
+    renderForm();
+    expect(await screen.findByText(reason)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Run report" })).toBeDisabled();
+    // The reason stands even with the question cleared: it is what keeps
+    // Run report off.
+    fireEvent.change(screen.getByLabelText(/Question/), {
+      target: { value: "" },
+    });
+    expect(screen.getByText(reason)).toBeInTheDocument();
+    expect(screen.queryByText("Add a question to run the report")).toBeNull();
+    // No run was started.
+    expect(postsTo("/tracer/insights/runs/")).toHaveLength(0);
+  });
 });
 
 describe("NewReport on the Observe page", () => {

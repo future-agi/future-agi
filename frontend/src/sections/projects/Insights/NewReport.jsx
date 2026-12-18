@@ -560,15 +560,21 @@ export default function NewReport({
   const creditBlocker = creditLimited
     ? credits.message || "The credits left this month don't cover this report."
     : "";
-  const blocker = questionMissing
-    ? inHub
-      ? "Add a question to run the report"
-      : "Write the question this report should answer."
-    : attributeProblem
-      ? "Fix the attribute keys first."
-      : noData
-        ? `There are no ${UNITS[draft.unit].plural} in this scope.`
-        : creditBlocker;
+  // An install that can't run reports at all (no license for the managed
+  // models) says so before Run report, rather than failing the run.
+  const setupBlocker =
+    (fixed ? handedCost.data?.setup : count.data?.setup)?.message || "";
+  const blocker = setupBlocker
+    ? setupBlocker
+    : questionMissing
+      ? inHub
+        ? "Add a question to run the report"
+        : "Write the question this report should answer."
+      : attributeProblem
+        ? "Fix the attribute keys first."
+        : noData
+          ? `There are no ${UNITS[draft.unit].plural} in this scope.`
+          : creditBlocker;
 
   const runReport = () =>
     starting.run(async () => {
@@ -1183,7 +1189,7 @@ export default function NewReport({
               <Typography
                 variant="body2"
                 color={
-                  inHub && canRun && questionMissing
+                  canRun && (setupBlocker || (inHub && questionMissing))
                     ? "status.danger.fg"
                     : "text.secondary"
                 }
