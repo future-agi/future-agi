@@ -90,17 +90,24 @@ async def setup_test_execution(input: SetupTestInput) -> SetupTestOutput:
                 ),
             }
 
-            # Get row IDs from dataset if available
+            # Get row IDs (or count-only when bounded payloads are requested)
             if scenario.dataset_id:
                 from model_hub.models.develop_dataset import Row
 
-                row_ids = []
-                async for row in Row.objects.filter(
-                    dataset_id=scenario.dataset_id,
-                    deleted=False,
-                ).values_list("id", flat=True):
-                    row_ids.append(str(row))
-                scenario_dict["row_ids"] = row_ids
+                if input.include_row_ids:
+                    row_ids = []
+                    async for row in Row.objects.filter(
+                        dataset_id=scenario.dataset_id,
+                        deleted=False,
+                    ).values_list("id", flat=True):
+                        row_ids.append(str(row))
+                    scenario_dict["row_ids"] = row_ids
+                else:
+                    scenario_dict["row_ids"] = []
+                    scenario_dict["row_count"] = await Row.objects.filter(
+                        dataset_id=scenario.dataset_id,
+                        deleted=False,
+                    ).acount()
             else:
                 scenario_dict["row_ids"] = []
 
@@ -347,8 +354,12 @@ async def create_call_execution_records(
         agent_version = test_execution.agent_version
         snapshot = agent_version.configuration_snapshot if agent_version else {}
 
-        call_ids = []
-        total_to_create = sum(len(s.get("row_ids", [])) or 1 for s in input.scenarios)
+        call_ids: list[str] = []
+        created_count = 0
+        total_to_create = sum(
+            (len(s.get("row_ids", [])) or int(s.get("row_count") or 0) or 1)
+            for s in input.scenarios
+        )
         scenario_scope = run_test_scenario_scope(test_execution.run_test)
 
         # Use heartbeat for long-running record creation
@@ -364,14 +375,32 @@ async def create_call_execution_records(
                 simulator_agent = scenario.simulator_agent
                 base_prompt = simulator_agent.prompt if simulator_agent else ""
 
-                row_ids = scenario_data.get("row_ids", [])
+                explicit_row_ids = scenario_data.get("row_ids", [])
 
-                # If no row IDs, create one call for the scenario
-                if not row_ids:
-                    row_ids = [None]
+                async def _iter_row_ids():
+                    if explicit_row_ids:
+                        for rid in explicit_row_ids:
+                            yield rid
+                        return
+                    if scenario.dataset_id:
+                        yielded = False
+                        async for rid in (
+                            Row.objects.filter(
+                                dataset_id=scenario.dataset_id,
+                                deleted=False,
+                            )
+                            .order_by("id")
+                            .values_list("id", flat=True)
+                            .aiterator()
+                        ):
+                            yielded = True
+                            yield str(rid)
+                        if yielded:
+                            return
+                    yield None
 
                 # Create CallExecution and CreateCallExecution records
-                for row_id in row_ids:
+                async for row_id in _iter_row_ids():
                     try:
                         # Fetch row data if row_id is provided
                         row_data = {}
@@ -468,7 +497,9 @@ async def create_call_execution_records(
                             call_metadata=call_metadata,
                             agent_version=agent_version,
                         )
-                        call_ids.append(str(call_execution.id))
+                        created_count += 1
+                        if input.return_call_ids:
+                            call_ids.append(str(call_execution.id))
 
                         # Generate system prompt using dynamic prompt builder
                         system_prompt = base_prompt
@@ -527,7 +558,7 @@ async def create_call_execution_records(
 
                         heartbeater.details = (
                             "creating_records",
-                            len(call_ids),
+                            created_count,
                             total_to_create,
                         )
 
@@ -538,17 +569,17 @@ async def create_call_execution_records(
                         # Continue with other records
 
         # Update test execution with total calls
-        test_execution.total_calls = len(call_ids)
+        test_execution.total_calls = created_count
         await test_execution.asave(update_fields=["total_calls"])
 
         activity.logger.info(
-            f"Created {len(call_ids)} call records (with CreateCallExecution) for "
+            f"Created {created_count} call records (with CreateCallExecution) for "
             f"test_execution={input.test_execution_id}"
         )
 
         return CreateCallRecordsOutput(
             call_ids=call_ids,
-            total_created=len(call_ids),
+            total_created=created_count,
         )
 
     except Exception as e:
@@ -581,17 +612,40 @@ async def get_unlaunched_call_ids(
 
         from simulate.models.test_execution import CallExecution
 
-        # Get calls that are still pending (not yet launched)
-        call_ids = []
-        async for call_id in CallExecution.objects.filter(
+        from simulate.temporal.constants import MAX_CALLS_PER_ORCHESTRATOR
+
+        qs = CallExecution.objects.filter(
             test_execution_id=input.test_execution_id,
             status=CallExecution.CallStatus.PENDING,
-        ).values_list("id", flat=True):
+        ).order_by("id")
+        if input.after_call_id is not None:
+            qs = qs.filter(id__gt=input.after_call_id)
+
+        has_more = False
+        if input.limit is not None:
+            effective_limit = max(1, min(int(input.limit), MAX_CALLS_PER_ORCHESTRATOR))
+            qs = qs[: effective_limit + 1]
+        else:
+            effective_limit = None
+
+        call_ids: list[str] = []
+        async for call_id in qs.values_list("id", flat=True):
             call_ids.append(str(call_id))
 
-        activity.logger.info(f"Found {len(call_ids)} unlaunched calls")
+        if effective_limit is not None and len(call_ids) > effective_limit:
+            has_more = True
+            call_ids = call_ids[:effective_limit]
 
-        return GetUnlaunchedCallsOutput(call_ids=call_ids)
+        next_after = call_ids[-1] if call_ids else input.after_call_id
+        activity.logger.info(
+            f"Found {len(call_ids)} unlaunched calls (has_more={has_more})"
+        )
+
+        return GetUnlaunchedCallsOutput(
+            call_ids=call_ids,
+            has_more=has_more,
+            next_after_call_id=next_after,
+        )
 
     except Exception as e:
         activity.logger.error(f"Failed to get unlaunched calls: {str(e)}")
