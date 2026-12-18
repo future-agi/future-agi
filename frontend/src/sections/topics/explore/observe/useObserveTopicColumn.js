@@ -1,6 +1,5 @@
 import { useCallback, useMemo, useState } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
-import { useLocation } from "react-router-dom";
 import { useInsightsHubEnabled } from "src/sections/insights-hub/insightsHubFlag";
 import { fetchTopicsConfig, isTopicsActive } from "../api/configApi";
 import { topicsKeys } from "../api/topicsKeys";
@@ -27,7 +26,6 @@ const NOT_RETRIED = new Set([402, 403, 404, 409]);
  */
 export function useObserveTopicColumn({ projectId, list }) {
   const hub = useInsightsHubEnabled();
-  const location = useLocation();
   const config = useQuery({
     queryKey: topicsKeys.config(projectId),
     queryFn: ({ signal }) => fetchTopicsConfig(projectId, signal),
@@ -55,7 +53,10 @@ export function useObserveTopicColumn({ projectId, list }) {
   const enabled = Boolean(
     hub && projectId && !refused && isTopicsActive(data, projectId),
   );
-  const filterLens = readTopicFilter(location.search)?.lens ?? null;
+  // Read from the address on each render, as the lists read their topic
+  // filter (they render again on every address change, through their URL
+  // state).
+  const filterLens = readTopicFilter(globalThis.location?.search)?.lens ?? null;
   const lenses = useMemo(
     () =>
       (data?.lenses ?? []).filter(

@@ -80,7 +80,12 @@ export default function TopicColumnCell({
   }
   return (
     <Box
-      sx={{ display: "flex", alignItems: "center", height: "100%", minWidth: 0 }}
+      sx={{
+        display: "flex",
+        alignItems: "center",
+        height: "100%",
+        minWidth: 0,
+      }}
     >
       {content}
     </Box>

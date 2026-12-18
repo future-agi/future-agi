@@ -1325,17 +1325,17 @@ describe("a hub Ask on a topic", () => {
     expect(screen.queryByText(/remove a filter/)).toBeNull();
   });
 
-  it("asks for a narrower date range when every one is past a run's limit", async () => {
+  // A topic's scope has its own Filter too, so either narrows it.
+  it("asks for a narrower date range or filters when every one is past a run's limit", async () => {
     fakes.estimate.mockResolvedValue({ ...TOPIC_ESTIMATE, max_rows: 10000 });
     render(
       wrapper()(composer({ scope: topicScope, initialQuestions: WRITTEN })),
     );
     expect(
       await screen.findByText(
-        "Over the 10,000-row limit for one run. Read a sample, or narrow the date range.",
+        "Over the 10,000-row limit for one run. Read a sample, or narrow the date range or filters.",
       ),
     ).toBeInTheDocument();
-    expect(screen.queryByText(/narrow the filters/)).toBeNull();
   });
 
   it("says why the server won't count the topic, in its words", async () => {

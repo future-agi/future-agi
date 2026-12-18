@@ -82,9 +82,7 @@ describe("which topic a row shows", () => {
 
 describe("the lookup", () => {
   it("reads a page's rows in one request and never asks twice", async () => {
-    http.post.mockImplementation(() =>
-      answer({ s1: [REFUND], s2: [OTHER] }),
-    );
+    http.post.mockImplementation(() => answer({ s1: [REFUND], s2: [OTHER] }));
     await loadTopicsForUnits("p1", ["s1", "s2", "s3", "s1", ""]);
     expect(http.post).toHaveBeenCalledTimes(1);
     const [url, body] = http.post.mock.calls[0];

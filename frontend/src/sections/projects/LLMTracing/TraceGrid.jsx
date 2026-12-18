@@ -1356,7 +1356,16 @@ const TraceGrid = React.forwardRef(
           },
         ],
       };
-    }, [columns, showMetricsIds, canUsageSort, skillTracesEnabled, skillLinksExist, isPhone, displayTemplate, topicDef]);
+    }, [
+      columns,
+      showMetricsIds,
+      canUsageSort,
+      skillTracesEnabled,
+      skillLinksExist,
+      isPhone,
+      displayTemplate,
+      topicDef,
+    ]);
 
     useEffect(() => {
       return () => resetMetricIds();

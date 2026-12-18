@@ -117,11 +117,7 @@ describe("the Topic column's filter menu", () => {
 
   it("opens from the header and sets the filter", () => {
     mount(
-      <TopicColumnHeader
-        displayName="Topic"
-        projectId="p1"
-        lenses={LENSES}
-      />,
+      <TopicColumnHeader displayName="Topic" projectId="p1" lenses={LENSES} />,
     );
     fireEvent.click(screen.getByRole("button", { name: "Topic column menu" }));
     expect(screen.getByText("What users want")).toBeInTheDocument();
@@ -152,10 +148,12 @@ describe("the Topic column's filter menu", () => {
       `/dashboard/observe/p1/sessions?tab=sessions&topic=want:${REFUND}&topicName=Refund`,
     );
     fireEvent.click(screen.getByRole("button", { name: "Topic column menu" }));
-    expect(
-      screen.getByRole("menuitem", { name: /Refund status/ }),
-    ).toHaveClass("Mui-selected");
-    fireEvent.click(screen.getByRole("menuitem", { name: /Clear topic filter/ }));
+    expect(screen.getByRole("menuitem", { name: /Refund status/ })).toHaveClass(
+      "Mui-selected",
+    );
+    fireEvent.click(
+      screen.getByRole("menuitem", { name: /Clear topic filter/ }),
+    );
     expect(screen.getByTestId("where").textContent).toBe("?tab=sessions");
   });
 
@@ -186,9 +184,7 @@ describe("a row's Topic cell", () => {
     act(() =>
       useTopicLookupStore.setState({
         entries: {
-          "p1:s1": [
-            { lens: "want", topic_id: REFUND, name: "Refund status" },
-          ],
+          "p1:s1": [{ lens: "want", topic_id: REFUND, name: "Refund status" }],
         },
       }),
     );
