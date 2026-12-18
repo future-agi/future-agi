@@ -50,6 +50,7 @@ import {
   resolveConnectionScope,
   resolveOwnerLabel,
 } from "../connection-scope";
+import { resolveTileOwnership } from "../connector-ownership";
 
 // An app not added yet sorts as available whether its cell shows Connect or
 // Ready to connect.
@@ -549,11 +550,18 @@ function ConnectorCard({
                 {data.connectionMethods.length} connection methods
               </MetaPill>
             )}
-          {(connected || isAppConnected(data)) && (
+          {connected || isAppConnected(data) ? (
             <ConnectionScopeBadge
               scope={resolveConnectionScope(data)}
               ownerLabel={resolveOwnerLabel(data)}
             />
+          ) : (
+            (() => {
+              const ownership = resolveTileOwnership(data);
+              return ownership ? (
+                <MetaPill dataCol="ownership">{ownership.tileLabel}</MetaPill>
+              ) : null;
+            })()
           )}
         </Box>
       )}
@@ -816,6 +824,20 @@ function NarrowAppRow({ data, action, canCustomServer, onOpen }) {
             Auth: {auth}
           </Typography>
         )}
+        {!held &&
+          (() => {
+            const ownership = resolveTileOwnership(data);
+            return ownership ? (
+              <Typography
+                typography="s2"
+                color="text.secondary"
+                sx={WRAP_TEXT}
+                data-col="ownership"
+              >
+                Access: {ownership.tileLabel}
+              </Typography>
+            ) : null;
+          })()}
         {tier && (
           <Typography typography="s2" color="text.secondary" sx={WRAP_TEXT}>
             {tier.label}
