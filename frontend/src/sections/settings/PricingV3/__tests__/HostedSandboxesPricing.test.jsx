@@ -82,9 +82,12 @@ describe("Unified Master Pricing V2 constants", () => {
     });
     expect(UNIFIED_PLANS.enterprise).toMatchObject({
       annualTotalUsd: 30000,
+      priceLabel: "Custom",
+      annualPriceLabel: "Custom",
       maxConcurrentSandboxes: 10000,
       traceRetentionDays: 365,
     });
+    expect(UNIFIED_PLANS.enterprise.billingNote).not.toMatch(/30,?000|30K\/yr/i);
     expect(SECURITY_PACK_ADDON.monthlyFeeUsd).toBe(250);
 
     expect(HOSTED_SANDBOX_DIMENSIONS).toHaveLength(4);
