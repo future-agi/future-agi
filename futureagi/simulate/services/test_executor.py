@@ -3,7 +3,9 @@ import contextlib
 import contextvars
 import json
 import os
+import random
 import re
+import time
 import traceback
 from decimal import Decimal
 from functools import partial
@@ -619,7 +621,16 @@ from simulate.utils.verdicts import (
 from tfc.constants.api_calls import FIX_CHECK_RUN_EVAL_SOURCE, APICallStatusChoices
 from tfc.settings.settings import VAPI_INDIAN_PHONE_NUMBER_ID
 from tfc.temporal.drop_in import temporal_activity
-from tfc.utils.evaluation_denials import EvaluationDenied
+from tfc.utils.error_codes import (
+    UsageLimitDeclined,
+    get_error_message,
+    get_usage_error_code,
+)
+from tfc.utils.evaluation_denials import (
+    EvaluationDenied,
+    EvaluationRateLimited,
+    _parse_reset_at,
+)
 from tfc.utils.safe_traceback import sanitized_exception_traceback
 
 try:
@@ -657,6 +668,77 @@ except ImportError:
 
     def log_and_deduct_cost_for_api_request(*args, **kwargs):
         return None
+
+
+_EVAL_RATE_LIMIT_MAX_ATTEMPTS = 3
+_EVAL_RATE_LIMIT_BASE_DELAY_SECONDS = 1.0
+_EVAL_RATE_LIMIT_MAX_BACKOFF_SECONDS = 30.0
+
+
+class SimulateEvalRateLimitedError(Exception):
+    """Transient judge rate-limit refusal; leaves the eval slot pending for retry."""
+
+    def __init__(self, message: str, *, retry_after: float | None = None):
+        super().__init__(message)
+        self.retry_after = retry_after
+
+
+def _is_rate_limit_error(exc: BaseException) -> bool:
+    """Return True only for transient rate-limit refusals (429 / rolling window)."""
+    if isinstance(exc, SimulateEvalRateLimitedError):
+        return True
+    if isinstance(exc, EvaluationDenied):
+        return isinstance(exc, EvaluationRateLimited)
+    if isinstance(exc, (EvalConfigError, MissingEvalInputError)):
+        return False
+    if isinstance(exc, UsageLimitDeclined):
+        return True
+    if getattr(exc, "status_code", None) == 429:
+        return True
+    response = getattr(exc, "response", None)
+    if getattr(response, "status_code", None) == 429:
+        return True
+    if type(exc).__name__ == "RateLimitError":
+        return True
+    return bool(get_usage_error_code(exc) == "RATE_LIMITED")
+
+
+def _extract_rate_limit_retry_after(exc: BaseException) -> float | None:
+    """Extract a bounded positive Retry-After / reset_at hint in seconds, if present."""
+    if isinstance(exc, SimulateEvalRateLimitedError) and exc.retry_after is not None:
+        return exc.retry_after if exc.retry_after > 0 else None
+    if isinstance(exc, EvaluationRateLimited):
+        reset_at = _parse_reset_at(exc.details.get("reset_at"))
+        if reset_at is not None:
+            wait = float((reset_at - timezone.now()).total_seconds())
+            if 0 < wait <= _EVAL_RATE_LIMIT_MAX_BACKOFF_SECONDS:
+                return wait
+    response = getattr(exc, "response", None)
+    headers = getattr(response, "headers", None)
+    if headers is not None and hasattr(headers, "get"):
+        raw = headers.get("retry-after") or headers.get("Retry-After")
+        if raw is not None:
+            try:
+                wait = float(raw)
+            except (TypeError, ValueError):
+                return None
+            if wait > 0:
+                return min(wait, _EVAL_RATE_LIMIT_MAX_BACKOFF_SECONDS)
+    return None
+
+
+def _rate_limit_backoff_seconds(
+    attempt: int, *, retry_after: float | None = None
+) -> float:
+    """Compute bounded exponential backoff with jitter for a rate-limited judge call."""
+    base: float = min(
+        _EVAL_RATE_LIMIT_MAX_BACKOFF_SECONDS,
+        _EVAL_RATE_LIMIT_BASE_DELAY_SECONDS * (2**attempt),
+    )
+    if retry_after is not None and retry_after > 0:
+        base = min(_EVAL_RATE_LIMIT_MAX_BACKOFF_SECONDS, max(base, retry_after))
+    jitter = random.uniform(0.0, min(1.0, base * 0.5))
+    return float(min(_EVAL_RATE_LIMIT_MAX_BACKOFF_SECONDS, base + jitter))
 
 
 class TestExecutor:
@@ -5374,6 +5456,7 @@ class TestExecutor:
             ) and is_harness_run_test(run_test.id)
 
             # Run each evaluation
+            rate_limited_error: SimulateEvalRateLimitedError | None = None
             for eval_config in eval_configs:
                 if effective_reset is not None and not _attempt_matches_locked(
                     call_execution.id, effective_reset
@@ -5435,6 +5518,14 @@ class TestExecutor:
                             f"Successfully ran evaluation {eval_config.name} ({eval_config.id}) "
                             f"on call execution {call_execution.id}"
                         )
+                except SimulateEvalRateLimitedError as rate_limited:
+                    logger.warning(
+                        "simulate_evaluation_loop_rate_limited",
+                        call_execution_id=str(call_execution.id),
+                        eval_config_id=str(eval_config.id),
+                    )
+                    if rate_limited_error is None:
+                        rate_limited_error = rate_limited
                 except EvaluationDenied as denial:
                     logger.warning("simulation_evaluation_denied", code=denial.code)
                 except Exception as e:  # noqa: BLE001 - isolate single-eval failure so remaining configs still grade
@@ -5482,6 +5573,11 @@ class TestExecutor:
                 skip_status_update=skip_status_update,
             )
 
+            if rate_limited_error is not None:
+                raise rate_limited_error
+
+        except SimulateEvalRateLimitedError:
+            raise
         except Exception as e:
             # On error, still try to check completion in case some configs completed
             try:
@@ -6406,37 +6502,89 @@ class TestExecutor:
             payer = top_up_payer(
                 (call_execution.eval_outputs or {}).get(str(eval_config.id))
             )
-            eval_result = run_eval_func(
-                config=config,
-                mappings=updated_mapping,
-                template=eval_template,
-                org=organization,
-                model=eval_config.model,
-                kb_id=resolve_eval_config_kb_id(eval_config),
-                error_localizer=eval_config.error_localizer and not check_run,
-                workspace=call_execution.test_execution.run_test.workspace,
-                source=source,
-                call_context=_call_context,
-                on_billed=partial(
-                    accrue_run_eval_cost,
-                    call_execution.test_execution_id,
-                    **({"top_up_for": payer} if payer else {}),
-                ),
-            )
+            expected_reset = getattr(self, "_eval_expected_reset", None)
+            eval_result = None
+            max_attempts = max(1, _EVAL_RATE_LIMIT_MAX_ATTEMPTS)
+            for attempt in range(max_attempts):
+                if attempt > 0:
+                    from simulate.services.scoring_status import (
+                        _attempt_matches_locked,
+                        mark_eval_progress,
+                    )
 
-            if isinstance(eval_result, str):
-                from tfc.utils.error_codes import get_error_message
-
-                if "insufficient_credits" in eval_result.lower():
-                    raise EvalConfigError(get_error_message("INSUFFICIENT_CREDITS"))
-                if "limit reached" in eval_result.lower():
-                    raise EvalConfigError(get_error_message("RATE_LIMIT_REACHED"))
-                raise EvalConfigError(
-                    "Evaluation failed. Please contact Future AGI support."
-                )
+                    if expected_reset is not None and not _attempt_matches_locked(
+                        call_execution.id, expected_reset
+                    ):
+                        return
+                    if (
+                        isinstance(call_execution, CallExecution)
+                        and call_execution.pk is not None
+                        and not call_execution._state.adding
+                    ):
+                        if expected_reset is not None:
+                            mark_eval_progress(
+                                call_execution, expected_reset=expected_reset
+                            )
+                        else:
+                            mark_eval_progress(call_execution)
+                try:
+                    eval_result = run_eval_func(
+                        config=config,
+                        mappings=updated_mapping,
+                        template=eval_template,
+                        org=organization,
+                        model=eval_config.model,
+                        kb_id=resolve_eval_config_kb_id(eval_config),
+                        error_localizer=eval_config.error_localizer and not check_run,
+                        workspace=call_execution.test_execution.run_test.workspace,
+                        source=source,
+                        call_context=_call_context,
+                        on_billed=partial(
+                            accrue_run_eval_cost,
+                            call_execution.test_execution_id,
+                            **({"top_up_for": payer} if payer else {}),
+                        ),
+                    )
+                    if isinstance(eval_result, str):
+                        if "insufficient_credits" in eval_result.lower():
+                            raise EvalConfigError(
+                                get_error_message("INSUFFICIENT_CREDITS")
+                            )
+                        if "limit reached" in eval_result.lower():
+                            raise SimulateEvalRateLimitedError(
+                                get_error_message("RATE_LIMIT_REACHED")
+                            )
+                        raise EvalConfigError(
+                            "Evaluation failed. Please contact Future AGI support."
+                        )
+                    break
+                except Exception as exc:  # noqa: BLE001 - retry transient rate limits only
+                    if not _is_rate_limit_error(exc):
+                        raise
+                    retry_after = _extract_rate_limit_retry_after(exc)
+                    if attempt + 1 < max_attempts:
+                        delay = _rate_limit_backoff_seconds(
+                            attempt, retry_after=retry_after
+                        )
+                        logger.warning(
+                            "simulate_evaluation_rate_limited_retrying",
+                            call_execution_id=str(call_execution.id),
+                            eval_config_id=str(eval_config.id),
+                            attempt=attempt + 1,
+                            max_attempts=max_attempts,
+                            delay_seconds=round(delay, 3),
+                            error_type=type(exc).__name__,
+                        )
+                        time.sleep(delay)
+                        continue
+                    if isinstance(exc, SimulateEvalRateLimitedError):
+                        raise
+                    raise SimulateEvalRateLimitedError(
+                        get_error_message("RATE_LIMIT_REACHED"),
+                        retry_after=retry_after,
+                    ) from exc
 
             # Store evaluation result
-            expected_reset = getattr(self, "_eval_expected_reset", None)
             if eval_result:
                 from simulate.services.scoring_status import locked_store_eval_row
 
@@ -6516,6 +6664,15 @@ class TestExecutor:
                     eval_config_id=str(eval_config.id),
                 )
 
+        except SimulateEvalRateLimitedError:
+            # Leave the eval slot pending so a retry can grade it once the
+            # rate-limit window clears instead of storing a FAILED verdict.
+            logger.warning(
+                "simulate_evaluation_rate_limited_pending",
+                call_execution_id=str(call_execution.id),
+                eval_config_id=str(eval_config.id),
+            )
+            raise
         except EvaluationDenied as denial:
             record_evaluation_denial(
                 call_execution,
@@ -7210,8 +7367,8 @@ class TestExecutor:
 
 @temporal_activity(
     time_limit=3600,
-    max_retries=0,
-    retry_delay=300,
+    max_retries=3,
+    retry_delay=30,
     queue="tasks_xl",
 )
 def _run_simulate_evaluations_task(
@@ -7254,6 +7411,12 @@ def _run_simulate_evaluations_task(
             **extra_kwargs,
         )
         return True
+    except SimulateEvalRateLimitedError:
+        logger.warning(
+            "simulate_evaluations_task_rate_limited_retry",
+            call_execution_id=str(call_execution_id),
+        )
+        raise
     except Exception as e:
         logger.error(
             f"Error running simulate evaluations for call execution {call_execution_id}: {str(e)}"
