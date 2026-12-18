@@ -6184,11 +6184,16 @@ const TraceFilterPanel = ({
         queryPropertyById[field],
       );
       const allowed = operatorFilter ? ops.filter(operatorFilter) : ops;
-      return allowed.map((op) =>
-        NO_VALUE_OPS.has(op.value) ? { ...op, noValue: true } : op,
-      );
+      return allowed.map((op) => {
+        const named =
+          // The hub reads a value list as Basic and the chips do ("is").
+          valueListWords && LIST_VALUE_WORDS[op.value]
+            ? { ...op, label: LIST_VALUE_WORDS[op.value][0] }
+            : op;
+        return NO_VALUE_OPS.has(op.value) ? { ...named, noValue: true } : named;
+      });
     },
-    [operatorFilter, queryPropertyById],
+    [operatorFilter, queryPropertyById, valueListWords],
   );
 
   // Auto-apply: filters take effect as soon as a value is chosen (debounced),
@@ -6628,6 +6633,8 @@ const TraceFilterPanel = ({
               filterFields={queryFilterFields}
               fieldMap={queryFieldMap}
               getOperators={queryGetOperators}
+              // The hub's design shows its tokens side by side, no AND.
+              showJoiner={!valueListWords}
               onApply={handleQueryTokensChange}
               initialTokens={rows
                 .filter((r) => {

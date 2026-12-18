@@ -81,6 +81,7 @@ export default function LiveTopicTable({
   handoffs,
   askDenied,
   limit,
+  noProblem = null,
 }) {
   const navigate = useNavigate();
   const [sort, setSort] = useState({ key: null, direction: "desc" });
@@ -275,6 +276,27 @@ export default function LiveTopicTable({
               </TableRow>
             );
           })}
+          {/* Where it falls short: the sessions with no problem, so the
+              rows add up to every session, as the bars' last row does. */}
+          {noProblem?.sessions > 0 && (
+            <TableRow
+              data-testid="no-problem-table-row"
+              sx={{ height: ROW_HEIGHT.default }}
+            >
+              <TableCell>
+                <Typography variant="s1" color="text.secondary">
+                  No problem found
+                </Typography>
+              </TableCell>
+              <TableCell sx={{ ...right, color: "text.secondary" }}>
+                {formatCount(noProblem.sessions)}
+              </TableCell>
+              <TableCell sx={{ ...right, color: "text.secondary" }}>
+                {formatPercent(noProblem.share)}
+              </TableCell>
+              <TableCell colSpan={6} />
+            </TableRow>
+          )}
         </TableBody>
       </Table>
     </Box>
@@ -288,4 +310,6 @@ LiveTopicTable.propTypes = {
   handoffs: PropTypes.object.isRequired,
   askDenied: PropTypes.bool,
   limit: PropTypes.number.isRequired,
+  // Where it falls short: {sessions, share} that went fine.
+  noProblem: PropTypes.object,
 };

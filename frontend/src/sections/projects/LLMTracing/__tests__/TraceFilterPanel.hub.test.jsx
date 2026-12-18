@@ -166,6 +166,29 @@ describe("Basic or Query", () => {
     );
   });
 
+  it("reads Query tokens with Basic's words, side by side with no AND", () => {
+    panel({
+      showQueryTab: true,
+      valueListWords: true,
+      currentFilters: [
+        modelRow(["gpt-5.1"]),
+        {
+          field: "latency",
+          fieldName: "Latency",
+          fieldCategory: "system",
+          fieldType: "number",
+          operator: "greater_than",
+          value: "2000",
+        },
+      ],
+    });
+    fireEvent.click(screen.getByRole("tab", { name: "Query" }));
+    expect(screen.getByText(/^Model is gpt-5\.1$/)).toBeVisible();
+    expect(screen.getByText(/^Latency greater than 2000$/)).toBeVisible();
+    expect(screen.queryByText("AND")).toBeNull();
+    expect(screen.queryByText(/equals/)).toBeNull();
+  });
+
   it("opens on Basic where nothing is kept", () => {
     const first = panel({ showQueryTab: true, modeMemoryKey: "hub" });
     fireEvent.click(screen.getByRole("tab", { name: "Query" }));
