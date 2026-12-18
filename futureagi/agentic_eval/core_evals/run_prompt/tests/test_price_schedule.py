@@ -138,6 +138,25 @@ class TestScheduleFile:
         assert GATEWAY_SCHEDULE.is_file(), f"missing {GATEWAY_SCHEDULE}"
         assert copy.read_bytes() == GATEWAY_SCHEDULE.read_bytes()
 
+    def test_schedule_prefix_aliases_match_the_gateways_provider_prefixes(self):
+        # Python reads "google/" and "vertex/" as the gateway files them; the
+        # two hand-kept maps must agree on those entries.
+        import re
+
+        from agentic_eval.core_evals.run_prompt.model_pricing import (
+            _SCHEDULE_PREFIX_ALIASES,
+        )
+
+        go = GATEWAY_SCHEDULE.with_name("provider_prefix.go").read_text()
+        block = re.search(
+            r"providerDBPrefixes = map\[string\]string\{(.*?)\n\}", go, re.S
+        )
+        assert block, "providerDBPrefixes not found"
+        gateway = dict(re.findall(r'"([^"]+)":\s*"([^"]+)"', block.group(1)))
+        assert set(_SCHEDULE_PREFIX_ALIASES) == {"google", "vertex"}
+        for provider, prefix in _SCHEDULE_PREFIX_ALIASES.items():
+            assert gateway.get(provider) == prefix, provider
+
     def test_loaded_schedule_has_nine_keys_of_two_rows(self):
         from agentic_eval.core_evals.run_prompt.model_pricing import _PRICE_SCHEDULE
 
