@@ -349,3 +349,35 @@ def test_extract_provider_refusal_redacts_internal_urls_from_404_body():
     assert "agentcc-gateway.internal" not in msg
     assert "http://" not in msg
     assert "[redacted-url]" in msg
+
+
+def test_raise_for_unmapped_status_404_log_omits_internal_host_port_and_path():
+    from unittest.mock import patch
+
+    import httpx
+
+    from ee.licensing import activation_client
+
+    resp = httpx.Response(
+        404,
+        json={"error": {"message": "not found"}},
+        request=httpx.Request(
+            "POST", "http://agentcc-gateway.internal:8080/v1/chat/completions"
+        ),
+    )
+
+    with patch.object(activation_client.logger, "warning") as mock_warning:
+        with pytest.raises(httpx.HTTPStatusError) as exc_info:
+            activation_client._raise_for_unmapped_status(resp)
+
+    assert exc_info.value.response.status_code == 404
+    assert "agentcc-gateway.internal" not in str(exc_info.value)
+    mock_warning.assert_called_once_with(
+        "managed_gateway_http_error",
+        status_code=404,
+        category="not_found",
+    )
+    rendered = f"{mock_warning.call_args.args!r} {mock_warning.call_args.kwargs!r}"
+    assert "agentcc-gateway.internal" not in rendered
+    assert "8080" not in rendered
+    assert "/v1/chat/completions" not in rendered

@@ -401,7 +401,8 @@ def _raise_for_unmapped_status(
 
     httpx names the request URL in its own message, and callers pass that text
     on to users. The error keeps its type, request and response so retries and
-    diagnostics still read the status; the URL is logged here instead.
+    diagnostics still read the status; internal gateway URL details are omitted
+    from both logs and exception messages.
     """
     import httpx
 
@@ -412,12 +413,19 @@ def _raise_for_unmapped_status(
         request = response.request
     except RuntimeError:
         request = httpx.Request("POST", request_url or "https://gateway.invalid/")
+    category = (
+        "not_found"
+        if status_code == 404
+        else "client_error"
+        if 400 <= status_code < 500
+        else "server_error"
+        if 500 <= status_code < 600
+        else "unexpected_status"
+    )
     logger.warning(
         "managed_gateway_http_error",
         status_code=status_code,
-        host=request.url.host,
-        port=request.url.port,
-        path=request.url.path,
+        category=category,
     )
     detail = (
         f"Managed AI gateway returned HTTP {status_code} (route or model not found)"
