@@ -203,6 +203,94 @@ def test_a_livekit_destination_edit_without_a_provider_moves_the_agent_in_the_li
     assert agent.updated_at > long_ago
 
 
+def _bridge_agent(auth_client):
+    from unittest.mock import patch
+
+    from simulate.tests.test_harness_agent_versions import _preflight
+
+    response = auth_client.post(
+        "/simulate/agent-definitions/create/",
+        {
+            "agent_name": "Bridge in-place agent",
+            "agent_type": "voice",
+            "commit_message": "Initial version",
+            "provider": "livekit_bridge",
+            "description": "Greet callers.",
+            "livekit_agent_name": "dispatch",
+            "livekit_url": "wss://room.example",
+            "livekit_api_key": "initial-example-key",
+            "livekit_api_secret": "initial-example-secret",
+        },
+        format="json",
+    )
+    assert response.status_code == 201
+    agent = AgentDefinition.objects.get(pk=response.json()["agent"]["id"])
+    with patch(NUDGE):
+        assert _preflight(agent.latest_version).status == "passed"
+    return agent
+
+
+def _a_long_time_ago(agent):
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    long_ago = timezone.now() - timedelta(days=30)
+    AgentDefinition.no_workspace_objects.filter(pk=agent.pk).update(updated_at=long_ago)
+    return long_ago
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        {"livekit_max_concurrency": 9},
+        {"livekit_config_json": {"room": "lobby"}},
+        {"livekit_api_key": "rotated-example-key"},
+    ],
+)
+def test_a_partial_in_place_livekit_edit_moves_the_agent_in_the_list(
+    auth_client, values
+):
+    agent = _bridge_agent(auth_client)
+    first = agent.active_version.pk
+    long_ago = _a_long_time_ago(agent)
+
+    # The destination is unchanged, so the edit rewrites the version's provider
+    # row in place and no field of the agent row itself changes.
+    response = edit(auth_client, agent, **values)
+    assert response.status_code == 200
+    agent.refresh_from_db()
+    assert agent.active_version.pk == first
+    assert agent.updated_at > long_ago
+
+
+@pytest.mark.parametrize(
+    "values", [{"vapi_public_key": "public-example-key"}, {"vapi_public_key": None}]
+)
+def test_a_partial_in_place_vapi_public_key_edit_moves_the_agent_in_the_list(
+    auth_client, agent, version, values
+):
+    fresh(auth_client, agent)
+    long_ago = _a_long_time_ago(agent)
+
+    response = edit(auth_client, agent, **values)
+    assert response.status_code == 200
+    agent.refresh_from_db()
+    assert agent.active_version == version
+    assert agent.updated_at > long_ago
+
+
+def test_an_edit_that_writes_nothing_leaves_the_agent_where_it_was(
+    auth_client, agent, version
+):
+    fresh(auth_client, agent)
+    long_ago = _a_long_time_ago(agent)
+
+    response = edit(auth_client, agent)
+    assert response.status_code == 200
+    assert AgentDefinition.no_workspace_objects.get(pk=agent.pk).updated_at == long_ago
+
+
 @pytest.mark.parametrize(
     ("method", "provider", "target"),
     [("put", "bland", "assistant-a"), ("patch", "vapi", "assistant-b")],
