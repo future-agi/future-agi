@@ -2742,11 +2742,10 @@ describe("running a question again", () => {
     });
   });
 
-  it("moves a preset's window to now for a run that read every row", async () => {
+  it("moves a preset's window to now", async () => {
     fakes.askRuns["task-sessions"] = runAsked({
       date_preset: "7D",
       label: "Past 7D · 1 filter",
-      sample_size: null,
     });
     await runAgain();
     expect(fakes.startAskRun).toHaveBeenCalledWith(
@@ -2754,25 +2753,31 @@ describe("running a question again", () => {
         filters: [STATUS, windowItem(presetWindow("7D", NOW))],
         datePreset: "7D",
         label: "Past 7D · 1 filter",
-        sampleSize: null,
+        sampleSize: 1000,
         confirm: false,
       }),
     );
   });
 
-  // The design re-asks the same rows: the same window, filters and sample
-  // size pick the same sample.
-  it("asks a random sample again on the same rows", async () => {
+  // In the hub the design re-asks the same rows: the same window, filters
+  // and sample size pick the same sample.
+  it("asks a random sample again on the same rows in the hub", async () => {
     fakes.askRuns["task-sessions"] = runAsked({
       date_preset: "7D",
       label: "Past 7D · 1 filter",
     });
-    await runAgain();
+    renderAt(
+      `/dashboard/observe/${PROJECT}/ask?run=task-sessions&unit=sessions&tab=sessions`,
+      { hub: true },
+    );
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Run again" }));
+    });
     expect(fakes.startAskRun).toHaveBeenCalledWith(
       expect.objectContaining({
         filters: [STATUS, windowItem(OLD)],
         datePreset: "Custom",
-        label: "Past 7D · 1 filter",
+        label: "Custom range · 1 filter",
         sampleSize: 1000,
         confirm: false,
       }),

@@ -250,7 +250,14 @@ Step.propTypes = {
   children: PropTypes.node,
 };
 
-export default function SetupTopics({ projectId, config, canWrite }) {
+// `autoStart` false (a ?state=empty preview) shows the page as it opens
+// without reading the sample it would start on its own.
+export default function SetupTopics({
+  projectId,
+  config,
+  canWrite,
+  autoStart = true,
+}) {
   const units = unitWords(config);
   const [step, setStep] = useState(0);
   const [unit, setUnit] = useState(config.unit ?? "sessions");
@@ -284,11 +291,11 @@ export default function SetupTopics({ projectId, config, canWrite }) {
   // The page reads a sample once when it opens, for someone who may turn
   // Topics on; the server hands back a preview from the last six hours.
   useEffect(() => {
-    if (!canWrite || started.current) return;
+    if (!canWrite || !autoStart || started.current) return;
     started.current = true;
     run();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [canWrite]);
+  }, [canWrite, autoStart]);
   const data = preview.data;
   const reading =
     start.isPending ||
@@ -670,4 +677,5 @@ SetupTopics.propTypes = {
   projectId: PropTypes.string.isRequired,
   config: PropTypes.object.isRequired,
   canWrite: PropTypes.bool,
+  autoStart: PropTypes.bool,
 };

@@ -132,21 +132,34 @@ describe("a selection on the map", () => {
     });
   });
 
-  it("hands Ask and Reports the units it holds, counted as handed", () => {
+  // The dots are a sample of the selection: each stands for its sessions.
+  // Ask and Reports read the dots handed over and say what they stand for.
+  it("hands Ask and Reports the units it holds, named by the selection they stand for", () => {
     const points = [dot("a"), dot("b")];
     const back = { label: "Back to map", href: "/x", from: "From the map" };
     const ask = mapAskSeed({ points, unit, question: "Q?", back });
     expect(ask).toMatchObject({
       unit: "sessions",
-      label: "Map selection",
+      label: "Map selection of 20 sessions",
       questions: [{ question: "Q?", answerType: "yes_no" }],
       back,
     });
     expect(ask.population.map((row) => row.id)).toEqual(["a", "b"]);
     const report = mapReportSeed({ points, unit, back });
-    expect(report.question).toBe("What do these 2 sessions have in common?");
+    expect(report.question).toBe("What do these 20 sessions have in common?");
+    expect(report.label).toBe("Map selection · 2 of 20 sessions");
     const many = Array.from({ length: 400 }, (_, i) => dot(`d${i}`));
-    expect(mapReportSeed({ points: many, unit }).population).toHaveLength(300);
+    const big = mapReportSeed({ points: many, unit });
+    expect(big.population).toHaveLength(300);
+    expect(big.label).toBe("Map selection · 300 of 4,000 sessions");
+    // Dots that stand for one session each are counted as they are.
+    const single = [dot("x", { sessions: 1 }), dot("y", { sessions: 1 })];
+    expect(mapAskSeed({ points: single, unit, question: "Q?" }).label).toBe(
+      "Map selection",
+    );
+    expect(mapReportSeed({ points: single, unit }).label).toBe(
+      "Map selection · 2 sessions",
+    );
   });
 
   it("asks about a whole topic by its id, not its dots", () => {

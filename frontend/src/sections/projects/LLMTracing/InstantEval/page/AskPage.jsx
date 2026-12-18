@@ -630,10 +630,14 @@ export default function AskPage() {
     // What the person confirmed: the server asks again if it would read more.
     const confirmedRows = confirm ? rerunConfirm?.rows : undefined;
     const asked = run.summary?.scope || {};
-    const again = rerunScope(asked, {
-      label: launches[runId]?.label,
-      window: run.window,
-    });
+    // In the hub a random sample is asked again on the same rows, as the
+    // design re-asks the same sessions.
+    const again = rerunScope(
+      asked,
+      { label: launches[runId]?.label, window: run.window },
+      new Date(),
+      { sameRows: inHub },
+    );
     setRerunConfirm(null);
     setRerunning(true);
     try {
