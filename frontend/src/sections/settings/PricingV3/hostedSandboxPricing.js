@@ -46,7 +46,7 @@ export const UNIFIED_PLANS = Object.freeze({
     annualPriceLabel: "$0",
     billingNote: "Free allowances + 10 one-time signup credits (+10 on card verify). No monthly recurring credits.",
     defaultHardCapLabel: "Credits & allowances only (no surprise charges)",
-    seatsLabel: "$0/seat (unlimited builders & viewers)",
+    seatsLabel: "$0/seat (1 builder + unlimited viewers)",
     workspacesLabel: "1 workspace",
     concurrencyLabel: "20 concurrent sandboxes (1 GPU)",
     maxSessionLabel: "1h max session (15m auto-hibernate)",

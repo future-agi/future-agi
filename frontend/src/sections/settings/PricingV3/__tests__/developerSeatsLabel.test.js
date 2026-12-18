@@ -2,16 +2,17 @@ import { describe, expect, it } from "vitest";
 import { UNIFIED_PLANS } from "../hostedSandboxPricing";
 
 describe("Developer plan seatsLabel copy", () => {
-  it("does not advertise an unenforced 1-builder cap", () => {
+  it("matches the Developer 1-builder limit in ee billing.yaml", () => {
     expect(UNIFIED_PLANS.developer.seatsLabel).toBe(
-      "$0/seat (unlimited builders & viewers)",
+      "$0/seat (1 builder + unlimited viewers)",
     );
-    expect(UNIFIED_PLANS.developer.seatsLabel).not.toMatch(/1\s*builder/i);
   });
 
-  it("keeps consistent unlimited $0/seat copy across all unified plans", () => {
-    for (const plan of Object.values(UNIFIED_PLANS)) {
-      expect(plan.seatsLabel).toBe("$0/seat (unlimited builders & viewers)");
+  it("keeps unlimited builders copy on paid plans", () => {
+    for (const key of ["team", "business", "enterprise"]) {
+      expect(UNIFIED_PLANS[key].seatsLabel).toBe(
+        "$0/seat (unlimited builders & viewers)",
+      );
     }
   });
 });
