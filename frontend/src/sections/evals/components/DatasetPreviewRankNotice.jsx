@@ -179,41 +179,39 @@ export default function DatasetPreviewRankNotice({
       const normalizedConfigId = normalizeId(customEvalConfigId);
       const normalizedProjectId = normalizeId(projectId);
 
-      const resolved = onPromoteToRankedRun
-        ? {
-            evalConfigId: normalizedConfigId,
-            projectId: normalizedProjectId,
-          }
-        : await resolveWorkspaceCustomEvalConfig({
-            customEvalConfigId: normalizedConfigId,
-            templateId: normalizedTemplateId,
-            projectId: normalizedProjectId,
-            datasetName,
-            mapping,
-          });
+      const resolved = await resolveWorkspaceCustomEvalConfig({
+        customEvalConfigId: normalizedConfigId,
+        templateId: normalizedTemplateId,
+        projectId: normalizedProjectId,
+        datasetName,
+        mapping,
+      });
 
       const resolvedEvalConfigId = normalizeId(resolved?.evalConfigId);
       const resolvedProjectId = normalizeId(resolved?.projectId);
 
-      if (onPromoteToRankedRun) {
-        if (!resolvedEvalConfigId && !normalizedTemplateId) {
-          throw createSafePromotionError(
-            "Cannot promote preview to a ranked run without an evaluation template or workspace evaluation config. Open Configure dataset task or Dataset Experiments to attach an evaluator first.",
-          );
-        }
-        const payload = {
-          name: datasetName
-            ? `${datasetName} ranked run`
-            : `Dataset ${datasetId} ranked run`,
-          dataset_id: datasetId,
-          ...(datasetName ? { dataset_name: datasetName } : {}),
-          ...(resolvedProjectId ? { project: resolvedProjectId } : {}),
-          ...(resolvedEvalConfigId ? { evals: [resolvedEvalConfigId] } : {}),
-          ...(mapping && Object.keys(mapping).length > 0
-            ? { column_mapping: mapping }
-            : {}),
-          run_immediately: true,
-        };
+      if (!resolvedEvalConfigId) {
+        throw createSafePromotionError(
+          "Cannot promote preview to a ranked run without a workspace evaluation config. Open Configure dataset task or Dataset Experiments to attach an evaluator first.",
+        );
+      }
+
+      const evals = [resolvedEvalConfigId];
+      const payload = {
+        name: datasetName
+          ? `${datasetName} ranked run`
+          : `Dataset ${datasetId} ranked run`,
+        dataset_id: datasetId,
+        ...(datasetName ? { dataset_name: datasetName } : {}),
+        ...(resolvedProjectId ? { project: resolvedProjectId } : {}),
+        evals,
+        ...(mapping && Object.keys(mapping).length > 0
+          ? { column_mapping: mapping }
+          : {}),
+        run_immediately: true,
+      };
+
+      if (typeof onPromoteToRankedRun === "function") {
         const created = await onPromoteToRankedRun({
           ...payload,
           templateId: normalizedTemplateId,
@@ -235,30 +233,6 @@ export default function DatasetPreviewRankNotice({
           previewScore,
         });
       } else {
-        if (!resolvedEvalConfigId) {
-          throw createSafePromotionError(
-            "Cannot promote preview to a ranked run without a workspace evaluation config. Open Configure dataset task or Dataset Experiments to attach an evaluator first.",
-          );
-        }
-        const evals = [resolvedEvalConfigId];
-        const payload = {
-          name: datasetName
-            ? `${datasetName} ranked run`
-            : `Dataset ${datasetId} ranked run`,
-          dataset_id: datasetId,
-          ...(datasetName ? { dataset_name: datasetName } : {}),
-          ...(resolvedProjectId ? { project: resolvedProjectId } : {}),
-          evals,
-          ...(mapping && Object.keys(mapping).length > 0
-            ? { column_mapping: mapping }
-            : {}),
-          run_immediately: true,
-        };
-        if (!Array.isArray(payload.evals) || payload.evals.length === 0) {
-          throw createSafePromotionError(
-            "Cannot promote preview to a ranked run without a workspace evaluation config. Open Configure dataset task or Dataset Experiments to attach an evaluator first.",
-          );
-        }
         const resp = await axios.post(EVAL_TASK_DATASET_SOURCE_URL, payload);
         if (resp?.data?.status === false) {
           throw new Error("Could not create a persisted ranked run.");
