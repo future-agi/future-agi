@@ -3143,6 +3143,47 @@ export interface AgentccBlocklistApi {
   readonly updated_at?: string;
 }
 
+export type CapDailyLevelApiKind =
+  (typeof CapDailyLevelApiKind)[keyof typeof CapDailyLevelApiKind];
+
+export const CapDailyLevelApiKind = {
+  agent: "agent",
+  key: "key",
+} as const;
+
+export interface CapDailyLevelApi {
+  /**
+   * agent:<id> or key_id:<id>.
+   * @minLength 1
+   */
+  level: string;
+  kind: CapDailyLevelApiKind;
+  /** The saved config's daily limit in micro-USD; null when the level is no longer configured. */
+  limit_micros: number;
+  /** Model spend the cap admitted on the day, in micro-USD. */
+  admitted_micros: number;
+  /** Spend held by requests still in flight, in micro-USD. */
+  held_micros: number;
+  /** @minLength 1 */
+  activated_at: string;
+  /** Calls this org's request log shows refused at this level (org_budget_exceeded) on the UTC day. */
+  refusals: number;
+  /** @minLength 1 */
+  last_refusal_at: string;
+}
+
+export interface CapDailyResponseApi {
+  /**
+   * The UTC day, YYYY-MM-DD.
+   * @minLength 1
+   */
+  day: string;
+  enabled: boolean;
+  /** The saved policy revision; 0 when none. */
+  revision: number;
+  levels: CapDailyLevelApi[];
+}
+
 export type ConnectorAddRequestApiMode =
   (typeof ConnectorAddRequestApiMode)[keyof typeof ConnectorAddRequestApiMode];
 
@@ -4573,6 +4614,685 @@ export interface MCPRegistryDeleteResultApi {
 export interface MCPRegistryDeleteResponseApi {
   status: boolean;
   result: MCPRegistryDeleteResultApi;
+}
+
+export interface MCPCredentialApi {
+  id: string;
+  /** @minLength 1 */
+  server_id: string;
+  /** @minLength 1 */
+  scope: string;
+  /** @minLength 1 */
+  kind: string;
+  header_name: string;
+  /** The header, query parameter or URL variable the key goes in. */
+  name: string;
+  /** @minLength 1 */
+  status: string;
+  version: number;
+  label: string;
+  created_at: string;
+  rotated_at: string;
+  last_used_at: string;
+  has_value: boolean;
+  /**
+   * Where the key goes: header, query or url_variable.
+   * @minLength 1
+   */
+  in: string;
+}
+
+export interface MCPCredentialListResponseApi {
+  count: number;
+  /** @minLength 1 */
+  next: string;
+  /** @minLength 1 */
+  previous: string;
+  total_pages: number;
+  current_page: number;
+  results: MCPCredentialApi[];
+}
+
+export type MCPCredentialCreateRequestApiKind =
+  (typeof MCPCredentialCreateRequestApiKind)[keyof typeof MCPCredentialCreateRequestApiKind];
+
+export const MCPCredentialCreateRequestApiKind = {
+  bearer: "bearer",
+  api_key: "api_key",
+} as const;
+
+export type MCPCredentialCreateRequestApiScope =
+  (typeof MCPCredentialCreateRequestApiScope)[keyof typeof MCPCredentialCreateRequestApiScope];
+
+export const MCPCredentialCreateRequestApiScope = {
+  shared: "shared",
+} as const;
+
+/**
+ * Where the key goes: header (the default), query or url_variable.
+ */
+export type MCPCredentialCreateRequestApiIn =
+  (typeof MCPCredentialCreateRequestApiIn)[keyof typeof MCPCredentialCreateRequestApiIn];
+
+export const MCPCredentialCreateRequestApiIn = {
+  header: "header",
+  query: "query",
+  url_variable: "url_variable",
+} as const;
+
+export interface MCPCredentialCreateRequestApi {
+  /**
+   * @minLength 1
+   * @maxLength 64
+   */
+  server_id: string;
+  kind: MCPCredentialCreateRequestApiKind;
+  /**
+   * @minLength 1
+   * @maxLength 8192
+   */
+  value: string;
+  /** @maxLength 128 */
+  header_name?: string;
+  /** @maxLength 255 */
+  label?: string;
+  scope?: MCPCredentialCreateRequestApiScope;
+  /** Where the key goes: header (the default), query or url_variable. */
+  in?: MCPCredentialCreateRequestApiIn;
+  /**
+   * The header, query parameter or URL variable the key goes in.
+   * @minLength 1
+   * @maxLength 128
+   */
+  name?: string;
+}
+
+export interface MCPCredentialWriteResultApi {
+  id: string;
+  /** @minLength 1 */
+  server_id: string;
+  /** @minLength 1 */
+  scope: string;
+  /** @minLength 1 */
+  kind: string;
+  header_name: string;
+  /** The header, query parameter or URL variable the key goes in. */
+  name: string;
+  /** @minLength 1 */
+  status: string;
+  version: number;
+  label: string;
+  created_at: string;
+  rotated_at: string;
+  last_used_at: string;
+  has_value: boolean;
+  gateway_synced: boolean;
+  /**
+   * Where the key goes: header, query or url_variable.
+   * @minLength 1
+   */
+  in: string;
+}
+
+export interface MCPCredentialResponseApi {
+  status: boolean;
+  result: MCPCredentialWriteResultApi;
+}
+
+/**
+ * Where the key goes: header (the default), query or url_variable.
+ */
+export type MCPCredentialRotateRequestApiIn =
+  (typeof MCPCredentialRotateRequestApiIn)[keyof typeof MCPCredentialRotateRequestApiIn];
+
+export const MCPCredentialRotateRequestApiIn = {
+  header: "header",
+  query: "query",
+  url_variable: "url_variable",
+} as const;
+
+export interface MCPCredentialRotateRequestApi {
+  /**
+   * @minLength 1
+   * @maxLength 8192
+   */
+  value: string;
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  header_name?: string;
+  /** Where the key goes: header (the default), query or url_variable. */
+  in?: MCPCredentialRotateRequestApiIn;
+  /**
+   * The header, query parameter or URL variable the key goes in.
+   * @minLength 1
+   * @maxLength 128
+   */
+  name?: string;
+}
+
+export interface MCPUseManagedResultApi {
+  /** @minLength 1 */
+  server_id: string;
+  version: number;
+  revoked: string[];
+  gateway_synced: boolean;
+}
+
+export interface MCPUseManagedResponseApi {
+  status: boolean;
+  result: MCPUseManagedResultApi;
+}
+
+export type MCPProbeRequestApiTransport =
+  (typeof MCPProbeRequestApiTransport)[keyof typeof MCPProbeRequestApiTransport];
+
+export const MCPProbeRequestApiTransport = {
+  http: "http",
+  sse: "sse",
+} as const;
+
+export type MCPProbeAuthApiType =
+  (typeof MCPProbeAuthApiType)[keyof typeof MCPProbeAuthApiType];
+
+export const MCPProbeAuthApiType = {
+  bearer: "bearer",
+  api_key: "api_key",
+} as const;
+
+export interface MCPProbeAuthApi {
+  type: MCPProbeAuthApiType;
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  header?: string;
+  /**
+   * @minLength 1
+   * @maxLength 8192
+   */
+  value: string;
+}
+
+export interface MCPProbeRequestApi {
+  /**
+   * @minLength 1
+   * @maxLength 2048
+   */
+  url: string;
+  transport?: MCPProbeRequestApiTransport;
+  credential_id?: string;
+  auth?: MCPProbeAuthApi;
+}
+
+export interface MCPProbeServerInfoApi {
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  title?: string;
+  /** @minLength 1 */
+  version?: string;
+}
+
+export interface MCPProbeResultApi {
+  ok: boolean;
+  /** @minLength 1 */
+  era?: string;
+  server_info?: MCPProbeServerInfoApi;
+  /** @minimum 0 */
+  tool_count?: number;
+  /** @minLength 1 */
+  tools_hash?: string;
+  /** @minimum 0 */
+  latency_ms: number;
+  /** @minLength 1 */
+  error: string;
+}
+
+export interface MCPProbeResponseApi {
+  status: boolean;
+  result: MCPProbeResultApi;
+}
+
+/**
+ * changed: the definition differs from the accepted one; new: the server added the tool after its tools were accepted.
+ */
+export type MCPRevisionApiReason =
+  (typeof MCPRevisionApiReason)[keyof typeof MCPRevisionApiReason];
+
+export const MCPRevisionApiReason = {
+  changed: "changed",
+  new: "new",
+} as const;
+
+export type MCPRevisionApiStatus =
+  (typeof MCPRevisionApiStatus)[keyof typeof MCPRevisionApiStatus];
+
+export const MCPRevisionApiStatus = {
+  pending: "pending",
+  approved: "approved",
+  rejected: "rejected",
+  superseded: "superseded",
+} as const;
+
+/**
+ * Any valid JSON value.
+ */
+export type MCPRevisionDiffApiBefore = { [key: string]: unknown };
+
+/**
+ * Any valid JSON value.
+ */
+export type MCPRevisionDiffApiAfter = { [key: string]: unknown };
+
+export interface MCPRevisionDiffApi {
+  /** @minLength 1 */
+  field: string;
+  /** Any valid JSON value. */
+  before?: MCPRevisionDiffApiBefore;
+  /** Any valid JSON value. */
+  after?: MCPRevisionDiffApiAfter;
+}
+
+export type MCPRevisionApiDefinition = { [key: string]: string };
+
+export type MCPRevisionApiPreviousDefinition = { [key: string]: string };
+
+export interface MCPRevisionApi {
+  id: number;
+  /** @minLength 1 */
+  server_id: string;
+  /** @minLength 1 */
+  tool: string;
+  /**
+   * The sha256 of the tool's canonical definition.
+   * @minLength 1
+   */
+  revision: string;
+  /**
+   * The accepted revision this one would replace.
+   * @minLength 1
+   */
+  previous_revision: string;
+  /** changed: the definition differs from the accepted one; new: the server added the tool after its tools were accepted. */
+  reason: MCPRevisionApiReason;
+  status: MCPRevisionApiStatus;
+  definition: MCPRevisionApiDefinition;
+  previous_definition: MCPRevisionApiPreviousDefinition;
+  diff: MCPRevisionDiffApi[];
+  first_seen_at: string;
+  /** @minLength 1 */
+  decided_by: string;
+  decided_at: string;
+}
+
+export type MCPRevisionListResultApiWarningsItem = { [key: string]: string };
+
+export interface MCPRevisionListResultApi {
+  revisions: MCPRevisionApi[];
+  /** Whether the inventory refresh and any saved baseline were confirmed by the gateway. */
+  gateway_synced: boolean;
+  warnings?: MCPRevisionListResultApiWarningsItem[];
+}
+
+export interface MCPRevisionListResponseApi {
+  status: boolean;
+  result: MCPRevisionListResultApi;
+}
+
+export interface MCPRevisionApproveBaselineRequestApi {
+  /**
+   * @minLength 1
+   * @maxLength 64
+   */
+  server_id: string;
+}
+
+export interface MCPRevisionBaselineResultApi {
+  /** @minLength 1 */
+  server_id: string;
+  approved: MCPRevisionApi[];
+  version: number;
+  gateway_synced: boolean;
+}
+
+export interface MCPRevisionBaselineResponseApi {
+  status: boolean;
+  result: MCPRevisionBaselineResultApi;
+}
+
+/**
+ * changed: the definition differs from the accepted one; new: the server added the tool after its tools were accepted.
+ */
+export type MCPRevisionDecisionResultApiReason =
+  (typeof MCPRevisionDecisionResultApiReason)[keyof typeof MCPRevisionDecisionResultApiReason];
+
+export const MCPRevisionDecisionResultApiReason = {
+  changed: "changed",
+  new: "new",
+} as const;
+
+export type MCPRevisionDecisionResultApiStatus =
+  (typeof MCPRevisionDecisionResultApiStatus)[keyof typeof MCPRevisionDecisionResultApiStatus];
+
+export const MCPRevisionDecisionResultApiStatus = {
+  pending: "pending",
+  approved: "approved",
+  rejected: "rejected",
+  superseded: "superseded",
+} as const;
+
+export type MCPRevisionDecisionResultApiDefinition = { [key: string]: string };
+
+export type MCPRevisionDecisionResultApiPreviousDefinition = {
+  [key: string]: string;
+};
+
+export interface MCPRevisionDecisionResultApi {
+  id: number;
+  /** @minLength 1 */
+  server_id: string;
+  /** @minLength 1 */
+  tool: string;
+  /**
+   * The sha256 of the tool's canonical definition.
+   * @minLength 1
+   */
+  revision: string;
+  /**
+   * The accepted revision this one would replace.
+   * @minLength 1
+   */
+  previous_revision: string;
+  /** changed: the definition differs from the accepted one; new: the server added the tool after its tools were accepted. */
+  reason: MCPRevisionDecisionResultApiReason;
+  status: MCPRevisionDecisionResultApiStatus;
+  definition: MCPRevisionDecisionResultApiDefinition;
+  previous_definition: MCPRevisionDecisionResultApiPreviousDefinition;
+  diff: MCPRevisionDiffApi[];
+  first_seen_at: string;
+  /** @minLength 1 */
+  decided_by: string;
+  decided_at: string;
+  version?: number;
+  gateway_synced?: boolean;
+}
+
+export interface MCPRevisionDecisionResponseApi {
+  status: boolean;
+  result: MCPRevisionDecisionResultApi;
+}
+
+export interface MCPRunGuardStateApi {
+  /** @minLength 1 */
+  org_id: string;
+  /** @minLength 1 */
+  run_id: string;
+  stopped: boolean;
+  stop_reason: string;
+  calls: number;
+  max_calls: number;
+  on_breach: string;
+  paused: boolean;
+}
+
+export interface MCPRunStopRequestApi {
+  /**
+   * @minLength 1
+   * @pattern ^[A-Za-z0-9_.:-]{1,64}$
+   */
+  reason?: string;
+}
+
+export type AgentccToolCallApiGuardrail = { [key: string]: unknown };
+
+export type AgentccToolCallApiEvidence = { [key: string]: unknown };
+
+export interface AgentccToolCallApi {
+  readonly id?: number;
+  readonly organization?: string;
+  /** @minLength 1 */
+  readonly event_id?: string;
+  /** @minLength 1 */
+  readonly tool_call_id?: string;
+  /** @minLength 1 */
+  readonly request_id?: string;
+  /** @minLength 1 */
+  readonly generation_id?: string;
+  readonly ts_ms?: number;
+  readonly started_at?: string;
+  /** @minLength 1 */
+  readonly api_key_id?: string;
+  /** @minLength 1 */
+  readonly principal_kind?: string;
+  /** @minLength 1 */
+  readonly user_id?: string;
+  /** @minLength 1 */
+  readonly client_id?: string;
+  /** @minLength 1 */
+  readonly virtual_server_id?: string;
+  /** @minLength 1 */
+  readonly server_id?: string;
+  /** @minLength 1 */
+  readonly tool?: string;
+  /** @minLength 1 */
+  readonly upstream_tool?: string;
+  /** @minLength 1 */
+  readonly tool_revision?: string;
+  /** @minLength 1 */
+  readonly via?: string;
+  /** @minLength 1 */
+  readonly era?: string;
+  /** @minLength 1 */
+  readonly protocol_version?: string;
+  /** @minLength 1 */
+  readonly session_hash?: string;
+  /** @minLength 1 */
+  readonly agent_framework?: string;
+  /** @minLength 1 */
+  readonly agent_id?: string;
+  /** @minLength 1 */
+  readonly agent_version?: string;
+  /** @minLength 1 */
+  readonly agent_run_id?: string;
+  /** @minLength 1 */
+  readonly agent_parent_run_id?: string;
+  /** @minLength 1 */
+  readonly agent_root_run_id?: string;
+  /** @minLength 1 */
+  readonly agent_task_id?: string;
+  /** @minLength 1 */
+  readonly agent_trace_id?: string;
+  /** @minLength 1 */
+  readonly agent_workflow?: string;
+  /** @minLength 1 */
+  readonly agent_step?: string;
+  readonly agent_turn?: number;
+  /** @minLength 1 */
+  readonly agent_identity_source?: string;
+  /** @minLength 1 */
+  readonly session_id?: string;
+  /** @minLength 1 */
+  readonly outcome?: string;
+  /** @minLength 1 */
+  readonly denied_by?: string;
+  readonly is_error?: boolean;
+  /** @minLength 1 */
+  readonly error_class?: string;
+  /** @minLength 1 */
+  readonly error_origin?: string;
+  /** @minLength 1 */
+  readonly error_code?: string;
+  /** @minLength 1 */
+  readonly error_message?: string;
+  /** @minLength 1 */
+  readonly approval_id?: string;
+  readonly guardrail?: AgentccToolCallApiGuardrail;
+  readonly latency_ms?: number;
+  readonly upstream_latency_ms?: number;
+  readonly gateway_overhead_ms?: number;
+  readonly bytes_in?: number;
+  readonly bytes_out?: number;
+  /** @minLength 1 */
+  readonly billing_mode?: string;
+  /** @minLength 1 */
+  readonly credential_type?: string;
+  /** @minLength 1 */
+  readonly credential_source?: string;
+  /** @minLength 1 */
+  readonly fallback_from?: string;
+  readonly upstream_cost_micros?: number;
+  readonly billed_cost_micros?: number;
+  readonly markup_micros?: number;
+  readonly markup_bps?: number;
+  /** @minLength 1 */
+  readonly cost_source?: string;
+  readonly usage_estimated?: boolean;
+  readonly dispatched?: boolean;
+  /** @minLength 1 */
+  readonly budget_scope?: string;
+  /** @minLength 1 */
+  readonly content_mode?: string;
+  readonly evidence?: AgentccToolCallApiEvidence;
+  readonly outcomes?: string;
+}
+
+export interface AgentccToolCallListResponseApi {
+  /** @minLength 1 */
+  next: string;
+  /** @minLength 1 */
+  previous: string;
+  results: AgentccToolCallApi[];
+}
+
+export interface AgentccToolCallExportResponseApi {
+  /** @minLength 1 */
+  detail?: string;
+}
+
+export type AgentccToolCallDetailApiGuardrail = { [key: string]: unknown };
+
+export type AgentccToolCallDetailApiEvidence = { [key: string]: unknown };
+
+export type AgentccToolCallDetailApiArguments = { [key: string]: unknown };
+
+export type AgentccToolCallDetailApiResult = { [key: string]: unknown };
+
+export interface AgentccToolCallDetailApi {
+  readonly id?: number;
+  readonly organization?: string;
+  /** @minLength 1 */
+  readonly event_id?: string;
+  /** @minLength 1 */
+  readonly tool_call_id?: string;
+  /** @minLength 1 */
+  readonly request_id?: string;
+  /** @minLength 1 */
+  readonly generation_id?: string;
+  readonly ts_ms?: number;
+  readonly started_at?: string;
+  /** @minLength 1 */
+  readonly api_key_id?: string;
+  /** @minLength 1 */
+  readonly principal_kind?: string;
+  /** @minLength 1 */
+  readonly user_id?: string;
+  /** @minLength 1 */
+  readonly client_id?: string;
+  /** @minLength 1 */
+  readonly virtual_server_id?: string;
+  /** @minLength 1 */
+  readonly server_id?: string;
+  /** @minLength 1 */
+  readonly tool?: string;
+  /** @minLength 1 */
+  readonly upstream_tool?: string;
+  /** @minLength 1 */
+  readonly tool_revision?: string;
+  /** @minLength 1 */
+  readonly via?: string;
+  /** @minLength 1 */
+  readonly era?: string;
+  /** @minLength 1 */
+  readonly protocol_version?: string;
+  /** @minLength 1 */
+  readonly session_hash?: string;
+  /** @minLength 1 */
+  readonly agent_framework?: string;
+  /** @minLength 1 */
+  readonly agent_id?: string;
+  /** @minLength 1 */
+  readonly agent_version?: string;
+  /** @minLength 1 */
+  readonly agent_run_id?: string;
+  /** @minLength 1 */
+  readonly agent_parent_run_id?: string;
+  /** @minLength 1 */
+  readonly agent_root_run_id?: string;
+  /** @minLength 1 */
+  readonly agent_task_id?: string;
+  /** @minLength 1 */
+  readonly agent_trace_id?: string;
+  /** @minLength 1 */
+  readonly agent_workflow?: string;
+  /** @minLength 1 */
+  readonly agent_step?: string;
+  readonly agent_turn?: number;
+  /** @minLength 1 */
+  readonly agent_identity_source?: string;
+  /** @minLength 1 */
+  readonly session_id?: string;
+  /** @minLength 1 */
+  readonly outcome?: string;
+  /** @minLength 1 */
+  readonly denied_by?: string;
+  readonly is_error?: boolean;
+  /** @minLength 1 */
+  readonly error_class?: string;
+  /** @minLength 1 */
+  readonly error_origin?: string;
+  /** @minLength 1 */
+  readonly error_code?: string;
+  /** @minLength 1 */
+  readonly error_message?: string;
+  /** @minLength 1 */
+  readonly approval_id?: string;
+  readonly guardrail?: AgentccToolCallDetailApiGuardrail;
+  readonly latency_ms?: number;
+  readonly upstream_latency_ms?: number;
+  readonly gateway_overhead_ms?: number;
+  readonly bytes_in?: number;
+  readonly bytes_out?: number;
+  /** @minLength 1 */
+  readonly billing_mode?: string;
+  /** @minLength 1 */
+  readonly credential_type?: string;
+  /** @minLength 1 */
+  readonly credential_source?: string;
+  /** @minLength 1 */
+  readonly fallback_from?: string;
+  readonly upstream_cost_micros?: number;
+  readonly billed_cost_micros?: number;
+  readonly markup_micros?: number;
+  readonly markup_bps?: number;
+  /** @minLength 1 */
+  readonly cost_source?: string;
+  readonly usage_estimated?: boolean;
+  readonly dispatched?: boolean;
+  /** @minLength 1 */
+  readonly budget_scope?: string;
+  /** @minLength 1 */
+  readonly content_mode?: string;
+  readonly evidence?: AgentccToolCallDetailApiEvidence;
+  readonly outcomes?: string;
+  readonly arguments?: AgentccToolCallDetailApiArguments;
+  readonly result?: AgentccToolCallDetailApiResult;
+}
+
+export interface AgentccToolCallDetailResponseApi {
+  status: boolean;
+  result: AgentccToolCallDetailApi;
 }
 
 export type AgentccOrgConfigApiGuardrails = { [key: string]: unknown };
@@ -10748,6 +11468,38 @@ export interface CustomAIModelDefaultMetricRequestApi {
   metric_id: string;
 }
 
+export interface CustomAIModelPriceApi {
+  id: string;
+  effective_from: string;
+  input_token_cost: number;
+  output_token_cost: number;
+  cache_read_token_cost: number;
+  cache_write_token_cost: number;
+  reasoning_token_cost: number;
+  created_at: string;
+}
+
+export interface CustomAIModelPriceListResponseApi {
+  status: boolean;
+  result: CustomAIModelPriceApi[];
+}
+
+export interface CustomAIModelPriceRequestApi {
+  effective_from: string;
+  input_token_cost: number;
+  output_token_cost: number;
+  cache_read_token_cost?: number;
+  cache_write_token_cost?: number;
+  reasoning_token_cost?: number;
+  /** A price dated more than a few minutes in the past is refused unless this is true. A backdated price never changes stored span costs; it only prices spans that arrive late with a start time inside the backdated window. */
+  late_spans_only?: boolean;
+}
+
+export interface CustomAIModelPriceResponseApi {
+  status: boolean;
+  result: CustomAIModelPriceApi;
+}
+
 export interface FolderItemApi {
   id: string;
   /** @minLength 1 */
@@ -13871,6 +14623,63 @@ export interface ReviewWriteApi {
   undo?: string;
 }
 
+export type DatasetTransferRequestApiMode =
+  (typeof DatasetTransferRequestApiMode)[keyof typeof DatasetTransferRequestApiMode];
+
+export const DatasetTransferRequestApiMode = {
+  copy: "copy",
+  move: "move",
+} as const;
+
+export interface DatasetTransferRequestApi {
+  to_workspace_id: string;
+  mode: DatasetTransferRequestApiMode;
+  /**
+   * @minLength 1
+   * @maxLength 2000
+   */
+  new_dataset_name?: string;
+  dry_run?: boolean;
+}
+
+export type DatasetTransferResultApiMode =
+  (typeof DatasetTransferResultApiMode)[keyof typeof DatasetTransferResultApiMode];
+
+export const DatasetTransferResultApiMode = {
+  copy: "copy",
+  move: "move",
+} as const;
+
+export interface DatasetTransferWorkspaceApi {
+  id: string;
+  /** @minLength 1 */
+  name: string;
+}
+
+export interface DatasetTransferPlanApi {
+  rows: number;
+  columns: number;
+  columns_left_out: number;
+  leaves_folder: boolean;
+}
+
+export interface DatasetTransferResultApi {
+  mode: DatasetTransferResultApiMode;
+  dry_run: boolean;
+  source_dataset_id: string;
+  dataset_id: string;
+  /** @minLength 1 */
+  dataset_name: string;
+  from_workspace: DatasetTransferWorkspaceApi;
+  to_workspace: DatasetTransferWorkspaceApi;
+  plan: DatasetTransferPlanApi;
+}
+
+export interface DatasetTransferResponseApi {
+  status: boolean;
+  result: DatasetTransferResultApi;
+}
+
 /**
  * Any valid JSON value.
  */
@@ -14587,11 +15396,23 @@ export interface DatasetCellDataResponseApi {
   result: DatasetCellDataResponseApiResult;
 }
 
+export type DatasetNameItemApiEnvironment = {
+  [key: string]: { [key: string]: unknown };
+};
+
 export interface DatasetNameItemApi {
   dataset_id: string;
   /** @minLength 1 */
   name: string;
   model_type?: string;
+  row_count?: number;
+  /** @minLength 1 */
+  kind?: string;
+  environment?: DatasetNameItemApiEnvironment;
+  /** Legacy SDK alias */
+  datasetId?: string;
+  /** Legacy SDK alias */
+  modelType?: string;
 }
 
 export interface DatasetNamesResultApi {
@@ -15967,6 +16788,259 @@ export interface CompositeEvalCreateResponseApi {
   result: CompositeEvalCreateResponseResultApi;
 }
 
+export type DagCreateRequestApiOutputType =
+  (typeof DagCreateRequestApiOutputType)[keyof typeof DagCreateRequestApiOutputType];
+
+export const DagCreateRequestApiOutputType = {
+  score: "score",
+  pass_fail: "pass_fail",
+} as const;
+
+export type DagCreateRequestApiDag = { [key: string]: unknown };
+
+export type DagCreateRequestApiMapping = { [key: string]: string };
+
+export interface DagCreateRequestApi {
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  name: string;
+  /** @maxLength 1000 */
+  description?: string;
+  output_type?: DagCreateRequestApiOutputType;
+  /**
+   * @minimum 0
+   * @maximum 1
+   */
+  pass_threshold?: number;
+  dag: DagCreateRequestApiDag;
+  mapping?: DagCreateRequestApiMapping;
+  /** @maxLength 255 */
+  model?: string;
+}
+
+export interface DagCreatedApi {
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  eval_type: string;
+  /** @minLength 1 */
+  version: string;
+}
+
+export interface DagCreateResponseApi {
+  result: DagCreatedApi;
+}
+
+export interface DagErrorResponseApi {
+  status?: boolean;
+  /** @minLength 1 */
+  type?: string;
+  /** @minLength 1 */
+  code?: string;
+  /** @minLength 1 */
+  detail?: string;
+  errors: string[];
+  /** @minLength 1 */
+  error?: string;
+}
+
+export type RemoteAuthApiKind =
+  (typeof RemoteAuthApiKind)[keyof typeof RemoteAuthApiKind];
+
+export const RemoteAuthApiKind = {
+  none: "none",
+  hmac: "hmac",
+  bearer: "bearer",
+  oauth: "oauth",
+  header: "header",
+} as const;
+
+export type RemoteAuthApiOauth = { [key: string]: string };
+
+export interface RemoteAuthApi {
+  kind?: RemoteAuthApiKind;
+  /**
+   * @minLength 16
+   * @maxLength 8192
+   */
+  token?: string;
+  /**
+   * @minLength 1
+   * @maxLength 100
+   * @pattern ^[A-Za-z0-9-]+$
+   */
+  header_name?: string;
+  oauth?: RemoteAuthApiOauth;
+}
+
+export type RemoteOutputApiType =
+  (typeof RemoteOutputApiType)[keyof typeof RemoteOutputApiType];
+
+export const RemoteOutputApiType = {
+  score: "score",
+  pass_fail: "pass_fail",
+  choice: "choice",
+} as const;
+
+export type RemoteOutputApiChoicesItem = { [key: string]: string };
+
+export interface RemoteOutputApi {
+  type?: RemoteOutputApiType;
+  /**
+   * @minLength 1
+   * @maxLength 200
+   */
+  score_field?: string;
+  /** @maxLength 200 */
+  reason_field?: string;
+  /** @maxItems 100 */
+  choices?: RemoteOutputApiChoicesItem[];
+}
+
+export type RemoteDefinitionApiRetryOnItem =
+  (typeof RemoteDefinitionApiRetryOnItem)[keyof typeof RemoteDefinitionApiRetryOnItem];
+
+export const RemoteDefinitionApiRetryOnItem = {
+  NUMBER_429: "429",
+  "5xx": "5xx",
+  timeout: "timeout",
+} as const;
+
+export type RemoteDefinitionApiSend =
+  (typeof RemoteDefinitionApiSend)[keyof typeof RemoteDefinitionApiSend];
+
+export const RemoteDefinitionApiSend = {
+  row: "row",
+  trace: "trace",
+} as const;
+
+export type RemoteDefinitionApiMapping = { [key: string]: string };
+
+export interface RemoteDefinitionApi {
+  /**
+   * @minLength 1
+   * @maxLength 2048
+   */
+  url: string;
+  auth?: RemoteAuthApi;
+  mapping?: RemoteDefinitionApiMapping;
+  output?: RemoteOutputApi;
+  /**
+   * @minimum 5000
+   * @maximum 30000
+   */
+  timeout_ms?: number;
+  /**
+   * @minimum 0
+   * @maximum 3
+   */
+  retries?: number;
+  retry_on?: RemoteDefinitionApiRetryOnItem[];
+  /**
+   * @minimum 1
+   * @maximum 8
+   */
+  calls_at_a_time?: number;
+  send?: RemoteDefinitionApiSend;
+}
+
+export interface RemoteSaveApi {
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  name?: string;
+  /** @maxLength 1000 */
+  description?: string;
+  remote?: RemoteDefinitionApi;
+  /**
+   * @minimum 0
+   * @maximum 1
+   */
+  pass_threshold?: number;
+  rotate_secret?: boolean;
+}
+
+export type RemotePublicAuthApiOauth = { [key: string]: string };
+
+export interface RemotePublicAuthApi {
+  /** @minLength 1 */
+  kind: string;
+  /** @minLength 1 */
+  header_name?: string;
+  /** @minLength 1 */
+  token_last4?: string;
+  client_secret_set?: boolean;
+  /** @minLength 1 */
+  previous_valid_until?: string;
+  oauth?: RemotePublicAuthApiOauth;
+}
+
+export type RemotePublicDefinitionApiMapping = { [key: string]: string };
+
+export type RemotePublicDefinitionApiOutput = { [key: string]: string };
+
+export interface RemotePublicDefinitionApi {
+  /** @minLength 1 */
+  url: string;
+  auth: RemotePublicAuthApi;
+  mapping: RemotePublicDefinitionApiMapping;
+  output: RemotePublicDefinitionApiOutput;
+  timeout_ms: number;
+  retries: number;
+  retry_on: string[];
+  calls_at_a_time: number;
+  /** @minLength 1 */
+  send: string;
+}
+
+export interface RemoteSigningApi {
+  /** @minLength 1 */
+  previous_valid_until: string;
+}
+
+export interface RemoteScoreRunCallsApi {
+  /** @minimum 0 */
+  calls: number;
+  /** @minimum 0 */
+  cells: number;
+}
+
+export type RemoteDetailApiScoreRunOptionsItem = { [key: string]: string };
+
+export type RemoteDetailApiTestRowsItem = { [key: string]: string };
+
+export interface RemoteDetailApi {
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  description: string;
+  /** @minLength 1 */
+  eval_type: string;
+  pass_threshold: number;
+  remote: RemotePublicDefinitionApi;
+  /** @minLength 1 */
+  version: string;
+  /** @minLength 1 */
+  host: string;
+  signing: RemoteSigningApi;
+  /**
+   * Shown once, when a signed scorer is created or its secret rotated.
+   * @minLength 1
+   */
+  signing_secret?: string;
+  score_run_options?: RemoteDetailApiScoreRunOptionsItem[];
+  score_run_calls?: RemoteScoreRunCallsApi;
+  test_rows?: RemoteDetailApiTestRowsItem[];
+}
+
+export interface RemoteDetailResponseApi {
+  result: RemoteDetailApi;
+}
+
 export type EvalTemplateCreateV2RequestApiJevMapping = {
   [key: string]: unknown;
 };
@@ -16087,6 +17161,68 @@ export interface EvalTemplateCreateResponseApi {
   result: EvalTemplateCreateResponseResultApi;
 }
 
+export type DagExecuteRequestApiDag = { [key: string]: unknown };
+
+export type DagExecuteRequestApiMapping = { [key: string]: string };
+
+export type DagExecuteRequestApiValues = { [key: string]: string };
+
+export interface DagExecuteRequestApi {
+  dag: DagExecuteRequestApiDag;
+  /** @maxLength 20000 */
+  output: string;
+  /**
+   * @minimum 0
+   * @maximum 1
+   */
+  pass_threshold?: number;
+  template_id?: string;
+  dataset_id?: string;
+  row_id?: string;
+  mapping?: DagExecuteRequestApiMapping;
+  values?: DagExecuteRequestApiValues;
+}
+
+export type DagExecutionApiPath = { [key: string]: unknown };
+
+export type DagExecutionApiLeaf = { [key: string]: unknown };
+
+export interface DagExecutionApi {
+  value: number;
+  passed: boolean;
+  score: number;
+  /** @minLength 1 */
+  skipped: string;
+  /** @minLength 1 */
+  reason: string;
+  path: DagExecutionApiPath;
+  /** @minLength 1 */
+  path_key: string;
+  path_label: string;
+  leaf: DagExecutionApiLeaf;
+  judge_calls: number;
+  judge_cost_usd: number;
+  latency_ms: number;
+}
+
+export interface DagExecuteResponseApi {
+  result: DagExecutionApi;
+}
+
+export type DagInputsRequestApiDag = { [key: string]: unknown };
+
+export interface DagInputsRequestApi {
+  dag: DagInputsRequestApiDag;
+}
+
+export interface DagInputsApi {
+  required_keys: string[];
+}
+
+export interface DagInputsResponseApi {
+  result: DagInputsApi;
+}
+
 export interface EvalTemplateListChartsRequestApi {
   template_ids: string[];
 }
@@ -16172,6 +17308,8 @@ export const EvalListFiltersApiEvalTypeItem = {
   llm: "llm",
   code: "code",
   agent: "agent",
+  dag: "dag",
+  remote: "remote",
 } as const;
 
 export type EvalListFiltersApiEvalTypeNotItem =
@@ -16181,6 +17319,8 @@ export const EvalListFiltersApiEvalTypeNotItem = {
   llm: "llm",
   code: "code",
   agent: "agent",
+  dag: "dag",
+  remote: "remote",
 } as const;
 
 export type EvalListFiltersApiOutputTypeItem =
@@ -16286,6 +17426,84 @@ export interface EvalTemplateListResponseResultApi {
 export interface EvalTemplateListResponseApi {
   status: boolean;
   result: EvalTemplateListResponseResultApi;
+}
+
+export type RemoteJobApiStatus =
+  (typeof RemoteJobApiStatus)[keyof typeof RemoteJobApiStatus];
+
+export const RemoteJobApiStatus = {
+  queued: "queued",
+  calling: "calling",
+  scoring: "scoring",
+  done: "done",
+  failed: "failed",
+} as const;
+
+export type RemoteJobApiResult = { [key: string]: string };
+
+export interface RemoteJobApi {
+  job_id: string;
+  status: RemoteJobApiStatus;
+  /** @minimum 0 */
+  sent: number;
+  /** @minimum 0 */
+  total: number;
+  /** @minimum 0 */
+  failed: number;
+  result: RemoteJobApiResult;
+  error: string;
+}
+
+export interface RemoteJobResponseApi {
+  result: RemoteJobApi;
+}
+
+export type RemoteTestApiInputs = { [key: string]: string };
+
+export type RemoteTestApiMapping = { [key: string]: string };
+
+export type RemoteTestApiOutput = { [key: string]: unknown };
+
+export interface RemoteTestApi {
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  name?: string;
+  /** @maxLength 1000 */
+  description?: string;
+  remote?: RemoteDefinitionApi;
+  /**
+   * @minimum 0
+   * @maximum 1
+   */
+  pass_threshold?: number;
+  rotate_secret?: boolean;
+  template_id?: string;
+  dataset_id?: string;
+  row_id?: string;
+  inputs?: RemoteTestApiInputs;
+  mapping?: RemoteTestApiMapping;
+  output?: RemoteTestApiOutput;
+}
+
+export type RemoteTestResultApiRequest = { [key: string]: string };
+
+export type RemoteTestResultApiTriesItem = { [key: string]: string };
+
+export type RemoteTestResultApiVerdict = { [key: string]: string };
+
+export type RemoteTestResultApiResponse = { [key: string]: string };
+
+export interface RemoteTestResultApi {
+  request: RemoteTestResultApiRequest;
+  tries: RemoteTestResultApiTriesItem[];
+  verdict?: RemoteTestResultApiVerdict;
+  response?: RemoteTestResultApiResponse;
+}
+
+export interface RemoteTestResponseApi {
+  result: RemoteTestResultApi;
 }
 
 export interface CompositeEvalDetailResponseResultApi {
@@ -16401,6 +17619,142 @@ export interface CompositeEvalExecuteRequestApi {
   session_context?: CompositeEvalExecuteRequestApiSessionContext;
   call_context?: CompositeEvalExecuteRequestApiCallContext;
   row_context?: CompositeEvalExecuteRequestApiRowContext;
+}
+
+export type DagDetailApiDag = { [key: string]: unknown };
+
+export type DagDetailApiMapping = { [key: string]: unknown };
+
+export interface DagDetailApi {
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  description: string;
+  /** @minLength 1 */
+  output_type: string;
+  pass_threshold: number;
+  dag: DagDetailApiDag;
+  mapping: DagDetailApiMapping;
+  instructions: string;
+  /** @minLength 1 */
+  model: string;
+  /** @minLength 1 */
+  version: string;
+}
+
+export interface DagDetailResponseApi {
+  result: DagDetailApi;
+}
+
+export type DagUpdateRequestApiOutputType =
+  (typeof DagUpdateRequestApiOutputType)[keyof typeof DagUpdateRequestApiOutputType];
+
+export const DagUpdateRequestApiOutputType = {
+  score: "score",
+  pass_fail: "pass_fail",
+} as const;
+
+export type DagUpdateRequestApiDag = { [key: string]: unknown };
+
+export type DagUpdateRequestApiMapping = { [key: string]: string };
+
+export interface DagUpdateRequestApi {
+  /** @maxLength 1000 */
+  description?: string;
+  output_type?: DagUpdateRequestApiOutputType;
+  /**
+   * @minimum 0
+   * @maximum 1
+   */
+  pass_threshold?: number;
+  dag?: DagUpdateRequestApiDag;
+  mapping?: DagUpdateRequestApiMapping;
+}
+
+export interface DagUpdatedApi {
+  /** @minLength 1 */
+  version: string;
+  /** @minLength 1 */
+  instructions: string;
+}
+
+export interface DagUpdateResponseApi {
+  result: DagUpdatedApi;
+}
+
+export interface DagPathRunApi {
+  run_id: string;
+  /** @minLength 1 */
+  run_label: string;
+}
+
+export interface DagPathGroupApi {
+  /** @minLength 1 */
+  path_key: string;
+  label: string;
+  rows: string[];
+  /** @minimum 0 */
+  n: number;
+  /**
+   * @minimum 0
+   * @maximum 1
+   */
+  share: number;
+  mean: number;
+}
+
+export interface DagPathsApi {
+  template_id: string;
+  /** @minLength 1 */
+  name: string;
+  runs: DagPathRunApi[];
+  experiment_id: string;
+  run_id: string;
+  /** @minLength 1 */
+  run_label: string;
+  dataset_id: string;
+  /** @minimum 0 */
+  n: number;
+  paths: DagPathGroupApi[];
+}
+
+export interface DagPathsResponseApi {
+  result: DagPathsApi;
+}
+
+export type DagRunRequestApiMapping = { [key: string]: string };
+
+export interface DagRunRequestApi {
+  dataset_id: string;
+  mapping: DagRunRequestApiMapping;
+  /**
+   * @minimum 1
+   * @maximum 20
+   */
+  limit?: number;
+}
+
+export interface DagRunRowApi {
+  row_id: string;
+  value: number;
+  passed: boolean;
+  /** @minLength 1 */
+  skipped: string;
+  /** @minLength 1 */
+  path_key: string;
+  path_label: string;
+}
+
+export interface DagRunApi {
+  run_id: string;
+  /** @minLength 1 */
+  run_label: string;
+  n: number;
+  rows: DagRunRowApi[];
+}
+
+export interface DagRunResponseApi {
+  result: DagRunApi;
 }
 
 export type EvalTemplateDetailResponseResultApiJevMapping = {
@@ -16649,6 +18003,22 @@ export interface JudgeAgreementResultApi {
 export interface JudgeAgreementResponseApi {
   status: boolean;
   result: JudgeAgreementResultApi;
+}
+
+export interface RemoteScoreRunApi {
+  run_id: string;
+  /** @maxItems 1000 */
+  row_ids?: string[];
+}
+
+export interface RemoteJobQueuedApi {
+  job_id: string;
+  /** @minLength 1 */
+  status: string;
+}
+
+export interface RemoteScoreRunResponseApi {
+  result: RemoteJobQueuedApi;
 }
 
 export type EvalTemplateUpdateV2RequestApiJevMapping = {
@@ -80672,6 +82042,14 @@ export type AgentccBlocklistsList200 = {
   results: AgentccBlocklistApi[];
 };
 
+export type AgentccCapsDailyListParams = {
+  day?: string;
+  /**
+   * Admin token only: the organization to read.
+   */
+  organization_id?: string;
+};
+
 export type AgentccConnectorsCatalogListParams = {
   /**
    * @minLength 1
@@ -80872,6 +82250,41 @@ export type AgentccMcpAnalyticsListParams = {
   user_id?: string;
   gateway_id?: string;
 };
+
+export type AgentccMcpCredentialsListParams = {
+  /**
+   * @minLength 1
+   * @maxLength 64
+   */
+  server_id?: string;
+  /**
+   * @minimum 1
+   */
+  page?: number;
+  /**
+   * @minimum 1
+   * @maximum 200
+   */
+  limit?: number;
+};
+
+export type AgentccMcpRevisionsListParams = {
+  /**
+   * Which revisions to list: pending (the default), approved, rejected, superseded or all.
+   */
+  status?: AgentccMcpRevisionsListStatus;
+};
+
+export type AgentccMcpRevisionsListStatus =
+  (typeof AgentccMcpRevisionsListStatus)[keyof typeof AgentccMcpRevisionsListStatus];
+
+export const AgentccMcpRevisionsListStatus = {
+  pending: "pending",
+  approved: "approved",
+  rejected: "rejected",
+  superseded: "superseded",
+  all: "all",
+} as const;
 
 export type AgentccOrgConfigsListParams = {
   /**
@@ -82490,6 +83903,10 @@ export type ModelHubEvalGroupsReadParams = {
   name?: string;
 };
 
+export type ModelHubEvalTemplatesDagPathsListParams = {
+  run_id?: string;
+};
+
 export type ModelHubEvalTemplatesJudgeAgreementListParams = {
   user_eval_metric_id?: string;
   source?: ModelHubEvalTemplatesJudgeAgreementListSource;
@@ -82507,6 +83924,29 @@ export type ModelHubEvalTemplatesJudgeAgreementListSource =
 export const ModelHubEvalTemplatesJudgeAgreementListSource = {
   dataset: "dataset",
   experiment: "experiment",
+} as const;
+
+export type EvalTemplateRemoteReadParams = {
+  run_id?: string;
+  /**
+   * Comma-separated row ids of the run (score-run-calls only).
+   * @minLength 1
+   * @maxLength 40000
+   */
+  row_ids?: string;
+  /**
+   * score-run: settled runs that can be scored; score-run-calls: the calls a run (or row_ids of it) would make; test: rows to test on.
+   */
+  for?: EvalTemplateRemoteReadFor;
+};
+
+export type EvalTemplateRemoteReadFor =
+  (typeof EvalTemplateRemoteReadFor)[keyof typeof EvalTemplateRemoteReadFor];
+
+export const EvalTemplateRemoteReadFor = {
+  "score-run": "score-run",
+  "score-run-calls": "score-run-calls",
+  test: "test",
 } as const;
 
 export type ModelHubEvalTemplatesUsageListParams = {

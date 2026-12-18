@@ -107,6 +107,39 @@ describe("fieldSchema", () => {
     );
     expect(grouped.map((c) => c.label)).toEqual(["All", "First", "two"]);
   });
+
+  const twoGroups = [
+    { id: "a", label: "A", category: "one" },
+    { id: "b", label: "B", category: "two" },
+  ];
+
+  it("gives every category the one icon unless the screen names icons", () => {
+    expect(fieldsToCategories(twoGroups, { one: "First" })).toEqual([
+      { key: "all", label: "All", icon: "solar:widget-4-linear" },
+      { key: "one", label: "First", icon: "solar:tuning-2-linear" },
+      { key: "two", label: "two", icon: "solar:tuning-2-linear" },
+    ]);
+    expect(fieldsToCategories(twoGroups, { one: "First" }, {})).toEqual(
+      fieldsToCategories(twoGroups, { one: "First" }),
+    );
+  });
+
+  it("uses the screen's icon for each category it names", () => {
+    expect(
+      fieldsToCategories(twoGroups, undefined, {
+        all: "solar:list-linear",
+        one: "solar:book-bookmark-linear",
+      }),
+    ).toEqual([
+      { key: "all", label: "All", icon: "solar:list-linear" },
+      { key: "one", label: "one", icon: "solar:book-bookmark-linear" },
+      { key: "two", label: "two", icon: "solar:tuning-2-linear" },
+    ]);
+    // One category still gets no sidebar, icons or not.
+    expect(
+      fieldsToCategories([twoGroups[0]], {}, { one: "solar:list-linear" }),
+    ).toEqual([]);
+  });
 });
 
 describe("FilterPanel", () => {
@@ -920,5 +953,135 @@ describe("FilterButton", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: /filter/i }));
     expect(onOpenChange).toHaveBeenCalledWith(true);
+  });
+
+  it("draws Tracing's pill when asked, with the count in its name", async () => {
+    const { rerender } = render(
+      wrap(
+        <FilterButton
+          appearance="pill"
+          fields={fields}
+          value={[]}
+          onChange={vi.fn()}
+        />,
+      ),
+    );
+    const empty = screen.getByRole("button", { name: "Filter" });
+    expect(empty.textContent).toBe("Filter");
+    expect(empty.querySelector(".MuiBadge-dot")).toBeNull();
+
+    rerender(
+      wrap(
+        <FilterButton
+          appearance="pill"
+          fields={fields}
+          value={[
+            {
+              field: "name",
+              fieldType: "string",
+              operator: "contains",
+              value: ["x"],
+            },
+          ]}
+          onChange={vi.fn()}
+        />,
+      ),
+    );
+    const button = screen.getByRole("button", { name: "Filter, 1 active" });
+    expect(button.textContent).toBe("Filter");
+    expect(button.querySelector(".MuiBadge-dot")).not.toBeNull();
+    expect(button).toHaveAttribute("aria-expanded", "false");
+
+    fireEvent.click(button);
+    await waitFor(() =>
+      expect(button).toHaveAttribute("aria-expanded", "true"),
+    );
+    expect(await screen.findByText("Name")).toBeInTheDocument();
+  });
+
+  it("shows the screen's categories in the property picker's sidebar", async () => {
+    const grouped = [
+      { ...fields[0], category: "run" },
+      { ...fields[1], category: "meta" },
+    ];
+    render(
+      wrap(
+        <FilterButton
+          appearance="pill"
+          fields={grouped}
+          value={[]}
+          onChange={vi.fn()}
+          categoryLabels={{ run: "Run", meta: "Meta" }}
+          categoryIcons={{ run: "solar:play-linear" }}
+        />,
+      ),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Filter" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Property" }));
+    expect(await screen.findByText("Run")).toBeInTheDocument();
+    expect(screen.getByText("Meta")).toBeInTheDocument();
+    expect(screen.getByLabelText("Run property count")).toHaveTextContent(
+      "1",
+    );
+    expect(screen.getByLabelText("All property count")).toHaveTextContent(
+      "2",
+    );
+  });
+
+  it("lets the keyboard choose a sidebar category, and says which is chosen", async () => {
+    const grouped = [
+      { ...fields[0], category: "run" },
+      { ...fields[1], category: "meta" },
+    ];
+    render(
+      wrap(
+        <FilterButton
+          fields={grouped}
+          value={[]}
+          onChange={vi.fn()}
+          categoryLabels={{ run: "Run", meta: "Meta" }}
+        />,
+      ),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Filter" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Property" }));
+    // A sidebar entry is the parent of its count.
+    const entry = (label) =>
+      screen.getByLabelText(`${label} property count`).parentElement;
+    const listed = () =>
+      [...document.querySelectorAll("[data-filter-property-option]")].map(
+        (option) => option.getAttribute("data-filter-property-option"),
+      );
+    await screen.findByLabelText("Run property count");
+    const run = entry("Run");
+    expect(run).toHaveAttribute("role", "button");
+    expect(run).toHaveAttribute("tabindex", "0");
+    expect(run).toHaveAccessibleName("Run, 1 property");
+    expect(run).toHaveAttribute("aria-pressed", "false");
+    expect(entry("All")).toHaveAccessibleName("All, 2 properties");
+    expect(entry("All")).toHaveAttribute("aria-pressed", "true");
+    expect(listed()).toHaveLength(2);
+
+    fireEvent.keyDown(run, { key: "Enter" });
+    expect(run).toHaveAttribute("aria-pressed", "true");
+    expect(entry("All")).toHaveAttribute("aria-pressed", "false");
+    expect(listed()).toEqual(["status"]);
+  });
+
+  it("hands its trigger to triggerRef, so a screen can move focus to it", () => {
+    const triggerRef = { current: null };
+    render(
+      wrap(
+        <FilterButton
+          fields={fields}
+          value={[]}
+          onChange={vi.fn()}
+          triggerRef={triggerRef}
+        />,
+      ),
+    );
+    expect(triggerRef.current).toBe(
+      screen.getByRole("button", { name: "Filter" }),
+    );
   });
 });
