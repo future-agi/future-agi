@@ -1115,9 +1115,9 @@ describe("revertEvalOffer", () => {
       action: "Revert eval",
     });
     // The change names the version it goes back to: the menu says it.
-    expect(
-      revertEvalOffer(evalCause({ ...DIFF, old_version: 3 })).action,
-    ).toBe("Revert to v3");
+    expect(revertEvalOffer(evalCause({ ...DIFF, old_version: 3 })).action).toBe(
+      "Revert to v3",
+    );
   });
 
   it("offers nothing without the version before, or for another change", () => {
