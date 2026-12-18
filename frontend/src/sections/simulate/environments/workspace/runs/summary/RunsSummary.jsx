@@ -14,6 +14,7 @@ import {
 } from "@mui/material";
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
+import OverflowTooltip from "src/components/tooltip/OverflowTooltip";
 import { ObjectFilterPanel } from "src/components/filter";
 import DataTablePagination from "src/components/data-table/DataTablePagination";
 import {
@@ -325,7 +326,14 @@ export default function RunsSummary({
             flexShrink: 0,
           }}
         >
-          <Typography sx={{ typography: "s1", fontWeight: 500 }}>
+          <Typography
+            sx={{
+              typography: "s1",
+              fontWeight: 500,
+              whiteSpace: "nowrap",
+              flexShrink: 0,
+            }}
+          >
             Runs (
             {filterCount
               ? `${count ?? 0} of ${filterIndex.count ?? count ?? 0}`
@@ -373,17 +381,26 @@ export default function RunsSummary({
                   ? `changes vs ${activeBaseline.label} (baseline)`
                   : "changes vs the first run on each version"}
               </Typography>
-              <Typography
-                sx={{
-                  typography: "s2",
-                  color: "text.secondary",
-                  flexShrink: 0,
-                }}
+              <OverflowTooltip
+                title={
+                  selected.length
+                    ? COMPARE_COPY.picked(selected.length)
+                    : COMPARE_COPY.pick
+                }
               >
-                {selected.length
-                  ? COMPARE_COPY.picked(selected.length)
-                  : COMPARE_COPY.pick}
-              </Typography>
+                <Typography
+                  noWrap
+                  sx={{
+                    typography: "s2",
+                    color: "text.secondary",
+                    minWidth: 0,
+                  }}
+                >
+                  {selected.length
+                    ? COMPARE_COPY.picked(selected.length)
+                    : COMPARE_COPY.pick}
+                </Typography>
+              </OverflowTooltip>
               {selected.length > 0 && (
                 <Button
                   size="small"
