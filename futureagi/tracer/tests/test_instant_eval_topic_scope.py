@@ -32,6 +32,7 @@ from tracer.models.topics import TopicStatus
 from tracer.selectors.eval_tasks.row_resolver import resolve_desired_rows
 from tracer.services import instant_eval_rows as rows_service
 from tracer.services import instant_eval_users as users_service
+from tracer.services.clickhouse.external_id_sets import externalize_id_sets
 from tracer.services.clickhouse.v2 import query_service
 from tracer.services.instant_eval_topic_scope import TopicScope
 from tracer.services.topics import store
@@ -75,6 +76,9 @@ IN_WINDOW = datetime(2026, 10, 2, tzinfo=UTC)
 BEFORE_WINDOW = datetime(2026, 9, 20, tzinfo=UTC)
 # The hash read itself, kept before the fixture below stands in for it.
 REAL_ROW_HASHES = rows_service.row_hashes
+# The view's own count, kept before the fixture below refuses it.
+REAL_COUNT_VIEW = users_service.count_view
+REAL_COUNT_POPULATION = rows_service.count_population
 # ClickHouse parses at most this many bytes of one statement by default.
 MAX_QUERY_SIZE = 262_144
 
@@ -732,6 +736,60 @@ def test_the_traces_of_a_topic_of_sessions_are_read_through_their_sessions(
     assert filters[-1]["column_id"] == "session_id"
     assert sorted(filters[-1]["filter_config"]["filter_value"]) == sorted(ids)
     assert response.json()["result"]["population"] == 6
+
+
+@pytest.mark.parametrize(
+    "unit, filters",
+    [
+        # The Sessions view's own filter on the topic's sessions.
+        ("sessions", [*WINDOW, STATUS_FILTER]),
+        # The Trace list narrowed to a topic of sessions: its traces, read
+        # through their sessions.
+        ("traces", WINDOW),
+    ],
+)
+def test_a_large_filtered_topic_is_counted_on_the_list_builders_in_one_statement(
+    auth_client, observe_project, refunds, monkeypatch, unit, filters
+):
+    """The design's topic of 12,480 sessions, narrowed by filters: the view's
+    own count query reads it with the topic's 10,000 ids as an id filter.
+    Those ids go beside the statement as external data, so it stays under
+    what ClickHouse parses in one statement, on the Sessions builder and on
+    the Trace builder (by session)."""
+    refund, _old, _ids = refunds
+    units = [str(uuid.UUID(int=10_000 + i)) for i in range(12_480)]
+    resolve = instant_eval_scale.resolve_topic_scope
+
+    def big_topic(*args: Any, **kwargs: Any) -> TopicScope:
+        scope = resolve(*args, **kwargs)
+        limit = int(kwargs["limit"])
+        return dataclasses.replace(scope, unit_ids=units[:limit], count=len(units))
+
+    monkeypatch.setattr(instant_eval_scale, "resolve_topic_scope", big_topic)
+    monkeypatch.setattr(users_service, "count_view", REAL_COUNT_VIEW)
+    monkeypatch.setattr(rows_service, "count_population", REAL_COUNT_POPULATION)
+    client = Client("localhost")
+    sent: list[tuple[int, list]] = []
+
+    def native_count(sql: str, params: dict) -> list[dict]:
+        # As the ClickHouse client sends it: large id lists moved out first.
+        query, bound, external = externalize_id_sets(sql, params)
+        rendered = client.substitute_params(query, bound, client.connection.context)
+        sent.append((len(rendered.encode("utf-8")), external))
+        return [{"total": 7}]
+
+    monkeypatch.setattr(rows_service, "_ch", native_count)
+
+    response = _estimate(auth_client, observe_project, refund, unit=unit, filters=filters)
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    result = response.json()["result"]
+    assert result["population"] == 7
+    # 10,000 of the topic's 12,480 were read: a lower bound.
+    assert result["population_is_lower_bound"] is True
+    assert sent
+    assert all(size < MAX_QUERY_SIZE for size, _ in sent)
+    assert any(external for _, external in sent)
 
 
 def test_a_topic_past_the_ids_a_view_reads_counts_a_lower_bound(

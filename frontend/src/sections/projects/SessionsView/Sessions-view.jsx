@@ -331,17 +331,27 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
       }),
     [finalFilters, dateFilter],
   );
+  // The Topic column (Insights › Topics), and what the project's Topics
+  // counts.
+  const topicColumn = useObserveTopicColumn({
+    projectId: isUserMode ? null : observeId,
+    list: "sessions",
+  });
+  const topicUnit = topicColumn.unit;
   // Evaluate → Ask a question: the Ask page, about the sessions in view,
   // with the list's topic filter when one is on.
   const openAsk = useCallback(() => {
-    const topicFilter = isUserMode
-      ? null
-      : readTopicFilter(globalThis.location?.search);
+    // Only a topic of sessions narrows the Sessions list (a project whose
+    // Topics counts traces opens its topics in Trace).
+    const topicFilter =
+      isUserMode || topicUnit === "traces"
+        ? null
+        : readTopicFilter(globalThis.location?.search);
     const named = useTopicFilterMeta.getState().sessions?.name;
     navigate(
       askLink(observeId, withTopicOfList(sessionViewSeed, topicFilter, named)),
     );
-  }, [observeId, sessionViewSeed, navigate, isUserMode]);
+  }, [observeId, sessionViewSeed, navigate, isUserMode, topicUnit]);
   const openInsights = useCallback(() => {
     navigate(insightsReportLink(observeId, sessionViewSeed));
   }, [observeId, sessionViewSeed, navigate]);
@@ -1062,10 +1072,6 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
   }, [sessionColumns]);
 
   // --- Topic column (Insights › Topics) ---
-  const topicColumn = useObserveTopicColumn({
-    projectId: isUserMode ? null : observeId,
-    list: "sessions",
-  });
   const showTopicColumn = topicColumn.enabled;
   const setTopicColumnVisible = topicColumn.setVisible;
   // View columns lists the Topic column too; its choice is the viewer's

@@ -49,7 +49,15 @@ export default function TopicColumnCell({
     );
   const entry = unitId ? pickTopicEntry(entries, filterLens) : null;
   let content;
-  if (!entry) {
+  if (entries === null) {
+    content = (
+      <Tooltip title="Its topic couldn't be read" arrow describeChild>
+        <Typography variant="s1" color="text.disabled">
+          —
+        </Typography>
+      </Tooltip>
+    );
+  } else if (!entry) {
     content = (
       <Tooltip title="Topics hasn't sorted this one yet" arrow describeChild>
         <Typography variant="s1" color="text.disabled">

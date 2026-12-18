@@ -24,7 +24,8 @@ const UNAVAILABLE = new Set([402, 403, 404, 409]);
 const keyOf = (projectId, unitId) => `${projectId}:${unitId}`;
 
 export const useTopicLookupStore = create(() => ({
-  // `${projectId}:${unitId}` → the unit's entries, [] for none.
+  // `${projectId}:${unitId}` → the unit's entries, [] for none, null when
+  // its lookup failed (asked again with the list's next page).
   entries: {},
   // `${projectId}:${unitId}` → true while asked.
   pending: {},
@@ -46,7 +47,8 @@ function missing(projectId, unitIds) {
       if (!id || seen.has(id)) return false;
       seen.add(id);
       const key = keyOf(projectId, id);
-      return !(key in entries) && !pending[key];
+      // A failed lookup (null) is asked again.
+      return entries[key] == null && !pending[key];
     });
 }
 
@@ -82,8 +84,17 @@ async function lookupBatch(projectId, ids) {
       useTopicLookupStore.setState((state) => ({
         unavailable: { ...state.unavailable, [projectId]: true },
       }));
+    } else {
+      // Any other failure marks the rows unread (their cells stop waiting);
+      // the list's next page asks for them again.
+      useTopicLookupStore.setState((state) => {
+        const entries = { ...state.entries };
+        ids.forEach((id) => {
+          entries[keyOf(projectId, id)] = null;
+        });
+        return { entries };
+      });
     }
-    // Any other failure leaves the rows unread: the next page asks again.
   } finally {
     markPending(projectId, ids, false);
   }

@@ -205,6 +205,8 @@ describe("a row's Topic cell", () => {
         entries: {
           "p1:s1": [{ lens: "want", topic_id: null, name: "Other" }],
           "p1:s2": [],
+          // Its lookup failed: the cell stops waiting.
+          "p1:s3": null,
         },
       }),
     );
@@ -212,11 +214,13 @@ describe("a row's Topic cell", () => {
       <>
         {cell({ session_id: "s1" })}
         {cell({ session_id: "s2" })}
+        {cell({ session_id: "s3" })}
       </>,
     );
     expect(screen.getByText("Other")).toBeInTheDocument();
     expect(screen.queryByRole("link")).toBeNull();
-    expect(screen.getByText("—")).toBeInTheDocument();
+    expect(screen.getAllByText("—")).toHaveLength(2);
+    expect(http.post).not.toHaveBeenCalled();
   });
 });
 

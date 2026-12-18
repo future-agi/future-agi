@@ -117,6 +117,8 @@ describe("the lookup", () => {
     http.post.mockImplementationOnce(() => Promise.reject({ statusCode: 503 }));
     await loadTopicsForUnits("p1", ["s1"]);
     expect(useTopicLookupStore.getState().unavailable.p1).toBeUndefined();
+    // Its cell stops waiting: the row reads as not read.
+    expect(useTopicLookupStore.getState().entries["p1:s1"]).toBeNull();
     http.post.mockImplementation(() => answer({ s1: [REFUND] }));
     await loadTopicsForUnits("p1", ["s1"]);
     expect(http.post).toHaveBeenCalledTimes(2);

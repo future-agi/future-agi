@@ -50,8 +50,15 @@ export function useObserveTopicColumn({ projectId, list }) {
     [list],
   );
   const data = config.data;
+  const unit = data?.unit === "traces" ? "traces" : "sessions";
+  // The Sessions list of a project whose Topics counts traces has no topic
+  // per row (a session holds several traces), so it shows no Topic column.
   const enabled = Boolean(
-    hub && projectId && !refused && isTopicsActive(data, projectId),
+    hub &&
+      projectId &&
+      !refused &&
+      isTopicsActive(data, projectId) &&
+      (list === "traces" || unit === "sessions"),
   );
   // Read from the address on each render, as the lists read their topic
   // filter (they render again on every address change, through their URL
@@ -66,7 +73,7 @@ export function useObserveTopicColumn({ projectId, list }) {
   );
   return {
     enabled,
-    unit: data?.unit === "traces" ? "traces" : "sessions",
+    unit,
     lenses,
     visible,
     setVisible,
