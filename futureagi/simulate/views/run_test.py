@@ -8039,7 +8039,7 @@ def _record_call_and_eval_dispatch_locked(
             else {}
         )
         eval_only_active = has_active_eval_only_rerun(fresh_meta, now=now)
-        update_fields = ["execution_metadata"]
+        update_fields = ["execution_metadata", "updated_at"]
         if dispatch_error_message:
             fresh_meta["rerun_dispatch_failed"] = dispatch_error_message
             if not eval_only_active:

@@ -6158,3 +6158,104 @@ def test_cancel_test_clears_active_rerun_workflow_id_allowing_call_and_eval_reru
     assert test_execution.status == TestExecution.ExecutionStatus.CANCELLED
     assert "active_rerun_workflow_id" not in test_execution.execution_metadata
     assert test_execution.execution_metadata[EVAL_ONLY_CLAIM_KEY] == claim_payload
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("route_kind", ["single", "bulk"])
+def test_call_and_eval_rerun_dispatch_advances_updated_at_for_stranded_sweep(
+    auth_client,
+    run_test,
+    test_execution,
+    call_execution,
+    route_kind,
+):
+    """Dispatching a call_and_eval rerun on a run last saved >12h ago advances
+    TestExecution.updated_at so sweep_stranded_test_executions does not kill
+    the active rerun as overdue."""
+    from datetime import timedelta
+
+    from simulate.services.stranded_runs_sweep import (
+        _test_execution_latest_start,
+        sweep_stranded_test_executions,
+    )
+    from simulate.views.run_test import _record_call_and_eval_dispatch_locked
+
+    old_ts = timezone.now() - timedelta(hours=14)
+    TestExecution.objects.filter(id=test_execution.id).update(
+        status=TestExecution.ExecutionStatus.COMPLETED,
+        picked_up_by_executor=False,
+        created_at=old_ts,
+        started_at=old_ts,
+        updated_at=old_ts,
+        execution_metadata={},
+    )
+    test_execution.refresh_from_db()
+    assert test_execution.updated_at == old_ts
+
+    wf_id = f"rerun-coord-{test_execution.id}-fresh"
+    with (
+        patch("simulate.views.run_test._voice_sim_gate_response", return_value=None),
+        patch("simulate.views.run_test._hosted_execution_eligible", return_value=False),
+        patch(
+            "simulate.temporal.client.rerun_call_executions",
+            return_value={"workflow_id": wf_id, "merged": False},
+        ),
+    ):
+        if route_kind == "single":
+            resp = auth_client.post(
+                f"/simulate/test-executions/{test_execution.id}/rerun-calls/",
+                {
+                    "rerun_type": "call_and_eval",
+                    "call_execution_ids": [str(call_execution.id)],
+                },
+                format="json",
+            )
+        else:
+            resp = auth_client.post(
+                f"/simulate/run-tests/{run_test.id}/rerun-test-executions/",
+                {
+                    "rerun_type": "call_and_eval",
+                    "test_execution_ids": [str(test_execution.id)],
+                },
+                format="json",
+            )
+
+    assert resp.status_code == status.HTTP_200_OK
+    test_execution.refresh_from_db()
+    assert test_execution.status == TestExecution.ExecutionStatus.RUNNING
+    assert test_execution.execution_metadata["active_rerun_workflow_id"] == wf_id
+    assert test_execution.updated_at > old_ts + timedelta(hours=13)
+    assert (
+        _test_execution_latest_start(test_execution, test_execution.execution_metadata)
+        == test_execution.updated_at
+    )
+
+    with (
+        patch(
+            "simulate.services.stranded_runs_sweep.workflow_running_by_id",
+            return_value=True,
+        ),
+        patch(
+            "simulate.services.stranded_runs_sweep.test_execution_workflow_running",
+            return_value=False,
+        ),
+    ):
+        sweep_counts = sweep_stranded_test_executions(
+            now=timezone.now() + timedelta(minutes=10)
+        )
+
+    assert sweep_counts["failed"] == 0
+    test_execution.refresh_from_db()
+    assert test_execution.status == TestExecution.ExecutionStatus.RUNNING
+
+    # Error branch also advances updated_at.
+    TestExecution.objects.filter(id=test_execution.id).update(updated_at=old_ts)
+    _record_call_and_eval_dispatch_locked(
+        test_execution.id,
+        dispatch_error_message="dispatch failed",
+        workflow_id=None,
+        merged=False,
+    )
+    test_execution.refresh_from_db()
+    assert test_execution.status == TestExecution.ExecutionStatus.FAILED
+    assert test_execution.updated_at > old_ts + timedelta(hours=13)
