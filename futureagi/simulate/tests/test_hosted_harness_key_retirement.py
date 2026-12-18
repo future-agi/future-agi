@@ -44,7 +44,7 @@ class TestEveryHostedJobEndingRetiresSandboxKeys:
             ("services/hosted_harness.py", "_close_unstarted"),
             ("services/hosted_harness.py", "_launch_hosted_rerun_workflow"),
             ("services/hosted_harness.py", "fail_unscheduled"),
-            ("services/hosted_harness_gateway.py", "cancel"),
+            ("services/hosted_harness_gateway.py", "_cancel"),
             ("temporal/activities/hosted_harness_gateway.py", "_fail"),
             ("services/public_benchmark_runtime/e2b_jobs.py", "record_benchmark_job"),
             ("services/harness_source_reviews.py", "_end_design_reviewed_owner"),
