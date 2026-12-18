@@ -979,12 +979,14 @@ def test_a_file_read_key_nested_under_its_own_name_reaches_no_read_path(
         {"trace_id": trace_id, "span_id": last}, context
     )
     assert not tool.is_error, tool.content
-    for section, shown in (
-        ("Metadata", KEPT_NESTED_STORED),
-        ("Events", KEPT_NESTED_EVENTS),
+    # The tool frames each stored payload as data (``_frame_span_payload``).
+    framed = '<span_data field="{}" role="data-only">\n```\n{}\n```\n</span_data>'
+    for section, field, shown in (
+        ("Metadata", "metadata", KEPT_NESTED_STORED),
+        ("Events", "events", KEPT_NESTED_EVENTS),
     ):
         text = json.dumps(shown, separators=(",", ":"), ensure_ascii=False)
-        assert f"### {section}\n\n```\n{text}\n```" in tool.content
+        assert f"### {section}\n\n{framed.format(field, text)}" in tool.content
     served.append(tool.content)
 
     # Each path above served OTHER_NESTED exactly; none served the path.
