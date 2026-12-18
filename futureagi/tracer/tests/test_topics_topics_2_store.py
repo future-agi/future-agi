@@ -135,6 +135,30 @@ def test_a_persons_move_is_never_overwritten_by_the_sorting(observe_project):
     assert str(moved.topic_id) == str(promos.id)
 
 
+def test_the_fact_scope_keeps_the_same_assignments(observe_project, project):
+    refunds = topic(observe_project, "Refunds")
+    inside = fact(observe_project, "s1")
+    outside = fact(observe_project, "s2", started=NOW - timedelta(days=20))
+    for reading in (inside, outside):
+        store.assign(
+            observe_project,
+            "want",
+            reading,
+            str(refunds.id),
+            assigned_by="centroid",
+            taxonomy_version=1,
+        )
+    store.tombstone_units(str(observe_project.id), ["s2"])
+    plain = store.assignments(observe_project, "want", window=WINDOW)
+    scoped = store.with_fact_scope(plain, observe_project, WINDOW)
+    assert sorted(scoped.values_list("unit_id", flat=True)) == ["s1"]
+    assert sorted(scoped.values_list("id", flat=True)) == sorted(
+        plain.values_list("id", flat=True)
+    )
+    # Another project's facts are never in scope.
+    assert not store.with_fact_scope(plain, project, WINDOW).exists()
+
+
 def test_write_centroids_replaces_a_topics_centroid_in_a_version(observe_project):
     refunds = topic(observe_project, "Refunds")
     rows = [{"topic_id": str(refunds.id), "vector": [1, 0], "member_count": 4}]

@@ -401,6 +401,32 @@ function WaterfallColumn({
             borderRadius: "2px",
           }}
         />
+        {/* A zoomed axis (its floor above 0) breaks the anchors at the
+            foot, as the design's bridge does. */}
+        {anchor && column.broken && (
+          <Box
+            component="svg"
+            viewBox="0 0 24 6"
+            preserveAspectRatio="none"
+            aria-hidden
+            data-testid="axis-break"
+            sx={{
+              position: "absolute",
+              left: "10%",
+              width: "80%",
+              bottom: 8,
+              height: 6,
+              color: "background.paper",
+            }}
+          >
+            <polyline
+              points="0,4.5 3,1.5 6,4.5 9,1.5 12,4.5 15,1.5 18,4.5 21,1.5 24,4.5"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+            />
+          </Box>
+        )}
         <Typography
           variant="s2"
           color={anchor ? "text.primary" : "text.secondary"}
@@ -707,6 +733,7 @@ function MovedView({ data, open, compare }) {
               : undefined;
           const shown = {
             ...column,
+            broken: model.broken,
             expandable: column.kind === "others" && smaller.length > 0,
             item:
               column.kind === "others"
@@ -975,6 +1002,22 @@ const sameKeys = (a, b) =>
 const flip = (list, key) =>
   list.includes(key) ? list.filter((k) => k !== key) : [...list, key];
 
+// An attribute's counts beside its name in the picker, as the property
+// picker's rows show them: how many values, and on what share of the
+// period's units ("3 values · 84%"). Null when the server sends neither.
+function attributeCounts(entry) {
+  const distinct = Number(entry?.distinct);
+  const coverage = Number(entry?.coverage);
+  const parts = [];
+  if (Number.isFinite(distinct) && distinct > 0)
+    parts.push(
+      `${formatCount(distinct)} ${distinct === 1 ? "value" : "values"}`,
+    );
+  if (entry?.coverage != null && Number.isFinite(coverage))
+    parts.push(`${Math.round(coverage * 100)}%`);
+  return parts.length ? parts.join(" · ") : null;
+}
+
 // Which attributes "Who is hit hardest" compares. The server's default set
 // goes back as no list at all, so it is never cut to the request's limit.
 function AttributePicker({ catalog, checked, defaults, onApply }) {
@@ -1062,6 +1105,15 @@ function AttributePicker({ catalog, checked, defaults, onApply }) {
                 sx={{ p: 0, mr: 1 }}
               />
               <ListItemText primary={entry.label || entry.key} />
+              {attributeCounts(entry) && (
+                <Typography
+                  variant="s2"
+                  color="text.secondary"
+                  sx={{ ml: 2, whiteSpace: "nowrap" }}
+                >
+                  {attributeCounts(entry)}
+                </Typography>
+              )}
             </MenuItem>
           );
         })}

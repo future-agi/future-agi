@@ -610,6 +610,49 @@ def test_the_change_cards_reuse_the_lists_grouped_reads(world):
     assert distinct_reads(cards) == 0
 
 
+def test_falls_shorts_peaks_read_what_users_want_from_its_copy(world, monkeypatch):
+    project = world["project"]
+    # A falls-short unit in a want topic, so the peaks read both groupings.
+    fact(
+        project,
+        world["refunds"],
+        at(hours=4),
+        outcome="unresolved",
+        short=world["tool"],
+        lens_readings={"short": {"answer": "tool failed", "label": "Tool failed"}},
+    )
+    overview(world)
+    computed = []
+    real = analytics.shared_read
+
+    def spy(kind, project, lens, payload, compute, *, stamp):
+        def counted():
+            computed.append((kind, lens))
+            return compute()
+
+        return real(kind, project, lens, payload, counted, stamp=stamp)
+
+    monkeypatch.setattr(analytics, "shared_read", spy)
+    crosses = []
+    real_cross = changes._cross
+    monkeypatch.setattr(
+        changes, "_cross", lambda *a: crosses.append(a) or real_cross(*a)
+    )
+    changes.cards(
+        project,
+        "short",
+        window=WINDOW,
+        compare="prev7",
+        measure_id="ended_badly",
+        unit_ids=None,
+        filters=[],
+    )
+
+    # The want topics' counts are the want list's own read, from its copy.
+    assert ("rows", "want") not in computed
+    assert len(crosses) <= 1
+
+
 def test_a_read_already_running_is_waited_for(world, monkeypatch):
     project = world["project"]
     stamp = "stamp"
@@ -688,6 +731,18 @@ def test_what_changed_is_read_from_its_copy(world):
 
     assert fact_reads(warm) == 1
     assert second == first
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_topic_page_read_at_once_is_the_page_read_in_turn(world, monkeypatch):
+    # Outside a transaction the page's parts are read at once, each in its
+    # own thread and connection; one after another, they give the same page.
+    at_once = detail(world)
+    falls_short = detail(world, name="tool", measure_id="ended_badly")
+    cache.clear()
+    monkeypatch.setattr(analytics, "prefetch", lambda calls: [c() for c in calls])
+    assert detail(world) == at_once
+    assert detail(world, name="tool", measure_id="ended_badly") == falls_short
 
 
 def test_a_topic_page_is_read_from_its_copy(world):

@@ -195,7 +195,7 @@ BUILTIN: dict[str, dict] = {
     "signal_reasked": _rate(
         "Re-asked",
         False,
-        "The user sent the same request again in the session",
+        "The user sent the same request again in the {one}",
         "signals",
     ),
     "signal_corrected": _rate(
@@ -216,7 +216,7 @@ BUILTIN: dict[str, dict] = {
     "frustrated_share": _rate(
         "Frustrated share",
         False,
-        "Share of these sessions where the user ended frustrated",
+        "Share of these {many} where the user ended frustrated",
         "feelings",
     ),
     "satisfied_share": _rate(
@@ -269,12 +269,31 @@ UNIT_WORDS: dict[str, dict[str, dict[str, str]]] = {
         },
     },
     "call": {
-        "resolution_rate": {"label": "Call resolved"},
+        "resolution_rate": {
+            "label": "Call resolved",
+            "hint": "Ended with what the caller came for",
+        },
         "ended_badly": {
             "hint": "Transferred or unresolved: handed to staff, or ended "
             "without what the caller came for.",
         },
         "escalation_rate": {"label": "Transfer rate", "hint": "Handed to staff"},
+        "unresolved_rate": {
+            "hint": "Ended without what the caller came for, or the caller hung up",
+        },
+        "signal_reasked": {
+            "hint": "The caller asked for the same thing again in the call",
+        },
+        "signal_corrected": {
+            "hint": "The caller said the agent got something wrong",
+        },
+        "frustrated_share": {
+            "hint": "Share of these calls where the caller ended frustrated",
+        },
+        "satisfied_share": {
+            "hint": "Share where the caller ended satisfied",
+        },
+        "confused_share": {"hint": "Share where the caller ended confused"},
         "signal_left_mid": {
             "label": "Left mid-call",
             "hint": "The caller hung up before the request was done",
@@ -764,7 +783,12 @@ def builtin_words(measure_id: str, words: dict) -> tuple[str, str]:
     spec = BUILTIN[measure_id]
     own = UNIT_WORDS.get(str(words.get("one") or ""), {}).get(measure_id, {})
     label = str(own.get("label") or spec["label"]).format(one=words["one"])
-    return label, str(own.get("hint") or spec["hint"])
+    # A hint that names the unit takes the project's word too ("again in
+    # the run", "these calls").
+    hint = str(own.get("hint") or spec["hint"]).format(
+        one=words["one"], many=words.get("many") or f"{words['one']}s"
+    )
+    return label, hint
 
 
 def outcome_words(project, unit: str | None) -> dict[str, str]:

@@ -1037,6 +1037,50 @@ def test_with_no_suggestion_the_top_attribute_still_shows(
     assert [c["prop"]["key"] for c in calls.split] == ["prompt_version"]
 
 
+def test_the_cards_read_the_topics_units_once_and_say_the_same(
+    observe_project, config, monkeypatch
+):
+    """Which groups splits every suggested attribute over one read of the
+    topic's units: the cards are the ones a read per card gives."""
+    from django.core.cache import cache
+
+    from tracer.services.topics import split
+
+    refunds = make_topic(observe_project, "Refund status")
+    add_facts(
+        observe_project,
+        refunds,
+        40,
+        outcome="unresolved",
+        attrs={"prompt_version": "v2.4", "plan_tier": "free"},
+    )
+    add_facts(
+        observe_project,
+        refunds,
+        60,
+        attrs={"prompt_version": "v2.3", "plan_tier": "team"},
+    )
+    monkeypatch.setattr(
+        topic_detail, "_optional", lambda name: split if name == "split" else None
+    )
+    reads = []
+    real = split.read_batch
+
+    def counted(*args, **kwargs):
+        reads.append([prop["key"] for prop in kwargs["props"]])
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(split, "read_batch", counted)
+    cache.clear()
+    batched = read(observe_project, refunds)["concentration"]
+    assert reads and len(reads) == 1
+    assert batched and any(card["worst"] for card in batched)
+
+    monkeypatch.setattr(topic_detail, "_card_batch", lambda ctx, props: None)
+    cache.clear()
+    assert read(observe_project, refunds)["concentration"] == batched
+
+
 def test_auto_picks_skip_model_and_provider(observe_project, config, monkeypatch):
     refunds = make_topic(observe_project, "Refund status")
     add_facts(observe_project, refunds, 5)

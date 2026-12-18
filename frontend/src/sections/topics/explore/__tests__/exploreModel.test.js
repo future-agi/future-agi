@@ -301,6 +301,26 @@ describe("What moved waterfall", () => {
     expect(columns.at(-1).top).toBeGreaterThan(columns[0].top);
   });
 
+  it("marks a zoomed axis, whose floor is above 0, as broken", () => {
+    expect(waterfall(items, extra).broken).toBe(true);
+    const wide = waterfall(
+      [
+        { kind: "start", topic_id: null, name: "Last week", value: 0.1 },
+        {
+          kind: "topic",
+          topic_id: "a",
+          name: "A",
+          value: 70,
+          parts: { rate: 70, volume: 0 },
+          is_new: false,
+        },
+        { kind: "end", topic_id: null, name: "This week", value: 0.8 },
+      ],
+      { ...extra, start: { label: "Last week", value: 0.1 } },
+    );
+    expect(wide.broken).toBe(false);
+  });
+
   it("has no end in pull mode and no direction when the measure has none", () => {
     const pull = [
       { kind: "start", topic_id: null, name: "Project average", value: 0.72 },

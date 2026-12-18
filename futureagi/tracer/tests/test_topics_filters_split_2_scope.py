@@ -202,14 +202,19 @@ def test_only_sessions_and_traces_are_read(reads):
         ([item("model", "in", ["a", "b"])], "Model is one of a, b"),
         ([item("status", "not_in", ["ERROR"])], "Status is not ERROR"),
         ([item("status", "not_equals", ["A", "B"])], "Status is not one of A, B"),
-        ([item("latency", "greater_than", 1200)], "Latency over 1200"),
+        # Latency is kept in milliseconds and read in time.
+        ([item("latency", "greater_than", 1200)], "Latency over 1.2 s"),
+        ([item("latency", "greater_than", 2000)], "Latency over 2 s"),
         ([item("cost", "greater_than_or_equal", 2)], "Cost at least 2"),
         ([item("tokens", "less_than", 50)], "Tokens under 50"),
         ([item("tokens", "less_than_or_equal", 50)], "Tokens at most 50"),
-        ([item("latency", "between", [100, 900])], "Latency between 100 and 900"),
         (
-            [item("latency", "not_between", [100, 900])],
-            "Latency not between 100 and 900",
+            [item("latency", "between", [100, 900])],
+            "Latency between 100 ms and 900 ms",
+        ),
+        (
+            [item("latency", "not_between", [100, 1500])],
+            "Latency not between 100 ms and 1.5 s",
         ),
         ([item("prompt_label", "is_null", None)], "Prompt label is not set"),
         ([item("prompt_label", "is_not_null", None)], "Prompt label is set"),

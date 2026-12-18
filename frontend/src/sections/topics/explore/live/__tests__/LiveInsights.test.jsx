@@ -1484,6 +1484,30 @@ describe("Who is hit hardest, row by row", () => {
     ).toBeNull();
   });
 
+  it("shows each attribute's values and coverage beside its name", () => {
+    reads.views.hurt = envelope("hurt", {
+      ...hurt,
+      extra: {
+        ...hurt.extra,
+        attribute_catalog: [
+          {
+            key: "prompt_version",
+            label: "Prompt version",
+            distinct: 3,
+            coverage: 0.84,
+          },
+          { key: "plan_tier", label: "Plan tier", distinct: 1, coverage: null },
+        ],
+      },
+    });
+    setup("hurt");
+    fireEvent.click(
+      screen.getByRole("button", { name: "Attributes: 1 checked" }),
+    );
+    expect(screen.getByText("3 values · 84%")).toBeVisible();
+    expect(screen.getByText("1 value")).toBeVisible();
+  });
+
   it("checks only Split by's attribute while it is on, with a way back to all", () => {
     reads.views.hurt = envelope("hurt", {
       ...hurt,
