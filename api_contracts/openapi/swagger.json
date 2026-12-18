@@ -255535,7 +255535,8 @@
                     "type": "string",
                     "enum": [
                         "provider_busy",
-                        "provider_refused"
+                        "provider_refused",
+                        "gateway_denied"
                     ]
                 }
             },

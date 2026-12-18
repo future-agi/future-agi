@@ -18,6 +18,8 @@ Run with:
     python -m pytest agentic_eval/core_evals/run_prompt/tests/test_model_pricing.py -v -m unit
 """
 
+from datetime import UTC, datetime
+
 import pytest
 
 from agentic_eval.core_evals.fi_utils.token_count_helper import (
@@ -31,6 +33,9 @@ from agentic_eval.core_evals.run_prompt.model_pricing import (
     get_model_pricing,
     list_available_models,
 )
+
+# Gemini Flash rates change on 1 Jan 2027; the 2026 amounts below are priced in 2026.
+PRICED_IN_2026 = datetime(2026, 6, 1, tzinfo=UTC)
 
 # =============================================================================
 # Pytest Configuration - Register Custom Markers
@@ -117,6 +122,7 @@ class TestTokenBasedPricing:
                 "cached_input_tokens": 800,
                 "completion_tokens": 100,
             },
+            at=PRICED_IN_2026,
         )
 
         assert result["prompt_cost"] == 0.00021
@@ -135,6 +141,7 @@ class TestTokenBasedPricing:
                 "cached_input_tokens": 800,
                 "completion_tokens": 100,
             },
+            at=PRICED_IN_2026,
         )
 
         assert result["prompt_cost"] == 0.00021
@@ -150,6 +157,7 @@ class TestTokenBasedPricing:
                 "cached_input_tokens": 800,
                 "completion_tokens": 100,
             },
+            at=PRICED_IN_2026,
         )
 
         assert result["total_cost"] == 0.000585
@@ -1011,7 +1019,9 @@ class TestUnknownPricingUnitsStayZero:
     def test_unrecognized_pricing_stays_zero_with_warning(self, monkeypatch):
         """A numeric dict with no known unit spelling stays $0 plus the warning."""
         unrecognized = {"per_1000_requests": 5.0}
-        monkeypatch.setattr(self.UNRECOGNIZED_PRICING_MOD, lambda name: unrecognized)
+        monkeypatch.setattr(
+            self.UNRECOGNIZED_PRICING_MOD, lambda name, at=None: unrecognized
+        )
         warnings = self._capture_warnings(monkeypatch)
 
         result = calculate_total_cost(
@@ -1028,7 +1038,7 @@ class TestUnknownPricingUnitsStayZero:
     def test_unrecognized_pricing_ignores_custom_token_fallback(self, monkeypatch):
         """Unknown units do not apply a caller-supplied token rate."""
         monkeypatch.setattr(
-            self.UNRECOGNIZED_PRICING_MOD, lambda name: {"per_1000_pairs": 2.0}
+            self.UNRECOGNIZED_PRICING_MOD, lambda name, at=None: {"per_1000_pairs": 2.0}
         )
         warnings = self._capture_warnings(monkeypatch)
         custom_fallback = {"input_per_1M_tokens": 1.0, "output_per_1M_tokens": 2.0}
@@ -1047,7 +1057,10 @@ class TestUnknownPricingUnitsStayZero:
         """A real $0 from a recognized unit stays source 'available_models'."""
         monkeypatch.setattr(
             self.UNRECOGNIZED_PRICING_MOD,
-            lambda name: {"input_per_1M_tokens": 0.0, "output_per_1M_tokens": 0.0},
+            lambda name, at=None: {
+                "input_per_1M_tokens": 0.0,
+                "output_per_1M_tokens": 0.0,
+            },
         )
         token_usage = {"prompt_tokens": 1000, "completion_tokens": 500}
         result = calculate_total_cost("free-model", token_usage)

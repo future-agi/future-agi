@@ -4914,6 +4914,37 @@
         },
         "expires_at": {
           "type": "string"
+        },
+        "budget": {
+          "$ref": "#/$defs/KeyBudgetReport"
+        }
+      }
+    },
+    "KeyBudgetReport": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "period",
+        "state"
+      ],
+      "description": "A budgeted key's budget (GET /-/keys/{id} only). state is ok with spent_usd, unreadable when the spend store cannot be read, or invalid when the key's budget entries do not parse (then limit_usd is absent).",
+      "properties": {
+        "limit_usd": {
+          "type": "number"
+        },
+        "period": {
+          "type": "string"
+        },
+        "spent_usd": {
+          "type": "number"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "ok",
+            "unreadable",
+            "invalid"
+          ]
         }
       }
     },

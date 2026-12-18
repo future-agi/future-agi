@@ -73264,7 +73264,7 @@ export const SimulateAgentDefinitionsVersionsListResponseItem = zod.object({
           calls: zod.number().optional(),
           limit: zod.number().optional(),
           provider_failure: zod
-            .enum(["provider_busy", "provider_refused"])
+            .enum(["provider_busy", "provider_refused", "gateway_denied"])
             .optional(),
         })
         .describe(
@@ -73609,7 +73609,7 @@ export const SimulateAgentDefinitionsVersionsChangeCreateResponse = zod.object({
               calls: zod.number().optional(),
               limit: zod.number().optional(),
               provider_failure: zod
-                .enum(["provider_busy", "provider_refused"])
+                .enum(["provider_busy", "provider_refused", "gateway_denied"])
                 .optional(),
             })
             .describe(
@@ -74044,7 +74044,7 @@ export const SimulateAgentDefinitionsVersionsReadResponse = zod.object({
           calls: zod.number().optional(),
           limit: zod.number().optional(),
           provider_failure: zod
-            .enum(["provider_busy", "provider_refused"])
+            .enum(["provider_busy", "provider_refused", "gateway_denied"])
             .optional(),
         })
         .describe(
@@ -74258,7 +74258,7 @@ export const SimulateAgentDefinitionsVersionsActivateCreateResponse =
                 calls: zod.number().optional(),
                 limit: zod.number().optional(),
                 provider_failure: zod
-                  .enum(["provider_busy", "provider_refused"])
+                  .enum(["provider_busy", "provider_refused", "gateway_denied"])
                   .optional(),
               })
               .describe(
@@ -75513,7 +75513,7 @@ export const SimulateAgentDefinitionsVersionsProductionCreateResponse =
                 calls: zod.number().optional(),
                 limit: zod.number().optional(),
                 provider_failure: zod
-                  .enum(["provider_busy", "provider_refused"])
+                  .enum(["provider_busy", "provider_refused", "gateway_denied"])
                   .optional(),
               })
               .describe(
@@ -75706,7 +75706,7 @@ export const SimulateAgentDefinitionsVersionsRestoreCreateResponse = zod.object(
                 calls: zod.number().optional(),
                 limit: zod.number().optional(),
                 provider_failure: zod
-                  .enum(["provider_busy", "provider_refused"])
+                  .enum(["provider_busy", "provider_refused", "gateway_denied"])
                   .optional(),
               })
               .describe(

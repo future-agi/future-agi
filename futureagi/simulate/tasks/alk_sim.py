@@ -422,8 +422,16 @@ def _format_expected_checks(
     timeline: Any,
     meta: Mapping[str, Any],
 ) -> list[str]:
+    from simulate.services.hosted_harness_ingestion import graded_call_receipt
+    from simulate.services.run_results_v3_scoring import HARNESS_PASSED
+    from simulate.utils.processing_outcomes import (
+        SILENT_AGENT_SKIP_REASON,
+        is_harness_verdict_withheld,
+    )
+
     lines: list[str] = []
     seen_names: set[str] = set()
+    withheld = is_harness_verdict_withheld(meta)
 
     raw_checks = visual_map.get("expected_checks")
     if not isinstance(raw_checks, list) and isinstance(timeline, Mapping):
@@ -448,6 +456,9 @@ def _format_expected_checks(
                 else:
                     outcome = "recorded"
                 reason = chk.get("reason") or chk.get("detail") or chk.get("message")
+                if withheld and outcome.lower() in HARNESS_PASSED:
+                    outcome = "inconclusive"
+                    reason = SILENT_AGENT_SKIP_REASON
                 reason_str = (
                     f" ({_truncate_text(str(reason), 180)})"
                     if isinstance(reason, str) and reason.strip()
@@ -458,7 +469,7 @@ def _format_expected_checks(
                 seen_names.add(chk.strip().lower())
                 lines.append(f"- {chk.strip()}")
 
-    receipt = meta.get("hosted_harness_receipt")
+    receipt = graded_call_receipt(meta)
     if isinstance(receipt, Mapping) and isinstance(receipt.get("sub_goals"), list):
         for sg in receipt["sub_goals"]:
             if len(lines) >= _MAX_CUA_CHECKS:
@@ -475,7 +486,10 @@ def _format_expected_checks(
                 outcome = "passed" if sg["held"] else "failed"
             else:
                 outcome = str(
-                    sg.get("result") or sg.get("status") or "recorded"
+                    sg.get("verdict")
+                    or sg.get("result")
+                    or sg.get("status")
+                    or "recorded"
                 ).strip()
             reason = sg.get("reason") or sg.get("detail") or sg.get("message")
             reason_str = (
