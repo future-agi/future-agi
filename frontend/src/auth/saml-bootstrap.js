@@ -15,7 +15,7 @@ import {
   SS_KEY_WS_LEVEL,
 } from "src/utils/sessionKeys";
 import {
-  clearTwoFactorChallenge,
+  isValidChallengeToken,
   storeTwoFactorChallenge,
 } from "src/utils/twoFactorChallenge";
 import { paths } from "src/routes/paths";
@@ -175,23 +175,36 @@ function rememberSafeNext(next, isSaml, { samlNextKey } = {}) {
   }
 }
 
+// Marks a new SAML sign-in, so other tabs drop the session it replaces and an
+// in-flight refresh is not applied.
+function bumpSamlAuthGeneration() {
+  const generation = crypto.randomUUID();
+  sessionStorage.setItem(SAML_AUTH_GENERATION_KEY, generation);
+  localStorage.setItem(SAML_AUTH_GENERATION_KEY, generation);
+}
+
 // An SSO or social sign-in for an account with a second factor arrives with a
 // challenge instead of a code: keep it for the two-factor page and go there.
+// A token not in the API's format only has the params stripped in place.
 function arriveWithTwoFactorChallenge(param) {
-  resetBrowserSession();
-
   const challengeToken = param("challenge_token");
-  if (challengeToken) {
-    storeTwoFactorChallenge({
-      challengeToken,
-      methods: (param("methods") || "").split(",").filter(Boolean),
-    });
-  } else {
-    clearTwoFactorChallenge();
+  if (!isValidChallengeToken(challengeToken)) {
+    replaceLocationWithout(TWO_FACTOR_URL_PARAMS);
+    return;
   }
 
+  const isSaml = param("auth") === "saml";
+  if (isSaml) bumpSamlAuthGeneration();
+
+  resetBrowserSession();
+
+  storeTwoFactorChallenge({
+    challengeToken,
+    methods: (param("methods") || "").split(",").filter(Boolean),
+  });
+
   // The two-factor page reads only redirectUrl.
-  rememberSafeNext(param("next"), param("auth") === "saml");
+  rememberSafeNext(param("next"), isSaml);
 
   replaceLocationWithout(TWO_FACTOR_URL_PARAMS, paths.auth.jwt.twoFactor);
 }
@@ -217,11 +230,7 @@ export function bootstrapSamlSession() {
   const isSaml = param("auth") === "saml";
   const kind = isSaml ? "saml" : "sso";
 
-  if (isSaml) {
-    const generation = crypto.randomUUID();
-    sessionStorage.setItem(SAML_AUTH_GENERATION_KEY, generation);
-    localStorage.setItem(SAML_AUTH_GENERATION_KEY, generation);
-  }
+  if (isSaml) bumpSamlAuthGeneration();
 
   resetBrowserSession();
 

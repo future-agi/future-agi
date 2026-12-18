@@ -7,6 +7,7 @@ import { bootstrapSamlSession } from "src/auth/saml-bootstrap";
 import { SS_KEY_TWO_FA_CHALLENGE } from "src/utils/sessionKeys";
 import {
   clearTwoFactorChallenge,
+  isValidChallengeToken,
   readTwoFactorChallenge,
   storeTwoFactorChallenge,
 } from "src/utils/twoFactorChallenge";
@@ -54,9 +55,8 @@ vi.mock("src/components/snackbar", () => ({
 vi.mock("@simplewebauthn/browser", () => ({
   startAuthentication: mocks.startAuthentication,
 }));
-vi.mock("../RightSectionAuth", () => ({ default: () => null }));
 
-const TOKEN = "sso-challenge-token-value";
+const TOKEN = "3fa85f64-5717-4562-b3fc-2c963f66afa6";
 
 function renderVerify() {
   const client = new QueryClient({
@@ -134,6 +134,10 @@ describe("twoFactorChallenge storage", () => {
 
   it.each([
     ["a short token", JSON.stringify({ challengeToken: "short" })],
+    [
+      "a token that is not a UUID",
+      JSON.stringify({ challengeToken: "sso-challenge-token-value" }),
+    ],
     ["a token that is not a string", JSON.stringify({ challengeToken: 12 })],
     ["malformed JSON", "{not json"],
     ["null", "null"],
@@ -151,5 +155,22 @@ describe("twoFactorChallenge storage", () => {
     storeTwoFactorChallenge({ challengeToken: TOKEN, methods: [] });
     clearTwoFactorChallenge();
     expect(sessionStorage.getItem(SS_KEY_TWO_FA_CHALLENGE)).toBeNull();
+  });
+});
+
+describe("isValidChallengeToken", () => {
+  it("accepts a UUID", () => {
+    expect(isValidChallengeToken(TOKEN)).toBe(true);
+  });
+
+  it.each([
+    ["a non-UUID string", "sso-challenge-token-value"],
+    ["a short string", "short"],
+    ["an empty string", ""],
+    ["a number", 12],
+    ["null", null],
+    ["undefined", undefined],
+  ])("rejects %s", (_label, token) => {
+    expect(isValidChallengeToken(token)).toBe(false);
   });
 });

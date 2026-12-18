@@ -170,7 +170,7 @@ def _refused():
     return Response(dict(HANDOFF_REFUSED_BODY), status=HANDOFF_REFUSED_STATUS)
 
 
-def _presented_binders(request, name):
+def presented_binders(request, name):
     """The values the Cookie header carries under the binder's exact name.
 
     Only the space and tab a browser puts around a name are ignored:
@@ -185,23 +185,36 @@ def _presented_binders(request, name):
     return tuple(values)
 
 
-def set_binder_cookie(response, code, binder):
+def set_binder_cookie(
+    response, code, binder, *, max_age: int = HANDOFF_CODE_TTL_SECONDS
+):
     """Bind ``code`` to the browser that receives ``response``.
 
     Only a response the starting browser alone receives may carry it: an OAuth
     callback, which already matched that browser's state cookie, the SAML
-    completion, which already checked that browser's SAML binder, or the AWS
-    Marketplace launch that issues the code. The cookie is HttpOnly, lives no
-    longer than the code and, over HTTPS, is a host-only __Host- cookie.
+    completion, which already checked that browser's SAML binder, the SSO
+    two-factor challenge redirect, which comes only after one of those two
+    checks, or the AWS Marketplace launch that issues the code. The cookie is
+    HttpOnly, lives no longer than ``max_age`` (the code's or challenge's
+    lifetime) and, over HTTPS, is a host-only __Host- cookie.
     """
     response.set_cookie(
         binder_cookie_name(code),
         binder,
-        max_age=HANDOFF_CODE_TTL_SECONDS,
+        max_age=max_age,
         path=BINDER_COOKIE_PATH,
         secure=binder_cookie_secure(),
         httponly=True,
         samesite="Lax",
+    )
+    return response
+
+
+def delete_binder_cookie(response, code):
+    """Delete ``code``'s binder once it is spent. A __Host- name makes the
+    deletion Secure, as the cookie was set."""
+    response.delete_cookie(
+        binder_cookie_name(code), path=BINDER_COOKIE_PATH, samesite="Lax"
     )
     return response
 
@@ -255,7 +268,7 @@ class HandoffRedeemView(APIView):
             return _refused()
         code = data.get("code")
         cookie_name = binder_cookie_name(code) if isinstance(code, str) else None
-        binders = _presented_binders(request, cookie_name) if cookie_name else ()
+        binders = presented_binders(request, cookie_name) if cookie_name else ()
         try:
             payload = cast(HandoffPayload, redeem(code, kind, binder=binders or None))
         except HandoffRefused:
@@ -265,9 +278,8 @@ class HandoffRedeemView(APIView):
                 {"access": payload["access"], "refresh": payload["refresh"]}
             )
         if binders:
-            # The binder is single use with its code, whatever the outcome. A
-            # __Host- name makes the deletion Secure, as the cookie was set.
-            response.delete_cookie(cookie_name, path=BINDER_COOKIE_PATH, samesite="Lax")
+            # The binder is single use with its code, whatever the outcome.
+            delete_binder_cookie(response, code)
         return response
 
 

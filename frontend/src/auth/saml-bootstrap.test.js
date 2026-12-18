@@ -214,7 +214,7 @@ describe("SSO and SAML bootstrap barrier", () => {
   });
 
   describe("two-factor challenge arrival", () => {
-    const TOKEN = "challenge-token-value";
+    const TOKEN = "3fa85f64-5717-4562-b3fc-2c963f66afa6";
     const stored = () =>
       JSON.parse(sessionStorage.getItem(SS_KEY_TWO_FA_CHALLENGE));
 
@@ -300,22 +300,71 @@ describe("SSO and SAML bootstrap barrier", () => {
       expect(stored().challengeToken).toBe(TOKEN);
     });
 
-    it("stores nothing for an empty challenge token", () => {
-      sessionStorage.setItem(
-        SS_KEY_TWO_FA_CHALLENGE,
-        JSON.stringify({ challengeToken: "earlier-challenge", methods: [] }),
-      );
+    it("bumps the SAML sign-in generation for a SAML arrival", () => {
       window.history.replaceState(
         null,
         "",
-        "/dashboard/develop#requires_two_factor=true&challenge_token=&methods=totp&auth=google",
+        `/dashboard/develop#requires_two_factor=true&challenge_token=${TOKEN}&methods=totp&auth=saml`,
       );
 
       bootstrapSamlSession();
 
-      expect(sessionStorage.getItem(SS_KEY_TWO_FA_CHALLENGE)).toBeNull();
-      expect(window.location.pathname).toBe(paths.auth.jwt.twoFactor);
+      expect(sessionStorage.getItem(SAML_AUTH_GENERATION_KEY)).toBe(
+        "saml-generation",
+      );
+      expect(localStorage.getItem(SAML_AUTH_GENERATION_KEY)).toBe(
+        "saml-generation",
+      );
     });
+
+    it("leaves the SAML sign-in generation alone for a social arrival", () => {
+      window.history.replaceState(
+        null,
+        "",
+        `/dashboard/develop#requires_two_factor=true&challenge_token=${TOKEN}&methods=totp&auth=google`,
+      );
+
+      bootstrapSamlSession();
+
+      expect(localStorage.getItem(SAML_AUTH_GENERATION_KEY)).toBeNull();
+    });
+
+    it.each([
+      ["an empty", ""],
+      ["a short", "short"],
+      ["a non-UUID", "challenge-token-value"],
+    ])(
+      "only strips the params in place for %s challenge token",
+      (_label, token) => {
+        const earlier = JSON.stringify({
+          challengeToken: TOKEN,
+          methods: ["totp"],
+        });
+        sessionStorage.setItem(SS_KEY_TWO_FA_CHALLENGE, earlier);
+        localStorage.setItem("accessToken", "kept-access");
+        localStorage.setItem("redirectUrl", "/dashboard/earlier");
+        sessionStorage.setItem("organizationId", "org-b");
+        window.history.replaceState(
+          null,
+          "",
+          `/dashboard/develop?tab=runs#requires_two_factor=true&challenge_token=${token}&methods=totp&next=%2Fdashboard%2Fobserve&auth=saml&keep=1`,
+        );
+
+        expect(bootstrapSamlSession()).toBe(false);
+
+        expect(window.location.pathname).toBe("/dashboard/develop");
+        expect(window.location.search).toBe("?tab=runs");
+        expect(window.location.hash).toBe("#keep=1");
+        expect(sessionStorage.getItem(SS_KEY_TWO_FA_CHALLENGE)).toBe(earlier);
+        expect(localStorage.getItem("accessToken")).toBe("kept-access");
+        expect(localStorage.getItem("redirectUrl")).toBe("/dashboard/earlier");
+        expect(sessionStorage.getItem("organizationId")).toBe("org-b");
+        expect(localStorage.getItem(SAML_AUTH_GENERATION_KEY)).toBeNull();
+        expect(axios.defaults.headers.common.Authorization).toBe(
+          "Bearer old-token",
+        );
+      },
+    );
 
     it("does nothing without requires_two_factor", () => {
       localStorage.setItem("accessToken", "kept-access");

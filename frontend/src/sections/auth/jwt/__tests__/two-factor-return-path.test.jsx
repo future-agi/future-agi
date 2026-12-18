@@ -73,7 +73,7 @@ describe("two-factor verification post-login path", () => {
     sessionStorage.setItem(
       SS_KEY_TWO_FA_CHALLENGE,
       JSON.stringify({
-        challengeToken: "challenge-token-value",
+        challengeToken: "3fa85f64-5717-4562-b3fc-2c963f66afa6",
         methods: ["totp"],
       }),
     );

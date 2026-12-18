@@ -6,17 +6,26 @@ import hashlib
 import secrets
 from datetime import timedelta
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 from urllib.parse import parse_qs, urlparse
 
+import pyotp
 import pytest
+from django.db.models import F
 from django.urls import reverse
 from django.utils import timezone
 from rest_framework.test import APIClient
 
+from accounts.middleware.refresh_cookie import REFRESH_COOKIE_NAME
 from accounts.models.auth_token import AuthToken, AuthTokenOrigin
 from accounts.models.organization_invite import InviteStatus, OrganizationInvite
 from accounts.models.organization_membership import OrganizationMembership
+from accounts.models.recovery_code import RecoveryCode
+from accounts.services.handoff_exchange import binder_cookie_name
+from accounts.services.recovery_service import generate_recovery_codes
+from accounts.services.totp_service import confirm_totp_device, create_totp_device
+from accounts.services.two_factor_challenge import validate_challenge
+from saml2_auth import services as saml_services
 from saml2_auth import views
 from saml2_auth.models import (
     SamlLoginAttempt,
@@ -24,6 +33,7 @@ from saml2_auth.models import (
     SamlResponseCandidate,
 )
 from saml2_auth.oauth_state import saml_binder_cookie_name
+from saml2_auth.tests.test_sso_2fa_enforcement import _assert_deleted
 from tfc.constants.levels import Level
 
 pytestmark = [pytest.mark.django_db, pytest.mark.integration]
@@ -267,3 +277,235 @@ def test_issue_sso_handoff_redirect_uses_url_fragment_not_query(saml_tenants):
     assert fragment.get("existing") == ["1"], response["Location"]
     assert fragment.get("sso_code") and len(fragment["sso_code"][0]) > 10
     assert fragment.get("source") == ["saml"]
+
+
+def _saml_two_factor_challenge(
+    monkeypatch, settings, saml_tenants, *, not_on_or_after=None
+):
+    """Complete SAML for a TOTP user. Returns the browser (holding the challenge
+    binder), the user's TOTP, the IdP, the attempt and the challenge token.
+    ``not_on_or_after`` overrides the assertion deadline (default: the
+    attempt's expiry)."""
+    user = saml_tenants.a1
+    _device, _uri, secret = create_totp_device(user)
+    totp = pyotp.TOTP(secret)
+    assert confirm_totp_device(user, totp.now())
+    idp, attempt, candidate, binder = _stage_saml_completion(
+        monkeypatch, settings, org=saml_tenants.org_a, user=user
+    )
+    if not_on_or_after is not None:
+        facts = SimpleNamespace(not_on_or_after=not_on_or_after)
+        monkeypatch.setattr(views, "verify_assertion_bindings", lambda *a, **kw: facts)
+    client = APIClient()
+    client.cookies[saml_binder_cookie_name(attempt.id)] = binder
+    response = client.get(reverse("complete"), {"c": candidate.candidate_key})
+    assert response.status_code == 302
+    fragment = parse_qs(urlparse(response["Location"]).fragment)
+    assert fragment.get("requires_two_factor") == ["true"]
+    assert fragment.get("auth") == ["saml"]
+    assert "sso_code" not in fragment
+    token = fragment["challenge_token"][0]
+    assert binder_cookie_name(token) in client.cookies
+    attempt.refresh_from_db()
+    assert attempt.state == SamlLoginAttempt.State.CLAIMED
+    assert not AuthToken.no_workspace_objects.filter(user=user).exists()
+    return client, user, totp, idp, attempt, token
+
+
+def test_saml_two_factor_verify_mints_saml_scoped_session(
+    monkeypatch, settings, saml_tenants
+):
+    """After SAML and TOTP, the session is the SAML-scoped credential, as
+    without 2FA: no refresh token, scoped to the IdP's org, attempt consumed."""
+    client, user, totp, idp, attempt, token = _saml_two_factor_challenge(
+        monkeypatch, settings, saml_tenants
+    )
+    response = client.post(
+        "/accounts/2fa/verify/totp/",
+        {"challenge_token": token, "code": totp.now()},
+        format="json",
+    )
+    assert response.status_code == 200, response.content
+    body = response.json()
+    assert body["access"]
+    assert "refresh" not in body
+    assert body["new_org"] is False
+
+    token_row = AuthToken.no_workspace_objects.get(user=user, is_active=True)
+    assert token_row.auth_origin == AuthTokenOrigin.SAML
+    assert token_row.scoped_organization_id == saml_tenants.org_a.id
+    assert str(token_row.origin_idp_id) == str(idp.id)
+    attempt.refresh_from_db()
+    assert attempt.state == SamlLoginAttempt.State.CONSUMED
+
+    _assert_deleted(response, binder_cookie_name(token))
+    # A stale refresh cookie must not renew this session into a regular one.
+    assert int(response.cookies[REFRESH_COOKIE_NAME]["max-age"]) == 0
+
+    current = _bearer_client(body["access"]).get("/accounts/organizations/current/")
+    assert current.status_code == 200
+    assert current.data["result"]["organization"]["id"] == str(saml_tenants.org_a.id)
+
+
+def _expire_attempt(idp, attempt) -> None:
+    SamlLoginAttempt.objects.filter(id=attempt.id).update(
+        expires_at=timezone.now() - timedelta(seconds=1)
+    )
+
+
+def _disable_idp(idp, attempt) -> None:
+    SAMLMetadataModel.objects.filter(id=idp.id).update(is_enabled=False)
+
+
+def _bump_idp_generation(idp, attempt) -> None:
+    SAMLMetadataModel.objects.filter(id=idp.id).update(
+        security_generation=F("security_generation") + 1
+    )
+
+
+@pytest.mark.parametrize(
+    "invalidate", [_expire_attempt, _disable_idp, _bump_idp_generation]
+)
+def test_saml_two_factor_verify_refused_when_saml_login_no_longer_valid(
+    monkeypatch, settings, saml_tenants, invalidate
+):
+    client, user, totp, idp, attempt, token = _saml_two_factor_challenge(
+        monkeypatch, settings, saml_tenants
+    )
+    invalidate(idp, attempt)
+    response = client.post(
+        "/accounts/2fa/verify/totp/",
+        {"challenge_token": token, "code": totp.now()},
+        format="json",
+    )
+    assert response.status_code == 400
+    assert "Invalid or expired verification session." in response.content.decode()
+    assert not AuthToken.no_workspace_objects.filter(user=user).exists()
+    attempt.refresh_from_db()
+    assert attempt.state == SamlLoginAttempt.State.FAILED
+    _assert_deleted(response, binder_cookie_name(token))
+
+
+def test_saml_two_factor_verify_refused_after_assertion_deadline(
+    monkeypatch, settings, saml_tenants
+):
+    """The assertion's deadline travels with the challenge: once it passes,
+    verify is refused even though the attempt itself is still live."""
+    deadline = (timezone.now() + timedelta(seconds=30)).replace(microsecond=0)
+    client, user, totp, _idp, attempt, token = _saml_two_factor_challenge(
+        monkeypatch, settings, saml_tenants, not_on_or_after=deadline
+    )
+    stored = validate_challenge(token, count_attempt=False, check_binding=False)
+    assert stored is not None
+    assert stored["saml"]["not_on_or_after"] == deadline
+    assert stored["saml"]["not_on_or_after"].tzinfo is not None
+    assert attempt.expires_at > deadline
+
+    # Only the SAML minter's clock moves past the deadline (the attempt
+    # still has minutes left); the TOTP check keeps the real clock.
+    later = deadline + timedelta(seconds=1)
+    monkeypatch.setattr(
+        saml_services, "timezone", SimpleNamespace(now=lambda: later)
+    )
+    response = client.post(
+        "/accounts/2fa/verify/totp/",
+        {"challenge_token": token, "code": totp.now()},
+        format="json",
+    )
+    assert response.status_code == 400
+    assert "Invalid or expired verification session." in response.content.decode()
+    assert not AuthToken.no_workspace_objects.filter(user=user).exists()
+    attempt.refresh_from_db()
+    assert attempt.state == SamlLoginAttempt.State.FAILED
+    assert attempt.deny_reason == "attempt_unavailable"
+
+
+def _delete_attempt(idp, attempt) -> None:
+    SamlLoginAttempt.objects.filter(id=attempt.id).delete()
+
+
+def _delete_idp(idp, attempt) -> None:
+    # Cascades to the attempt.
+    SAMLMetadataModel.all_objects.filter(id=idp.id).delete()
+
+
+@pytest.mark.parametrize("remove", [_delete_attempt, _delete_idp])
+def test_saml_two_factor_verify_refused_when_saml_rows_are_gone(
+    monkeypatch, settings, saml_tenants, remove
+):
+    """A purged attempt or IdP is the same refusal as an expired one, not a 500."""
+    client, user, totp, idp, attempt, token = _saml_two_factor_challenge(
+        monkeypatch, settings, saml_tenants
+    )
+    remove(idp, attempt)
+    response = client.post(
+        "/accounts/2fa/verify/totp/",
+        {"challenge_token": token, "code": totp.now()},
+        format="json",
+    )
+    assert response.status_code == 400
+    assert "Invalid or expired verification session." in response.content.decode()
+    assert not AuthToken.no_workspace_objects.filter(user=user).exists()
+    assert not SamlLoginAttempt.objects.filter(id=attempt.id).exists()
+    _assert_deleted(response, binder_cookie_name(token))
+
+
+def test_saml_two_factor_recovery_refused_keeps_recovery_code(
+    monkeypatch, settings, saml_tenants
+):
+    client, user, _totp, idp, attempt, token = _saml_two_factor_challenge(
+        monkeypatch, settings, saml_tenants
+    )
+    codes = generate_recovery_codes(user)
+    _expire_attempt(idp, attempt)
+    response = client.post(
+        "/accounts/2fa/verify/recovery/",
+        {"challenge_token": token, "code": codes[0]},
+        format="json",
+    )
+    assert response.status_code == 400
+    assert "Invalid or expired verification session." in response.content.decode()
+    attempt.refresh_from_db()
+    assert attempt.state == SamlLoginAttempt.State.FAILED
+    assert not RecoveryCode.objects.filter(user=user, is_used=True).exists()
+    assert not AuthToken.no_workspace_objects.filter(user=user).exists()
+
+
+def _succeeded_logs(security_logger: MagicMock) -> int:
+    return sum(
+        1
+        for call in security_logger.info.call_args_list
+        if call.args and call.args[0] == "saml_login_succeeded"
+    )
+
+
+def test_saml_login_succeeded_logged_once_on_handoff_path(
+    monkeypatch, settings, saml_tenants
+):
+    user = saml_tenants.a1
+    _idp, attempt, candidate, binder = _stage_saml_completion(
+        monkeypatch, settings, org=saml_tenants.org_a, user=user
+    )
+    client = APIClient()
+    client.cookies[saml_binder_cookie_name(attempt.id)] = binder
+    with patch("saml2_auth.services.security_logger") as security_logger:
+        response = client.get(reverse("complete"), {"c": candidate.candidate_key})
+    assert "sso_code" in parse_qs(urlparse(response["Location"]).fragment)
+    assert _succeeded_logs(security_logger) == 1
+
+
+def test_saml_login_succeeded_logged_once_on_two_factor_path(
+    monkeypatch, settings, saml_tenants
+):
+    with patch("saml2_auth.services.security_logger") as security_logger:
+        client, _user, totp, _idp, _attempt, token = _saml_two_factor_challenge(
+            monkeypatch, settings, saml_tenants
+        )
+        assert _succeeded_logs(security_logger) == 0
+        response = client.post(
+            "/accounts/2fa/verify/totp/",
+            {"challenge_token": token, "code": totp.now()},
+            format="json",
+        )
+    assert response.status_code == 200, response.content
+    assert _succeeded_logs(security_logger) == 1
