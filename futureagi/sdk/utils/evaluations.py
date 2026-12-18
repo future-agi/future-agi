@@ -584,11 +584,6 @@ def _run_eval_with_timeout(
 
     def _worker() -> None:
         try:
-            from django.db import close_old_connections
-        except Exception:  # noqa: BLE001 - optional outside Django
-            close_old_connections = None
-
-        try:
             if cancelled.is_set():
                 return
             result = eval_fn(eval_request)
@@ -600,8 +595,15 @@ def _run_eval_with_timeout(
         finally:
             with cancel_lock:
                 cleaning_up.set()
-            if close_old_connections is not None:
-                close_old_connections()
+            try:
+                from django.db import connections
+
+                connections.close_all()
+            except Exception as exc:  # noqa: BLE001 - optional outside Django / best-effort cleanup
+                logger.debug(
+                    "sdk_sync_eval_connection_close_failed",
+                    error_type=type(exc).__name__,
+                )
             done.set()
 
     worker = threading.Thread(target=_worker, name="sdk-sync-eval", daemon=True)
