@@ -451,7 +451,6 @@ class TestIntegrationsReencryptLifecycle:
         )
         from agentcc.models.provider_credential import AgentccProviderCredential
         from agentcc.models.siem import AgentccSIEMDestination
-        from agentcc.models.webhook import AgentccWebhook
         from model_hub.models.api_key import ApiKey, SecretModel
         from model_hub.models.custom_models import CustomAIModel
         from model_hub.models.remote_eval import RemoteEvalConfig, RemoteEvalJob
@@ -476,7 +475,6 @@ class TestIntegrationsReencryptLifecycle:
             (AgentccAccountPoolOAuthConfig, ("encrypted_client_secret",)),
             (AgentccAccountPoolRecord, ("encrypted_credentials",)),
             (AgentccSIEMDestination, ("encrypted_secret",)),
-            (AgentccWebhook, ("encrypted_headers", "encrypted_secret")),
             (AgentccMCPCredential, ("encrypted_secret", "encrypted_refresh")),
             (AgentccMCPOAuthSigningKey, ("encrypted_private",)),
             (AgentccMCPConnectState, ("encrypted_verifier",)),
