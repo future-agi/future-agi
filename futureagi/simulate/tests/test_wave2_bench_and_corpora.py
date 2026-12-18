@@ -383,7 +383,13 @@ def test_corpus_roster_handles_12m_scale_lazily() -> None:
 
 def test_fixtures_contain_zero_non_commercial_or_forbidden_corpus_samples() -> None:
     simulate_root = Path(__file__).resolve().parent.parent
-    scanned = sorted(simulate_root.rglob("*.json"))
+    # Exclude canonical SPDX digest lookup tables (which list CC-BY-NC-4.0's hash
+    # strictly so the license validator can recognize and reject NC licenses).
+    scanned = [
+        p
+        for p in sorted(simulate_root.rglob("*.json"))
+        if p.name != "license_text_sha256.json"
+    ]
     assert VECTORS_PATH in scanned
     assert len(scanned) >= 2
     for path in scanned:
