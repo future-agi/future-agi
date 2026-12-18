@@ -100,7 +100,7 @@ const RowMoreMenu = ({ items, canEdit }) => {
           entry(
             "newExperiment",
             "New experiment on this row…",
-            "material-symbols:science-outline",
+            "solar:test-tube-linear",
             {
               write: true,
             },

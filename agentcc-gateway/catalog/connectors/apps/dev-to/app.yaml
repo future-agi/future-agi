@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "dev-to"
-version: "1.0.0"
+version: "1.0.1"
 name: "DEV Community"
 description: "Forem and DEV Community publishing API for developer articles, comments, podcasts, and tags."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://developers.forem.com/api/v1"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-17"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.forem.com/api/v1"

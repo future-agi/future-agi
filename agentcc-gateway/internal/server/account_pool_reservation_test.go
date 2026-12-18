@@ -1,11 +1,24 @@
 package server
 
 import (
+	"encoding/json"
+	"math"
 	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/accountpool"
+	"github.com/futureagi/agentcc-gateway/internal/async"
+	"github.com/futureagi/agentcc-gateway/internal/config"
+	"github.com/futureagi/agentcc-gateway/internal/middleware"
+	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/providers"
+	"github.com/futureagi/agentcc-gateway/internal/requestview"
+	"github.com/futureagi/agentcc-gateway/internal/tokenizer"
 )
 
 func newAccountPoolQuotaHandlers(t *testing.T) (*Handlers, *accountpool.Manager, *accountpool.Account) {
@@ -24,6 +37,22 @@ func newAccountPoolQuotaHandlers(t *testing.T) (*Handlers, *accountpool.Manager,
 	}
 	acct := &accountpool.Account{ID: "acct-genai", WorkspaceID: "ws-1", Provider: "google", DailyTokenCap: 1000, MonthlyUSDCap: 10}
 	return &Handlers{accountPoolMgr: mgr}, mgr, acct
+}
+
+func newReservationModelDB(model string, maxOutput int, inPerTok, outPerTok float64) (*atomic.Pointer[modeldb.ModelDB], *modeldb.ModelDB) {
+	db := modeldb.New(map[string]*modeldb.ModelInfo{
+		model: {
+			MaxInputTokens:  128000,
+			MaxOutputTokens: maxOutput,
+			Pricing: modeldb.PricingInfo{
+				InputPerToken:  inPerTok,
+				OutputPerToken: outPerTok,
+			},
+		},
+	}, nil)
+	var ptr atomic.Pointer[modeldb.ModelDB]
+	ptr.Store(db)
+	return &ptr, db
 }
 
 func pooledRC(acctID, reservationID string) *models.RequestContext {
@@ -92,4 +121,365 @@ func TestAccountPoolQuota_ReservationEstimateFromRequest(t *testing.T) {
 	if tokens, usd := h.estimateAccountPoolReservation(&models.RequestContext{}, "x"); tokens != 0 || usd != 0 {
 		t.Fatalf("no request body means a zero estimate, got %d/%v", tokens, usd)
 	}
+}
+
+func TestAccountPoolQuota_ReservationEstimateGenAIWithMaxOutputTokens(t *testing.T) {
+	const model = "gemini-2.5-flash"
+	dbPtr, db := newReservationModelDB(model, 8192, 1e-6, 4e-6)
+	h := &Handlers{modelDB: dbPtr}
+
+	body := []byte(`{
+		"systemInstruction": {"parts": [{"text": "You are concise."}]},
+		"contents": [{"role": "user", "parts": [{"text": "Explain atomic quota reservations in detail."}]}],
+		"generationConfig": {"maxOutputTokens": 512}
+	}`)
+	rc := &models.RequestContext{
+		EndpointType: "genai_generate",
+		PassThrough:  requestview.Gemini(body, model, false),
+	}
+
+	gotTokens, gotUSD := h.estimateAccountPoolReservation(rc, model)
+	wantPrompt := tokenizer.EstimateTokens([]models.Message{
+		{Role: "system", Content: json.RawMessage(`"You are concise."`)},
+		{Role: "user", Content: json.RawMessage(`"Explain atomic quota reservations in detail."`)},
+	})
+	wantTokens := int64(wantPrompt + 512)
+	wantUSD, _ := db.CalculateCost(model, wantPrompt, 512, modeldb.CostOptions{})
+
+	if gotTokens != wantTokens {
+		t.Fatalf("GenAI estimate with maxOutputTokens = %d, want %d (prompt=%d, out=512)", gotTokens, wantTokens, wantPrompt)
+	}
+	if gotUSD != wantUSD || gotUSD <= 0 {
+		t.Fatalf("GenAI USD estimate = %v, want %v (> 0)", gotUSD, wantUSD)
+	}
+}
+
+func TestAccountPoolQuota_ReservationEstimateGenAIWithoutMaxOutputTokensUsesModelCap(t *testing.T) {
+	const model = "gemini-2.5-flash"
+	const modelCap = 8192
+	dbPtr, db := newReservationModelDB(model, modelCap, 1e-6, 4e-6)
+	h := &Handlers{modelDB: dbPtr}
+
+	cases := []struct {
+		name string
+		body string
+	}{
+		{
+			name: "omitted",
+			body: `{"contents":[{"role":"user","parts":[{"text":"Summarize the deployment architecture."}]}]}`,
+		},
+		{
+			name: "zero",
+			body: `{"contents":[{"role":"user","parts":[{"text":"Summarize the deployment architecture."}]}],"generationConfig":{"maxOutputTokens":0}}`,
+		},
+		{
+			name: "negative",
+			body: `{"contents":[{"role":"user","parts":[{"text":"Summarize the deployment architecture."}]}],"generationConfig":{"maxOutputTokens":-50}}`,
+		},
+	}
+
+	wantPrompt := tokenizer.EstimateTokens([]models.Message{
+		{Role: "user", Content: json.RawMessage(`"Summarize the deployment architecture."`)},
+	})
+	wantTokens := int64(wantPrompt + modelCap)
+	wantUSD, _ := db.CalculateCost(model, wantPrompt, modelCap, modeldb.CostOptions{})
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rc := &models.RequestContext{
+				EndpointType: "genai_generate",
+				PassThrough:  requestview.Gemini([]byte(tc.body), model, false),
+			}
+			gotTokens, gotUSD := h.estimateAccountPoolReservation(rc, model)
+			if gotTokens != wantTokens {
+				t.Fatalf("GenAI estimate (%s) = %d, want %d (prompt=%d, cap=%d)", tc.name, gotTokens, wantTokens, wantPrompt, modelCap)
+			}
+			if gotUSD != wantUSD || gotUSD <= 0 {
+				t.Fatalf("GenAI USD (%s) = %v, want %v", tc.name, gotUSD, wantUSD)
+			}
+		})
+	}
+}
+
+func TestAccountPoolQuota_ReservationEstimateChatWithoutMaxTokensUsesModelCap(t *testing.T) {
+	const model = "gpt-4o"
+	const modelCap = 16384
+	dbPtr, db := newReservationModelDB(model, modelCap, 2.5e-6, 10e-6)
+	h := &Handlers{modelDB: dbPtr}
+
+	msgs := []models.Message{{Role: "user", Content: json.RawMessage(`"Write a short summary of rate limiting."`)}}
+	wantPrompt := tokenizer.EstimateTokens(msgs)
+	wantTokens := int64(wantPrompt + modelCap)
+	wantUSD, _ := db.CalculateCost(model, wantPrompt, modelCap, modeldb.CostOptions{})
+
+	zero := 0
+	neg := -10
+	for _, tc := range []struct {
+		name      string
+		maxTokens *int
+	}{
+		{name: "omitted", maxTokens: nil},
+		{name: "zero", maxTokens: &zero},
+		{name: "negative", maxTokens: &neg},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rc := &models.RequestContext{
+				Request: &models.ChatCompletionRequest{
+					Model:     model,
+					Messages:  msgs,
+					MaxTokens: tc.maxTokens,
+				},
+			}
+			gotTokens, gotUSD := h.estimateAccountPoolReservation(rc, model)
+			if gotTokens != wantTokens {
+				t.Fatalf("chat estimate (%s) = %d, want %d (prompt=%d, cap=%d)", tc.name, gotTokens, wantTokens, wantPrompt, modelCap)
+			}
+			if gotUSD != wantUSD || gotUSD <= 0 {
+				t.Fatalf("chat USD (%s) = %v, want %v", tc.name, gotUSD, wantUSD)
+			}
+		})
+	}
+}
+
+func TestAccountPoolQuota_ReservationEstimateChatWithMaxTokensUnchanged(t *testing.T) {
+	const model = "gpt-4o"
+	dbPtr, db := newReservationModelDB(model, 16384, 2.5e-6, 10e-6)
+	h := &Handlers{modelDB: dbPtr}
+
+	msgs := []models.Message{{Role: "user", Content: json.RawMessage(`"Hello world"`)}}
+	maxTok := 256
+	rc := &models.RequestContext{
+		Request: &models.ChatCompletionRequest{
+			Model:     model,
+			Messages:  msgs,
+			MaxTokens: &maxTok,
+		},
+	}
+	wantPrompt := tokenizer.EstimateTokens(msgs)
+	wantTokens := int64(wantPrompt + maxTok)
+	wantUSD, _ := db.CalculateCost(model, wantPrompt, maxTok, modeldb.CostOptions{})
+
+	gotTokens, gotUSD := h.estimateAccountPoolReservation(rc, model)
+	if gotTokens != wantTokens {
+		t.Fatalf("chat estimate with max_tokens = %d, want %d", gotTokens, wantTokens)
+	}
+	if gotUSD != wantUSD || gotUSD <= 0 {
+		t.Fatalf("chat USD with max_tokens = %v, want %v", gotUSD, wantUSD)
+	}
+}
+
+func TestAccountPoolQuota_ReservationEstimateNoOverflowAndNoOutputActions(t *testing.T) {
+	const model = "gemini-2.5-flash"
+	dbPtr, _ := newReservationModelDB(model, 8192, 1e-6, 4e-6)
+	h := &Handlers{modelDB: dbPtr}
+
+	huge := math.MaxInt
+	rcOverflow := &models.RequestContext{
+		Request: &models.ChatCompletionRequest{
+			Model:     model,
+			Messages:  []models.Message{{Role: "user", Content: json.RawMessage(`"overflow guard check"`)}},
+			MaxTokens: &huge,
+		},
+	}
+	gotOverflow, _ := h.estimateAccountPoolReservation(rcOverflow, model)
+	if gotOverflow < 0 || gotOverflow != math.MaxInt64 {
+		t.Fatalf("overflow estimate = %d, want math.MaxInt64 (non-negative)", gotOverflow)
+	}
+
+	embedBody := []byte(`{"content":{"parts":[{"text":"embed this sentence"}]}}`)
+	rcEmbed := &models.RequestContext{
+		EndpointType: "genai_embed",
+		PassThrough:  requestview.GeminiEmbedContent(embedBody),
+	}
+	gotEmbed, _ := h.estimateAccountPoolReservation(rcEmbed, model)
+	if gotEmbed <= 0 || gotEmbed >= 8192 {
+		t.Fatalf("embed estimate = %d, want > 0 and without output cap 8192", gotEmbed)
+	}
+}
+
+// A chat request refused after a pooled account was selected must not keep the
+// quota it reserved: the reservation would otherwise pin the account's caps until it expires.
+func TestChatCompletionRefusalReleasesAccountPoolReservation(t *testing.T) {
+	srv := newKeyAuthRouteServer(t)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("a refused request must not reach the upstream provider")
+	}))
+	defer upstream.Close()
+	orgCache := providers.NewOrgProviderCache(map[string]config.ProviderConfig{
+		"groq": {BaseURL: upstream.URL, APIFormat: "openai", Type: "groq"},
+	}, false)
+	t.Cleanup(orgCache.EvictAll)
+	srv.handlers.orgProviderCache = orgCache
+
+	_, key := srv.keyStore.Create("refusal-member", "alice", nil, nil, map[string]string{
+		"org_id":  "org-refusal",
+		"user_id": "alice",
+	})
+	adminCaller := accountpool.Caller{WorkspaceID: "org-refusal", UserID: "admin", IsAdmin: true}
+	const dailyCap = 1000
+	view, err := srv.accountPoolMgr.CreateAccount(adminCaller, accountpool.CreateAccountRequest{
+		Provider:         "groq",
+		Label:            "Primary",
+		AuthType:         accountpool.AuthTypeOAuth2,
+		Scope:            accountpool.ScopeWorkspacePool,
+		OAuthAccessToken: "oa-refusal-secret",
+		Models:           []string{"llama-3.3-70b"},
+		DailyTokenCap:    dailyCap,
+	})
+	if err != nil {
+		t.Fatalf("CreateAccount: %v", err)
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions",
+		strings.NewReader(`{"model":"llama-3.3-70b","n":2,"max_tokens":1000,"messages":[{"role":"user","content":"hi"}]}`))
+	req.Header.Set("Authorization", "Bearer "+key)
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	srv.httpServer.Handler.ServeHTTP(w, req)
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "unsupported_parameter") {
+		t.Fatalf("expected the n > 1 refusal, got %d; body=%s", w.Code, w.Body.String())
+	}
+
+	acct := &accountpool.Account{ID: view.ID, WorkspaceID: "org-refusal", Provider: "groq", DailyTokenCap: dailyCap}
+	id, ok := srv.accountPoolMgr.Quota().Reserve(acct, 1, 0)
+	if !ok {
+		t.Fatalf("the refused request must release its reservation so the account has headroom under its daily cap again")
+	}
+	srv.accountPoolMgr.Quota().Release(id)
+}
+
+// A 202-accepted async chat request must transfer its pooled-account quota
+// reservation to the background job so concurrent requests cannot exceed the
+// account's cap while the job runs, and must release the hold once the job finishes.
+// If queueing fails (SubmitErr error), the HTTP handler must still release the hold.
+func TestChatCompletionAsyncAcceptedHoldsAccountPoolReservationUntilFinished(t *testing.T) {
+	srv := newKeyAuthRouteServer(t)
+
+	started := make(chan struct{}, 2)
+	releaseUpstream := make(chan struct{})
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case started <- struct{}{}:
+		default:
+		}
+		<-releaseUpstream
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"chatcmpl-async","object":"chat.completion","created":1,"model":"llama-3.3-70b","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}`))
+	}))
+	defer upstream.Close()
+	orgCache := providers.NewOrgProviderCache(map[string]config.ProviderConfig{
+		"groq": {BaseURL: upstream.URL, APIFormat: "openai", Type: "groq"},
+	}, false)
+	t.Cleanup(orgCache.EvictAll)
+	srv.handlers.orgProviderCache = orgCache
+	// Authenticate with middleware.KeyAuth (to populate KeyIdentity for workspace
+	// account-pool routing) while leaving srv.handlers.keyStore nil so
+	// AsyncMiddleware accepts 202 on this branch.
+	authKS := srv.keyStore
+	_, key := authKS.Create("async-pool-member", "alice", nil, nil, map[string]string{
+		"org_id":  "org-async-pool",
+		"user_id": "alice",
+	})
+	srv.handlers.keyStore = nil
+	handler := middleware.KeyAuth(authKS, true, nil, "/v1")(http.HandlerFunc(srv.handlers.ChatCompletion))
+
+	srv.asyncWorker.Stop()
+	store := async.NewStore()
+	worker := async.NewWorker(store, async.WorkerConfig{
+		MaxWorkers:       2,
+		MaxWorkersPerOrg: 2,
+		MaxJobTimeout:    10 * time.Second,
+	})
+	worker.Start()
+	t.Cleanup(worker.Stop)
+	srv.handlers.asyncStore = store
+	srv.handlers.asyncWorker = worker
+
+	adminCaller := accountpool.Caller{WorkspaceID: "org-async-pool", UserID: "admin", IsAdmin: true}
+	const dailyCap = 1000
+	view, err := srv.accountPoolMgr.CreateAccount(adminCaller, accountpool.CreateAccountRequest{
+		Provider:         "groq",
+		Label:            "Primary",
+		AuthType:         accountpool.AuthTypeOAuth2,
+		Scope:            accountpool.ScopeWorkspacePool,
+		OAuthAccessToken: "oa-async-secret",
+		Models:           []string{"llama-3.3-70b"},
+		DailyTokenCap:    dailyCap,
+	})
+	if err != nil {
+		t.Fatalf("CreateAccount: %v", err)
+	}
+	fallbackOff := false
+	if _, err := srv.accountPoolMgr.UpdatePolicy(adminCaller, accountpool.UpdatePolicyRequest{FallbackToBYOK: &fallbackOff}); err != nil {
+		t.Fatalf("UpdatePolicy: %v", err)
+	}
+
+	makeReq := func() *http.Request {
+		req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions",
+			strings.NewReader(`{"model":"llama-3.3-70b","max_tokens":1000,"messages":[{"role":"user","content":"hi"}]}`))
+		req.Header.Set("Authorization", "Bearer "+key)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("x-agentcc-async", "true")
+		return req
+	}
+
+	// 1. First async request is accepted with 202 and starts executing upstream.
+	w1 := httptest.NewRecorder()
+	handler.ServeHTTP(w1, makeReq())
+	if w1.Code != http.StatusAccepted {
+		t.Fatalf("first async request = %d, want 202; body=%s", w1.Code, w1.Body.String())
+	}
+	var accepted struct {
+		JobID string `json:"job_id"`
+	}
+	if err := json.Unmarshal(w1.Body.Bytes(), &accepted); err != nil || accepted.JobID == "" {
+		t.Fatalf("decode 202 response: err=%v body=%s", err, w1.Body.String())
+	}
+
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for async job to reach upstream")
+	}
+
+	// 2. While job 1 is still running, its reservation must block an excess concurrent request.
+	w2 := httptest.NewRecorder()
+	handler.ServeHTTP(w2, makeReq())
+	if w2.Code != http.StatusTooManyRequests || !strings.Contains(w2.Body.String(), "account_pool_exhausted") {
+		t.Fatalf("concurrent request past pool cap = %d, want 429 account_pool_exhausted; body=%s", w2.Code, w2.Body.String())
+	}
+
+	// 3. Unblock upstream and wait for the job to complete; reservation must be released.
+	close(releaseUpstream)
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if snap := store.Get(accepted.JobID); snap != nil && snap.Status == async.StatusCompleted {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	snap := store.Get(accepted.JobID)
+	if snap == nil || snap.Status != async.StatusCompleted {
+		t.Fatalf("async job did not complete cleanly: %+v", snap)
+	}
+
+	acct := &accountpool.Account{ID: view.ID, WorkspaceID: "org-async-pool", Provider: "groq", DailyTokenCap: dailyCap}
+	resvID, ok := srv.accountPoolMgr.Quota().Reserve(acct, 1, 0)
+	if !ok {
+		t.Fatalf("reservation must be released after async job completes so account has headroom again")
+	}
+	srv.accountPoolMgr.Quota().Release(resvID)
+
+	// 4. If SubmitErr fails (stopped worker), the handler defer must still release the reservation.
+	worker.Stop()
+	w3 := httptest.NewRecorder()
+	handler.ServeHTTP(w3, makeReq())
+	if w3.Code != http.StatusServiceUnavailable {
+		t.Fatalf("stopped worker submit = %d, want 503; body=%s", w3.Code, w3.Body.String())
+	}
+	resvID2, ok := srv.accountPoolMgr.Quota().Reserve(acct, 1, 0)
+	if !ok {
+		t.Fatalf("failed async submission must release its reservation immediately")
+	}
+	srv.accountPoolMgr.Quota().Release(resvID2)
 }

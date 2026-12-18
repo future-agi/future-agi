@@ -37,6 +37,10 @@ services:
       # Runtime UI feature flags written to /srv/frontend/config.js by
       # deploy/standalone/bin/start so every E2E leg shares one frontend image.
       VITE_INSIGHTS_HUB: ${VITE_INSIGHTS_HUB:-}
+      VITE_TOPICS_TAB: ${VITE_TOPICS_TAB:-}
+      VITE_TOPICS_EXPLORE: ${VITE_TOPICS_EXPLORE:-}
+      VITE_TOPICS_LIVE: ${VITE_TOPICS_LIVE:-off}
+      VITE_WHY_EXPLAINER: ${VITE_WHY_EXPLAINER:-}
       VITE_SKILL_TRACES: ${VITE_SKILL_TRACES:-}
       VITE_SKILL_CONFLICT_COMPARE: ${VITE_SKILL_CONFLICT_COMPARE:-}
       VITE_SKILL_LINK_TOOLS: ${VITE_SKILL_LINK_TOOLS:-}
@@ -85,6 +89,10 @@ services:
       SKILLS_NATIVE_EVIDENCE_CLASS: ""
       # Metrics rollout flag, as docker-compose.e2e.yml sets it for Distributed.
       METRICS_ENABLED: "1"
+      # The Why explainer's write APIs answer 404 unless this is on.
+      WHY_EXPLAINER: "on"
+      TOPICS_EXPLORE: "on"
+      TOPICS_LIVE: ${TOPICS_LIVE:-off}
       # Ask's cost confirm appears above this many rows (5,000 in production,
       # tfc/settings/settings.py); OBS-E2E-064 reaches it with four traces.
       INSTANT_EVAL_CONFIRM_ROWS: "3"

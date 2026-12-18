@@ -264,6 +264,7 @@ const CustomRowOverlay = ({
   setOpenSummaryDrawer,
   gridApiRef,
   updateProcessingSyntheticData,
+  failureReason,
 }) => {
   const { dataset } = useParams();
   const { data: tableData } = useQuery(
@@ -274,7 +275,11 @@ const CustomRowOverlay = ({
   const resolvedError =
     syntheticGenerationError || getResultSyntheticError(result);
   const getStatus = () => {
-    if (failedToGenerateData || getResultSyntheticStatus(result) === "failed") {
+    if (
+      failedToGenerateData ||
+      getResultSyntheticStatus(result) === "failed" ||
+      Boolean(resolvedError)
+    ) {
       return "failed-to-generate-synthetic";
     }
     if (getResultIsSyntheticRegenerate(result)) return "regenerating-synthetic";
@@ -305,6 +310,7 @@ const CustomRowOverlay = ({
         gridApiRef,
         isSyntheticDataset: getResultIsSyntheticDataset(result),
         updateProcessingSyntheticData,
+        failureReason,
       })}
     </Box>
   );
@@ -316,6 +322,7 @@ CustomRowOverlay.propTypes = {
   setOpenSummaryDrawer: PropTypes.func,
   gridApiRef: PropTypes.object,
   updateProcessingSyntheticData: PropTypes.func,
+  failureReason: PropTypes.string,
 };
 
 /**
@@ -346,6 +353,7 @@ export const getDataSource = (
   overlayTimeoutRef,
   versioned = false,
   onReadError = () => {},
+  setFailureReason = () => {},
 ) => {
   let active = true;
   let gridApi;
@@ -440,15 +448,34 @@ export const getDataSource = (
               .setSyntheticGenerationError(syntheticError);
             updateProcessingSyntheticData(false);
           } else {
-            if (syntheticPercentage === 100) {
-              setFailedToGenerateData(false);
-              useEditSyntheticDataStore
-                .getState()
-                .setSyntheticGenerationError(null);
-            }
+            setFailedToGenerateData(false);
+            useEditSyntheticDataStore
+              .getState()
+              .setSyntheticGenerationError(null);
             updateProcessingSyntheticData(syntheticPercentage !== 100);
           }
         }
+
+        // If the backend recorded a failure reason, flip the UI into the
+        // failed state and store the reason so DatasetLoader can display it.
+        if (data?.data?.result?.failure_reason) {
+          setFailedToGenerateData(true);
+          setFailureReason(data.data.result.failure_reason);
+          // The rows themselves are valid (HTTP 200), so the success() below
+          // clears the loading overlay and the failure screen would never be
+          // visible. Re-show it once the load settles so the reason persists.
+          if (overlayTimeoutRef.current) {
+            clearTimeout(overlayTimeoutRef.current);
+            overlayTimeoutRef.current = null;
+          }
+          overlayTimeoutRef.current = setTimeout(() => {
+            params.api.showLoadingOverlay();
+          }, 100);
+        } else if (isSynthetic && !syntheticFailed) {
+          setFailedToGenerateData(false);
+          setFailureReason(null);
+        }
+
         updateRefreshing(
           !syntheticFailed &&
             (columnConfig?.some((v) => RefreshStatus.includes(v?.status)) ||
@@ -471,6 +498,10 @@ export const getDataSource = (
           isSynthetic &&
           (syntheticFailed || getResultSyntheticPercentage(result) !== 100)
         ) {
+          params.success({
+            rowData: [],
+            rowCount: 0,
+          });
           if (overlayTimeoutRef.current) {
             clearTimeout(overlayTimeoutRef.current);
             overlayTimeoutRef.current = null;
@@ -1047,6 +1078,8 @@ const DevelopDataV2 = ({
     setFailedToGenerateData,
     syntheticGenerationError,
     setSyntheticGenerationError,
+    failureReason,
+    setFailureReason,
   } = useEditSyntheticDataStore();
 
   // Grid Options
@@ -1099,6 +1132,7 @@ const DevelopDataV2 = ({
       overlayTimeoutRef,
       versioned,
       setReadFailure,
+      setFailureReason,
     );
     gridApiRef.current?.api?.setGridOption("serverSideDatasource", dataSource);
   }, [
@@ -1106,6 +1140,7 @@ const DevelopDataV2 = ({
     datasetId,
     queryClient,
     setFailedToGenerateData,
+    setFailureReason,
     updateRefreshing,
     updateProcessingSyntheticData,
     versioned,
@@ -1122,6 +1157,7 @@ const DevelopDataV2 = ({
         overlayTimeoutRef,
         versioned,
         setReadFailure,
+        setFailureReason,
       );
       params.api.setGridOption("serverSideDatasource", dataSource);
       params.api.setGridOption("onSelectionChanged", onRowSelectionChanged);
@@ -1132,6 +1168,7 @@ const DevelopDataV2 = ({
       datasetId,
       queryClient,
       setFailedToGenerateData,
+      setFailureReason,
       updateRefreshing,
       updateProcessingSyntheticData,
       versioned,
@@ -1561,9 +1598,10 @@ const DevelopDataV2 = ({
             const percentage = getResultSyntheticPercentage(result);
             isProcessingSyntheticData.current = percentage !== 100;
             api.syntheticDatasetPercentage = percentage;
-            // Need to one complete refresh coz there are no total rows set need to be set
+            // Need one complete purged refresh with fresh data so top rows do not stay in loading state
             if (initialState !== isProcessingSyntheticData.current) {
-              api.refreshServerSide();
+              queryClient.setQueryData(queryOptions.queryKey, data);
+              api.refreshServerSide({ purge: true });
               return;
             }
           }
@@ -2308,6 +2346,7 @@ const DevelopDataV2 = ({
                       failedToGenerateData,
                       syntheticGenerationError,
                       setOpenSummaryDrawer,
+                      failureReason,
                       gridApiRef,
                       updateProcessingSyntheticData,
                     }}

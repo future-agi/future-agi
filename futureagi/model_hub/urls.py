@@ -13,6 +13,7 @@ from model_hub.views.custom_model import (
     CustomAIModelCreateView,
     CustomAIModelDetailsView,
     CustomAIModelListView,
+    CustomAIModelPriceHistoryView,
     CustomAIModelView,
     DeleteCustomAIModelView,
     EditCustomModel,
@@ -380,6 +381,11 @@ urlpatterns = [
         name="update-custom-model-metric",
     ),
     path("custom_models/edit/", EditCustomModel.as_view(), name="edit-cutom-model"),
+    path(
+        "custom_models/<uuid:id>/prices/",
+        CustomAIModelPriceHistoryView.as_view(),
+        name="custom-model-prices",
+    ),
     path(
         "custom_models/delete/",
         DeleteCustomAIModelView.as_view(),
@@ -1745,5 +1751,84 @@ urlpatterns += [
         "r4/runs/<uuid:run_id>/control/",
         RunnerControlView.as_view(),
         name="runners-control",
+    ),
+]
+from model_hub.views.dataset_transfer import DatasetTransferView  # noqa: E402
+
+urlpatterns += [
+    path(
+        "datasets/<uuid:dataset_id>/transfer/",
+        DatasetTransferView.as_view(),
+        name="dataset-transfer",
+    ),
+]
+
+# Decision-tree evals: author, validate, test on a row, run on a dataset, paths.
+from model_hub.views.dag_eval import (  # noqa: E402
+    DagCreateView,
+    DagDetailView,
+    DagExecuteAdhocView,
+    DagPathsView,
+    DagRunView,
+)
+from model_hub.views.dag_inputs import DagInputsView  # noqa: E402
+
+urlpatterns += [
+    path("eval-templates/create-dag/", DagCreateView.as_view(), name="dag-create"),
+    path(
+        "eval-templates/dag/execute-adhoc/",
+        DagExecuteAdhocView.as_view(),
+        name="dag-execute-adhoc",
+    ),
+    path("eval-templates/dag/inputs/", DagInputsView.as_view(), name="dag-inputs"),
+    path(
+        "eval-templates/<uuid:template_id>/dag/",
+        DagDetailView.as_view(),
+        name="dag-detail",
+    ),
+    path(
+        "eval-templates/<uuid:template_id>/dag/runs/",
+        DagRunView.as_view(),
+        name="dag-runs",
+    ),
+    path(
+        "eval-templates/<uuid:template_id>/dag/paths/",
+        DagPathsView.as_view(),
+        name="dag-paths",
+    ),
+]
+
+# Remote scorers: author, test on one row, score a settled run in the background.
+from model_hub.views.remote_eval import (  # noqa: E402
+    RemoteCreateView,
+    RemoteDetailView,
+    RemoteJobView,
+    RemoteScoreRunView,
+    RemoteTestView,
+)
+
+urlpatterns += [
+    path(
+        "eval-templates/create-remote/",
+        RemoteCreateView.as_view(),
+        name="remote-eval-create",
+    ),
+    path(
+        "eval-templates/<uuid:template_id>/remote/",
+        RemoteDetailView.as_view(),
+        name="remote-eval-detail",
+    ),
+    path(
+        "eval-templates/remote/test/", RemoteTestView.as_view(), name="remote-eval-test"
+    ),
+    path(
+        "eval-templates/<uuid:template_id>/remote/score-run/",
+        RemoteScoreRunView.as_view(),
+        name="remote-eval-score-run",
+    ),
+    path(
+        "eval-templates/remote/jobs/<uuid:job_id>/",
+        RemoteJobView.as_view(),
+        name="remote-eval-job",
     ),
 ]

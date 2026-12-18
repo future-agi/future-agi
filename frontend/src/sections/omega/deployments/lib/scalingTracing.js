@@ -58,6 +58,26 @@ export function clampReplicaCountToCap(value, cap) {
   return Math.min(n, value);
 }
 
+function positiveIntegerOrNull(value) {
+  const n = Number(value);
+  return Number.isInteger(n) && n > 0 ? n : null;
+}
+
+export function isGrandfatheredReplicaCap(planCap, existingMaxReplicas) {
+  if (isUnlimitedReplicaCap(planCap)) return false;
+  const cap = positiveIntegerOrNull(planCap);
+  const existing = positiveIntegerOrNull(existingMaxReplicas);
+  return cap !== null && existing !== null && existing > cap;
+}
+
+export function effectiveReplicaCap(planCap, existingMaxReplicas) {
+  if (isUnlimitedReplicaCap(planCap)) return planCap;
+  const cap = positiveIntegerOrNull(planCap);
+  if (cap === null) return planCap;
+  const existing = positiveIntegerOrNull(existingMaxReplicas);
+  return existing !== null && existing > cap ? existing : cap;
+}
+
 export const DEFAULT_SCALING = Object.freeze({
   minReplicas: 0,
   maxReplicas: 5,
@@ -226,7 +246,10 @@ export function normalizeTracing(raw = {}, observeFallback = null) {
   };
 }
 
-export function scalingProblems(scaling, { plan, planCap } = {}) {
+export function scalingProblems(
+  scaling,
+  { plan, planCap, existingMaxReplicas } = {},
+) {
   const s = scaling || DEFAULT_SCALING;
   const problems = {};
   const minR = Number(s.minReplicas);
@@ -246,6 +269,11 @@ export function scalingProblems(scaling, { plan, planCap } = {}) {
     resolvedCap > 0
       ? resolvedCap
       : null;
+  const grandfathered = isGrandfatheredReplicaCap(
+    numericCap,
+    existingMaxReplicas,
+  );
+  const maxAllowed = grandfathered ? Number(existingMaxReplicas) : numericCap;
 
   if (!Number.isInteger(minR) || minR < 0) {
     problems.minReplicas = "Min replicas must be 0 or greater.";
@@ -254,8 +282,10 @@ export function scalingProblems(scaling, { plan, planCap } = {}) {
     problems.maxReplicas = "Max replicas must be at least 1.";
   } else if (Number.isInteger(minR) && maxR < minR) {
     problems.maxReplicas = "Max replicas must be at least min replicas.";
-  } else if (numericCap !== null && maxR > numericCap) {
-    problems.maxReplicas = `Exceeds plan cap of ${numericCap} replicas.`;
+  } else if (maxAllowed !== null && maxR > maxAllowed) {
+    problems.maxReplicas = grandfathered
+      ? `Exceeds plan cap of ${numericCap} replicas (existing deployment is grandfathered at ${maxAllowed}).`
+      : `Exceeds plan cap of ${numericCap} replicas.`;
   }
   if (!Number.isInteger(conc) || conc < 1 || conc > 100) {
     problems.concurrencyPerReplica = "Concurrency must be between 1 and 100.";

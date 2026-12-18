@@ -137,6 +137,7 @@ from agentcc.services.config_push import (
     provider_write_error,
     push_all_org_configs_activity,
     push_org_config,
+    resolve_org_log_storage_mode,
     validate_org_config,
 )
 from agentcc.services.connector_virtual_bundles import virtual_servers_enabled
@@ -775,6 +776,8 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             "remove_provider",
             "update_mcp_server",
             "remove_mcp_server",
+            "read_mcp_resource",
+            "get_mcp_prompt",
         }
     )
 
@@ -795,6 +798,8 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             "update_mcp_server",
             "remove_mcp_server",
             "update_mcp_guardrails",
+            "read_mcp_resource",
+            "get_mcp_prompt",
         }
     )
 
@@ -821,6 +826,14 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
     def _current_org_id(self, request):
         organization = self._current_org(request)
         return str(organization.id) if organization else ""
+
+    def _is_org_admin_or_owner(self, request) -> bool:
+        """Return True when the caller is an org Owner/Admin without a workspace-bound key."""
+        organization = self._current_org(request)
+        if not organization or _is_workspace_bound_key(request):
+            return False
+        role = request.user.get_organization_role(organization)
+        return role in (OrganizationRoles.OWNER.value, OrganizationRoles.ADMIN.value)
 
     def _batch_visible(self, request, batch_id):
         """Whether the caller submitted the batch or is an org Owner/Admin.
@@ -1046,7 +1059,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             org_config = AgentccOrgConfig.no_workspace_objects.filter(
                 organization=org, is_active=True, deleted=False
             ).first()
-            org_data = {"cost_tracking": default_cost_tracking_config()}
+            org_data: dict[str, Any] = {"cost_tracking": default_cost_tracking_config()}
             if org_config:
                 from agentcc.serializers.org_config import AgentccOrgConfigSerializer
 
@@ -1100,6 +1113,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             gateway_org_sections_enforced = None
             gateway_org_sections_not_enforced = None
             gateway_operator_guardrails: list[dict[str, Any]] = []
+            gateway_node_logging: dict[str, Any] | None = None
             gateway_surface_caps: dict[str, Any] = (
                 {"deployment_profile": "hosted"} if hosted_profile_from_env() else {}
             )
@@ -1115,6 +1129,8 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                         gateway_surface_caps.update(
                             extract_gateway_surface_capabilities(gw_cfg)
                         )
+                        if isinstance(gw_cfg.get("logging"), dict):
+                            gateway_node_logging = dict(gw_cfg["logging"])
                 except GatewayClientError:
                     pass
                 if isinstance(health, dict):
@@ -1157,17 +1173,27 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             except GatewayClientError:
                 pass
 
-            from agentcc.services.log_ingestion import _gateway_log_storage_mode
-
-            storage_mode = _gateway_log_storage_mode(org.id) if org else "off"
+            storage_mode = (
+                resolve_org_log_storage_mode(
+                    org.id,
+                    privacy=org_config.privacy if org_config is not None else None,
+                )
+                if org is not None
+                else "off"
+            )
+            logging_info: dict[str, Any] = (
+                dict(gateway_node_logging) if gateway_node_logging is not None else {}
+            )
+            node_request_logging = logging_info.get("request_logging")
+            logging_info["storage_mode"] = storage_mode
+            logging_info["request_logging"] = (
+                storage_mode != "off" and node_request_logging is not False
+            )
 
             result = {**org_data}
             result["providers"] = providers_map
             result["gateway_log_storage_mode"] = storage_mode
-            result["logging"] = {
-                "request_logging": storage_mode != "off",
-                "storage_mode": storage_mode,
-            }
+            result["logging"] = logging_info
             gateway_info: dict[str, Any] = {"status": gateway_status}
             if gateway_cache_enabled is not None:
                 gateway_info["cache_enabled"] = gateway_cache_enabled
@@ -3232,6 +3258,10 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
     @action(detail=True, methods=["post"], url_path="mcp-resources/read")
     def read_mcp_resource(self, request, pk=None):
         """Read an MCP resource through the org-scoped gateway admin endpoint."""
+        if not self._is_org_admin_or_owner(request):
+            return self._gm.forbidden_response(
+                "Only organization Owners and Admins can read MCP resources."
+            )
         org = self._current_org(request)
         if not org:
             return self._gm.bad_request("Organization context is required.")
@@ -3260,6 +3290,10 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
     @action(detail=True, methods=["post"], url_path="mcp-prompts/get")
     def get_mcp_prompt(self, request, pk=None):
         """Render an MCP prompt through the org-scoped gateway admin endpoint."""
+        if not self._is_org_admin_or_owner(request):
+            return self._gm.forbidden_response(
+                "Only organization Owners and Admins can render MCP prompts."
+            )
         org = self._current_org(request)
         if not org:
             return self._gm.bad_request("Organization context is required.")
