@@ -23,6 +23,7 @@ import {
 import { MAX_COMPARE_RUNS } from "src/api/simulate-environments/compareRuns";
 import { paths } from "src/routes/paths";
 import SectionCard from "../../../components/SectionCard";
+import EmptyState from "../../../components/EmptyState";
 import { useRunsSummary } from "./useRunsSummary";
 import SummaryGraph from "./SummaryGraph";
 import SummaryLegend from "./SummaryLegend";
@@ -524,41 +525,33 @@ export default function RunsSummary({
           )}
         </Stack>
 
-        {filterCount > 0 && !isLoading && count === 0 && (
-          <Stack
-            direction="row"
-            alignItems="center"
-            spacing={1}
-            sx={{
-              px: 2.5,
-              py: 2,
-              borderTop: "1px solid",
-              borderColor: "divider",
-              flexShrink: 0,
-            }}
-          >
-            <Typography sx={{ typography: "s2", color: "text.secondary" }}>
-              No runs match these filters.
-            </Typography>
-            <Button
-              size="small"
-              variant="text"
-              onClick={() => applyFilters({})}
-            >
-              Clear filters
-            </Button>
-          </Stack>
+        {filterCount > 0 && !isLoading && count === 0 ? (
+          <Box sx={{ borderTop: "1px solid", borderColor: "divider" }}>
+            <EmptyState
+              icon="solar:filter-linear"
+              title="No runs match these filters"
+              action={
+                <Button
+                  size="small"
+                  variant="outlined"
+                  onClick={() => applyFilters({})}
+                >
+                  Clear filters
+                </Button>
+              }
+            />
+          </Box>
+        ) : (
+          <SummaryTable
+            rows={rows}
+            baselineRun={activeBaseline}
+            evals={evals}
+            onOpenRun={onOpenRun}
+            selectedIds={selectedIds}
+            canSelect={canSelect}
+            onToggleSelect={preparingOnly ? undefined : toggleSelect}
+          />
         )}
-
-        <SummaryTable
-          rows={rows}
-          baselineRun={activeBaseline}
-          evals={evals}
-          onOpenRun={onOpenRun}
-          selectedIds={selectedIds}
-          canSelect={canSelect}
-          onToggleSelect={preparingOnly ? undefined : toggleSelect}
-        />
         {count > RUNS_PAGE_SIZE && (
           <Box
             sx={{
