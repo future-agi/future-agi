@@ -347,7 +347,7 @@ DEFAULT_INGESTION_BUSY_RETRY_AFTER_JITTER_SECONDS = 2
 DEFAULT_INGESTION_STATEMENT_TIMEOUT_MAX_RETRIES = 3
 _STATEMENT_TIMEOUT_WINDOW_SECONDS = 300.0
 _STATEMENT_TIMEOUT_TRACKER_LOCK = threading.Lock()
-_STATEMENT_TIMEOUT_HITS: dict[tuple[str, str], list[float]] = {}
+_STATEMENT_TIMEOUT_HITS: dict[tuple[str, str, str], list[float]] = {}
 _LOCK_OR_TIMEOUT_SQLSTATES = frozenset({"55P03", "57014"})
 _LOCK_OR_TIMEOUT_CLASS_NAMES = frozenset({"LockNotAvailable", "QueryCanceled"})
 _LOCK_OR_TIMEOUT_MESSAGES = (
@@ -455,8 +455,10 @@ def is_ingestion_statement_timeout_error(exc: BaseException) -> bool:
     return False
 
 
-def _record_statement_timeout_hit(attempt_id: Any, scenario_key: str | None) -> int:
-    key = (str(attempt_id or ""), str(scenario_key or ""))
+def _record_statement_timeout_hit(
+    kind: str, attempt_id: Any, scenario_key: str | None
+) -> int:
+    key = (str(kind or ""), str(attempt_id or ""), str(scenario_key or ""))
     now = time.monotonic()
     cutoff = now - _STATEMENT_TIMEOUT_WINDOW_SECONDS
     with _STATEMENT_TIMEOUT_TRACKER_LOCK:
@@ -508,6 +510,7 @@ def _ingestion_statement_timeout_capped_error() -> HostedHarnessError:
         "Ingestion repeatedly exceeded the database statement timeout.",
         status_code=503,
         retryable=False,
+        details={"retry_after": _ingestion_busy_retry_after_seconds()},
     )
 
 
@@ -516,7 +519,7 @@ _DEFAULT_LOCAL_LIMITS = local_limits
 
 @contextmanager
 def _bounded_ingestion_transaction(
-    *, attempt_id: Any = None, scenario_key: str | None = None
+    *, kind: str = "", attempt_id: Any = None, scenario_key: str | None = None
 ):
     try:
         with transaction.atomic():
@@ -533,12 +536,13 @@ def _bounded_ingestion_transaction(
                 yield
     except OperationalError as exc:
         if is_ingestion_statement_timeout_error(exc):
-            hits = _record_statement_timeout_hit(attempt_id, scenario_key)
+            hits = _record_statement_timeout_hit(kind, attempt_id, scenario_key)
             max_retries = _ingestion_statement_timeout_max_retries()
             if hits >= max_retries:
                 logger.error(
                     "hosted harness ingestion statement timeout retry cap exceeded "
-                    "attempt=%s scenario=%s hits=%d max_retries=%d",
+                    "kind=%s attempt=%s scenario=%s hits=%d max_retries=%d",
+                    kind,
                     attempt_id,
                     scenario_key,
                     hits,
@@ -547,7 +551,8 @@ def _bounded_ingestion_transaction(
                 raise _ingestion_statement_timeout_capped_error() from exc
             logger.warning(
                 "hosted harness ingestion statement timeout "
-                "attempt=%s scenario=%s hits=%d/%d",
+                "kind=%s attempt=%s scenario=%s hits=%d/%d",
+                kind,
                 attempt_id,
                 scenario_key,
                 hits,
@@ -658,7 +663,7 @@ def ingest_event_batch(
         field="events",
     )
     rejected: list[dict[str, Any]] = []
-    with _bounded_ingestion_transaction(attempt_id=attempt.id):
+    with _bounded_ingestion_transaction(kind="event_batch", attempt_id=attempt.id):
         attempt = (
             HostedHarnessAttempt.no_workspace_objects.select_for_update()
             .select_related("job")
@@ -788,7 +793,9 @@ def ingest_result_receipt(
         )
     )
     with _bounded_ingestion_transaction(
-        attempt_id=attempt.id, scenario_key=body.get("scenario_key")
+        kind="result_receipt",
+        attempt_id=attempt.id,
+        scenario_key=body.get("scenario_key"),
     ):
         attempt = (
             HostedHarnessAttempt.no_workspace_objects.select_for_update()
@@ -1001,7 +1008,11 @@ def ingest_artifact(
             "size_mismatch", "artifact size must be non-negative", status_code=422
         )
     stored: HostedHarnessArtifact | None = None
-    with _bounded_ingestion_transaction():
+    with _bounded_ingestion_transaction(
+        kind="artifact_upload_check",
+        attempt_id=attempt.id,
+        scenario_key=scenario_key,
+    ):
         job = (
             HostedHarnessJob.no_workspace_objects.select_for_update()
             .defer("payload")
@@ -1110,7 +1121,11 @@ def ingest_artifact(
 
         # Keep the DB transaction strictly free of storage network I/O and
         # acquire row locks in canonical HostedHarnessJob -> HostedHarnessAttempt order.
-        with _bounded_ingestion_transaction():
+        with _bounded_ingestion_transaction(
+            kind="artifact_upload_commit",
+            attempt_id=attempt.id,
+            scenario_key=scenario_key,
+        ):
             job = (
                 HostedHarnessJob.no_workspace_objects.select_for_update()
                 .defer("payload")
@@ -1222,7 +1237,7 @@ def ingest_manifest(
             "digest_mismatch", "manifest digest did not match", status_code=422
         )
     _assert_body_binding(attempt, body)
-    with _bounded_ingestion_transaction(attempt_id=attempt.id):
+    with _bounded_ingestion_transaction(kind="manifest", attempt_id=attempt.id):
         attempt = (
             HostedHarnessAttempt.no_workspace_objects.select_for_update()
             .select_related("job")

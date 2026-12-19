@@ -458,6 +458,10 @@ def test_ingest_result_receipt_prefetches_transcript_outside_row_lock() -> None:
             SimpleNamespace(no_workspace_objects=receipt_qs),
         ),
         patch("simulate.services.hosted_harness_ingestion._assert_current_attempt"),
+        patch(
+            "simulate.services.hosted_harness_ingestion._rerun_started_at",
+            return_value=None,
+        ),
         patch("simulate.services.hosted_harness_ingestion._assert_receipt_artifacts"),
         patch(
             "simulate.services.hosted_harness_ingestion._apply_receipt_to_call",
@@ -630,23 +634,39 @@ def test_repeated_statement_timeout_alerts_and_caps_retries_for_same_attempt_sce
         for _ in range(DEFAULT_INGESTION_STATEMENT_TIMEOUT_MAX_RETRIES - 1):
             with pytest.raises(HostedHarnessError) as exc_info:
                 with _bounded_ingestion_transaction(
-                    attempt_id=attempt_id, scenario_key=scenario_key
+                    kind="result_receipt",
+                    attempt_id=attempt_id,
+                    scenario_key=scenario_key,
                 ):
                     raise stmt_err
             assert exc_info.value.status_code == 503
             assert exc_info.value.retryable is True
             assert "Retry-After" in exc_info.value.headers()
 
+        # Unrelated ingestion kinds for the same attempt must not share one counter.
+        for other_kind in ("event_batch", "manifest", "artifact_upload_check"):
+            with pytest.raises(HostedHarnessError) as other_exc:
+                with _bounded_ingestion_transaction(
+                    kind=other_kind,
+                    attempt_id=attempt_id,
+                ):
+                    raise stmt_err
+            assert other_exc.value.status_code == 503
+            assert other_exc.value.retryable is True
+            assert "Retry-After" in other_exc.value.headers()
+
         with pytest.raises(HostedHarnessError) as cap_exc:
             with _bounded_ingestion_transaction(
-                attempt_id=attempt_id, scenario_key=scenario_key
+                kind="result_receipt",
+                attempt_id=attempt_id,
+                scenario_key=scenario_key,
             ):
                 raise stmt_err
 
     assert cap_exc.value.status_code == 503
     assert cap_exc.value.code == "ingestion_statement_timeout"
     assert cap_exc.value.retryable is False
-    assert cap_exc.value.headers() == {}
+    assert "Retry-After" in cap_exc.value.headers()
     assert any(
         "statement timeout retry cap exceeded" in rec.getMessage()
         and rec.levelname == "ERROR"
@@ -709,6 +729,10 @@ def test_prefetch_runs_only_after_current_attempt_check_and_fetches_newest_per_k
     }
     seen_filters: list[dict] = []
 
+    class _FakeValuesList(list):
+        def first(self):
+            return self[0] if self else None
+
     class _FakeArtifactQS:
         def __init__(self, filters: dict | None = None):
             self._filters = dict(filters or {})
@@ -723,11 +747,11 @@ def test_prefetch_runs_only_after_current_attempt_check_and_fetches_newest_per_k
 
         def values_list(self, *_args, **_kwargs):
             if "sha256__in" in self._filters:
-                return [("hosted/job/transcript.json", "transcript")]
+                return _FakeValuesList([("hosted/job/transcript.json", "transcript")])
             kind = self._filters.get("kind")
             if kind in newest_keys:
-                return [newest_keys[kind]]
-            return []
+                return _FakeValuesList([newest_keys[kind]])
+            return _FakeValuesList([])
 
         def first(self):
             kind = self._filters.get("kind")
@@ -829,3 +853,198 @@ def test_locked_apply_path_latest_tool_trace_performs_zero_storage_reads_when_pr
     assert calls is not None and len(calls) == 1
     assert calls[0]["name"] == "lookup_order"
     get_storage.assert_not_called()
+
+
+@pytest.mark.unit
+def test_locked_receipt_path_performs_zero_storage_reads_inside_lock() -> None:
+    """End-to-end locked receipt path: prefetch runs before lock, and reading
+    prefetched tool trace inside the lock performs zero storage reads."""
+    from simulate.services.hosted_harness_ingestion import (
+        _select_and_read_hosted_tool_trace,
+    )
+
+    job_id = uuid.uuid4()
+    attempt_id = uuid.uuid4()
+    scenario_id = uuid.uuid4()
+    trace_key = "hosted/job/s1-tool-trace.jsonl"
+    trace_bytes = (
+        json.dumps({"name": "lookup_order", "at": 100.0, "ok": True}) + "\n"
+    ).encode("utf-8")
+    job = SimpleNamespace(id=job_id, payload={}, split="eval")
+    attempt = SimpleNamespace(
+        id=attempt_id,
+        job_id=job_id,
+        job=job,
+        attempt_number=1,
+        cleanup_verified_at=None,
+    )
+    body = {
+        "job_id": str(job_id),
+        "attempt_id": str(attempt_id),
+        "attempt_number": 1,
+        "scenario_key": "s1",
+        "scenario_id": str(scenario_id),
+        "status": "passed",
+        "call": {
+            "started_at": "2026-12-19T00:00:00Z",
+            "ended_at": "2026-12-19T00:00:05Z",
+            "recording_artifacts": [],
+        },
+    }
+    body["digest"] = canonical_digest(body)
+
+    in_lock = {"active": False}
+    storage_calls_in_lock: list[str] = []
+
+    @contextmanager
+    def _tracking_atomic():
+        in_lock["active"] = True
+        try:
+            yield
+        finally:
+            in_lock["active"] = False
+
+    @contextmanager
+    def _fake_local_limits(*, statement_ms: int, lock_ms: int, using: str = "default"):
+        yield
+
+    class _FakeResp:
+        def read(self) -> bytes:
+            return trace_bytes
+
+        def close(self) -> None:
+            pass
+
+        def release_conn(self) -> None:
+            pass
+
+    storage_client = MagicMock()
+
+    def _fake_get_object(_bucket, key):
+        if in_lock["active"]:
+            storage_calls_in_lock.append(key)
+        return _FakeResp()
+
+    storage_client.get_object.side_effect = _fake_get_object
+
+    latest_art = SimpleNamespace(
+        id=uuid.uuid4(),
+        kind="tool_trace",
+        object_key=trace_key,
+        sha256="e" * 64,
+        size=len(trace_bytes),
+    )
+
+    class _FakeValuesList(list):
+        def first(self):
+            return self[0] if self else None
+
+    class _FakeArtifactQS:
+        def __init__(self, filters: dict | None = None):
+            self._filters = dict(filters or {})
+
+        def filter(self, **kwargs):
+            return _FakeArtifactQS({**self._filters, **kwargs})
+
+        def order_by(self, *_args):
+            return self
+
+        def values_list(self, *_args, **_kwargs):
+            if self._filters.get("kind") == "tool_trace":
+                return _FakeValuesList([trace_key])
+            return _FakeValuesList([])
+
+        def last(self):
+            return latest_art if self._filters.get("kind") == "tool_trace" else None
+
+    attempt_qs = MagicMock()
+    attempt_qs.select_for_update.return_value.select_related.return_value.get.return_value = attempt
+    registration = SimpleNamespace(
+        scenario_id=scenario_id,
+        scenario_key="s1",
+        call_execution=SimpleNamespace(id=uuid.uuid4()),
+        job=job,
+    )
+    exec_qs = MagicMock()
+    exec_qs.select_related.return_value.select_for_update.return_value.filter.return_value.first.return_value = None
+    scenario_qs = MagicMock()
+    scenario_qs.select_related.return_value.select_for_update.return_value.get.return_value = registration
+    receipt_qs = MagicMock()
+    receipt_qs.filter.return_value.exists.return_value = False
+    receipt_qs.select_for_update.return_value.filter.return_value.first.return_value = (
+        None
+    )
+    receipt_qs.create.return_value = SimpleNamespace(id=uuid.uuid4())
+
+    tool_calls_observed: list = []
+
+    def _apply_using_real_tool_trace_reader(
+        allocation, rec_body, *, recovered_artifact_ids=None, prefetched_bytes=None
+    ):
+        assert in_lock["active"] is True
+        _selected, calls = _select_and_read_hosted_tool_trace(
+            job,
+            rec_body["scenario_key"],
+            None,
+            str(allocation.call_execution.id),
+            attempt_id=str(attempt_id),
+            prefetched_bytes=prefetched_bytes,
+        )
+        tool_calls_observed.append(calls)
+
+    with (
+        patch(
+            "simulate.services.hosted_harness_ingestion.transaction.atomic",
+            _tracking_atomic,
+        ),
+        patch(
+            "simulate.services.hosted_harness_ingestion.local_limits",
+            _fake_local_limits,
+        ),
+        patch(
+            "simulate.services.hosted_harness_ingestion.get_storage_client",
+            return_value=storage_client,
+        ),
+        patch(
+            "simulate.services.hosted_harness_ingestion.HostedHarnessArtifact",
+            SimpleNamespace(no_workspace_objects=_FakeArtifactQS()),
+        ),
+        patch(
+            "simulate.services.hosted_harness_ingestion.HostedHarnessAttempt",
+            SimpleNamespace(no_workspace_objects=attempt_qs),
+        ),
+        patch(
+            "simulate.services.hosted_harness_ingestion.HostedHarnessExecution",
+            SimpleNamespace(no_workspace_objects=exec_qs),
+        ),
+        patch(
+            "simulate.services.hosted_harness_ingestion.HostedHarnessScenario",
+            SimpleNamespace(no_workspace_objects=scenario_qs),
+        ),
+        patch(
+            "simulate.services.hosted_harness_ingestion.HostedHarnessReceipt",
+            SimpleNamespace(no_workspace_objects=receipt_qs),
+        ),
+        patch("simulate.services.hosted_harness_ingestion._assert_current_attempt"),
+        patch(
+            "simulate.services.hosted_harness_ingestion._rerun_started_at",
+            return_value=None,
+        ),
+        patch("simulate.services.hosted_harness_ingestion._assert_receipt_artifacts"),
+        patch(
+            "simulate.services.hosted_harness_ingestion.manifest_tool_trace_artifact",
+            return_value=(None, False),
+        ),
+        patch(
+            "simulate.services.hosted_harness_ingestion._apply_receipt_to_call",
+            _apply_using_real_tool_trace_reader,
+        ),
+        patch("simulate.services.hosted_harness_ingestion.update_execution_counts"),
+        patch("simulate.services.hosted_harness_ingestion.transaction.on_commit"),
+    ):
+        _, created = ingest_result_receipt(attempt, body, repair_existing=False)
+
+    assert created is True
+    assert storage_calls_in_lock == []
+    assert len(tool_calls_observed) == 1
+    assert tool_calls_observed[0][0]["name"] == "lookup_order"
