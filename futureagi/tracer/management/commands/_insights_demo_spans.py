@@ -1048,8 +1048,7 @@ STATEMENT_MEMORY = 4 * 2**30
 # and write the units' rows at once, each statement still capped as above.
 ROOMY_WORKERS = 6
 SERVER_MEMORY = (
-    "SELECT value FROM system.server_settings "
-    "WHERE name = 'max_server_memory_usage'"
+    "SELECT value FROM system.server_settings WHERE name = 'max_server_memory_usage'"
 )
 
 

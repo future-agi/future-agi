@@ -1042,8 +1042,8 @@ def _mark_expected(explanation) -> bool:
     import hashlib as _hashlib
 
     from tracer.models.why import EXPECTED, SOURCE_UI, ChangeMarker
-    from tracer.services.why.lanes import utc
     from tracer.services.why.explanations import _at
+    from tracer.services.why.lanes import utc
 
     result = explanation.result or {}
     lead = result.get("cause_event_id")
