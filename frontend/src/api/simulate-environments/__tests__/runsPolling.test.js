@@ -250,14 +250,14 @@ describe("runs filter index incremental polling and backoff", () => {
     axios.get
       .mockResolvedValueOnce({
         data: {
-          count: 2,
+          count: previousOverCap.count,
           total_pages: 2,
           results: [rawRun("r-new", "COMPLETED")],
         },
       })
       .mockResolvedValueOnce({
         data: {
-          count: 2,
+          count: previousOverCap.count,
           total_pages: 2,
           results: [rawRun("r-old-0", "COMPLETED")],
         },
