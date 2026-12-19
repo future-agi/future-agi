@@ -26,6 +26,8 @@ from tfc.routers import primary_required
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import ApiErrorResponseSerializer
 from tfc.utils.general_methods import GeneralMethods
+from tfc.utils.serializer_fields import StringOrObjectField
+from tracer.models.why import COMPLETED, FAILED, RUNNING
 from tracer.services.why import explain, rescore, rescore_results
 from tracer.views._license import InsightsLicenseRequired
 from tracer.views.why import (
@@ -77,21 +79,121 @@ class WhyRescoreConfirmSerializer(serializers.Serializer):
     new = serializers.CharField()
 
 
+def _sides(schema: dict) -> dict:
+    """A schema with ``schema`` on each side of the onset."""
+    return {
+        "type": "object",
+        "properties": {side: schema for side in rescore.SIDES},
+    }
+
+
+class WhyRescoreConfirmResultField(StringOrObjectField):
+    """409's result: the estimate to confirm (``WhyRescoreConfirmSerializer``)
+    with ``confirm_required``, or a refusal's message as text (``not_an_eval``,
+    ``busy``, a version or pin the re-score can't use)."""
+
+    class Meta:
+        swagger_schema_fields = {
+            "x-string-or-object": True,
+            "description": "The estimate to confirm, or the refusal's message.",
+            "type": "object",
+            "properties": {
+                "message": {"type": "string"},
+                "quote": {
+                    "type": "object",
+                    "properties": {
+                        "unit": {"type": "string"},
+                        "rows": _sides({"type": "integer"}),
+                        "answers": {"type": "integer"},
+                        "credits_per_answer": {"type": "number", "x-nullable": True},
+                        "credits": {"type": "number", "x-nullable": True},
+                        "minutes": {"type": "integer"},
+                        "allowed": {"type": "boolean"},
+                        "needs_confirm": {"type": "boolean"},
+                    },
+                },
+                rescore.OLD: {"type": "string"},
+                rescore.NEW: {"type": "string"},
+            },
+        }
+
+
 class WhyRescoreConfirmResponseSerializer(ApiErrorResponseSerializer):
-    # 409 answers two ways: ``confirm_required`` with the estimate
-    # (WhyRescoreConfirmSerializer), or a refusal (``not_an_eval``, ``busy``,
-    # a version or pin the re-score can't use) with its message as text.
-    result = serializers.JSONField(  # type: ignore[assignment]
-        required=False,
-        allow_null=True,
-        help_text="The estimate to confirm, or the refusal's message.",
-    )
+    result = WhyRescoreConfirmResultField(required=False, allow_null=True)  # type: ignore[assignment]
+
+
+class WhyRescoreVersionSerializer(serializers.Serializer):
+    # "Tone v4", and the version's number (null when it has none).
+    label = serializers.CharField()
+    version = serializers.IntegerField(allow_null=True)
+
+
+class WhyRescoreSideCountsSerializer(serializers.Serializer):
+    """A count on each side of the change's onset."""
+
+    before = serializers.IntegerField()
+    after = serializers.IntegerField()
+
+
+class WhyRescoreWindowSerializer(serializers.Serializer):
+    start = serializers.CharField(allow_null=True)
+    end = serializers.CharField(allow_null=True)
+
+
+class WhyRescoreWindowsSerializer(serializers.Serializer):
+    before = WhyRescoreWindowSerializer()
+    after = WhyRescoreWindowSerializer()
+
+
+class WhyRescoreScoreSerializer(serializers.Serializer):
+    # Each version's mean over the rows both answered (null before any did),
+    # and how many rows that is.
+    old = serializers.FloatField(allow_null=True)
+    new = serializers.FloatField(allow_null=True)
+    n = serializers.IntegerField()
+
+
+class WhyRescoreScoresSerializer(serializers.Serializer):
+    before = WhyRescoreScoreSerializer()
+    after = WhyRescoreScoreSerializer()
+
+
+class WhyRescoreDaySerializer(WhyRescoreScoreSerializer):
+    # The UTC day, ISO 8601.
+    t = serializers.CharField()
+
+
+class WhyRescoreSplitSerializer(serializers.Serializer):
+    # The reported change in two parts that add up to it: the eval's own and
+    # the rows'.
+    eval = serializers.FloatField()
+    rows = serializers.FloatField()
+    reported = serializers.FloatField()
+
+
+class WhyRescoreStateSerializer(serializers.Serializer):
+    """``rescore_results.read``: the re-score's state and what it found so
+    far."""
+
+    id = serializers.CharField()
+    status = serializers.ChoiceField(choices=[RUNNING, COMPLETED, FAILED])
+    # Why it failed; empty otherwise.
+    error = serializers.CharField(allow_blank=True)
+    unit = serializers.CharField()
+    old = WhyRescoreVersionSerializer()
+    new = WhyRescoreVersionSerializer()
+    rows = WhyRescoreSideCountsSerializer()
+    answered = serializers.IntegerField()
+    windows = WhyRescoreWindowsSerializer()
+    scores = WhyRescoreScoresSerializer()
+    days = WhyRescoreDaySerializer(many=True)
+    # Null until both versions scored the rows on both sides.
+    split = WhyRescoreSplitSerializer(allow_null=True)
 
 
 class WhyRescoreResponseSerializer(serializers.Serializer):
     status = serializers.BooleanField(default=True)
-    # rescore_results.read: the re-score's state and what it found so far.
-    result = serializers.JSONField()
+    result = WhyRescoreStateSerializer()
 
 
 def _label(plan_found: rescore.Plan, version) -> str:

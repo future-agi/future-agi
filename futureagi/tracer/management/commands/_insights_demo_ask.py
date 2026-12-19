@@ -40,11 +40,12 @@ import re
 import unicodedata
 from collections import Counter, defaultdict
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
 from django.core.management.base import CommandError
 from django.db import transaction
 from django.db.models import Q
+from django.utils import timezone
 
 from model_hub.models.choices import OwnerChoices
 from model_hub.models.evals_metric import EvalTemplate, EvalTemplateVersion
@@ -85,6 +86,9 @@ DATE_PRESET = "7D"
 SCOPE_LABEL = "Past 7D"
 # How long a run took: its answers land over this many seconds.
 RUN_SECONDS = 41
+# Seeded runs' answers versions count seconds from here
+# (``first_answers_version``).
+VERSION_EPOCH = datetime(2026, 1, 1, tzinfo=UTC)
 CATEGORIES = (
     "Where is my order",
     "Refunds and returns",
@@ -411,6 +415,18 @@ def _free_name(question: str, at: datetime, organization_id) -> str:
         step += 1
 
 
+def first_answers_version(now: datetime | None = None) -> int:
+    """Where a seeded run's answers version starts: the seconds from 2026 to
+    when it is seeded. The app keeps what it counts for a run (its summary,
+    its splits, its rows' span) under its task id, its answers version and
+    when it was created. A reseed writes the same ids again, and at the same
+    creation times when it is given the same --end, so a run whose version
+    started where the last seeding's did could be read with the numbers the
+    app counted for that seeding's rows."""
+    now = now or timezone.now()
+    return max(0, int((now - VERSION_EPOCH).total_seconds()))
+
+
 def _window_item(start: datetime, end: datetime) -> dict:
     return {
         "column_id": "created_at",
@@ -723,6 +739,7 @@ def _seed_run(plan: Plan, question: Question, timeline: seed.Timeline, user) -> 
         # Its answers are written below and copied over once, as a finished
         # run's are.
         answers_synced=False,
+        answers_version=first_answers_version(),
     )
 
     # The app's own sampler picks and stores the rows.

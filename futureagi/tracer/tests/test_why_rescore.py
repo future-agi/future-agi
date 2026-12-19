@@ -1495,6 +1495,84 @@ def test_the_api_quotes_first_then_starts_once_the_rows_are_confirmed(
 
 
 @pytest.mark.django_db
+def test_both_answers_match_the_types_the_api_declares(
+    tone, billed, started, why_editor, monkeypatch
+):
+    """The 409's estimate and the 201's re-score are what their declared
+    serializers describe, field for field."""
+    from tracer.views.why_rescore import (
+        WhyRescoreConfirmResponseSerializer,
+        WhyRescoreConfirmSerializer,
+        WhyRescoreResponseSerializer,
+    )
+
+    explanation = measured(tone)
+    monkeypatch.setattr(events, "connected_rows", reads(row_ids(30), row_ids(20, "a")))
+    asked = why_editor.post(
+        "/tracer/why/rescore/", {"explanation_id": str(explanation.id)}, format="json"
+    )
+    assert asked.status_code == 409, asked.content
+    body = asked.json()
+    declared = WhyRescoreConfirmResponseSerializer(data=body)
+    assert declared.is_valid(), declared.errors
+    estimate = WhyRescoreConfirmSerializer(data=body["result"])
+    assert estimate.is_valid(), estimate.errors
+    made = why_editor.post(
+        "/tracer/why/rescore/",
+        {"explanation_id": str(explanation.id), "confirmed_rows": 50},
+        format="json",
+    )
+    assert made.status_code == 201, made.content
+    started_body = made.json()
+    declared = WhyRescoreResponseSerializer(data=started_body)
+    assert declared.is_valid(), declared.errors
+    assert set(declared.validated_data["result"]) == set(started_body["result"])
+
+
+def test_the_rescore_answers_are_typed_in_the_api_schema():
+    """POST /tracer/why/rescore/ declares no broad response: the 201's result
+    is the re-score's state, field by field, and the 409's is the estimate to
+    confirm (or a refusal's text)."""
+    from django.urls import path
+    from drf_yasg import openapi
+    from drf_yasg.generators import OpenAPISchemaGenerator
+
+    from tracer.views.why_rescore import (
+        WhyRescoreQuoteSerializer,
+        WhyRescoreStateSerializer,
+        WhyRescoreView,
+    )
+
+    schema = (
+        OpenAPISchemaGenerator(
+            info=openapi.Info(title="Why re-score", default_version="v1"),
+            patterns=[path("tracer/why/rescore/", WhyRescoreView.as_view())],
+        )
+        .get_schema(request=None, public=True)
+        .as_odict()
+    )
+    definitions = schema["definitions"]
+
+    def resolved(node):
+        ref = node.get("$ref")
+        return definitions[ref.rsplit("/", 1)[-1]] if ref else node
+
+    (operation,) = [route["post"] for route in schema["paths"].values()]
+    responses = operation["responses"]
+    started = resolved(resolved(responses["201"]["schema"])["properties"]["result"])
+    assert set(started["properties"]) == set(WhyRescoreStateSerializer().fields)
+    for key in ("old", "new", "rows", "windows", "scores", "split"):
+        assert resolved(started["properties"][key])["properties"], key
+    assert resolved(started["properties"]["days"]["items"])["properties"]
+    confirm = resolved(responses["409"]["schema"])["properties"]["result"]
+    assert confirm["x-string-or-object"] is True
+    assert set(confirm["properties"]) == {"message", "quote", "old", "new"}
+    quote = confirm["properties"]["quote"]["properties"]
+    assert set(quote) == set(WhyRescoreQuoteSerializer().fields)
+    assert set(quote["rows"]["properties"]) == {"before", "after"}
+
+
+@pytest.mark.django_db
 def test_the_api_refuses_an_explanation_that_is_not_an_eval_change(
     tone, billed, started, why_editor
 ):

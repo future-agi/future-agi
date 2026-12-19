@@ -901,7 +901,7 @@ def test_a_run_keeps_a_bounded_number_of_splits(
     ask(3)
     assert len(counted) == 4
     run = InstantEvalRun.objects.get(eval_task_id=task.id)
-    index = f"ie-split-keys:{task.id}:{run.answers_version}"
+    index = instant_eval_scale._split_index(task, run)
     assert len(cache.get(index)) == 2
     # A split no longer kept frees its place.
     cache.delete(cache.get(index)[0])

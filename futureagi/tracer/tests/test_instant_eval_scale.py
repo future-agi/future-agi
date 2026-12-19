@@ -555,6 +555,65 @@ def test_summary_counts_match_the_answers(
     assert s["cross"][str(yes_no.id)][str(category.id)]
 
 
+def _summary_is_its_rows(auth_client, project, task, s, config):
+    """Each number of summary ``s`` is what the run's rows give: the totals,
+    the answers and every hour of the heatmap, each read back as the rows a
+    click on it selects."""
+    base = {
+        "project_id": str(project.id),
+        "eval_task_id": str(task.id),
+        "tz": "UTC",
+        "page_size": 1,
+    }
+
+    def rows(**selection) -> int:
+        response = auth_client.get(ROWS, {**base, **selection})
+        assert response.status_code == 200, response.content
+        return response.json()["result"]["total"]
+
+    assert s["total"] == rows() == InstantEvalRow.objects.filter(task=task).count()
+    for label, n in s["counts"][str(config.id)].items():
+        assert rows(config_id=str(config.id), answer=label) == n
+    for cell in s["groups"]["day_hour"]:
+        assert rows(group=f"day_hour:{cell['key']}") == cell["n"]
+    assert sum(b["n"] for b in s["timeline"]["bins"]) == s["total"]
+
+
+@pytest.mark.django_db
+def test_a_run_asked_again_under_the_same_task_is_counted_from_its_own_rows(
+    auth_client, observe_project, yes_no, category, answered_run
+):
+    """A run deleted and created again under the same task, as a reseeded
+    demo writes its runs, never reads what was counted for the run before:
+    its summary is what its own rows give."""
+    task, _ = answered_run
+    first = _summary(auth_client, observe_project, task)
+    assert first["total"] == 12
+    _summary_is_its_rows(auth_client, observe_project, task, first, yes_no)
+
+    old = InstantEvalRun.objects.get(eval_task=task)
+    kept = {
+        field.attname: getattr(old, field.attname)
+        for field in InstantEvalRun._meta.concrete_fields
+        if field.name not in ("created_at", "updated_at")
+    }
+    EvalLogger.objects.filter(eval_task_id=str(task.id)).delete()
+    InstantEvalAnswer.objects.filter(task_id=task.id).delete()
+    InstantEvalRow.objects.filter(task_id=task.id).delete()
+    old.delete()
+    # The same ids and answers version, half the rows, other answers.
+    run = InstantEvalRun.objects.create(
+        **{**kept, "rows_requested": 6, "hash_cursor": ""}
+    )
+    assert rows_service.extend_run(run) == 6
+    _read_everything(task)
+
+    again = _summary(auth_client, observe_project, task)
+    assert again["total"] == 6
+    assert again["counts"][str(yes_no.id)] == {"Yes": 6}
+    _summary_is_its_rows(auth_client, observe_project, task, again, yes_no)
+
+
 @pytest.mark.django_db
 def test_days_split_at_the_viewers_midnight(
     auth_client, observe_project, yes_no, answered_run
@@ -3198,7 +3257,9 @@ def test_users_by_answer_are_kept_as_long_as_the_summary(monkeypatch, live, time
     kept = _KeptCache()
     monkeypatch.setattr(summary_service, "cache", kept)
     monkeypatch.setattr(summary_service, "users_by_answer", lambda view: {"c1": {}})
-    view = SimpleNamespace(task_id="t1", rows_version=2, config_ids=["c1"], live=live)
+    view = SimpleNamespace(
+        task_id="t1", rows_version=2, run_created="", config_ids=["c1"], live=live
+    )
     assert summary_service.kept_users_by_answer(view) == {"c1": {}}
     assert list(kept.timeouts.values()) == [timeout]
     # Kept as long as the summaries it is part of.
