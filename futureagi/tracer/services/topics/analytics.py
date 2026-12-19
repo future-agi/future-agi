@@ -460,8 +460,8 @@ def _held_scale(project, config, compared: dict, window) -> dict:
     the window's share of them. A baseline that holds data on fewer days (a
     project sorted for a week) is scaled by the days it holds instead, from
     its first unit to its end, so one week's volume never reads as growth
-    on every topic. The compare as it was when the baseline is full or
-    empty."""
+    on every topic, and ``days_with_data`` says how many days it holds. The
+    compare as it was when the baseline is full or empty."""
     days = timedelta(days=1)
     facts = _store().facts(
         project, unit=_unit(config), window=(compared["start"], compared["end"])
@@ -475,7 +475,11 @@ def _held_scale(project, config, compared: dict, window) -> dict:
     if held_days * days >= span:
         return compared
     length = window[1] - window[0]
-    return {**compared, "scale": length / (held_days * days)}
+    return {
+        **compared,
+        "scale": length / (held_days * days),
+        "days_with_data": int(held_days),
+    }
 
 
 def count_scale(compared: dict | None) -> float:
@@ -1898,6 +1902,12 @@ def _overview_body(
                 {**compared["marker"], "at": _iso(compared["marker"]["at"])}
                 if compared["marker"]
                 else None
+            ),
+            # A Previous 30 days holding fewer days of data says how many.
+            **(
+                {"days_with_data": compared["days_with_data"]}
+                if compared.get("days_with_data")
+                else {}
             ),
         },
         "topics": rows,

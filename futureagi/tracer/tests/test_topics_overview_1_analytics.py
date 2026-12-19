@@ -607,6 +607,13 @@ def test_a_30_day_baseline_holding_one_week_is_no_growth(observe_project):
     row = rows_by_id(observe_project, compare="prev30")[str(refunds.id)]
     assert "grew" not in row["chips"]
     assert "fewer" not in row["chips"]
+    # The overview says how many of the 30 days hold data (7 days and an
+    # hour: 8 days).
+    result = overview(observe_project, compare="prev30")
+    assert result["compare"]["days_with_data"] == 8
+    # A full baseline says nothing more.
+    full = overview(observe_project, compare="prev7")
+    assert "days_with_data" not in full["compare"]
 
 
 def test_a_silent_failure_on_short_is_read_against_every_session(observe_project):

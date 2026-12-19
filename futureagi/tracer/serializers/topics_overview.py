@@ -153,6 +153,9 @@ class TopicCompareSerializer(serializers.Serializer):
     start = serializers.DateTimeField(allow_null=True)
     end = serializers.DateTimeField(allow_null=True)
     marker = TopicMarkerSerializer(allow_null=True)
+    # Previous 30 days set against a shorter window, when its 30 days hold
+    # data on fewer of them: how many (counts are scaled by those days).
+    days_with_data = serializers.IntegerField(required=False)
 
 
 class TopicWhyRefSerializer(serializers.Serializer):

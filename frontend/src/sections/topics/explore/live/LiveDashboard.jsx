@@ -1106,8 +1106,16 @@ function ReadyDashboard({
     "Splits the outcome bars and Who is hit hardest by one property.",
     untouched(["moved", "trends", "fixfirst", "silent", "evals", "spend"]),
   ];
+  // Previous 30 days holding data on fewer of its days (a project sorted for
+  // a week) says so: its counts are set against those days.
+  const heldDays = source?.compare?.days_with_data;
+  const partialBaseline =
+    compare.id !== "none" && Number.isFinite(heldDays)
+      ? `Only ${heldDays} of the 30 days before have data, so counts are set against those ${heldDays} days.`
+      : null;
   const compareCaption = [
     "The period every change is measured against.",
+    partialBaseline,
     view !== "moved" &&
       untouched(["trends", "hurt", "fixfirst", "silent", "evals", "spend"]),
   ].filter(Boolean);
@@ -1792,6 +1800,7 @@ function ReadyDashboard({
               value={compare.id}
               onSelect={(id) => change({ compare: id })}
               caption={compareCaption}
+              title={partialBaseline ?? undefined}
               onOpen={() => setComparing(true)}
             />
           )}

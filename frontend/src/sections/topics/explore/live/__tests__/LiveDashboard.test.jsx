@@ -1053,6 +1053,25 @@ describe("the toolbar's menus", () => {
     await waitFor(() => expect(asked()).toContain("cost_per_session"));
   });
 
+  it("says when the 30 days before hold data on fewer days", async () => {
+    serve({
+      overview: () =>
+        ok({
+          ...overviewOf(),
+          compare: { label: "Previous 30 days", days_with_data: 8 },
+        }),
+    });
+    setup({ entry: "/?compare=prev30" });
+    await table();
+    const note =
+      "Only 8 of the 30 days before have data, so counts are set against those 8 days.";
+    const pill = screen.getByRole("button", { name: /^Compare: / });
+    expect(pill).toHaveAttribute("title", note);
+    fireEvent.click(pill);
+    const menu = await screen.findByRole("menu", { name: "Compare" });
+    expect(within(menu).getByText(note)).toBeInTheDocument();
+  });
+
   it("names a Table header sort on the Sort button", async () => {
     setup({ entry: "/?view=table" });
     await table();
