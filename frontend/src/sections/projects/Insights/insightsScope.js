@@ -332,10 +332,15 @@ export function sampleSentence({
   isLowerBound,
   sampleSize,
   handedOver = false,
+  ofTotal,
 }) {
   if (!Number.isFinite(total) || total <= 0) return "";
   const word = unitWord(unit, total);
   const totalText = `${formatCount(total)}${isLowerBound ? "+" : ""}`;
+  // Rows handed over as a sample of a larger selection (a map selection's
+  // 142 of 12,551) are every row read, never all of the selection.
+  if (total <= sampleSize && !isLowerBound && Number(ofTotal) > total)
+    return `Analysing ${totalText} of ${formatCount(ofTotal)} ${unitWord(unit, ofTotal)}`;
   if (total <= sampleSize && !isLowerBound)
     return `Analysing all ${totalText} ${word}`;
   const size = Math.min(sampleSize, total);
@@ -353,8 +358,11 @@ export function sampleShareTip({
   isLowerBound,
   sampleSize,
   handedOver = false,
+  ofTotal,
 }) {
   if (!Number.isFinite(total) || total <= 0) return "";
+  if (total <= sampleSize && !isLowerBound && Number(ofTotal) > total)
+    return "Reads every one handed over, a sample of the selection";
   if (total <= sampleSize) return isLowerBound ? "" : "Reads every one";
   const share = (sampleSize * 100) / total;
   // A sample short of everything never reads as 100%. Against a total still

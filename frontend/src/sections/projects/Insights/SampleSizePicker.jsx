@@ -47,7 +47,13 @@ export default function SampleSizePicker({
   // A disabled button has no tooltip.
   const tip = disabled
     ? ""
-    : sampleShareTip({ sampleSize: value, total, isLowerBound, handedOver });
+    : sampleShareTip({
+        sampleSize: value,
+        total,
+        isLowerBound,
+        handedOver,
+        ofTotal,
+      });
   return (
     <Box>
       <Box sx={{ display: "flex", alignItems: "center", gap: 0.5, mb: 0.5 }}>

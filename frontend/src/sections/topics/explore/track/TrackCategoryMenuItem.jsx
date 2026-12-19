@@ -327,6 +327,9 @@ function CategoryTrackingLive({ projectId, configId, reportLens, children }) {
     enabled: live,
     lens: lensId,
   });
+  // Held while the report is open, so the matches read with it outlast the
+  // cache's clean-up until a row's menu opens.
+  useMatched(projectId, configId);
   const value = useMemo(() => {
     if (!live) return null;
     return {

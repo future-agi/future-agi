@@ -656,6 +656,8 @@ export default function NewReport({
     isLowerBound: population?.isLowerBound,
     sampleSize: draft.sampleSize,
     handedOver: fixed,
+    // A map selection's rows are a sample of it: never "all" of it.
+    ofTotal: fixed ? seed?.represents : undefined,
   });
   const estimate = Number.isFinite(shownTotal)
     ? estimateMinutes(effectiveSample(shownTotal, draft.sampleSize))

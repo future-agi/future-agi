@@ -450,19 +450,20 @@ def _tracked(project, config_id) -> list[dict]:
 
 def _report_categories(project, config_id) -> list[dict]:
     """The categories (tops and subs) of the report's latest completed run,
-    as its table lists them: ``[{"id", "name"}]``. One row read."""
-    result = (
+    as its table lists them: ``[{"id", "name"}]``. One row read, and only its
+    categories out of the run's result."""
+    categories = (
         InsightRun.objects.filter(
             project=project, config_id=config_id, status="completed"
         )
         .order_by("-created_at")
-        .values_list("result", flat=True)
+        .values_list("result__categories", flat=True)
         .first()
     )
-    if not isinstance(result, dict):
+    if not isinstance(categories, list):
         return []
     out = []
-    for category in result.get("categories") or []:
+    for category in categories:
         if not isinstance(category, dict):
             continue
         category_id = str(category.get("id") or "")

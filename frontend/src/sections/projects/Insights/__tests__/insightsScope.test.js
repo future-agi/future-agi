@@ -326,6 +326,20 @@ describe("sampleSentence", () => {
       }),
     ).toBe("Analysing an even sample of 300 of 1,200 traces");
   });
+
+  // A map selection hands over one session per dot: every one handed over
+  // is read, but that is not all of the selection.
+  it("never calls a sample of a larger selection all", () => {
+    const seed = { unit: "sessions", total: 142, sampleSize: 300 };
+    const handed = { ...seed, handedOver: true, ofTotal: 12551 };
+    expect(sampleSentence(handed)).toBe("Analysing 142 of 12,551 sessions");
+    expect(sampleShareTip(handed)).toBe(
+      "Reads every one handed over, a sample of the selection",
+    );
+    expect(sampleSentence({ ...seed, handedOver: true, ofTotal: 142 })).toBe(
+      "Analysing all 142 sessions",
+    );
+  });
 });
 
 describe("sampleShareTip", () => {
