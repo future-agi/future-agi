@@ -4,6 +4,7 @@ bound attribute key, a cost change as tokens per trace times cost per token
 with the traces on each side, and the API's keys, licence, project scope and
 read-only access."""
 
+import json
 import math
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -442,6 +443,33 @@ def test_segments_the_read_merged_only_ever_go_to_other():
     assert result["segments"][-1]["n1"] == 50
     assert result["even"] is True and result["worst"] is None
     assert result["folded"] is True
+
+
+def test_attribute_segments_never_show_skill_file_read_evidence():
+    path = "/srv/skills/pdf-tools/SKILL.md"
+    evidence = json.dumps({"files_read": {"path": path}})
+    rows = [
+        seg("email", 100, 20, 120, 60),
+        seg(evidence, 50, 30, 30, 28),
+        # Cut short by the read, so it cannot be shown free of evidence.
+        seg(evidence[:30], 10, 40, 10, 39),
+        seg(None, 20, 25, 15, 30),
+    ]
+    result = decompose.build(
+        SimpleNamespace(id="p1"),
+        ERROR_RATE,
+        BEFORE,
+        AFTER,
+        "attr:x.fi.skill",
+        run=lambda *_: rows,
+    )
+    assert path not in str(result)
+    assert "files_read" not in str(result)
+    by_key = {row["key"]: row for row in result["segments"]}
+    assert set(by_key) == {"email", "{}", None}
+    # The value that cannot be shown joins the units without one.
+    assert by_key[None]["kind"] == decompose.NOT_SET
+    assert (by_key[None]["n0"], by_key[None]["n1"]) == (30, 25)
 
 
 def test_a_key_with_too_many_segments_is_refused():

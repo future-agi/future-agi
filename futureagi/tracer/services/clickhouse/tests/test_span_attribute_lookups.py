@@ -1,5 +1,6 @@
 """Tests for span_attribute_lookups — v2 schema compliance + project scoping."""
 
+import json
 from unittest.mock import patch
 
 import pytest
@@ -107,6 +108,27 @@ class TestAggregateAttributeOverTraces:
         aggregate_attribute_over_traces("proj-1", ["t1"], "region")
         assert_guarded_read(mock_ch, max_result_rows=100_000)
 
+    @pytest.mark.parametrize(
+        "key",
+        ["fi.skill.files_read.path", "x.fi.skill.files_read", "fi.skill", "fi"],
+    )
+    def test_a_file_read_evidence_key_reads_nothing(self, mock_ch, key):
+        assert aggregate_attribute_over_traces("proj-1", ["t1"], key) == []
+        mock_ch.execute_read.assert_not_called()
+
+    def test_bucket_values_are_served_without_file_read_evidence(self, mock_ch):
+        evidence = json.dumps({"fi.skill.files_read.path": ["a.md"], "score": 1})
+        mock_ch.execute_read.return_value = (
+            [(evidence, 4), (json.dumps({"score": 2}), 2)],
+            ["value", "cnt"],
+            3,
+        )
+        result = aggregate_attribute_over_traces("proj-1", ["t1"], "eval_attributes")
+
+        assert [bucket.count for bucket in result] == [4, 2]
+        assert json.loads(result[0].value) == {"score": 1}
+        assert json.loads(result[1].value) == {"score": 2}
+
 
 class TestListAttributeKeysForTraces:
     def test_uses_v2_columns(self, mock_ch):
@@ -195,6 +217,25 @@ class TestListAttributesForTrace:
         ]
         assert logged["log_level"] == "error"
         assert logged["error_code"] == "trace_attributes_read_failed"
+
+    def test_file_read_evidence_is_never_returned(self, mock_ch):
+        container = json.dumps({"files_read": {"path": "a.md"}, "name": "s"})
+        mock_ch.execute_read.return_value = (
+            [
+                ("fi.skill", "string", [container]),
+                ("fi.skill.files_read.ordinal", "number", ["1"]),
+                ("fi.skill.files_read.path", "string", ["secret.md"]),
+                ("region", "string", ["eu", "us"]),
+            ],
+            [],
+            5,
+        )
+        result = {a.key: a.values for a in list_attributes_for_trace("proj-1", "t1")}
+
+        assert set(result) == {"fi.skill", "region"}
+        assert result["region"] == ["eu", "us"]
+        (skill,) = result["fi.skill"]
+        assert json.loads(skill) == {"name": "s"}
 
     @pytest.mark.parametrize(
         "refusal",

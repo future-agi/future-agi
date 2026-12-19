@@ -13,6 +13,7 @@ from tfc.utils.api_serializers import ApiTextErrorResponseSerializer
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.payload_storage import PAYLOAD_DEFAULT_TTL, payload_storage
+from tracer.utils.otlp_file_evidence import sanitize_otlp_json
 from tracer.utils.parsers import IngestSafeJSONParser, ProtobufParser
 from tracer.utils.trace_ingestion import bulk_create_observation_span_task
 
@@ -75,10 +76,13 @@ class OTLPTraceHTTPView(APIView):
             workspace = getattr(request, "workspace", None)
             workspace_id = str(workspace.id) if workspace else None
 
+            # Scrub the wire attributes before serializing anything to Redis.
+            request_data = sanitize_otlp_json(request.data)
+
             from tracer.utils.gateway_zdr import strip_gateway_spans_from_otlp_payload
 
             payload_data, remaining_spans, dropped_zdr = (
-                strip_gateway_spans_from_otlp_payload(request.data, organization_id)
+                strip_gateway_spans_from_otlp_payload(request_data, organization_id)
             )
             if dropped_zdr:
                 logger.info(
