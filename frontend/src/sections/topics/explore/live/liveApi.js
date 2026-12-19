@@ -46,6 +46,32 @@ export async function readLiveTopics(kind, parameters, signal) {
   return result;
 }
 
+// How long a read started ahead is kept with no page on it yet.
+const PREFETCH_KEEP_MS = 30_000;
+
+/** The key a live read is kept under (`useLiveRead`, `prefetchLiveRead`). */
+export const liveReadKey = (kind, params) => [
+  ...topicsKeys.all,
+  params.project_id,
+  kind,
+  cohortCacheParams(params),
+];
+
+/**
+ * Starts a live read before the page that shows it mounts, on its own key,
+ * so the page finds it under way or done. Kept a while with no page on it
+ * (a map read is dropped at once otherwise).
+ */
+export function prefetchLiveRead(client, kind, params) {
+  if (!client || !params?.project_id) return undefined;
+  return client.prefetchQuery({
+    queryKey: liveReadKey(kind, params),
+    queryFn: ({ signal }) => readLiveTopics(kind, params, signal),
+    gcTime: PREFETCH_KEEP_MS,
+    meta: { errorHandled: true },
+  });
+}
+
 // No placeholder data here. After a project, scope, or lens switch, old
 // aggregates are not evidence for the newly selected scope.
 export function useLiveRead(kind, params, enabled = true) {
@@ -53,7 +79,7 @@ export function useLiveRead(kind, params, enabled = true) {
   // The dashboard clock already advances active windows. Poll only while the server computes a map for this exact scope.
   const staticRead = ["measures", "pricing"].includes(kind);
   return useQuery({
-    queryKey: [...topicsKeys.all, project, kind, cohortCacheParams(params)],
+    queryKey: liveReadKey(kind, params),
     queryFn: ({ signal }) => readLiveTopics(kind, params, signal),
     enabled: Boolean(enabled && project),
     staleTime: (query) => {

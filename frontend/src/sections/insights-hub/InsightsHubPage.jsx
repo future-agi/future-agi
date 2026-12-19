@@ -27,6 +27,7 @@ import {
 import { forgetProject, rememberProject } from "./hubContext";
 import { useTopicsTabFlag } from "src/sections/topics/topicsTabFlag";
 import { useEarlyTopicRead } from "src/sections/topics/explore/topic/earlyTopicRead";
+import { useEarlyMapRead } from "src/sections/topics/explore/live/earlyMapRead";
 import { prefetchWhyLink } from "src/sections/topics/why/whyPrefetch";
 import {
   HUB_TABS,
@@ -74,6 +75,12 @@ export default function InsightsHubPage() {
   const topicId =
     segment === HUB_TABS.TOPICS && below.length === 2 ? below[1] : null;
   useEarlyTopicRead(observeId, topicId, searchParams);
+  // The full map (topics?view=map) starts its read now too.
+  useEarlyMapRead(
+    observeId,
+    segment === HUB_TABS.TOPICS && below.length === 0,
+    searchParams,
+  );
   const { currentWorkspaceId } = useWorkspace();
   const { user } = useSafeAuthContext();
   // The app's cache, when there is one (a page rendered on its own may have

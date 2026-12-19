@@ -299,6 +299,46 @@ export function liveSorts({ measure, compare, words, unresolved } = {}) {
     { id: "name", label: "Name A–Z" },
   ];
 }
+// The page's reads ask for windows that end on the next whole hour, so every
+// read of a scope within the hour, by anyone, is one the server keeps a copy
+// of (it reads again when new sessions are sorted or the topics change). A
+// manual refresh reads to the moment.
+const HOUR_MS = 3600000;
+// A window read in the last two minutes (the cache keeps a read that long)
+// is read again when the page opens, so a return shows the cached topics at
+// once instead of waiting for a window no cache holds.
+const KEEP_WINDOW_MS = 120000;
+const lastWindow = new Map();
+export const currentWindow = () => Math.ceil(Date.now() / HOUR_MS) * HOUR_MS;
+/** Where a project's page window ends when the page opens. */
+export function openingWindow(projectId) {
+  const kept = lastWindow.get(projectId);
+  return Number.isFinite(kept) && Date.now() - kept < KEEP_WINDOW_MS
+    ? kept
+    : currentWindow();
+}
+/** Keeps where the project's page window ends, for `openingWindow`. */
+export function rememberWindow(projectId, end) {
+  lastWindow.set(projectId, end);
+}
+
+/**
+ * The map read's parameters (E33): the page's window end, its period up to
+ * the two weeks the map draws, its filters, and the full dot budget. The
+ * map and the hub's early read build them here, so both ask the same.
+ */
+export function mapReadParams({ projectId, lens, end, days, filters }) {
+  const period = Math.min(14, Number(days));
+  return {
+    project_id: projectId,
+    lens,
+    start: new Date(Date.parse(end) - period * DAY_MS).toISOString(),
+    end,
+    filters,
+    max_points: 6000,
+  };
+}
+
 export function reportWindow(days, end) {
   if (CALENDAR_DAYS.has(days)) {
     // Today runs from midnight to now (a minute at least); Yesterday is the

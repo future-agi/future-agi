@@ -27,6 +27,7 @@ import OutcomeBar, {
 import { compactCount } from "src/sections/topics/explore/live/liveModel";
 import { DailyBars } from "src/sections/topics/explore/live/customize/customizeParts";
 import { useWorkspace } from "src/contexts/WorkspaceContext";
+import AddToDashboardButton from "./AddToDashboardButton";
 import { rememberProject } from "./hubContext";
 import { HUB_TABS, hubPath, projectKindLabel } from "./insightsHubLinks";
 import {
@@ -115,6 +116,7 @@ export default function OrgOverview({
   range,
   kinds = null,
   filtered = false,
+  filters = null,
   chips = null,
 }) {
   const navigate = useNavigate();
@@ -184,6 +186,10 @@ export default function OrgOverview({
               </Typography>
             </Stack>
           </Tooltip>
+          <AddToDashboardButton
+            view="org_overview"
+            params={filters?.length ? { filters } : {}}
+          />
         </Stack>
         <Box sx={{ overflowX: "auto" }}>
           <Table size="small" sx={{ minWidth: 900 }}>
@@ -553,6 +559,8 @@ OrgOverview.propTypes = {
   kinds: PropTypes.instanceOf(Map),
   // Whether All projects' filters narrow the read.
   filtered: PropTypes.bool,
+  // Those filters as the read sends them; a dashboard widget keeps them.
+  filters: PropTypes.array,
   // The applied filters' chips, shown above the projects.
   chips: PropTypes.node,
 };
