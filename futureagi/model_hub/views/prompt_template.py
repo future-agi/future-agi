@@ -1053,14 +1053,15 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
     @property
     def paginator(self):
         if not hasattr(self, "_paginator"):
-            if (
-                getattr(self, "action", None) == "list"
-                and self.request is not None
-                and "cursor" in self.request.query_params
-            ):
-                self._paginator = StableCursorPagination()
-            else:
-                self._paginator = self.pagination_class()
+            self._paginator: StableCursorPagination | ExtendedPageNumberPagination = (
+                StableCursorPagination()
+                if (
+                    getattr(self, "action", None) == "list"
+                    and self.request is not None
+                    and "cursor" in self.request.query_params
+                )
+                else self.pagination_class()
+            )
         return self._paginator
 
     @validated_request(query_serializer=PromptTemplateListQuerySerializer)
