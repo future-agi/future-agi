@@ -117,11 +117,15 @@ class LegacyAgentUnblockTests(SimpleTestCase):
         filtered_qs.exclude.return_value = excluded_qs
         excluded_qs.exists.return_value = False
 
-        with patch.object(
-            HarnessAgentVersionRuntime.no_workspace_objects,
-            "filter",
-            return_value=filtered_qs,
-        ) as mock_filter:
+        mock_filter = MagicMock(return_value=filtered_qs)
+        fake_runtime_model = SimpleNamespace(
+            no_workspace_objects=SimpleNamespace(filter=mock_filter)
+        )
+
+        with patch(
+            "simulate.services.agent_versions.HarnessAgentVersionRuntime",
+            fake_runtime_model,
+        ):
             self.assertFalse(_has_runtime_version(definition))
 
         mock_filter.assert_called_once_with(
