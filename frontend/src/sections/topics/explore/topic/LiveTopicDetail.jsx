@@ -1610,6 +1610,7 @@ function ScopedTopic({
               <Button
                 size="small"
                 variant="contained"
+                color="primary"
                 startIcon={<Iconify icon="solar:routing-2-linear" />}
                 onClick={() =>
                   document

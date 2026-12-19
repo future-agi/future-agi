@@ -72,9 +72,10 @@ const HUB_LEGEND_ITEMS = 3;
 // In the hub New report is filled: beside an open report, whose Run now is
 // secondary there, it is the tab's main action. On the Observe page Run now
 // is the main action and New report is outlined. Set per page, not by a
-// selection.
+// selection. Filled, it is the design system's primary button, the same
+// pair in dark as every other filled button in the hub.
 const NEW_REPORT_BUTTON = {
-  hub: { variant: "contained", color: "inherit" },
+  hub: { variant: "contained", color: "primary" },
   observe: { variant: "outlined", color: "inherit" },
 };
 

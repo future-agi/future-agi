@@ -186,6 +186,13 @@ describe("Reports rail card legend", () => {
     expect(screen.queryByText(/^\+\d+ more$/)).toBeNull();
   });
 
+  it("fills New report in the hub as the primary button", () => {
+    renderRail({ hub: true });
+    expect(screen.getByRole("button", { name: "New report" })).toHaveClass(
+      "MuiButton-containedPrimary",
+    );
+  });
+
   it("counts every hidden category, including those the bar folds into Other", async () => {
     // Eight categories: the bar keeps 5 and folds the smallest 3 into Other.
     const eight = [
