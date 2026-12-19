@@ -140400,7 +140400,7 @@
                     "200": {
                         "description": "",
                         "schema": {
-                            "$ref": "#/definitions/Project"
+                            "$ref": "#/definitions/ProjectTagsUpdate"
                         }
                     },
                     "400": {
@@ -361822,35 +361822,6 @@
                 }
             }
         },
-        "ProjectTagsUpdate": {
-            "type": "object",
-            "properties": {
-                "tags": {
-                    "title": "Tags",
-                    "type": "object",
-                    "x-nullable": true,
-                    "x-json-value": true
-                },
-                "add": {
-                    "title": "Add",
-                    "type": "array",
-                    "items": {
-                        "type": "object",
-                        "x-json-value": true
-                    },
-                    "x-nullable": true
-                },
-                "remove": {
-                    "title": "Remove",
-                    "type": "array",
-                    "items": {
-                        "type": "object",
-                        "x-json-value": true
-                    },
-                    "x-nullable": true
-                }
-            }
-        },
         "ProjectVersion": {
             "required": [
                 "project",
@@ -363157,6 +363128,36 @@
                 },
                 "result": {
                     "$ref": "#/definitions/ProjectDetailResult"
+                }
+            }
+        },
+        "ProjectTagsUpdate": {
+            "type": "object",
+            "properties": {
+                "tags": {
+                    "title": "Tags",
+                    "type": "object",
+                    "x-nullable": true,
+                    "x-json-value": true,
+                    "description": "Any valid JSON value."
+                },
+                "add": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
+                    },
+                    "x-nullable": true
+                },
+                "remove": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
+                    },
+                    "x-nullable": true
                 }
             }
         },
