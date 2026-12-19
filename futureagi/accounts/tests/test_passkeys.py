@@ -21,8 +21,10 @@ from webauthn.helpers.structs import UserVerificationRequirement
 from accounts.models import User
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.recovery_code import RecoveryCode
+from accounts.models.totp_device import UserTOTPDevice
 from accounts.models.webauthn_credential import WebAuthnCredential
 from accounts.models.workspace import WorkspaceMembership
+from accounts.serializers.two_factor import TwoFactorStatusSerializer
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 
@@ -792,8 +794,54 @@ class TestPasskeyCrossOrgIsolation:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize("method", ["totp", "passkey"])
+def test_status_rejects_string_method(method):
+    methods: dict[str, object] = {
+        "totp": {"enabled": False, "confirmed_at": None},
+        "passkey": {"enabled": False, "count": 0},
+    }
+    methods[method] = "disabled"
+    serializer = TwoFactorStatusSerializer(
+        data={
+            "two_factor_enabled": False,
+            "methods": methods,
+            "recovery_codes_remaining": None,
+        }
+    )
+    assert not serializer.is_valid()
+    assert method in serializer.errors["methods"]
+
+
 @pytest.mark.django_db
 class TestPasskey2FAStatus:
+    @pytest.mark.parametrize(("confirmed", "count"), [(None, 0), (False, 1), (True, 2)])
+    def test_status_response_contract(self, signed_in_client, user, confirmed, count):
+        device = None
+        if confirmed is not None:
+            device = UserTOTPDevice.objects.create(user=user, confirmed=confirmed)
+        for index in range(count):
+            _create_passkey_for_user(user, credential_id=f"status-{index}")
+
+        response = signed_in_client.get("/accounts/2fa/status/")
+        assert response.status_code == 200
+        data = response.json()
+        assert data == {
+            "two_factor_enabled": bool(confirmed or count),
+            "methods": {
+                "totp": {
+                    "enabled": bool(confirmed),
+                    "confirmed_at": device.created_at.isoformat().replace("+00:00", "Z")
+                    if device
+                    else None,
+                },
+                "passkey": {"enabled": count > 0, "count": count},
+            },
+            "recovery_codes_remaining": 0 if confirmed or count else None,
+        }
+        serializer = TwoFactorStatusSerializer(data=data)
+        assert serializer.is_valid(), serializer.errors
+        assert serializer.data == data
+
     def test_passkey_counts_toward_2fa_status(self, signed_in_client, user):
         """Having a passkey sets 2FA status to enabled."""
         # Before: no 2FA

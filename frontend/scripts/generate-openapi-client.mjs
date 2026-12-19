@@ -350,6 +350,9 @@ const NULLABLE_FIELDS_ONLY = {
   OptimiserAnalysisResultPayload: ["response"],
 };
 const NULLABLE_REFS = {
+  // Status always includes the device timestamp and recovery count, even when null.
+  TOTPStatus: [],
+  TwoFactorStatus: [],
   // A checking or paused adaptation has no final proof, failure, or composition yet.
   HarnessAdaptationDesign: [],
   ...AGENT_FIX_ISSUE_NULLABLE_REFS,

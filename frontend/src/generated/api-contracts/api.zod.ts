@@ -56,10 +56,23 @@ export const Accounts2faRecoveryCodesRegenerateCreateResponse = zod.object({
 /**
  * GET /accounts/2fa/status/ - Current 2FA status.
  */
+export const accounts2faStatusListResponseMethodsPasskeyCountMin = 0;
+
 export const Accounts2faStatusListResponse = zod.object({
   two_factor_enabled: zod.boolean(),
-  methods: zod.record(zod.string(), zod.string()),
-  recovery_codes_remaining: zod.number(),
+  methods: zod.object({
+    totp: zod.object({
+      enabled: zod.boolean(),
+      confirmed_at: zod.union([zod.iso.datetime({ offset: true }), zod.null()]),
+    }),
+    passkey: zod.object({
+      enabled: zod.boolean(),
+      count: zod
+        .number()
+        .min(accounts2faStatusListResponseMethodsPasskeyCountMin),
+    }),
+  }),
+  recovery_codes_remaining: zod.union([zod.number(), zod.null()]),
 });
 
 /**

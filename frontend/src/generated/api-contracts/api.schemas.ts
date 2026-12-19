@@ -106,12 +106,26 @@ export interface RecoveryCodesRegenerateResponseApi {
   recovery_codes: string[];
 }
 
-export type TwoFactorStatusApiMethods = { [key: string]: string };
+export interface TOTPStatusApi {
+  enabled: boolean;
+  confirmed_at: string | null;
+}
+
+export interface PasskeyStatusApi {
+  enabled: boolean;
+  /** @minimum 0 */
+  count: number;
+}
+
+export interface TwoFactorMethodsApi {
+  totp: TOTPStatusApi;
+  passkey: PasskeyStatusApi;
+}
 
 export interface TwoFactorStatusApi {
   two_factor_enabled: boolean;
-  methods: TwoFactorStatusApiMethods;
-  recovery_codes_remaining: number;
+  methods: TwoFactorMethodsApi;
+  recovery_codes_remaining: number | null;
 }
 
 export interface TOTPDisableApi {
