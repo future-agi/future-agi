@@ -664,6 +664,89 @@ const EvaluationDrawerChild = ({
                         );
                       }
                     }}
+                    onBulkDeleteEvalClick={async (evalItems) => {
+                      const evalIds = evalItems
+                        .map((item) => item?.id)
+                        .filter(Boolean);
+                      if (evalIds.length === 0) {
+                        return { deletedIds: [], failed: [] };
+                      }
+                      const nameById = new Map(
+                        evalItems.map((item) => [item.id, item.name || item.id]),
+                      );
+                      try {
+                        const response =
+                          module === "workbench"
+                            ? await axios.post(
+                                endpoints.develop.runPrompt.bulkDeleteEvalConfigs(
+                                  id,
+                                ),
+                                { eval_ids: evalIds },
+                              )
+                            : await axios.post(
+                                endpoints.develop.eval.bulkDeleteEvals(id),
+                                {
+                                  eval_ids: evalIds,
+                                  delete_column: true,
+                                  ...(module === "experiment" && experimentId
+                                    ? { experiment_id: experimentId }
+                                    : {}),
+                                },
+                              );
+                        const result = response?.data?.result || {};
+                        const deletedIds = Array.isArray(result.deleted_ids)
+                          ? result.deleted_ids
+                          : evalIds;
+                        const failed = Array.isArray(result.failed)
+                          ? result.failed
+                          : [];
+
+                        if (deletedIds.length > 0) {
+                          invalidateEvalCaches();
+                          refreshGrid?.(null, true);
+                        }
+
+                        if (failed.length === 0) {
+                          enqueueSnackbar(
+                            `${deletedIds.length} evaluation${
+                              deletedIds.length === 1 ? "" : "s"
+                            } deleted`,
+                            { variant: "success" },
+                          );
+                        } else {
+                          const failedLabels = failed.map(
+                            (f) => nameById.get(f?.id) || f?.id || "unknown",
+                          );
+                          if (deletedIds.length > 0) {
+                            enqueueSnackbar(
+                              `Deleted ${deletedIds.length} evaluation${
+                                deletedIds.length === 1 ? "" : "s"
+                              }; failed to delete: ${failedLabels.join(", ")}`,
+                              { variant: "warning" },
+                            );
+                          } else {
+                            enqueueSnackbar(
+                              `Failed to delete: ${failedLabels.join(", ")}`,
+                              { variant: "error" },
+                            );
+                          }
+                        }
+
+                        return { deletedIds, failed };
+                      } catch (err) {
+                        const msg =
+                          err?.response?.data?.result ||
+                          "Failed to delete evaluations";
+                        enqueueSnackbar(msg, { variant: "error" });
+                        return {
+                          deletedIds: [],
+                          failed: evalIds.map((eid) => ({
+                            id: eid,
+                            error: msg,
+                          })),
+                        };
+                      }
+                    }}
                     onRunEvalsClick={rescoreShown ? rescoreEvals : undefined}
                     onRunEvalClick={(evalItem) => runEvaluations([evalItem])}
                     onBulkRunClick={

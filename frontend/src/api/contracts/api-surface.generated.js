@@ -732,6 +732,10 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/model-hub/develops/{dataset_id}/add_static_column/": ["post"],
       "/model-hub/develops/{dataset_id}/add_synthetic_data/": ["post"],
       "/model-hub/develops/{dataset_id}/add_user_eval/": ["post"],
+      "/model-hub/develops/{dataset_id}/bulk_delete_user_evals/": [
+        "delete",
+        "post",
+      ],
       "/model-hub/develops/{dataset_id}/column-runs/status/": ["get"],
       "/model-hub/develops/{dataset_id}/delete_column/{column_id}/": ["delete"],
       "/model-hub/develops/{dataset_id}/delete_row/": ["delete"],
@@ -1034,6 +1038,10 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/model-hub/prompt-templates/{id}/": ["delete", "get", "patch", "put"],
       "/model-hub/prompt-templates/{id}/add-new-draft/": ["post"],
       "/model-hub/prompt-templates/{id}/all-variables/": ["get"],
+      "/model-hub/prompt-templates/{id}/bulk-delete-evaluation-configs/": [
+        "delete",
+        "post",
+      ],
       "/model-hub/prompt-templates/{id}/commit/": ["post"],
       "/model-hub/prompt-templates/{id}/compare-versions/": ["post"],
       "/model-hub/prompt-templates/{id}/delete-evaluation-config/": ["delete"],
@@ -3383,6 +3391,10 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/model-hub/develops/{dataset_id}/add_static_column/": ["post"],
   "/model-hub/develops/{dataset_id}/add_synthetic_data/": ["post"],
   "/model-hub/develops/{dataset_id}/add_user_eval/": ["post"],
+  "/model-hub/develops/{dataset_id}/bulk_delete_user_evals/": [
+    "delete",
+    "post",
+  ],
   "/model-hub/develops/{dataset_id}/column-runs/status/": ["get"],
   "/model-hub/develops/{dataset_id}/delete_column/{column_id}/": ["delete"],
   "/model-hub/develops/{dataset_id}/delete_row/": ["delete"],
@@ -3669,6 +3681,10 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/model-hub/prompt-templates/{id}/": ["delete", "get", "patch", "put"],
   "/model-hub/prompt-templates/{id}/add-new-draft/": ["post"],
   "/model-hub/prompt-templates/{id}/all-variables/": ["get"],
+  "/model-hub/prompt-templates/{id}/bulk-delete-evaluation-configs/": [
+    "delete",
+    "post",
+  ],
   "/model-hub/prompt-templates/{id}/commit/": ["post"],
   "/model-hub/prompt-templates/{id}/compare-versions/": ["post"],
   "/model-hub/prompt-templates/{id}/delete-evaluation-config/": ["delete"],

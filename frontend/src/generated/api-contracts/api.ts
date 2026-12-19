@@ -403,6 +403,9 @@ import type {
   BulkAnnotationResponseApi,
   BulkCreateScoresApi,
   BulkCreateScoresResponseApi,
+  BulkDeletePromptEvalConfigsRequestApi,
+  BulkDeleteUserEvalsRequestApi,
+  BulkDeleteUserEvalsResponseApi,
   BulkDestroyAnnotationsRequestApi,
   BulkDestroyAnnotationsResponseApi,
   BulkExportCreateApi,
@@ -55936,6 +55939,164 @@ export const modelHubDevelopsAddUserEvalCreate = async (
   );
 };
 
+export type modelHubDevelopsBulkDeleteUserEvalsCreateResponse200 = {
+  data: BulkDeleteUserEvalsResponseApi;
+  status: 200;
+};
+
+export type modelHubDevelopsBulkDeleteUserEvalsCreateResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubDevelopsBulkDeleteUserEvalsCreateResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubDevelopsBulkDeleteUserEvalsCreateResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubDevelopsBulkDeleteUserEvalsCreateResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubDevelopsBulkDeleteUserEvalsCreateResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type modelHubDevelopsBulkDeleteUserEvalsCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type modelHubDevelopsBulkDeleteUserEvalsCreateResponseSuccess =
+  modelHubDevelopsBulkDeleteUserEvalsCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubDevelopsBulkDeleteUserEvalsCreateResponseError = (
+  | modelHubDevelopsBulkDeleteUserEvalsCreateResponse400
+  | modelHubDevelopsBulkDeleteUserEvalsCreateResponse403
+  | modelHubDevelopsBulkDeleteUserEvalsCreateResponse404
+  | modelHubDevelopsBulkDeleteUserEvalsCreateResponse409
+  | modelHubDevelopsBulkDeleteUserEvalsCreateResponse500
+  | modelHubDevelopsBulkDeleteUserEvalsCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubDevelopsBulkDeleteUserEvalsCreateResponse =
+  | modelHubDevelopsBulkDeleteUserEvalsCreateResponseSuccess
+  | modelHubDevelopsBulkDeleteUserEvalsCreateResponseError;
+
+export const getModelHubDevelopsBulkDeleteUserEvalsCreateUrl = (
+  datasetId: string,
+) => {
+  return `/model-hub/develops/${datasetId}/bulk_delete_user_evals/`;
+};
+
+/**
+ * Bulk soft-delete user evaluations in a single transaction.
+ */
+export const modelHubDevelopsBulkDeleteUserEvalsCreate = async (
+  datasetId: string,
+  bulkDeleteUserEvalsRequestApi: BulkDeleteUserEvalsRequestApi,
+  options?: RequestInit,
+): Promise<modelHubDevelopsBulkDeleteUserEvalsCreateResponse> => {
+  return apiMutator<modelHubDevelopsBulkDeleteUserEvalsCreateResponse>(
+    getModelHubDevelopsBulkDeleteUserEvalsCreateUrl(datasetId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(bulkDeleteUserEvalsRequestApi),
+    },
+  );
+};
+
+export type modelHubDevelopsBulkDeleteUserEvalsDeleteResponse200 = {
+  data: BulkDeleteUserEvalsResponseApi;
+  status: 200;
+};
+
+export type modelHubDevelopsBulkDeleteUserEvalsDeleteResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubDevelopsBulkDeleteUserEvalsDeleteResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubDevelopsBulkDeleteUserEvalsDeleteResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubDevelopsBulkDeleteUserEvalsDeleteResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubDevelopsBulkDeleteUserEvalsDeleteResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type modelHubDevelopsBulkDeleteUserEvalsDeleteResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type modelHubDevelopsBulkDeleteUserEvalsDeleteResponseSuccess =
+  modelHubDevelopsBulkDeleteUserEvalsDeleteResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubDevelopsBulkDeleteUserEvalsDeleteResponseError = (
+  | modelHubDevelopsBulkDeleteUserEvalsDeleteResponse400
+  | modelHubDevelopsBulkDeleteUserEvalsDeleteResponse403
+  | modelHubDevelopsBulkDeleteUserEvalsDeleteResponse404
+  | modelHubDevelopsBulkDeleteUserEvalsDeleteResponse409
+  | modelHubDevelopsBulkDeleteUserEvalsDeleteResponse500
+  | modelHubDevelopsBulkDeleteUserEvalsDeleteResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubDevelopsBulkDeleteUserEvalsDeleteResponse =
+  | modelHubDevelopsBulkDeleteUserEvalsDeleteResponseSuccess
+  | modelHubDevelopsBulkDeleteUserEvalsDeleteResponseError;
+
+export const getModelHubDevelopsBulkDeleteUserEvalsDeleteUrl = (
+  datasetId: string,
+) => {
+  return `/model-hub/develops/${datasetId}/bulk_delete_user_evals/`;
+};
+
+/**
+ * Bulk soft-delete user evaluations in a single transaction.
+ */
+export const modelHubDevelopsBulkDeleteUserEvalsDelete = async (
+  datasetId: string,
+  bulkDeleteUserEvalsRequestApi: BulkDeleteUserEvalsRequestApi,
+  options?: RequestInit,
+): Promise<modelHubDevelopsBulkDeleteUserEvalsDeleteResponse> => {
+  return apiMutator<modelHubDevelopsBulkDeleteUserEvalsDeleteResponse>(
+    getModelHubDevelopsBulkDeleteUserEvalsDeleteUrl(datasetId),
+    {
+      ...options,
+      method: "DELETE",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(bulkDeleteUserEvalsRequestApi),
+    },
+  );
+};
+
 export type modelHubDevelopsColumnRunsStatusListResponse200 = {
   data: DatasetColumnRunsStatusResponseApi;
   status: 200;
@@ -76899,6 +77060,180 @@ export const modelHubPromptTemplatesGetAllVariables = async (
     {
       ...options,
       method: "GET",
+    },
+  );
+};
+
+export type modelHubPromptTemplatesBulkDeleteEvaluationConfigsCreateResponse200 =
+  {
+    data: BulkDeleteUserEvalsResponseApi;
+    status: 200;
+  };
+
+export type modelHubPromptTemplatesBulkDeleteEvaluationConfigsCreateResponse400 =
+  {
+    data: ModelHubErrorResponseApi;
+    status: 400;
+  };
+
+export type modelHubPromptTemplatesBulkDeleteEvaluationConfigsCreateResponse403 =
+  {
+    data: ModelHubErrorResponseApi;
+    status: 403;
+  };
+
+export type modelHubPromptTemplatesBulkDeleteEvaluationConfigsCreateResponse404 =
+  {
+    data: ModelHubErrorResponseApi;
+    status: 404;
+  };
+
+export type modelHubPromptTemplatesBulkDeleteEvaluationConfigsCreateResponse409 =
+  {
+    data: ModelHubErrorResponseApi;
+    status: 409;
+  };
+
+export type modelHubPromptTemplatesBulkDeleteEvaluationConfigsCreateResponse500 =
+  {
+    data: ModelHubErrorResponseApi;
+    status: 500;
+  };
+
+export type modelHubPromptTemplatesBulkDeleteEvaluationConfigsCreateResponseDefault =
+  {
+    data: ManagementAPIErrorResponseApi;
+    status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+  };
+
+export type modelHubPromptTemplatesBulkDeleteEvaluationConfigsCreateResponseSuccess =
+  modelHubPromptTemplatesBulkDeleteEvaluationConfigsCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubPromptTemplatesBulkDeleteEvaluationConfigsCreateResponseError =
+  (
+    | modelHubPromptTemplatesBulkDeleteEvaluationConfigsCreateResponse400
+    | modelHubPromptTemplatesBulkDeleteEvaluationConfigsCreateResponse403
+    | modelHubPromptTemplatesBulkDeleteEvaluationConfigsCreateResponse404
+    | modelHubPromptTemplatesBulkDeleteEvaluationConfigsCreateResponse409
+    | modelHubPromptTemplatesBulkDeleteEvaluationConfigsCreateResponse500
+    | modelHubPromptTemplatesBulkDeleteEvaluationConfigsCreateResponseDefault
+  ) & {
+    headers: ApiResponseHeaders;
+  };
+
+export type modelHubPromptTemplatesBulkDeleteEvaluationConfigsCreateResponse =
+  | modelHubPromptTemplatesBulkDeleteEvaluationConfigsCreateResponseSuccess
+  | modelHubPromptTemplatesBulkDeleteEvaluationConfigsCreateResponseError;
+
+export const getModelHubPromptTemplatesBulkDeleteEvaluationConfigsCreateUrl = (
+  id: string,
+) => {
+  return `/model-hub/prompt-templates/${id}/bulk-delete-evaluation-configs/`;
+};
+
+/**
+ * Soft-delete multiple evaluation configurations from a PromptTemplate in one transaction.
+ */
+export const modelHubPromptTemplatesBulkDeleteEvaluationConfigsCreate = async (
+  id: string,
+  bulkDeletePromptEvalConfigsRequestApi: BulkDeletePromptEvalConfigsRequestApi,
+  options?: RequestInit,
+): Promise<modelHubPromptTemplatesBulkDeleteEvaluationConfigsCreateResponse> => {
+  return apiMutator<modelHubPromptTemplatesBulkDeleteEvaluationConfigsCreateResponse>(
+    getModelHubPromptTemplatesBulkDeleteEvaluationConfigsCreateUrl(id),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(bulkDeletePromptEvalConfigsRequestApi),
+    },
+  );
+};
+
+export type modelHubPromptTemplatesBulkDeleteEvaluationConfigsDeleteResponse200 =
+  {
+    data: BulkDeleteUserEvalsResponseApi;
+    status: 200;
+  };
+
+export type modelHubPromptTemplatesBulkDeleteEvaluationConfigsDeleteResponse400 =
+  {
+    data: ModelHubErrorResponseApi;
+    status: 400;
+  };
+
+export type modelHubPromptTemplatesBulkDeleteEvaluationConfigsDeleteResponse403 =
+  {
+    data: ModelHubErrorResponseApi;
+    status: 403;
+  };
+
+export type modelHubPromptTemplatesBulkDeleteEvaluationConfigsDeleteResponse404 =
+  {
+    data: ModelHubErrorResponseApi;
+    status: 404;
+  };
+
+export type modelHubPromptTemplatesBulkDeleteEvaluationConfigsDeleteResponse409 =
+  {
+    data: ModelHubErrorResponseApi;
+    status: 409;
+  };
+
+export type modelHubPromptTemplatesBulkDeleteEvaluationConfigsDeleteResponse500 =
+  {
+    data: ModelHubErrorResponseApi;
+    status: 500;
+  };
+
+export type modelHubPromptTemplatesBulkDeleteEvaluationConfigsDeleteResponseDefault =
+  {
+    data: ManagementAPIErrorResponseApi;
+    status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+  };
+
+export type modelHubPromptTemplatesBulkDeleteEvaluationConfigsDeleteResponseSuccess =
+  modelHubPromptTemplatesBulkDeleteEvaluationConfigsDeleteResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubPromptTemplatesBulkDeleteEvaluationConfigsDeleteResponseError =
+  (
+    | modelHubPromptTemplatesBulkDeleteEvaluationConfigsDeleteResponse400
+    | modelHubPromptTemplatesBulkDeleteEvaluationConfigsDeleteResponse403
+    | modelHubPromptTemplatesBulkDeleteEvaluationConfigsDeleteResponse404
+    | modelHubPromptTemplatesBulkDeleteEvaluationConfigsDeleteResponse409
+    | modelHubPromptTemplatesBulkDeleteEvaluationConfigsDeleteResponse500
+    | modelHubPromptTemplatesBulkDeleteEvaluationConfigsDeleteResponseDefault
+  ) & {
+    headers: ApiResponseHeaders;
+  };
+
+export type modelHubPromptTemplatesBulkDeleteEvaluationConfigsDeleteResponse =
+  | modelHubPromptTemplatesBulkDeleteEvaluationConfigsDeleteResponseSuccess
+  | modelHubPromptTemplatesBulkDeleteEvaluationConfigsDeleteResponseError;
+
+export const getModelHubPromptTemplatesBulkDeleteEvaluationConfigsDeleteUrl = (
+  id: string,
+) => {
+  return `/model-hub/prompt-templates/${id}/bulk-delete-evaluation-configs/`;
+};
+
+/**
+ * Soft-delete multiple evaluation configurations from a PromptTemplate in one transaction.
+ */
+export const modelHubPromptTemplatesBulkDeleteEvaluationConfigsDelete = async (
+  id: string,
+  bulkDeletePromptEvalConfigsRequestApi: BulkDeletePromptEvalConfigsRequestApi,
+  options?: RequestInit,
+): Promise<modelHubPromptTemplatesBulkDeleteEvaluationConfigsDeleteResponse> => {
+  return apiMutator<modelHubPromptTemplatesBulkDeleteEvaluationConfigsDeleteResponse>(
+    getModelHubPromptTemplatesBulkDeleteEvaluationConfigsDeleteUrl(id),
+    {
+      ...options,
+      method: "DELETE",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(bulkDeletePromptEvalConfigsRequestApi),
     },
   );
 };

@@ -1,0 +1,650 @@
+import uuid
+from contextlib import nullcontext
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
+
+import pytest
+from django.db.models import Q
+from rest_framework import status
+from rest_framework.test import APIRequestFactory, force_authenticate
+
+from model_hub.models.choices import StatusType
+from model_hub.views.bulk_delete_evals import BulkDeleteEvalsView
+from model_hub.views.prompt_template import PromptTemplateViewSet
+
+
+def _make_user(org_id=None):
+    org = SimpleNamespace(id=org_id or uuid.uuid4())
+    return SimpleNamespace(
+        id=uuid.uuid4(),
+        is_authenticated=True,
+        organization=org,
+    ), org
+
+
+class TestBulkDeleteEvalsView:
+    """Unit tests for BulkDeleteEvalsView (single-request batched delete)."""
+
+    def test_bulk_delete_multiple_evals_in_one_request(self):
+        factory = APIRequestFactory()
+        user, org = _make_user()
+        dataset_id = uuid.uuid4()
+        dataset = SimpleNamespace(id=dataset_id, organization=org)
+        eval_a = SimpleNamespace(id=uuid.uuid4(), status=StatusType.COMPLETED.value)
+        eval_b = SimpleNamespace(id=uuid.uuid4(), status=StatusType.COMPLETED.value)
+
+        request = factory.post(
+            f"/model-hub/develops/{dataset_id}/bulk_delete_user_evals/",
+            {"eval_ids": [str(eval_a.id), str(eval_b.id)], "delete_column": True},
+            format="json",
+        )
+        force_authenticate(request, user=user)
+
+        ds_qs = MagicMock()
+        ds_qs.filter.return_value.first.return_value = dataset
+        eval_qs = MagicMock()
+        eval_qs.filter.return_value = [eval_a, eval_b]
+        mock_update = MagicMock(return_value=2)
+
+        with (
+            patch(
+                "model_hub.views.bulk_delete_evals._request_organization",
+                return_value=org,
+            ),
+            patch(
+                "model_hub.views.bulk_delete_evals._request_dataset_queryset",
+                return_value=ds_qs,
+            ),
+            patch(
+                "model_hub.views.bulk_delete_evals._request_scoped_user_eval_metric_queryset",
+                return_value=eval_qs,
+            ),
+            patch(
+                "model_hub.views.bulk_delete_evals.transaction.atomic",
+                return_value=nullcontext(),
+            ),
+            patch(
+                "model_hub.views.bulk_delete_evals.Column.objects.filter",
+                return_value=[],
+            ),
+            patch(
+                "model_hub.views.bulk_delete_evals.UserEvalMetric.objects.filter"
+            ) as mock_uem_filter,
+        ):
+            mock_uem_filter.return_value.update = mock_update
+            response = BulkDeleteEvalsView.as_view()(request, dataset_id=dataset_id)
+
+        assert response.status_code == status.HTTP_200_OK
+        result = response.data["result"]
+        assert result["deleted_ids"] == [str(eval_a.id), str(eval_b.id)]
+        assert result["failed"] == []
+        mock_uem_filter.assert_called_once_with(id__in=[eval_a.id, eval_b.id])
+        mock_update.assert_called_once()
+        assert mock_update.call_args.kwargs["deleted"] is True
+
+    def test_bulk_delete_partial_failure_reports_missing_ids(self):
+        factory = APIRequestFactory()
+        user, org = _make_user()
+        dataset_id = uuid.uuid4()
+        dataset = SimpleNamespace(id=dataset_id, organization=org)
+        eval_a = SimpleNamespace(id=uuid.uuid4(), status=StatusType.COMPLETED.value)
+        missing_id = uuid.uuid4()
+
+        request = factory.post(
+            f"/model-hub/develops/{dataset_id}/bulk_delete_user_evals/",
+            {
+                "eval_ids": [str(eval_a.id), str(missing_id)],
+                "delete_column": True,
+            },
+            format="json",
+        )
+        force_authenticate(request, user=user)
+
+        ds_qs = MagicMock()
+        ds_qs.filter.return_value.first.return_value = dataset
+        eval_qs = MagicMock()
+        eval_qs.filter.return_value = [eval_a]
+
+        with (
+            patch(
+                "model_hub.views.bulk_delete_evals._request_organization",
+                return_value=org,
+            ),
+            patch(
+                "model_hub.views.bulk_delete_evals._request_dataset_queryset",
+                return_value=ds_qs,
+            ),
+            patch(
+                "model_hub.views.bulk_delete_evals._request_scoped_user_eval_metric_queryset",
+                return_value=eval_qs,
+            ),
+            patch(
+                "model_hub.views.bulk_delete_evals.transaction.atomic",
+                return_value=nullcontext(),
+            ),
+            patch(
+                "model_hub.views.bulk_delete_evals.Column.objects.filter",
+                return_value=[],
+            ),
+            patch(
+                "model_hub.views.bulk_delete_evals.UserEvalMetric.objects.filter"
+            ) as mock_uem_filter,
+        ):
+            response = BulkDeleteEvalsView.as_view()(request, dataset_id=dataset_id)
+
+        assert response.status_code == status.HTTP_200_OK
+        result = response.data["result"]
+        assert result["deleted_ids"] == [str(eval_a.id)]
+        assert result["failed"] == [{"id": str(missing_id), "error": "Eval not found"}]
+        mock_uem_filter.assert_called_once_with(id__in=[eval_a.id])
+
+    def test_bulk_delete_hide_from_sidebar_when_delete_column_false(self):
+        factory = APIRequestFactory()
+        user, org = _make_user()
+        dataset_id = uuid.uuid4()
+        dataset = SimpleNamespace(id=dataset_id, organization=org)
+        eval_a = SimpleNamespace(id=uuid.uuid4(), status=StatusType.COMPLETED.value)
+
+        request = factory.post(
+            f"/model-hub/develops/{dataset_id}/bulk_delete_user_evals/",
+            {"eval_ids": [str(eval_a.id)], "delete_column": False},
+            format="json",
+        )
+        force_authenticate(request, user=user)
+
+        ds_qs = MagicMock()
+        ds_qs.filter.return_value.first.return_value = dataset
+        eval_qs = MagicMock()
+        eval_qs.filter.return_value = [eval_a]
+        mock_update = MagicMock(return_value=1)
+
+        with (
+            patch(
+                "model_hub.views.bulk_delete_evals._request_organization",
+                return_value=org,
+            ),
+            patch(
+                "model_hub.views.bulk_delete_evals._request_dataset_queryset",
+                return_value=ds_qs,
+            ),
+            patch(
+                "model_hub.views.bulk_delete_evals._request_scoped_user_eval_metric_queryset",
+                return_value=eval_qs,
+            ),
+            patch(
+                "model_hub.views.bulk_delete_evals.transaction.atomic",
+                return_value=nullcontext(),
+            ),
+            patch(
+                "model_hub.views.bulk_delete_evals.UserEvalMetric.objects.filter"
+            ) as mock_uem_filter,
+        ):
+            mock_uem_filter.return_value.update = mock_update
+            response = BulkDeleteEvalsView.as_view()(request, dataset_id=dataset_id)
+
+        assert response.status_code == status.HTTP_200_OK
+        mock_update.assert_called_once_with(show_in_sidebar=False)
+
+    def test_bulk_delete_experiment_rejects_deleting_last_eval(self):
+        factory = APIRequestFactory()
+        user, org = _make_user()
+        dataset_id = uuid.uuid4()
+        experiment_id = uuid.uuid4()
+        dataset = SimpleNamespace(id=dataset_id, organization=org)
+        eval_a = SimpleNamespace(id=uuid.uuid4(), status=StatusType.COMPLETED.value)
+
+        request = factory.post(
+            f"/model-hub/develops/{dataset_id}/bulk_delete_user_evals/",
+            {
+                "eval_ids": [str(eval_a.id)],
+                "delete_column": True,
+                "experiment_id": str(experiment_id),
+            },
+            format="json",
+        )
+        force_authenticate(request, user=user)
+
+        ds_qs = MagicMock()
+        ds_qs.filter.return_value.first.return_value = dataset
+        eval_qs = MagicMock()
+        eval_qs.filter.return_value = [eval_a]
+        mock_exp = MagicMock()
+        mock_exp.user_eval_template_ids.filter.return_value.count.return_value = 1
+
+        with (
+            patch(
+                "model_hub.views.bulk_delete_evals._request_organization",
+                return_value=org,
+            ),
+            patch(
+                "model_hub.views.bulk_delete_evals._request_dataset_queryset",
+                return_value=ds_qs,
+            ),
+            patch(
+                "model_hub.views.bulk_delete_evals._request_scoped_user_eval_metric_queryset",
+                return_value=eval_qs,
+            ),
+            patch(
+                "model_hub.views.bulk_delete_evals.ExperimentsTable.objects.filter"
+            ) as mock_exp_filter,
+        ):
+            mock_exp_filter.return_value.first.return_value = mock_exp
+            response = BulkDeleteEvalsView.as_view()(request, dataset_id=dataset_id)
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "last evaluation" in str(response.data["result"]).lower()
+
+    def test_bulk_delete_empty_eval_ids_rejected(self):
+        factory = APIRequestFactory()
+        user, _ = _make_user()
+        dataset_id = uuid.uuid4()
+
+        request = factory.post(
+            f"/model-hub/develops/{dataset_id}/bulk_delete_user_evals/",
+            {"eval_ids": []},
+            format="json",
+        )
+        force_authenticate(request, user=user)
+
+        response = BulkDeleteEvalsView.as_view()(request, dataset_id=dataset_id)
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+
+    def test_bulk_delete_running_eval_cancels_runner(self):
+        factory = APIRequestFactory()
+        user, org = _make_user()
+        dataset_id = uuid.uuid4()
+        dataset = SimpleNamespace(id=dataset_id, organization=org)
+        eval_a = SimpleNamespace(id=uuid.uuid4(), status=StatusType.RUNNING.value)
+
+        request = factory.post(
+            f"/model-hub/develops/{dataset_id}/bulk_delete_user_evals/",
+            {"eval_ids": [str(eval_a.id)], "delete_column": True},
+            format="json",
+        )
+        force_authenticate(request, user=user)
+
+        ds_qs = MagicMock()
+        ds_qs.filter.return_value.first.return_value = dataset
+        eval_qs = MagicMock()
+        eval_qs.filter.return_value = [eval_a]
+
+        with (
+            patch(
+                "model_hub.views.bulk_delete_evals._request_organization",
+                return_value=org,
+            ),
+            patch(
+                "model_hub.views.bulk_delete_evals._request_dataset_queryset",
+                return_value=ds_qs,
+            ),
+            patch(
+                "model_hub.views.bulk_delete_evals._request_scoped_user_eval_metric_queryset",
+                return_value=eval_qs,
+            ),
+            patch(
+                "model_hub.views.bulk_delete_evals.transaction.atomic",
+                return_value=nullcontext(),
+            ),
+            patch(
+                "model_hub.views.bulk_delete_evals.Column.objects.filter",
+                return_value=[],
+            ),
+            patch("model_hub.views.bulk_delete_evals.UserEvalMetric.objects.filter"),
+            patch("tfc.utils.distributed_state.evaluation_tracker") as mock_tracker,
+            patch(
+                "model_hub.utils.eval_cell_status.mark_eval_cells_stopped"
+            ) as mock_mark_stopped,
+        ):
+            response = BulkDeleteEvalsView.as_view()(request, dataset_id=dataset_id)
+
+        assert response.status_code == status.HTTP_200_OK
+        mock_tracker.request_cancel.assert_called_once_with(
+            eval_a.id, reason="eval_deleted"
+        )
+        mock_mark_stopped.assert_called_once()
+
+    def test_bulk_delete_experiment_columns_enforces_org_and_workspace_scope(self):
+        factory = APIRequestFactory()
+        user, org = _make_user()
+        dataset_id = uuid.uuid4()
+        workspace_id = uuid.uuid4()
+        experiment_id = uuid.uuid4()
+        dataset = SimpleNamespace(
+            id=dataset_id, organization=org, workspace_id=workspace_id
+        )
+        eval_a = SimpleNamespace(id=uuid.uuid4(), status=StatusType.COMPLETED.value)
+
+        request = factory.post(
+            f"/model-hub/develops/{dataset_id}/bulk_delete_user_evals/",
+            {
+                "eval_ids": [str(eval_a.id)],
+                "delete_column": True,
+                "experiment_id": str(experiment_id),
+            },
+            format="json",
+        )
+        force_authenticate(request, user=user)
+
+        ds_qs = MagicMock()
+        ds_qs.filter.return_value.first.return_value = dataset
+        eval_qs = MagicMock()
+        eval_qs.filter.return_value = [eval_a]
+        mock_exp = MagicMock()
+        mock_exp.user_eval_template_ids.filter.return_value.count.return_value = 2
+        mock_col_qs = MagicMock()
+        mock_col_qs.filter.return_value = []
+
+        with (
+            patch(
+                "model_hub.views.bulk_delete_evals._request_organization",
+                return_value=org,
+            ),
+            patch(
+                "model_hub.views.bulk_delete_evals._request_dataset_queryset",
+                return_value=ds_qs,
+            ),
+            patch(
+                "model_hub.views.bulk_delete_evals._request_scoped_user_eval_metric_queryset",
+                return_value=eval_qs,
+            ),
+            patch(
+                "model_hub.views.bulk_delete_evals.ExperimentsTable.objects.filter"
+            ) as mock_exp_filter,
+            patch(
+                "model_hub.views.bulk_delete_evals.transaction.atomic",
+                return_value=nullcontext(),
+            ),
+            patch(
+                "model_hub.views.bulk_delete_evals.Column.objects.select_related",
+                return_value=mock_col_qs,
+            ),
+            patch("model_hub.views.bulk_delete_evals.UserEvalMetric.objects.filter"),
+        ):
+            mock_exp_filter.return_value.first.return_value = mock_exp
+            response = BulkDeleteEvalsView.as_view()(request, dataset_id=dataset_id)
+
+        assert response.status_code == status.HTTP_200_OK
+        mock_exp_filter.assert_called_once_with(
+            Q(dataset_id=dataset_id) | Q(snapshot_dataset_id=dataset_id),
+            id=experiment_id,
+        )
+        _, filter_kwargs = mock_col_qs.filter.call_args
+        assert filter_kwargs["deleted"] is False
+        assert filter_kwargs["dataset__organization"] is org
+        assert filter_kwargs["dataset__workspace_id"] == workspace_id
+
+    def test_bulk_delete_experiment_snapshot_dataset_enforces_last_eval_guard(self):
+        factory = APIRequestFactory()
+        user, org = _make_user()
+        snapshot_dataset_id = uuid.uuid4()
+        experiment_id = uuid.uuid4()
+        snapshot_dataset = SimpleNamespace(id=snapshot_dataset_id, organization=org)
+        eval_a = SimpleNamespace(id=uuid.uuid4(), status=StatusType.COMPLETED.value)
+
+        request = factory.post(
+            f"/model-hub/develops/{snapshot_dataset_id}/bulk_delete_user_evals/",
+            {
+                "eval_ids": [str(eval_a.id)],
+                "delete_column": True,
+                "experiment_id": str(experiment_id),
+            },
+            format="json",
+        )
+        force_authenticate(request, user=user)
+
+        ds_qs = MagicMock()
+        ds_qs.filter.return_value.first.return_value = snapshot_dataset
+        eval_qs = MagicMock()
+        eval_qs.filter.return_value = [eval_a]
+        mock_exp = MagicMock()
+        mock_exp.user_eval_template_ids.filter.return_value.count.return_value = 1
+
+        with (
+            patch(
+                "model_hub.views.bulk_delete_evals._request_organization",
+                return_value=org,
+            ),
+            patch(
+                "model_hub.views.bulk_delete_evals._request_dataset_queryset",
+                return_value=ds_qs,
+            ),
+            patch(
+                "model_hub.views.bulk_delete_evals._request_scoped_user_eval_metric_queryset",
+                return_value=eval_qs,
+            ),
+            patch(
+                "model_hub.views.bulk_delete_evals.ExperimentsTable.objects.filter"
+            ) as mock_exp_filter,
+        ):
+            mock_exp_filter.return_value.first.return_value = mock_exp
+            response = BulkDeleteEvalsView.as_view()(
+                request, dataset_id=snapshot_dataset_id
+            )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "last evaluation" in str(response.data["result"]).lower()
+        mock_exp_filter.assert_called_once_with(
+            Q(dataset_id=snapshot_dataset_id)
+            | Q(snapshot_dataset_id=snapshot_dataset_id),
+            id=experiment_id,
+        )
+
+    @pytest.mark.django_db
+    def test_bulk_delete_scoped_to_own_org_and_workspace_db(
+        self, auth_client, organization, workspace, user
+    ):
+        from accounts.models.organization import Organization
+        from accounts.models.workspace import Workspace
+        from model_hub.models.develop_dataset import Dataset
+        from model_hub.models.evals_metric import EvalTemplate, UserEvalMetric
+
+        other_ws = Workspace.objects.create(
+            name="bulk-delete-other-ws",
+            organization=organization,
+            created_by=user,
+            is_default=False,
+        )
+        other_org = Organization.objects.create(name="bulk-delete-other-org")
+        other_org_ws = Workspace.objects.create(
+            name="bulk-delete-other-org-ws",
+            organization=other_org,
+            created_by=user,
+            is_default=True,
+        )
+
+        own_ds = Dataset.no_workspace_objects.create(
+            name="bulk-delete-own-ds",
+            organization=organization,
+            workspace=workspace,
+        )
+        other_ws_ds = Dataset.no_workspace_objects.create(
+            name="bulk-delete-other-ws-ds",
+            organization=organization,
+            workspace=other_ws,
+        )
+        other_org_ds = Dataset.no_workspace_objects.create(
+            name="bulk-delete-other-org-ds",
+            organization=other_org,
+            workspace=other_org_ws,
+        )
+
+        own_tpl = EvalTemplate.no_workspace_objects.create(
+            name="bulk-delete-own-tpl",
+            organization=organization,
+            workspace=workspace,
+            config={"required_keys": ["output"]},
+            eval_type="llm",
+        )
+        other_ws_tpl = EvalTemplate.no_workspace_objects.create(
+            name="bulk-delete-other-ws-tpl",
+            organization=organization,
+            workspace=other_ws,
+            config={"required_keys": ["output"]},
+            eval_type="llm",
+        )
+        other_org_tpl = EvalTemplate.no_workspace_objects.create(
+            name="bulk-delete-other-org-tpl",
+            organization=other_org,
+            workspace=other_org_ws,
+            config={"required_keys": ["output"]},
+            eval_type="llm",
+        )
+
+        own_eval = UserEvalMetric.no_workspace_objects.create(
+            name="bulk-delete-own-eval",
+            dataset=own_ds,
+            organization=organization,
+            workspace=workspace,
+            template=own_tpl,
+            status=StatusType.COMPLETED.value,
+            config={},
+        )
+        other_ws_eval = UserEvalMetric.no_workspace_objects.create(
+            name="bulk-delete-other-ws-eval",
+            dataset=other_ws_ds,
+            organization=organization,
+            workspace=other_ws,
+            template=other_ws_tpl,
+            status=StatusType.COMPLETED.value,
+            config={},
+        )
+        other_org_eval = UserEvalMetric.no_workspace_objects.create(
+            name="bulk-delete-other-org-eval",
+            dataset=other_org_ds,
+            organization=other_org,
+            workspace=other_org_ws,
+            template=other_org_tpl,
+            status=StatusType.COMPLETED.value,
+            config={},
+        )
+
+        res = auth_client.post(
+            f"/model-hub/develops/{own_ds.id}/bulk_delete_user_evals/",
+            {
+                "eval_ids": [
+                    str(own_eval.id),
+                    str(other_ws_eval.id),
+                    str(other_org_eval.id),
+                ],
+                "delete_column": True,
+            },
+            format="json",
+        )
+        assert res.status_code == status.HTTP_200_OK
+        result = res.data["result"]
+        assert result["deleted_ids"] == [str(own_eval.id)]
+        assert result["failed"] == [
+            {"id": str(other_ws_eval.id), "error": "Eval not found"},
+            {"id": str(other_org_eval.id), "error": "Eval not found"},
+        ]
+
+        own_eval.refresh_from_db()
+        other_ws_eval.refresh_from_db()
+        other_org_eval.refresh_from_db()
+        assert own_eval.deleted is True
+        assert other_ws_eval.deleted is False
+        assert other_org_eval.deleted is False
+
+        cross_ws_res = auth_client.post(
+            f"/model-hub/develops/{other_ws_ds.id}/bulk_delete_user_evals/",
+            {"eval_ids": [str(other_ws_eval.id)], "delete_column": True},
+            format="json",
+        )
+        assert cross_ws_res.status_code == status.HTTP_404_NOT_FOUND
+
+
+class TestBulkDeletePromptEvalConfigs:
+    """Unit tests for PromptTemplateViewSet.bulk_delete_evaluation_configs."""
+
+    def test_bulk_delete_prompt_eval_configs_and_partial_failure(self):
+        factory = APIRequestFactory()
+        user, org = _make_user()
+        template_id = uuid.uuid4()
+        template = SimpleNamespace(id=template_id, organization=org)
+        cfg_a = uuid.uuid4()
+        cfg_b = uuid.uuid4()
+        missing_id = uuid.uuid4()
+
+        request = factory.post(
+            f"/model-hub/prompt-templates/{template_id}/bulk-delete-evaluation-configs/",
+            {"eval_ids": [str(cfg_a), str(cfg_b), str(missing_id)]},
+            format="json",
+        )
+        force_authenticate(request, user=user)
+
+        view = PromptTemplateViewSet.as_view({"post": "bulk_delete_evaluation_configs"})
+
+        mock_update = MagicMock(return_value=2)
+        mock_qs = MagicMock()
+        mock_qs.filter.return_value.first.return_value = template
+        with (
+            patch.object(PromptTemplateViewSet, "get_queryset", return_value=mock_qs),
+            patch(
+                "model_hub.views.prompt_template.PromptEvalConfig.objects.filter"
+            ) as mock_cfg_filter,
+            patch(
+                "model_hub.views.prompt_template.transaction.atomic",
+                return_value=nullcontext(),
+            ),
+        ):
+            mock_cfg_filter.return_value.values_list.return_value = [cfg_a, cfg_b]
+            mock_cfg_filter.return_value.update = mock_update
+            response = view(request, pk=template_id)
+
+        assert response.status_code == status.HTTP_200_OK
+        result = response.data["result"]
+        assert result["deleted_ids"] == [str(cfg_a), str(cfg_b)]
+        assert result["failed"] == [
+            {"id": str(missing_id), "error": "Evaluation configuration not found"}
+        ]
+        mock_update.assert_called_once()
+        assert mock_update.call_args.kwargs["deleted"] is True
+
+    def test_bulk_delete_prompt_eval_configs_uses_workspace_scoped_queryset(self):
+        factory = APIRequestFactory()
+        user, _ = _make_user()
+        template_id = uuid.uuid4()
+        request = factory.post(
+            f"/model-hub/prompt-templates/{template_id}/bulk-delete-evaluation-configs/",
+            {"eval_ids": [str(uuid.uuid4())]},
+            format="json",
+        )
+        force_authenticate(request, user=user)
+
+        view = PromptTemplateViewSet.as_view({"post": "bulk_delete_evaluation_configs"})
+        mock_qs = MagicMock()
+        mock_qs.filter.return_value.first.return_value = None
+        with patch.object(PromptTemplateViewSet, "get_queryset", return_value=mock_qs):
+            response = view(request, pk=template_id)
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+        mock_qs.filter.assert_called_once_with(id=template_id)
+
+    def test_bulk_delete_prompt_eval_configs_unexpected_error_returns_500_generic(
+        self,
+    ):
+        factory = APIRequestFactory()
+        user, org = _make_user()
+        template_id = uuid.uuid4()
+        template = SimpleNamespace(id=template_id, organization=org)
+        request = factory.post(
+            f"/model-hub/prompt-templates/{template_id}/bulk-delete-evaluation-configs/",
+            {"eval_ids": [str(uuid.uuid4())]},
+            format="json",
+        )
+        force_authenticate(request, user=user)
+
+        view = PromptTemplateViewSet.as_view({"post": "bulk_delete_evaluation_configs"})
+        mock_qs = MagicMock()
+        mock_qs.filter.return_value.first.return_value = template
+        with (
+            patch.object(PromptTemplateViewSet, "get_queryset", return_value=mock_qs),
+            patch(
+                "model_hub.views.prompt_template.PromptEvalConfig.objects.filter",
+                side_effect=RuntimeError("internal-db-detail-xyz"),
+            ),
+        ):
+            response = view(request, pk=template_id)
+
+        assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
+        assert "internal-db-detail-xyz" not in str(response.data)

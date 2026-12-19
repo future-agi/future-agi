@@ -20398,6 +20398,33 @@ export interface UserEvalMutationRequestApi {
   composite_weight_overrides?: UserEvalMutationRequestApiCompositeWeightOverrides;
 }
 
+export interface BulkDeleteUserEvalsRequestApi {
+  /**
+   * @minItems 1
+   * @maxItems 200
+   */
+  eval_ids: string[];
+  delete_column?: boolean;
+  experiment_id?: string;
+}
+
+export interface BulkDeleteUserEvalsFailedItemApi {
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  error: string;
+}
+
+export interface BulkDeleteUserEvalsResultApi {
+  deleted_ids: string[];
+  failed: BulkDeleteUserEvalsFailedItemApi[];
+}
+
+export interface BulkDeleteUserEvalsResponseApi {
+  status: boolean;
+  result: BulkDeleteUserEvalsResultApi;
+}
+
 export interface DatasetColumnRunItemApi {
   column_id: string;
   /** @minLength 1 */
@@ -27799,6 +27826,14 @@ export interface PromptTemplatePatchApi {
   prompt_folder?: string;
   placeholders?: PromptTemplatePatchApiPlaceholders;
   readonly created_by?: string;
+}
+
+export interface BulkDeletePromptEvalConfigsRequestApi {
+  /**
+   * @minItems 1
+   * @maxItems 200
+   */
+  eval_ids: string[];
 }
 
 export interface PromptRunStatusResultApi {
