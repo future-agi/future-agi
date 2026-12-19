@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -831,4 +832,501 @@ func TestHTTPPollControlPlaneEndToEndWithGmailPoller(t *testing.T) {
 	if err != nil || res2.Accepted != 1 || res2.NextCursor != "101" {
 		t.Fatalf("delta poll = %+v, err=%v", res2, err)
 	}
+}
+
+func TestPollerSkipsUnboundMailboxWithoutTokenOrGmailReads(t *testing.T) {
+	const (
+		channelSecret = "synthetic-unbound-channel-secret"
+		gmailToken    = "synthetic-unbound-gmail-token"
+	)
+
+	ep := Endpoint{
+		Org:         "org-unbound",
+		Account:     "acct-unbound-1",
+		ConnectorID: "gmail",
+		ProviderID:  "gmail",
+		ID:          "poll-gmail-unbound-1",
+		KeyEpoch:    "v1",
+		Event:       "new_email",
+	}
+
+	var tokenFetches atomic.Int32
+	var gmailReads atomic.Int32
+
+	django := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get(InternalSecretHeader) != channelSecret {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case PollTargetsPath:
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"targets": []map[string]any{{
+					"org_id":                ep.Org,
+					"account":               ep.Account,
+					"connector_id":          ep.ConnectorID,
+					"provider_id":           ep.ProviderID,
+					"endpoint_id":           ep.ID,
+					"key_epoch":             ep.KeyEpoch,
+					"event":                 ep.Event,
+					"delivery":              "poll",
+					"cursor_key":            ep.ID,
+					"poll_interval_seconds": 30,
+					"metadata":              map[string]string{"server_id": "gmail", "scope": "shared"},
+				}},
+			})
+		case UpstreamTokenPath:
+			tokenFetches.Add(1)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"access_token": gmailToken,
+				"token_type":   "Bearer",
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer django.Close()
+
+	gmail := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gmailReads.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"emailAddress": "user@example.com", "historyId": "100"})
+	}))
+	defer gmail.Close()
+
+	cp, err := NewHTTPPollControlPlane(HTTPPollControlPlaneOptions{BaseURL: django.URL, Secret: channelSecret})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	now := time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
+	// No Resolver and no subscription bound in Service (unbound mailbox).
+	svc := &Service{
+		Store: &subscriptionMemory{rows: map[string][]byte{}},
+		Codec: &subscriptionCodec{},
+		Now:   func() time.Time { return now },
+	}
+	adapter := &GmailPollAdapter{
+		Tokens:        cp,
+		Client:        gmail.Client(),
+		BaseURL:       gmail.URL,
+		FetchMetadata: true,
+		Now:           func() time.Time { return now },
+	}
+	poller := &Poller{
+		Service: svc,
+		Targets: cp,
+		Adapters: map[string]PollAdapter{
+			"gmail/new_email": adapter,
+			"gmail":           adapter,
+		},
+		Now: func() time.Time { return now },
+	}
+
+	targets, err := cp.PollTargets(context.Background())
+	if err != nil || len(targets) != 1 {
+		t.Fatalf("PollTargets: targets=%+v err=%v", targets, err)
+	}
+
+	for i := 0; i < 5; i++ {
+		res, err := poller.PollOnce(context.Background(), targets[0])
+		if err != nil {
+			t.Fatalf("tick %d: unexpected err=%v", i, err)
+		}
+		if !res.SkippedUnbound {
+			t.Fatalf("tick %d: expected SkippedUnbound=true, got %+v", i, res)
+		}
+		now = now.Add(time.Second)
+	}
+
+	if got := tokenFetches.Load(); got != 0 {
+		t.Fatalf("expected 0 token fetches for unbound mailbox, got %d", got)
+	}
+	if got := gmailReads.Load(); got != 0 {
+		t.Fatalf("expected 0 Gmail reads for unbound mailbox, got %d", got)
+	}
+}
+
+func TestPollerAcceptTriggerNotFoundSetsBackoffAndPreventsHotLoop(t *testing.T) {
+	const (
+		channelSecret = "synthetic-backoff-channel-secret"
+		gmailToken    = "synthetic-backoff-gmail-token"
+	)
+
+	ep := Endpoint{
+		Org:         "org-backoff",
+		Account:     "acct-backoff-1",
+		ConnectorID: "gmail",
+		ProviderID:  "gmail",
+		ID:          "poll-gmail-backoff-1",
+		KeyEpoch:    "v1",
+		Event:       "new_email",
+	}
+
+	var tokenFetches atomic.Int32
+	var historyReads atomic.Int32
+	var messageReads atomic.Int32
+
+	now := time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
+	store := &subscriptionMemory{rows: map[string][]byte{}}
+	svc := &Service{
+		Store:    store,
+		Resolver: &gmailPollResolver{endpoint: ep},
+		Codec:    &subscriptionCodec{},
+		Now:      func() time.Time { return now },
+	}
+	scope := Scope{Org: ep.Org, Agent: "agent-gmail", Actor: "actor-1"}
+	sub, err := svc.Create(context.Background(), scope, []byte(`{"connectorId":"gmail","event":"new_email"}`))
+	if err != nil {
+		t.Fatalf("Create subscription: %v", err)
+	}
+
+	var deleteSubOnHistory atomic.Bool
+	var subIDMu sync.Mutex
+	currentSubID := sub.ID
+
+	django := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get(InternalSecretHeader) != channelSecret {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case PollTargetsPath:
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"targets": []map[string]any{{
+					"org_id":                ep.Org,
+					"account":               ep.Account,
+					"connector_id":          ep.ConnectorID,
+					"provider_id":           ep.ProviderID,
+					"endpoint_id":           ep.ID,
+					"key_epoch":             ep.KeyEpoch,
+					"event":                 ep.Event,
+					"delivery":              "poll",
+					"cursor_key":            ep.ID,
+					"poll_interval_seconds": 30,
+					"metadata":              map[string]string{"server_id": "gmail", "scope": "shared"},
+				}},
+			})
+		case UpstreamTokenPath:
+			tokenFetches.Add(1)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"access_token": gmailToken,
+				"token_type":   "Bearer",
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer django.Close()
+
+	gmail := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/gmail/v1/users/me/profile":
+			_ = json.NewEncoder(w).Encode(map[string]any{"emailAddress": "bot@example.com", "historyId": "100"})
+		case "/gmail/v1/users/me/history":
+			historyReads.Add(1)
+			if deleteSubOnHistory.Swap(false) {
+				// Simulate endpoint unbound right before Service.Accept runs.
+				subIDMu.Lock()
+				id := currentSubID
+				subIDMu.Unlock()
+				_ = svc.Delete(context.Background(), scope, id)
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"historyId": "101",
+				"history": []map[string]any{
+					{"id": "101", "messagesAdded": []map[string]any{{"message": map[string]any{"id": "msg-1", "threadId": "thr-1"}}}},
+				},
+			})
+		case "/gmail/v1/users/me/messages/msg-1":
+			messageReads.Add(1)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id":        "msg-1",
+				"threadId":  "thr-1",
+				"historyId": "101",
+				"snippet":   "New mail",
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer gmail.Close()
+
+	cp, err := NewHTTPPollControlPlane(HTTPPollControlPlaneOptions{BaseURL: django.URL, Secret: channelSecret})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	adapter := &GmailPollAdapter{
+		Tokens:        cp,
+		Client:        gmail.Client(),
+		BaseURL:       gmail.URL,
+		FetchMetadata: true,
+		Now:           func() time.Time { return now },
+	}
+	poller := &Poller{
+		Service: svc,
+		Targets: cp,
+		Adapters: map[string]PollAdapter{
+			"gmail/new_email": adapter,
+			"gmail":           adapter,
+		},
+		Interval:   30 * time.Second,
+		MaxBackoff: 10 * time.Minute,
+		Now:        func() time.Time { return now },
+	}
+
+	targets, err := cp.PollTargets(context.Background())
+	if err != nil || len(targets) != 1 {
+		t.Fatalf("PollTargets: targets=%+v err=%v", targets, err)
+	}
+	target := targets[0]
+
+	// Seed cursor to 100.
+	seedRes, err := poller.PollOnce(context.Background(), target)
+	if err != nil || !seedRes.Seeded || seedRes.NextCursor != "100" {
+		t.Fatalf("seed failed: res=%+v err=%v", seedRes, err)
+	}
+
+	// Advance past PollInterval and trigger trigger_not_found from Service.Accept.
+	now = now.Add(31 * time.Second)
+	deleteSubOnHistory.Store(true)
+	_, err = poller.PollOnce(context.Background(), target)
+	var te *Error
+	if !errors.As(err, &te) || te.Code != "trigger_not_found" {
+		t.Fatalf("expected trigger_not_found from Accept, got %v", err)
+	}
+
+	cur, ok, err := svc.GetPollCursor(context.Background(), ep.Org, target.cursorKey())
+	if err != nil || !ok {
+		t.Fatalf("GetPollCursor: ok=%v err=%v", ok, err)
+	}
+	if cur.Cursor != "100" || cur.ConsecutiveFailures != 1 || cur.LastError != "trigger_not_found" {
+		t.Fatalf("unexpected cursor after trigger_not_found: %+v", cur)
+	}
+	if gotWait := cur.NextPollAt.Sub(now); gotWait != 30*time.Second {
+		t.Fatalf("expected 30s backoff in NextPollAt, got %v", gotWait)
+	}
+
+	// Even if a subscription is re-bound immediately, 5 subsequent 1s ticks must
+	// honor NextPollAt and trigger ZERO extra token fetches or Gmail reads.
+	rebound, err := svc.Create(context.Background(), scope, []byte(`{"connectorId":"gmail","event":"new_email"}`))
+	if err != nil {
+		t.Fatalf("re-create subscription: %v", err)
+	}
+	subIDMu.Lock()
+	currentSubID = rebound.ID
+	subIDMu.Unlock()
+
+	tokensAfterFail := tokenFetches.Load()
+	historyAfterFail := historyReads.Load()
+	messagesAfterFail := messageReads.Load()
+
+	for i := 0; i < 5; i++ {
+		now = now.Add(time.Second)
+		res, err := poller.PollOnce(context.Background(), target)
+		if err != nil || !res.SkippedNotDue {
+			t.Fatalf("tick %d during backoff: expected SkippedNotDue=true err=nil, got %+v err=%v", i, res, err)
+		}
+	}
+	if tokenFetches.Load() != tokensAfterFail || historyReads.Load() != historyAfterFail || messageReads.Load() != messagesAfterFail {
+		t.Fatalf("hot-loop detected during backoff: tokens %d->%d history %d->%d messages %d->%d",
+			tokensAfterFail, tokenFetches.Load(),
+			historyAfterFail, historyReads.Load(),
+			messagesAfterFail, messageReads.Load(),
+		)
+	}
+
+	// After first backoff expires, a second Accept trigger_not_found escalates to 60s exponential backoff.
+	now = cur.NextPollAt.Add(time.Second)
+	deleteSubOnHistory.Store(true)
+	_, err = poller.PollOnce(context.Background(), target)
+	if !errors.As(err, &te) || te.Code != "trigger_not_found" {
+		t.Fatalf("expected second trigger_not_found, got %v", err)
+	}
+	cur2, ok, err := svc.GetPollCursor(context.Background(), ep.Org, target.cursorKey())
+	if err != nil || !ok || cur2.ConsecutiveFailures != 2 || cur2.NextPollAt.Sub(now) != 60*time.Second {
+		t.Fatalf("expected 60s exponential backoff on 2nd failure, got %+v err=%v", cur2, err)
+	}
+}
+
+func TestPollerRunCachesPollTargetsAndBacksOffOnErrors(t *testing.T) {
+	const channelSecret = "synthetic-refresh-channel-secret"
+
+	waitForCalls := func(t *testing.T, counter *atomic.Int32, want int32) {
+		t.Helper()
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			if counter.Load() >= want {
+				return
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for PollTargets calls >= %d, got %d", want, counter.Load())
+	}
+
+	t.Run("caches targets on slower cadence instead of every 1s tick", func(t *testing.T) {
+		var calls atomic.Int32
+		django := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != PollTargetsPath || r.Header.Get(InternalSecretHeader) != channelSecret {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			calls.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"targets": []any{}})
+		}))
+		defer django.Close()
+
+		var clockMu sync.Mutex
+		curTime := time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
+		nowFn := func() time.Time {
+			clockMu.Lock()
+			defer clockMu.Unlock()
+			return curTime
+		}
+		advance := func(d time.Duration) {
+			clockMu.Lock()
+			curTime = curTime.Add(d)
+			clockMu.Unlock()
+		}
+
+		cp, err := NewHTTPPollControlPlane(HTTPPollControlPlaneOptions{BaseURL: django.URL, Secret: channelSecret, Now: nowFn})
+		if err != nil {
+			t.Fatal(err)
+		}
+		svc := &Service{Store: &subscriptionMemory{rows: map[string][]byte{}}, Codec: &subscriptionCodec{}, Now: nowFn}
+		poller := &Poller{
+			Service:               svc,
+			Targets:               cp,
+			TickInterval:          5 * time.Millisecond,
+			TargetRefreshInterval: 60 * time.Second,
+			Now:                   nowFn,
+		}
+
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		go func() {
+			poller.Run(ctx)
+			close(done)
+		}()
+
+		waitForCalls(t, &calls, 1)
+		// Advance fake clock 1s at a time across 5 ticks (5s total < 60s refresh cadence).
+		for i := 0; i < 5; i++ {
+			advance(time.Second)
+			time.Sleep(15 * time.Millisecond)
+		}
+		if got := calls.Load(); got != 1 {
+			cancel()
+			<-done
+			t.Fatalf("expected PollTargets cached during 60s refresh window, got %d calls", got)
+		}
+
+		// Crossing 60s triggers the next refresh.
+		advance(56 * time.Second)
+		waitForCalls(t, &calls, 2)
+		cancel()
+		<-done
+	})
+
+	t.Run("exponential backoff on 500 and 401 PollTargets errors", func(t *testing.T) {
+		for _, statusCode := range []int{http.StatusInternalServerError, http.StatusUnauthorized} {
+			statusCode := statusCode
+			t.Run(http.StatusText(statusCode), func(t *testing.T) {
+				var calls atomic.Int32
+				var mode atomic.Int32
+				mode.Store(int32(statusCode))
+
+				django := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					calls.Add(1)
+					m := int(mode.Load())
+					if m != http.StatusOK {
+						w.WriteHeader(m)
+						return
+					}
+					w.Header().Set("Content-Type", "application/json")
+					_ = json.NewEncoder(w).Encode(map[string]any{"targets": []any{}})
+				}))
+				defer django.Close()
+
+				var clockMu sync.Mutex
+				curTime := time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
+				nowFn := func() time.Time {
+					clockMu.Lock()
+					defer clockMu.Unlock()
+					return curTime
+				}
+				setTime := func(ts time.Time) {
+					clockMu.Lock()
+					curTime = ts
+					clockMu.Unlock()
+				}
+
+				t0 := curTime
+				cp, err := NewHTTPPollControlPlane(HTTPPollControlPlaneOptions{BaseURL: django.URL, Secret: channelSecret, Now: nowFn})
+				if err != nil {
+					t.Fatal(err)
+				}
+				svc := &Service{Store: &subscriptionMemory{rows: map[string][]byte{}}, Codec: &subscriptionCodec{}, Now: nowFn}
+				poller := &Poller{
+					Service:               svc,
+					Targets:               cp,
+					TickInterval:          5 * time.Millisecond,
+					TargetRefreshInterval: 30 * time.Second,
+					MaxBackoff:            5 * time.Minute,
+					Now:                   nowFn,
+				}
+
+				ctx, cancel := context.WithCancel(context.Background())
+				done := make(chan struct{})
+				go func() {
+					poller.Run(ctx)
+					close(done)
+				}()
+
+				// Failure 1 at t0 -> backs off 30s (next retry at t0 + 30s).
+				waitForCalls(t, &calls, 1)
+				setTime(t0.Add(29 * time.Second))
+				time.Sleep(30 * time.Millisecond)
+				if got := calls.Load(); got != 1 {
+					cancel()
+					<-done
+					t.Fatalf("expected backoff before +30s on HTTP %d, got %d calls", statusCode, got)
+				}
+
+				// Failure 2 at t0 + 30s -> doubles backoff to 60s (next retry at t0 + 90s).
+				setTime(t0.Add(30 * time.Second))
+				waitForCalls(t, &calls, 2)
+				setTime(t0.Add(89 * time.Second))
+				time.Sleep(30 * time.Millisecond)
+				if got := calls.Load(); got != 2 {
+					cancel()
+					<-done
+					t.Fatalf("expected 60s exponential backoff before +90s on HTTP %d, got %d calls", statusCode, got)
+				}
+
+				// Recovery at t0 + 90s resets cadence to 30s.
+				mode.Store(http.StatusOK)
+				setTime(t0.Add(90 * time.Second))
+				waitForCalls(t, &calls, 3)
+
+				setTime(t0.Add(119 * time.Second))
+				time.Sleep(30 * time.Millisecond)
+				if got := calls.Load(); got != 3 {
+					cancel()
+					<-done
+					t.Fatalf("expected normal 30s cadence after recovery, got %d calls", got)
+				}
+				setTime(t0.Add(120 * time.Second))
+				waitForCalls(t, &calls, 4)
+
+				cancel()
+				<-done
+			})
+		}
+	})
 }

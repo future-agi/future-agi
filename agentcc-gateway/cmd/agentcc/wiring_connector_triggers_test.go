@@ -116,19 +116,9 @@ func TestConnectorTriggerWiringStartsGmailPollerInProduction(t *testing.T) {
 		t.Fatalf("expected Gmail poller to call PollTargets at least once, got 0")
 	}
 
-	t.Run("starts poller from Django config when triggerControlPlane is nil", func(t *testing.T) {
+	t.Run("does not start poller when triggerControlPlane is nil", func(t *testing.T) {
 		var pollHits atomic.Int32
-		var authBad atomic.Bool
 		django := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path != ct.PollTargetsPath {
-				w.WriteHeader(http.StatusNotFound)
-				return
-			}
-			if r.Header.Get(ct.InternalSecretHeader) != channelSecret || r.Header.Get("Authorization") != "" {
-				authBad.Store(true)
-				w.WriteHeader(http.StatusUnauthorized)
-				return
-			}
 			pollHits.Add(1)
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(map[string]any{"targets": []any{}})
@@ -152,10 +142,13 @@ func TestConnectorTriggerWiringStartsGmailPollerInProduction(t *testing.T) {
 		if err := d.startServerWiring(); err != nil {
 			t.Fatal(err)
 		}
-		waitForPoll(t, &pollHits)
+		if d.triggerControlPlane != nil {
+			t.Fatalf("expected nil triggerControlPlane to remain nil, got %T", d.triggerControlPlane)
+		}
+		time.Sleep(250 * time.Millisecond)
 		cancel()
-		if authBad.Load() {
-			t.Fatal("poller sent bad auth headers to Django")
+		if got := pollHits.Load(); got != 0 {
+			t.Fatalf("expected zero PollTargets calls without binding control plane, got %d", got)
 		}
 	})
 

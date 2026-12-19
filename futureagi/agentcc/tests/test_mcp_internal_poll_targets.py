@@ -32,7 +32,7 @@ POLL_TARGETS_URL = "/agentcc/internal/mcp/connector-triggers/poll-targets/"
 INTERNAL_TOKEN_URL = "/agentcc/internal/mcp/upstream-token/"
 GMAIL_URL = "https://gmail.googleapis.com/mcp"
 GMAIL_ORIGIN = origin_of(GMAIL_URL)
-GMAIL_CATALOG_REF = "gmail/futureagi-rest@1.0.0"
+GMAIL_CATALOG_REF = "gmail/futureagi-rest@2.0.0"
 GITHUB_URL = "https://api.githubcopilot.com/mcp/"
 GITHUB_ORIGIN = origin_of(GITHUB_URL)
 

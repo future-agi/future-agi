@@ -63,7 +63,9 @@ func initConnectorTriggers(d *wiringDeps) error {
 		service := &connectortriggers.Service{Store: redisstate.NewConnectorTriggerStore(d.redis, redisKeyPrefix(d.cfg)), Codec: codec, Resolver: d.triggerControlPlane}
 		d.server.SetConnectorTriggers(service, d.triggerControlPlane)
 		if codec != nil && d.redis != nil {
-			var pollCP connectortriggers.PollControlPlane
+			// Only start the delivery worker and connector poller when a real
+			// binding trigger control plane is wired; without one, Service.Resolver
+			// is nil and no endpoint can be bound or delivered.
 			if d.triggerControlPlane != nil {
 				ctx := d.ctx
 				if ctx == nil {
@@ -71,27 +73,18 @@ func initConnectorTriggers(d *wiringDeps) error {
 				}
 				worker := &connectortriggers.Worker{Service: service, Keys: d.triggerControlPlane, Sender: connectortriggers.NewSender()}
 				go worker.Run(ctx, d.triggerControlPlane.Organizations)
-				if p, ok := d.triggerControlPlane.(connectortriggers.PollControlPlane); ok {
-					pollCP = p
+				if pollCP, ok := d.triggerControlPlane.(connectortriggers.PollControlPlane); ok {
+					gmailPoller := connectortriggers.NewGmailPollAdapter(pollCP)
+					poller := &connectortriggers.Poller{
+						Service: service,
+						Targets: pollCP,
+						Adapters: map[string]connectortriggers.PollAdapter{
+							"gmail/new_email": gmailPoller,
+							"gmail":           gmailPoller,
+						},
+					}
+					go poller.Run(ctx)
 				}
-			} else if defaultPollCP != nil {
-				pollCP = defaultPollCP
-			}
-			if pollCP != nil {
-				ctx := d.ctx
-				if ctx == nil {
-					return context.Canceled
-				}
-				gmailPoller := connectortriggers.NewGmailPollAdapter(pollCP)
-				poller := &connectortriggers.Poller{
-					Service: service,
-					Targets: pollCP,
-					Adapters: map[string]connectortriggers.PollAdapter{
-						"gmail/new_email": gmailPoller,
-						"gmail":           gmailPoller,
-					},
-				}
-				go poller.Run(ctx)
 			}
 		}
 		return nil
