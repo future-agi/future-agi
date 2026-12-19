@@ -178375,6 +178375,24 @@
                     },
                     "default": []
                 },
+                "oauth_providers": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "string",
+                            "x-nullable": true
+                        }
+                    }
+                },
+                "codex_subscription_enabled": {
+                    "title": "Codex subscription enabled",
+                    "type": "boolean"
+                },
+                "codex_oauth_configured": {
+                    "title": "Codex oauth configured",
+                    "type": "boolean"
+                },
                 "rehydrated": {
                     "title": "Rehydrated",
                     "type": "boolean"
@@ -179153,6 +179171,10 @@
                     "title": "Provider",
                     "type": "string"
                 },
+                "oauth_provider": {
+                    "title": "Oauth provider",
+                    "type": "string"
+                },
                 "label": {
                     "title": "Label",
                     "type": "string"
@@ -179173,6 +179195,10 @@
             "properties": {
                 "provider": {
                     "title": "Provider",
+                    "type": "string"
+                },
+                "oauth_provider": {
+                    "title": "Oauth provider",
                     "type": "string"
                 },
                 "label": {
@@ -179249,10 +179275,6 @@
                     "title": "Fallback to credits",
                     "type": "boolean"
                 },
-                "allow_shared_codex_subscriptions": {
-                    "title": "Allow shared codex subscriptions",
-                    "type": "boolean"
-                },
                 "source": {
                     "title": "Source",
                     "type": "string"
@@ -179284,10 +179306,6 @@
                 },
                 "fallback_to_credits": {
                     "title": "Fallback to credits",
-                    "type": "boolean"
-                },
-                "allow_shared_codex_subscriptions": {
-                    "title": "Allow shared codex subscriptions",
                     "type": "boolean"
                 }
             }
