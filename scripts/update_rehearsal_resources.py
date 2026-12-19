@@ -737,6 +737,9 @@ class NormalBootstrapEnvelopeSampler:
             } for service in SERVICES],
         }
 
+    # Set by the first read that needed `sudo -n`; kept for the rest of this sampler's run.
+    _privileged_reader = False
+
     def _fixed_reader(self, request: dict) -> dict:
         self._reader_fallback_used = False
         script = str(Path(__file__).resolve())
@@ -792,14 +795,25 @@ class NormalBootstrapEnvelopeSampler:
                             pipe.close()
 
         command = [sys.executable, "-I", script, "--native-reader"]
-        result = invoke(command)
-        if result.returncode == 3:
+
+        def invoke_privileged() -> subprocess.CompletedProcess:
             # This branch cannot be reached on a local host: constructor has
             # already required native amd64 GitHub Actions and no local Docker.
             sudo = "/usr/bin/sudo"
             _need(Path(sudo).is_file() and os.access(sudo, os.X_OK), "resource_reader_failed")
             self._reader_fallback_used = True
-            result = invoke([sudo, "-n", *command])
+            self._privileged_reader = True
+            return invoke([sudo, "-n", *command])
+
+        if self._privileged_reader:
+            # The first read needed privilege; so will the rest of this run. Another
+            # unprivileged try would only start a second interpreter and stretch the
+            # read, and with it the gap between two samples.
+            result = invoke_privileged()
+        else:
+            result = invoke(command)
+            if result.returncode == 3:
+                result = invoke_privileged()
         # Separate checks so a failure diagnostic's line names the reader outcome.
         _need(result.returncode != 4, "resource_reader_failed")  # a listed entry vanished mid-walk
         _need(result.returncode == 0, "resource_reader_failed")
