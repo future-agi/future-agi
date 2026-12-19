@@ -23,6 +23,8 @@ CARD_KINDS = ("measure", "incidence")
 UNITS_LIMIT = 5000
 PICK_AN_ATTRIBUTE = "Pick an attribute."
 STORIES = ("silent", "concentrated", "falls_short", "default")
+# The page's reads: the whole page, or its header and number strip first.
+DETAIL_PARTS = ("all", "head")
 
 
 # ─── Requests ────────────────────────────────────────────────────────────────
@@ -61,6 +63,11 @@ class TopicDetailQuerySerializer(_TopicWindowQuerySerializer):
     # The lens the page's address names: a topic of another lens is not
     # found, before anything is read.
     lens = serializers.CharField(required=False, max_length=64, allow_blank=True)
+    # The page only: "head" reads the header and the number strip, marked
+    # partial, so the page shows them while the whole read ("all") runs.
+    part = serializers.ChoiceField(
+        choices=DETAIL_PARTS, required=False, default=DETAIL_PARTS[0]
+    )
 
     def validate_compare(self, value):
         return str(value).lower()
@@ -379,6 +386,9 @@ class TopicDetailResultSerializer(serializers.Serializer):
     errors = serializers.IntegerField(allow_null=True, required=False)
     # A cheaper model already serving the topic as well, or null.
     route = TopicRouteSerializer(allow_null=True, required=False)
+    # True on a head read (part=head): the sections below the number strip
+    # are empty until the whole page is read.
+    partial = serializers.BooleanField(required=False)  # type: ignore[assignment]  # the API field is named partial, as BaseSerializer's own
 
 
 class TopicDetailResponseSerializer(serializers.Serializer):

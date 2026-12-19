@@ -17,6 +17,7 @@ import {
   fetchTopicConcentration,
   fetchTopicDetail,
   fetchTopicUnits,
+  prefetchTopicDetail,
   topicConcentrationKey,
   topicParams,
   topicRetry,
@@ -221,6 +222,50 @@ describe("E10u · the topic's units", () => {
       wrapper,
     });
     expect(http.get).not.toHaveBeenCalled();
+  });
+
+  it("reads the header and strip beside the page and shows them until the page has read", async () => {
+    const HEAD = { ...DETAIL, partial: true };
+    let finish;
+    http.get.mockImplementation((url, config) =>
+      config.params.part === "head"
+        ? Promise.resolve({ data: { status: true, result: HEAD } })
+        : new Promise((resolve) => {
+            finish = () => resolve({ data: { status: true, result: DETAIL } });
+          }),
+    );
+    const { result } = renderHook(() => useTopicDetail("p1", "t1", SCOPE), {
+      wrapper,
+    });
+    await waitFor(() => expect(result.current.partial).toBe(true));
+    expect(result.current.data).toEqual(HEAD);
+    expect(result.current.isLoading).toBe(false);
+    const parts = http.get.mock.calls.map(([, config]) => config.params.part);
+    expect(parts).toEqual([undefined, "head"]);
+    finish();
+    await waitFor(() => expect(result.current.data).toEqual(DETAIL));
+    expect(result.current.partial).toBeUndefined();
+  });
+
+  it("starts both reads ahead on the keys the page reads", async () => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    await prefetchTopicDetail(client, "p1", "t1", SCOPE);
+    const queries = client.getQueryCache().getAll();
+    const keys = queries.map((query) => JSON.stringify(query.queryKey));
+    const page = topicsKeys.topic("p1", "t1", {
+      start: SCOPE.start,
+      end: SCOPE.end,
+      compare: "prev7",
+      measure: null,
+      filters: SCOPE.filters,
+    });
+    expect(keys).toContain(JSON.stringify(page));
+    expect(keys).toContain(JSON.stringify([...page, "head"]));
+    expect(
+      http.get.mock.calls.map(([, config]) => config.params.part).sort(),
+    ).toEqual(["head", undefined]);
   });
 
   it("turns a missing path into a failed read, not a throw at render", async () => {

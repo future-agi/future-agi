@@ -1384,6 +1384,103 @@ def test_a_failing_module_empties_only_its_section(
     assert metric(result, "sessions")["value"] == 4
 
 
+# ─── The head read ───────────────────────────────────────────────────────────
+def head(project, topic, **kwargs):
+    return topic_detail.detail(
+        project,
+        topic,
+        window=window(),
+        compare=kwargs.pop("compare", "prev7"),
+        measure_id=topic_detail.default_measure(topic.lens),
+        unit_ids=None,
+        part=topic_detail.PART_HEAD,
+    )
+
+
+def test_the_head_reads_the_strip_as_the_whole_page_does(observe_project, config):
+    """The header and the strip read first: the same row, cells, signals
+    and route as the whole page, the sections below left empty."""
+    refunds = make_topic(observe_project, "Refund status")
+    add_facts(observe_project, refunds, 40, days_ago=9, outcome="resolved")
+    add_facts(
+        observe_project,
+        refunds,
+        30,
+        outcome="unresolved",
+        signals={"reasked": 1},
+        attrs={"prompt_version": "v2.4"},
+    )
+    add_facts(observe_project, refunds, 20, attrs={"prompt_version": "v2.3"})
+    add_facts(observe_project, None, 60, lens="want")
+
+    whole = read(observe_project, refunds)
+    first = head(observe_project, refunds)
+
+    assert first["partial"] is True
+    assert "partial" not in whole
+    assert first["topic"] == whole["topic"]
+    assert first["metrics"] == whole["metrics"]
+    assert first["signals"] == whole["signals"]
+    assert first["errors"] == whole["errors"]
+    assert first["route"] == whole["route"]
+    assert first["compare"] == whole["compare"]
+    for section in ("series", "subtopics", "cross_lens", "concentration", "markers"):
+        assert first[section] == [], section
+    assert first["goal"] is None and first["count_goal"] is None
+
+
+def test_a_head_asked_for_once_the_page_is_kept_is_the_page(
+    observe_project, config, monkeypatch
+):
+    from django.core.cache import cache
+
+    refunds = make_topic(observe_project, "Refund status")
+    add_facts(observe_project, refunds, 6)
+    monkeypatch.setattr(topic_detail, "_detail_key", lambda ctx: "topics-detail:t")
+    cache.clear()
+    whole = read(observe_project, refunds)
+
+    def never(ctx):
+        raise AssertionError("the kept page answers the head")
+
+    monkeypatch.setattr(topic_detail, "_detail_head", never)
+    again = head(observe_project, refunds)
+
+    assert "partial" not in again
+    assert again["metrics"] == whole["metrics"]
+    cache.clear()
+
+
+def test_the_head_is_kept_apart_from_the_page(observe_project, config, monkeypatch):
+    """A head is kept under its own key: a second head reads nothing again,
+    and the whole page after it is still read in full."""
+    from django.core.cache import cache
+
+    refunds = make_topic(observe_project, "Refund status")
+    add_facts(observe_project, refunds, 6)
+    monkeypatch.setattr(topic_detail, "_detail_key", lambda ctx: "topics-detail:t")
+    cache.clear()
+    heads = []
+    bodies = []
+    real_head, real_body = topic_detail._detail_head, topic_detail._detail_body
+    monkeypatch.setattr(
+        topic_detail, "_detail_head", lambda ctx: heads.append(1) or real_head(ctx)
+    )
+    monkeypatch.setattr(
+        topic_detail, "_detail_body", lambda ctx: bodies.append(1) or real_body(ctx)
+    )
+
+    head(observe_project, refunds)
+    second = head(observe_project, refunds)
+    whole = read(observe_project, refunds)
+
+    assert heads == [1]
+    assert second["partial"] is True
+    assert bodies == [1]
+    assert "partial" not in whole
+    cache.clear()
+
+
 @pytest.mark.parametrize(
     ("source", "unit", "words"),
     [

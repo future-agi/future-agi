@@ -1,9 +1,11 @@
 """
 A live topic's page.
 
-GET /tracer/topics/<topic_id>/?project_id&start&end&compare&measure&filters
+GET /tracer/topics/<topic_id>/?project_id&start&end&compare&measure&filters&part
     E10: the topic, its numbers, its trend, its parts and where it is
-    concentrated (tracer.services.topics.topic_detail.detail).
+    concentrated (tracer.services.topics.topic_detail.detail). ``part=head``
+    reads only the header and the number strip, marked ``partial``, so the
+    page shows them while the whole read runs.
 GET /tracer/topics/<topic_id>/concentration/?…&property=<json>&kind=measure|incidence
     E10b: one "Which groups" card for an attribute the person picked.
 GET /tracer/topics/<topic_id>/units/?project_id&start&end&filters&limit
@@ -136,6 +138,7 @@ class TopicDetailView(_TopicReadView):
                 compare=compare,
                 measure_id=measure_id,
                 unit_ids=unit_ids,
+                part=data.get("part") or topic_detail.PART_ALL,
             )
         )
 

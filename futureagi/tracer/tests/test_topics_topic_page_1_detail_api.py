@@ -353,6 +353,7 @@ def test_a_viewer_may_read(organization, workspace, observe_project, config_stat
         {"start": "2026-12-09T00:00:00Z", "end": "2026-12-01T00:00:00Z"},
         {"measure": "not_a_measure"},
         {"compare": "yesterday"},
+        {"part": "strip"},
     ],
 )
 def test_bad_requests(auth_client, observe_project, query):
@@ -392,6 +393,31 @@ def test_the_page_carries_every_contract_key(auth_client, observe_project):
     assert result["compare"]["mode"] == "prev7"
     assert result["compare"]["label"] == "Previous 7 days"
     assert result["series_days"] == 14
+    # The whole page is never marked partial.
+    assert "partial" not in result
+
+
+def test_the_head_carries_the_header_and_strip_marked_partial(
+    auth_client, observe_project
+):
+    """part=head: the same row and strip as the whole page, every contract
+    key present, the sections below the strip empty and ``partial`` set."""
+    live(observe_project)
+    refunds = topic(observe_project, "Refund status", description="Where is my money")
+    sorted_into(observe_project, refunds, 3, attrs={"prompt_version": "v2.4"})
+
+    whole = get(auth_client, observe_project, refunds.id).json()["result"]
+    response = get(auth_client, observe_project, refunds.id, part="head")
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    head = response.json()["result"]
+    assert RESULT_KEYS <= set(head)
+    assert head["partial"] is True
+    assert head["topic"] == whole["topic"]
+    assert head["metrics"] == whole["metrics"]
+    assert head["signals"] == whole["signals"]
+    assert head["series"] == head["concentration"] == head["subtopics"] == []
+    assert head["markers"] == [] and head["cross_lens"] == []
 
 
 def test_a_merged_topic_names_its_target(auth_client, observe_project):
