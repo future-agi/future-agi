@@ -441,12 +441,23 @@ class PromptConfigSerializer(serializers.Serializer):
                         yield item["text"]
 
     @classmethod
-    def _extract_placeholder_tokens(cls, messages) -> set[str]:
+    def _extract_placeholder_tokens(
+        cls, messages, template_format: str | None = None
+    ) -> set[str]:
         tokens: set[str] = set()
-        placeholder_re = re.compile(r"\{\{\s*([^{}]+?)\s*\}\}|\{([^{}]+?)\}")
+        fmt = str(template_format or "").strip().lower()
+        if fmt in {"jinja", "jinja2", "mustache"}:
+            placeholder_re = re.compile(r"\{\{\s*([^{}]+?)\s*\}\}")
+        else:
+            placeholder_re = re.compile(r"\{\{\s*([^{}]+?)\s*\}\}|\{([^{}]+?)\}")
         for text in cls._iter_message_texts(messages):
             for match in placeholder_re.finditer(text):
-                token = (match.group(1) or match.group(2) or "").strip()
+                raw_token = (
+                    match.group(1)
+                    if placeholder_re.groups == 1
+                    else (match.group(1) or match.group(2))
+                )
+                token = (raw_token or "").strip()
                 if token:
                     tokens.add(token)
         return tokens
@@ -589,11 +600,13 @@ class PromptConfigSerializer(serializers.Serializer):
 
     @classmethod
     def _messages_reference_audio_columns(
-        cls, messages, dataset_id, request=None
+        cls, messages, dataset_id, request=None, template_format: str | None = None
     ) -> bool:
         if not dataset_id:
             return False
-        tokens = cls._extract_placeholder_tokens(messages)
+        tokens = cls._extract_placeholder_tokens(
+            messages, template_format=template_format
+        )
         if not tokens:
             return False
         audio_columns = cls._get_dataset_audio_columns(dataset_id, request=request)
@@ -631,10 +644,16 @@ class PromptConfigSerializer(serializers.Serializer):
             return
         model_type = cls._extract_model_type(run_prompt_config)
         messages = config_attrs.get("messages")
+        template_format = run_prompt_config.get("template_format") or config_attrs.get(
+            "template_format"
+        )
         has_audio = cls._messages_contain_audio(
             messages
         ) or cls._messages_reference_audio_columns(
-            messages, dataset_id, request=request
+            messages,
+            dataset_id,
+            request=request,
+            template_format=template_format,
         )
         if not has_audio:
             return

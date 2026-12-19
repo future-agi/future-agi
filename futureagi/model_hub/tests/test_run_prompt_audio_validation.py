@@ -349,3 +349,135 @@ def test_dataset_audio_column_variable_allowed_for_audio_model_and_text_columns(
                 }
             )
             assert text_ok.is_valid(), text_ok.errors
+
+
+def test_single_brace_placeholder_only_matches_in_f_string_mode():
+    dataset_id = str(uuid.uuid4())
+    column_id = str(uuid.uuid4())
+
+    def _make_config(template_format: str, text: str) -> dict:
+        return {
+            "model": "gpt-4o-mini",
+            "messages": [{"role": "user", "content": text}],
+            "run_prompt_config": {
+                "model_name": "gpt-4o-mini",
+                "model_type": "llm",
+                "template_format": template_format,
+            },
+        }
+
+    with (
+        patch.object(
+            PromptConfigSerializer,
+            "_get_dataset_audio_columns",
+            return_value=[(column_id, "call_audio")],
+        ),
+        patch(
+            "agentic_eval.core_evals.run_prompt.litellm_response.get_model_mode",
+            return_value="chat",
+        ),
+        patch("litellm.utils.supports_audio_input", return_value=False),
+    ):
+        for non_fstring in ("jinja2", "jinja", "mustache"):
+            ser_literal = AddRunPromptSerializer(
+                data={
+                    "dataset_id": dataset_id,
+                    "name": "out",
+                    "config": _make_config(non_fstring, "Return JSON: {call_audio}"),
+                }
+            )
+            assert ser_literal.is_valid(), (non_fstring, ser_literal.errors)
+
+            ser_double = AddRunPromptSerializer(
+                data={
+                    "dataset_id": dataset_id,
+                    "name": "out",
+                    "config": _make_config(non_fstring, "Transcribe {{call_audio}}"),
+                }
+            )
+            assert not ser_double.is_valid(), non_fstring
+
+        ser_fstring = AddRunPromptSerializer(
+            data={
+                "dataset_id": dataset_id,
+                "name": "out",
+                "config": _make_config("f-string", "Transcribe {call_audio}"),
+            }
+        )
+        assert not ser_fstring.is_valid()
+
+
+def test_run_prompt_views_forward_request_into_validated_request_serializer_context():
+    from types import SimpleNamespace
+
+    from model_hub.views.run_prompt import (
+        AddRunPromptColumnView,
+        EditRunPromptColumnView,
+        PreviewRunPromptColumnView,
+    )
+
+    dataset_id = str(uuid.uuid4())
+    column_id = str(uuid.uuid4())
+    org = SimpleNamespace(id=uuid.uuid4())
+    workspace = SimpleNamespace(id=uuid.uuid4())
+
+    base_config = {
+        "model": "gpt-4o-mini",
+        "messages": [{"role": "user", "content": "Transcribe {{call_audio}}"}],
+        "run_prompt_config": {
+            "model_name": "gpt-4o-mini",
+            "model_type": "llm",
+            "template_format": "jinja2",
+        },
+    }
+
+    cases = [
+        (
+            AddRunPromptColumnView,
+            {"dataset_id": dataset_id, "name": "out", "config": base_config},
+        ),
+        (
+            PreviewRunPromptColumnView,
+            {"dataset_id": dataset_id, "config": base_config},
+        ),
+        (
+            EditRunPromptColumnView,
+            {
+                "dataset_id": dataset_id,
+                "column_id": column_id,
+                "name": "out",
+                "config": base_config,
+            },
+        ),
+    ]
+
+    for view_cls, payload in cases:
+        seen_requests: list = []
+        fake_request = SimpleNamespace(
+            data=payload,
+            query_params={},
+            organization=org,
+            workspace=workspace,
+            user=SimpleNamespace(organization=org),
+        )
+
+        def _capture_audio_cols(_dataset_id, request=None, _seen=seen_requests):
+            _seen.append(request)
+            return [(column_id, "call_audio")]
+
+        with (
+            patch.object(
+                PromptConfigSerializer,
+                "_get_dataset_audio_columns",
+                side_effect=_capture_audio_cols,
+            ),
+            patch(
+                "agentic_eval.core_evals.run_prompt.litellm_response.get_model_mode",
+                return_value="chat",
+            ),
+            patch("litellm.utils.supports_audio_input", return_value=False),
+        ):
+            response = view_cls().post(fake_request)
+
+        assert response.status_code == 400, (view_cls.__name__, response.status_code)
+        assert seen_requests == [fake_request], (view_cls.__name__, seen_requests)
