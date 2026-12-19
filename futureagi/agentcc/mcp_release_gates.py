@@ -104,7 +104,7 @@ def require_catalog_connect():
     # Use the service's typed error contract, including for non-HTTP callers.
     refusal = disabled(*CONNECT)
     if refusal:
-        from agentcc.services.connector_catalog_oauth import ConnectorConflict
+        from agentcc.services.connector_catalog import ConnectorConflict
 
         raise ConnectorConflict(*refusal)
 
