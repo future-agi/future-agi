@@ -14,7 +14,7 @@ plus the value Compose used until now (the published default when there was
 none), each trimmed and kept once, in first-occurrence order, so keys sealed
 under that value still verify. The previous value is always retired: a retired
 value no hash names costs nothing, and the operator drops it once
-`manage.py api_secrets status` reports `hashed_under_retired_pepper: 0`. Any
+`manage.py seal_org_api_keys --status` reports `rehash_needed: 0`. Any
 other pepper is the operator's and never changes. An entry that cannot be
 written as a single-quoted literal (a single quote, two backslashes, a trailing
 backslash) is refused rather than guessed at.

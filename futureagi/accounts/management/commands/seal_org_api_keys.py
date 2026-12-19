@@ -22,6 +22,7 @@ from accounts.services.org_api_key_secret import (
 from integrations.services.credentials import EncryptionKeyNotConfigured
 
 DEFAULT_BATCH_SIZE = 500
+MAX_BACKFILL_PASSES = 3
 
 
 def seal_columns_present(*, using: str = DEFAULT_DB_ALIAS) -> bool:
@@ -117,15 +118,39 @@ def inspect_status(
     return counts
 
 
-def run_backfill(
-    *, batch_size: int = DEFAULT_BATCH_SIZE, using: str = DEFAULT_DB_ALIAS
-) -> dict[str, Any]:
-    """Seal legacy plaintext OrgApiKey rows and backfill hashes/hints in batches."""
-    if batch_size < 1:
-        raise ValueError("batch_size must be at least 1")
-    require_persistent_encryption_key()
-    api_secrets.peppers()
+def check_status(
+    *, using: str = DEFAULT_DB_ALIAS, batch_size: int = DEFAULT_BATCH_SIZE
+) -> tuple[dict[str, int], str | None]:
+    """Inspect status and return an error message when pending rows block rollout.
 
+    When ``FI_API_SECRET_PEPPER`` is unset, returns ``(counts, None)`` so
+    unconfigured local installs pass. When configured with fewer than
+    ``MIN_PEPPER_LENGTH`` characters, raises ``ApiSecretConfigError``.
+    """
+    pepper_configured = has_api_secret_pepper()
+    counts = inspect_status(using=using, batch_size=batch_size)
+    if not pepper_configured:
+        return counts, None
+    pending_keys = (
+        "legacy_plaintext",
+        "missing_hash",
+        "rehash_needed",
+        "missing_hint",
+        "undecryptable",
+    )
+    failing = [f"{key}={counts[key]}" for key in pending_keys if counts[key] > 0]
+    if failing:
+        return (
+            counts,
+            "OrgApiKey seal/hash check failed (" + ", ".join(failing) + "). "
+            "Run `python manage.py seal_org_api_keys` to seal and hash remaining keys.",
+        )
+    return counts, None
+
+
+def _run_backfill_pass(
+    *, batch_size: int, using: str
+) -> tuple[int, int, int, int, int]:
     sealed = 0
     rehashed = 0
     hints_updated = 0
@@ -196,6 +221,45 @@ def run_backfill(
                         )
                     updated += 1
             after = rows[-1][0]
+
+    return sealed, rehashed, hints_updated, updated, undecryptable
+
+
+def run_backfill(
+    *,
+    batch_size: int = DEFAULT_BATCH_SIZE,
+    using: str = DEFAULT_DB_ALIAS,
+    max_passes: int = MAX_BACKFILL_PASSES,
+) -> dict[str, Any]:
+    """Seal legacy plaintext OrgApiKey rows and backfill hashes/hints in batches.
+
+    Re-scans up to ``max_passes`` times until a pass makes zero updates so rows
+    inserted concurrently behind the keyset cursor converge in one invocation.
+    """
+    if batch_size < 1:
+        raise ValueError("batch_size must be at least 1")
+    if max_passes < 1:
+        raise ValueError("max_passes must be at least 1")
+    require_persistent_encryption_key()
+    api_secrets.peppers()
+
+    sealed = 0
+    rehashed = 0
+    hints_updated = 0
+    updated = 0
+    undecryptable = 0
+
+    for _ in range(max_passes):
+        p_sealed, p_rehashed, p_hints, p_updated, p_undecryptable = _run_backfill_pass(
+            batch_size=batch_size, using=using
+        )
+        sealed += p_sealed
+        rehashed += p_rehashed
+        hints_updated += p_hints
+        updated += p_updated
+        undecryptable = p_undecryptable
+        if p_updated == 0:
+            break
 
     return {
         "status": "sealed" if updated else "clean",
@@ -269,6 +333,15 @@ class Command(BaseCommand):
             help="Alias for --status: report pending rows without modifying data.",
         )
         parser.add_argument(
+            "--check",
+            action="store_true",
+            help=(
+                "Read-only status gate: exit non-zero when FI_API_SECRET_PEPPER is "
+                "configured and any key remains unsealed, unhashed, stale, missing a "
+                "hint, or undecryptable."
+            ),
+        )
+        parser.add_argument(
             "--reverse",
             action="store_true",
             help="Restore plaintext secret_key values before downgrading schema 0044.",
@@ -288,6 +361,18 @@ class Command(BaseCommand):
     def handle(self, *args, **options):
         using = options.get("database") or DEFAULT_DB_ALIAS
         batch_size = int(options.get("batch_size") or DEFAULT_BATCH_SIZE)
+        if options.get("check"):
+            if options.get("reverse"):
+                raise CommandError("--check cannot be combined with --reverse.")
+            _require_seal_columns(using)
+            try:
+                summary, error_msg = check_status(using=using, batch_size=batch_size)
+            except api_secrets.ApiSecretConfigError as exc:
+                raise CommandError(str(exc)) from exc
+            self.stdout.write(json.dumps(summary, sort_keys=True))
+            if error_msg:
+                raise CommandError(error_msg)
+            return
         if options.get("status") or options.get("dry_run"):
             _require_seal_columns(using)
             summary = inspect_status(using=using, batch_size=batch_size)
