@@ -50,14 +50,15 @@ test('DATA-E2E-018: bulk-delete dataset evaluations in one request with partial-
     userGoal: 'Bulk-delete multiple dataset evaluations in a single request while reporting missing IDs and enforcing workspace/organization tenancy.',
     steps: [
       'create a dataset in ownerA and seed two dataset evaluation metrics in the owner organization and workspace',
-      'verify other-org caller receives 404 on POST /model-hub/develops/<datasetId>/bulk_delete_user_evals/',
+      'verify other-org caller (ownerB) receives 404 on POST /model-hub/develops/<datasetId>/bulk_delete_user_evals/',
+      'verify same-org other-workspace caller receives 404 on POST /model-hub/develops/<datasetId>/bulk_delete_user_evals/',
       'POST /model-hub/develops/<datasetId>/bulk_delete_user_evals/ as ownerA with both seeded eval IDs plus one nonexistent UUID',
       'verify deleted_ids contains both seeded IDs and failed reports the missing UUID',
     ],
     backendChecks: [
       'both seeded UserEvalMetric rows are soft-deleted in one batched request',
       'missing UUID is reported in result.failed without aborting valid deletions',
-      'cross-tenant caller receives 404',
+      'cross-org and cross-workspace callers receive 404',
     ],
   }),
 }, async ({ scopeActors: scopes }, testInfo) => {
@@ -85,11 +86,18 @@ test('DATA-E2E-018: bulk-delete dataset evaluations in one request with partial-
   const missingId = randomUUID();
   const route = `/model-hub/develops/${datasetId}/bulk_delete_user_evals/`;
 
-  const crossOrg = await scopes.send(scopes.otherOrg, 'POST', route, {
+  const crossOrg = await scopes.send(scopes.ownerB, 'POST', route, {
     eval_ids: [evalA],
     delete_column: true,
   });
   expect(crossOrg.status).toBe(404);
+
+  const otherWsActor = scopes.withWorkspace(scopes.ownerA, scopes.emptyWorkspace.id);
+  const crossWs = await scopes.send(otherWsActor, 'POST', route, {
+    eval_ids: [evalA],
+    delete_column: true,
+  });
+  expect(crossWs.status).toBe(404);
 
   const res = await scopes.send<{
     result: { deleted_ids: string[]; failed: Array<{ id: string; error: string }> };

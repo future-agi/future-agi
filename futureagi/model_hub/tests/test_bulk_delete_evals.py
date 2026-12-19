@@ -3,6 +3,8 @@ from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+import pytest
+from django.db.models import Q
 from rest_framework import status
 from rest_framework.test import APIRequestFactory, force_authenticate
 
@@ -362,11 +364,193 @@ class TestBulkDeleteEvalsView:
             response = BulkDeleteEvalsView.as_view()(request, dataset_id=dataset_id)
 
         assert response.status_code == status.HTTP_200_OK
-        mock_exp_filter.assert_called_once_with(id=experiment_id, dataset=dataset)
+        mock_exp_filter.assert_called_once_with(
+            Q(dataset_id=dataset_id) | Q(snapshot_dataset_id=dataset_id),
+            id=experiment_id,
+        )
         _, filter_kwargs = mock_col_qs.filter.call_args
         assert filter_kwargs["deleted"] is False
         assert filter_kwargs["dataset__organization"] is org
         assert filter_kwargs["dataset__workspace_id"] == workspace_id
+
+    def test_bulk_delete_experiment_snapshot_dataset_enforces_last_eval_guard(self):
+        factory = APIRequestFactory()
+        user, org = _make_user()
+        snapshot_dataset_id = uuid.uuid4()
+        experiment_id = uuid.uuid4()
+        snapshot_dataset = SimpleNamespace(id=snapshot_dataset_id, organization=org)
+        eval_a = SimpleNamespace(id=uuid.uuid4(), status=StatusType.COMPLETED.value)
+
+        request = factory.post(
+            f"/model-hub/develops/{snapshot_dataset_id}/bulk_delete_user_evals/",
+            {
+                "eval_ids": [str(eval_a.id)],
+                "delete_column": True,
+                "experiment_id": str(experiment_id),
+            },
+            format="json",
+        )
+        force_authenticate(request, user=user)
+
+        ds_qs = MagicMock()
+        ds_qs.filter.return_value.first.return_value = snapshot_dataset
+        eval_qs = MagicMock()
+        eval_qs.filter.return_value = [eval_a]
+        mock_exp = MagicMock()
+        mock_exp.user_eval_template_ids.filter.return_value.count.return_value = 1
+
+        with (
+            patch(
+                "model_hub.views.bulk_delete_evals._request_organization",
+                return_value=org,
+            ),
+            patch(
+                "model_hub.views.bulk_delete_evals._request_dataset_queryset",
+                return_value=ds_qs,
+            ),
+            patch(
+                "model_hub.views.bulk_delete_evals._request_scoped_user_eval_metric_queryset",
+                return_value=eval_qs,
+            ),
+            patch(
+                "model_hub.views.bulk_delete_evals.ExperimentsTable.objects.filter"
+            ) as mock_exp_filter,
+        ):
+            mock_exp_filter.return_value.first.return_value = mock_exp
+            response = BulkDeleteEvalsView.as_view()(
+                request, dataset_id=snapshot_dataset_id
+            )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "last evaluation" in str(response.data["result"]).lower()
+        mock_exp_filter.assert_called_once_with(
+            Q(dataset_id=snapshot_dataset_id)
+            | Q(snapshot_dataset_id=snapshot_dataset_id),
+            id=experiment_id,
+        )
+
+    @pytest.mark.django_db
+    def test_bulk_delete_scoped_to_own_org_and_workspace_db(
+        self, auth_client, organization, workspace, user
+    ):
+        from accounts.models.organization import Organization
+        from accounts.models.workspace import Workspace
+        from model_hub.models.develop_dataset import Dataset
+        from model_hub.models.evals_metric import EvalTemplate, UserEvalMetric
+
+        other_ws = Workspace.objects.create(
+            name="bulk-delete-other-ws",
+            organization=organization,
+            created_by=user,
+            is_default=False,
+        )
+        other_org = Organization.objects.create(name="bulk-delete-other-org")
+        other_org_ws = Workspace.objects.create(
+            name="bulk-delete-other-org-ws",
+            organization=other_org,
+            created_by=user,
+            is_default=True,
+        )
+
+        own_ds = Dataset.no_workspace_objects.create(
+            name="bulk-delete-own-ds",
+            organization=organization,
+            workspace=workspace,
+        )
+        other_ws_ds = Dataset.no_workspace_objects.create(
+            name="bulk-delete-other-ws-ds",
+            organization=organization,
+            workspace=other_ws,
+        )
+        other_org_ds = Dataset.no_workspace_objects.create(
+            name="bulk-delete-other-org-ds",
+            organization=other_org,
+            workspace=other_org_ws,
+        )
+
+        own_tpl = EvalTemplate.no_workspace_objects.create(
+            name="bulk-delete-own-tpl",
+            organization=organization,
+            workspace=workspace,
+            config={"required_keys": ["output"]},
+            eval_type="llm",
+        )
+        other_ws_tpl = EvalTemplate.no_workspace_objects.create(
+            name="bulk-delete-other-ws-tpl",
+            organization=organization,
+            workspace=other_ws,
+            config={"required_keys": ["output"]},
+            eval_type="llm",
+        )
+        other_org_tpl = EvalTemplate.no_workspace_objects.create(
+            name="bulk-delete-other-org-tpl",
+            organization=other_org,
+            workspace=other_org_ws,
+            config={"required_keys": ["output"]},
+            eval_type="llm",
+        )
+
+        own_eval = UserEvalMetric.no_workspace_objects.create(
+            name="bulk-delete-own-eval",
+            dataset=own_ds,
+            organization=organization,
+            workspace=workspace,
+            template=own_tpl,
+            status=StatusType.COMPLETED.value,
+            config={},
+        )
+        other_ws_eval = UserEvalMetric.no_workspace_objects.create(
+            name="bulk-delete-other-ws-eval",
+            dataset=other_ws_ds,
+            organization=organization,
+            workspace=other_ws,
+            template=other_ws_tpl,
+            status=StatusType.COMPLETED.value,
+            config={},
+        )
+        other_org_eval = UserEvalMetric.no_workspace_objects.create(
+            name="bulk-delete-other-org-eval",
+            dataset=other_org_ds,
+            organization=other_org,
+            workspace=other_org_ws,
+            template=other_org_tpl,
+            status=StatusType.COMPLETED.value,
+            config={},
+        )
+
+        res = auth_client.post(
+            f"/model-hub/develops/{own_ds.id}/bulk_delete_user_evals/",
+            {
+                "eval_ids": [
+                    str(own_eval.id),
+                    str(other_ws_eval.id),
+                    str(other_org_eval.id),
+                ],
+                "delete_column": True,
+            },
+            format="json",
+        )
+        assert res.status_code == status.HTTP_200_OK
+        result = res.data["result"]
+        assert result["deleted_ids"] == [str(own_eval.id)]
+        assert result["failed"] == [
+            {"id": str(other_ws_eval.id), "error": "Eval not found"},
+            {"id": str(other_org_eval.id), "error": "Eval not found"},
+        ]
+
+        own_eval.refresh_from_db()
+        other_ws_eval.refresh_from_db()
+        other_org_eval.refresh_from_db()
+        assert own_eval.deleted is True
+        assert other_ws_eval.deleted is False
+        assert other_org_eval.deleted is False
+
+        cross_ws_res = auth_client.post(
+            f"/model-hub/develops/{other_ws_ds.id}/bulk_delete_user_evals/",
+            {"eval_ids": [str(other_ws_eval.id)], "delete_column": True},
+            format="json",
+        )
+        assert cross_ws_res.status_code == status.HTTP_404_NOT_FOUND
 
 
 class TestBulkDeletePromptEvalConfigs:

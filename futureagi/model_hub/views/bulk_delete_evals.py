@@ -67,7 +67,8 @@ class BulkDeleteEvalsView(APIView):
 
             if experiment_id:
                 experiment = ExperimentsTable.objects.filter(
-                    id=experiment_id, dataset=dataset
+                    Q(dataset_id=dataset.id) | Q(snapshot_dataset_id=dataset.id),
+                    id=experiment_id,
                 ).first()
                 if experiment:
                     active_count = experiment.user_eval_template_ids.filter(
