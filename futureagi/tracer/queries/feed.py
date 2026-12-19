@@ -588,6 +588,36 @@ def _row_from_cluster(
 # ---------------------------------------------------------------------------
 
 
+_LIST_CLUSTER_FIELDS = (
+    "id",
+    "cluster_id",
+    "source",
+    "title",
+    "issue_category",
+    "issue_group",
+    "status",
+    "status_origin",
+    "status_revision",
+    "status_changed_at",
+    "escalation_state",
+    "priority",
+    "severity_assessment_status",
+    "severity_source",
+    "severity_reason",
+    "error_count",
+    "unique_traces",
+    "fix_layer",
+    "first_seen",
+    "last_seen",
+    "project_id",
+    "project__name",
+    "assignee_id",
+    "assignee__email",
+    "external_issue_url",
+    "external_issue_id",
+)
+
+
 def list_clusters(
     project_ids: list[str],
     *,
@@ -645,7 +675,7 @@ def list_clusters(
         qs = qs.order_by(order, "id")
 
     total = qs.count()
-    clusters = list(qs[offset : offset + limit])
+    clusters = list(qs.only(*_LIST_CLUSTER_FIELDS)[offset : offset + limit])
     if stages is not None:
         stages.page_selected(len(clusters))
         if clusters:
@@ -664,7 +694,9 @@ def list_clusters(
     latest_trace_map = _fetch_latest_trace_id_batch(cluster_pks)
     if stages is not None:
         stages.move("build_rows")
-    voice_pids = voice_project_ids([str(c.project_id) for c in clusters])
+    voice_pids = voice_project_ids(
+        list(dict.fromkeys(str(c.project_id) for c in clusters))
+    )
 
     rows = [
         _row_from_cluster(
@@ -693,11 +725,14 @@ def get_stats(
     counts = qs.values("status").annotate(n=Count("id"))
     status_counts = {row["status"]: row["n"] for row in counts}
 
-    total_errors = qs.aggregate(total=Count("id"))["total"] or 0
+    total_errors = sum(status_counts.values())
 
     cluster_pks = [str(pk) for pk in qs.values_list("pk", flat=True)]
-    users_map = _fetch_users_affected_batch(_cluster_member_keys(cluster_pks))
-    affected_users = sum(users_map.values())
+    if cluster_pks:
+        users_map = _fetch_users_affected_batch(_cluster_member_keys(cluster_pks))
+        affected_users = sum(users_map.values())
+    else:
+        affected_users = 0
 
     return FeedStats(
         total_errors=total_errors,
