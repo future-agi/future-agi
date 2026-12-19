@@ -395,7 +395,11 @@ const OUTSIDE_RANGE_CHECK = "Outside the normal range";
 // control: "Timing fits", "Same-day check", "Re-scored old sessions",
 // "Replay agrees" or "Replay not run".
 function checkName(check) {
-  if (check.id === "timing") return "Timing fits";
+  if (check.id === "timing") {
+    return check.label === OUTSIDE_RANGE_CHECK
+      ? OUTSIDE_RANGE_CHECK
+      : "Timing fits";
+  }
   if (check.id === "same_days") {
     return check.label === RESCORED_CHECK ? RESCORED_CHECK : "Same-day check";
   }
@@ -5365,9 +5369,11 @@ export function markedToast(measure, change, reach = {}) {
 
 /** Mark as expected's tooltip: what marking does, as `markedToast` says. */
 export function markTip(reach = {}) {
-  const where = reach.everyChart ? "every chart of this number" : "the chart";
+  const where = reach.everyChart
+    ? "every chart of this number that the change"
+    : "the chart that this change";
   const skip = reach.alerts ? ", and alerts skip this step" : "";
-  return `Notes on ${where} that this change was expected${skip}.`;
+  return `Notes on ${where} was expected${skip}.`;
 }
 
 /**
