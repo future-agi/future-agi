@@ -366742,6 +366742,9 @@
                     "items": {
                         "$ref": "#/definitions/TopicSparkPoint"
                     }
+                },
+                "release": {
+                    "$ref": "#/definitions/OverviewTopicMarker"
                 }
             }
         },
@@ -381954,7 +381957,8 @@
                         "gateway",
                         "eval",
                         "traffic",
-                        "other"
+                        "other",
+                        "expected"
                     ]
                 },
                 "name": {

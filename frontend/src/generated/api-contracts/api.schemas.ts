@@ -78475,6 +78475,7 @@ export interface TopicRowApi {
   /** @minLength 1 */
   first_seen_at?: string;
   measure_daily?: TopicSparkPointApi[];
+  release?: OverviewTopicMarkerApi;
 }
 
 export interface TopicOtherApi {
@@ -84773,6 +84774,7 @@ export const WhyMarkerApiKind = {
   eval: "eval",
   traffic: "traffic",
   other: "other",
+  expected: "expected",
 } as const;
 
 export type WhyMarkerApiSource =
