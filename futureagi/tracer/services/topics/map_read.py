@@ -1183,6 +1183,128 @@ def warm_project(project, config, end: datetime) -> int:
     return kept
 
 
+# ─── The units a dot stands for ──────────────────────────────────────────────
+# A move from the map places at most this many units.
+MAX_MOVED_UNITS = 5000
+# Units matched to their nearest dot this many at a time.
+NEAREST_CHUNK = 1024
+
+
+def _cluster_members(project, lens: str) -> tuple[dict[str, list[str]], list[str]]:
+    """``(members, other_ids)`` as ``_build`` groups the lens's topics: each
+    drawn group's id with the ids of the topics that count under it (its
+    subtopics and the topics merged into it), and the topics that count
+    under Other (a catch-all topic, a removed one, and what folds into
+    them)."""
+    from tracer.models.topics import Topic, TopicStatus
+
+    every = list(Topic.no_workspace_objects.filter(project=project, lens=lens))
+    base_resolve = _resolver({str(t.id): t for t in every})
+    shown = {
+        str(s) for s in (TopicStatus.ACTIVE, TopicStatus.CANDIDATE, TopicStatus.HIDDEN)
+    }
+    tops = [t for t in every if t.parent_id is None and str(t.status) in shown]
+    catch_all = {str(t.id) for t in tops if _catch_all(t) or _removed(t)}
+    resolve = _folding(base_resolve, catch_all)
+    members = {str(t.id): [str(t.id)] for t in tops if str(t.id) not in catch_all}
+    for t in every:
+        target = resolve(str(t.id))
+        if target in members and str(t.id) != target:
+            members[target].append(str(t.id))
+    other_ids = sorted(str(t.id) for t in every if base_resolve(str(t.id)) in catch_all)
+    return members, other_ids
+
+
+def _nearest(dots: list[dict], rows: list) -> list[tuple[str, str]]:
+    """``(unit_id, dot id)`` for each ``(unit_id, x, y, z)`` row: the dot
+    nearest it on the map."""
+    import numpy as np
+
+    if not dots or not rows:
+        return []
+    centres = np.array([[d["x"], d["y"], d["z"]] for d in dots], dtype=float)
+    ids = [str(d["id"]) for d in dots]
+    squared = (centres**2).sum(axis=1)
+    out: list[tuple[str, str]] = []
+    for start in range(0, len(rows), NEAREST_CHUNK):
+        chunk = rows[start : start + NEAREST_CHUNK]
+        where = np.array([[r[1], r[2], r[3]] for r in chunk], dtype=float)
+        # |u - d|² less |u|², the same for every dot of a row.
+        distance = squared[None, :] - 2.0 * where @ centres.T
+        best = distance.argmin(axis=1)
+        out.extend((str(r[0]), ids[int(i)]) for r, i in zip(chunk, best, strict=True))
+    return out
+
+
+def represented_units(
+    project, lens: str, dot_ids, *, end: datetime, limit: int = MAX_MOVED_UNITS
+) -> list[str]:
+    """The units the map's dots ``dot_ids`` stand for, the dots' own first,
+    at most ``limit``.
+
+    The dots are read on the grouping's build for the hour ``end`` falls in,
+    the map they were picked on. A dot stands for the units of its group and
+    week whose place on the map is nearer it than any other dot of that
+    group and week, so every unit there is stood for by exactly one dot.
+    A dot of a suggestion's island, a unit not placed on the map, or a
+    grouping with no map drawn stand for their own units only. The groups
+    read are the picked dots' own, one week each, so the read is bounded by
+    those groups' units."""
+    from tracer.models.topics import TopicConfig, TopicMapPoint
+    from tracer.services.topics import store
+
+    picked = list(dict.fromkeys(str(u) for u in dot_ids))
+    chosen = set(picked)
+    config = TopicConfig.no_workspace_objects.filter(project=project).first()
+    layout = latest_layout(project, lens)
+    if config is None or layout is None or not chosen:
+        return picked[:limit]
+    unit = getattr(config, "unit", "") or "sessions"
+    meta = _meta(project, lens, unit, day_names(end - timedelta(days=DAYS)))
+    build = _hour_build(project, config, lens, unit, layout, meta, end)
+    if build["meta"]["state"] != "ok":
+        return picked[:limit]
+    groups: dict[tuple[str, bool], list[dict]] = defaultdict(list)
+    for point in build["points"]:
+        if point.get("day") is not None:
+            groups[(str(point["cluster_id"]), point["day"] >= WEEK)].append(point)
+    members, other_ids = _cluster_members(project, lens)
+    this_start = end - timedelta(days=WEEK)
+    weeks = {True: (this_start, end), False: (end - timedelta(days=DAYS), this_start)}
+    found = list(picked)
+    seen = set(picked)
+    for (key, this_week), dots in groups.items():
+        if len(found) >= limit:
+            break
+        if not any(dot["id"] in chosen for dot in dots):
+            continue
+        rows = store.assignments(project, lens, window=weeks[this_week])
+        if key == OTHER and lens != "short":
+            other = Q(topic_id__isnull=True)
+            if other_ids:
+                other |= Q(topic_id__in=other_ids)
+            rows = rows.filter(other)
+        elif key in members:
+            rows = rows.filter(topic_id__in=members[key])
+        else:
+            # A suggestion's island is carved out of Other by likeness, not
+            # by place: its dots stand for their own units.
+            continue
+        placed = list(
+            TopicMapPoint.no_workspace_objects.filter(
+                project=project,
+                lens=lens,
+                layout_version=layout.layout_version,
+                fact_id__in=rows.values("fact_id"),
+            ).values_list("unit_id", "x", "y", "z")
+        )
+        for unit_id, dot_id in _nearest(dots, placed):
+            if dot_id in chosen and unit_id not in seen:
+                seen.add(unit_id)
+                found.append(unit_id)
+    return found[:limit]
+
+
 def _thin(model: dict, max_points: int) -> dict:
     """The build drawn in at most ``max_points`` dots: each group keeps the
     first of its dots (the same md5 order every read samples in), as many

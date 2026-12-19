@@ -1090,6 +1090,63 @@ describe("a group's panel and a selection", () => {
     );
   });
 
+  it("moves every unit the selected dots stand for when no filters are on", async () => {
+    edits.post.mockReset();
+    edits.post.mockResolvedValue({
+      undo: { op: "undo", edit_id: "e3" },
+      moved: 540,
+    });
+    enqueueSnackbar.mockClear();
+    explained.data = { ...refunds, kind: "selection" };
+    view({ range: { end: "2026-12-14T00:00:00Z", filters: [] } });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Refunds, 12,480 sessions" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Select it" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "More selection actions" }),
+    );
+    fireEvent.click(screen.getByRole("menuitem", { name: "Add to topic" }));
+    const menu = screen.getByRole("menu", { name: "Add to topic" });
+    fireEvent.click(within(menu).getByRole("menuitem", { name: /Promo code/ }));
+    // The map's window end goes with the dots: the server finds every unit
+    // each dot stands for on that map.
+    await vi.waitFor(() =>
+      expect(edits.post).toHaveBeenCalledWith(
+        expect.objectContaining({
+          op: "move_session",
+          into: "Promo code",
+          map_end: "2026-12-14T00:00:00Z",
+        }),
+      ),
+    );
+    await vi.waitFor(() =>
+      expect(enqueueSnackbar).toHaveBeenCalledWith(
+        "Moved 540 sessions to “Promo code”. Their dots move on the map in about 10 minutes.",
+        expect.anything(),
+      ),
+    );
+  });
+
+  it("moves only the dots' own units while filters narrow the map", async () => {
+    edits.post.mockReset();
+    edits.post.mockResolvedValue({ undo: { op: "undo", edit_id: "e3" } });
+    explained.data = { ...refunds, kind: "selection" };
+    view({ range: { end: "2026-12-14T00:00:00Z", filters: [{ id: "f" }] } });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Refunds, 12,480 sessions" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Select it" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "More selection actions" }),
+    );
+    fireEvent.click(screen.getByRole("menuitem", { name: "Add to topic" }));
+    const menu = screen.getByRole("menu", { name: "Add to topic" });
+    fireEvent.click(within(menu).getByRole("menuitem", { name: /Promo code/ }));
+    await vi.waitFor(() => expect(edits.post).toHaveBeenCalled());
+    expect(edits.post.mock.calls[0][0]).not.toHaveProperty("map_end");
+  });
+
   it("splits the failing part off as a topic and selects its dots", async () => {
     edits.post.mockReset();
     edits.post.mockResolvedValue({ undo: { op: "undo", edit_id: "e2" } });

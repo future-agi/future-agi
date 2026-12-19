@@ -72,6 +72,8 @@ class Store:
         self.assigned: list[tuple] = []
         monkeypatch.setattr(store, "facts", self.facts)
         monkeypatch.setattr(store, "assign", self.assign)
+        # A person's moves are written in one batch.
+        monkeypatch.setattr(store, "assign_many", self.assign_many)
         monkeypatch.setattr(store, "assignments", self.assignments)
 
     def add_fact(self, unit_id, topic_id=None):
@@ -101,6 +103,20 @@ class Store:
         self.assigned.append((fact.unit_id, topic_id, assigned_by, taxonomy_version))
         self.current[fact.unit_id] = topic_id
         return SimpleNamespace(unit_id=fact.unit_id, topic_id=topic_id)
+
+    def assign_many(
+        self, project, lens, facts, topic_id, *, assigned_by, taxonomy_version
+    ):
+        for fact in facts:
+            self.assign(
+                project,
+                lens,
+                fact,
+                topic_id,
+                assigned_by=assigned_by,
+                taxonomy_version=taxonomy_version,
+            )
+        return len(list(facts))
 
     def assignments(
         self,

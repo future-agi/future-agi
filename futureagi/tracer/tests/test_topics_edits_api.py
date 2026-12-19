@@ -365,3 +365,87 @@ def test_without_a_workspace_only_an_admin_reads_the_edits(
     assert read(client, observe_project).status_code == status.HTTP_404_NOT_FOUND
     owner = without_workspace(monkeypatch, organization, user)
     assert read(owner, observe_project).status_code == status.HTTP_200_OK
+
+
+# ─── Add to topic from the map ───────────────────────────────────────────────
+def test_a_move_from_the_map_moves_every_unit_its_dots_stand_for(
+    auth_client, observe_project, monkeypatch
+):
+    """Dots picked on the map with the map's window end: each moves every
+    unit it stands for, the answer counts them, and Undo puts each back."""
+    from datetime import timedelta
+
+    from django.core.cache import cache
+
+    from tracer.models.topics import TopicAssignment
+    from tracer.services.topics import map_read
+    from tracer.tests.test_topics_map_1_read import NOW, layout, scattered
+
+    cache.clear()
+    # One dot for every 5 units.
+    monkeypatch.setattr(map_read, "sessions_per_point", lambda total: 5)
+    orders = topic(observe_project, "Orders")
+    refunds = topic(observe_project, "Refunds")
+    layout(observe_project, "want")
+    scattered(observe_project, "want", orders, 60, prefix="o")
+    scattered(observe_project, "want", refunds, 20, prefix="r", offset=5.0)
+    build = map_read.map_model(
+        observe_project,
+        "want",
+        window=(NOW - timedelta(days=7), NOW),
+        unit_ids=None,
+        topic_id=None,
+        max_points=6000,
+        compare=False,
+    )
+    dots = [p["id"] for p in build["points"] if p["cluster_id"] == str(orders.id)]
+    picked = dots[:3]
+    stood = map_read.represented_units(observe_project, "want", picked, end=NOW)
+    assert len(stood) > len(picked)
+
+    response = edit(
+        auth_client,
+        observe_project,
+        "move_session",
+        unit_ids=picked,
+        into=str(refunds.id),
+        map_end=NOW.isoformat(),
+    )
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    result = response.json()["result"]
+    assert result["moved"] == len(stood)
+    moved = TopicAssignment.objects.filter(
+        project=observe_project, lens="want", unit_id__in=stood
+    )
+    assert {row.topic_id for row in moved} == {refunds.id}
+    assert {row.assigned_by for row in moved} == {"human"}
+    assert TopicAssignment.objects.filter(topic=orders).count() == 60 - len(stood)
+
+    undo = edit(
+        auth_client, observe_project, "undo", edit_id=result["undo"]["edit_id"]
+    )
+
+    assert undo.status_code == status.HTTP_200_OK, undo.content
+    assert TopicAssignment.objects.filter(topic=orders).count() == 60
+
+
+def test_a_move_of_named_sessions_moves_only_those(auth_client, observe_project):
+    from tracer.models.topics import TopicAssignment
+    from tracer.tests.test_topics_map_1_read import scattered
+
+    orders = topic(observe_project, "Orders")
+    refunds = topic(observe_project, "Refunds")
+    scattered(observe_project, "want", orders, 6, prefix="o")
+
+    response = edit(
+        auth_client,
+        observe_project,
+        "move_session",
+        unit_ids=["o-001", "o-002"],
+        into=str(refunds.id),
+    )
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert response.json()["result"]["moved"] == 2
+    assert TopicAssignment.objects.filter(topic=refunds).count() == 2

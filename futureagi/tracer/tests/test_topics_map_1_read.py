@@ -1167,3 +1167,82 @@ def test_a_topic_pages_failing_part_is_counted_as_its_breakdown_counts_it(
     map_read._counted_parts(live_project, "want", focus, str(refunds.id), WINDOW)
 
     assert [lobe["size"] for lobe in focus["lobes"]] == [7, 4]
+
+
+# ─── The units a dot stands for ──────────────────────────────────────────────
+def scattered(project, lens, topic, n, *, prefix, offset=0.0):
+    """``n`` units of ``topic`` placed apart from each other (no two at the
+    same distance from a third), started a day before NOW."""
+    made = []
+    for i in range(n):
+        f = fact(project, f"{prefix}-{i:03d}", NOW - timedelta(days=1, minutes=i))
+        assign(project, lens, f, topic)
+        place(
+            project,
+            lens,
+            f,
+            offset + (i * 0.6180339887) % 1.0 * 4,
+            (i * 0.7548776662) % 1.0 * 4,
+            (i * 0.5698402910) % 1.0,
+        )
+        made.append(f)
+    return made
+
+
+@pytest.mark.django_db
+def test_a_dot_stands_for_the_units_of_its_group_nearest_it(
+    live_project, no_map_lobes, monkeypatch
+):
+    """Each unit of a group and week is stood for by the group's dot nearest
+    it: picked dots give their own units first, then every unit of their
+    group nearer them than any other dot of it, and none of another group."""
+    from tracer.models.topics import TopicMapPoint
+    from tracer.tests._topics import topic
+
+    # One dot for every 5 units.
+    monkeypatch.setattr(map_read, "sessions_per_point", lambda total: 5)
+    refunds = topic(live_project, "Refund status")
+    login = topic(live_project, "Login")
+    layout(live_project, "want")
+    scattered(live_project, "want", refunds, 100, prefix="r")
+    scattered(live_project, "want", login, 30, prefix="l", offset=0.5)
+    points = model_for(live_project)["points"]
+    dots = [p for p in points if p["cluster_id"] == str(refunds.id)]
+    assert len(dots) == 20
+    picked = [dots[0]["id"], dots[7]["id"]]
+
+    stood = map_read.represented_units(live_project, "want", picked, end=NOW)
+
+    where = {
+        p.unit_id: (p.x, p.y, p.z)
+        for p in TopicMapPoint.objects.filter(project=live_project, lens="want")
+    }
+
+    def nearest(unit_id):
+        x, y, z = where[unit_id]
+        return min(
+            dots,
+            key=lambda d: (d["x"] - x) ** 2 + (d["y"] - y) ** 2 + (d["z"] - z) ** 2,
+        )["id"]
+
+    expected = {u for u in where if u.startswith("r-") and nearest(u) in picked}
+    assert stood[:2] == picked
+    assert set(stood) == expected
+    assert len(stood) > len(picked)
+    assert not any(u.startswith("l-") for u in stood)
+    # At most ``limit``, the picked dots' own first.
+    limited = map_read.represented_units(live_project, "want", picked, end=NOW, limit=3)
+    assert limited == stood[:3]
+
+
+@pytest.mark.django_db
+def test_a_dot_with_no_drawn_map_stands_for_itself(live_project, no_map_lobes):
+    from tracer.tests._topics import topic
+
+    refunds = topic(live_project, "Refund status")
+    scattered(live_project, "want", refunds, 12, prefix="r")
+
+    stood = map_read.represented_units(live_project, "want", ["r-001", "r-002"], end=NOW)
+
+    # No layout yet: nothing is drawn, so only the units named move.
+    assert stood == ["r-001", "r-002"]
