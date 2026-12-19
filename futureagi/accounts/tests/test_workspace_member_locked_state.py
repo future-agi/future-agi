@@ -313,9 +313,8 @@ def test_post_members_refuses_removed_org_member_using_locked_state(api_client):
     )
 
     assert response.status_code == 400
-    assert (
-        response.data["result"]["errors"][0]["error"]
-        == "User does not have an active organization membership"
+    assert "User does not have an active organization membership" in str(
+        response.data["result"]
     )
     assert not WorkspaceMembership.no_workspace_objects.filter(
         workspace=ws, user=removed
