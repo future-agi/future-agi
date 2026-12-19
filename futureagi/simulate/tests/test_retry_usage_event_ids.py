@@ -47,7 +47,10 @@ from model_hub.models.evals_metric import EvalTemplate
 from simulate.models.eval_config import SimulateEvalConfig
 from simulate.models.test_execution import CallExecution
 from simulate.services.call_rerun import clear_call_for_rerun
-from simulate.services.voice_billing import billable_voice_sim_minutes
+from simulate.services.voice_billing import (
+    billable_voice_sim_minutes,
+    is_voice_per_minute_retired,
+)
 from simulate.temporal.retry_policies import DB_RETRY_POLICY, EVAL_RETRY_POLICY
 from simulate.temporal.types.activities import DeductCostInput
 from simulate.tests.test_eval_resolver_behavior import (  # noqa: F401 - fixtures
@@ -449,6 +452,14 @@ def _dial_again(call_execution):
     )
 
 
+_VOICE_CALL = APICallTypeChoices.VOICE_CALL.value
+_VOICE_MODEL_EVENT = "rl_environment_model_micros"
+
+
+def _by_type(events, event_type):
+    return [e for e in events if e.event_type == event_type]
+
+
 @pytest.mark.asyncio
 @pytest.mark.django_db(transaction=True)
 async def test_a_call_cost_attempt_lost_after_its_emit_is_charged_once(
@@ -463,9 +474,28 @@ async def test_a_call_cost_attempt_lost_after_its_emit_is_charged_once(
         call_execution, organization, call_charges, workflow_run_id="run-1", attempt=2
     )
 
-    assert len(lost) == len(retried) == 1
-    assert retried[0].event_id == lost[0].event_id
-    assert len(_kept_by_the_consumer(call_charges.events)) == 1
+    voice_lost = _by_type(lost, _VOICE_CALL)
+    voice_retried = _by_type(retried, _VOICE_CALL)
+    assert len(voice_lost) == len(voice_retried) == 1
+    assert voice_retried[0].event_id == voice_lost[0].event_id
+
+    if is_voice_per_minute_retired(str(organization.id)):
+        retried_again = await _deduct(
+            call_execution,
+            organization,
+            call_charges,
+            workflow_run_id="run-1",
+            attempt=3,
+        )
+        model_retried = _by_type(retried, _VOICE_MODEL_EVENT)
+        model_retried_again = _by_type(retried_again, _VOICE_MODEL_EVENT)
+        assert len(model_retried) == len(model_retried_again) == 1
+        assert model_retried_again[0].event_id == model_retried[0].event_id
+        assert UUID(model_retried[0].event_id).version == 5
+        assert len(_kept_by_the_consumer(call_charges.events)) == 2
+    else:
+        assert len(lost) == len(retried) == 1
+        assert len(_kept_by_the_consumer(call_charges.events)) == 1
 
 
 @pytest.mark.asyncio
@@ -483,12 +513,25 @@ async def test_a_call_a_person_reruns_is_charged_again(
         call_execution, organization, call_charges, workflow_run_id="run-2"
     )
 
-    assert len(first) == len(rerun) == 1
-    assert rerun[0].event_id != first[0].event_id
-    assert rerun[0].amount == pytest.approx(
+    voice_first = _by_type(first, _VOICE_CALL)
+    voice_rerun = _by_type(rerun, _VOICE_CALL)
+    assert len(voice_first) == len(voice_rerun) == 1
+    assert voice_rerun[0].event_id != voice_first[0].event_id
+    assert voice_rerun[0].amount == pytest.approx(
         float(billable_voice_sim_minutes(_RERUN_SECONDS)), abs=1e-6
     )
-    assert len(_kept_by_the_consumer(call_charges.events)) == 2
+
+    model_first = _by_type(first, _VOICE_MODEL_EVENT)
+    model_rerun = _by_type(rerun, _VOICE_MODEL_EVENT)
+    if is_voice_per_minute_retired(str(organization.id)):
+        assert len(model_first) == len(model_rerun) == 1
+        assert model_rerun[0].event_id != model_first[0].event_id
+        assert UUID(model_first[0].event_id).version == 5
+        assert UUID(model_rerun[0].event_id).version == 5
+        assert len(_kept_by_the_consumer(call_charges.events)) == 4
+    else:
+        assert model_first == model_rerun == []
+        assert len(_kept_by_the_consumer(call_charges.events)) == 2
 
 
 @pytest.mark.asyncio
@@ -500,8 +543,10 @@ async def test_a_first_voice_call_is_charged_once_by_its_minutes(
         call_execution, organization, call_charges, workflow_run_id="run-1"
     )
 
-    assert len(events) == 1
-    (event,) = events
+    voice_events = _by_type(events, _VOICE_CALL)
+    model_events = _by_type(events, _VOICE_MODEL_EVENT)
+    assert len(voice_events) == 1
+    (event,) = voice_events
     assert event.org_id == str(organization.id)
     assert event.event_type == APICallTypeChoices.VOICE_CALL.value
     # 120 seconds: two started minutes.
@@ -512,6 +557,17 @@ async def test_a_first_voice_call_is_charged_once_by_its_minutes(
         "duration_seconds": 120,
         "billable_seconds": 120.0,
     }
+    if is_voice_per_minute_retired(str(organization.id)):
+        (model_event,) = model_events
+        assert model_event.org_id == str(organization.id)
+        assert UUID(model_event.event_id).version == 5
+        assert model_event.amount > 0
+        assert model_event.properties["call_type"] == "native_voice"
+        assert model_event.properties["source_id"] == str(call_execution.id)
+        assert len(events) == 2
+    else:
+        assert model_events == []
+        assert len(events) == 1
 
 
 @pytest.mark.asyncio
@@ -567,12 +623,23 @@ async def test_a_call_cost_whose_workflow_run_is_unknown_is_still_charged(
         call_execution, organization, call_charges, workflow_run_id="", attempt=2
     )
 
-    assert len(lost) == len(again) == 1
-    assert len(call_charges.events) == 2
-    for event in call_charges.events:
+    voice_lost = _by_type(lost, _VOICE_CALL)
+    voice_again = _by_type(again, _VOICE_CALL)
+    voice_all = _by_type(call_charges.events, _VOICE_CALL)
+    assert len(voice_lost) == len(voice_again) == 1
+    assert len(voice_all) == 2
+    for event in voice_all:
         assert UUID(event.event_id).version == 5
         assert event.event_type == APICallTypeChoices.VOICE_CALL.value
         assert event.amount == 2
+    model_again = _by_type(again, _VOICE_MODEL_EVENT)
+    if is_voice_per_minute_retired(str(organization.id)):
+        (model_event,) = model_again
+        assert UUID(model_event.event_id).version == 5
+        assert model_event.amount > 0
+    else:
+        assert model_again == []
+        assert len(call_charges.events) == 2
 
 
 # ============================================================================

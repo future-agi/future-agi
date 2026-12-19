@@ -182,7 +182,7 @@ export const UNIFIED_PLANS = Object.freeze({
       "$0/seat unlimited builders · 10 workspaces",
       "1,000 concurrent sandboxes (elastic burst to 2,500, $0 slot fee) · 32 GPUs · 24h max session",
       "25 GB Living Memory · Cryptographic ACLs + TrajectDB Compiler",
-      "Voice Sim at $0.20/min (all AI included) · 90d retention",
+      "Text & Voice Simulation (sandbox compute + model credits) · 90d retention",
       "Optional +$250/mo Security Pack (SAML SSO, HIPAA BAA, PII masking, audit export)",
     ]),
   }),
@@ -688,8 +688,6 @@ export const DEPLOYMENT_AND_STATE_RATES = Object.freeze({
   observeUsdPerGb: 1.0,
   evalChecksCreditsPer1k: 0.5,
   evalJudgeCreditsPer1k: 1.0,
-  voiceSimTeamUsdPerMin: 0.25,
-  voiceSimBusinessUsdPerMin: 0.2,
 });
 
 export const DEPLOYMENT_STATE_DIMENSIONS = Object.freeze([
@@ -727,11 +725,10 @@ export const DEPLOYMENT_STATE_DIMENSIONS = Object.freeze([
   }),
   Object.freeze({
     key: "simulate_voice",
-    label: "Simulate & Voice Agents",
-    rateDisplay:
-      "Voice $0.25/min (Dev/Team) · $0.20/min (Business) — all AI included",
+    label: "Simulate (Text & Voice)",
+    rateDisplay: "Active sandbox compute + model credits + Evals",
     allowanceDisplay:
-      "Per-second billing (10s min) · Real-call import scoring $0.02/min · Text Sim & Epochs: compute + model + evals",
+      "Uniform simulation pricing across text, voice & RL environments · Real-call import scoring $0.02/min",
   }),
   Object.freeze({
     key: "omega_console",
@@ -1233,9 +1230,9 @@ export const OBSERVE_RATE_ROWS = Object.freeze([
     note: "Traces analyzed",
   }),
   Object.freeze({
-    label: "Voice simulation",
-    rate: "$0.25 / $0.20 per min",
-    note: "Dev & Team / Business · all AI included",
+    label: "Simulation (Text & Voice)",
+    rate: "Sandbox + model credits",
+    note: "Active sandbox compute ($0.048/vCPU-hr + $0.015/GiB-hr) + model credits + Evals",
   }),
   Object.freeze({
     label: "Real-call import scoring",

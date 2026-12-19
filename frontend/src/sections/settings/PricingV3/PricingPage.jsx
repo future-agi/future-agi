@@ -816,7 +816,6 @@ const STATIC_RATE_ROW_DIMENSION_COVERAGE = {
     "deployment_ram_gib_hours",
   ],
   ai_gateway_direct: ["model_passthrough_usd"],
-  voice_simulation: ["voice_sim_minutes"],
   evals: ["eval_code_checks", "eval_judge_runs"],
 };
 
