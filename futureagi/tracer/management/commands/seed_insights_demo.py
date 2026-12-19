@@ -3910,6 +3910,18 @@ def _resolved(entries) -> float | None:
     return sum(1 for entry in entries if entry["bucket"] == "resolved") / len(entries)
 
 
+def _unresolved(entries) -> int:
+    """How many of ``entries`` did not end resolved."""
+    return sum(1 for entry in entries if entry["bucket"] != "resolved")
+
+
+def number_first(n: int, total: int, what: str) -> str:
+    """A report headline as the report writes one (``summary.HEADLINE_RULE``):
+    ``"<n> of <N> (<p>%) · <what happened>"``."""
+    share = round(100 * n / total) if total else 0
+    return f"{n:,} of {total:,} ({share}%) · {what}"
+
+
 def _conversations(count: int, word: str = "") -> str:
     """``"68 conversations"``, ``"1 sampled conversation"``."""
     noun = "conversation" if count == 1 else "conversations"
@@ -3947,25 +3959,27 @@ def _report_summary(seed: ProjectSeed) -> dict:
     by_topic: dict[str, list[dict]] = {}
     for entry in seed.sample:
         by_topic.setdefault(entry["topic"], []).append(entry)
-    # The numbers are the sample's, so each headline says how many sampled
-    # units it read: they can differ from the live Topics figures, which
-    # count every unit. Collapsed, a headline keeps to one line, so the
-    # qualifier is a word, not a clause.
+    # Each headline leads with its number, as the report writes one: "<n> of
+    # <N> (<p>%) · <what happened>", n and N counted in the report's sample.
+    # The detail says they are the sample's: they can differ from the live
+    # Topics figures, which count every unit.
     findings = []
     refund = by_topic.get(release.topic, [])
     if refund:
+        new = [entry for entry in refund if entry["on_release"]]
         before = [entry for entry in refund if not entry["on_release"]]
-        rate = _pct(_resolved(refund))
-        headline = (
-            f"Refund status is resolved in {rate} of its "
-            f"{_conversations(len(refund), 'sampled')}"
-        )
-        if before:
-            headline += f", against {_pct(_resolved(before))} on {release.previous}"
+        headline = number_first(_unresolved(refund), len(refund), "unresolved")
+        if new and before:
+            headline += (
+                f": {release.version} {_pct(_unresolved(new) / len(new))} vs "
+                f"{release.previous_version} "
+                f"{_pct(_unresolved(before) / len(before))}"
+            )
         findings.append(
             {
-                "headline": headline + ".",
+                "headline": headline,
                 "detail": (
+                    f"Refund status, {_conversations(len(refund), 'sampled')}. "
                     f"On {release.name} the agent says a refund is done while the "
                     f"refund tool still reports it as pending {tags('refund')}"
                 ).strip(),
@@ -3982,16 +3996,14 @@ def _report_summary(seed: ProjectSeed) -> dict:
     cancel = by_topic.get("cancel-sub", [])
     if cancel:
         ended = sum(entry["bucket"] == "unresolved" for entry in cancel)
-        unresolved = ended / len(cancel)
         findings.append(
             {
-                "headline": (
-                    f"Cancel subscription is new this week, and {_pct(unresolved)} "
-                    f"of its {_conversations(len(cancel), 'sampled')} end "
-                    "unresolved."
+                "headline": number_first(
+                    ended, len(cancel), "cancellations unresolved, new this week"
                 ),
                 "detail": (
-                    "There is no cancel action in chat, so the agent repeats a "
+                    f"Cancel subscription, {_conversations(len(cancel), 'sampled')}"
+                    ". There is no cancel action in chat, so the agent repeats a "
                     f"discount offer {tags('cancel')}"
                 ).strip(),
                 "action": (
@@ -4008,14 +4020,14 @@ def _report_summary(seed: ProjectSeed) -> dict:
     if address:
         findings.append(
             {
-                "headline": (
-                    "Change delivery address is resolved in "
-                    f"{_pct(_resolved(address))} of its "
-                    f"{_conversations(len(address), 'sampled')}."
+                "headline": number_first(
+                    _unresolved(address), len(address), "address changes not done"
                 ),
                 "detail": (
-                    "The agent cannot edit an order once it is placed, and does not "
-                    f"say what to do instead {tags('address')}"
+                    f"Change delivery address, "
+                    f"{_conversations(len(address), 'sampled')}. The agent cannot "
+                    "edit an order once it is placed, and does not say what to do "
+                    f"instead {tags('address')}"
                 ).strip(),
                 "action": (
                     "Add an address-change tool for unshipped orders and a carrier "
@@ -4184,6 +4196,24 @@ def seed_report(seed: ProjectSeed) -> InsightRun:
     return run
 
 
+def seed_compare(seed: ProjectSeed, run: InsightRun, prompt: dict) -> InsightRun:
+    """The usage report's units compared by the prompt version each ran: the
+    release's against the earlier versions, as a change explanation's Report
+    starts one, saved complete (``_insights_demo_compare``)."""
+    from tracer.management.commands import _insights_demo_compare as compare
+
+    release = seed.spec.release
+    return compare.seed_compare_report(
+        run,
+        question=(
+            f"What do {release.name} sessions do differently from earlier versions?"
+        ),
+        groups={"a": release.name, "b": "Earlier versions"},
+        group_of=compare.by_attribute("prompt_version", release.version),
+        split={"lane": "prompt", "value": str(prompt[release.version])},
+    )
+
+
 # ── Scope, projects and reset ───────────────────────────────────────────────
 def resolve_scope(options) -> tuple:
     """(organization, workspace, user) from --org-id and --workspace-id, or
@@ -4294,6 +4324,8 @@ def _seeded_extras(projects: list[Project]) -> dict:
     evals = scenarios.eval_ids(keyed)
     # The Ask runs' task goes first: it takes its run, rows and answers with
     # it, then the question's config and its template (and versions).
+    from tracer.management.commands import _insights_demo_compare as compare
+
     return {
         ChangeMarker: markers + scenarios.marked_ids(keyed),
         WhyExplanation: [
@@ -4301,7 +4333,11 @@ def _seeded_extras(projects: list[Project]) -> dict:
             steady_explanation_id(support.id),
             *scenarios.story_ids(keyed),
         ],
-        InsightConfig: [report_config_id(support.id)],
+        # The usage report, and the report comparing its units by version.
+        InsightConfig: [
+            report_config_id(support.id),
+            compare.compare_config_id(report_run_id(support.id)),
+        ],
         PromptTemplate: [template],
         EvalTask: seeded_ask_ids(projects, "task"),
         CustomEvalConfig: seeded_ask_ids(projects, "config") + evals[CustomEvalConfig],
@@ -4631,6 +4667,7 @@ class Command(BaseCommand):
                 if steady is not None:
                     explained.append(steady)
                 run = seed_report(support)
+                compared = seed_compare(support, run, prompt)
                 # Committed with the Topics rows, before ClickHouse is written:
                 # a later --reset then finds whatever this run leaves there.
                 demo_spans.note_run(seeds)
@@ -4658,6 +4695,12 @@ class Command(BaseCommand):
             f"Release markers: {markers}. Explanations: {len(explained)}. "
             f"Prompt versions: {len(prompt) - 1}. Reports: 1 "
             f"({run.sample_size:,} units)."
+        )
+        summary = (compared.result or {}).get("summary") or {}
+        findings = len(summary.get("findings") or [])
+        self.stdout.write(
+            f'Compare report: "{compared.config.question}" over '
+            f"{compared.sample_size:,} units, {findings} findings."
         )
         # The Topics rows are committed. ClickHouse comes after, so a refusal
         # there leaves them in place, and a rerun with --reset writes only the

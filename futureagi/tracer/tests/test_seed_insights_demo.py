@@ -478,10 +478,17 @@ def test_refund_explanation_names_the_prompt_and_the_report_cites_units(
     summary = run.result["summary"]
     assert len(summary["findings"]) == 3
     assert all(finding["action"] for finding in summary["findings"])
-    # The findings count the sample, not every unit, and say so.
-    assert all(
-        "sampled conversation" in item["headline"] for item in summary["findings"]
-    )
+    # Each headline leads with its number, "<n> of <N> (<p>%) · <what>", as
+    # the report writes one; the counts are the sample's, and the detail
+    # says so.
+    for item in summary["findings"]:
+        found = re.match(r"^([\d,]+) of ([\d,]+) \((\d+)%\) · \S", item["headline"])
+        assert found, item["headline"]
+        n, total = (int(part.replace(",", "")) for part in found.groups()[:2])
+        assert int(found.group(3)) == round(100 * n / total)
+        assert "sampled conversation" in item["detail"]
+    refund_line = summary["findings"][0]["headline"]
+    assert re.search(r": v2\.4 \d+% vs v2\.3 \d+%$", refund_line), refund_line
     cited = {ref["unit_id"] for item in summary["findings"] for ref in item["refs"]}
     assert cited and cited <= units
 
