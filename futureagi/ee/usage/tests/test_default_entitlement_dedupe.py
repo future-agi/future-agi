@@ -78,7 +78,9 @@ def _state(*pks):
 
 
 @pytest.mark.django_db
-def test_keeps_the_newest_live_default_and_soft_deletes_the_rest(without_unique_defaults):
+def test_keeps_the_newest_live_default_and_soft_deletes_the_rest(
+    without_unique_defaults,
+):
     org = Organization.objects.create(name="Entitlement Dedupe Org")
     oldest = _entitlement(FEATURE, "free", 10, age_days=30)
     newest = _entitlement(FEATURE, "free", 30, age_days=1)
@@ -87,11 +89,22 @@ def test_keeps_the_newest_live_default_and_soft_deletes_the_rest(without_unique_
     org_override = _entitlement(FEATURE, "free", 50, age_days=0, organization=org)
     other_plan = _entitlement(FEATURE, "payg", 60, age_days=40)
     flag_a = _entitlement(OTHER_FEATURE, "free", None, age_days=5)
-    flag_b = _entitlement(OTHER_FEATURE, "free", None, age_days=5)  # same age: higher id wins
+    flag_b = _entitlement(
+        OTHER_FEATURE, "free", None, age_days=5
+    )  # same age: higher id wins
 
     assert preconditions.dedupe_default_entitlements(connection) == 3
 
-    assert _state(oldest, newest, middle, already_deleted, org_override, other_plan, flag_a, flag_b) == {
+    assert _state(
+        oldest,
+        newest,
+        middle,
+        already_deleted,
+        org_override,
+        other_plan,
+        flag_a,
+        flag_b,
+    ) == {
         oldest: (True, True),
         newest: (False, False),
         middle: (True, True),
@@ -123,11 +136,21 @@ def test_without_the_dedupe_the_unique_index_cannot_be_built(without_unique_defa
     [
         [],
         None,
-        [(SimpleNamespace(app_label="usage", name="0042_custom_billing_contract_status_default"), False)],
+        [
+            (
+                SimpleNamespace(
+                    app_label="usage",
+                    name="0042_custom_billing_contract_status_default",
+                ),
+                False,
+            )
+        ],
         [(APPLY_0043[0][0], True)],  # unapplying 0043
     ],
 )
-def test_the_receiver_acts_only_when_0043_is_applied_forwards(without_unique_defaults, plan):
+def test_the_receiver_acts_only_when_0043_is_applied_forwards(
+    without_unique_defaults, plan
+):
     older = _entitlement(FEATURE, "free", 10, age_days=2)
     newer = _entitlement(FEATURE, "free", 20, age_days=1)
 
@@ -141,7 +164,9 @@ def test_the_receiver_dedupes_before_0043(without_unique_defaults):
     older = _entitlement(FEATURE, "free", 10, age_days=2)
     newer = _entitlement(FEATURE, "free", 20, age_days=1)
 
-    preconditions.dedupe_before_unique_defaults(sender=None, using="default", plan=APPLY_0043)
+    preconditions.dedupe_before_unique_defaults(
+        sender=None, using="default", plan=APPLY_0043
+    )
 
     assert _state(older, newer) == {older: (True, True), newer: (False, False)}
 
@@ -152,7 +177,9 @@ def test_the_receiver_skips_a_database_without_the_table(without_unique_defaults
     newer = _entitlement(FEATURE, "free", 20, age_days=1)
 
     with patch.object(connection.introspection, "table_names", return_value=[]):
-        preconditions.dedupe_before_unique_defaults(sender=None, using="default", plan=APPLY_0043)
+        preconditions.dedupe_before_unique_defaults(
+            sender=None, using="default", plan=APPLY_0043
+        )
 
     assert _state(older, newer) == {older: (False, False), newer: (False, False)}
 

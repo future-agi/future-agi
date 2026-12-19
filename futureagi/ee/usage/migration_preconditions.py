@@ -30,7 +30,10 @@ from django.db import connections
 logger = structlog.get_logger(__name__)
 
 TABLE = "usage_planentitlement"
-UNIQUE_DEFAULTS_MIGRATION = ("usage", "0043_plan_entitlement_default_unique_and_grandfather")
+UNIQUE_DEFAULTS_MIGRATION = (
+    "usage",
+    "0043_plan_entitlement_default_unique_and_grandfather",
+)
 
 DEDUPE_DEFAULTS_SQL = f"""
 UPDATE {TABLE} AS entitlement
