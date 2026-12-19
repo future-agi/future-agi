@@ -530,6 +530,36 @@ def test_authoring_stage_outputs_replaces_empty_environment_draft_with_verified_
     assert data["bundle_manifest"] == verified_bundle
 
 
+def test_authoring_stage_outputs_preserves_explicit_non_draft_runtime():
+    explicit_environment = {
+        "runtime": {
+            "kind": "compose",
+            "document": "services/source/docker-compose.yml",
+        },
+        "services": ["api", "worker"],
+        "readiness": [{"name": "api", "url": "http://127.0.0.1:8000/health"}],
+        "configuration_names": ["OPENAI_API_KEY"],
+        "capabilities": {"openai": {"configuration_name": "OPENAI_API_KEY"}},
+    }
+    verified_bundle = {
+        "runtime": {"kind": "process", "control_service": "agent"},
+        "processes": [{"name": "agent"}],
+    }
+
+    stage_output = authoring_stage_outputs(
+        None,
+        explicit_environment,
+        None,
+        bundle=verified_bundle,
+    )[0]
+    data = stage_output["data"]
+
+    assert data["runtime"] == explicit_environment["runtime"]
+    assert data["services"] == ["api", "worker"]
+    assert data["readiness"] == explicit_environment["readiness"]
+    assert data["configuration_names"] == ["OPENAI_API_KEY"]
+
+
 def test_empty_secret_reference_stays_empty_while_secret_value_is_redacted():
     assert _secret_safe({"password_from": ""}) == {"password_from": ""}
     assert _secret_safe({"password_from": "DATABASE_PASSWORD"}) == {

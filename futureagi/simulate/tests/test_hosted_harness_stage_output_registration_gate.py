@@ -575,6 +575,20 @@ class TestHostedHarnessStageOutputRegistrationGate:
                     kind="scenarios",
                     data=[],
                 ),
+                HostedHarnessStageOutput(
+                    job=job,
+                    title="Sub-goal catalogue",
+                    summary="0 draft sub-goals",
+                    kind="sub_goals",
+                    data={"sub_goals": []},
+                ),
+                HostedHarnessStageOutput(
+                    job=job,
+                    title="Actors",
+                    summary="0 draft actors",
+                    kind="call_actors",
+                    data={"call_actors": []},
+                ),
             ]
         )
 
@@ -583,6 +597,33 @@ class TestHostedHarnessStageOutputRegistrationGate:
         scenario_dir.mkdir(parents=True)
         (bundle_root / "contract.json").write_text(
             json.dumps({"one_liner": "Verified agent contract"}), encoding="utf-8"
+        )
+        (bundle_root / "sub_goals.json").write_text(
+            json.dumps(
+                {
+                    "sub_goals": [
+                        {
+                            "name": "identity_verified",
+                            "what": "Verified caller identity",
+                        }
+                    ]
+                }
+            ),
+            encoding="utf-8",
+        )
+        (bundle_root / "actors.json").write_text(
+            json.dumps(
+                {
+                    "actors": [
+                        {
+                            "id": "caller-1",
+                            "name": "Maya",
+                            "permitted_actions": ["account.lookup"],
+                        }
+                    ]
+                }
+            ),
+            encoding="utf-8",
         )
         (scenario_dir / "scenario.json").write_text(
             json.dumps(
@@ -641,6 +682,24 @@ class TestHostedHarnessStageOutputRegistrationGate:
         assert [doc["scenario_key"] for doc in scenario_rows[0].data] == [
             "verified-case-1"
         ]
+
+        sub_goal_rows = list(
+            HostedHarnessStageOutput.no_workspace_objects.filter(
+                job=job, kind="sub_goals"
+            )
+        )
+        assert len(sub_goal_rows) == 1
+        assert sub_goal_rows[0].summary == "1 sub-goals"
+        assert sub_goal_rows[0].data["sub_goals"][0]["name"] == "identity_verified"
+
+        actor_rows = list(
+            HostedHarnessStageOutput.no_workspace_objects.filter(
+                job=job, kind="call_actors"
+            )
+        )
+        assert len(actor_rows) == 1
+        assert actor_rows[0].summary == "1 actor"
+        assert actor_rows[0].data["call_actors"][0]["id"] == "caller-1"
 
     def test_store_authoring_archive_gates_scenario_stage_outputs_on_indexing(
         self, organization, workspace, user
