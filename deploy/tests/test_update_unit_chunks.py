@@ -32,6 +32,37 @@ def log(*rows: tuple[str, str], prefix: str = "") -> str:
     )
 
 
+# The shell empties a file before the command that writes it runs, so a
+# redirect onto the times file wipes it when the command fails. Only files that
+# Update CI's pull request paths already cover are read here: the workflows
+# below, everything under deploy, and the update scripts (test_ci_scope.py
+# fails a test_update_* module that opens any other repository file).
+REDIRECT = re.compile(r">\s*\S*update_unit_durations\.json")
+SCANNED_WORKFLOWS = (
+    "update-ci.yml",
+    "release-update-manifest.yml",
+    "release-images.yml",
+    "build-image-multiarch.yml",
+    "helm-release.yml",
+)
+
+
+def redirecting_onto_the_times_file(root: Path) -> list[str]:
+    candidates = [root / ".github" / "workflows" / name for name in SCANNED_WORKFLOWS]
+    candidates += sorted((root / "deploy").rglob("*"))
+    candidates += sorted((root / "scripts").glob("*update*"))
+    found = []
+    for path in candidates:
+        if path.is_symlink() or not path.is_file():
+            continue
+        data = path.read_bytes()
+        if b"\0" in data[:8192]:
+            continue
+        if REDIRECT.search(data.decode("utf-8", errors="replace")):
+            found.append(path.relative_to(root).as_posix())
+    return found
+
+
 class UnitChunkPlanTests(unittest.TestCase):
     def test_plan_is_a_partition_balanced_by_time(self) -> None:
         durations = {"a": 10.0, "b": 6.0, "c": 5.0, "d": 4.0}
@@ -290,18 +321,35 @@ class MeasureTests(unittest.TestCase):
         usage = run_script("0/0").stderr
         self.assertIn("--output PATH", usage)
 
-    def test_nothing_in_the_repository_redirects_onto_the_times_file(self) -> None:
-        # The shell empties a file before the command that writes it runs, so
-        # "cmd > update_unit_durations.json" wipes the times when cmd fails.
-        redirect = re.compile(r">\s*\S*update_unit_durations\.json")
-        for folder in (ROOT / ".github", ROOT / "scripts", ROOT / "deploy"):
-            for path in folder.rglob("*"):
-                if path.suffix not in {".yml", ".yaml", ".sh", ".py", ".md", ""}:
-                    continue
-                if not path.is_file() or path == Path(__file__).resolve():
-                    continue
-                text = path.read_text(encoding="utf-8", errors="replace")
-                self.assertIsNone(redirect.search(text), str(path))
+    def test_the_scan_finds_a_seeded_redirect_and_skips_what_it_should(self) -> None:
+        times = "update_unit_durations" + ".json"
+        seeded = f"python update_unit_chunks.py --measure leg.log > deploy/tests/{times}\n"
+        clean = f"python update_unit_chunks.py --measure --output deploy/tests/{times} leg.log\n"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            workflows = root / ".github" / "workflows"
+            workflows.mkdir(parents=True)
+            (root / "deploy" / "tests").mkdir(parents=True)
+            (root / "scripts").mkdir()
+            (workflows / "update-ci.yml").write_text(clean)
+            self.assertEqual(redirecting_onto_the_times_file(root), [])
+            # Each place the scan reads, with a redirect seeded in it.
+            places = {
+                ".github/workflows/update-ci.yml": workflows / "update-ci.yml",
+                "deploy/tests/refresh.sh": root / "deploy" / "tests" / "refresh.sh",
+                "scripts/refresh_update_times.sh": root / "scripts" / "refresh_update_times.sh",
+            }
+            for name, path in places.items():
+                path.write_text(seeded)
+                self.assertEqual(redirecting_onto_the_times_file(root), [name], name)
+                path.write_text(clean)
+            # A binary file and a symlink are not read, however they look.
+            (root / "deploy" / "blob.bin").write_bytes(b"\0" + seeded.encode())
+            (root / "deploy" / "link.sh").symlink_to(root / "deploy" / "blob.bin")
+            self.assertEqual(redirecting_onto_the_times_file(root), [])
+
+    def test_no_pull_request_path_redirects_onto_the_times_file(self) -> None:
+        self.assertEqual(redirecting_onto_the_times_file(ROOT), [])
 
 
 if __name__ == "__main__":
