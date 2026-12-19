@@ -380,6 +380,31 @@ describe("labels and marks", () => {
     );
   });
 
+  it("rings a part spread through its group dot by dot, not as a circle", () => {
+    // Ten dots of the part strewn across a group of radius 50.
+    const points = Array.from({ length: 10 }, (_, i) => ({
+      id: String(i),
+      x: 100 + 45 * Math.cos(i),
+      y: 100 + 45 * Math.sin(i),
+      lobeId: "spread",
+    }));
+    const group = {
+      topic: { id: "t", lobes: [{ id: "spread", name: "Spread" }] },
+      points,
+      radius: 50,
+    };
+    const [ring] = lobeRings(group);
+    expect(ring.scattered).toBe(true);
+    expect(ring.members).toHaveLength(10);
+    // Small, so its label sits at the dots' middle and blocks no other.
+    expect(ring.r).toBe(8);
+    // Bunched in one corner, the same part is one ring.
+    const bunched = points.map((p, i) => ({ ...p, x: 130 + i, y: 130 }));
+    const [one] = lobeRings({ ...group, points: bunched });
+    expect(one.scattered).toBeUndefined();
+    expect(one.r).toBeLessThan(35);
+  });
+
   it("rings a failing part on its dots and counts exact sizes", () => {
     const points = [0, 1, 2, 3].map((i) => ({
       id: String(i),

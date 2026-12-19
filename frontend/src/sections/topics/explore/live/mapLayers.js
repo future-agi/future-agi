@@ -51,6 +51,10 @@ export function failedShare(mix, size) {
 // A group's failing part that is nearly all of it.
 export const wholeLobe = (topic) => topic.lobes?.find((lobe) => lobe.whole);
 
+// A failing part's ring this share of its group's halo or wider would
+// circle most of the group: its dots are ringed one by one instead.
+export const SCATTERED_RING = 0.7;
+
 // Where a group's failing parts sit on screen: each ring on the median of
 // its dots, as a halo is, wide enough for four in five of them.
 export function lobeRings(group) {
@@ -66,7 +70,23 @@ export function lobeRings(group) {
     const gaps = dots.map((p) => Math.hypot(p.x - x, p.y - y));
     gaps.sort((a, b) => a - b);
     const r = Math.max(8, gaps[Math.floor((gaps.length - 1) * 0.8)] + 4);
-    rings.push({ lobe, x, y, r, dots: dots.length });
+    // A part whose dots are spread through the group: a ring round them
+    // would read as the whole group's outline, so its own dots are ringed
+    // instead, where they sit (and its label sits at their middle).
+    const scattered =
+      Boolean(lobe.scattered) ||
+      (group.radius > 0 && r >= SCATTERED_RING * group.radius);
+    if (scattered)
+      rings.push({
+        lobe,
+        x,
+        y,
+        r: 8,
+        dots: dots.length,
+        scattered: true,
+        members: dots.map((p) => ({ id: p.id, x: p.x, y: p.y })),
+      });
+    else rings.push({ lobe, x, y, r, dots: dots.length });
   }
   return rings;
 }

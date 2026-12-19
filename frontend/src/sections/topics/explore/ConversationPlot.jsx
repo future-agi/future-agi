@@ -451,7 +451,9 @@ export default function ConversationPlot({
     if (!focus?.id || !now) return;
     const group = now.projected.find((g) => g.topic.id === focus.id);
     if (!group) return;
-    const ring = group.rings?.find((r) => r.lobe.id === focus.lobeId);
+    const found = group.rings?.find((r) => r.lobe.id === focus.lobeId);
+    // A part spread through its group is seen with the whole group.
+    const ring = found?.scattered ? null : found;
     const spot = ring ? { x: ring.x, y: ring.y, radius: ring.r } : group;
     const share = ring ? 0.3 : 0.42;
     flight.current(focusCamera(now.camera, spot, now.width, now.height, share));
@@ -836,17 +838,35 @@ export default function ConversationPlot({
                 />
               )}
               {showRings &&
-                (group.rings ?? []).map((ring) => (
-                  <circle
-                    key={ring.lobe.id}
-                    cx={ring.x}
-                    cy={ring.y}
-                    r={ring.r}
-                    fill="none"
-                    stroke={palette.failing}
-                    strokeWidth={focusLobe === ring.lobe.id ? 1.75 : 1.25}
-                  />
-                ))}
+                (group.rings ?? []).map((ring) =>
+                  ring.scattered ? (
+                    // A part spread through its group: each of its dots
+                    // ringed where it sits, never the group's outline.
+                    <g key={ring.lobe.id} data-testid="lobe-dots">
+                      {ring.members.map((p) => (
+                        <circle
+                          key={p.id}
+                          cx={p.x}
+                          cy={p.y}
+                          r={dotSize(group) / 2 + 1.5}
+                          fill="none"
+                          stroke={palette.failing}
+                          strokeWidth={focusLobe === ring.lobe.id ? 1.25 : 1}
+                        />
+                      ))}
+                    </g>
+                  ) : (
+                    <circle
+                      key={ring.lobe.id}
+                      cx={ring.x}
+                      cy={ring.y}
+                      r={ring.r}
+                      fill="none"
+                      stroke={palette.failing}
+                      strokeWidth={focusLobe === ring.lobe.id ? 1.75 : 1.25}
+                    />
+                  ),
+                )}
               <MapDots
                 points={group.points}
                 colorOf={(p) => dotColor(p, group, color)}
