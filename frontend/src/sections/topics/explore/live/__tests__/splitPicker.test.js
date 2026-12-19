@@ -117,10 +117,8 @@ describe("a server key the catalog names under another key", () => {
       },
       { id: "llm.provider", name: "Provider", category: "system" },
     ]);
-    const named = (name) =>
-      [...usable, ...unavailable.map(({ property }) => property)].filter(
-        (property) => property.name === name,
-      );
+    const all = [...usable, ...unavailable.map(({ property }) => property)];
+    const named = (name) => all.filter((property) => property.name === name);
     expect(named("Environment").map((p) => p.id)).toEqual(["environment"]);
     expect(named("Provider").map((p) => p.id)).toEqual(["provider"]);
     expect(usable.map((p) => p.id)).toEqual([
@@ -142,9 +140,8 @@ describe("a server key the catalog names under another key", () => {
         type: "string",
       },
     ]);
-    expect(
-      usable.filter((p) => p.name === "Prompt Version").map((p) => p.id),
-    ).toEqual(["llm.prompt_template.version"]);
+    const prompt = usable.filter((p) => p.name === "Prompt Version");
+    expect(prompt.map((p) => p.id)).toEqual(["llm.prompt_template.version"]);
   });
 });
 

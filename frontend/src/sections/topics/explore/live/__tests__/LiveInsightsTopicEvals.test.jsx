@@ -117,7 +117,7 @@ beforeEach(() => {
 });
 
 describe("a topic page's eval answer", () => {
-  it("ends on the release users stepped down on when the eval missed it", () => {
+  it("ends on the release users stepped down on, when the eval missed", () => {
     releases.list = [RELEASE];
     reads.views.evals = envelope({
       answer: { text: "Resolved 61% · eval 89%" },
