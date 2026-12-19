@@ -381,7 +381,7 @@ describe("alertPlan and its payload", () => {
         ),
     ],
     [
-      "cost",
+      "a rise in cost that has not recovered",
       () =>
         withMetric(
           { type: "system_metric", id: "cost" },
@@ -500,6 +500,139 @@ describe("alertPlan and its payload", () => {
     expect(payloadOf(named(label)).name).toBe(
       "Answer stays grounded in the retrieved refund policy below 61%",
     );
+  });
+});
+
+// Alerts' daily cost reads the project's spend over the last 24 hours, every
+// hour: a day's cost itself, or an hour's cost averaged over those 24 hours.
+describe("cost alerts", () => {
+  const cost = (result) =>
+    withMetric({ type: "system_metric", id: "cost" }, { result });
+  const COST_PAYLOAD = {
+    project: "p1",
+    metric_type: MONITOR_TYPE.COST,
+    threshold_type: "static",
+    threshold_operator: "greater_than",
+    alert_frequency: ALERT_EVERY_MINUTES.hour,
+    filters: {},
+  };
+
+  it("watches hourly cost leaving its normal range as the last 24 hours' spend", () => {
+    const exp = cost(noise({ lo: -20.34, hi: 22.69 }));
+    const plan = alertPlan(exp);
+    expect(plan).toMatchObject({
+      kind: ALERT_KIND.OUTSIDE,
+      label: "Alert outside range",
+      operator: "greater_than",
+      value: 22.69,
+      threshold: 544.56,
+      name: "Cost averaging above $22.69 an hour",
+      checked: `${TOPIC_CHECKED}: above $544.56 in all`,
+      every: "hour",
+      frequency: 60,
+    });
+    expect(plan.monitor.type).toBe(MONITOR_TYPE.COST);
+    const body = monitorPayload(plan, { projectId: "p1" });
+    expect(body).toEqual({
+      ...COST_PAYLOAD,
+      name: "Cost averaging above $22.69 an hour",
+      critical_threshold_value: 544.56,
+    });
+    // Daily cost takes no metric and no label to watch.
+    expect(body).not.toHaveProperty("metric");
+    expect(body).not.toHaveProperty("threshold_metric_value");
+  });
+
+  it("watches a day's cost as it is, on the last 24 hours", () => {
+    const plan = alertPlan(daily(cost(noise({ lo: 300, hi: 544.56 }))));
+    expect(plan).toMatchObject({
+      kind: ALERT_KIND.OUTSIDE,
+      value: 544.56,
+      threshold: 544.56,
+      name: "Cost above $544.56 a day",
+      checked: TOPIC_CHECKED,
+      every: "day",
+      frequency: 60,
+    });
+  });
+
+  it("watches a fall in cost for going back above the level before", () => {
+    // The fixture's level before is 92; cost falling is a change for the
+    // better.
+    const plan = alertPlan(
+      cost({ change: changeOf({ direction: "down", delta: -10 }) }),
+    );
+    expect(plan).toMatchObject({
+      kind: ALERT_KIND.REVERSED,
+      label: "Alert if reversed",
+      operator: "greater_than",
+      value: 92,
+      threshold: 2208,
+      name: "Cost averaging above $92 an hour",
+      checked: `${TOPIC_CHECKED}: above $2,208 in all`,
+    });
+  });
+
+  it("watches a rise in cost that has recovered for a repeat, above the level after", () => {
+    const plan = alertPlan(
+      recovered(cost({ change: changeOf({ direction: "up", delta: 4 }) })),
+    );
+    expect(plan).toMatchObject({
+      kind: ALERT_KIND.REPEAT,
+      label: "Alert on repeat",
+      value: 96,
+      threshold: 2304,
+    });
+  });
+
+  it("writes a cost under a dollar to a tenth of a cent", () => {
+    const plan = alertPlan(cost(noise({ lo: 0.01, hi: 0.0421 })));
+    expect(plan).toMatchObject({
+      value: 0.042,
+      threshold: 1.01,
+      name: "Cost averaging above $0.042 an hour",
+    });
+  });
+
+  it.each([
+    [
+      "cost inside filters",
+      () => {
+        const exp = cost(noise({ lo: 1, hi: 22.69 }));
+        return {
+          ...exp,
+          request: {
+            ...exp.request,
+            scope: {
+              filters: [{ key: "service_name", op: "eq", value: "agent" }],
+            },
+          },
+        };
+      },
+    ],
+    [
+      "a normal range topping out at no cost",
+      () => cost(noise({ lo: 0, hi: 0 })),
+    ],
+    [
+      "a bucket no daily cost reads",
+      () => {
+        const exp = cost(noise({ lo: 1, hi: 22.69 }));
+        return {
+          ...exp,
+          request: {
+            ...exp.request,
+            window: { ...exp.request.window, bucket: "week" },
+          },
+        };
+      },
+    ],
+    [
+      "a change not yet explained",
+      () => recovered(cost({ verdict: { kind: "unknown" } })),
+    ],
+  ])("offers no cost alert for %s", (_label, make) => {
+    expect(alertPlan(make())).toBeNull();
   });
 });
 

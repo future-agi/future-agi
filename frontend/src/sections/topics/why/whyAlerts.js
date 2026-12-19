@@ -17,9 +17,10 @@ import {
 // pass/fail eval's Passed share or a score eval's mean, explained hour by
 // hour, and a live topic's rate measure (resolution rate, escalation rate,
 // a pass/fail eval's share), which Topics' own alerts read over the last
-// 24 hours. Error rate, cost, span count and latency have no alert
-// type that reads the same number (span response time is an average, not a
-// percentile), so they get none.
+// 24 hours, and the whole project's cost, which Alerts' daily cost reads as
+// the spend of the last 24 hours (costAlertPlan). Error rate, span count and
+// latency have no alert type that reads the same number (span response time
+// is an average, not a percentile), so they get none.
 
 export const ALERT_KIND = Object.freeze({
   REPEAT: "repeat",
@@ -38,6 +39,8 @@ export const ALERT_LABEL = {
 export const MONITOR_TYPE = Object.freeze({
   EVAL: "evaluation_metrics",
   TOPIC: "topic_measure",
+  // The project's spend over the last 24 hours, in USD.
+  COST: "daily_cost",
 });
 
 /** The conditions a topic alert (Topics' own alerts) can watch. */
@@ -181,43 +184,22 @@ function alertName(label, condition, max = NAME_MAX) {
  * alert's (an eval's share is 0–1, not 0–100). `every` is the explanation's
  * bucket and `frequency` the alert's check interval in minutes. An eval's
  * alert is only offered once alertOnOffer confirms it. A live topic's rate
- * measure gets Topics' own alert instead (topicAlertPlan).
+ * measure gets Topics' own alert instead (topicAlertPlan), and the whole
+ * project's cost Alerts' daily cost (costAlertPlan).
  */
 export function alertPlan(explanation, { now = Date.now() } = {}) {
   if (explanation?.request?.metric?.type === "topic_measure") {
     return topicAlertPlan(explanation, { now });
   }
+  if (isCost(explanation)) return costAlertPlan(explanation);
   const monitor = monitorFor(explanation);
   if (!monitor || !wholeProject(explanation)) return null;
   const every = explanation?.request?.window?.bucket;
   const frequency = ALERT_EVERY_MINUTES[every];
   if (!isNumber(frequency)) return null;
-  const result = explanation?.result;
-  const verdict = result?.verdict?.kind;
-  if (!isText(verdict)) return null;
-  if (verdict === "unknown" || result.family === "measurement") return null;
-  let kind;
-  let raw;
-  if (verdict === "noise") {
-    const band = bandOf(result);
-    if (!band) return null;
-    kind = ALERT_KIND.OUTSIDE;
-    raw = monitor.worseUp ? band.hi : band.lo;
-  } else {
-    const change = changeOf(result);
-    const worse = changeIsWorse(explanation?.request, change?.delta);
-    if (worse === true) {
-      // Still at the level it changed to, the alert would fire at once.
-      if (explanation?.truth_status !== "recovered") return null;
-      kind = ALERT_KIND.REPEAT;
-      raw = change.after;
-    } else if (worse === false) {
-      kind = ALERT_KIND.REVERSED;
-      raw = change.before;
-    } else {
-      return null;
-    }
-  }
+  const watched = watchedLevel(explanation, monitor.worseUp);
+  if (!watched) return null;
+  const { kind, raw } = watched;
   const value = roundAs(raw, monitor.unit);
   // Alert thresholds cannot be negative, a pass rate cannot pass 100% (a
   // score has no such cap), and a fall below zero never happens.
@@ -236,6 +218,99 @@ export function alertPlan(explanation, { now = Date.now() } = {}) {
     name: alertName(monitor.name, condition),
     every,
     frequency,
+  };
+}
+
+// The level an alert watches for and why, `{ kind, raw }`, or null: the
+// normal range's edge on the bad side for normal ups and downs, the level
+// after a change for the worse that has recovered (still there, an alert
+// would fire at once), or the level before a change for the better. A change
+// in how the number is measured, or one not yet explained, gets none.
+function watchedLevel(explanation, worseUp) {
+  const result = explanation?.result;
+  const verdict = result?.verdict?.kind;
+  if (!isText(verdict)) return null;
+  if (verdict === "unknown" || result.family === "measurement") return null;
+  if (verdict === "noise") {
+    const band = bandOf(result);
+    if (!band) return null;
+    return { kind: ALERT_KIND.OUTSIDE, raw: worseUp ? band.hi : band.lo };
+  }
+  const change = changeOf(result);
+  const worse = changeIsWorse(explanation?.request, change?.delta);
+  if (worse === true) {
+    if (explanation?.truth_status !== "recovered") return null;
+    return { kind: ALERT_KIND.REPEAT, raw: change.after };
+  }
+  if (worse === false) {
+    return { kind: ALERT_KIND.REVERSED, raw: change.before };
+  }
+  return null;
+}
+
+// The hours of an explanation's bucket that Alerts' daily cost reads
+// together: the last 24 hours are 24 of an hour's cost, or one day's.
+const COST_HOURS = Object.freeze({ hour: 24, day: 1 });
+const COST_UNIT = "USD";
+
+function isCost(explanation) {
+  const metric = explanation?.request?.metric;
+  return metric?.type === "system_metric" && metric.id === "cost";
+}
+
+// A cost rounded the way formatValue writes it: cents, or a tenth of one
+// under a dollar.
+function roundCost(value) {
+  if (!isNumber(value)) return null;
+  return Number(value.toFixed(Math.abs(value) >= 1 ? 2 : 3));
+}
+
+/**
+ * The cost alert this explanation offers, or null: `{ kind, label, monitor,
+ * operator, value, threshold, name, every, frequency, checked }`. Alerts'
+ * daily cost reads the whole project's spend over the last 24 hours, every
+ * hour. A day's cost is that number itself. An hour's cost is read as the
+ * average hour of those 24: the day's spend passes 24 times an hourly level
+ * only when its hours average past it, so `threshold` is 24 times `value`
+ * and the name says "averaging". Cost is worse when it rises, so the alert
+ * watches for the spend going above the level (watchedLevel). A cost of the
+ * project read inside filters gets none, nor does a level of no cost.
+ */
+export function costAlertPlan(explanation) {
+  if (!isCost(explanation) || !wholeProject(explanation)) return null;
+  const every = explanation?.request?.window?.bucket;
+  const hours = COST_HOURS[every];
+  if (!isNumber(hours)) return null;
+  const watched = watchedLevel(explanation, true);
+  if (!watched) return null;
+  const value = roundCost(watched.raw);
+  if (value === null || value <= 0) return null;
+  const threshold = roundCost(value * hours);
+  const level = formatValue(value, COST_UNIT);
+  const name =
+    hours === 1
+      ? `Cost above ${level} a day`
+      : `Cost averaging above ${level} an hour`;
+  const checked =
+    hours === 1
+      ? TOPIC_CHECKED
+      : `${TOPIC_CHECKED}: above ${formatValue(threshold, COST_UNIT)} in all`;
+  return {
+    kind: watched.kind,
+    label: ALERT_LABEL[watched.kind],
+    monitor: {
+      type: MONITOR_TYPE.COST,
+      unit: COST_UNIT,
+      name: "Cost",
+      worseUp: true,
+    },
+    operator: "greater_than",
+    value,
+    threshold,
+    name,
+    every,
+    frequency: ALERT_EVERY_MINUTES.hour,
+    checked,
   };
 }
 

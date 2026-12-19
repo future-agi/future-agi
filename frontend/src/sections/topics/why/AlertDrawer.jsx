@@ -227,7 +227,7 @@ function AlertForm({ plan, projectId, onClose }) {
           {plan.name}
         </Typography>
         <Typography variant="s3" sx={{ color: "text.secondary" }}>
-          {CHECKED_EVERY[plan.every]}
+          {plan.checked ?? CHECKED_EVERY[plan.every]}
         </Typography>
       </Stack>
       <FormButtons ready={ready} onClose={onClose} submitLabel="Create alert" />
