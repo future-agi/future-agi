@@ -53,6 +53,8 @@ import BehaviourSection from "./BehaviourSection";
 import CauseRows from "./CauseRows";
 import ChangeJourney from "./ChangeJourney";
 import ChipPopover from "./ChipPopover";
+import EvalsMissed from "./EvalsMissed";
+import { evalsMissedParams } from "./evalsMissed";
 import ScopeMenus, { FixedControl } from "./ScopeMenus";
 import TopicEvidence from "./TopicEvidence";
 import Hero from "./Hero";
@@ -1153,6 +1155,10 @@ function CausedSection({
         measure={gridMeasure(explanation)}
         noun={countedNoun(explanation)}
       />
+      {/* A topic's cause its eval did not notice: read only for one. */}
+      {evalsMissedParams(explanation) && (
+        <EvalsMissed explanation={explanation} />
+      )}
     </Section>
   );
 }
