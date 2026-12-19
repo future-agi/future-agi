@@ -10,8 +10,10 @@ from __future__ import annotations
 
 import logging
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass
 from time import monotonic, time
+from typing import Any
 from urllib.parse import quote, urlsplit
 
 import requests
@@ -53,6 +55,34 @@ _CLOSED_STATES = frozenset(
         HostedHarnessAttempt.State.CANCELED,
     }
 )
+
+
+# Agent modes whose voice provider calls back into the sandbox: the provider's webhooks and
+# tool calls reach the run through a public URL the guest asks the ingress endpoint for.
+CALLBACK_AGENT_MODES = frozenset({"environment_backed", "provider_import"})
+
+
+def refuse_callbacks_without_ingress(payload: Mapping[str, Any]) -> None:
+    """Refuse a hosted job that needs provider callbacks into its sandbox when the selected
+    sandbox provider has no public ingress. Admission and launch call this before anything is
+    stored or any sandbox starts, so such a job never waits for a sandbox it cannot use."""
+    agent = payload.get("agent")
+    mode = agent.get("mode") if isinstance(agent, Mapping) else None
+    if mode not in CALLBACK_AGENT_MODES:
+        return
+    from simulate.services.hosted_sandbox import (
+        sandbox_provider_name,
+        sandbox_supports_public_ingress,
+    )
+
+    if sandbox_supports_public_ingress():
+        return
+    raise HostedHarnessError(
+        "ingress_unsupported",
+        f"{mode} agents need provider callbacks into the sandbox, and public "
+        f"callbacks are not supported on {sandbox_provider_name()} sandboxes",
+        status_code=422,
+    )
 
 
 @dataclass(frozen=True)
@@ -135,6 +165,11 @@ def hosted_runner_preflight_blockers() -> list[dict[str, object]]:
                 or str(getattr(settings, "ALK_DAYTONA_DOCKERFILE", "") or "").strip()
             )
         )
+    elif provider == "boxd":
+        from simulate.services.hosted_sandbox.boxd import configuration_problem
+
+        sdk_installed = importlib.util.find_spec("boxd") is not None
+        configured = configuration_problem() is None
     else:
         sdk_installed = True
         configured = False

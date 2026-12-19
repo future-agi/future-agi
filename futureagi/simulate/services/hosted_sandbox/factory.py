@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from django.conf import settings
 
 from .base import SandboxProviderConfigurationError, SandboxRuntimeProvider
+from .boxd import BoxdSandboxRuntimeProvider
 from .daytona import DaytonaSandboxRuntimeProvider
 from .e2b import E2BSandboxRuntimeProvider
 
@@ -25,7 +26,7 @@ def sandbox_provider_name() -> str:
     name = str(
         getattr(settings, "HOSTED_SANDBOX_PROVIDER", "daytona") or "daytona"
     ).lower()
-    if name not in {"daytona", "e2b"}:
+    if name not in {"daytona", "e2b", "boxd"}:
         raise SandboxProviderConfigurationError(
             f"unsupported HOSTED_SANDBOX_PROVIDER {name!r}"
         )
@@ -35,7 +36,19 @@ def sandbox_provider_name() -> str:
 def get_sandbox_provider() -> SandboxRuntimeProvider:
     if sandbox_provider_name() == "e2b":
         return E2BSandboxRuntimeProvider()
+    if sandbox_provider_name() == "boxd":
+        return BoxdSandboxRuntimeProvider()
     return DaytonaSandboxRuntimeProvider()
+
+
+def sandbox_supports_public_ingress() -> bool:
+    """Whether the selected provider can take hosted callbacks into its sandboxes. Read from
+    the provider class, so it is known without its SDK or credentials."""
+    return {
+        "daytona": DaytonaSandboxRuntimeProvider,
+        "e2b": E2BSandboxRuntimeProvider,
+        "boxd": BoxdSandboxRuntimeProvider,
+    }[sandbox_provider_name()].supports_public_ingress
 
 
 def sandbox_runtime_reference() -> tuple[str, str]:
@@ -43,6 +56,11 @@ def sandbox_runtime_reference() -> tuple[str, str]:
         return (
             str(getattr(settings, "ALK_E2B_TEMPLATE_REFERENCE", "") or ""),
             str(getattr(settings, "ALK_E2B_TEMPLATE_BUILD_ID", "") or ""),
+        )
+    if sandbox_provider_name() == "boxd":
+        return (
+            str(getattr(settings, "ALK_BOXD_SNAPSHOT", "") or ""),
+            str(getattr(settings, "ALK_BOXD_SNAPSHOT_DIGEST", "") or ""),
         )
     dockerfile = str(getattr(settings, "ALK_DAYTONA_DOCKERFILE", "") or "")
     return (
@@ -67,6 +85,12 @@ def sandbox_runtime_policy() -> SandboxRuntimePolicy:
                 getattr(settings, "ALK_E2B_CODING_AGENT_TEMPLATE_REFERENCE", "")
             ),
         )
+    if sandbox_provider_name() == "boxd":
+        return SandboxRuntimePolicy(
+            name,
+            digest,
+            fixed_resources=BoxdSandboxRuntimeProvider.configured_resources(),
+        )
     return SandboxRuntimePolicy(
         name,
         digest,
@@ -86,5 +110,9 @@ def validate_sandbox_requirements(
 ) -> None:
     if sandbox_provider_name() == "e2b":
         E2BSandboxRuntimeProvider.validate_requested_resources(
+            cpu_units, memory_mb, disk_gb, ttl_seconds
+        )
+    elif sandbox_provider_name() == "boxd":
+        BoxdSandboxRuntimeProvider.validate_requested_resources(
             cpu_units, memory_mb, disk_gb, ttl_seconds
         )

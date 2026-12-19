@@ -1030,6 +1030,18 @@ def _speech_tool_for(playable: Playable) -> str:
     return "say"
 
 
+def require_public_ingress() -> None:
+    """A session's trainer reaches the server in its sandbox through the provider's preview
+    URL, so a provider without public ingress cannot run one."""
+    if not hosted_sandbox.sandbox_supports_public_ingress():
+        raise HostedHarnessError(
+            "rl_ingress_unsupported",
+            "RL sessions need public ingress into the sandbox, which "
+            f"{hosted_sandbox.sandbox_provider_name()} sandboxes do not support.",
+            status_code=501,
+        )
+
+
 def open_session(request, playable: Playable) -> RlSession:
     """A session holds no sandbox until its first episode. An organization out of credits is
     refused here, before anything is made for it."""
@@ -1073,6 +1085,7 @@ def open_session_for(
     )
 
     require_admissions_open()
+    require_public_ingress()
     require_chat_environment(playable.lock)
     require_rl_usage(playable.lock, organization.id)
     now = timezone.now()

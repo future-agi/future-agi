@@ -217,7 +217,7 @@ dependencies = [
 # Image-size split (futureagi/Dockerfile.oss installs only the base
 # dependencies unless --build-arg EXTRAS=... names these). Every first-party
 # import of them is lazy and fails with a clear error when the extra is absent:
-#   sandbox:   simulate/services/hosted_sandbox/{daytona,e2b}.py. Hosted harness
+#   sandbox:   simulate/services/hosted_sandbox/{daytona,e2b,boxd}.py. Hosted harness
 #              jobs on managed sandboxes; without it the gateway answers 501
 #              `sandbox_sdk_missing` (not retryable).
 #   billing:   ee/usage/management/commands/switch_stripe_collection_method.py
@@ -239,6 +239,10 @@ dependencies = [
 sandbox = [
     "daytona==0.207.0",
     "e2b==2.67.1",
+    # boxd needs grpcio>=1.80. weaviate-client (vectordb) allows grpcio 1.80 from 4.25.0
+    # on, so the lock moves grpcio 1.76.0 -> 1.80.1 and weaviate-client 4.19.2 -> 4.25.0
+    # for it, and no further.
+    "boxd==0.3.9",
     # Daytona transitively needs httpx-ws (which uses anyio.AsyncContextManagerMixin);
     # keep it constrained so the resolved image can import the synchronous adapter.
     "httpx-ws==0.7.2",
