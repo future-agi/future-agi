@@ -441,7 +441,10 @@ def failing_case_evidence(
         reliability = build_run_reliability(execution)
         wanted = {c.source_scenario_key for c in run_cases}
         rows = [
-            r for r in reliability.get("rows") or [] if r.get("scenario_key") in wanted
+            r
+            for r in reliability.get("rows") or []
+            if r.get("scenario_key") in wanted
+            and r.get("verdict") in ("failed", "flaky")
         ]
         if not rows:
             continue

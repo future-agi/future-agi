@@ -15,6 +15,7 @@ scores are comparable with every other lock of it.
 from __future__ import annotations
 
 import math
+import re
 from collections import defaultdict
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, replace
@@ -118,8 +119,30 @@ def _order(seed: str, value: str) -> str:
     return sha256(f"{seed}:{value}".encode()).hexdigest()
 
 
+_VARIATION_TOKEN = re.compile(
+    r"^(?P<parent>.+?)(?:[-_]var[0-9]+(?:[-_][0-9]+)?|[-_]fix[0-9a-f]{8}[-_]v[0-9]+)$"
+)
+
+
 def _category(use_case: Any) -> str:
     return str(use_case or "").strip().casefold()
+
+
+def _inherited_variation_split(
+    key: str,
+    splits_by_key: Mapping[str, str],
+) -> str | None:
+    """Return an ancestor scenario's split for a promoted variation key, if any."""
+    token = registration_key(key)
+    while token:
+        match = _VARIATION_TOKEN.fullmatch(token)
+        if match is None:
+            return None
+        parent = match.group("parent")
+        if parent in splits_by_key:
+            return splits_by_key[parent]
+        token = parent
+    return None
 
 
 def default_run_pins(job: HostedHarnessJob) -> ResolvedPins | None:
@@ -300,6 +323,19 @@ def plan_splits(
     split.
     """
     tasks = list(tasks)
+    assigned_by_key = {
+        registration_key(task.key): assigned[task.scenario_id]
+        for task in tasks
+        if task.scenario_id in assigned and registration_key(task.key)
+    }
+    inherited: dict[UUID, str] = {}
+    for task in tasks:
+        if task.scenario_id in assigned:
+            continue
+        parent_split = _inherited_variation_split(task.key, assigned_by_key)
+        if parent_split is not None:
+            inherited[task.scenario_id] = parent_split
+    effective = {**assigned, **inherited}
     named: dict[str, int] = defaultdict(int)
     for task in tasks:
         named[task.category] += 1
@@ -313,12 +349,12 @@ def plan_splits(
     new: dict[str, list[Task]] = {}
     for name, members in by_group.items():
         kept = [
-            assigned[task.scenario_id]
+            effective[task.scenario_id]
             for task in members
-            if task.scenario_id in assigned
+            if task.scenario_id in effective
         ]
         new[name] = sorted(
-            (task for task in members if task.scenario_id not in assigned),
+            (task for task in members if task.scenario_id not in effective),
             key=lambda task: _order(seed, task.key),
         )
         kept_test[name] = kept.count(TaskSplit.TEST)
@@ -331,7 +367,7 @@ def plan_splits(
         target,
         seed,
     )
-    assign: dict[UUID, str] = {}
+    assign: dict[UUID, str] = dict(inherited)
     for name, members in new.items():
         for index, task in enumerate(members):
             assign[task.scenario_id] = (
