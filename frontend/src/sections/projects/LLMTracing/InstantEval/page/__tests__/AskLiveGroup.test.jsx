@@ -38,6 +38,18 @@ vi.mock("../../useInstantEval", async (importOriginal) => ({
   }),
 }));
 
+// The project's saved explanations, for a live card's "Why?": off unless a
+// test turns it on.
+const why = vi.hoisted(() => ({ on: false, data: [], asked: [] }));
+vi.mock("src/sections/topics/why/whyList", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useWhyInTopics: () => ({ on: why.on, projectId: "p1" }),
+  useWhyExplanations: (projectId, options) => {
+    why.asked.push({ projectId, ...options });
+    return { data: why.data };
+  },
+}));
+
 import AskRail from "../AskRail";
 
 const theme = createTheme({ palette: palette("light") });
@@ -147,6 +159,46 @@ beforeEach(() => {
   http.post.mockReset();
   toast.mockReset();
   history.runs = [PAST_RUN];
+  why.on = false;
+  why.data = [];
+  why.asked = [];
+});
+
+describe("a live question's Why?", () => {
+  const explained = (extra = {}) => ({
+    id: "e9",
+    status: "completed",
+    metric: { type: "ask_answer", task_id: "live-1", label: "No" },
+    created_at: "2026-12-10T10:00:00Z",
+    ...extra,
+  });
+
+  it("opens the explanation of its answers, coming back to Ask", async () => {
+    why.on = true;
+    why.data = [
+      explained({ id: "old", created_at: "2026-12-01T10:00:00Z" }),
+      explained(),
+      explained({ id: "other", metric: { type: "ask_answer", task_id: "x" } }),
+    ];
+    serve([[task()]]);
+    renderRail();
+    const group = await screen.findByRole("region", { name: "Always on" });
+    expect(why.asked.at(-1)).toMatchObject({ projectId: "p1", enabled: true });
+    fireEvent.click(within(group).getByTestId("ask-live-why"));
+    // The newest finished one, not the task's page.
+    expect(screen.getByTestId("where")).toHaveTextContent(
+      "/dashboard/insights/p1/reports/why/e9",
+    );
+  });
+
+  it("is offered only when its answers have an explanation", async () => {
+    why.on = true;
+    why.data = [explained({ status: "running" })];
+    serve([[task()]]);
+    renderRail();
+    const group = await screen.findByRole("region", { name: "Always on" });
+    expect(within(group).queryByTestId("ask-live-why")).toBeNull();
+  });
 });
 
 describe("the rail's Always on group", () => {

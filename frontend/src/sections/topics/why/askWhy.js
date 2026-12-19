@@ -107,6 +107,24 @@ const MONTHS = [
 ];
 
 /**
+ * The newest finished explanation of a live question's answers, from the
+ * project's saved list (`metric` `{ type: "ask_answer", task_id }`), for the
+ * rail's "Why?" beside its Live line: the design offers it only when one
+ * exists. Null with none.
+ */
+export function askExplanationOf(explanations, taskId) {
+  if (!isText(String(taskId ?? ""))) return null;
+  const rows = Array.isArray(explanations) ? explanations : [];
+  const asks = (row) =>
+    row?.status === "completed" &&
+    row.metric?.type === "ask_answer" &&
+    String(row.metric.task_id) === String(taskId);
+  const time = (row) => Date.parse(row.snapshot_at ?? row.created_at) || 0;
+  const found = rows.filter(asks).sort((a, b) => time(b) - time(a));
+  return found[0] ?? null;
+}
+
+/**
  * The link's words and tooltip: `{ label, tip }`, 'Why “No” rose' and 'Why
  * did “No” go up on Nov 28?'.
  */

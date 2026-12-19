@@ -1,10 +1,16 @@
 import React, { useState } from "react";
 import PropTypes from "prop-types";
-import { Box, Button, Stack, Tooltip, Typography } from "@mui/material";
+import { Box, Button, Link, Stack, Tooltip, Typography } from "@mui/material";
 import { useQueryClient } from "@tanstack/react-query";
 import { enqueueSnackbar } from "notistack";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import StatusBadge from "src/components/status-badge";
+import { paths } from "src/routes/paths";
+import { askExplanationOf } from "src/sections/topics/why/askWhy";
+import {
+  useWhyExplanations,
+  useWhyInTopics,
+} from "src/sections/topics/why/whyList";
 import { getSafeActionErrorMessage } from "src/utils/errorUtils";
 import {
   VIEWER_CANT_RUN,
@@ -19,9 +25,13 @@ import {
 } from "../useInstantEval";
 
 // One live question: its pulsing dot, how many answers it has saved, and
-// Stop. The card opens the task, where its answers and logs are.
-function LiveCard({ task, onStop, stopping, canStop }) {
+// Stop. The card opens the task, where its answers and logs are. A question
+// whose answers have an explanation offers "Why?" beside its Live line, as
+// the design does (only when one exists); it opens that explanation, whose
+// first crumb comes back here.
+function LiveCard({ task, onStop, stopping, canStop, why = null }) {
   const navigate = useNavigate();
+  const location = useLocation();
   // Counted while it answers, and again every minute it stays shown.
   const count = useLiveTaskCount(task.taskId, {
     enabled: task.status === "running",
@@ -79,19 +89,43 @@ function LiveCard({ task, onStop, stopping, canStop }) {
         spacing={1}
         sx={{ mt: 0.75, minWidth: 0 }}
       >
-        {/* Green and pulsing while it answers. */}
-        <StatusBadge
-          variant="dot"
-          status={running ? "running" : "pending"}
-          role={running ? "success" : undefined}
-          label={
-            running
-              ? ["Live", answered].filter(Boolean).join(" · ")
-              : "Starting"
-          }
-          title={`Answers every new ${noun} as it arrives`}
-          sx={{ fontVariantNumeric: "tabular-nums" }}
-        />
+        <Stack direction="row" alignItems="center" spacing={0.75}>
+          {/* Green and pulsing while it answers. */}
+          <StatusBadge
+            variant="dot"
+            status={running ? "running" : "pending"}
+            role={running ? "success" : undefined}
+            label={
+              running
+                ? ["Live", answered].filter(Boolean).join(" · ")
+                : "Starting"
+            }
+            title={`Answers every new ${noun} as it arrives`}
+            sx={{ fontVariantNumeric: "tabular-nums" }}
+          />
+          {why && (
+            <Link
+              component="button"
+              type="button"
+              variant="s1"
+              underline="hover"
+              data-testid="ask-live-why"
+              aria-label={`Why did the answers move: ${task.question}`}
+              onClick={(event) => {
+                event.stopPropagation();
+                navigate(why.path, {
+                  state: {
+                    from: "ask",
+                    back: `${location.pathname}${location.search}`,
+                  },
+                });
+              }}
+              onKeyDown={(event) => event.stopPropagation()}
+            >
+              Why?
+            </Link>
+          )}
+        </Stack>
         <Tooltip
           title={
             !canStop
@@ -128,6 +162,8 @@ LiveCard.propTypes = {
   onStop: PropTypes.func.isRequired,
   stopping: PropTypes.bool,
   canStop: PropTypes.bool,
+  // The explanation of its answers to open: `{ path }`, or null.
+  why: PropTypes.object,
 };
 
 /**
@@ -150,6 +186,18 @@ export default function AskLiveGroup({ projectId, query = "" }) {
   const tasks = needle
     ? live.tasks.filter((task) => task.question.toLowerCase().includes(needle))
     : live.tasks;
+  // The project's saved explanations, read once there is a live question,
+  // for each card's "Why?".
+  const whyOn = useWhyInTopics().on;
+  const saved = useWhyExplanations(projectId, {
+    enabled: whyOn && tasks.length > 0,
+  });
+  const whyOf = (task) => {
+    const found = whyOn ? askExplanationOf(saved.data, task.taskId) : null;
+    return found
+      ? { path: paths.dashboard.insightsHub.why(projectId, found.id) }
+      : null;
+  };
   // Hidden only once the whole list was read with nothing live on it: a list
   // that couldn't be read says so, and one that goes on offers Next.
   if (!live.isError && !tasks.length && !live.hasMore && page === 0)
@@ -228,6 +276,7 @@ export default function AskLiveGroup({ projectId, query = "" }) {
               onStop={stop}
               stopping={stopping === task.taskId}
               canStop={canRun}
+              why={whyOf(task)}
             />
           ))}
         </Stack>
