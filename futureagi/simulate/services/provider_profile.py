@@ -353,9 +353,10 @@ def read_profile(
             f"{base}/get-conversation-flow/{flow_id}", api_key, deadline
         )
     else:
+        engine_label = f"a {engine_type}" if engine_type else "a missing"
         raise _engine_unsupported(
-            f"a {engine_type or 'missing'} response engine can't be read; "
-            "retell-llm and conversation-flow can"
+            f"it uses {engine_label} response engine, which can't be read. "
+            "Only retell-llm and conversation-flow engines can be synced."
         )
     return cast(dict[str, Any], _safe(profile))
 
