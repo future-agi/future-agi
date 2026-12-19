@@ -11,16 +11,21 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import logging
+import os
 import struct
 import time
 import uuid
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any
+from urllib.parse import urlparse
 
+import requests
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+from django.conf import settings
 from django.core.cache import cache
 from django.dispatch import Signal
 
@@ -34,7 +39,11 @@ MAX_BODY_BYTES = 1 << 20
 MAX_ID_CHARS = 256
 MAX_CLOCK_SKEW_SECONDS = 300
 DELIVERY_TTL_SECONDS = 7 * 24 * 3600
+INFLIGHT_LOCK_TTL_SECONDS = 30
+DISPATCH_TIMEOUT_SECONDS = 10.0
 MAX_AGENT_DELIVERIES_INDEX = 200
+
+logger = logging.getLogger(__name__)
 
 DELIVERY_KEY_HKDF_SALT = b"agentcc-connector-trigger-delivery-key"
 DELIVERY_KEY_HKDF_INFO = b"agentcc-connector-trigger-delivery-key/v1"
@@ -45,6 +54,155 @@ _FORBIDDEN_SEGMENT_CHARS = frozenset("/\\?#%")
 
 # Emitted once per unique accepted delivery (never on idempotent replay).
 connector_trigger_delivered = Signal()
+
+
+class TriggerDispatchError(Exception):
+    """Raised when a verified delivery cannot be dispatched to start an agent run."""
+
+    def __init__(self, status: int, code: str) -> None:
+        super().__init__(code)
+        self.status = status
+        self.code = code
+
+
+def _omega_ee_base_url() -> str:
+    configured = (
+        getattr(settings, "OMEGA_EE_INTERNAL_URL", "")
+        if getattr(settings, "configured", False)
+        else ""
+    )
+    raw = (
+        os.getenv("OMEGA_EE_INTERNAL_URL")
+        or configured
+        or os.getenv("OMEGA_REMOTE_BASE_URL")
+        or ""
+    ).strip()
+    return raw.rstrip("/")
+
+
+def _omega_ee_internal_token() -> str:
+    configured = (
+        getattr(settings, "OMEGA_EE_INTERNAL_TOKEN", "")
+        if getattr(settings, "configured", False)
+        else ""
+    )
+    return (os.getenv("OMEGA_EE_INTERNAL_TOKEN") or configured or "").strip()
+
+
+def _valid_dispatch_base_url(url: str) -> bool:
+    parsed = urlparse(url)
+    return parsed.scheme in ("http", "https") and bool(parsed.netloc)
+
+
+def _extract_dispatched_run_id(body: Any, fallback: str) -> str:
+    if not isinstance(body, Mapping):
+        return fallback
+    for key in ("runId", "run_id"):
+        value = body.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    for nested_key in ("task", "run", "conversation"):
+        nested = body.get(nested_key)
+        if isinstance(nested, Mapping):
+            nested_id = nested.get("id")
+            if isinstance(nested_id, str) and nested_id.strip():
+                return nested_id.strip()
+    top_id = body.get("id")
+    if isinstance(top_id, str) and top_id.strip():
+        return top_id.strip()
+    return fallback
+
+
+def dispatch_delivery_to_omega_ee(delivery: ConnectorTriggerDelivery) -> str:
+    """Start the subscribed agent run on Omega EE via POST /workspace/conversations.
+
+    Fails closed (raises ``TriggerDispatchError``) when Omega EE is unconfigured,
+    missing its internal service token, unreachable, or refuses the run.
+    """
+    ee_url = _omega_ee_base_url()
+    if not ee_url or not _valid_dispatch_base_url(ee_url):
+        raise TriggerDispatchError(503, "dispatch_unconfigured")
+    token = _omega_ee_internal_token()
+    if not token:
+        raise TriggerDispatchError(503, "dispatch_unconfigured")
+
+    correlation_id = f"connector-trigger:{delivery.org_id}:{delivery.agent_id}:{delivery.delivery_id}"
+    event_prompt = json.dumps(
+        {
+            "connectorId": delivery.connector_id,
+            "event": delivery.event,
+            "occurredAt": delivery.occurred_at,
+            "subscriptionId": delivery.subscription_id,
+            "deliveryId": delivery.delivery_id,
+            "data": dict(delivery.data),
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    payload = {
+        "agentId": delivery.agent_id,
+        "input": event_prompt,
+        "title": f"Connector trigger: {delivery.connector_id} ({delivery.event})",
+        "metadata": {
+            "externalCorrelationId": correlation_id,
+            "connectorTrigger": {
+                "subscriptionId": delivery.subscription_id,
+                "deliveryId": delivery.delivery_id,
+                "connectorId": delivery.connector_id,
+                "event": delivery.event,
+                "occurredAt": delivery.occurred_at,
+            },
+        },
+    }
+    headers = {
+        "Accept": "application/json",
+        "Content-Type": "application/json",
+        "Authorization": f"Bearer {token}",
+        "Idempotency-Key": correlation_id,
+        "X-Omega-Organization-Id": delivery.org_id,
+    }
+    ca_file = (os.getenv("OMEGA_HOST_EVENTS_CA_FILE") or "").strip()
+    verify_tls: bool | str = ca_file if ca_file else True
+    target_url = f"{ee_url}/workspace/conversations"
+
+    try:
+        resp = requests.post(
+            target_url,
+            json=payload,
+            headers=headers,
+            timeout=DISPATCH_TIMEOUT_SECONDS,
+            allow_redirects=False,
+            verify=verify_tls,
+        )
+    except requests.RequestException as exc:
+        logger.warning(
+            "connector_trigger_dispatch_failed org_id=%s agent_id=%s delivery_id=%s error=%s",
+            delivery.org_id,
+            delivery.agent_id,
+            delivery.delivery_id,
+            type(exc).__name__,
+        )
+        raise TriggerDispatchError(503, "dispatch_unavailable") from exc
+
+    if 200 <= resp.status_code < 300:
+        try:
+            resp_body = resp.json()
+        except ValueError:
+            resp_body = None
+        return _extract_dispatched_run_id(resp_body, delivery.run_id)
+
+    logger.warning(
+        "connector_trigger_dispatch_rejected org_id=%s agent_id=%s delivery_id=%s status=%s",
+        delivery.org_id,
+        delivery.agent_id,
+        delivery.delivery_id,
+        resp.status_code,
+    )
+    if resp.status_code in (400, 404, 409):
+        raise TriggerDispatchError(resp.status_code, "dispatch_rejected")
+    if resp.status_code in (401, 403):
+        raise TriggerDispatchError(502, "dispatch_rejected")
+    raise TriggerDispatchError(503, "dispatch_unavailable")
 
 
 @dataclass(frozen=True)
@@ -376,10 +534,92 @@ def verify_and_accept_delivery(
     )
 
     delivery_key = _delivery_cache_key(org_id, agent_id, delivery_id)
-    created = cache.add(
-        delivery_key, delivery.to_record(), timeout=DELIVERY_TTL_SECONDS
-    )
-    if created:
+    existing_record = cache.get(delivery_key)
+    if isinstance(existing_record, Mapping):
+        existing_run_id = existing_record.get("runId")
+        if isinstance(existing_run_id, str) and existing_run_id:
+            run_id = existing_run_id
+        return DeliveryOutcome(
+            status=202,
+            body={
+                "status": "accepted",
+                "runId": run_id,
+                "deliveryId": delivery_id,
+                "subscriptionId": subscription_id,
+                "orgId": org_id,
+                "agentId": agent_id,
+                "duplicate": True,
+            },
+            delivery=replace(delivery, run_id=run_id),
+            duplicate=True,
+        )
+
+    inflight_key = f"{delivery_key}:inflight"
+    if not cache.add(inflight_key, "1", timeout=INFLIGHT_LOCK_TTL_SECONDS):
+        existing_record = cache.get(delivery_key)
+        if isinstance(existing_record, Mapping):
+            existing_run_id = existing_record.get("runId")
+            if isinstance(existing_run_id, str) and existing_run_id:
+                run_id = existing_run_id
+            return DeliveryOutcome(
+                status=202,
+                body={
+                    "status": "accepted",
+                    "runId": run_id,
+                    "deliveryId": delivery_id,
+                    "subscriptionId": subscription_id,
+                    "orgId": org_id,
+                    "agentId": agent_id,
+                    "duplicate": True,
+                },
+                delivery=replace(delivery, run_id=run_id),
+                duplicate=True,
+            )
+        return DeliveryOutcome(status=503, body={"error": "dispatch_in_progress"})
+
+    try:
+        ee_configured = bool(_omega_ee_base_url())
+        has_signal_listeners = connector_trigger_delivered.has_listeners(
+            sender=ConnectorTriggerDelivery
+        )
+        if ee_configured:
+            try:
+                run_id = dispatch_delivery_to_omega_ee(delivery)
+            except TriggerDispatchError as exc:
+                return DeliveryOutcome(status=exc.status, body={"error": exc.code})
+            delivery = replace(delivery, run_id=run_id)
+            if has_signal_listeners:
+                connector_trigger_delivered.send(
+                    sender=ConnectorTriggerDelivery,
+                    delivery=delivery,
+                )
+        elif has_signal_listeners:
+            responses = connector_trigger_delivered.send(
+                sender=ConnectorTriggerDelivery,
+                delivery=delivery,
+            )
+            for _receiver, raw_response in responses:
+                response: Any = raw_response
+                if isinstance(response, str) and response.strip():
+                    run_id = response.strip()
+                    delivery = replace(delivery, run_id=run_id)
+                    break
+                if isinstance(response, Mapping):
+                    extracted = _extract_dispatched_run_id(response, "")
+                    if extracted:
+                        run_id = extracted
+                        delivery = replace(delivery, run_id=run_id)
+                        break
+        else:
+            logger.warning(
+                "connector_trigger_dispatch_unconfigured org_id=%s agent_id=%s delivery_id=%s",
+                org_id,
+                agent_id,
+                delivery_id,
+            )
+            return DeliveryOutcome(status=503, body={"error": "dispatch_unconfigured"})
+
+        cache.set(delivery_key, delivery.to_record(), timeout=DELIVERY_TTL_SECONDS)
         index_key = _agent_index_cache_key(org_id, agent_id)
         existing_index = cache.get(index_key)
         updated_index = (
@@ -392,18 +632,8 @@ def verify_and_accept_delivery(
             if len(updated_index) > MAX_AGENT_DELIVERIES_INDEX:
                 updated_index = updated_index[-MAX_AGENT_DELIVERIES_INDEX:]
         cache.set(index_key, updated_index, timeout=DELIVERY_TTL_SECONDS)
-        connector_trigger_delivered.send(
-            sender=ConnectorTriggerDelivery,
-            delivery=delivery,
-        )
-        duplicate = False
-    else:
-        existing_record = cache.get(delivery_key)
-        if isinstance(existing_record, Mapping) and isinstance(
-            existing_record.get("runId"), str
-        ):
-            run_id = existing_record["runId"]
-        duplicate = True
+    finally:
+        cache.delete(inflight_key)
 
     return DeliveryOutcome(
         status=202,
@@ -414,8 +644,8 @@ def verify_and_accept_delivery(
             "subscriptionId": subscription_id,
             "orgId": org_id,
             "agentId": agent_id,
-            "duplicate": duplicate,
+            "duplicate": False,
         },
         delivery=delivery,
-        duplicate=duplicate,
+        duplicate=False,
     )

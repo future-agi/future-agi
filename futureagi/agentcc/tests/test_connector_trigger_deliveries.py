@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
+import threading
 import time
 from datetime import timedelta
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 from django.core.cache import cache
@@ -357,7 +359,49 @@ def test_delivery_receiver_security_auth_and_tenancy_boundaries(monkeypatch):
     assert resp.status_code == 404
 
 
-def test_per_user_gmail_poll_target_to_delivery_receiver_production_wiring():
+def _start_mock_omega_ee(status_sequence: list[int], run_id: str = "run-ee-9001"):
+    captured: list[dict] = []
+
+    class _Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length", "0"))
+            raw = self.rfile.read(length)
+            body = json.loads(raw.decode("utf-8")) if raw else {}
+            captured.append(
+                {
+                    "path": self.path,
+                    "headers": {k.lower(): v for k, v in self.headers.items()},
+                    "body": body,
+                }
+            )
+            status = status_sequence.pop(0) if status_sequence else 201
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            if 200 <= status < 300:
+                self.wfile.write(
+                    json.dumps(
+                        {
+                            "conversation": {"id": "conv-ee-9001"},
+                            "task": {"id": run_id},
+                        }
+                    ).encode("utf-8")
+                )
+            else:
+                self.wfile.write(
+                    json.dumps({"error": "upstream_error"}).encode("utf-8")
+                )
+
+        def log_message(self, _format, *_args):
+            return
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    return server, captured
+
+
+def test_per_user_gmail_poll_target_to_delivery_receiver_production_wiring(monkeypatch):
     """Combined production-URLconf wiring test: per-user poll-targets -> delivery receiver."""
     org = _make_org_with_gmail("Per-User Gmail E2E Org")
     ws = Workspace.objects.create(organization=org, name="E2E WS")
@@ -432,23 +476,134 @@ def test_per_user_gmail_poll_target_to_delivery_receiver_production_wiring():
     delivery_url = (
         f"/agentcc/internal/connector-triggers/deliveries/{target['org_id']}/{agent_id}"
     )
-    deliv_resp = client.post(
-        delivery_url,
-        data=envelope,
-        content_type="application/json",
-        **headers,
-    )
-    assert deliv_resp.status_code == 202
-    deliv_body = deliv_resp.json()
-    assert deliv_body["status"] == "accepted"
-    assert deliv_body["duplicate"] is False
-    assert deliv_body["runId"].startswith("trig-")
+    ee_server, ee_calls = _start_mock_omega_ee([201], run_id="run-ee-gmail-9001")
+    ee_port = ee_server.server_address[1]
+    monkeypatch.setenv("OMEGA_EE_INTERNAL_URL", f"http://127.0.0.1:{ee_port}")
+    monkeypatch.setenv("OMEGA_EE_INTERNAL_TOKEN", "ee-internal-dispatch-token")
+    try:
+        deliv_resp = client.post(
+            delivery_url,
+            data=envelope,
+            content_type="application/json",
+            **headers,
+        )
+        assert deliv_resp.status_code == 202
+        deliv_body = deliv_resp.json()
+        assert deliv_body["status"] == "accepted"
+        assert deliv_body["duplicate"] is False
+        assert deliv_body["runId"] == "run-ee-gmail-9001"
+
+        assert len(ee_calls) == 1
+        call = ee_calls[0]
+        assert call["path"] == "/workspace/conversations"
+        assert call["headers"]["authorization"] == "Bearer ee-internal-dispatch-token"
+        assert call["headers"]["x-omega-organization-id"] == target["org_id"]
+        assert (
+            call["headers"]["idempotency-key"]
+            == f"connector-trigger:{target['org_id']}:{agent_id}:deliv-personal-gmail-9001"
+        )
+        assert call["body"]["agentId"] == agent_id
+        assert (
+            call["body"]["metadata"]["externalCorrelationId"]
+            == f"connector-trigger:{target['org_id']}:{agent_id}:deliv-personal-gmail-9001"
+        )
+        assert (
+            call["body"]["metadata"]["connectorTrigger"]["subscriptionId"]
+            == "sub-personal-gmail-1"
+        )
+        prompt_payload = json.loads(call["body"]["input"])
+        assert prompt_payload["connectorId"] == "gmail-personal"
+        assert prompt_payload["event"] == "new_email"
+        assert prompt_payload["data"]["id"] == "gmail-msg-9001"
+
+        # Duplicate replay returns identical Omega EE runId without starting a second run.
+        replay_resp = client.post(
+            delivery_url,
+            data=envelope,
+            content_type="application/json",
+            **headers,
+        )
+        assert replay_resp.status_code == 202
+        assert replay_resp.json()["duplicate"] is True
+        assert replay_resp.json()["runId"] == "run-ee-gmail-9001"
+        assert len(ee_calls) == 1
+    finally:
+        ee_server.shutdown()
+        ee_server.server_close()
 
     persisted = deliveries.get_delivery(
         target["org_id"], agent_id, "deliv-personal-gmail-9001"
     )
     assert persisted is not None
-    assert persisted["runId"] == deliv_body["runId"]
+    assert persisted["runId"] == "run-ee-gmail-9001"
     assert persisted["connectorId"] == "gmail-personal"
     assert persisted["event"] == "new_email"
     assert persisted["data"]["id"] == "gmail-msg-9001"
+
+
+def test_delivery_receiver_fails_closed_when_dispatch_unconfigured_or_unavailable(
+    monkeypatch,
+):
+    org = _make_org_with_gmail("Dispatch FailClosed Org")
+    org_id = str(org.pk)
+    agent_id = "agent-failclosed"
+    url = f"/agentcc/internal/connector-triggers/deliveries/{org_id}/{agent_id}"
+    payload = json.dumps(
+        {
+            "event": "new_email",
+            "connectorId": "gmail-personal",
+            "occurredAt": "2026-12-19T20:10:00Z",
+            "data": {"id": "msg-failclosed"},
+        }
+    ).encode("utf-8")
+    headers = _signed_headers(
+        org_id=org_id,
+        agent_id=agent_id,
+        subscription_id="sub-fc-1",
+        delivery_id="deliv-fc-1",
+        raw_body=payload,
+    )
+    client = Client()
+
+    # 1. Neither Omega EE nor a custom signal listener configured -> 503 fail closed.
+    monkeypatch.delenv("OMEGA_EE_INTERNAL_URL", raising=False)
+    monkeypatch.delenv("OMEGA_REMOTE_BASE_URL", raising=False)
+    monkeypatch.delenv("OMEGA_EE_INTERNAL_TOKEN", raising=False)
+    unconf = client.post(url, data=payload, content_type="application/json", **headers)
+    assert unconf.status_code == 503
+    assert unconf.json()["error"] == "dispatch_unconfigured"
+    assert deliveries.get_delivery(org_id, agent_id, "deliv-fc-1") is None
+
+    # 2. Omega EE URL set without internal token -> 503 fail closed.
+    ee_server, ee_calls = _start_mock_omega_ee([503, 201], run_id="run-ee-recovered-1")
+    ee_port = ee_server.server_address[1]
+    monkeypatch.setenv("OMEGA_EE_INTERNAL_URL", f"http://127.0.0.1:{ee_port}")
+    try:
+        no_tok = client.post(
+            url, data=payload, content_type="application/json", **headers
+        )
+        assert no_tok.status_code == 503
+        assert no_tok.json()["error"] == "dispatch_unconfigured"
+        assert len(ee_calls) == 0
+
+        # 3. Omega EE transient 503 -> 503 without caching acceptance, then retry succeeds.
+        monkeypatch.setenv("OMEGA_EE_INTERNAL_TOKEN", "ee-retry-token")
+        first = client.post(
+            url, data=payload, content_type="application/json", **headers
+        )
+        assert first.status_code == 503
+        assert first.json()["error"] == "dispatch_unavailable"
+        assert deliveries.get_delivery(org_id, agent_id, "deliv-fc-1") is None
+        assert len(ee_calls) == 1
+
+        second = client.post(
+            url, data=payload, content_type="application/json", **headers
+        )
+        assert second.status_code == 202
+        assert second.json()["duplicate"] is False
+        assert second.json()["runId"] == "run-ee-recovered-1"
+        assert len(ee_calls) == 2
+        assert deliveries.get_delivery(org_id, agent_id, "deliv-fc-1") is not None
+    finally:
+        ee_server.shutdown()
+        ee_server.server_close()
