@@ -3,12 +3,11 @@ import PropTypes from "prop-types";
 import { Box } from "@mui/material";
 import { alpha, useTheme } from "@mui/material/styles";
 import { answerText } from "../instantEvalAnswers";
-import { ANSWER_TYPES } from "../instantEvalPayloads";
 import { answerColor, problemAnswerColor } from "../results/answerColors";
-import { formatShare } from "./viz/askAnswers";
 import { answeredSplit } from "./askFilter";
 
-// A rail card's answers: the History cards' and the Always on cards'.
+// A rail card's answers bar: the History cards' and the Always on cards'.
+// The figure beside it is askFilter's topAnswer.
 
 /**
  * The first question's answers as a thin bar, with the rows Jev couldn't
@@ -79,21 +78,3 @@ SplitBar.propTypes = {
   // The rows a live run reads, for its not-yet-answered remainder.
   rows: PropTypes.number,
 };
-
-/**
- * The answer a card leads with: a Yes/No question's Yes count ("25 Yes");
- * a category question's top answer, as its share in the hub ("Refunds 34%")
- * and as its count on Observe.
- */
-export function topAnswer(item, counts, inHub = false) {
-  const split = answeredSplit(item, counts);
-  if (inHub && item.answerType !== ANSWER_TYPES.CATEGORY) {
-    const yes = split.labels.find((entry) => entry.label === "Yes");
-    if (yes) return `${yes.count.toLocaleString()} Yes`;
-  }
-  const top = [...split.labels].sort((a, b) => b.count - a.count)[0];
-  if (!top?.count) return "";
-  if (inHub && item.answerType === ANSWER_TYPES.CATEGORY)
-    return `${answerText(top.label)} ${formatShare(top.share)}`;
-  return `${top.count.toLocaleString()} ${answerText(top.label)}`;
-}

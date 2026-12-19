@@ -25,7 +25,8 @@ import {
   useLiveSplits,
   useLiveTaskCount,
 } from "../useInstantEval";
-import { SplitBar, topAnswer } from "./AskSplitBar";
+import { SplitBar } from "./AskSplitBar";
+import { topAnswer } from "./askFilter";
 
 // "Dec 12": the day a live question started answering.
 const startDay = (value) => {
@@ -36,7 +37,7 @@ const startDay = (value) => {
 };
 
 /** The Live badge's tooltip, worded as the design does. */
-export function liveTip(noun, count, createdAt) {
+function liveTip(noun, count, createdAt) {
   const day = startDay(createdAt);
   const since =
     count != null && day ? ` · ${count.toLocaleString()} since ${day}` : "";
