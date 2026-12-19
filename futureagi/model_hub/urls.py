@@ -108,6 +108,13 @@ from model_hub.views.dynamic_columns import (
     RerunOperationView,
 )
 from model_hub.views.eval_group import EvalGroupView
+from model_hub.views.composite_jury import (
+    CompositeJuryConfigView,
+    CompositeJuryReportView,
+)
+from model_hub.views.eval_agreement import EvalAgreementView
+from model_hub.views.eval_improve import EvalImproveView
+from model_hub.views.eval_version_impact import EvalVersionImpactView
 from model_hub.views.eval_runner import (
     CustomEvalTemplateCreateView,
     DatasetEvalStatsView,
@@ -261,6 +268,8 @@ from model_hub.views.separate_evals import (
     EvalPlayGroundFeedbackAPIView,
     EvalTemplateBulkDeleteView,
     EvalTemplateCreateV2View,
+    EvalTemplateExportView,
+    EvalTemplateImportView,
     EvalTemplateDetailView,
     EvalTemplateListChartsView,
     EvalTemplateListView,
@@ -1298,6 +1307,16 @@ urlpatterns = [
         name="eval-template-create-composite",
     ),
     path(
+        "eval-templates/<uuid:template_id>/export/",
+        EvalTemplateExportView.as_view(),
+        name="eval-template-export",
+    ),
+    path(
+        "eval-templates/import/",
+        EvalTemplateImportView.as_view(),
+        name="eval-template-import",
+    ),
+    path(
         "eval-templates/<uuid:template_id>/detail/",
         EvalTemplateDetailView.as_view(),
         name="eval-template-detail",
@@ -1328,6 +1347,11 @@ urlpatterns = [
         name="eval-template-version-restore",
     ),
     path(
+        "eval-templates/<uuid:template_id>/versions/<str:version>/preview/",
+        EvalVersionImpactView.as_view(),
+        name="eval-template-version-impact",
+    ),
+    path(
         "eval-templates/<uuid:template_id>/usage/",
         EvalUsageStatsView.as_view(),
         name="eval-template-usage",
@@ -1356,6 +1380,26 @@ urlpatterns = [
         "eval-templates/composite/execute-adhoc/",
         CompositeEvalAdhocExecuteView.as_view(),
         name="eval-template-composite-execute-adhoc",
+    ),
+    path(
+        "eval-templates/<uuid:template_id>/composite/jury/config/",
+        CompositeJuryConfigView.as_view(),
+        name="eval-template-composite-jury-config",
+    ),
+    path(
+        "eval-templates/<uuid:template_id>/composite/jury/",
+        CompositeJuryReportView.as_view(),
+        name="eval-template-composite-jury-report",
+    ),
+    path(
+        "eval-templates/<uuid:template_id>/agreement/",
+        EvalAgreementView.as_view(),
+        name="eval-agreement",
+    ),
+    path(
+        "eval-templates/<uuid:template_id>/improve/",
+        EvalImproveView.as_view(),
+        name="eval-improve",
     ),
     path(
         "eval-templates/<uuid:template_id>/ground-truth/",
