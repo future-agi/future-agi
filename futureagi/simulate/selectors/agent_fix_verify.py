@@ -277,10 +277,13 @@ def _prior_verify_held_back_keys(source_run: HostedHarnessJob) -> list[str] | No
 
     Returns ``None`` when no prior verify-change run exists for ``source_run``.
     """
+    source_run_id = getattr(source_run, "id", None)
+    if source_run_id is None:
+        return None
     prior_request = (
         AgentFixRun.no_workspace_objects.filter(
             VERIFY_CHANGE_Q,
-            source_run=source_run,
+            source_run_id=source_run_id,
         )
         .order_by("created_at", "id")
         .values_list("request", flat=True)
@@ -335,6 +338,10 @@ def compute_verify_split(source_run: HostedHarnessJob) -> VerifySplit:
             )
             if in_most_trials.get(key) is True
         ]
+    elif not any(in_most_trials.get(key) is True for key in target_keys):
+        # No target scenario passed a majority of baseline trials, so none can be
+        # held back; skip prior-run and environment history lookups.
+        held_back = []
     else:
         prior_held_back = _prior_verify_held_back_keys(source_run)
         if prior_held_back is not None:
@@ -344,8 +351,13 @@ def compute_verify_split(source_run: HostedHarnessJob) -> VerifySplit:
                 if key in target_set and in_most_trials.get(key) is True
             ]
         else:
-            environment = source_run.environment
-            history = environment_split_history(source_run.environment_id)
+            environment = getattr(source_run, "environment", None)
+            environment_id = getattr(source_run, "environment_id", None)
+            history = (
+                environment_split_history(environment_id)
+                if environment_id is not None
+                else SplitHistory(held=frozenset(), searched=frozenset())
+            )
             chosen = preview_held_back(environment) if environment is not None else None
             chosen_seen: frozenset[str] = (
                 frozenset(chosen.seen_keys) | frozenset(chosen.read_keys)
