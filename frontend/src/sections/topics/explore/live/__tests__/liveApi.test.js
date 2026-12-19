@@ -1,7 +1,7 @@
 import React from "react";
 import { renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("src/utils/axios", () => ({
   default: { get: vi.fn(), post: vi.fn() },
@@ -15,7 +15,7 @@ vi.mock("../../api/configApi", () => ({
 vi.mock("../liveCohort", () => ({ cohortCacheParams: (params) => params }));
 
 import axios from "src/utils/axios";
-import { useLiveRead } from "../liveApi";
+import { SORTING_POLL_MS, useLiveRead } from "../liveApi";
 
 function wrapper({ children }) {
   const client = new QueryClient();
@@ -59,6 +59,38 @@ describe("useLiveRead freshness", () => {
     );
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(result.current.isStale).toBe(false);
+  });
+});
+
+// A topic just added kept "Sorting" on its row after the server had
+// finished: the list was not read again until a reload.
+describe("the Topics list while a topic sorts in", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("reads the list again until no topic is sorting", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const list = (sorting) =>
+      Promise.resolve({
+        data: { status: true, result: { topics: [{ id: "t1", sorting }] } },
+      });
+    vi.mocked(axios.get)
+      .mockReturnValueOnce(list({ done: 0, total: 0, pct: 0 }))
+      .mockReturnValue(list(null));
+    const { result } = renderHook(
+      () => useLiveRead("overview", { project_id: "p1" }),
+      { wrapper },
+    );
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    await vi.advanceTimersByTimeAsync(SORTING_POLL_MS + 100);
+    await waitFor(() => expect(axios.get).toHaveBeenCalledTimes(2));
+    await waitFor(() =>
+      expect(result.current.data.topics[0].sorting).toBeNull(),
+    );
+    // Nothing sorts any more: no further reads.
+    await vi.advanceTimersByTimeAsync(3 * SORTING_POLL_MS);
+    expect(axios.get).toHaveBeenCalledTimes(2);
   });
 });
 

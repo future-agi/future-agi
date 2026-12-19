@@ -24,6 +24,8 @@ const terminal = new Set([400, 401, 402, 403, 404, 409, 422, 429]);
 // still sorting) is stale at once, so opening the view again reads it again
 // instead of showing the old answer.
 const DRAWN = ["ok", "weak"];
+// How often the Topics list reads again while a topic sorts in.
+export const SORTING_POLL_MS = 4000;
 
 export async function readLiveTopics(kind, parameters, signal) {
   const { view, ...params } = parameters;
@@ -102,6 +104,16 @@ export function useLiveRead(kind, params, enabled = true) {
         query.state.dataUpdateCount < 24
       )
         return 5000;
+      // A topic just added sorts its last 30 days in: the list reads again
+      // every few seconds until none is sorting (as the backfill polls the
+      // config), so its row turns into counts, or "Couldn't sort", without
+      // a reload. A sort that never finishes stops being polled.
+      if (
+        kind === "overview" &&
+        (query.state.data?.topics ?? []).some((topic) => topic?.sorting) &&
+        query.state.dataUpdateCount < 60
+      )
+        return SORTING_POLL_MS;
       return false;
     },
     meta: { errorHandled: true },
