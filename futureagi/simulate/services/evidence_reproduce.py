@@ -689,7 +689,7 @@ def _cancel_run_safe(run_id: str) -> None:
 def _cancel_active_reproduce_runs(evidence_import_id: str) -> None:
     """Cancel any non-terminal reproduce runs for an import that no longer needs them."""
     runs = EvidenceReproduceRun.no_workspace_objects.filter(
-        evidence_import_id=evidence_import_id
+        evidence_import__id=evidence_import_id
     ).select_related("run")
     for repro_run in runs:
         if repro_run.run.state not in _TERMINAL_STATES:
