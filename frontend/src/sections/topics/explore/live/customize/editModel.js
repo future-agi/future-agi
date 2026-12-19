@@ -244,13 +244,16 @@ const timeOf = (at) => (at ? Date.parse(at) : NaN);
  * time order even where a number was used twice. Changes that keep the
  * version (a new order) join the version they were made on. The current
  * version leads, even when the nightly run made it; the first list Topics
- * made (`history.first`) ends it. Changes older than that first list were
- * made on a list Topics has since made again, so they are left out.
+ * made (`history.first`) ends it. Changes older than that first list, or
+ * numbered past the current version, were made on a list Topics has since
+ * made again, so they are left out.
  */
 export function historyVersions(history, userId = null) {
   const first = history?.first ?? null;
   const since = timeOf(first?.at);
-  const kept = (edit) => !(timeOf(edit.at) < since);
+  const top = Number.isFinite(history?.version) ? history.version : Infinity;
+  const kept = (edit) =>
+    !(timeOf(edit.at) < since) && !(edit.taxonomy_version > top);
   const edits = (history?.edits ?? []).filter(kept);
   const byId = new Map(edits.map((edit) => [String(edit.id), edit]));
   const versions = [];

@@ -281,6 +281,19 @@ describe("topic list history", () => {
       ],
     });
   });
+  it("leaves out changes numbered past the current version", () => {
+    const versions = historyVersions({
+      version: 1,
+      edits: [edit("rename", 7, { from: "A", name: "B" })],
+    });
+    expect(versions).toEqual([
+      expect.objectContaining({
+        version: 1,
+        current: true,
+        changes: ["Updated by the nightly run"],
+      }),
+    ]);
+  });
   it("keeps time order where a version number comes back", () => {
     const at = (op, version, time) => ({
       ...edit(op, version, { from: "A", name: op }),
