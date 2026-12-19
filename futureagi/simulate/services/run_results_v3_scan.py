@@ -37,6 +37,7 @@ from simulate.services.harness_scenarios import (
     member_key,
 )
 from simulate.services.run_reliability_v3 import (
+    HOSTED_INFRA_ERROR_OUTCOME,
     ScenarioCounts,
     TrialPass,
     run_ended,
@@ -1402,6 +1403,9 @@ def scan_run_verdicts(
     by_scenario: dict[uuid.UUID, dict[str, list[str]]] = defaultdict(
         lambda: defaultdict(list)
     )
+    by_scenario_verdict: dict[uuid.UUID, dict[str, list[str]]] = defaultdict(
+        lambda: defaultdict(list)
+    )
     all_outcomes: dict[uuid.UUID, Counter[str]] = defaultdict(Counter)
     env_errors: dict[uuid.UUID, int] = defaultdict(int)
 
@@ -1485,12 +1489,13 @@ def scan_run_verdicts(
                     withheld=bool(withheld),
                 )
                 all_outcomes[exec_uuid][outcome] += 1
-                if (
+                is_hosted_infra_error = (
                     hosted
                     and outcome == "error"
                     and harness_status in _HARNESS_ERROR
                     and failure_domain != "agent"
-                ):
+                )
+                if is_hosted_infra_error:
                     env_errors[exec_uuid] += 1
                 if start_state in _NOT_COMPARABLE_STATES:
                     excluded_not_comparable[exec_uuid] += 1
@@ -1508,11 +1513,15 @@ def scan_run_verdicts(
                 else:
                     ref = str(call_id)
                 by_scenario[exec_uuid][ref].append(outcome)
+                by_scenario_verdict[exec_uuid][ref].append(
+                    HOSTED_INFRA_ERROR_OUTCOME if is_hosted_infra_error else outcome
+                )
 
     rollups: dict[Any, RunVerdictRollup] = {}
     for exec_uuid, execution in exec_by_uuid.items():
         ended = run_ended(execution)
         scenarios_map = dict(by_scenario.get(exec_uuid) or {})
+        verdict_map = by_scenario_verdict.get(exec_uuid) or {}
         outcomes_counter = all_outcomes.get(exec_uuid) or Counter()
         passed_count = outcomes_counter["passed"]
         graded_failed = outcomes_counter["failed"] + max(
@@ -1526,7 +1535,7 @@ def scan_run_verdicts(
             ),
             "scenario_outcomes": scenarios_map,
             "scenario_counts": scenario_counts(
-                scenario_result(one, ended=ended) for one in scenarios_map.values()
+                scenario_result(one, ended=ended) for one in verdict_map.values()
             ),
             "graded_passed": passed_count,
             "graded_measured": measured,

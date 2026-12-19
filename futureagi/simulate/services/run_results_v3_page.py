@@ -40,6 +40,7 @@ from simulate.services.run_reliability_v3 import (
     scenario_rollup,
     scenario_trials,
     trial_number,
+    verdict_outcome_for_row,
 )
 from simulate.services.run_results_v3 import (
     CALL_ROW_FIELDS,
@@ -1022,6 +1023,7 @@ def scenario_page(
                         for row in rows
                     ),
                     ended=ended,
+                    verdict_outcomes=[verdict_outcome_for_row(row) for row in rows],
                 ),
                 "metrics": {
                     name: _average([row[field] for row in rows])

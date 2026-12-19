@@ -10,6 +10,10 @@ import pytest
 from simulate.models import RunTest, Scenarios, TestExecution
 from simulate.models.test_execution import CallExecution
 from simulate.services import run_results_v3_page
+from simulate.services.run_reliability_v3 import (
+    run_verdicts_cache_shape,
+    scenarios_cache_shape,
+)
 from simulate.services.run_results_v3_page import (
     GRADING_RULES_VERSION,
     RUN_SUMMARY_SHAPE,
@@ -20,7 +24,15 @@ from simulate.services.run_results_v3_page import (
 
 
 @pytest.mark.parametrize(
-    "shape", [RUN_SUMMARY_SHAPE, RUN_VERDICTS_SHAPE, TRIALS_SHAPE, SCENARIOS_SHAPE]
+    "shape",
+    [
+        RUN_SUMMARY_SHAPE,
+        RUN_VERDICTS_SHAPE,
+        TRIALS_SHAPE,
+        SCENARIOS_SHAPE,
+        run_verdicts_cache_shape(),
+        scenarios_cache_shape(),
+    ],
 )
 def test_each_graded_shape_ends_with_the_grading_rules_version(shape):
     assert shape.endswith(GRADING_RULES_VERSION)
@@ -74,10 +86,10 @@ def test_run_page_and_list_readers_cache_under_the_shared_grading_shapes(
         lambda: run_results_v3_page.run_outcome_summaries(executions)
     ) == {RUN_SUMMARY_SHAPE}
     assert _shapes_read_by(lambda: run_verdict_summaries(executions)) == {
-        RUN_VERDICTS_SHAPE
+        run_verdicts_cache_shape()
     }
     assert _shapes_read_by(lambda: trial_passes(executions)) == {TRIALS_SHAPE}
     trials = trial_passes(executions)
     assert _shapes_read_by(lambda: scenario_summaries(executions, trials)) == {
-        SCENARIOS_SHAPE
+        scenarios_cache_shape()
     }

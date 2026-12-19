@@ -137,9 +137,9 @@ def test_pass_hat_metrics_leave_inconclusive_trials_out():
         ("pass-error", "Pass plus error", "passed"),
         ("pass-error", "Pass plus error", "passed"),
         ("pass-error", "Pass plus error", "error"),
-        ("all-error", "All error", "error"),
+        ("all-error", "All error", "error", "infra_crash"),
         ("all-error", "All error", "inconclusive"),
-        ("all-error", "All error", "error"),
+        ("all-error", "All error", "error", "infra_crash"),
     ]
 
     result = _reliability(calls, trials=3)

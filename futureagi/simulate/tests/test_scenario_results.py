@@ -21,6 +21,7 @@ from simulate.models import (
 )
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.services.run_reliability_v3 import (
+    HOSTED_INFRA_ERROR_OUTCOME,
     majority_passed,
     scenario_result,
     scenario_scores,
@@ -99,7 +100,8 @@ def _scenarios(client, run, **params: Any) -> dict[str, Any]:
         (["passed", "failed", "passed"], "flaky"),
         (["failed", "failed"], "failed"),
         (["failed", "error"], "failed"),
-        (["error", "no_score"], "not_scored"),
+        (["error", "no_score"], "failed"),
+        ([HOSTED_INFRA_ERROR_OUTCOME, "no_score"], "not_scored"),
         ([], "not_scored"),
         # An errored, unscored or not comparable trial next to passes is not a pass.
         (["passed", "passed", "error"], "flaky"),
@@ -109,7 +111,11 @@ def _scenarios(client, run, **params: Any) -> dict[str, Any]:
         # One trial, as every run before trials: never flaky.
         (["passed"], "passed"),
         (["failed"], "failed"),
-        (["error"], "not_scored"),
+        (["error"], "failed"),
+        ([HOSTED_INFRA_ERROR_OUTCOME], "not_scored"),
+        (["inconclusive"], "not_scored"),
+        (["cancelled"], "not_scored"),
+        (["no_score"], "not_scored"),
         # A trial still queued or in progress leaves the scenario running.
         (["passed", "in_progress"], "running"),
         (["failed", "queued"], "running"),
