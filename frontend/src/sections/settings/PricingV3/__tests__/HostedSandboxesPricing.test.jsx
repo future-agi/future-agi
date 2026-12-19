@@ -95,7 +95,9 @@ describe("Unified Master Pricing V2 constants", () => {
       maxConcurrentSandboxes: 10000,
       traceRetentionDays: 365,
     });
-    expect(UNIFIED_PLANS.enterprise.billingNote).not.toMatch(/30,?000|30K\/yr/i);
+    expect(UNIFIED_PLANS.enterprise.billingNote).not.toMatch(
+      /30,?000|30K\/yr/i,
+    );
     expect(SECURITY_PACK_ADDON.monthlyFeeUsd).toBe(250);
 
     expect(HOSTED_SANDBOX_DIMENSIONS).toHaveLength(4);
@@ -205,7 +207,6 @@ describe("Unified Master Pricing V2 constants", () => {
     expect(estimateSandboxSizeHourlyUsd(2, 4096)).toBe(0.156);
     expect(estimateSandboxSizeHourlyUsd(0.5, 1024)).toBe(0.039);
   });
-
 });
 
 describe("estimateMonthlySpend pure math", () => {
@@ -301,8 +302,12 @@ describe("HostedSandboxesPricingSection tabbed rate card", () => {
 
     // Tab 1: Sandboxes & GPUs (default)
     const sandboxPanel = screen.getByTestId("rate-tab-panel-sandboxes");
-    expect(within(sandboxPanel).getByText("$0.048 / vCPU-hour")).toBeInTheDocument();
-    expect(within(sandboxPanel).getByText("$0.015 / GiB-hour")).toBeInTheDocument();
+    expect(
+      within(sandboxPanel).getByText("$0.048 / vCPU-hour"),
+    ).toBeInTheDocument();
+    expect(
+      within(sandboxPanel).getByText("$0.015 / GiB-hour"),
+    ).toBeInTheDocument();
     expect(within(sandboxPanel).getByText("$0.50 / hr")).toBeInTheDocument();
     expect(within(sandboxPanel).getByText("$3.49 / hr")).toBeInTheDocument();
     expect(within(sandboxPanel).getByText("$6.49 / hr")).toBeInTheDocument();
@@ -357,15 +362,13 @@ describe("HostedSandboxesPricingSection tabbed rate card", () => {
     expect(within(observePanel).getByText("$0.50 / 1K")).toBeInTheDocument();
     expect(within(observePanel).getByText("$1.00 / 1K")).toBeInTheDocument();
     expect(
-      within(observePanel).getByText("$0.25 / $0.20 per min"),
+      within(observePanel).getByText("Sandbox + model credits"),
     ).toBeInTheDocument();
     expect(within(observePanel).getByText("Provider list")).toBeInTheDocument();
     expect(observePanel.textContent).not.toMatch(/\+20%|10% of list|10% BYOK/i);
     expect(within(observePanel).getByText("$0 / run")).toBeInTheDocument();
     expect(
-      within(observePanel).getByText(
-        "Team 30→90d · Business 90d→1yr at $0.20",
-      ),
+      within(observePanel).getByText("Team 30→90d · Business 90d→1yr at $0.20"),
     ).toBeInTheDocument();
   });
 });

@@ -3757,6 +3757,17 @@
             "type": "string",
             "format": "uuid"
           },
+          "bookmarked": {
+            "anyOf": [
+              {
+                "type": "boolean",
+                "description": "true lists only traces bookmarked in the project, false only non-bookmarked traces; omit for all traces."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "filters": {
             "type": "string",
             "default": "[]",
@@ -3830,6 +3841,7 @@
             "project_id",
             "project_version_id",
             "session_id",
+            "bookmarked",
             "filters",
             "page_number",
             "page_size",

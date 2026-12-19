@@ -46,6 +46,7 @@ from simulate.services.harness_usage import (
     provisional_sim_usd,
     provisional_sim_usd_batch,
     sandbox_compute_usd,
+    voice_simulation_pricing_unit_usd,
     workspace_max_run_credits,
 )
 from simulate.services.hosted_harness import (
@@ -118,7 +119,10 @@ def estimate_run(
         else None
     )
     try:
-        unit_usd = dimension_unit_usd(dimension, org_id=env_org_id)
+        if voice:
+            unit_usd = voice_simulation_pricing_unit_usd(org_id=env_org_id)
+        else:
+            unit_usd = dimension_unit_usd(dimension, org_id=env_org_id)
     except Exception:
         logger.exception(
             "run_estimate_price_lookup_failed environment_id=%s dimension=%s",
