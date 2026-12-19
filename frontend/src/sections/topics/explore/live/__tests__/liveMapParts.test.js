@@ -466,6 +466,24 @@ describe("labels and marks", () => {
     expect(moveRings([{ points }], [])).toEqual([]);
   });
 
+  // A few loose dots never stretch a merge's ring over the map: it holds
+  // the dots' core, at most half again the group's halo.
+  it("sizes a move's ring from its dots' core, within the group's halo", () => {
+    const core = Array.from({ length: 9 }, (_, i) => ({
+      id: `d${i}`,
+      x: 100 + (i % 3) * 4,
+      y: 100 + Math.floor(i / 3) * 4,
+    }));
+    const points = [...core, { id: "loose", x: 400, y: 100 }];
+    const into = { id: "reschedule", name: "Reschedule" };
+    const moves = [{ ids: new Set(points.map((p) => p.id)), into }];
+    const [ring] = moveRings([{ points, radius: 12 }], moves);
+    expect(ring.r).toBeLessThanOrEqual(12 * 1.5 + 6);
+    const [wide] = moveRings([{ points, radius: 500 }], moves);
+    // Without a halo to bound it, the core still leaves the loose dot out.
+    expect(wide.r).toBeLessThan(400 - 100);
+  });
+
   // SPEC-v9-map §6: a suggestion merged or ignored here stops being an
   // island at once; its dots stay, as Other.
   it("draws a suggestion decided on the map as Other at once", () => {

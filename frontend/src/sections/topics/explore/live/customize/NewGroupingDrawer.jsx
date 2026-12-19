@@ -270,11 +270,7 @@ export default function NewGroupingDrawer({
       </Typography>
     );
   else if (previewError || preview.data?.status === "failed")
-    shown = (
-      <Alert severity="warning">
-        {previewError || failedText}
-      </Alert>
-    );
+    shown = <Alert severity="warning">{previewError || failedText}</Alert>;
   else if (running)
     shown = (
       <Stack gap={1} role="status">

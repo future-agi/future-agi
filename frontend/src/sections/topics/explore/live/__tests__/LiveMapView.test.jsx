@@ -43,9 +43,15 @@ vi.mock("notistack", () => ({
   enqueueSnackbar: vi.fn(),
   closeSnackbar: vi.fn(),
 }));
-const reads = vi.hoisted(() => ({ map: null }));
+const reads = vi.hoisted(() => ({ map: null, error: null, refetch: () => {} }));
 vi.mock("../liveApi", () => ({
-  useLiveRead: () => ({ data: reads.map, isLoading: false, isError: false }),
+  useLiveRead: () => ({
+    data: reads.map,
+    isLoading: false,
+    isError: Boolean(reads.error),
+    error: reads.error,
+    refetch: reads.refetch,
+  }),
 }));
 // The map's explain read: each test says what the server answers.
 const explained = vi.hoisted(() => ({ data: null, asked: [] }));
@@ -372,6 +378,33 @@ describe("live conversation map", () => {
     // A sorted topic the map has no dots for leaves the section out.
     view.rerender(page(false));
     expect(screen.queryByText("Map of this topic")).toBeNull();
+  });
+
+  it("says why the topic's map could not be drawn, with Refresh", () => {
+    const refetch = vi.fn();
+    reads.error = { message: "The map is still being built." };
+    reads.refetch = refetch;
+    render(
+      <MemoryRouter>
+        <ThemeProvider theme={theme}>
+          <TopicMap
+            projectId="p1"
+            lens="want"
+            topicId="t1"
+            range={{ end: "2026-12-14T00:00:00Z" }}
+          />
+        </ThemeProvider>
+      </MemoryRouter>,
+    );
+    expect(screen.getByText("Map of this topic")).toBeVisible();
+    expect(
+      screen.getByText(
+        "The map could not be drawn: the map is still being built.",
+      ),
+    ).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    expect(refetch).toHaveBeenCalled();
+    reads.error = null;
   });
 
   it("leaves the topic's map out for a grouping of the project's own", () => {
@@ -1027,6 +1060,16 @@ describe("a group's panel and a selection", () => {
         }),
       ),
     );
+    // Merged away, the group reads as its target while the merge is
+    // pending: its panel closes and its own label leaves the map.
+    await vi.waitFor(() =>
+      expect(
+        screen.queryByRole("complementary", { name: "Cluster details" }),
+      ).toBeNull(),
+    );
+    expect(
+      screen.queryByRole("button", { name: "Refunds, 12,480 sessions" }),
+    ).toBeNull();
   });
 
   it("names a selection as a new topic seeded by its units", async () => {

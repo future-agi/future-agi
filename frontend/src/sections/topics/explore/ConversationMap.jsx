@@ -1297,11 +1297,17 @@ export function MapView({
         else next.delete(id);
         return next;
       }),
-    onMoved: (move, on) =>
+    onMoved: (move, on) => {
       setMoves((now) => {
         const rest = now.filter((m) => m.key !== move.key);
         return on ? [...rest, move] : rest;
-      }),
+      });
+      // A group merged away closes its panel: it reads as its target now.
+      if (on && move.group && selection.id === move.group) {
+        setSelection({});
+        setPanelLobe(null);
+      }
+    },
     onSelect: selectLive,
   });
   const colorOfGroup = (group) =>

@@ -277,9 +277,8 @@ def test_a_grouping_preview_with_no_model_to_read_it_fails_at_once(
         "setup_refusal",
         lambda: llm.InsightModelSetupError("needs a license", llm.LICENSE),
     )
-    TopicConfig.objects.update_or_create(
-        project=observe_project, defaults={"basic_only": False}
-    )
+    if not TopicConfig.objects.filter(project=observe_project).update(basic_only=False):
+        TopicConfig.objects.create(project=observe_project)
 
     response = auth_client.post(
         GROUPS,

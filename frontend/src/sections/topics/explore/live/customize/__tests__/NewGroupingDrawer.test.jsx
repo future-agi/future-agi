@@ -196,7 +196,8 @@ describe("New grouping", () => {
       data: {
         status: "failed",
         error_code: "no_model",
-        error: "The preview needs a model, and this deployment can't reach one.",
+        error:
+          "The preview needs a model, and this deployment can't reach one.",
         topics: [],
       },
     };

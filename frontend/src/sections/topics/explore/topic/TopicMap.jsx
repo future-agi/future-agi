@@ -1,9 +1,18 @@
 import React, { useMemo } from "react";
 import PropTypes from "prop-types";
 import { useLocation, useNavigate } from "react-router-dom";
-import { Box, Skeleton, Stack, Tooltip, Typography } from "@mui/material";
+import {
+  Alert,
+  Box,
+  Button,
+  Skeleton,
+  Stack,
+  Tooltip,
+  Typography,
+} from "@mui/material";
 import { paths } from "src/routes/paths";
 import { formatCount } from "src/sections/projects/Insights/insightsFormat";
+import { errorMessage } from "../api/configApi";
 import { useLiveRead } from "../live/liveApi";
 import { MapView } from "../ConversationMap";
 import { semanticCloud } from "../conversationLayout";
@@ -11,6 +20,14 @@ import { panel, titleStyle } from "../TopicAttention";
 
 const DAY = 86400000;
 const BUILT_IN = ["want", "short", "feel"];
+
+/** Why the map read failed: the server's words, else that it did not load. */
+function mapFailure(error) {
+  const said = errorMessage(error, "");
+  const reason = said.trim().replace(/[.\s]+$/, "");
+  if (reason) return `${reason.charAt(0).toLowerCase()}${reason.slice(1)}.`;
+  return "the map data did not load.";
+}
 
 /**
  * "Map of this topic", after the topic's conversations: the topic's dots by
@@ -53,7 +70,30 @@ export default function TopicMap({
   );
   const payload = read.data;
   const model = useMemo(() => semanticCloud(payload, 7), [payload]);
-  if (!builtIn || read.isError) return null;
+  if (!builtIn) return null;
+  // A read that failed says so where the map goes, with why and Refresh.
+  if (read.isError)
+    return (
+      <Stack component="section" aria-label="Map of this topic" spacing={1}>
+        <Typography component="h3" sx={{ ...titleStyle, alignSelf: "start" }}>
+          Map of this topic
+        </Typography>
+        <Alert
+          severity="warning"
+          action={
+            <Button
+              color="inherit"
+              size="small"
+              onClick={() => read.refetch()}
+            >
+              Refresh
+            </Button>
+          }
+        >
+          {`The map could not be drawn: ${mapFailure(read.error)}`}
+        </Alert>
+      </Stack>
+    );
   const meta = payload?.meta ?? {};
   // A project with no map (nothing laid out) leaves the section out, and so
   // does a topic the map has no dots for unless it is still being sorted.

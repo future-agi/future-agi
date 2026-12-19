@@ -280,6 +280,9 @@ export function useMapHandoffs({
       key: `move:${topic.id}:${target.id}`,
       ids: new Set(points.map((p) => p.id)),
       into: { id: target.topic_id ?? target.id, name: target.name },
+      // The group merged away: drawn as its target until the map catches
+      // up, and its panel closes.
+      group: topic.id,
     };
     // A real merge rings the group's dots, moving into the target, until
     // the map's own read catches up.
