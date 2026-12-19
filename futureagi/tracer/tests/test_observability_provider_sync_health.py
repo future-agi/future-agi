@@ -1,0 +1,426 @@
+"""Tests for voice observability provider sync health, backoff, and serializer visibility."""
+
+from __future__ import annotations
+
+import uuid
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+import pytest
+import requests
+
+from tracer.models.observability_provider import ObservabilityProvider, ProviderChoices
+from tracer.models.project import Project
+from tracer.serializers.observability_provider import ObservabilityProviderSerializer
+from tracer.services.observability_providers import (
+    ObservabilityService,
+    VapiConfigurationError,
+)
+from tracer.utils import observability_provider as provider_utils
+
+
+class _FakeRows:
+    """In-memory CAS stub matching ObservabilityProvider.all_objects.using().filter()."""
+
+    def __init__(self, store: dict[str, dict]) -> None:
+        self._store = store
+        self._expected = None
+        self._id = None
+
+    def using(self, alias: str) -> _FakeRows:
+        return self
+
+    def filter(self, **kwargs) -> _FakeRows:
+        clone = _FakeRows(self._store)
+        clone._id = kwargs.get("id", self._id)
+        clone._expected = kwargs.get("poll_state", self._expected)
+        return clone
+
+    def values_list(self, field: str) -> _FakeRows:
+        return self
+
+    def first(self):
+        key = str(self._id)
+        if key not in self._store:
+            return None
+        return (self._store[key],)
+
+    def update(self, **kwargs) -> int:
+        key = str(self._id)
+        if key not in self._store:
+            return 0
+        if self._expected is not None and self._store[key] != self._expected:
+            return 0
+        self._store[key] = kwargs["poll_state"]
+        return 1
+
+
+def test_record_sync_error_increments_failures_and_sets_exponential_backoff(
+    monkeypatch,
+):
+    provider_id = uuid.uuid4()
+    store = {str(provider_id): {"retell": {"watermark": "2026-12-01T00:00:00Z"}}}
+    monkeypatch.setattr(
+        provider_utils,
+        "ObservabilityProvider",
+        SimpleNamespace(all_objects=_FakeRows(store)),
+    )
+
+    t0 = datetime(2026, 12, 19, 12, 0, 0, tzinfo=UTC)
+    provider = SimpleNamespace(id=provider_id, poll_state=store[str(provider_id)])
+
+    h1 = provider_utils._record_provider_sync_error(provider, "auth_failed", now=t0)
+    assert h1["status"] == "error"
+    assert h1["last_error_code"] == "auth_failed"
+    assert h1["consecutive_failures"] == 1
+    assert h1["next_retry_at"] is None
+    assert store[str(provider_id)]["retell"] == {"watermark": "2026-12-01T00:00:00Z"}
+
+    provider.poll_state = store[str(provider_id)]
+    h2 = provider_utils._record_provider_sync_error(
+        provider, "auth_failed", now=t0 + timedelta(minutes=5)
+    )
+    assert h2["consecutive_failures"] == 2
+    assert h2["next_retry_at"] is None
+
+    provider.poll_state = store[str(provider_id)]
+    t3 = t0 + timedelta(minutes=10)
+    h3 = provider_utils._record_provider_sync_error(provider, "auth_failed", now=t3)
+    assert h3["consecutive_failures"] == 3
+    assert (
+        h3["next_retry_at"]
+        == (t3 + provider_utils.PROVIDER_ERROR_BACKOFF_BASE).isoformat()
+    )
+
+    provider.poll_state = store[str(provider_id)]
+    t4 = t3 + timedelta(minutes=15)
+    h4 = provider_utils._record_provider_sync_error(provider, "auth_failed", now=t4)
+    assert h4["consecutive_failures"] == 4
+    assert (
+        h4["next_retry_at"]
+        == (t4 + provider_utils.PROVIDER_ERROR_BACKOFF_BASE * 2).isoformat()
+    )
+
+
+def test_record_sync_success_resets_error_and_backoff_preserving_retell_state(
+    monkeypatch,
+):
+    provider_id = uuid.uuid4()
+    t0 = datetime(2026, 12, 19, 12, 0, 0, tzinfo=UTC)
+    store = {
+        str(provider_id): {
+            "retell": {"cursor": "abc"},
+            "sync_health": {
+                "status": "error",
+                "last_error_code": "auth_failed",
+                "last_error_at": t0.isoformat(),
+                "last_success_at": None,
+                "consecutive_failures": 5,
+                "next_retry_at": (t0 + timedelta(hours=1)).isoformat(),
+            },
+        }
+    }
+    monkeypatch.setattr(
+        provider_utils,
+        "ObservabilityProvider",
+        SimpleNamespace(all_objects=_FakeRows(store)),
+    )
+
+    provider = SimpleNamespace(id=provider_id, poll_state=store[str(provider_id)])
+    t1 = t0 + timedelta(hours=2)
+    health = provider_utils._record_provider_sync_success(provider, now=t1)
+
+    assert health["status"] == "ok"
+    assert health["last_error_code"] is None
+    assert health["consecutive_failures"] == 0
+    assert health["next_retry_at"] is None
+    assert health["last_success_at"] == t1.isoformat()
+    assert store[str(provider_id)]["retell"] == {"cursor": "abc"}
+
+
+def test_is_sync_health_in_backoff_respects_window_and_legacy_rows():
+    now = datetime(2026, 12, 19, 12, 0, 0, tzinfo=UTC)
+    assert (
+        provider_utils._is_sync_health_in_backoff(
+            SimpleNamespace(poll_state={}), now=now
+        )
+        is False
+    )
+    assert (
+        provider_utils._is_sync_health_in_backoff(
+            SimpleNamespace(poll_state=None), now=now
+        )
+        is False
+    )
+    assert (
+        provider_utils._is_sync_health_in_backoff(
+            SimpleNamespace(
+                poll_state={"sync_health": {"next_retry_at": "not-a-date"}}
+            ),
+            now=now,
+        )
+        is False
+    )
+
+    future = (now + timedelta(minutes=10)).isoformat()
+    past = (now - timedelta(minutes=1)).isoformat()
+    assert (
+        provider_utils._is_sync_health_in_backoff(
+            SimpleNamespace(poll_state={"sync_health": {"next_retry_at": future}}),
+            now=now,
+        )
+        is True
+    )
+    assert (
+        provider_utils._is_sync_health_in_backoff(
+            SimpleNamespace(poll_state={"sync_health": {"next_retry_at": past}}),
+            now=now,
+        )
+        is False
+    )
+
+
+def test_fetch_logs_skips_scheduled_poll_in_backoff_but_allows_manual_run(monkeypatch):
+    provider_id = uuid.uuid4()
+    now = datetime(2026, 12, 19, 12, 0, 0, tzinfo=UTC)
+    provider = SimpleNamespace(
+        id=provider_id,
+        provider=ProviderChoices.VAPI,
+        poll_state={
+            "sync_health": {
+                "status": "error",
+                "last_error_code": "auth_failed",
+                "consecutive_failures": 4,
+                "next_retry_at": (now + timedelta(minutes=20)).isoformat(),
+            }
+        },
+    )
+
+    monkeypatch.setattr(
+        "tracer.services.collector_ingest.collector_grants_enabled",
+        lambda: True,
+    )
+    monkeypatch.setattr(
+        provider_utils,
+        "ObservabilityProvider",
+        SimpleNamespace(
+            objects=SimpleNamespace(get=lambda id: provider),
+            DoesNotExist=ObservabilityProvider.DoesNotExist,
+        ),
+    )
+    monkeypatch.setattr(provider_utils.timezone, "now", lambda: now)
+
+    polled = []
+    monkeypatch.setattr(
+        provider_utils,
+        "_poll_other_provider",
+        lambda p, **kw: polled.append(p.id) or "OK",
+    )
+
+    # Scheduled poll skips while in backoff
+    assert (
+        provider_utils.fetch_logs_for_provider(
+            provider_id, scheduled=True, start_time=None, end_time=None
+        )
+        is None
+    )
+    assert polled == []
+
+    # Manual run (explicit bounds) bypasses backoff
+    res = provider_utils.fetch_logs_for_provider(
+        provider_id,
+        scheduled=False,
+        start_time=now - timedelta(hours=1),
+        end_time=now,
+    )
+    assert res == "OK"
+    assert polled == [provider_id]
+
+
+def test_fetch_logs_records_sync_errors_for_vapi_auth_config_and_missing_key(
+    monkeypatch,
+):
+    provider_id = uuid.uuid4()
+    now = datetime(2026, 12, 19, 12, 0, 0, tzinfo=UTC)
+    provider = SimpleNamespace(
+        id=provider_id,
+        provider=ProviderChoices.VAPI,
+        poll_state={},
+    )
+    recorded_errors: list[str] = []
+    recorded_successes: list[uuid.UUID] = []
+
+    monkeypatch.setattr(
+        "tracer.services.collector_ingest.collector_grants_enabled",
+        lambda: True,
+    )
+    monkeypatch.setattr(
+        provider_utils,
+        "ObservabilityProvider",
+        SimpleNamespace(
+            objects=SimpleNamespace(get=lambda id: provider),
+            DoesNotExist=ObservabilityProvider.DoesNotExist,
+        ),
+    )
+    monkeypatch.setattr(provider_utils.timezone, "now", lambda: now)
+    monkeypatch.setattr(
+        provider_utils,
+        "_record_provider_sync_error",
+        lambda p, code, **kw: recorded_errors.append(code),
+    )
+    monkeypatch.setattr(
+        provider_utils,
+        "_record_provider_sync_success",
+        lambda p, **kw: recorded_successes.append(p.id),
+    )
+
+    # 1. Non-Retell 401 HTTPError -> auth_failed
+    resp = MagicMock(status_code=401)
+    monkeypatch.setattr(
+        provider_utils,
+        "_poll_other_provider",
+        lambda p, **kw: (_ for _ in ()).throw(requests.HTTPError(response=resp)),
+    )
+    assert (
+        provider_utils.fetch_logs_for_provider(
+            provider_id, scheduled=True, start_time=None, end_time=None
+        )
+        is None
+    )
+    assert recorded_errors == ["auth_failed"]
+
+    # 2. VapiConfigurationError -> configuration_error
+    monkeypatch.setattr(
+        provider_utils,
+        "_poll_other_provider",
+        lambda p, **kw: (_ for _ in ()).throw(
+            VapiConfigurationError("Vapi API key is not configured")
+        ),
+    )
+    assert (
+        provider_utils.fetch_logs_for_provider(
+            provider_id, scheduled=True, start_time=None, end_time=None
+        )
+        is None
+    )
+    assert recorded_errors == ["auth_failed", "configuration_error"]
+
+    # 3. Missing API key flagged on provider -> missing_api_key (no success recorded)
+    def _missing_key_poll(p, **kw):
+        p._last_key_validation_error = "missing_api_key"
+        return "EMPTY_OUTCOME"
+
+    monkeypatch.setattr(provider_utils, "_poll_other_provider", _missing_key_poll)
+    assert (
+        provider_utils.fetch_logs_for_provider(
+            provider_id, scheduled=True, start_time=None, end_time=None
+        )
+        == "EMPTY_OUTCOME"
+    )
+    assert recorded_errors == ["auth_failed", "configuration_error", "missing_api_key"]
+    assert recorded_successes == []
+
+    # 4. Clean poll -> records sync success
+    def _clean_poll(p, **kw):
+        p._last_key_validation_error = None
+        return "GOOD_OUTCOME"
+
+    monkeypatch.setattr(provider_utils, "_poll_other_provider", _clean_poll)
+    assert (
+        provider_utils.fetch_logs_for_provider(
+            provider_id, scheduled=True, start_time=None, end_time=None
+        )
+        == "GOOD_OUTCOME"
+    )
+    assert recorded_successes == [provider_id]
+
+
+def test_validate_agent_api_key_marks_error_reason_on_provider(monkeypatch):
+    provider = SimpleNamespace(provider=ProviderChoices.ELEVEN_LABS)
+
+    assert (
+        ObservabilityService._validate_agent_api_key(None, provider, "ElevenLabs")
+        is None
+    )
+    assert provider._last_key_validation_error == "missing_api_key"
+
+    blank_agent = SimpleNamespace(deleted=False, api_key="   ")
+    assert (
+        ObservabilityService._validate_agent_api_key(
+            blank_agent, provider, "ElevenLabs"
+        )
+        is None
+    )
+    assert provider._last_key_validation_error == "missing_api_key"
+
+    good_agent = SimpleNamespace(deleted=False, api_key="sk-valid")
+    monkeypatch.setattr(
+        "tracer.services.observability_providers._api_key_matches_provider",
+        lambda agent, prov: False,
+    )
+    assert (
+        ObservabilityService._validate_agent_api_key(good_agent, provider, "ElevenLabs")
+        is None
+    )
+    assert provider._last_key_validation_error == "provider_mismatch"
+
+    monkeypatch.setattr(
+        "tracer.services.observability_providers._api_key_matches_provider",
+        lambda agent, prov: True,
+    )
+    assert (
+        ObservabilityService._validate_agent_api_key(good_agent, provider, "ElevenLabs")
+        == "sk-valid"
+    )
+    assert provider._last_key_validation_error is None
+
+
+@pytest.mark.django_db
+def test_serializer_exposes_sync_health_and_clears_backoff_on_update(
+    organization, workspace
+):
+    project = Project.no_workspace_objects.create(
+        name=f"sync-health-{uuid.uuid4().hex[:8]}",
+        organization=organization,
+        workspace=workspace,
+        trace_type="observe",
+    )
+    now = datetime(2026, 12, 19, 12, 0, 0, tzinfo=UTC)
+    provider = ObservabilityProvider.all_objects.create(
+        project=project,
+        provider=ProviderChoices.VAPI,
+        enabled=True,
+        organization=organization,
+        workspace=workspace,
+        last_fetched_at=now,
+        poll_state={
+            "sync_health": {
+                "status": "error",
+                "last_error_code": "auth_failed",
+                "last_error_at": now.isoformat(),
+                "last_success_at": None,
+                "consecutive_failures": 4,
+                "next_retry_at": (now + timedelta(minutes=20)).isoformat(),
+            }
+        },
+    )
+
+    data = ObservabilityProviderSerializer(provider).data
+    assert "poll_state" not in data
+    assert data["last_fetched_at"] is not None
+    assert data["sync_health"]["status"] == "error"
+    assert data["sync_health"]["last_error_code"] == "auth_failed"
+    assert data["sync_health"]["consecutive_failures"] == 4
+
+    # Updating the provider clears backoff so polling resumes on the next cycle.
+    serializer = ObservabilityProviderSerializer(
+        provider,
+        data={"metadata": {"assistant_id": "reconnected"}},
+        partial=True,
+    )
+    assert serializer.is_valid(), serializer.errors
+    updated = serializer.save()
+    updated.refresh_from_db()
+    assert updated.poll_state["sync_health"]["next_retry_at"] is None
+    assert updated.poll_state["sync_health"]["consecutive_failures"] == 0

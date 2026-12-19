@@ -17,6 +17,7 @@ class ObservabilityProviderSerializer(serializers.ModelSerializer):
         required=False,
         help_text="Name of the project. If it doesn't exist, it will be created.",
     )
+    sync_health = serializers.SerializerMethodField(read_only=True)
 
     class Meta:
         model = ObservabilityProvider
@@ -29,10 +30,23 @@ class ObservabilityProviderSerializer(serializers.ModelSerializer):
             "organization",
             "workspace",
             "metadata",
+            "last_fetched_at",
+            "sync_health",
             "created_at",
             "updated_at",
         ]
-        read_only_fields = ["organization", "workspace", "project"]
+        read_only_fields = [
+            "organization",
+            "workspace",
+            "project",
+            "last_fetched_at",
+            "sync_health",
+        ]
+
+    def get_sync_health(self, obj: ObservabilityProvider) -> dict | None:
+        state = obj.poll_state if isinstance(obj.poll_state, dict) else {}
+        health = state.get("sync_health")
+        return dict(health) if isinstance(health, dict) else None
 
     def create(self, validated_data):
         """
@@ -63,6 +77,13 @@ class ObservabilityProviderSerializer(serializers.ModelSerializer):
             is_polling_retell = row.enabled and row.provider == ProviderChoices.RETELL
             if is_polling_retell and not was_polling_retell:
                 row.mark_poll_start()
+            if isinstance(row.poll_state, dict) and isinstance(
+                row.poll_state.get("sync_health"), dict
+            ):
+                health = dict(row.poll_state["sync_health"])
+                health["next_retry_at"] = None
+                health["consecutive_failures"] = 0
+                row.poll_state = {**row.poll_state, "sync_health": health}
             return super().update(row, validated_data)
 
 

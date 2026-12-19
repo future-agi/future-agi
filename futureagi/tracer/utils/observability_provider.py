@@ -25,6 +25,7 @@ from tracer.services.observability_providers import (
     ObservabilityService,
     RetellConfigurationError,
     RetellCursorRejected,
+    VapiConfigurationError,
 )
 from tracer.services.simulation_visibility import (
     RESOURCE_MARK_KEY,
@@ -72,6 +73,9 @@ RETELL_BEHIND_WARN = timedelta(minutes=20)
 RETELL_BEHIND_ERROR = timedelta(hours=6)
 RETELL_BACKOFF_BASE = timedelta(minutes=10)
 RETELL_BACKOFF_MAX = timedelta(hours=6)
+PROVIDER_ERROR_BACKOFF_THRESHOLD = 3
+PROVIDER_ERROR_BACKOFF_BASE = timedelta(minutes=10)
+PROVIDER_ERROR_BACKOFF_MAX = timedelta(hours=6)
 RETELL_MAX_BACKOFF_EXPONENT = 6
 RETELL_MAX_FAILED_RUNS = 3
 RETELL_MAX_WINDOW_RESTARTS = 3
@@ -263,27 +267,47 @@ def fetch_logs_for_provider(
                 reason="not_found",
             )
         return None
+    if scheduled and _is_sync_health_in_backoff(provider, now=timezone.now()):
+        logger.info(
+            "provider_poll_skipped_backoff",
+            provider_id=str(provider_id),
+            provider_type=provider.provider,
+        )
+        return None
     try:
         if provider.provider == ProviderChoices.RETELL:
-            return (
+            outcome = (
                 _poll_retell_provider(provider, deadline=deadline)
                 if scheduled
                 else _manual_retell_run(
                     provider, start_time=start_time, end_time=end_time
                 )
             )
-        # F1: the activity deadline only bounds Retell's own page loop; other
-        # providers' single-request polls ignore it.
-        return _poll_other_provider(provider, start_time=start_time, end_time=end_time)
+        else:
+            # F1: the activity deadline only bounds Retell's own page loop; other
+            # providers' single-request polls ignore it.
+            outcome = _poll_other_provider(
+                provider, start_time=start_time, end_time=end_time
+            )
+        if scheduled:
+            key_error = getattr(provider, "_last_key_validation_error", None)
+            if isinstance(key_error, str) and key_error:
+                _record_provider_sync_error(provider, key_error)
+            else:
+                _record_provider_sync_success(provider)
+        return outcome
     except requests.HTTPError as exc:
         status = getattr(getattr(exc, "response", None), "status_code", None)
         if provider.provider == ProviderChoices.RETELL and status in (401, 403):
             if scheduled:
                 _record_retell_terminal_error(provider, "auth_failed")
+                _record_provider_sync_error(provider, "auth_failed")
             logger.error(
                 "retell_auth_failed", provider_id=str(provider_id), status_code=status
             )
         elif provider.provider != ProviderChoices.RETELL and status in (401, 403):
+            if scheduled:
+                _record_provider_sync_error(provider, "auth_failed")
             logger.error(
                 "authentication_failed_for_provider",
                 provider_type=provider.provider,
@@ -301,8 +325,18 @@ def fetch_logs_for_provider(
     except RetellConfigurationError as exc:
         if scheduled and provider.provider == ProviderChoices.RETELL:
             _record_retell_terminal_error(provider, "configuration_error")
+            _record_provider_sync_error(provider, "configuration_error")
         logger.error(
             "retell_configuration_error",
+            provider_id=str(provider_id),
+            error_type=type(exc).__name__,
+        )
+        return None
+    except VapiConfigurationError as exc:
+        if scheduled:
+            _record_provider_sync_error(provider, "configuration_error")
+        logger.error(
+            "vapi_configuration_error",
             provider_id=str(provider_id),
             error_type=type(exc).__name__,
         )
@@ -355,6 +389,96 @@ def _record_retell_terminal_error(provider, reason: str) -> None:
         return
     state["last_terminal_error"] = reason
     _write_retell_state(provider.id, state)
+
+
+def _read_sync_health(provider) -> dict[str, Any]:
+    raw = provider.poll_state if isinstance(provider.poll_state, dict) else {}
+    health = raw.get("sync_health")
+    return copy.deepcopy(health) if isinstance(health, dict) else {}
+
+
+def _write_sync_health(provider_id, sync_health: dict[str, Any]) -> bool:
+    rows = ObservabilityProvider.all_objects.using("default").filter(id=provider_id)
+    for attempt in range(RETELL_CHECKPOINT_WRITE_ATTEMPTS):
+        row = rows.values_list("poll_state").first()
+        if row is None:
+            logger.error(
+                "provider_poll_state_write_skipped", provider_id=str(provider_id)
+            )
+            return False
+        (observed,) = row
+        root = observed if isinstance(observed, dict) else {}
+        if attempt == 0:
+            original_health = root.get("sync_health")
+        elif root.get("sync_health") != original_health:
+            break
+        merged = {**root, "sync_health": sync_health}
+        if rows.filter(poll_state=observed).update(poll_state=merged):
+            return True
+
+    logger.warning("provider_poll_state_write_conflict", provider_id=str(provider_id))
+    return False
+
+
+def _is_sync_health_in_backoff(provider, *, now: datetime | None = None) -> bool:
+    health = _read_sync_health(provider)
+    next_retry_raw = health.get("next_retry_at")
+    if not isinstance(next_retry_raw, str) or not next_retry_raw:
+        return False
+    try:
+        next_retry = datetime.fromisoformat(next_retry_raw)
+    except ValueError:
+        return False
+    if next_retry.tzinfo is None:
+        next_retry = next_retry.replace(tzinfo=UTC)
+    current = now if now is not None else timezone.now()
+    return current < next_retry
+
+
+def _record_provider_sync_error(
+    provider, error_code: str, *, now: datetime | None = None
+) -> dict[str, Any]:
+    current = now if now is not None else timezone.now()
+    health = _read_sync_health(provider)
+    previous_failures = health.get("consecutive_failures")
+    consecutive = (previous_failures if isinstance(previous_failures, int) else 0) + 1
+    next_retry_at: str | None = None
+    if consecutive >= PROVIDER_ERROR_BACKOFF_THRESHOLD:
+        exponent = min(
+            consecutive - PROVIDER_ERROR_BACKOFF_THRESHOLD,
+            RETELL_MAX_BACKOFF_EXPONENT,
+        )
+        delay = min(
+            PROVIDER_ERROR_BACKOFF_BASE * (2**exponent),
+            PROVIDER_ERROR_BACKOFF_MAX,
+        )
+        next_retry_at = (current + delay).isoformat()
+    updated: dict[str, Any] = {
+        "status": "error",
+        "last_error_code": error_code,
+        "last_error_at": current.isoformat(),
+        "last_success_at": health.get("last_success_at"),
+        "consecutive_failures": consecutive,
+        "next_retry_at": next_retry_at,
+    }
+    _write_sync_health(provider.id, updated)
+    return updated
+
+
+def _record_provider_sync_success(
+    provider, *, now: datetime | None = None
+) -> dict[str, Any]:
+    current = now if now is not None else timezone.now()
+    updated: dict[str, Any] = {
+        "status": "ok",
+        "last_error_code": None,
+        "last_error_at": None,
+        "last_success_at": current.isoformat(),
+        "consecutive_failures": 0,
+        "next_retry_at": None,
+    }
+    _write_sync_health(provider.id, updated)
+    return updated
 
 
 def _advance_watermark(provider_id, new: datetime) -> int:  # monotonic
