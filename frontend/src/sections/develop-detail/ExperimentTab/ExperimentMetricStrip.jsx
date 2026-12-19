@@ -1,12 +1,6 @@
 import React, { useCallback, useMemo } from "react";
 import PropTypes from "prop-types";
-import {
-  Box,
-  Stack,
-  Typography,
-  useMediaQuery,
-  useTheme,
-} from "@mui/material";
+import { Box, Stack, Typography, useMediaQuery, useTheme } from "@mui/material";
 import { formatValue } from "src/sections/common/Metrics/metricFormat";
 import {
   fmtCost as fmtCostValue,

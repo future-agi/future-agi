@@ -205,8 +205,15 @@ describe("Gateway providers, connectors, guardrails, and logs DS alignment", () 
       ),
       "utf8",
     );
-    expect(expStripSrc).toContain("minHeight: 188");
-    expect(expStripSrc).not.toMatch(/\bheight\s*:\s*188\b/);
+    const expChartPanelSrc = readFileSync(
+      resolve(
+        SRC_ROOT,
+        "sections/develop-detail/ExperimentTab/ExperimentChartPanel.jsx",
+      ),
+      "utf8",
+    );
+    expect(expChartPanelSrc).toContain("minHeight: 188");
+    expect(expChartPanelSrc).not.toMatch(/\bheight\s*:\s*188\b/);
     expect(expStripSrc).not.toMatch(
       /(?:borderColor|color)\s*:\s*(?:active|value === m\.id)\s*\?\s*["']primary\.main["']/,
     );
