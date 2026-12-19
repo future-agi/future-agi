@@ -155,12 +155,17 @@ def test_no_session_of_the_week_before_reaches_into_this_week(organization, work
     (Ask's sampler) reads exactly the sessions Topics counts this week."""
     end = _end()
     _run(organization, workspace, scale=STORY_SCALE, end=end)
-    week_start = seed.Timeline(end).this_week()[0]
+    line = seed.Timeline(end)
+    week_start = line.this_week()[0]
     facts = TopicSessionFact.no_workspace_objects.filter(
         project=_project(organization, workspace), started_at__lt=week_start
     )
     assert facts.exists()
-    assert not facts.filter(last_seen_at__gte=week_start).exists()
+    # It ends by the whole hour before, so the hour the window starts in
+    # (which an hourly rollup reads whole) holds none of it either.
+    ends = line.week_before_ends()
+    assert ends <= week_start and ends.minute == ends.second == 0
+    assert not facts.filter(last_seen_at__gte=ends).exists()
 
 
 def test_login_share_steps_where_no_story_reads(organization, workspace):

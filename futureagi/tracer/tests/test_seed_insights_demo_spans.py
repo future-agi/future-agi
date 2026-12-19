@@ -13,7 +13,7 @@ import json
 import re
 import uuid
 from collections import defaultdict
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from io import StringIO
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -649,21 +649,47 @@ def test_every_unit_is_the_default(organization, workspace, every_clickhouse):
     assert support.metadata[demo_spans.EVERY_KEY] is True
 
 
-def test_a_roomy_burial_merges_each_day_it_touched():
-    """After a burial a read without FINAL counts a buried span until its
-    day is merged: on a roomy server each day is merged at once, on a small
-    one none is."""
-    commands = []
-    client = SimpleNamespace(command=lambda sql, **_: commands.append(sql))
-    days = {date(2026, 12, 2), date(2026, 12, 1)}
-    roomy = dataclasses.replace(demo_spans.SMALL_BUDGET, merge=True)
-    assert demo_spans.merge_buried(client, days, roomy) == 2
-    assert commands == [
-        "OPTIMIZE TABLE spans PARTITION '2026-12-01' FINAL",
-        "OPTIMIZE TABLE spans PARTITION '2026-12-02' FINAL",
+def test_a_roomy_server_removes_an_earlier_run_outright():
+    """A buried span keeps its tombstone for good, so on a roomy server an
+    earlier run's rows are removed instead: its spans by one mutation scoped
+    to the project and waited for, its sessions and end users by lightweight
+    deletes, then its traces and its rows of the rollups. Nothing is
+    buried."""
+    project = str(uuid.uuid4())
+    commands: list[tuple[str, dict, dict]] = []
+
+    def command(sql, parameters=None, settings=None):
+        commands.append((sql, dict(parameters or {}), dict(settings or {})))
+
+    client = SimpleNamespace(
+        command=command,
+        query=lambda sql, parameters=None: SimpleNamespace(result_rows=[(42,)]),
+    )
+
+    class Slow(SimpleNamespace):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    slow = Slow(command=command)
+    roomy = dataclasses.replace(demo_spans.SMALL_BUDGET, purge=True)
+    with patch.object(demo_spans, "_client", return_value=slow) as opened:
+        assert demo_spans.bury_project(client, project, roomy) == 42
+    opened.assert_called_once_with(timeout=demo_spans.PURGE_WAIT)
+    sqls = [sql for sql, _, _ in commands]
+    assert sqls[0] == demo_spans.PURGE_SPANS.format(project=project)
+    assert commands[0][2]["mutations_sync"] == 1
+    assert sqls[1:3] == [
+        demo_spans.PURGE_ROWS.format(table=table) for table in demo_spans.PURGE_TABLES
     ]
-    assert demo_spans.merge_buried(client, days, demo_spans.SMALL_BUDGET) == 0
-    assert len(commands) == 2
+    assert sqls[3] == demo_spans.PURGE_TRACES
+    assert sqls[4:] == [
+        demo_spans.PURGE_ROLLUP.format(table=table) for table in demo_spans.ROLLUPS
+    ]
+    assert not any(sql.startswith("INSERT INTO") for sql in sqls)
+    assert all(params.get("project", project) == project for _, params, _ in commands)
 
 
 def test_the_budget_follows_the_servers_memory():
@@ -687,10 +713,10 @@ def test_the_budget_follows_the_servers_memory():
         0.0,
     )
     assert roomy.memory == 30 * 2**30 // demo_spans.STATEMENT_SHARE
-    # Several processes build and write at once, and the days a burial
-    # touched are merged; a small server gets one process and no merge.
+    # Several processes build and write at once, and an earlier run's rows
+    # are removed outright; a small server gets one process and burials.
     assert 1 <= roomy.workers <= demo_spans.ROOMY_WORKERS
-    assert roomy.merge and not demo_spans.SMALL_BUDGET.merge
+    assert roomy.purge and not demo_spans.SMALL_BUDGET.purge
     assert demo_spans.SMALL_BUDGET.workers == 1
     huge = demo_spans.budget_for(client(200 * 2**30))
     assert huge.memory == demo_spans.STATEMENT_MEMORY

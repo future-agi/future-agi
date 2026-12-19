@@ -1036,9 +1036,9 @@ class Budget:
     pause: float
     # Processes building and writing the units' rows at once (1: this one).
     workers: int = 1
-    # Whether each day of spans a burial touched is merged at once
-    # (``merge_buried``).
-    merge: bool = False
+    # Whether an earlier run's rows are removed outright rather than buried
+    # (``purge_project``).
+    purge: bool = False
 
 
 # A small ClickHouse (the e2e stack gives it 3 GiB): small statements, with a
@@ -1084,30 +1084,47 @@ def budget_for(client) -> Budget:
         memory=memory,
         pause=0.0,
         workers=workers,
-        merge=True,
+        purge=True,
     )
 
 
-# A buried span and its tombstone sit in different parts until ClickHouse
-# merges them, which may take hours, and a read without FINAL counts the
-# span meanwhile: after a reseed, Ask counted twice the traces Topics did.
-# On a roomy server each day (partition) of spans a burial touched is merged
-# at once, which leaves the tombstone alone. One day takes about 15 s.
-MERGE_SPANS = "OPTIMIZE TABLE spans PARTITION '{day}' FINAL"
+# A buried span keeps its tombstone in the table for good (no cleanup merge
+# drops it), so each reseed added a run's worth (3.4 million at full size)
+# for every read of the project to scan; after two reseeds the explainer's
+# behaviour read hit its 1 GiB budget. A read without FINAL also counted a
+# buried span until its part merged. On a roomy server an earlier run's rows
+# are removed outright instead: its spans (and any tombstones of runs
+# before) by one mutation scoped to the project, waited for on a client
+# that allows it PURGE_WAIT seconds (spans has projections, so a lightweight
+# delete is refused); its sessions and end users by lightweight deletes.
+PURGE_SPANS = "ALTER TABLE spans DELETE WHERE project_id = '{project}'"
+PURGE_ROWS = "DELETE FROM {table} WHERE project_id = {{project:UUID}}"
+PURGE_TABLES = ("trace_sessions", "end_users")
+PURGE_WAIT = 1800
 
 
-def merge_buried(client, days, budget: Budget) -> int:
-    """Merges each day of spans in ``days`` (dates) at once, as
-    ``MERGE_SPANS`` says, when the budget allows it. Returns how many days
-    were merged."""
-    if not budget.merge:
-        return 0
-    for day in sorted(days):
-        client.command(
-            MERGE_SPANS.format(day=day.isoformat()),
-            settings={"max_memory_usage": budget.memory},
+def purge_project(client, project_id: str, budget: Budget) -> int:
+    """Removes the project's spans, sessions and end users outright (see
+    ``PURGE_SPANS``). Returns the live spans it removed."""
+    project_id = str(uuid.UUID(project_id))
+    found = client.query(
+        "SELECT count() FROM spans "
+        "WHERE project_id = {project:UUID} AND is_deleted = 0",
+        parameters={"project": project_id},
+    ).result_rows
+    with _client(timeout=PURGE_WAIT) as slow:
+        slow.command(
+            PURGE_SPANS.format(project=project_id),
+            settings={"mutations_sync": 1},
         )
-    return len(days)
+    purge = {**PURGE_SETTINGS, "max_memory_usage": budget.memory}
+    for table in PURGE_TABLES:
+        client.command(
+            PURGE_ROWS.format(table=table),
+            parameters={"project": project_id},
+            settings=purge,
+        )
+    return int(found[0][0]) if found else 0
 
 
 def _bury_sql(table: str, columns: tuple[str, ...]) -> str:
@@ -1171,44 +1188,40 @@ def _bury_windows(
     return windows
 
 
-def bury_project(
-    client, project_id: str, budget: Budget = SMALL_BUDGET, days: set | None = None
-) -> int:
-    """Writes every live span, session and end user of the seeded project
-    again deleted, in ClickHouse itself: an INSERT ... SELECT for each
-    window of about ``budget.bury`` rows a table holds (``_bury_windows``),
-    scoped to the project, so each statement stays within the budget; then
-    removes the project's traces (``PURGE_TRACES``) and its rows of the
-    spans' rollups (``ROLLUPS``). Adds each day of spans it touched to
-    ``days``, which the caller merges once all its projects are buried
-    (``merge_buried``). Returns the spans buried."""
+def bury_project(client, project_id: str, budget: Budget = SMALL_BUDGET) -> int:
+    """Takes an earlier run's rows of the seeded project out of ClickHouse:
+    on a roomy server removed outright (``purge_project``); otherwise every
+    live span, session and end user is written again deleted, in ClickHouse
+    itself, an INSERT ... SELECT for each window of about ``budget.bury``
+    rows a table holds (``_bury_windows``), scoped to the project, so each
+    statement stays within the budget. Then removes the project's traces
+    (``PURGE_TRACES``) and its rows of the spans' rollups (``ROLLUPS``).
+    Returns the live spans taken out."""
     from tracer.services.clickhouse.v2.adapter import CH_INSERT_COLUMNS
     from tracer.services.clickhouse.v2.curated_writer import (
         _END_USER_COLUMNS,
         _TRACE_SESSION_COLUMNS,
     )
 
+    if budget.purge:
+        found = [(purge_project(client, project_id, budget),)]
+        tables: tuple = ()
+    else:
+        found = client.query(
+            "SELECT count() FROM spans "
+            "WHERE project_id = {project:UUID} AND is_deleted = 0",
+            parameters={"project": project_id},
+        ).result_rows
+        tables = (
+            ("spans", (*CH_INSERT_COLUMNS, "trace_name", "_version")),
+            ("trace_sessions", _TRACE_SESSION_COLUMNS),
+            ("end_users", _END_USER_COLUMNS),
+        )
     now = time.time_ns()
-    found = client.query(
-        "SELECT count() FROM spans "
-        "WHERE project_id = {project:UUID} AND is_deleted = 0",
-        parameters={"project": project_id},
-    ).result_rows
-    tables = (
-        ("spans", (*CH_INSERT_COLUMNS, "trace_name", "_version")),
-        ("trace_sessions", _TRACE_SESSION_COLUMNS),
-        ("end_users", _END_USER_COLUMNS),
-    )
     settings = {**BURY_SETTINGS, "max_memory_usage": budget.memory}
-    days = set() if days is None else days
     for table, columns in tables:
         sql = _bury_sql(table, columns)
         for low, high in _bury_windows(client, table, project_id, budget.bury):
-            if table == "spans":
-                day = low.date()
-                while day <= (high - timedelta(microseconds=1)).date():
-                    days.add(day)
-                    day += timedelta(days=1)
             client.command(
                 sql,
                 parameters={
@@ -1278,16 +1291,14 @@ class Every:
         else:
             self.plan.earlier.append(unit)
 
-    def write(self, client, days: set | None = None) -> Published:
-        """Buries what earlier runs left live (adding the days of spans it
-        touched to ``days``), writes every kept unit's rows and every end
-        user, records this run as the project's one live run, and says what
-        went in. Raises what ClickHouse raises."""
+    def write(self, client) -> Published:
+        """Takes out what earlier runs left live, writes every kept unit's
+        rows and every end user, records this run as the project's one live
+        run, and says what went in. Raises what ClickHouse raises."""
         self.client = client
         # Statements sized for the server at hand (``budget_for``).
         self.budget = budget_for(client)
-        pid = str(self.project.id)
-        self.buried = bury_project(client, pid, self.budget, days)
+        self.buried = bury_project(client, str(self.project.id), self.budget)
         self.version = time.time_ns()
         self.types = _span_types(client)
         end = self.timeline.end
@@ -1488,11 +1499,7 @@ def write_every(writers: list[Every], timeline: seed.Timeline) -> list[Published
         return []
     try:
         with _client() as client:
-            days: set = set()
-            published = [writer.write(client, days) for writer in writers]
-            # The days the burials touched, merged once for every project.
-            merge_buried(client, days, writers[0].budget)
-            return published
+            return [writer.write(client) for writer in writers]
     except Exception as exc:
         raise CommandError(EVERY_REFUSED.format(reason=_reason(exc))) from exc
 
@@ -1513,13 +1520,11 @@ def publish(plans: list[Plan], timeline: seed.Timeline) -> list[Published]:
         with _client() as client:
             published = []
             budget = budget_for(client)
-            days: set = set()
             for plan in plans:
                 if (plan.project.metadata or {}).get(EVERY_KEY):
-                    bury_project(client, str(plan.project.id), budget, days)
+                    bury_project(client, str(plan.project.id), budget)
                     plan.runs = []
                 published.append(_publish(client, plan, look_window(plan.runs, end)))
-            merge_buried(client, days, budget)
     except Exception as exc:
         raise CommandError(
             REFUSED.format(reason=_reason(exc), end=end.isoformat())
@@ -1529,20 +1534,23 @@ def publish(plans: list[Plan], timeline: seed.Timeline) -> list[Published]:
     return published
 
 
-def _client():
+def _client(timeout: int | None = None):
     """One ClickHouse client for the whole publication, as the onboarding
-    demo publisher opens one."""
+    demo publisher opens one; with ``timeout``, one that waits that many
+    seconds for an answer (a mutation waited for)."""
     from clickhouse_connect import get_client
 
     from tracer.services.clickhouse.v2 import get_v2_config
 
     config = get_v2_config()
+    waits = {"send_receive_timeout": timeout} if timeout else {}
     return get_client(
         host=config["host"],
         port=config["http_port"],
         username=config["user"],
         password=config["password"] or "",
         database=config["database"],
+        **waits,
     )
 
 

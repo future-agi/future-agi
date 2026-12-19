@@ -1013,13 +1013,19 @@ def _cdc_caught_up(config_id: str, written: int) -> int:
     cannot be read."""
     import time
 
-    from tracer.services.clickhouse.eval_logger_table import eval_logger_source
+    from tracer.services.clickhouse.eval_logger_table import (
+        eval_logger_source,
+        eval_logger_version_column,
+    )
 
-    table, live = eval_logger_source()
+    # Each result's newest version, live, as the eval's series reads it: an
+    # earlier run's results, deleted since, are not counted.
+    table, live = eval_logger_source(include_cdc_tombstone_guard=True)
+    version = eval_logger_version_column(table)
     sql = (
-        f"SELECT count() FROM {table} "
-        "WHERE custom_eval_config_id = {config:UUID} "
-        f"AND {live}"
+        f"SELECT count() FROM (SELECT id, ({live}) AS row_live FROM {table} "
+        "PREWHERE custom_eval_config_id = {config:UUID} "
+        f"ORDER BY {version} DESC LIMIT 1 BY id) WHERE row_live"
     )
     found = -1
     waited = 0

@@ -2399,9 +2399,20 @@ class Timeline:
         return self.today - timedelta(days=DAYS - 1 - k)
 
     def span(self, k: int) -> timedelta:
-        if k in (WEEK - 1, DAYS - 1):
+        if k == DAYS - 1:
             return self.elapsed
+        if k == WEEK - 1:
+            # The week before ends at the whole hour before ``end``'s time
+            # of day, so the hour a view of the last seven days starts in
+            # holds none of it: a count read from hourly rollups (Ask's and
+            # Observe's traces) then holds this week's units alone.
+            whole = timedelta(hours=self.elapsed // timedelta(hours=1))
+            return whole or self.elapsed
         return timedelta(days=1)
+
+    def week_before_ends(self) -> datetime:
+        """When the week before's last unit has ended (``span``)."""
+        return self.day_start(WEEK - 1) + self.span(WEEK - 1)
 
     def at(self, k: int, fraction: float) -> datetime:
         """A time on day ``k``; ``fraction`` from 0 (inclusive) to 1."""
@@ -3067,11 +3078,12 @@ class ProjectSeed:
             metrics["steps"] = steps
         last_seen = min(started + timedelta(milliseconds=duration), timeline.end)
         if k == WEEK - 1:
-            # The week before ends where this week's window starts: a session
-            # of its last day ends before then too, so no view of the last
-            # seven days (Observe, Ask, the filters) reads it in this week.
-            week_start = timeline.this_week()[0]
-            last_seen = min(last_seen, week_start - timedelta(microseconds=1))
+            # The week before ends before this week's window starts (and the
+            # hour it starts in): a session of its last day ends by then too,
+            # so no view of the last seven days (Observe, Ask, the filters)
+            # reads it in this week.
+            ends = timeline.week_before_ends()
+            last_seen = min(last_seen, ends - timedelta(microseconds=1))
         read_at = min(last_seen + READ_DELAY, timeline.end)
 
         short = None
