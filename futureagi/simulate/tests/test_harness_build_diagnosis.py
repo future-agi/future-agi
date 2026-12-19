@@ -305,3 +305,120 @@ def test_package_install_network_refusal_redacts_secrets_from_excerpt():
     assert diagnosis["owner"] == "environment"
     assert secret not in (diagnosis["evidence_excerpt"] or "")
     assert secret not in diagnosis["message"]
+
+
+def test_loopback_econnrefused_with_agent_exited_before_ready_stays_agent_code():
+    diagnosis = diagnose_build_failure(
+        {
+            "domain": "environment",
+            "stage": "starting",
+            "code": "agent_exited_before_ready",
+            "cause": "agent_exited_before_ready",
+            "message": "Agent exited before ready",
+            "details": {
+                "process_logs": (
+                    "npm error code 1\n"
+                    "Error: connect ECONNREFUSED 127.0.0.1:5432\n"
+                    "    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1607:16)"
+                ),
+            },
+        }
+    )
+
+    assert diagnosis is not None
+    assert diagnosis["owner"] == "agent_code"
+    assert diagnosis["cause"] == "agent_exited_before_ready"
+    assert diagnosis["title"] == "Your agent crashed during startup"
+
+
+def test_succeeded_install_pip_retry_warning_followed_by_agent_code_error_stays_agent_code():
+    diagnosis = diagnose_build_failure(
+        {
+            "domain": "environment",
+            "stage": "building",
+            "code": "build_failed",
+            "cause": "unknown",
+            "message": "build/build_failed (agent): SyntaxError in app.py",
+            "details": {
+                "process_logs": (
+                    "WARNING: Retrying (Retry(total=4, connect=None)) after connection "
+                    "broken by 'NewConnectionError': Failed to establish a new connection "
+                    "to https://pypi.org/simple/requests/\n"
+                    "Successfully installed requests-2.32.3\n"
+                    '  File "app.py", line 12\n'
+                    "SyntaxError: invalid syntax"
+                ),
+            },
+        }
+    )
+
+    assert diagnosis is not None
+    assert diagnosis["owner"] == "agent_code"
+    assert diagnosis["title"] == "Issue in your agent code"
+    assert "SyntaxError" in (diagnosis["evidence_excerpt"] or "")
+
+
+def test_guest_crashed_infrastructure_with_installer_words_stays_infrastructure():
+    diagnosis = diagnose_build_failure(
+        {
+            "domain": "infrastructure",
+            "stage": "building",
+            "code": "guest_crashed",
+            "cause": "guest_crashed",
+            "message": "Guest VM crashed unexpectedly",
+            "details": {
+                "process_logs": (
+                    "npm install running\n"
+                    "connect ECONNREFUSED 104.16.0.35:443 https://registry.npmjs.org/zod"
+                ),
+            },
+        }
+    )
+
+    assert diagnosis is not None
+    assert diagnosis["owner"] == "infrastructure"
+    assert diagnosis["title"] == "Temporary build infrastructure issue"
+
+
+def test_private_registry_403_credentials_failure_is_agent_config():
+    diagnosis = diagnose_build_failure(
+        {
+            "domain": "environment",
+            "stage": "building",
+            "code": "dependency_install_failed",
+            "cause": "unknown",
+            "message": "Installing dependencies failed",
+            "details": {
+                "process_logs": (
+                    "npm ERR! 403 Forbidden - GET https://npm.pkg.github.com/@acme/private-pkg "
+                    "- Unable to authenticate, your authentication token seems to be invalid"
+                ),
+            },
+        }
+    )
+
+    assert diagnosis is not None
+    assert diagnosis["owner"] == "agent_config"
+    assert "authentication" in diagnosis["title"].lower()
+    assert "allowed_egress_domains" not in diagnosis["action_hint"]
+
+
+def test_explicit_egress_blocked_does_not_fallback_to_unrelated_agent_code_excerpt():
+    diagnosis = diagnose_build_failure(
+        {
+            "domain": "environment",
+            "stage": "building",
+            "code": "egress_blocked",
+            "cause": "egress_blocked",
+            "message": "Blocked outbound request",
+            "details": {
+                "blocked_hosts": ["api.example.com"],
+                "process_logs": '  File "app.py", line 3\nSyntaxError: invalid syntax',
+            },
+        }
+    )
+
+    assert diagnosis is not None
+    assert diagnosis["owner"] == "environment"
+    assert diagnosis["code"] == "egress_blocked"
+    assert diagnosis["evidence_excerpt"] is None

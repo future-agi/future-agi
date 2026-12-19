@@ -114,6 +114,9 @@ _AGENT_CODE_ERROR_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     ),
 )
 
+# Mirrors simulate.services.harness_failure_attribution._BUILD_FAILED_PROCESS_RE
+_BUILD_FAILED_PROCESS_RE = re.compile(r"\bbuild/build_failed \(([^)]+)\): ")
+
 _INSTALL_FAILURE_CODES = frozenset(
     {
         "dependency_install_failed",
@@ -122,9 +125,86 @@ _INSTALL_FAILURE_CODES = frozenset(
     }
 )
 
-_PACKAGE_INSTALL_CONTEXT_RE = re.compile(
-    r"\b(?:npm|pnpm|yarn|corepack|pip|pip3|uv|poetry|registry\.npmjs\.org|"
-    r"registry\.yarnpkg\.com|npm\.pkg\.github\.com|pypi\.org|files\.pythonhosted\.org)\b",
+_LOOPBACK_HOST_RE = re.compile(
+    r"(?:^|[\s:/@\[\(])(?:127(?:\.\d{1,3}){3}|localhost|::1|0\.0\.0\.0)(?:$|[\s:/\]\),;])",
+    re.IGNORECASE,
+)
+
+_TRANSIENT_INSTALL_RETRY_RE = re.compile(
+    r"(?:\bWARNING:\s*Retrying\b|\bRetrying\s*\(Retry\()",
+    re.IGNORECASE,
+)
+
+_PUBLIC_PACKAGE_REGISTRY_RE = re.compile(
+    r"\b(?:"
+    r"registry\.npmjs\.org"
+    r"|registry\.yarnpkg\.com"
+    r"|pypi\.org"
+    r"|files\.pythonhosted\.org"
+    r"|registry\.pypi\.org"
+    r"|crates\.io"
+    r"|static\.crates\.io"
+    r"|index\.crates\.io"
+    r"|rubygems\.org"
+    r"|proxy\.golang\.org"
+    r"|sum\.golang\.org"
+    r"|repo\.maven\.apache\.org"
+    r"|deb\.debian\.org"
+    r"|archive\.ubuntu\.com"
+    r"|security\.ubuntu\.com"
+    r"|dl-cdn\.alpinelinux\.org"
+    r")\b",
+    re.IGNORECASE,
+)
+
+_EXPLICIT_EGRESS_REFUSAL_RE = re.compile(
+    r"(?:"
+    r"\begress_blocked\b"
+    r"|blocked by egress"
+    r"|egress policy"
+    r"|not in allowed egress"
+    r"|disallowed host"
+    r"|Tunneling socket could not be established"
+    r"|\bProxyError\b"
+    r")",
+    re.IGNORECASE,
+)
+
+_HTTP_403_RE = re.compile(
+    r"(?:"
+    r"\bERR_PNPM_FETCH_403\b"
+    r"|npm (?:ERR!|error) code E403\b"
+    r"|403\s+Forbidden"
+    r"|403\s+Client\s+Error"
+    r"|HTTP\s+403\b"
+    r"|status\s+code\s+403\b"
+    r")",
+    re.IGNORECASE,
+)
+
+_REGISTRY_AUTH_ERROR_RE = re.compile(
+    r"(?:"
+    r"unable to authenticate"
+    r"|authentication\s+(?:failed|required|token)"
+    r"|invalid\s+(?:auth\s+)?token"
+    r"|bad\s+credentials"
+    r"|not\s+authorized"
+    r"|\bneed\s+auth\b"
+    r"|\bnpm_token\b"
+    r"|private\s+registry"
+    r"|permission\s+denied\s+to\s+package"
+    r")",
+    re.IGNORECASE,
+)
+
+_PRIVATE_REGISTRY_HOST_RE = re.compile(
+    r"\b(?:"
+    r"npm\.pkg\.github\.com"
+    r"|pkgs\.dev\.azure\.com"
+    r"|[^\s/]+\.jfrog\.io"
+    r"|[^\s/]+\.pkg\.dev"
+    r"|[^\s/]+\.d\.codeartifact\.[^\s/]+\.amazonaws\.com"
+    r")\b",
     re.IGNORECASE,
 )
 
@@ -142,7 +222,7 @@ _INSTALL_NETWORK_REFUSAL_RE = re.compile(
     r"|\bENETUNREACH\b"
     r"|\bERR_PNPM_FETCH_403\b"
     r"|\bERR_PNPM_META_FETCH_FAIL\b"
-    r"|npm (?:ERR!|error) code (?:ENOTFOUND|EAI_AGAIN|ECONNREFUSED|E403|FETCH_ERROR)\b"
+    r"|npm (?:ERR!|error) code (?:E403|FETCH_ERROR)\b"
     r"|403\s+Forbidden"
     r"|403\s+Client\s+Error"
     r"|HTTP\s+403\b"
@@ -277,28 +357,80 @@ def _sanitize_excerpt(text: str, secret_values: Iterable[str] = ()) -> str:
     return redact_log_text(cleaned, secret_values).strip()
 
 
-def _extract_install_egress_refusal(
+def _extract_egress_refusal_line(
     raw_sources: list[str],
     *,
-    code: str,
     secret_values: Iterable[str] = (),
 ) -> str | None:
-    """Return a sanitized excerpt when logs show a network/egress refusal during package install."""
-    combined = "\n".join(text for text in raw_sources if text)
-    if not combined:
-        return None
-    has_install_context = code in _INSTALL_FAILURE_CODES or bool(
-        _PACKAGE_INSTALL_CONTEXT_RE.search(combined)
-    )
-    if not has_install_context:
-        return None
+    """Return a sanitized refusal line for an explicit egress_blocked failure."""
     for text in raw_sources:
         if not text:
             continue
         for raw_line in text.splitlines():
             line = raw_line.strip()
-            if line and _INSTALL_NETWORK_REFUSAL_RE.search(line):
+            if (
+                line
+                and not _LOOPBACK_HOST_RE.search(line)
+                and not _TRANSIENT_INSTALL_RETRY_RE.search(line)
+                and _INSTALL_NETWORK_REFUSAL_RE.search(line)
+            ):
                 return _sanitize_excerpt(line, secret_values)[:400]
+    return None
+
+
+def _extract_install_network_failure(
+    raw_sources: list[str],
+    *,
+    code: str,
+    primary_failure_text: str,
+    blocked_hosts: Iterable[str] = (),
+    secret_values: Iterable[str] = (),
+) -> tuple[str, str] | None:
+    """Return (kind, sanitized_excerpt) for an install-step network or private-registry failure."""
+    is_install_step = code in _INSTALL_FAILURE_CODES or bool(
+        _BUILD_FAILED_PROCESS_RE.search(primary_failure_text)
+    )
+    if not is_install_step:
+        return None
+
+    has_blocked_hosts = any(blocked_hosts)
+    combined = "\n".join(text for text in raw_sources if text)
+    if not combined:
+        return None
+    combined_has_auth_error = bool(_REGISTRY_AUTH_ERROR_RE.search(combined))
+
+    for text in raw_sources:
+        if not text:
+            continue
+        for raw_line in text.splitlines():
+            line = raw_line.strip()
+            if (
+                not line
+                or _LOOPBACK_HOST_RE.search(line)
+                or _TRANSIENT_INSTALL_RETRY_RE.search(line)
+                or not _INSTALL_NETWORK_REFUSAL_RE.search(line)
+            ):
+                continue
+
+            is_explicit_egress = bool(_EXPLICIT_EGRESS_REFUSAL_RE.search(line))
+            is_public_registry = bool(_PUBLIC_PACKAGE_REGISTRY_RE.search(line))
+            is_private_registry = bool(_PRIVATE_REGISTRY_HOST_RE.search(line))
+            is_403 = bool(_HTTP_403_RE.search(line))
+
+            if is_403 and not is_explicit_egress and not has_blocked_hosts:
+                if (
+                    _REGISTRY_AUTH_ERROR_RE.search(line)
+                    or is_private_registry
+                    or (combined_has_auth_error and not is_public_registry)
+                ):
+                    return (
+                        "private_registry_auth",
+                        _sanitize_excerpt(line, secret_values)[:400],
+                    )
+
+            if is_explicit_egress or is_public_registry or has_blocked_hosts:
+                return ("egress", _sanitize_excerpt(line, secret_values)[:400])
+
     return None
 
 
@@ -496,11 +628,8 @@ def diagnose_build_failure(
 
     if code == EGRESS_BLOCKED or cause == EGRESS_BLOCKED:
         hosts = blocked_hosts_from(failure)
-        refusal_excerpt = (
-            _extract_install_egress_refusal(
-                raw_sources, code=code, secret_values=secrets
-            )
-            or excerpt
+        refusal_excerpt = _extract_egress_refusal_line(
+            raw_sources, secret_values=secrets
         )
         return {
             "owner": "environment",
@@ -515,14 +644,55 @@ def diagnose_build_failure(
             "code": EGRESS_BLOCKED,
         }
 
-    install_refusal_excerpt = (
+    if cause in _CAUSE_DIAGNOSES:
+        owner, title, default_msg, action_hint = _CAUSE_DIAGNOSES[cause]
+        message = friendly_code_msg or default_msg
+        return {
+            "owner": owner,
+            "title": title,
+            "message": _sanitize_excerpt(message, secrets)[:500],
+            "action_hint": action_hint,
+            "evidence_excerpt": excerpt,
+            "cause": cause,
+            "code": code or cause,
+        }
+
+    combined_raw_lower = "\n".join(raw_sources).lower()
+    is_build_timeout = (
+        "the harness did not finish the build in time" in combined_raw_lower
+        or "capabilities_expired" in combined_raw_lower
+    )
+
+    install_network_failure = (
         None
-        if harness_internal
-        else _extract_install_egress_refusal(
-            raw_sources, code=code, secret_values=secrets
+        if (harness_internal or domain == "infrastructure" or is_build_timeout)
+        else _extract_install_network_failure(
+            raw_sources,
+            code=code,
+            primary_failure_text=primary_failure_text,
+            blocked_hosts=blocked_hosts_from(failure),
+            secret_values=secrets,
         )
     )
-    if install_refusal_excerpt is not None:
+    if install_network_failure is not None:
+        failure_kind, install_refusal_excerpt = install_network_failure
+        if failure_kind == "private_registry_auth":
+            return {
+                "owner": "agent_config",
+                "title": "Private package registry authentication failed",
+                "message": _sanitize_excerpt(
+                    "Installing dependencies failed with HTTP 403 because the private "
+                    "package registry rejected the configured credentials.",
+                    secrets,
+                )[:500],
+                "action_hint": (
+                    "Check your private registry token or credentials under Environment "
+                    "values and rebuild."
+                ),
+                "evidence_excerpt": install_refusal_excerpt,
+                "cause": cause or None,
+                "code": code or "private_registry_auth_failed",
+            }
         hosts = blocked_hosts_from(failure)
         return {
             "owner": "environment",
@@ -547,19 +717,6 @@ def diagnose_build_failure(
                 if hosts
                 else (code or "dependency_install_network_refused")
             ),
-        }
-
-    if cause in _CAUSE_DIAGNOSES:
-        owner, title, default_msg, action_hint = _CAUSE_DIAGNOSES[cause]
-        message = friendly_code_msg or default_msg
-        return {
-            "owner": owner,
-            "title": title,
-            "message": _sanitize_excerpt(message, secrets)[:500],
-            "action_hint": action_hint,
-            "evidence_excerpt": excerpt,
-            "cause": cause,
-            "code": code or cause,
         }
 
     if (
