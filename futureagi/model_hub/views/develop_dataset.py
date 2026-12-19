@@ -46,7 +46,7 @@ from django.db.models import (
     Value,
     When,
 )
-from django.db.models.functions import Cast, Coalesce
+from django.db.models.functions import Cast, Coalesce, Length
 from django.forms import model_to_dict
 from django.http import FileResponse, Http404
 from django.shortcuts import get_object_or_404
@@ -56,7 +56,7 @@ from drf_yasg.utils import swagger_auto_schema
 from rest_framework import serializers, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.generics import CreateAPIView
-from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
+from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -237,6 +237,7 @@ from model_hub.serializers.develop_dataset_contracts import (
 from model_hub.serializers.develop_optimisation import EvalTemplateSerializer
 from model_hub.serializers.eval_runner import UserEvalSerializer
 from model_hub.serializers.experiments import DerivedDatasetSerializer
+from model_hub.services import eval_template_audit
 from model_hub.services.bounded_dataset_read import (
     DATASET_ROW_ADJACENCY_MAX_ROWS,
     BoundedDatasetPageDepthExceeded,
@@ -246,6 +247,7 @@ from model_hub.services.bounded_dataset_read import (
     assert_bounded_page,
     assert_bounded_projection,
 )
+from model_hub.services.dataset_quick_tests import without_quick_tests
 from model_hub.services.dataset_table_snapshot import (
     DATASET_TABLE_EXACT_MAX_COLUMNS,
     DatasetTableCursorError,
@@ -268,6 +270,7 @@ from model_hub.services.derived_variable_service import (
     rename_derived_variables_for_column,
     rename_derived_variables_in_run_prompter,
 )
+from model_hub.services.eval_template_audit import audit_eval_template_change
 from model_hub.tasks.develop_dataset import ingest_files_to_s3, remove_kb_files
 from model_hub.types import ConversionResult
 from model_hub.utils.annotation_queue_helpers import (
@@ -305,6 +308,7 @@ from model_hub.utils.eval_list import (
     ERRORED_EVAL_COLUMN_STATUSES,
     get_errored_eval_cell_counts,
     grid_eval_column_status,
+    instance_description_from_config,
 )
 from model_hub.utils.eval_reasons import (
     MIN_ROWS_FOR_CRITICAL_ISSUES,
@@ -325,6 +329,7 @@ from model_hub.utils.function_eval_params import (
 )
 from model_hub.utils.kb_helpers import (
     cancel_kb_ingestion_workflow,
+    schedule_dataset_kb_ingestion_on_commit,
     schedule_kb_ingestion_on_commit,
 )
 from model_hub.utils.SQL_queries import SQLQueryHandler
@@ -361,6 +366,7 @@ from tfc.utils.base_viewset import (
     limit_to_readable_workspace,
     no_workspace_q,
 )
+from tfc.utils.drf_hardening import SafeJSONParser as JSONParser
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.functions import (
     calculate_column_average,
@@ -446,6 +452,26 @@ def _cached_comparison_matches_selection(
     )
 
 
+def _with_legacy_sdk_aliases(item):
+    """Add the camelCase keys read by already released SDKs."""
+    aliased = {**item, "datasetId": item["dataset_id"]}
+    if "model_type" in item:
+        aliased["modelType"] = item["model_type"]
+    return aliased
+
+
+def _dataset_list_extras(dataset):
+    """The additive list fields: the task-suite environment and the kind."""
+    config = dataset.dataset_config
+    metadata = dataset.metadata
+    environment = config.get("environment") if isinstance(config, dict) else None
+    kind = metadata.get("kind") if isinstance(metadata, dict) else None
+    return {
+        "environment": environment if isinstance(environment, dict) else None,
+        "kind": kind if isinstance(kind, str) and kind else "rows",
+    }
+
+
 def _request_dataset_queryset(request):
     organization = _request_organization(request)
     if organization is None:
@@ -520,6 +546,44 @@ def _request_user_eval_metric_queryset(request, dataset_id=None):
     if dataset_id is not None:
         queryset = queryset.filter(dataset_id=dataset_id)
     return queryset
+
+
+def _request_scoped_user_eval_metric_queryset(request, dataset_id, experiment_id=None):
+    """Resolve an eval lookup for either a dataset page or an experiment page.
+
+    An experiment snapshots its dataset on creation and its evals are written
+    against that snapshot (``experiment.snapshot_dataset or experiment.dataset``),
+    while the experiment URL still carries the original dataset id. Filtering by
+    the URL dataset therefore misses every experiment eval, so resolve the eval
+    dataset from the experiment instead. The experiment itself stays bound to the
+    URL dataset so a foreign experiment id cannot reach another tenant's evals.
+    """
+    if not experiment_id:
+        return _request_user_eval_metric_queryset(request, dataset_id)
+
+    try:
+        experiment = (
+            _request_experiment_queryset(request)
+            .filter(Q(dataset_id=dataset_id) | Q(snapshot_dataset_id=dataset_id))
+            .filter(id=experiment_id)
+            .first()
+        )
+    except (ValidationError, ValueError):
+        experiment = None
+    if not experiment:
+        return UserEvalMetric.objects.none()
+
+    # Evals created through the experiment page land on the snapshot, while the
+    # eval-group, MCP and additional-evaluations paths still write them against
+    # experiment.dataset. Accept both so neither kind 404s.
+    eval_dataset_ids = {
+        candidate
+        for candidate in (experiment.dataset_id, experiment.snapshot_dataset_id)
+        if candidate
+    }
+    return _request_user_eval_metric_queryset(request).filter(
+        dataset_id__in=eval_dataset_ids, source_id=str(experiment.id)
+    )
 
 
 def _request_experiment_dataset_queryset(request):
@@ -976,26 +1040,17 @@ def _prepare_compare_dataset_impl(
 
                 last_index_processed = index
 
-        leftover_compare_json = None
-        if last_index_processed and last_index_processed != index:
-            leftover_compare_json = {
-                "column_config": column_config,
-                "table": table[last_index_processed:],
+        leftover = table[last_index_processed or 0 :]
+        leftover_compare_json = {
+            "column_config": column_config,
+            "table": leftover,
+        }
+        rowid_in_file.update(
+            {
+                str(table["row_id"]): f"page_{index // 10 + 1}"
+                for table in leftover_compare_json["table"]
             }
-            rowid_in_file.update(
-                {
-                    str(table["row_id"]): f"page_{index // 10 + 1}"
-                    for table in leftover_compare_json["table"]
-                }
-            )
-        else:
-            leftover_compare_json = {"column_config": column_config, "table": table}
-            rowid_in_file.update(
-                {
-                    str(table["row_id"]): f"page_{index // 10 + 1}"
-                    for table in leftover_compare_json["table"]
-                }
-            )
+        )
 
         if leftover_compare_json:
             upload_compare_json_to_s3(
@@ -2368,7 +2423,16 @@ class GetDatasetTableView(APIView):
     permission_classes = [IsAuthenticated]
     # parser_classes = (MultiPartParser, FormParser, JSONParser)
 
-    def _apply_filters(self, all_cells, rows, filters, error_messages, columns_map):
+    def _apply_filters(
+        self,
+        all_cells,
+        rows,
+        filters,
+        error_messages,
+        columns_map,
+        *,
+        strict: bool = False,
+    ):
         # Apply filters if any
         for filter_item in filters:
             try:
@@ -2376,7 +2440,12 @@ class GetDatasetTableView(APIView):
                 filter_config = filter_item.get("filter_config") or {}
 
                 if not column_id or not filter_config:
+                    if strict:
+                        raise ValueError("Invalid filter item.")
                     continue
+
+                if strict and str(column_id) not in columns_map:
+                    raise ValueError(f"Unknown filter column: {column_id}")
 
                 filter_type = filter_config.get("filter_type")
                 filter_op = filter_config.get("filter_op")
@@ -2543,6 +2612,8 @@ class GetDatasetTableView(APIView):
                                 datetime.strptime(filter_value, "%Y-%m-%d %H:%M:%S")
                             ]
                         except Exception:
+                            if strict:
+                                raise
                             pass  # Silently skip invalid format
 
                     elif isinstance(filter_value, list):
@@ -2553,6 +2624,8 @@ class GetDatasetTableView(APIView):
                                         datetime.strptime(date_str, "%Y-%m-%d %H:%M:%S")
                                     )
                                 except Exception:
+                                    if strict:
+                                        raise
                                     continue  # Silently skip invalid format or type
 
                     # No valid datetime to filter on
@@ -2564,6 +2637,8 @@ class GetDatasetTableView(APIView):
                         "greater_than_or_equal",
                         "less_than_or_equal",
                     ]:
+                        if strict:
+                            raise ValueError("Invalid datetime filter value.")
                         return rows  # skip filtering
 
                     # Determine filter kwargs
@@ -2572,6 +2647,8 @@ class GetDatasetTableView(APIView):
                         end = valid_dates[1] if len(valid_dates) > 1 else None
 
                         if start is None and end is None:
+                            if strict:
+                                raise ValueError("Invalid datetime filter range.")
                             return rows  # nothing to filter
 
                         elif start is None:
@@ -2602,6 +2679,13 @@ class GetDatasetTableView(APIView):
                                 cells = cells.filter(~Q(**filter_kwargs), deleted=False)
                             else:
                                 cells = cells.filter(**filter_kwargs, deleted=False)
+                        elif strict:
+                            raise ValueError(
+                                f"Invalid datetime filter operation: {filter_op}"
+                            )
+
+                elif strict:
+                    raise ValueError(f"Unsupported filter type: {filter_type}")
 
                 # Filter the rows based on matching cell row IDs
                 rows = rows.filter(
@@ -2610,6 +2694,8 @@ class GetDatasetTableView(APIView):
                 # return
 
             except Exception as e:
+                if strict:
+                    raise
                 logger.exception(f"error in filter : {e}")
         return rows
 
@@ -3710,6 +3796,7 @@ class GetDatasetTableView(APIView):
                 "synthetic_dataset": (
                     True if dataset.synthetic_dataset_config else False
                 ),
+                "failure_reason": dataset.failure_reason or None,
                 "is_processing_data": is_processing_data,
             }
             if not snapshot_bound:
@@ -4852,18 +4939,22 @@ class GetDatasetsNamesView(APIView):
 
             # Format response
             datasets.extend(
-                {
-                    "dataset_id": str(dataset.id),
-                    "name": dataset.name,
-                    "model_type": dataset.model_type,
-                    "row_count": dataset.row_count,
-                }
+                _with_legacy_sdk_aliases(
+                    {
+                        "dataset_id": str(dataset.id),
+                        "name": dataset.name,
+                        "model_type": dataset.model_type,
+                        "row_count": dataset.row_count,
+                        **_dataset_list_extras(dataset),
+                    }
+                )
                 for dataset in annotated_datasets
             )
 
             if include_experiments:
-                experiments = ExperimentsTable.objects.filter(
-                    dataset__in=queryset, deleted=False
+                # A quick test's hidden host is in no list, this picker included.
+                experiments = without_quick_tests(
+                    ExperimentsTable.objects.filter(dataset__in=queryset, deleted=False)
                 ).prefetch_related(
                     Prefetch(
                         "experiments_datasets",
@@ -4885,7 +4976,9 @@ class GetDatasetsNamesView(APIView):
                         unique_datasets.append(dataset)
 
                 datasets.extend(
-                    {"dataset_id": str(dataset.id), "name": dataset.name}
+                    _with_legacy_sdk_aliases(
+                        {"dataset_id": str(dataset.id), "name": dataset.name}
+                    )
                     for dataset in unique_datasets
                 )
 
@@ -8496,6 +8589,8 @@ class GetEvalsListView(APIView):
                 deleted=False,
                 visible_ui=True,
             )
+            # Decision trees run through their own routes, not dataset columns.
+            .exclude(eval_type="dag")
             # Prefetch the relations get_created_by_name() walks so it reads
             # from memory instead of issuing a query per template (N+1 on
             # model_hub_evaluator, model_hub_eval_template_version and
@@ -8582,7 +8677,7 @@ class GetEvalsListView(APIView):
     ):
         eval_templates = EvalTemplate.objects.filter(
             organization=organization, deleted=False, visible_ui=True
-        )
+        ).exclude(eval_type="dag")
         if search_text:
             from model_hub.utils.eval_list import normalize_search_for_name
 
@@ -8822,6 +8917,7 @@ class GetEvalStructureView(APIView):
                     eval_id,
                     dataset_id,
                     request,
+                    request.validated_query_data.get("experiment_id"),
                 )
 
         except Exception as e:
@@ -8890,9 +8986,11 @@ class GetEvalStructureView(APIView):
 
         return self._gm.success_response({"eval": eval_data})
 
-    def _get_user_structure(self, eval_id, dataset_id, request):
+    def _get_user_structure(self, eval_id, dataset_id, request, experiment_id=None):
         eval = (
-            _request_user_eval_metric_queryset(request, dataset_id)
+            _request_scoped_user_eval_metric_queryset(
+                request, dataset_id, experiment_id
+            )
             .filter(id=eval_id)
             .first()
         )
@@ -8936,8 +9034,6 @@ class GetEvalStructureView(APIView):
         final_mapping = {}
         for key in template.config.get("required_keys", []):
             final_mapping[key] = eval.config.get("mapping", {}).get(key, "")
-
-        from model_hub.utils.eval_list import instance_description_from_config
 
         eval_data = {
             "id": str(eval.id),
@@ -9157,12 +9253,9 @@ class DeleteEvalsView(APIView):
             if not dataset:
                 return self._gm.not_found("Dataset not found")
             now = timezone.now()
-            # Experiment-scoped evals live under source_id=experiment_id, not
-            # dataset_id. Branch the lookup so experiment eval deletion doesn't
-            # 404 against the dataset-scoped record.
-            eval_queryset = _request_user_eval_metric_queryset(request, dataset_id)
-            if experiment_id:
-                eval_queryset = eval_queryset.filter(source_id=str(experiment_id))
+            eval_queryset = _request_scoped_user_eval_metric_queryset(
+                request, dataset_id, experiment_id
+            )
             eval_metric = eval_queryset.filter(id=eval_id).first()
             if not eval_metric:
                 return self._gm.not_found("Eval not found")
@@ -9328,9 +9421,18 @@ class DeleteTemplateEvalsView(APIView):
                     "Only organization Admins and Owners may delete organization-level evaluation templates"
                 )
 
-            eval_template.deleted = True
-            eval_template.deleted_at = timezone.now()
-            eval_template.save(update_fields=["deleted", "deleted_at"])
+            with transaction.atomic():
+                eval_template.deleted = True
+                eval_template.deleted_at = timezone.now()
+                eval_template.save(update_fields=["deleted", "deleted_at"])
+                audit_eval_template_change(
+                    request,
+                    eval_template,
+                    eval_template_audit.DELETED,
+                    organization=_request_organization(request),
+                    route="dataset-template-delete",
+                    related_ids={"dataset_id": dataset.id},
+                )
             return self._gm.success_response("Eval deleted successfully")
 
         except Http404:
@@ -9382,12 +9484,9 @@ class EditAndRunUserEvalView(APIView):
                 if not dataset:
                     return self._gm.not_found("Dataset not found")
 
-                # When editing an eval attached to an experiment, retain the
-                # source_id=experiment_id discriminator, but keep the lookup bound to
-                # the active workspace dataset from the URL.
-                eval_queryset = _request_user_eval_metric_queryset(request, dataset_id)
-                if experiment_id:
-                    eval_queryset = eval_queryset.filter(source_id=str(experiment_id))
+                eval_queryset = _request_scoped_user_eval_metric_queryset(
+                    request, dataset_id, experiment_id
+                )
                 eval_metric = (
                     eval_queryset.filter(id=eval_id)
                     .select_related("dataset", "template")
@@ -9514,6 +9613,17 @@ class EditAndRunUserEvalView(APIView):
                                 )
                     new_template.config = new_config
                     new_template.save()
+                    audit_eval_template_change(
+                        request,
+                        new_template,
+                        eval_template_audit.CREATED,
+                        organization=new_template.organization,
+                        route="dataset-edit-save-as-template",
+                        related_ids={
+                            "source_template_id": template.id,
+                            "dataset_id": eval_metric.dataset_id,
+                        },
+                    )
                     # Assign the full object (not just _id) so the FK cache
                     # reflects the new template when maybe_pin_new_version
                     # reads eval_metric.template.owner below.
@@ -9727,7 +9837,15 @@ class EditAndRunUserEvalView(APIView):
 
                 # Set status to NOT_STARTED
                 if run:
-                    eval_metric.status = StatusType.NOT_STARTED.value
+                    # An experiment eval must be re-run by the experiment runner,
+                    # which fills one column per variant. NOT_STARTED would be
+                    # dispatched as a dataset eval that only writes
+                    # replace_column_id and leaves the other variants RUNNING.
+                    eval_metric.status = (
+                        StatusType.EXPERIMENT_EVALUATION.value
+                        if experiment_id
+                        else StatusType.NOT_STARTED.value
+                    )
                     # Reset eval cells + their reason cells across all matching
                     # columns (one per EDT for experiments, one for datasets).
                     if corresponding_column_ids:
@@ -9978,7 +10096,19 @@ class AddUserEvalView(CreateAPIView):
                                     value
                                 )
                     new_template.config = new_config
-                    new_template.save()
+                    with transaction.atomic():
+                        new_template.save()
+                        audit_eval_template_change(
+                            request,
+                            new_template,
+                            eval_template_audit.CREATED,
+                            organization=new_template.organization,
+                            route="dataset-add-save-as-template",
+                            related_ids={
+                                "source_template_id": template.id,
+                                "dataset_id": dataset.id,
+                            },
+                        )
                     template_id = new_template.id
                 except ValidationError as e:
                     return self._gm.bad_request(", ".join(e.messages))
@@ -10401,9 +10531,9 @@ class StopUserEvalView(APIView):
             if not dataset:
                 return self._gm.not_found("Dataset not found")
 
-            eval_queryset = _request_user_eval_metric_queryset(request, dataset_id)
-            if experiment_id:
-                eval_queryset = eval_queryset.filter(source_id=str(experiment_id))
+            eval_queryset = _request_scoped_user_eval_metric_queryset(
+                request, dataset_id, experiment_id
+            )
             eval_metric = (
                 eval_queryset.filter(id=eval_id)
                 .select_related("dataset", "template")
@@ -13516,6 +13646,7 @@ class FeedbackViewSet(viewsets.ModelViewSet):
                     return self._gm.bad_request(get_error_message("ROW_ID_MISSING"))
 
                 # Prepare data for batch processing
+                actor_id = getattr(request.user, "id", None)
                 evaluation_data = {
                     "metric_ids": [user_eval_metric_id],
                     "row_ids": [row_id],
@@ -13527,6 +13658,8 @@ class FeedbackViewSet(viewsets.ModelViewSet):
                     "column": eval_column.id,
                     "feedback_id": feedback.id,
                 }
+                if actor_id is not None:
+                    evaluation_data["actor_user_id"] = str(actor_id)
 
                 # Run all evaluations in a single async task
                 run_evaluation_task.apply_async(args=(evaluation_data,))
@@ -13810,7 +13943,13 @@ class SingleRowEvaluationView(APIView):
                     return self._gm.not_found("Row not found")
 
             # Prepare data for batch processing
-            evaluation_data = {"metric_ids": user_eval_metric_ids, "row_ids": row_ids}
+            evaluation_data: dict[str, Any] = {
+                "metric_ids": user_eval_metric_ids,
+                "row_ids": row_ids,
+            }
+            actor_id = getattr(request.user, "id", None)
+            if actor_id is not None:
+                evaluation_data["actor_user_id"] = str(actor_id)
 
             Cell.objects.filter(
                 dataset=dataset,
@@ -14043,6 +14182,11 @@ def run_evaluation_task(evaluation_data):
                     # Resolve execution version and metadata together, but never
                     # share a mutable runner between concurrent rows.
                     runner_args = dict(args)
+                    actor_user_id = evaluation_data.get("actor_user_id")
+                    if actor_user_id is None and metric is not None:
+                        actor_user_id = getattr(metric, "user_id", None)
+                    if actor_user_id is not None:
+                        runner_args["actor_user_id"] = str(actor_user_id)
                     if not runner_args.get("source"):
                         runner_args["source"] = "dataset_evaluation"
                     if not runner_args.get("source_id"):
@@ -15619,26 +15763,17 @@ class CompareDatasetsView(APIView):
 
                     last_index_processed = index
 
-            leftover_compare_json = None
-            if last_index_processed and last_index_processed != index:
-                leftover_compare_json = {
-                    "column_config": column_config,
-                    "table": table[last_index_processed:],
+            leftover = table[last_index_processed or 0 :]
+            leftover_compare_json = {
+                "column_config": column_config,
+                "table": leftover,
+            }
+            rowid_in_file.update(
+                {
+                    str(table["row_id"]): f"page_{index // 10 + 1}"
+                    for table in leftover_compare_json["table"]
                 }
-                rowid_in_file.update(
-                    {
-                        str(table["row_id"]): f"page_{index // 10 + 1}"
-                        for table in leftover_compare_json["table"]
-                    }
-                )
-            else:
-                leftover_compare_json = {"column_config": column_config, "table": table}
-                rowid_in_file.update(
-                    {
-                        str(table["row_id"]): f"page_{index // 10 + 1}"
-                        for table in leftover_compare_json["table"]
-                    }
-                )
+            )
 
             if leftover_compare_json:
                 upload_compare_json_to_s3(
@@ -16756,7 +16891,19 @@ class AddCompareExperimentEvalView(APIView):
                             new_config["function_params_schema"][key]["default"] = value
 
                 new_template.config = new_config
-                new_template.save()
+                with transaction.atomic():
+                    new_template.save()
+                    audit_eval_template_change(
+                        request,
+                        new_template,
+                        eval_template_audit.CREATED,
+                        organization=new_template.organization,
+                        route="compare-save-as-template",
+                        related_ids={
+                            "source_template_id": template.id,
+                            "dataset_id": dataset_id,
+                        },
+                    )
                 template_id = new_template.id
                 selected_template = new_template
 
@@ -17057,8 +17204,6 @@ class GetCompareEvalsListView(APIView):
         column_map = dict(column_ids)
 
         # Build response with unique eval names
-        from model_hub.utils.eval_list import instance_description_from_config
-
         run_evals = []
         seen_names = set()
         for eval in user_evals_list:
@@ -17295,6 +17440,22 @@ class CreateKnowledgeBaseView(APIView):
             kb = KnowledgeBaseFile.objects.filter(id=kb_id).first()
         size = kb.size if kb is not None else 0
         return size + sum(f.size for f in files)  # 1 GB
+
+    def calculate_dataset_kb_size(self, dataset, column_ids):
+        """Character length of the selected cells, as a size proxy for the
+        MAX_KB_SIZE gate — the same role ``calculate_total_size`` plays for
+        uploaded file bytes. Computed in the DB so it scales with the
+        dataset instead of loading every cell's text into Python."""
+        total = (
+            Cell.objects.filter(
+                dataset=dataset, column_id__in=column_ids, deleted=False
+            )
+            .exclude(value__isnull=True)
+            .exclude(value="")
+            .annotate(char_len=Length("value"))
+            .aggregate(total=Sum("char_len"))["total"]
+        )
+        return total or 0
 
     def validate_all_files(self, files):
         """
@@ -17634,12 +17795,44 @@ class CreateKnowledgeBaseView(APIView):
 
             data = request.validated_data
             created_by = User.objects.get(id=request.user.id).name
-            uploaded_files = request.FILES.getlist("file")
+            dataset_id = data.get("dataset_id")
+            # De-dupe (order-preserving): a repeated column would otherwise
+            # double-count toward matched_columns below and get concatenated
+            # twice into every row's indexed text.
+            column_ids = list(dict.fromkeys(data.get("column_ids") or []))
+
+            if dataset_id and request.FILES.getlist("file"):
+                return self._gm.bad_request(
+                    get_error_message("DATASET_AND_FILES_PROVIDED")
+                )
+
+            dataset = None
+            if dataset_id:
+                dataset = (
+                    _request_dataset_queryset(request).filter(id=dataset_id).first()
+                )
+                if not dataset:
+                    return self._gm.bad_request(get_error_message("DATASET_NOT_FOUND"))
+                if not column_ids:
+                    return self._gm.bad_request(
+                        get_error_message("NO_COLUMNS_SELECTED")
+                    )
+                matched_columns = Column.objects.filter(
+                    id__in=column_ids, dataset=dataset, deleted=False
+                ).count()
+                if matched_columns != len(set(column_ids)):
+                    return self._gm.bad_request(get_error_message("COLUMN_NOT_FOUND"))
+
+            uploaded_files = [] if dataset else request.FILES.getlist("file")
             file_names = {file.name for file in uploaded_files}
             if len(file_names) != len(uploaded_files):
                 return self._gm.bad_request(get_error_message("DUPLICATE_FILES"))
 
-            updated_size = self.calculate_total_size(uploaded_files)
+            updated_size = (
+                self.calculate_dataset_kb_size(dataset, column_ids)
+                if dataset
+                else self.calculate_total_size(uploaded_files)
+            )
             if updated_size > MAX_KB_SIZE:
                 return self._gm.bad_request(get_error_message("MAX_KB_SIZE_EXCEEDED"))
 
@@ -17713,27 +17906,42 @@ class CreateKnowledgeBaseView(APIView):
                     )
 
                 # All files are valid - create KB
+                # workspace=None for the upload path preserves its existing
+                # (pre-existing, out of scope here) behavior; the dataset
+                # path inherits the source dataset's own workspace.
                 kb = KnowledgeBaseFile.objects.create(
                     organization=org,
                     created_by=created_by,
                     name=final_kb_name,
                     size=updated_size,
+                    workspace=dataset.workspace if dataset else None,
                 )
 
-                # Create file records and start S3 upload (fire-and-forget)
-                created_files = self.create_files_and_upload(
-                    uploaded_files, created_by, kb.id, org_id=str(org.id)
-                )
+                created_files: dict[str, Any]
+                if dataset:
+                    created_files = {"files": [], "file_metadata": {}}
+                    # Schedule dataset-row ingestion after transaction commits
+                    schedule_dataset_kb_ingestion_on_commit(
+                        dataset.id,
+                        column_ids,
+                        kb.id,
+                        org.id,
+                    )
+                else:
+                    # Create file records and start S3 upload (fire-and-forget)
+                    created_files = self.create_files_and_upload(
+                        uploaded_files, created_by, kb.id, org_id=str(org.id)
+                    )
 
-                kb.files.set(Files.objects.filter(id__in=created_files["files"]))
-                kb.save()
+                    kb.files.set(Files.objects.filter(id__in=created_files["files"]))
+                    kb.save()
 
-                # Schedule ingestion after transaction commits
-                schedule_kb_ingestion_on_commit(
-                    created_files.get("file_metadata", {}),
-                    kb.id,
-                    org.id,
-                )
+                    # Schedule ingestion after transaction commits
+                    schedule_kb_ingestion_on_commit(
+                        created_files.get("file_metadata", {}),
+                        kb.id,
+                        org.id,
+                    )
 
             end_time = time.time()
             logger.info(f"END TIME: {str(end_time)}")
@@ -18797,3 +19005,88 @@ class KnowledgeBaseRetryIndexingView(APIView):
 
 
 ExistingKnowledgeBaseView.post._read_query_post = True
+
+from django.db.models import Max  # noqa: E402
+
+from model_hub.serializers.develop_dataset_contracts import (  # noqa: E402
+    UserEvalStatusResponseSerializer,
+)
+
+
+class UserEvalStatusView(APIView):
+    _gm = GeneralMethods()
+    permission_classes = [IsAuthenticated]
+
+    @validated_request(
+        responses={
+            200: UserEvalStatusResponseSerializer,
+            **MODEL_HUB_ERROR_RESPONSES,
+        },
+    )
+    def get(self, request, dataset_id, user_eval_id, *args, **kwargs):
+        dataset = _request_dataset_queryset(request).filter(id=dataset_id).first()
+        if not dataset:
+            return self._gm.not_found("Dataset not found")
+
+        eval_metric = (
+            _request_user_eval_metric_queryset(request, dataset.id)
+            .filter(id=user_eval_id)
+            .first()
+        )
+        if not eval_metric:
+            return self._gm.not_found("Eval not found")
+
+        eval_column_ids = list(
+            Column.no_workspace_objects.filter(
+                dataset=dataset,
+                source=SourceChoices.EVALUATION.value,
+                source_id=str(eval_metric.id),
+                deleted=False,
+            ).values_list("id", flat=True)
+        )
+
+        # The runner changes the eval's status with .update() and
+        # save(update_fields=["status"]), which do not move its updated_at, so
+        # the newest result cell change counts too.
+        last_cell_update = None
+        cells = {
+            "total": 0,
+            CellStatus.PASS.value: 0,
+            CellStatus.ERROR.value: 0,
+            CellStatus.RUNNING.value: 0,
+        }
+        if eval_column_ids:
+            cell_counts = Cell.no_workspace_objects.filter(
+                Q(dataset=dataset) | Q(dataset__isnull=True),
+                column_id__in=eval_column_ids,
+                column__dataset=dataset,
+                column__deleted=False,
+                row__dataset=dataset,
+                row__deleted=False,
+                deleted=False,
+            ).aggregate(
+                total=Count("id"),
+                pass_count=Count("id", filter=Q(status=CellStatus.PASS.value)),
+                error_count=Count("id", filter=Q(status=CellStatus.ERROR.value)),
+                running_count=Count("id", filter=Q(status=CellStatus.RUNNING.value)),
+                last_cell_update=Max("updated_at"),
+            )
+            last_cell_update = cell_counts["last_cell_update"]
+            cells = {
+                "total": cell_counts["total"] or 0,
+                CellStatus.PASS.value: cell_counts["pass_count"] or 0,
+                CellStatus.ERROR.value: cell_counts["error_count"] or 0,
+                CellStatus.RUNNING.value: cell_counts["running_count"] or 0,
+            }
+
+        updated_at = max(
+            (t for t in (eval_metric.updated_at, last_cell_update) if t),
+            default=None,
+        )
+        return self._gm.success_response(
+            {
+                "status": eval_metric.status,
+                "cells": cells,
+                "updated_at": updated_at.isoformat() if updated_at else None,
+            }
+        )

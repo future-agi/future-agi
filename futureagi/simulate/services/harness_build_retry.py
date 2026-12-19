@@ -428,6 +428,12 @@ def _queue_and_start(
                     "metadata": updated_meta,
                 }
             locked.payload = updated_payload
+            # A retry starts a new attempt: a lapse left by the old one must not hand it a place.
+            from simulate.services.sandbox_admission import (
+                fence_lapsed_hosted_job_slots,
+            )
+
+            fence_lapsed_hosted_job_slots(locked.id)
             locked.state = HostedHarnessJob.State.QUEUED
             locked.current_stage = "queued"
             locked.failure = None
@@ -632,7 +638,10 @@ def _parked_attempt_stopping(job: HostedHarnessJob) -> bool:
 
 
 def resume_parked_build(
-    job: HostedHarnessJob, *, base_url: str | None = None
+    job: HostedHarnessJob,
+    *,
+    base_url: str | None = None,
+    from_workflow: bool = False,
 ) -> HostedHarnessJob:
     """Resume a build paused on a typed build question (PLAT-3 §6.4).
 
@@ -641,6 +650,14 @@ def resume_parked_build(
     sandbox cleanup is still in flight, and enqueues the gateway workflow with
     ``resume_point="checks"`` so ``/work/authoring.tar.gz`` and ``build_inputs`` are
     uploaded on relaunch.
+
+    Before anything changes it also asks, as a retry does, whether the previous
+    attempt's gateway workflow is still returning: starting that workflow id again
+    while it is would attach to the exiting run and launch nothing. It refuses then
+    with 409 ``build_still_stopping``, and with a retryable 503
+    ``scheduler_unavailable`` when Temporal can't be asked. ``from_workflow`` is passed
+    only by the gateway's own poll activity, which resumes from inside that workflow
+    and so is never asked.
     """
     from simulate.models import HostedHarnessConversation
     from simulate.services.harness_usage import require_harness_authoring
@@ -649,6 +666,9 @@ def resume_parked_build(
 
     require_harness_authoring(str(job.organization_id))
     resolved_base_url = base_url or _public_base_url(None)
+    if not from_workflow:
+        # Asked before the job turns Queued, so a refusal leaves it parked.
+        _refuse_while_workflow_exits(job)
     previous_blocking: dict[str, Any] | None = None
     previous_conv_state: str | None = None
     with transaction.atomic():
@@ -688,6 +708,12 @@ def resume_parked_build(
         metadata.update(next_run_cycle(locked))
         metadata["resume_point"] = point
         locked.payload = {**previous_payload, "metadata": metadata}
+        # A retry starts a new attempt: a lapse left by the old one must not hand it a place.
+        from simulate.services.sandbox_admission import (
+            fence_lapsed_hosted_job_slots,
+        )
+
+        fence_lapsed_hosted_job_slots(locked.id)
         locked.state = HostedHarnessJob.State.QUEUED
         locked.current_stage = "queued"
         locked.failure = None

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/catalog"
+	"github.com/futureagi/agentcc-gateway/internal/catalog/sources"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
@@ -75,8 +76,12 @@ func (s *Server) handleCatalog(w http.ResponseWriter, r *http.Request) {
 		catalogFreshness
 		Providers []providerView     `json:"providers"`
 		Models    []catalogModelView `json:"models"`
+		// PriceCardExpiry is every loaded price card's freshness, so the
+		// console can warn 14 days before a card goes stale.
+		PriceCardExpiry []sources.PriceCardExpiryStatus `json:"price_card_expiry"`
 	}{catalogFreshness: freshness(s.managed.Catalog),
-		Providers: []providerView{}, Models: []catalogModelView{}}
+		Providers: []providerView{}, Models: []catalogModelView{},
+		PriceCardExpiry: sources.PriceCardExpiries(now)}
 	for _, snap := range cat.Snapshots() {
 		pv := providerView{Provider: snap.ProviderID, Source: snap.Source, FetchedAt: snap.FetchedAt, Models: len(snap.Models)}
 		for _, m := range snap.Sorted() {

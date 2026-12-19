@@ -3,7 +3,6 @@ import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import ButtonBase from "@mui/material/ButtonBase";
 import Typography from "@mui/material/Typography";
-import { alpha } from "@mui/material/styles";
 
 import { GatewayIcon } from "../../shell/gateway-icons";
 import { APP_STATUS, appToolCount, categoryLabel } from "../catalog-model";
@@ -39,16 +38,19 @@ export function MarketplaceMetricsStrip({
   totalTools,
   connectedCount = 0,
   upstreamOAuth = true,
+  isComplete = true,
 }) {
   if (!totalApps) return null;
   const appTotal = typeof uniqueApps === "number" && uniqueApps > 0 ? uniqueApps : totalApps;
   const appNoun = appTotal === 1 ? "unique app" : "unique apps";
+  const suffix = isComplete ? "" : "+";
+  const partialTag = isComplete ? "" : " (loading catalog…)";
   const connectorLabel =
     typeof connectableApps === "number" &&
     connectableApps >= 0 &&
     connectableApps < appTotal
-      ? `${connectableApps.toLocaleString()} ready · ${appTotal.toLocaleString()} ${appNoun}`
-      : `${appTotal.toLocaleString()} ${appNoun}`;
+      ? `${connectableApps.toLocaleString()}${suffix} ready · ${appTotal.toLocaleString()}${suffix} ${appNoun}${partialTag}`
+      : `${appTotal.toLocaleString()}${suffix} ${appNoun}${partialTag}`;
   const methodTotal =
     typeof connectionMethods === "number" && connectionMethods > 0
       ? connectionMethods
@@ -60,21 +62,21 @@ export function MarketplaceMetricsStrip({
       ? typeof readyConnectionMethods === "number" &&
         readyConnectionMethods >= 0 &&
         readyConnectionMethods < methodTotal
-        ? `${readyConnectionMethods.toLocaleString()} ready · ${methodTotal.toLocaleString()} ${methodNoun}`
-        : `${methodTotal.toLocaleString()} ${methodNoun}`
+        ? `${readyConnectionMethods.toLocaleString()}${suffix} ready · ${methodTotal.toLocaleString()}${suffix} ${methodNoun}${partialTag}`
+        : `${methodTotal.toLocaleString()}${suffix} ${methodNoun}${partialTag}`
       : null;
   const items = [
     {
       icon: "integrations",
       label: connectorLabel,
-      tone: "primary",
+      color: "text.secondary",
     },
     ...(methodLabel
       ? [
           {
             icon: "routing",
             label: methodLabel,
-            tone: "info",
+            color: "text.secondary",
           },
         ]
       : []),
@@ -83,7 +85,7 @@ export function MarketplaceMetricsStrip({
           {
             icon: "guardrails",
             label: `${verifiedCount.toLocaleString()} verified`,
-            tone: "success",
+            color: "text.secondary",
           },
         ]
       : []),
@@ -92,35 +94,33 @@ export function MarketplaceMetricsStrip({
           {
             icon: "cache",
             label: `${totalTools.toLocaleString()} catalog tool schemas`,
-            tone: "success",
+            color: "text.secondary",
           },
         ]
       : []),
     {
       icon: "keys",
       label: upstreamOAuth ? "OAuth 2.0 + API key" : "Encrypted API key vault",
-      tone: "info",
+      color: "text.secondary",
     },
     {
       icon: "routing",
       label: "Virtual MCP",
-      tone: "secondary",
+      color: "text.secondary",
     },
     ...(connectedCount > 0
       ? [
           {
             icon: "guardrails",
             label: `${connectedCount} connected`,
-            tone: "success",
+            color: "status.success.fg",
           },
         ]
       : []),
   ];
 
-  // A compact inline row under the page subtitle: no frame of its own. Each
-  // pill is text.primary on a neutral text.primary tint (the label reads at
-  // full contrast in light and dark); only the icon carries the tone, as
-  // its `main` shade, which reads on both themes.
+  // A compact inline row under the page subtitle: flat neutral pills using
+  // theme tokens; only live connected status carries a status colour.
   return (
     <Box
       component="ul"
@@ -134,6 +134,7 @@ export function MarketplaceMetricsStrip({
         m: 0,
         mt: -0.5,
         p: 0,
+        minWidth: 0,
         listStyle: "none",
       }}
     >
@@ -141,21 +142,25 @@ export function MarketplaceMetricsStrip({
         <Box
           component="li"
           key={item.label}
-          sx={(theme) => ({
+          sx={{
             display: "inline-flex",
             alignItems: "center",
-            gap: 0.625,
+            gap: 0.75,
+            minWidth: 0,
+            maxWidth: "100%",
             height: 24,
-            px: 1.125,
+            px: 1.25,
             borderRadius: "9999px",
-            bgcolor: alpha(theme.palette.text.primary, 0.06),
+            border: "1px solid",
+            borderColor: "divider",
+            bgcolor: "background.neutral",
             color: "text.primary",
-          })}
+          }}
         >
           <GatewayIcon
             name={item.icon}
             size={13}
-            sx={{ color: `${item.tone}.main`, flexShrink: 0 }}
+            sx={{ color: item.color, flexShrink: 0 }}
             aria-hidden
           />
           <Typography
@@ -163,7 +168,12 @@ export function MarketplaceMetricsStrip({
             typography="s3"
             fontWeight={500}
             color="text.primary"
-            sx={{ fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}
+            sx={{
+              fontVariantNumeric: "tabular-nums",
+              whiteSpace: "nowrap",
+              overflow: "hidden",
+              textOverflow: "ellipsis",
+            }}
           >
             {item.label}
           </Typography>
@@ -183,6 +193,7 @@ MarketplaceMetricsStrip.propTypes = {
   totalTools: PropTypes.number.isRequired,
   connectedCount: PropTypes.number,
   upstreamOAuth: PropTypes.bool,
+  isComplete: PropTypes.bool,
 };
 
 export default function PopularConnectorsStrip({
@@ -229,7 +240,7 @@ export default function PopularConnectorsStrip({
         <GatewayIcon
           name="cache"
           size={15}
-          sx={{ color: "primary.main" }}
+          sx={{ color: "text.secondary" }}
           aria-hidden
         />
         <Typography
@@ -266,31 +277,29 @@ export default function PopularConnectorsStrip({
               type="button"
               data-testid={`popular-app-${app.id}`}
               onClick={() => onOpen(app)}
-              sx={(theme) => ({
+              sx={{
                 display: "flex",
                 alignItems: "center",
                 gap: 1.25,
-                p: 1.125,
-                borderRadius: 1.25,
+                p: 1.25,
+                borderRadius: 1,
                 border: "1px solid",
                 borderColor: "divider",
                 bgcolor: "background.paper",
                 textAlign: "left",
                 minWidth: 0,
-                transition: "border-color 140ms ease, background-color 140ms ease",
+                transition:
+                  "border-color 140ms ease, background-color 140ms ease",
                 "&:hover": {
                   borderColor: "text.secondary",
-                  bgcolor: alpha(
-                    theme.palette.primary.main,
-                    theme.palette.mode === "dark" ? 0.08 : 0.03,
-                  ),
+                  bgcolor: "action.hover",
                 },
                 "&:focus-visible": {
                   outline: "2px solid",
                   outlineColor: "border.focus",
                   outlineOffset: 2,
                 },
-              })}
+              }}
             >
               <AppLogo app={app} size={32} />
               <Box sx={{ minWidth: 0, flex: 1 }}>

@@ -66,12 +66,15 @@ const pollOf = (poll) => (poll && poll > 0 ? poll : false);
 
 /** GET the run-source catalog (cards, entries, counts, models). */
 export function useRunSourceCatalog(opts = {}) {
+  const { enabled = true, ...rest } = opts;
   return useQuery({
     queryKey: r4Keys.catalog(),
     queryFn: () => axios.get(E().catalog),
     select: result,
+    // No catalog entry while the backend does not serve it: send nothing.
+    enabled: Boolean(E()?.catalog) && enabled,
     staleTime: 5 * 60_000,
-    ...opts,
+    ...rest,
   });
 }
 
@@ -156,15 +159,19 @@ export function useRunActivity(runId, { poll, offset = 0, ...opts } = {}) {
 /** GET a run's aggregate paths (T); `compare` adds the second run. */
 export function useRunPaths(runId, { compare, ...opts } = {}) {
   const { enabled = true, ...rest } = opts;
-  // `held`: this build's backend has no paths route (launch hold list /
-  // absent-path guard), so no request is sent and the Paths tab says
-  // "Not available in this release" (as useRunConfigs does for the runs list).
-  const url = runId ? E().runPaths(runId) : null;
-  const absent = url && isLaunchBuild() ? absentTemplateOf(url) : null;
+  // `held`: this build's backend has no paths route (unserved endpoint, launch
+  // hold list / absent-path guard, or 404/501 response), so no invalid request
+  // throws and the Paths tab says "Not available in this release".
+  const runPathsEndpoint =
+    typeof E()?.runPaths === "function" ? E().runPaths : null;
+  const url = runId && runPathsEndpoint ? runPathsEndpoint(runId) : null;
+  const absent =
+    !runPathsEndpoint ||
+    Boolean(url && isLaunchBuild() && absentTemplateOf(url));
   const q = useQuery({
     queryKey: r4Keys.paths(runId, compare),
     queryFn: () =>
-      axios.get(E().runPaths(runId), {
+      axios.get(runPathsEndpoint(runId), {
         params: compare ? { compare } : undefined,
       }),
     select: result,
@@ -172,7 +179,9 @@ export function useRunPaths(runId, { compare, ...opts } = {}) {
     placeholderData: keepPreviousData,
     ...rest,
   });
-  return { ...q, held: Boolean(absent) };
+  const errStatus = q.error?.response?.status ?? q.error?.status ?? null;
+  const unavailable = errStatus === 404 || errStatus === 501;
+  return { ...q, held: Boolean(absent || unavailable) };
 }
 
 /** GET a dataset's voice summary (X). */

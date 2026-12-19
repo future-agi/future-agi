@@ -105,6 +105,8 @@ class WorkerSpan(TypedDict):
     model: NotRequired[str]
     # None when the span reported no token count.
     tokens: NotRequired[int | None]
+    # The sides whose full content could not be read; each holds a marker.
+    content_unavailable: NotRequired[list[str]]
 
 
 class SealedWorkerEvent(TypedDict, total=False):
@@ -359,6 +361,9 @@ class WorkerEvent(TypedDict, total=False):
     output: object
     input_omitted: bool
     output_omitted: bool
+    # A tool call's sides whose full content could not be read; each holds a
+    # marker, never compared as the call's input or output.
+    content_unavailable: list[str]
     relationship: WorkerRelationship
     parent_delegation_id: str
     # A hand-off to a background job, placed under the tool call that launched it.

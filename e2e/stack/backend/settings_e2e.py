@@ -69,6 +69,7 @@ E2E_LICENSED_FEATURES = frozenset(
         "turing_models",
         "fix_my_agent",
         "error_feed",
+        "falcon_ai",
         "audit_logs",
     }
 )
@@ -94,20 +95,40 @@ def _e2e_check_self_hosted_ee(feature, org_id):
 
 _capability_service._check_self_hosted_ee = _e2e_check_self_hosted_ee
 
+# The Topics fault switch (tracer/services/topics/faults.py): a recording arms
+# `manage.py topics_fault` to make the overview, changes or an Explore view
+# fail and show its error states. Production settings keep it off and never
+# read it; the switch also stays shut unless ENV_TYPE is local or test and the
+# install is not hosted. Off unless the backend container sets
+# TOPICS_FAULT_SWITCH=1.
+TOPICS_FAULT_SWITCH = os.environ.get("TOPICS_FAULT_SWITCH", "").strip() == "1"
+
 # Google fixture endpoints exist only in this E2E image. Production settings
 # and accepted Google issuer policy are unchanged. The callback module imports
 # these legacy constants directly from tfc.settings.settings.
-from tfc.settings import settings as product_settings
-
-product_settings.AUTH0_DOMAIN = AUTH0_DOMAIN = "mock-google:28443"
-product_settings.AUTH0_CLIENT_ID = AUTH0_CLIENT_ID = "e2e-google-client"
-product_settings.AUTH0_CLIENT_SECRET = AUTH0_CLIENT_SECRET = "e2e-google-secret"
+production_settings.AUTH0_DOMAIN = AUTH0_DOMAIN = "mock-google:28443"
+production_settings.AUTH0_CLIENT_ID = AUTH0_CLIENT_ID = "e2e-google-client"
+production_settings.AUTH0_CLIENT_SECRET = AUTH0_CLIENT_SECRET = "e2e-google-secret"
 GOOGLE_OAUTH_JWKS_URL = "https://mock-google:28443/certs"
+
+# Standalone can bind-mount these settings without the distributed byte store.
+# When attachments are enabled, a missing fixture must fail startup, not fall
+# back to the production storage registry.
+if getattr(production_settings, "FI_ATTACHMENTS_ENABLED", False):
+    import e2e_attachment_storage
+
+    FI_ATTACHMENTS_STORAGE_REGISTRY = e2e_attachment_storage
 
 # Connecting a Vapi agent reads its assistant from Vapi first. mock-llm answers
 # 404 to every route it does not serve, as Vapi does for an unknown assistant,
 # so AGENT-E2E-007 sees the refusal without a real Vapi account.
 VAPI_API_BASE_URL = "http://mock-llm:8080/vapi"
+
+# Agent evaluations on this unlicensed stack take the direct-provider path
+# (ee/evals/llm/agent_evaluator/evaluator.py), which sends the organization's
+# saved OpenAI key to OpenAI's API. Here that path reaches mock-llm instead,
+# still with the key the organization saved, so SIM-E2E-081 saves one first.
+AGENT_EVAL_DIRECT_PROVIDER_URLS = {"openai": "http://mock-llm:8080"}
 
 # Standalone E2E runs the slim backend image (no optional `sandbox` extra and no
 # mock-daytona container). Satisfy hosted-runner preflight settings and SDK

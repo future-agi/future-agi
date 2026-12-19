@@ -1,0 +1,873 @@
+"""Topic alerts (CONTRACT §2.2.10, E39–E42).
+
+A topic alert is an Observe alert monitor (``UserAlertMonitor``) with a topic
+metric type, so it is listed under Observe › Alerts and fires through the
+existing senders. One monitor holds one condition:
+
+    kind                 metric_type     threshold
+    measure_below        topic_measure   a fraction (0.85 = 85%)
+    measure_above        topic_measure   a fraction; fires on below → above
+    measure_drop_points  topic_measure   fraction points (0.10 = 10 points)
+    volume_jump          topic_volume    a percent (50 = +50% in a day)
+    new_topic            topic_new       0 (any new topic in the lens)
+
+``monitor.metric`` holds the topic id ("" for a project-wide alert), and
+``monitor.filters`` holds ``{lens, measure, kind}``. The existing hourly
+``check_alerts`` sweep reaches ``process_topic_monitor`` through the hook in
+``tracer.utils.monitor._process_monitor``; no ClickHouse builder runs for a
+topic monitor.
+"""
+
+from __future__ import annotations
+
+import uuid
+from datetime import timedelta
+
+import structlog
+from django.conf import settings
+from django.db import transaction
+from django.utils import timezone
+from django.utils.dateparse import parse_datetime
+
+from tracer.models.monitor import UserAlertMonitor, UserAlertMonitorLog
+from tracer.models.topics import (
+    Topic,
+    TopicConfig,
+    TopicConfigStatus,
+    TopicReviewItem,
+    TopicReviewState,
+    TopicStatus,
+)
+
+logger = structlog.get_logger(__name__)
+
+TOPIC_MEASURE = "topic_measure"
+TOPIC_VOLUME = "topic_volume"
+TOPIC_NEW = "topic_new"
+TOPIC_METRIC_TYPES = (TOPIC_MEASURE, TOPIC_VOLUME, TOPIC_NEW)
+
+KINDS = (
+    "measure_below",
+    "measure_above",
+    "volume_jump",
+    "new_topic",
+    "measure_drop_points",
+)
+MEASURE_KINDS = ("measure_below", "measure_above", "measure_drop_points")
+# Kinds that need a topic; drop and jump may also watch the whole project.
+TOPIC_ONLY_KINDS = ("measure_below", "measure_above")
+KIND_TO_METRIC = {
+    "measure_below": TOPIC_MEASURE,
+    "measure_above": TOPIC_MEASURE,
+    "measure_drop_points": TOPIC_MEASURE,
+    "volume_jump": TOPIC_VOLUME,
+    "new_topic": TOPIC_NEW,
+}
+KIND_TO_OPERATOR = {
+    "measure_below": "less_than",
+    "measure_drop_points": "less_than",
+    "measure_above": "greater_than",
+    "volume_jump": "greater_than",
+    "new_topic": "greater_than",
+}
+# E10 `alert` picks the first of these when a topic has several.
+ALERT_ORDER = ("measure_below", "measure_above", "volume_jump")
+
+DEFAULT_MEASURE = "resolution_rate"
+WINDOW = timedelta(hours=24)
+BASE_WINDOW = (timedelta(days=8), timedelta(days=1))
+MIN_UNITS = 30
+DEDUPE = timedelta(hours=24)
+VOLUME_MIN_BASE = 20
+LOG_KEEP = 50
+NEW_NAMED = 3
+FREQUENCY_MIN = 60
+
+TOPIC_EVENTS = ("topic_hidden", "topic_merged", "topic_gone")
+BUILTIN_LENS_NAMES = {
+    "want": "What users want",
+    "short": "Where it falls short",
+    "feel": "How it feels",
+    "did": "What the AI did",
+}
+MEASURE_LABELS = {
+    "resolution_rate": "Resolution rate",
+    "ended_badly": "Ended badly",
+    "escalation_rate": "Escalation rate",
+    "unresolved_rate": "Unresolved rate",
+    "error_share": "Error share",
+    "cost_per_session": "Cost per session",
+    "latency_p50": "Median latency",
+    "latency_p95": "Latency p95",
+    "sentiment_avg": "Average sentiment",
+    "thumbs_down_rate": "Thumbs-down rate",
+    "frustrated_share": "Frustrated share",
+    "satisfied_share": "Satisfied share",
+    "confused_share": "Confused share",
+}
+RATE_MEASURES = frozenset(
+    {
+        "resolution_rate",
+        "ended_badly",
+        "escalation_rate",
+        "unresolved_rate",
+        "error_share",
+        "thumbs_down_rate",
+        "signal_reasked",
+        "signal_corrected",
+        "signal_left_mid",
+        "signal_asked_human",
+        "frustrated_share",
+        "satisfied_share",
+        "confused_share",
+    }
+)
+
+
+# ─── Words ───────────────────────────────────────────────────────────────────
+def measure_label(measure_id: str | None) -> str:
+    measure_id = measure_id or DEFAULT_MEASURE
+    if measure_id in MEASURE_LABELS:
+        return MEASURE_LABELS[measure_id]
+    words = measure_id.split(":", 1)[-1].replace("_", " ").strip()
+    return words[:1].upper() + words[1:] if words else "Measure"
+
+
+def is_rate(measure_id: str | None) -> bool:
+    return (measure_id or DEFAULT_MEASURE) in RATE_MEASURES or str(
+        measure_id or ""
+    ).startswith("eval:")
+
+
+def pct(value) -> str:
+    return f"{round(float(value) * 100)}%"
+
+
+def fmt_value(measure_id, value) -> str:
+    if value is None:
+        return "–"
+    return pct(value) if is_rate(measure_id) else f"{float(value):.2f}"
+
+
+def whole(value) -> str:
+    number = float(value or 0)
+    return str(int(number)) if number == int(number) else f"{number:g}"
+
+
+def unit_words(project, config=None) -> tuple[str, str]:
+    """(one, many): session/sessions, call/calls for voice, run/runs for any
+    other trace project (CONTRACT C2)."""
+    unit = getattr(config, "unit", None) or "sessions"
+    if unit == "sessions":
+        return "session", "sessions"
+    if getattr(project, "source", "") == "simulator":
+        return "call", "calls"
+    return "run", "runs"
+
+
+def lens_name(config, lens: str) -> str:
+    for entry in getattr(config, "lenses", None) or []:
+        if isinstance(entry, dict) and entry.get("id") == lens and entry.get("name"):
+            return str(entry["name"])
+    return BUILTIN_LENS_NAMES.get(lens, lens)
+
+
+def alert_name(
+    kind,
+    *,
+    topic_name=None,
+    measure=None,
+    threshold=0,
+    lens_label="",
+    unit_many="sessions",
+) -> str:
+    """The alert's name in Observe › Alerts."""
+    label = measure_label(measure).lower()
+    where = f"Topic · {topic_name}" if topic_name else "Topics"
+    if kind == "measure_below":
+        return f"{where} · {label} below {pct(threshold)}"
+    if kind == "measure_above":
+        return f"{where} · {label} back above {pct(threshold)}"
+    if kind == "volume_jump":
+        return f"{where} · {unit_many} up {whole(threshold)}% in a day"
+    if kind == "measure_drop_points":
+        return f"{where} · {label} drops {round(float(threshold) * 100)} points"
+    return f"Topics · new topic in {lens_label or 'this grouping'}"
+
+
+def _unique_name(project, name: str, exclude_id=None) -> str:
+    name = name[:240]
+    taken = UserAlertMonitor.no_workspace_objects.filter(project=project)
+    if exclude_id is not None:
+        taken = taken.exclude(id=exclude_id)
+    names = set(taken.values_list("name", flat=True))
+    if name not in names:
+        return name
+    n = 2
+    while f"{name} ({n})" in names:
+        n += 1
+    return f"{name} ({n})"
+
+
+def threshold_problem(kind: str, threshold) -> str | None:
+    """Why a threshold doesn't fit its kind, or None."""
+    if threshold is None:
+        return "Set a threshold."
+    value = float(threshold)
+    if kind in MEASURE_KINDS and not 0 <= value <= 1:
+        return "A measure threshold is a share from 0 to 1."
+    if kind == "volume_jump" and not 1 <= value <= 1000:
+        return "Growth is a percent from 1 to 1000."
+    if value < 0:
+        return "A threshold can't be negative."
+    return None
+
+
+def _uuid(value) -> str | None:
+    try:
+        return str(uuid.UUID(str(value)))
+    except (TypeError, ValueError, AttributeError):
+        return None
+
+
+def _kind_of(monitor) -> str | None:
+    kind = (monitor.filters or {}).get("kind")
+    return kind if kind in KINDS else None
+
+
+# ─── Reading the store ───────────────────────────────────────────────────────
+def _rows(project, topic_id, lens, window):
+    from tracer.services.topics import store
+
+    return store.assignments(
+        project,
+        lens,
+        window=window,
+        topic_ids=[str(topic_id)] if topic_id else None,
+        include_other=topic_id is None,
+    )
+
+
+def unit_count(project, topic_id: str | None, lens: str, window) -> int:
+    """Units sorted into the topic (or any topic of the lens) in ``window``."""
+    count: int = _rows(project, topic_id, lens, window).count()
+    return count
+
+
+def current_value(
+    project, topic_id: str | None, lens: str, measure_id: str, window
+) -> float | None:
+    """The measure over the topic's units in ``window`` (every unit of the
+    lens when ``topic_id`` is None), from the store's facts."""
+    try:
+        from tracer.services.topics import measures, store
+    except ImportError:
+        return None
+    fact_ids = _rows(project, topic_id, lens, window).values_list("fact_id", flat=True)
+    facts_qs = store.facts(project).filter(id__in=fact_ids)
+    value = measures.value(measure_id or DEFAULT_MEASURE, facts_qs)
+    return None if value is None else float(value)
+
+
+# ─── Rows (E39) ──────────────────────────────────────────────────────────────
+def _topics_by_id(project, monitors) -> dict[str, Topic]:
+    ids = {_uuid(m.metric) for m in monitors if m.metric}
+    ids.discard(None)
+    if not ids:
+        return {}
+    topics = Topic.all_objects.filter(project=project, id__in=ids)
+    return {str(t.id): t for t in topics}
+
+
+def status_of(monitor, topic) -> tuple[str, str | None]:
+    """("disabled", reason) for a hidden, merged or deleted topic, else
+    ("muted", None) or ("on", None). Read at request time: a muted monitor
+    is never evaluated again, so its row can't wait for the sweep."""
+    if monitor.metric:
+        if topic is None or getattr(topic, "deleted", False):
+            return "disabled", "topic_gone"
+        if topic.status == TopicStatus.HIDDEN:
+            return "disabled", "topic_hidden"
+        if topic.status == TopicStatus.MERGED:
+            return "disabled", "topic_merged"
+    return ("muted" if monitor.is_mute else "on"), None
+
+
+def _last_state(logs) -> dict | None:
+    for entry in reversed(list(logs or [])):
+        if isinstance(entry, dict) and "state" in entry:
+            return entry
+    return None
+
+
+def _live_value(monitor, kind, now) -> float | None:
+    """The value the condition reads now: the measure (drop: the points it
+    fell), or the day's growth in percent."""
+    filters = monitor.filters or {}
+    lens = filters.get("lens") or "want"
+    measure_id = filters.get("measure") or DEFAULT_MEASURE
+    topic_id = _uuid(monitor.metric) if monitor.metric else None
+    project = monitor.project
+    window = (now - WINDOW, now)
+    base = (now - BASE_WINDOW[0], now - BASE_WINDOW[1])
+    if kind in ("measure_below", "measure_above"):
+        return current_value(project, topic_id, lens, measure_id, window)
+    if kind == "measure_drop_points":
+        now_value = current_value(project, topic_id, lens, measure_id, window)
+        before = current_value(project, topic_id, lens, measure_id, base)
+        if now_value is None or before is None:
+            return None
+        return before - now_value
+    if kind == "volume_jump":
+        today = unit_count(project, topic_id, lens, window)
+        daily = unit_count(project, topic_id, lens, base) / 7
+        if not daily:
+            return None
+        return (today - daily) / daily * 100
+    return None
+
+
+def fires_now(kind, value: float | None, threshold: float | None) -> bool:
+    if value is None or threshold is None:
+        return False
+    if kind == "measure_below":
+        return value < threshold
+    if kind in ("measure_above", "volume_jump"):
+        return value > threshold
+    if kind == "measure_drop_points":
+        return value >= threshold
+    return False
+
+
+def alert_row(
+    monitor, *, now=None, with_value=True, topic=None, topic_known=False
+) -> dict:
+    """AlertRow (CONTRACT §2.7.0)."""
+    now = now or timezone.now()
+    filters = monitor.filters or {}
+    kind = _kind_of(monitor) or "measure_below"
+    if not topic_known and monitor.metric:
+        topic = _topics_by_id(monitor.project, [monitor]).get(
+            _uuid(monitor.metric) or ""
+        )
+    status, reason = status_of(monitor, topic)
+    threshold = monitor.critical_threshold_value
+    live = None
+    if with_value and kind != "new_topic" and status != "disabled":
+        try:
+            live = _live_value(monitor, kind, now)
+        except Exception:  # noqa: BLE001 - a failed read leaves the value out, not the row
+            logger.warning("topic_alert_value_unread", monitor_id=str(monitor.id))
+            live = None
+    state = _last_state(monitor.logs)
+    last_value = state.get("value") if state else None
+    return {
+        "id": str(monitor.id),
+        "name": monitor.name,
+        "topic_id": _uuid(monitor.metric) if monitor.metric else None,
+        "lens": filters.get("lens") or "want",
+        "kind": kind,
+        "measure": filters.get("measure") or DEFAULT_MEASURE,
+        "threshold": threshold,
+        "status": status,
+        "disabled_reason": reason,
+        "frequency_min": monitor.alert_frequency,
+        "send_to": {
+            "slack": bool(monitor.slack_webhook_url),
+            "emails": list(monitor.notification_emails or []),
+        },
+        "last_value": last_value if last_value is not None else live,
+        "fires_now": fires_now(kind, live, threshold),
+        "created_at": monitor.created_at.isoformat() if monitor.created_at else None,
+    }
+
+
+def topic_monitors(project, topic_id=None):
+    """The project's topic monitors (one topic's when given), newest first."""
+    monitors = UserAlertMonitor.no_workspace_objects.filter(
+        project=project, metric_type__in=TOPIC_METRIC_TYPES
+    )
+    if topic_id:
+        monitors = monitors.filter(metric=str(topic_id))
+    return monitors.select_related("project").order_by("-created_at")
+
+
+def alert_rows(project, topic_id=None, *, now=None, with_value=None) -> list[dict]:
+    """E39: AlertRows for the project's topic alerts (one topic's when
+    ``topic_id`` is given). Values are read live only for short lists."""
+    monitors = list(topic_monitors(project, topic_id))
+    if with_value is None:
+        with_value = len(monitors) <= 20
+    topics = _topics_by_id(project, monitors)
+    return [
+        alert_row(
+            monitor,
+            now=now,
+            with_value=with_value,
+            topic=topics.get(_uuid(monitor.metric) or ""),
+            topic_known=True,
+        )
+        for monitor in monitors
+    ]
+
+
+def alert_for_topic(project, topic_id) -> dict | None:
+    """E10 `alert`: ``{id, threshold, measure, kind}`` of the topic's alert,
+    measure_below first, then measure_above, then volume_jump."""
+    monitors = [
+        m for m in topic_monitors(project, topic_id) if _kind_of(m) in ALERT_ORDER
+    ]
+    if not monitors:
+        return None
+    monitors.sort(key=lambda m: ALERT_ORDER.index(_kind_of(m)))
+    first = monitors[0]
+    return {
+        "id": str(first.id),
+        "threshold": first.critical_threshold_value,
+        "measure": (first.filters or {}).get("measure") or DEFAULT_MEASURE,
+        "kind": _kind_of(first),
+    }
+
+
+# ─── Writes (E40–E42) ────────────────────────────────────────────────────────
+class NoDestination(ValueError):
+    """A new alert with no Slack webhook or email to send to."""
+
+
+NO_DESTINATION = "Add a Slack webhook or an email to send the alert to."
+
+
+def saved_slack(project) -> str | None:
+    """The Slack webhook the project's newest topic alert sends to, if any:
+    a blank webhook on a new alert keeps sending where Topics already does."""
+    return (
+        UserAlertMonitor.no_workspace_objects.filter(
+            project=project, metric_type__in=TOPIC_METRIC_TYPES
+        )
+        .exclude(slack_webhook_url__isnull=True)
+        .exclude(slack_webhook_url="")
+        .order_by("-created_at")
+        .values_list("slack_webhook_url", flat=True)
+        .first()
+    )
+
+
+def save_alert(
+    project,
+    *,
+    organization,
+    workspace,
+    user,
+    topic,
+    lens,
+    kind,
+    measure,
+    threshold,
+    slack_webhook_url=None,
+    emails=None,
+    name=None,
+) -> UserAlertMonitor:
+    """Creates the alert, or updates the one already watching this topic (or
+    the project, for a project-wide alert) in this lens for this kind. A new
+    alert with no webhook and no email sends to the project's saved Topics
+    webhook; with none saved it raises NoDestination."""
+    config = TopicConfig.objects.filter(project=project).first()
+    _, many = unit_words(project, config)
+    metric = str(topic.id) if topic is not None else ""
+    lens = topic.lens if topic is not None else lens
+    measure = measure or DEFAULT_MEASURE
+    threshold = 0.0 if kind == "new_topic" else float(threshold)
+    auto = not name
+    label = name or alert_name(
+        kind,
+        topic_name=topic.name if topic is not None else None,
+        measure=measure,
+        threshold=threshold,
+        lens_label=lens_name(config, lens),
+        unit_many=many,
+    )
+    slack = (slack_webhook_url or "").strip() or None
+    with transaction.atomic():
+        existing = (
+            UserAlertMonitor.no_workspace_objects.select_for_update()
+            .filter(
+                project=project,
+                metric=metric,
+                metric_type__in=TOPIC_METRIC_TYPES,
+                filters__kind=kind,
+                filters__lens=lens,
+            )
+            .order_by("created_at")
+            .first()
+        )
+        if existing is not None:
+            existing.critical_threshold_value = threshold
+            existing.filters = {
+                **(existing.filters or {}),
+                "lens": lens,
+                "measure": measure,
+                "kind": kind,
+                "auto_name": auto,
+            }
+            existing.name = _unique_name(project, label, exclude_id=existing.id)
+            if slack:
+                existing.slack_webhook_url = slack
+            if emails:
+                existing.notification_emails = list(emails)
+            existing.is_mute = False
+            existing.save()
+            return existing
+        if not slack and not emails:
+            slack = saved_slack(project)
+            if not slack:
+                raise NoDestination(NO_DESTINATION)
+        monitor = UserAlertMonitor(
+            name=_unique_name(project, label),
+            metric_type=KIND_TO_METRIC[kind],
+            metric=metric,
+            organization=organization,
+            workspace=getattr(project, "workspace", None) or workspace,
+            created_by=user,
+            project=project,
+            filters={"lens": lens, "measure": measure, "kind": kind, "auto_name": auto},
+            threshold_type="static",
+            threshold_operator=KIND_TO_OPERATOR[kind],
+            critical_threshold_value=threshold,
+            alert_frequency=FREQUENCY_MIN,
+            slack_webhook_url=slack,
+            notification_emails=list(emails or []),
+            is_mute=False,
+            logs=[],
+        )
+        monitor.save()
+        return monitor
+
+
+def update_alert(monitor, data: dict, *, topic=None) -> UserAlertMonitor:
+    """E41: any of threshold, is_mute, slack_webhook_url (blank keeps it,
+    null clears it), emails and kind. A kind change re-derives the metric
+    type, operator and filters; a generated name follows the change."""
+    filters = dict(monitor.filters or {})
+    kind = filters.get("kind")
+    renamed = False
+    if "kind" in data and data["kind"] and data["kind"] != kind:
+        kind = data["kind"]
+        monitor.metric_type = KIND_TO_METRIC[kind]
+        monitor.threshold_operator = KIND_TO_OPERATOR[kind]
+        filters["kind"] = kind
+        renamed = True
+    if "threshold" in data and data["threshold"] is not None:
+        monitor.critical_threshold_value = (
+            0.0 if kind == "new_topic" else float(data["threshold"])
+        )
+        renamed = True
+    if "is_mute" in data and data["is_mute"] is not None:
+        monitor.is_mute = bool(data["is_mute"])
+    if "slack_webhook_url" in data:
+        value = data["slack_webhook_url"]
+        if value is None:
+            monitor.slack_webhook_url = None
+        elif str(value).strip():
+            monitor.slack_webhook_url = str(value).strip()
+    if "emails" in data and data["emails"] is not None:
+        monitor.notification_emails = list(data["emails"])
+    monitor.filters = filters
+    if renamed and filters.get("auto_name", True):
+        project = monitor.project
+        config = TopicConfig.objects.filter(project=project).first()
+        _, many = unit_words(project, config)
+        monitor.name = _unique_name(
+            project,
+            alert_name(
+                kind,
+                topic_name=topic.name if topic is not None else None,
+                measure=filters.get("measure"),
+                threshold=monitor.critical_threshold_value or 0,
+                lens_label=lens_name(config, filters.get("lens") or "want"),
+                unit_many=many,
+            ),
+            exclude_id=monitor.id,
+        )
+    monitor.save()
+    updated: UserAlertMonitor = monitor
+    return updated
+
+
+def _log_event(logs, entry) -> list:
+    return [*(logs or []), entry][-LOG_KEEP:]
+
+
+def disable_for_topics(project, topic_ids, reason: str) -> int:
+    """Mutes the alerts of hidden or merged topics, each with a log entry
+    naming why. Offered to the hide and merge edits."""
+    ids = [str(t) for t in topic_ids or [] if t]
+    if not ids:
+        return 0
+    now = timezone.now().isoformat()
+    count = 0
+    for monitor in UserAlertMonitor.no_workspace_objects.filter(
+        project=project, metric_type__in=TOPIC_METRIC_TYPES, metric__in=ids
+    ):
+        UserAlertMonitor.no_workspace_objects.filter(id=monitor.id).update(
+            is_mute=True, logs=_log_event(monitor.logs, {"event": reason, "at": now})
+        )
+        count += 1
+    return count
+
+
+def restore_for_topics(project, topic_ids) -> int:
+    """Turns back on the alerts a hide or merge muted (not ones a person
+    muted). Offered to the unhide and unmerge edits."""
+    ids = [str(t) for t in topic_ids or [] if t]
+    if not ids:
+        return 0
+    now = timezone.now().isoformat()
+    count = 0
+    for monitor in UserAlertMonitor.no_workspace_objects.filter(
+        project=project,
+        metric_type__in=TOPIC_METRIC_TYPES,
+        metric__in=ids,
+        is_mute=True,
+    ):
+        events = [
+            e.get("event")
+            for e in monitor.logs or []
+            if isinstance(e, dict) and e.get("event")
+        ]
+        if not events or events[-1] not in TOPIC_EVENTS:
+            continue
+        UserAlertMonitor.no_workspace_objects.filter(id=monitor.id).update(
+            is_mute=False,
+            logs=_log_event(monitor.logs, {"event": "topic_restored", "at": now}),
+        )
+        count += 1
+    return count
+
+
+# ─── Evaluation (the hourly sweep) ───────────────────────────────────────────
+def _mute(monitor, reason: str, now) -> None:
+    logs = _log_event(monitor.logs, {"event": reason, "at": now.isoformat()})
+    UserAlertMonitor.no_workspace_objects.filter(id=monitor.id).update(
+        is_mute=True, logs=logs
+    )
+    monitor.is_mute = True
+    monitor.logs = logs
+    logger.info("topic_alert_muted", monitor_id=str(monitor.id), reason=reason)
+
+
+def _append(monitor, entry: dict) -> None:
+    logs = _log_event(monitor.logs, entry)
+    UserAlertMonitor.no_workspace_objects.filter(id=monitor.id).update(logs=logs)
+    monitor.logs = logs
+
+
+def _cursor(monitor):
+    for entry in reversed(list(monitor.logs or [])):
+        if isinstance(entry, dict) and entry.get("cursor"):
+            try:
+                value = parse_datetime(str(entry["cursor"]))
+            except (TypeError, ValueError):
+                value = None
+            if value is not None:
+                return value
+    return monitor.created_at
+
+
+def _topic_url(project_id, lens, topic_id=None) -> str:
+    base = (getattr(settings, "APP_URL", "") or "").rstrip("/")
+    if topic_id:
+        return (
+            f"{base}/dashboard/topics/{project_id}/topic/{lens}/{topic_id}?source=live"
+        )
+    return f"{base}/dashboard/topics/{project_id}?lens={lens}"
+
+
+def _fire(monitor, message, *, now, window_start, value, threshold) -> None:
+    """Writes the alert log and sends it. Never raises after a send: the
+    task retries on an error and would fire the alert twice."""
+    from tracer.models.monitor import AlertTypeChoices
+    from tracer.utils.monitor import _handle_alert_trigger
+
+    try:
+        _handle_alert_trigger(
+            monitor,
+            message,
+            AlertTypeChoices.CRITICAL,
+            time_window_start=window_start,
+            now=now,
+            current_value=value,
+            threshold_value=threshold,
+        )
+    except Exception:  # noqa: BLE001 - a raise here would retry the task and send twice
+        logger.exception("topic_alert_send_failed", monitor_id=str(monitor.id))
+
+
+def process_topic_monitor(monitor: UserAlertMonitor, now) -> None:
+    """Evaluates one topic monitor for the hourly sweep and sends its alert
+    through the Observe senders (at most one message a day per monitor)."""
+    from tracer.utils.monitor import MonitorConfigError
+
+    kind = _kind_of(monitor)
+    if monitor.project_id is None or kind is None:
+        raise MonitorConfigError("This topic alert has no project or condition.")
+    topic_id = None
+    if monitor.metric:
+        topic_id = _uuid(monitor.metric)
+        if topic_id is None:
+            raise MonitorConfigError("This topic alert names no topic.")
+    elif kind in TOPIC_ONLY_KINDS:
+        raise MonitorConfigError("This topic alert names no topic.")
+
+    config = TopicConfig.objects.filter(project_id=monitor.project_id).first()
+    if config is None or config.status != TopicConfigStatus.LIVE:
+        return
+    project = monitor.project
+    # project_id is set (checked above), so the project loads.
+    assert project is not None
+    filters = monitor.filters or {}
+    lens = filters.get("lens") or "want"
+    measure_id = filters.get("measure") or DEFAULT_MEASURE
+
+    topic = None
+    if topic_id:
+        topic = Topic.all_objects.filter(
+            id=topic_id, project_id=monitor.project_id
+        ).first()
+        if topic is None or topic.deleted:
+            return _mute(monitor, "topic_gone", now)
+        if topic.status == TopicStatus.HIDDEN:
+            return _mute(monitor, "topic_hidden", now)
+        if topic.status == TopicStatus.MERGED:
+            return _mute(monitor, "topic_merged", now)
+        lens = topic.lens
+
+    sent = UserAlertMonitorLog.no_workspace_objects.filter(
+        alert=monitor, time_window_end__gt=now - DEDUPE
+    )
+    if sent.exists():
+        return
+
+    _, many = unit_words(project, config)
+    where = topic.name if topic is not None else project.name
+    label = measure_label(measure_id).lower()
+    threshold = float(monitor.critical_threshold_value or 0)
+    window_start = now - WINDOW
+    window = (window_start, now)
+    base = (now - BASE_WINDOW[0], now - BASE_WINDOW[1])
+    link = _topic_url(monitor.project_id, lens, topic_id)
+
+    if kind in ("measure_below", "measure_above"):
+        n = unit_count(project, topic_id, lens, window)
+        if n < MIN_UNITS:
+            return None
+        value = current_value(project, topic_id, lens, measure_id, window)
+        if value is None:
+            return None
+        if kind == "measure_below":
+            if not value < threshold:
+                return None
+            message = (
+                f"{where}: {label} is {fmt_value(measure_id, value)} over the last "
+                f"24 hours (alert below {fmt_value(measure_id, threshold)}). "
+                f"{n:,} {many}.\n{link}"
+            )
+        else:
+            state = "above" if value > threshold else "below"
+            previous = _last_state(monitor.logs)
+            _append(monitor, {"state": state, "value": value, "at": now.isoformat()})
+            if not (previous and previous.get("state") == "below" and state == "above"):
+                return None
+            message = (
+                f"{where}: {label} is back above {fmt_value(measure_id, threshold)} "
+                f"at {fmt_value(measure_id, value)} over the last 24 hours. "
+                f"{n:,} {many}.\n{link}"
+            )
+        return _fire(
+            monitor,
+            message,
+            now=now,
+            window_start=window_start,
+            value=value,
+            threshold=threshold,
+        )
+
+    if kind == "measure_drop_points":
+        n = unit_count(project, topic_id, lens, window)
+        n_before = unit_count(project, topic_id, lens, base)
+        if n < MIN_UNITS or n_before < MIN_UNITS:
+            return None
+        value = current_value(project, topic_id, lens, measure_id, window)
+        before = current_value(project, topic_id, lens, measure_id, base)
+        if value is None or before is None:
+            return None
+        drop = before - value
+        if drop < threshold:
+            return None
+        message = (
+            f"{where}: {label} fell {round(drop * 100)} points to "
+            f"{fmt_value(measure_id, value)} over the last 24 hours, from "
+            f"{fmt_value(measure_id, before)} the week before (alert at "
+            f"{round(threshold * 100)} points). {n:,} {many}.\n{link}"
+        )
+        return _fire(
+            monitor,
+            message,
+            now=now,
+            window_start=window_start,
+            value=drop,
+            threshold=threshold,
+        )
+
+    if kind == "volume_jump":
+        today = unit_count(project, topic_id, lens, window)
+        daily = unit_count(project, topic_id, lens, base) / 7
+        if daily < VOLUME_MIN_BASE:
+            return None
+        growth = (today - daily) / daily * 100
+        if not growth > threshold:
+            return None
+        message = (
+            f"{where}: {today:,} {many} in the last 24 hours, up {round(growth)}% "
+            f"on the daily average of the week before (alert above "
+            f"{whole(threshold)}%).\n{link}"
+        )
+        return _fire(
+            monitor,
+            message,
+            now=now,
+            window_start=window_start,
+            value=growth,
+            threshold=threshold,
+        )
+
+    # new_topic: topics and suggestions that appeared since the last look.
+    cursor = _cursor(monitor)
+    topics = Topic.objects.filter(
+        project_id=monitor.project_id,
+        lens=lens,
+        status__in=(TopicStatus.ACTIVE, TopicStatus.CANDIDATE),
+        origin__in=("discovered", "review"),
+    )
+    items = TopicReviewItem.objects.filter(
+        project_id=monitor.project_id, lens=lens, state=TopicReviewState.OPEN
+    )
+    if cursor is not None:
+        topics = topics.filter(created_at__gt=cursor)
+        items = items.filter(created_at__gt=cursor)
+    names = [t.name for t in topics.order_by("created_at")] + [
+        r.proposed_name for r in items.order_by("created_at")
+    ]
+    _append(monitor, {"cursor": now.isoformat()})
+    if not names:
+        return None
+    shown = ", ".join(names[:NEW_NAMED])
+    more = f" and {len(names) - NEW_NAMED} more" if len(names) > NEW_NAMED else ""
+    message = f"New in {lens_name(config, lens)}: {shown}{more}.\n{link}"
+    return _fire(
+        monitor,
+        message,
+        now=now,
+        window_start=cursor,
+        value=float(len(names)),
+        threshold=threshold,
+    )

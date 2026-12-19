@@ -918,6 +918,38 @@ def _usage_limit_response(exc: Exception) -> Response | None:
     return GeneralMethods().usage_limit_response(exc.check_result)
 
 
+def call_usage_response(
+    run_test: RunTest | None = None,
+    test_execution: TestExecution | None = None,
+    *,
+    job: HostedHarnessJob | None = None,
+    job_id: Any = None,
+    action: str | None = None,
+) -> Response | None:
+    """The standard 402 when the org's call allowance is used up for a native run
+    (``run_test``) or a harness job (``job``), else None. A ``job_id`` resolves
+    within the run's organization."""
+    from simulate.services import harness_usage
+
+    if job is None and job_id and run_test is not None:
+        job = HostedHarnessJob.no_workspace_objects.filter(
+            id=job_id, organization_id=run_test.organization_id
+        ).first()
+    try:
+        if run_test is not None:
+            harness_usage.require_native_call_usage(
+                run_test, test_execution, job=job, action=action
+            )
+        elif job is not None:
+            harness_usage.require_harness_call_usage(job)
+    except Exception as exc:
+        response = _usage_limit_response(exc)
+        if response is None:
+            raise
+        return response
+    return None
+
+
 def request_organization(request):
     user = getattr(request, "user", None)
     return getattr(request, "organization", None) or getattr(user, "organization", None)
@@ -1701,9 +1733,9 @@ def serialize_job(
     stage_outputs = _filter_registered_scenario_stage_outputs(job, stage_outputs)
     # Scenarios — bounded to job.scenario_count.
     scenario_regs = list(
-        HostedHarnessScenario.no_workspace_objects.filter(job=job).order_by(
-            "created_at"
-        )[: job.scenario_count]
+        HostedHarnessScenario.no_workspace_objects.filter(job=job)
+        .select_related("call_execution")
+        .order_by("created_at")[: job.scenario_count]
     )
     scenarios = [_scenario_row(reg) for reg in scenario_regs]
     # Receipts — bounded.
@@ -1953,6 +1985,9 @@ def serialize_job(
 
 def _scenario_status(reg: HostedHarnessScenario) -> str | None:
     """Derive a human-readable status for a scenario registration."""
+    from simulate.services.run_results_v3_scoring import HARNESS_PASSED
+    from simulate.utils.processing_outcomes import is_harness_verdict_withheld
+
     if not reg.call_execution_id:
         return "registered"
     receipt = (
@@ -1962,6 +1997,13 @@ def _scenario_status(reg: HostedHarnessScenario) -> str | None:
         .values_list("status", flat=True)
         .first()
     )
+    if (
+        receipt
+        and str(receipt).strip().lower() in HARNESS_PASSED
+        and reg.call_execution is not None
+        and is_harness_verdict_withheld(reg.call_execution.call_metadata)
+    ):
+        return "inconclusive"
     return receipt or "running"
 
 
@@ -9317,6 +9359,24 @@ def _same_field_value(document: dict[str, Any], field: str, value: Any) -> bool:
     return held == json.dumps(value, sort_keys=True, default=str)
 
 
+SCENARIO_MAX_TURNS_MIN = 2
+SCENARIO_MAX_TURNS_MAX = 20
+SCENARIO_BACKGROUND_NOISE_BEDS = frozenset(
+    {
+        "street",
+        "vehicle",
+        "transit",
+        "airport",
+        "retail",
+        "office",
+        "home",
+        "hospital",
+        "outdoors",
+        "crowd",
+    }
+)
+
+
 def _scenario_value_problem(field: str, value: Any) -> str | None:
     """Why a scenario field cannot take this value, or None when it can.
 
@@ -9324,16 +9384,26 @@ def _scenario_value_problem(field: str, value: Any) -> str | None:
     web backend, and a document the runner cannot load must not be saved.
     """
     if field == "max_turns":
-        if isinstance(value, bool) or not isinstance(value, int) or value < 1:
-            return "max_turns must be a whole number of at least 1"
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, int)
+            or not (SCENARIO_MAX_TURNS_MIN <= value <= SCENARIO_MAX_TURNS_MAX)
+        ):
+            return (
+                f"max_turns must be a whole number between "
+                f"{SCENARIO_MAX_TURNS_MIN} and {SCENARIO_MAX_TURNS_MAX}"
+            )
     elif field == "keywords":
         if not isinstance(value, list) or not all(
             isinstance(one, str) for one in value
         ):
             return "keywords must be a list of words"
     elif field == "background_noise":
-        if not isinstance(value, bool | str):
-            return "background_noise must be a sound bed name, or on or off"
+        if isinstance(value, bool):
+            return None
+        if not isinstance(value, str) or value not in SCENARIO_BACKGROUND_NOISE_BEDS:
+            beds = ", ".join(sorted(SCENARIO_BACKGROUND_NOISE_BEDS))
+            return f"background_noise must be a boolean or one of: {beds}"
     elif field == "tests":
         if not isinstance(value, str) or not value.strip():
             return "tests must say what the scenario checks"

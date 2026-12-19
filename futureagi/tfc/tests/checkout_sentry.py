@@ -5,7 +5,7 @@ integrations are the deployed ones; the transport keeps each serialized
 envelope in a list. The DSN names a closed loopback port.
 
 Initializing Sentry changes process state that outlives a test: the client
-bound to the global scope, breadcrumbs kept on the scopes, and the logging
+bound to the global scope, breadcrumbs and tags kept on the scopes, and the logging
 integration's patch of logging.Logger.callHandlers, which reads every record
 afterwards. The capture restores all of it on exit, and marks the logging
 integration as not set up when it was not before, so the next capture patches
@@ -55,11 +55,14 @@ def sentry_capture(monkeypatch):
     monkeypatch.setattr(app_sentry, "SENTRY_DSN", "http://public@127.0.0.1:9/1")
     monkeypatch.setattr(app_sentry, "_initialized_components", set())
     client = None
+    # init_sentry sets component/region/cloud_deployment tags on the isolation
+    # scope; fork it so those tags end with this capture.
     try:
-        assert app_sentry.init_sentry(component="celery")
-        client = sentry_sdk.get_client()
-        client.transport = Capture(client.options)
-        yield client, envelopes
+        with sentry_sdk.isolation_scope(), sentry_sdk.new_scope():
+            assert app_sentry.init_sentry(component="celery")
+            client = sentry_sdk.get_client()
+            client.transport = Capture(client.options)
+            yield client, envelopes
     finally:
         if client is not None:
             client.close()

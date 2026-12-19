@@ -110,6 +110,7 @@ from analytics.utils import (
     mixpanel_tracker,
     track_mixpanel_event,
 )
+from common.utils.page_limits import clamp_page_size
 from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 from tfc.constants.levels import Level
 from tfc.constants.roles import RoleMapping
@@ -781,18 +782,54 @@ class WorkspaceInviteAPIView(APIView):
                             }
                         )
                     else:
-                        # Answer identically whether the address belongs to another
-                        # organization or is unknown, without modifying the other
-                        # organization's account.
+                        # An address whose account is in another organization
+                        # gets a real invite that waits for its accept, as on
+                        # /accounts/organization/invite/, and the same answer as
+                        # an unknown address. Its own organization is not changed.
                         user_in_other_org = User.objects.filter(
                             email__iexact=email
                         ).exists()
 
                         if user_in_other_org:
+                            from accounts.views.rbac_views import (
+                                invite_account_from_another_org,
+                            )
+
+                            try:
+                                already_member = invite_account_from_another_org(
+                                    organization,
+                                    user,
+                                    email,
+                                    (
+                                        Level.from_string(role)
+                                        if role in organization_level_roles
+                                        else Level.VIEWER
+                                    ),
+                                    [
+                                        {
+                                            "workspace_id": str(w.id),
+                                            "level": stored_ws_level,
+                                        }
+                                        for w in workspaces
+                                    ],
+                                    below_admin=not has_org_permission,
+                                )
+                            except InviteAddressRefused:
+                                errors.append(
+                                    {
+                                        "email": email,
+                                        "error": get_error_message(
+                                            "CANNOT_INVITE_ADDRESS"
+                                        ),
+                                    }
+                                )
+                                continue
                             results.append(
                                 {
                                     "email": email,
-                                    "status": "invited",
+                                    "status": (
+                                        "updated" if already_member else "invited"
+                                    ),
                                     "workspaces": [str(w.id) for w in workspaces],
                                     "select_all": select_all,
                                     "total_workspaces": workspaces.count(),
@@ -921,6 +958,8 @@ class WorkspaceInviteAPIView(APIView):
                 "select_all": select_all,
                 "total_workspaces": workspaces.count(),
             }
+            if errors:
+                response_data["errors"] = errors
 
             return self._gm.success_response(response_data)
 
@@ -2316,9 +2355,24 @@ class DeleteUserAPIView(APIView):
                     clear_user_redis_cache(target_user_id, fail_closed=True)
 
                     # Remove from all workspaces
+                    removed_ws_ids = list(
+                        WorkspaceMembership.no_workspace_objects.filter(
+                            user=target_user,
+                            workspace__organization=organization,
+                            is_active=True,
+                        ).values_list("workspace_id", flat=True)
+                    )
                     WorkspaceMembership.no_workspace_objects.filter(
                         user=target_user, workspace__organization=organization
                     ).update(is_active=False, deleted=True)
+                    if removed_ws_ids:
+                        from accounts.signals.membership_signals import (
+                            schedule_virtual_bundle_group_resync,
+                        )
+
+                        schedule_virtual_bundle_group_resync(
+                            organization.id, workspace_ids=removed_ws_ids
+                        )
 
                     _publish_key_revocations_on_commit(target_user)
                     _retire_user_gateway_keys_in_atomic(target_user)
@@ -2432,15 +2486,38 @@ class DeactivateUserAPIView(APIView):
                     )
 
                     # Deactivate all workspace memberships for this user in this org
+                    deactivated_ws_ids = list(
+                        WorkspaceMembership.no_workspace_objects.filter(
+                            user=target_user,
+                            workspace__organization=organization,
+                            is_active=True,
+                        ).values_list("workspace_id", flat=True)
+                    )
                     WorkspaceMembership.no_workspace_objects.filter(
                         user=target_user, workspace__organization=organization
                     ).update(is_active=False)
+                    if deactivated_ws_ids:
+                        from accounts.signals.membership_signals import (
+                            schedule_virtual_bundle_group_resync,
+                        )
+
+                        schedule_virtual_bundle_group_resync(
+                            organization.id, workspace_ids=deactivated_ws_ids
+                        )
 
                     # Only deactivate user globally if they have no other active
                     # org memberships
                     has_other_orgs = OrganizationMembership.no_workspace_objects.filter(
                         user=target_user, is_active=True
                     ).exists()
+                    from accounts.services.gateway_key_refs import (
+                        revoke_member_gateway_keys_in_atomic,
+                    )
+
+                    revoke_member_gateway_keys_in_atomic(
+                        organization if has_other_orgs else None,
+                        target_user.id,
+                    )
                     if not has_other_orgs:
                         # Recorded as this organization's, so only it can
                         # turn the account back on.
@@ -2608,13 +2685,10 @@ class ManageTeamView(APIView):
         else:
             return self._gm.bad_request(get_error_message("INVALID_VALUE_OF_is_active"))
 
+        page_size = clamp_page_size(request.query_params.get("page_size"), default=10)
         try:
-            page_size = request.query_params.get("page_size", 10)
-            page = request.query_params.get("page", 1)
-            page = int(page)
-            page_size = int(page_size)
+            page = max(1, int(request.query_params.get("page", 1)))
         except (ValueError, TypeError):
-            page_size = 10
             page = 1
 
         # Get all organization members (primary + invited), deduplicated
@@ -3368,9 +3442,24 @@ class ManageTeamView(APIView):
                         )
                         if refusal is not None:
                             return _org_delete_refusal_response(self._gm, refusal)
+                        removed_ws_ids = list(
+                            WorkspaceMembership.no_workspace_objects.filter(
+                                user=member,
+                                workspace__organization=organization,
+                                is_active=True,
+                            ).values_list("workspace_id", flat=True)
+                        )
                         WorkspaceMembership.no_workspace_objects.filter(
                             user=member, workspace__organization=organization
                         ).update(is_active=False)
+                        if removed_ws_ids:
+                            from accounts.signals.membership_signals import (
+                                schedule_virtual_bundle_group_resync,
+                            )
+
+                            schedule_virtual_bundle_group_resync(
+                                organization.id, workspace_ids=removed_ws_ids
+                            )
                         revoke_user_sessions_in_atomic(member.id)
                         transaction.on_commit(lambda: clear_user_redis_cache(member.id))
                         _publish_key_revocations_on_commit(member)
@@ -3464,9 +3553,24 @@ class ManageTeamView(APIView):
                             return self._gm.bad_request(
                                 "Member not found in organization"
                             )
+                        removed_ws_ids = list(
+                            WorkspaceMembership.no_workspace_objects.filter(
+                                user=member,
+                                workspace__organization=organization,
+                                is_active=True,
+                            ).values_list("workspace_id", flat=True)
+                        )
                         WorkspaceMembership.no_workspace_objects.filter(
                             user=member, workspace__organization=organization
                         ).update(is_active=False)
+                        if removed_ws_ids:
+                            from accounts.signals.membership_signals import (
+                                schedule_virtual_bundle_group_resync,
+                            )
+
+                            schedule_virtual_bundle_group_resync(
+                                organization.id, workspace_ids=removed_ws_ids
+                            )
                         revoke_user_sessions_in_atomic(member.id)
                         transaction.on_commit(lambda: clear_user_redis_cache(member.id))
                         locked_membership.delete()

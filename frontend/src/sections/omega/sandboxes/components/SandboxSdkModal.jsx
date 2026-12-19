@@ -75,26 +75,46 @@ export function buildRestSnippet(
   };
 }
 
-function buildSnippets(sandboxId, caps, canCreate) {
-  const rest = buildRestSnippet(sandboxId, caps, { canCreate });
+const shellSingleQuote = (value) =>
+  `'${String(value).replace(/'/g, "'\\''")}'`;
+
+// eslint-disable-next-line react-refresh/only-export-components -- shared snippet builder for this modal's tests.
+export function buildSnippets(
+  sandboxId,
+  caps,
+  canCreate,
+  { baseUrl, scope } = {},
+) {
+  const resolvedBaseUrl = baseUrl ?? gatewayBaseUrl();
+  const rest = buildRestSnippet(sandboxId, caps, {
+    baseUrl: resolvedBaseUrl,
+    scope,
+    canCreate,
+  });
+  const pythonBaseUrl = JSON.stringify(resolvedBaseUrl);
+  const cliBaseUrlExport = `export FI_BASE_URL=${shellSingleQuote(resolvedBaseUrl)}`;
   if (sandboxId) {
     return {
       python: {
         label: "Python",
         install: "pip install futureagi",
-        code: `from omega_client import Sandbox
+        code: `import os
 
-sb = Sandbox.connect("${sandboxId}")
+os.environ["FI_BASE_URL"] = ${pythonBaseUrl}
+
+from fi.sandbox import Sandbox
+
+sb = Sandbox.connect(${JSON.stringify(sandboxId)})
 res = sb.exec("python3 -c 'print(6 * 7)'")
 print(res.stdout)  # 42`,
       },
       rest,
       cli: {
         label: "CLI",
-        install:
-          "brew install future-agi/tap/omega  # or download from GitHub Releases",
-        code: `# Run a command inside this sandbox (requires sandbox ID)
-omega sandbox exec ${sandboxId} -- "python3 main.py"`,
+        install: "pip install futureagi",
+        code: `${cliBaseUrlExport}
+# Run a command inside this sandbox (requires sandbox ID)
+futureagi sandbox exec ${shellSingleQuote(sandboxId)} -- "python3 main.py"`,
       },
     };
   }
@@ -102,10 +122,14 @@ omega sandbox exec ${sandboxId} -- "python3 main.py"`,
     python: {
       label: "Python",
       install: "pip install futureagi",
-      code: `from omega_client import Sandbox
+      code: `import os
+
+os.environ["FI_BASE_URL"] = ${pythonBaseUrl}
+
+from fi.sandbox import Sandbox
 
 with Sandbox.create(
-    image="omega/python-3.12:latest", cpu=2, memory_mb=4096
+    template="base", cpu=2, memory_mb=4096
 ) as sb:
     res = sb.exec("python3 -c 'import sys; print(sys.version)'")
     print(res.stdout)`,
@@ -113,11 +137,11 @@ with Sandbox.create(
     rest,
     cli: {
       label: "CLI",
-      install:
-        "brew install future-agi/tap/omega  # or download from GitHub Releases",
-      code: `# Create an isolated sandbox and capture its sandbox ID
-SBX_ID=$(omega sandbox create --image omega/python-3.12:latest --format id)
-omega sandbox exec "$SBX_ID" -- "python3 -c 'print(42)'"`,
+      install: "pip install futureagi",
+      code: `${cliBaseUrlExport}
+# Create an isolated sandbox and capture its sandbox ID
+SBX_ID=$(futureagi sandbox create --template base --format id)
+futureagi sandbox exec "$SBX_ID" -- "python3 -c 'print(42)'"`,
     },
   };
 }

@@ -279,7 +279,7 @@ class TestEdgeWriteSerializer:
         serializer = EdgeWriteSerializer(data=data, many=True)
         assert not serializer.is_valid()
         # Error should be at index 1 (second item has the error)
-        assert len(serializer.errors) == 3
+        assert set(serializer.errors) == {1}
         assert serializer.errors[1]  # Second item has error (non-empty dict)
         assert "source_port_temp_id" in serializer.errors[1]
 

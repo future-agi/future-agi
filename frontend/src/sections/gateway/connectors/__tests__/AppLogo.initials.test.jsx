@@ -2,14 +2,16 @@ import React from "react";
 import { describe, expect, it } from "vitest";
 
 import { renderMcp } from "../../mcp/testing/renderMcp";
+import { LogoMark } from "../../components/frame";
 import { APP_LOGOS } from "../app-logos.generated";
 import AppLogo from "../components/AppLogo";
 
 // An app with no bundled logo shows initials that tell it apart from its
 // neighbours in the catalog: a one-word name takes its first letter and the
 // letter that opens its second syllable (Mailgun MG, Mailjet MJ), a
-// CamelCase name its capitals (MailerLite ML), and the tile takes a tint
-// chosen by the app's id, the same on every render.
+// CamelCase name its capitals (MailerLite ML). The tile itself is the plain
+// neutral LogoMark tile (no per-app or per-category tint), the same on every
+// render, so the initials alone tell the apps apart.
 
 const tileOf = (app, options) => {
   const { container } = renderMcp(<AppLogo app={app} />, options);
@@ -24,6 +26,27 @@ const APPS = [
   [{ id: "custom-mapbox", name: "Mapbox" }, "MB"],
   [{ id: "custom-activecampaign", name: "ActiveCampaign" }, "AC"],
   [{ id: "custom-shopify", name: "Shopify" }, "SP"],
+];
+
+const DEV_FALLBACK_REGRESSION_CASES = [
+  // Vowel-initial single words: origin/dev starts scanning at index 1 so the
+  // leading vowel is not treated as the first vowel run (Abacum -> AC, not AB).
+  [{ id: "abacum", name: "Abacum" }, "AC"],
+  [{ id: "custom-asana-fallback", name: "Asana" }, "AN"],
+  [{ id: "custom-uber-fallback", name: "Uber" }, "UR"],
+  [{ id: "custom-odoo-fallback", name: "Odoo" }, "OD"],
+  // Single-word consonant clusters, vowelless, single-letter, and empty names.
+  [{ id: "custom-post", name: "Post" }, "PS"],
+  [{ id: "custom-crm", name: "Crm" }, "CR"],
+  [{ id: "custom-single-char", name: "X" }, "X"],
+  [{ id: "custom-empty", name: "" }, "?"],
+  [{ id: "custom-punct", name: "---" }, "?"],
+  // Multi-word, separator-delimited, and CamelCase / digit-boundary names.
+  [{ id: "custom-two-words", name: "Acme Docs" }, "AD"],
+  [{ id: "custom-hyphenated", name: "Alpha-Beta" }, "AB"],
+  [{ id: "custom-underscored", name: "Foo_Bar Baz" }, "FB"],
+  [{ id: "custom-digit-camel", name: "1Password" }, "1P"],
+  [{ id: "custom-mid-digit-camel", name: "my2App" }, "MA"],
 ];
 
 describe("initials for an app with no bundled logo", () => {
@@ -41,16 +64,28 @@ describe("initials for an app with no bundled logo", () => {
   });
 
   it.each(["light", "dark"])(
-    "tints Mailgun and Mailjet differently, and each the same every time (%s)",
+    "puts Mailgun and Mailjet on the neutral tile, told apart by initials, the same every time (%s)",
     (mode) => {
+      const MAILGUN = { id: "custom-mailgun", name: "Mailgun" };
+      const MAILJET = { id: "custom-mailjet", name: "Mailjet" };
       const colour = (app) =>
         getComputedStyle(tileOf(app, { mode })).backgroundColor;
-      const mailgun = colour({ id: "custom-mailgun", name: "Mailgun" });
-      const mailjet = colour({ id: "custom-mailjet", name: "Mailjet" });
-      expect(mailgun).toBeTruthy();
-      expect(mailjet).toBeTruthy();
-      expect(mailgun).not.toBe(mailjet);
-      expect(colour({ id: "custom-mailgun", name: "Mailgun" })).toBe(mailgun);
+      const { container } = renderMcp(
+        <LogoMark name="Plain" initials="PL" size={32} framed />,
+        { mode },
+      );
+      const neutral = getComputedStyle(
+        container.querySelector("[aria-hidden]"),
+      ).backgroundColor;
+      const mailgun = colour(MAILGUN);
+      const mailjet = colour(MAILJET);
+      expect(neutral).toBeTruthy();
+      expect(mailgun).toBe(neutral);
+      expect(mailjet).toBe(neutral);
+      expect(tileOf(MAILGUN, { mode }).textContent).not.toBe(
+        tileOf(MAILJET, { mode }).textContent,
+      );
+      expect(colour(MAILGUN)).toBe(mailgun);
     },
   );
 
@@ -58,5 +93,13 @@ describe("initials for an app with no bundled logo", () => {
     expect(tileOf({ id: "test-r2-acme", name: "Acme Docs" }).textContent).toBe(
       "AD",
     );
+  });
+
+  it("matches origin/dev fallback initials for Abacum and single/multi-word edge cases", () => {
+    expect(APP_LOGOS.abacum).toBeUndefined();
+    for (const [app, expected] of DEV_FALLBACK_REGRESSION_CASES) {
+      expect(APP_LOGOS[app.id], app.id).toBeUndefined();
+      expect(tileOf(app).textContent, `${app.id} (${app.name})`).toBe(expected);
+    }
   });
 });

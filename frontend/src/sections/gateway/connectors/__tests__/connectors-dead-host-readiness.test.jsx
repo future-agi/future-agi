@@ -14,7 +14,7 @@ import {
   summarizeCatalogCounts,
   tierBadge,
 } from "../catalog-model";
-import { enrichFallbackCatalogApp } from "../managed-pricing";
+import { resolveManagedPricing } from "../managed-pricing";
 import {
   UNREACHABLE_HOST_REASON,
   hasUnreachableHost,
@@ -23,7 +23,7 @@ import AppLogo from "../components/AppLogo";
 import { APP_LOGOS } from "../app-logos.generated";
 
 describe("connector dead-host and readiness rules", () => {
-  it("flags verified NXDOMAIN/NODATA MCP hosts and sunset-only REST origins as unreachable, never available or verified", () => {
+  it("flags verified NXDOMAIN/NODATA MCP hosts and dead-listed REST origins as unreachable, never available or verified", () => {
     const dustProvider = {
       id: "vendor-mcp",
       kind: "vendor_mcp",
@@ -39,18 +39,19 @@ describe("connector dead-host and readiness rules", () => {
       url_template: "https://mcp.bizzabo.com/mcp",
       credential: { mode: "shared", kind: "api_key", label: "Bizzabo API key" },
     };
-    // The unreachable set is generated from the connector catalog: hosts used
-    // only by sunset providers. A managed REST provider is served from the
+    // The unreachable set is generated from the probed dead-host list
+    // (agentcc-gateway/catalog/connectors/dead-hosts.json), minus hosts an
+    // active provider still serves. A managed REST provider is served from the
     // templated connectors host, so its dead upstream shows in the tool origin.
     const restManagedDead = {
       id: "managed",
       kind: "rest_openapi",
       tier: "listed",
-      url_template: "https://{connectorsHost}/bamboohr/mcp",
+      url_template: "https://{connectorsHost}/acumatica/mcp",
       tools: [
         {
           name: "list_employees",
-          inputSchema: { "x-origin": "https://api.bamboohr.com" },
+          inputSchema: { "x-origin": "https://api.acumatica.com" },
         },
       ],
       credential: {
@@ -64,7 +65,11 @@ describe("connector dead-host and readiness rules", () => {
       kind: "rest_openapi",
       tier: "listed",
       url_template: "https://{account}.api-us1.com/api/3",
-      credential: { mode: "shared", kind: "api_key", label: "ActiveCampaign key" },
+      credential: {
+        mode: "shared",
+        kind: "api_key",
+        label: "ActiveCampaign key",
+      },
     };
 
     expect(hasUnreachableHost(dustProvider)).toBe(true);
@@ -104,7 +109,7 @@ describe("connector dead-host and readiness rules", () => {
     expect(ac.providers).toHaveLength(1);
   });
 
-  it("never fabricates managed_vendor or oauth2 providers in enrichFallbackCatalogApp", () => {
+  it("never fabricates hardcoded managed pricing when backend omits managed_pricing", () => {
     const plainExa = {
       id: "exa",
       name: "Exa",
@@ -116,24 +121,23 @@ describe("connector dead-host and readiness rules", () => {
         },
       ],
     };
-    const enrichedExa = enrichFallbackCatalogApp(plainExa);
-    expect(enrichedExa.providers).toHaveLength(1);
-    expect(enrichedExa.supports_managed_instant).toBeUndefined();
+    expect(resolveManagedPricing(plainExa, plainExa.providers[0])).toBeNull();
 
-    const plainGithub = {
-      id: "github",
-      name: "GitHub",
-      default_provider: "remote-pat",
+    const managedExaNoRate = {
+      id: "exa",
+      name: "Exa",
+      default_provider: "managed",
+      supports_managed_instant: true,
       providers: [
         {
-          id: "remote-pat",
-          credential: { mode: "shared", kind: "bearer", label: "GitHub PAT" },
+          id: "managed",
+          credential: { mode: "none", kind: "managed_vendor", managed_by_platform: true },
         },
       ],
     };
-    const enrichedGithub = enrichFallbackCatalogApp(plainGithub);
-    expect(enrichedGithub.providers).toHaveLength(1);
-    expect(enrichedGithub.supports_platform_oauth).toBeUndefined();
+    expect(
+      resolveManagedPricing(managedExaNoRate, managedExaNoRate.providers[0]),
+    ).toBeNull();
   });
 
   it("hides Enable instantly on self-hosted without managed keys and aligns card badges with connectable providers", () => {
@@ -174,7 +178,11 @@ describe("connector dead-host and readiness rules", () => {
         providers: [
           {
             id: "oauth",
-            credential: { mode: "per_user", kind: "oauth2", label: "GitHub OAuth" },
+            credential: {
+              mode: "per_user",
+              kind: "oauth2",
+              label: "GitHub OAuth",
+            },
             connect: { served: false },
           },
           {
@@ -240,8 +248,20 @@ describe("connector dead-host and readiness rules", () => {
       APP_LOGOS.github.light,
     );
 
-    const { container: suiteContainer } = renderMcp(
+    const { container: productSuiteContainer } = renderMcp(
       <AppLogo app={{ id: "cloudflare-docs-mcp", name: "Cloudflare Docs" }} />,
+    );
+    expect(
+      productSuiteContainer.querySelector("img")?.getAttribute("src"),
+    ).toBe(APP_LOGOS["cloudflare-docs-mcp"].light);
+
+    const { container: suiteContainer } = renderMcp(
+      <AppLogo
+        app={{
+          id: "cloudflare-unbundled-suite-demo",
+          name: "Cloudflare Unbundled",
+        }}
+      />,
     );
     expect(suiteContainer.querySelector("img")?.getAttribute("src")).toBe(
       APP_LOGOS.cloudflare.light,
@@ -299,13 +319,34 @@ describe("connector dead-host and readiness rules", () => {
     expect(hasUnreachableHost(shopifyWithHostSelector)).toBe(false);
 
     const filtered = connectableApps([
-      { id: "okta", name: "Okta", default_provider: "futureagi-rest", providers: [oktaPlaceholder] },
-      { id: "akeneo", name: "Akeneo", default_provider: "futureagi-rest", providers: [akeneoDemo] },
-      { id: "shopify", name: "Shopify", default_provider: "futureagi-rest", providers: [shopifyWithHostSelector] },
+      {
+        id: "okta",
+        name: "Okta",
+        default_provider: "futureagi-rest",
+        providers: [oktaPlaceholder],
+      },
+      {
+        id: "akeneo",
+        name: "Akeneo",
+        default_provider: "futureagi-rest",
+        providers: [akeneoDemo],
+      },
+      {
+        id: "shopify",
+        name: "Shopify",
+        default_provider: "futureagi-rest",
+        providers: [shopifyWithHostSelector],
+      },
     ]);
-    expect(filtered.find((a) => a.id === "okta").status).toBe(APP_STATUS.COMING_SOON);
-    expect(filtered.find((a) => a.id === "akeneo").status).toBe(APP_STATUS.COMING_SOON);
-    expect(filtered.find((a) => a.id === "shopify").status).not.toBe(APP_STATUS.COMING_SOON);
+    expect(filtered.find((a) => a.id === "okta").status).toBe(
+      APP_STATUS.COMING_SOON,
+    );
+    expect(filtered.find((a) => a.id === "akeneo").status).toBe(
+      APP_STATUS.COMING_SOON,
+    );
+    expect(filtered.find((a) => a.id === "shopify").status).not.toBe(
+      APP_STATUS.COMING_SOON,
+    );
 
     const counts = summarizeCatalogCounts(filtered);
     expect(counts).toEqual({
@@ -315,6 +356,8 @@ describe("connector dead-host and readiness rules", () => {
       verified: 0,
       listed: 3,
       inlineTools: 1,
+      uniqueApps: 3,
+      connectionMethods: 1,
     });
   });
 });

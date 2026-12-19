@@ -66,3 +66,26 @@ def test_compaction_carries_decision_into_persisted_summary():
     assert DECISION in client.inputs[0]
     assert pending["context_summary"] == "Decision recorded: Cedar"
     assert len(recent) == manager.KEEP_RECENT_MESSAGES
+
+
+def test_compaction_keeps_uncompacted_history_when_summary_is_empty():
+    class _EmptySummaryClient:
+        async def generate_summary(self, system_prompt, conversation_text):
+            return ""
+
+    manager = ContextManager()
+    history = _history()
+    conversation = SimpleNamespace(
+        id="c1", context_summary="Earlier summary.", total_tokens=999
+    )
+    pending = {}
+
+    _, returned = asyncio.run(
+        manager.compact_if_needed(
+            conversation, history, _EmptySummaryClient(), pending_updates=pending
+        )
+    )
+
+    assert returned == history
+    assert conversation.context_summary == "Earlier summary."
+    assert pending == {}

@@ -1,4 +1,5 @@
-import { Box, Drawer, IconButton, Typography } from "@mui/material";
+import { Box, IconButton, Typography } from "@mui/material";
+import SideDrawer from "src/components/side-drawer";
 import React, { useState, useEffect } from "react";
 import { useForm } from "react-hook-form";
 import Iconify from "src/components/iconify";
@@ -23,7 +24,7 @@ import { useDatasetColumnConfig } from "src/api/develop/develop-detail";
 import DynamicColumnSkeleton from "../DynamicColumnSkeleton";
 import { ShowComponent } from "../../../../components/show";
 import { rerunResultToast } from "../rerunResult";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
+import useRerunDependentColumns from "../../DataTab/useRerunDependentColumns";
 
 const getDefaultValue = () => {
   return {
@@ -53,6 +54,7 @@ export const ExtractEntitiesChild = ({
 
   const { dataset } = useParams();
   const allColumns = useDatasetColumnConfig(dataset);
+  const promptToRerunDependents = useRerunDependentColumns(dataset);
   useEffect(() => {
     if (initialData) {
       reset(initialData);
@@ -101,6 +103,7 @@ export const ExtractEntitiesChild = ({
     onSuccess: (res) => {
       const toast = rerunResultToast("Extract Entities", res);
       enqueueSnackbar(toast.text, { variant: toast.variant });
+      promptToRerunDependents(editId);
       refreshGrid();
       onClose();
     },
@@ -320,24 +323,21 @@ const ExtractEntities = ({ initialData, onFormSubmit }) => {
     select: (data) => data?.data?.result?.metadata,
   });
 
-  const covered = useDrawerCovered(openExtractEntities);
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
+      size="md"
       open={openExtractEntities}
-      sx={coveredDrawerSx(covered)}
       onClose={onClose}
       variant="temporary"
       PaperProps={{
-        role: "dialog",
-        "aria-modal": true,
         "aria-label": "Extract entities",
         sx: {
+          // Side-by-side panes are wider than the DS size; let them set the width.
+          width: "auto",
+          maxWidth: "100vw",
           height: "100vh",
           position: "fixed",
           zIndex: 2,
-          borderRadius: "8px",
-          backgroundColor: "background.paper",
         },
       }}
       ModalProps={{
@@ -359,7 +359,7 @@ const ExtractEntities = ({ initialData, onFormSubmit }) => {
           editId={editId}
         />
       </ShowComponent>
-    </Drawer>
+    </SideDrawer>
   );
 };
 
