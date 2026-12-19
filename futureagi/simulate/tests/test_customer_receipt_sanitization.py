@@ -69,11 +69,51 @@ def test_sanitize_customer_receipt_preserves_safe_stop_reason_token():
     raw = {
         "scenario_key": "s3",
         "stop_reason": "max_turns_reached",
-        "call": {"turns": 3, "stop_reason": "agent_hangup"},
+        "reason": "caller_disconnected",
+        "benchmark_verdict": {"passed": True, "reason": "exact_match"},
+        "call": {
+            "turns": 3,
+            "stop_reason": "agent_hangup",
+            "target_metrics": {"provider_end_reason": "assistant-ended-call"},
+        },
     }
     sanitized = _sanitize_customer_receipt(raw)
     assert sanitized["stop_reason"] == "max_turns_reached"
+    assert sanitized["reason"] == "caller_disconnected"
+    assert sanitized["benchmark_verdict"]["reason"] == "exact_match"
     assert sanitized["call"]["stop_reason"] == "agent_hangup"
+    assert (
+        sanitized["call"]["target_metrics"]["provider_end_reason"]
+        == "assistant-ended-call"
+    )
+
+
+def test_sanitize_customer_receipt_scrubs_top_reason_benchmark_verdict_and_provider_end_reason():
+    raw = {
+        "scenario_key": "s4",
+        "reason": "Traceback (most recent call last): /srv/app/fi/alk/runner.py boom",
+        "benchmark_verdict": {
+            "passed": False,
+            "score": 0.0,
+            "reason": "Error in fi.alk.harness.benchmark at /opt/fi/alk/grade.py",
+        },
+        "call": {
+            "turns": 2,
+            "target_metrics": {
+                "latency_ms": 420,
+                "provider_end_reason": "Traceback (most recent call last): /var/task/fi/alk/provider.py",
+            },
+        },
+    }
+    sanitized = _sanitize_customer_receipt(raw)
+    assert "Traceback" not in sanitized["reason"]
+    assert "/srv/app" not in sanitized["reason"]
+    assert "fi.alk.harness" not in sanitized["benchmark_verdict"]["reason"]
+    assert "/opt/fi/alk" not in sanitized["benchmark_verdict"]["reason"]
+    assert sanitized["benchmark_verdict"]["passed"] is False
+    assert "Traceback" not in sanitized["call"]["target_metrics"]["provider_end_reason"]
+    assert "/var/task" not in sanitized["call"]["target_metrics"]["provider_end_reason"]
+    assert sanitized["call"]["target_metrics"]["latency_ms"] == 420
 
 
 def test_conversation_run_status_returns_sanitized_receipts_for_customer():

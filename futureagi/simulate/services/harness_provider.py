@@ -1551,22 +1551,50 @@ def _sanitize_customer_receipt(body: Any) -> Any:
                 "message": public_sentence_for_receipt_failure(None),
             }
 
-    def _scrub_stop_reason(value: Any) -> Any:
+    def _scrub_receipt_text(value: Any) -> Any:
         if isinstance(value, str):
             if not _SAFE_RECEIPT_TOKEN_RE.match(value):
                 return sanitize_public_text(value)
             return value
         return sanitize_payload_strings(value)
 
-    if cleaned.get("stop_reason") is not None:
-        cleaned["stop_reason"] = _scrub_stop_reason(cleaned["stop_reason"])
+    for top_field in ("stop_reason", "reason"):
+        if cleaned.get(top_field) is not None:
+            cleaned[top_field] = _scrub_receipt_text(cleaned[top_field])
+
+    benchmark_verdict = cleaned.get("benchmark_verdict")
+    if (
+        isinstance(benchmark_verdict, dict)
+        and benchmark_verdict.get("reason") is not None
+    ):
+        cleaned["benchmark_verdict"] = {
+            **benchmark_verdict,
+            "reason": _scrub_receipt_text(benchmark_verdict["reason"]),
+        }
 
     call = cleaned.get("call")
-    if isinstance(call, dict) and call.get("stop_reason") is not None:
-        cleaned["call"] = {
-            **call,
-            "stop_reason": _scrub_stop_reason(call["stop_reason"]),
-        }
+    if isinstance(call, dict):
+        next_call: dict[str, Any] | None = None
+        if call.get("stop_reason") is not None:
+            next_call = {
+                **call,
+                "stop_reason": _scrub_receipt_text(call["stop_reason"]),
+            }
+        target_metrics = call.get("target_metrics")
+        if (
+            isinstance(target_metrics, dict)
+            and target_metrics.get("provider_end_reason") is not None
+        ):
+            base_call = next_call if next_call is not None else dict(call)
+            base_call["target_metrics"] = {
+                **target_metrics,
+                "provider_end_reason": _scrub_receipt_text(
+                    target_metrics["provider_end_reason"]
+                ),
+            }
+            next_call = base_call
+        if next_call is not None:
+            cleaned["call"] = next_call
 
     for field in ("evaluations", "sub_goals"):
         value = cleaned.get(field)

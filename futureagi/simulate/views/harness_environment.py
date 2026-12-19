@@ -4358,7 +4358,6 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         from simulate.services.eval_config_edit import (
             EvalConfigEditRefused,
             has_own_mapping,
-            is_harness_owned_eval_config,
             update_eval_config,
         )
         from simulate.services.harness_evals import (
@@ -4386,9 +4385,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                 status=status.HTTP_404_NOT_FOUND,
             )
         name = config.name or "This evaluation"
-        if is_harness_run_test(job.run_test_id) and (
-            not has_own_mapping(config) or is_harness_owned_eval_config(config)
-        ):
+        if is_harness_run_test(job.run_test_id) and not has_own_mapping(config):
             return Response(
                 build_error_envelope(
                     f"{name} is set by the harness and can't be edited here.",
