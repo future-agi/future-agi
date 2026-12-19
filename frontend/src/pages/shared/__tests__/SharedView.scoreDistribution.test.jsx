@@ -28,7 +28,7 @@ describe("SharedView score distribution widget label", () => {
     mocks.useResolveSharedLink.mockReset();
   });
 
-  it('labels a distribution chart widget as "score distribution" to match the dashboard editor', () => {
+  it('labels a distribution chart widget as "Distribution" to match the dashboard editor', () => {
     mocks.useResolveSharedLink.mockReturnValue({
       data: {
         resource_type: "dashboard",
@@ -64,6 +64,7 @@ describe("SharedView score distribution widget label", () => {
 
     render(<SharedView />);
 
-    expect(screen.getByText("score distribution")).toBeInTheDocument();
+    expect(screen.getByText("Distribution")).toBeInTheDocument();
+    expect(screen.queryByText("score distribution")).not.toBeInTheDocument();
   });
 });

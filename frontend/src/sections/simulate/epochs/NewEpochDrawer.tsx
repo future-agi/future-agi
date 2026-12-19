@@ -52,6 +52,13 @@ const AGENT_OPTIONS = 25;
 // The environments list's largest page; an agent's environments are read to the end.
 const ENVIRONMENTS_PAGE = 100;
 const LIVE_STATES = [...FIX_LIVE_STATES];
+const UNFINISHED_RUN_STATUSES = new Set([
+  "pending",
+  "running",
+  "evaluating",
+  "cancelling",
+]);
+const FINISHED_RUN_STATUSES = new Set(["completed", "failed", "cancelled"]);
 const TITLE = "New epoch";
 
 // One line either way, so the agent field below never moves.
@@ -368,7 +375,7 @@ export default function NewEpochDrawer({
   const lastRun = environment?.last_run ?? null;
   const lastRunStatus = String(lastRun?.status ?? "").toLowerCase();
   const lastRunNeedsFallback = Boolean(
-    lastRun && lastRunStatus && lastRunStatus !== "completed",
+    lastRun && UNFINISHED_RUN_STATUSES.has(lastRunStatus),
   );
   const runTestId = lastRun?.run_test_id ?? null;
   const fallbackRunsQuery = useQuery({
@@ -388,7 +395,8 @@ export default function NewEpochDrawer({
     return (
       results.find(
         (item: { id?: string; status?: string }) =>
-          item?.id && String(item.status ?? "").toLowerCase() === "completed",
+          item?.id &&
+          FINISHED_RUN_STATUSES.has(String(item.status ?? "").toLowerCase()),
       ) ?? null
     );
   }, [fallbackRunsQuery.data]);

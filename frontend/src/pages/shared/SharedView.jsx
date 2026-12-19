@@ -873,7 +873,7 @@ function WidgetStat({ label, value }) {
 
 function chartTypeLabel(value) {
   const normalized = String(value || "chart").trim().toLowerCase();
-  if (normalized === "distribution") return "score distribution";
+  if (normalized === "distribution") return "Distribution";
   return normalized.replaceAll("_", " ");
 }
 

@@ -783,4 +783,46 @@ describe("NewEpochDrawer", () => {
     await user.click(screen.getByRole("button", { name: /run epoch/i }));
     await waitFor(() => expect(navigate).toHaveBeenCalled());
   });
+
+  it.each(["failed", "cancelled"] as const)(
+    "uses last_run directly without falling back when last_run status is %s",
+    async (status) => {
+      const user = userEvent.setup();
+      environments[RETURNS.id] = [
+        {
+          id: "env-returns-1",
+          name: "Returns line",
+          status: "completed",
+          epoch_pickable: true,
+          created_at: "2026-11-01T10:00:00Z",
+          last_run: {
+            test_execution_id: `exec-${status}-2`,
+            run_test_id: "rt-returns-1",
+            run_number: 2,
+            status,
+          } as unknown as ReturnType<typeof run>,
+        },
+      ];
+      fallbackExecutions.byRunTest["rt-returns-1"] = [
+        { id: `exec-${status}-2`, status, run_number: 2 },
+        { id: "exec-older-1", status: "completed", run_number: 1 },
+      ];
+      fixtureLaunchOptions(`exec-${status}-2`, {
+        blocked: null,
+        run: { id: `exec-${status}-2`, number: 2 },
+      });
+      fixtureLaunchOptions("exec-older-1", {
+        blocked: { code: "wrong_source", message: "Should not use older run." },
+      });
+
+      show(RETURNS);
+
+      await waitFor(() =>
+        expect(screen.getByRole("button", { name: /run epoch/i })).toBeEnabled(),
+      );
+      expect(screen.queryByText("Should not use older run.")).toBeNull();
+      await user.click(screen.getByRole("button", { name: /run epoch/i }));
+      await waitFor(() => expect(navigate).toHaveBeenCalled());
+    },
+  );
 });
