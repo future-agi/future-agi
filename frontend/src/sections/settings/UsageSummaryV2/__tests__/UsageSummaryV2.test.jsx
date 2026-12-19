@@ -341,6 +341,74 @@ describe("UsageSummaryV2", () => {
     expect(await screen.findByText("1 to 26 GB")).toBeInTheDocument();
     expect(screen.getByText(/Hide pricing tiers/)).toBeInTheDocument();
   });
+
+  it("folds separate text and voice simulation dimensions into one unified Simulation card", async () => {
+    const { default: UsageSummaryV2, foldSimulationDimensions } = await import(
+      "../UsageSummaryV2"
+    );
+    const dims = [
+      {
+        key: "sandbox_vcpu_hours",
+        display_name: "Sandbox Compute",
+        display_unit: "vCPU-hours",
+        current_usage: 20,
+        projected_usage: 25,
+        free_allowance: 10,
+        estimated_cost: 0.48,
+        tier_breakdown: [],
+      },
+      {
+        key: "text_sim_tokens",
+        display_name: "Text Simulation",
+        display_unit: "tokens",
+        current_usage: 5000,
+        current_usage_raw: 5000,
+        projected_usage: 6000,
+        free_allowance: 0,
+        estimated_cost: 0,
+        tier_breakdown: [],
+      },
+      {
+        key: "voice_sim_minutes",
+        display_name: "Voice Simulation",
+        display_unit: "minutes",
+        current_usage: 12,
+        current_usage_raw: 12,
+        projected_usage: 15,
+        free_allowance: 0,
+        estimated_cost: 0,
+        tier_breakdown: [],
+      },
+    ];
+
+    const folded = foldSimulationDimensions(dims);
+    expect(folded.map((d) => d.key)).toEqual([
+      "sandbox_vcpu_hours",
+      "simulation",
+    ]);
+    expect(folded[1].display_name).toBe("Simulation");
+    expect(folded[1].estimated_cost).toBe(0);
+
+    mockUsageOverview({
+      ...BASE_OVERVIEW,
+      total_estimated_cost: 0.48,
+      total_with_platform: 0.48,
+      dimensions: dims,
+    });
+
+    renderWithQuery(<UsageSummaryV2 />);
+
+    expect((await screen.findAllByText("Simulation")).length).toBeGreaterThan(
+      0,
+    );
+    expect(screen.queryByText("Text Simulation")).not.toBeInTheDocument();
+    expect(screen.queryByText("Voice Simulation")).not.toBeInTheDocument();
+    expect(
+      screen.getByTestId("simulation-unified-usage-summary"),
+    ).toHaveTextContent(
+      "Text: 5,000 tokens · Voice: 12 minutes · Sandbox compute + model credits",
+    );
+  });
 });
 
 describe("WorkspaceBreakdown", () => {
@@ -348,7 +416,6 @@ describe("WorkspaceBreakdown", () => {
     const module = await import("../WorkspaceBreakdown");
     expect(module.default).toBeDefined();
   });
-
 
   it("shows em-dash when plan is missing and auto-expands tier breakdown for paid usage", async () => {
     mockGet.mockImplementation((url) => {
@@ -379,13 +446,17 @@ describe("WorkspaceBreakdown", () => {
           },
         });
       }
-      return Promise.resolve({ data: { result: { banners: [], series: [], workspaces: [] } } });
+      return Promise.resolve({
+        data: { result: { banners: [], series: [], workspaces: [] } },
+      });
     });
 
     const UsageSummaryV2 = (await import("../UsageSummaryV2")).default;
     renderWithQuery(<UsageSummaryV2 />);
 
-    expect((await screen.findAllByText("Observe Trace Ingest")).length).toBeGreaterThan(0);
+    expect(
+      (await screen.findAllByText("Observe Trace Ingest")).length,
+    ).toBeGreaterThan(0);
     expect(screen.getByText("1 to 26 GB")).toBeInTheDocument();
     expect(screen.getByText("Hide pricing tiers")).toBeInTheDocument();
   });

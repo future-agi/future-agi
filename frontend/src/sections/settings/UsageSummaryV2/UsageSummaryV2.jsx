@@ -62,15 +62,30 @@ const DIMENSION_CONFIG = {
     colorIndex: 6,
     label: "Gateway Cache Hits",
   },
-  text_sim_tokens: {
-    icon: "solar:file-search-linear",
+  simulation: {
+    icon: "solar:play-circle-linear",
     colorIndex: 3,
-    label: "Text Simulation",
+    label: "Simulation",
+  },
+  rl_environment_model_usd: {
+    icon: "solar:play-circle-linear",
+    colorIndex: 3,
+    label: "Simulation",
+  },
+  simulate_text_tokens: {
+    icon: "solar:play-circle-linear",
+    colorIndex: 3,
+    label: "Simulation",
+  },
+  text_sim_tokens: {
+    icon: "solar:play-circle-linear",
+    colorIndex: 3,
+    label: "Simulation",
   },
   voice_sim_minutes: {
-    icon: "solar:microphone-3-linear",
-    colorIndex: 5,
-    label: "Voice Simulation",
+    icon: "solar:play-circle-linear",
+    colorIndex: 3,
+    label: "Simulation",
   },
   tracing_events: {
     icon: "solar:chart-2-linear",
@@ -78,6 +93,101 @@ const DIMENSION_CONFIG = {
     label: "Tracing Events",
   },
 };
+
+const SIMULATION_DIMENSION_KEYS = new Set([
+  "text_sim_tokens",
+  "simulate_text_tokens",
+  "voice_sim_minutes",
+  "rl_environment_model_usd",
+]);
+
+const SIMULATION_SUBLABEL_BY_KEY = {
+  text_sim_tokens: "Text",
+  simulate_text_tokens: "Text",
+  voice_sim_minutes: "Voice",
+  rl_environment_model_usd: "Model credits",
+};
+
+/**
+ * Fold separate Text/Voice/RL Simulation dimensions into a single unified
+ * Simulation usage card while retaining source dimension keys for drill-down.
+ */
+export function foldSimulationDimensions(dimensions) {
+  if (!Array.isArray(dimensions) || dimensions.length === 0) return [];
+  const simDims = dimensions.filter((d) =>
+    SIMULATION_DIMENSION_KEYS.has(d?.key),
+  );
+  if (simDims.length === 0) return dimensions;
+
+  const primary =
+    simDims.find((d) => d.key === "rl_environment_model_usd") ||
+    simDims.find(
+      (d) =>
+        Number(d.estimated_cost || 0) > 0 || Number(d.current_usage || 0) > 0,
+    ) ||
+    simDims[0];
+
+  const totalCost = simDims.reduce(
+    (sum, d) => sum + Number(d.estimated_cost || 0),
+    0,
+  );
+
+  let unified;
+  if (simDims.length === 1) {
+    unified = {
+      ...primary,
+      key: "simulation",
+      source_key: primary.key,
+      display_name: "Simulation",
+      estimated_cost: totalCost,
+      source_dimensions: simDims,
+    };
+  } else {
+    const subMetrics = simDims.map((d) => ({
+      key: d.key,
+      label: SIMULATION_SUBLABEL_BY_KEY[d.key] || d.display_name || d.key,
+      usage: d.current_usage_raw ?? d.current_usage ?? 0,
+      current_usage: Number(d.current_usage || 0),
+      projected_usage: Number(d.projected_usage || 0),
+      unit: d.display_unit || "",
+      estimated_cost: Number(d.estimated_cost || 0),
+    }));
+    const totalActivity = subMetrics.reduce(
+      (sum, m) => sum + (m.current_usage > 0 ? m.current_usage : 0),
+      0,
+    );
+    unified = {
+      key: "simulation",
+      source_key: primary.key,
+      display_name: "Simulation",
+      display_unit: "",
+      current_usage: totalActivity,
+      current_usage_raw: totalActivity,
+      projected_usage: 0,
+      free_allowance: 0,
+      estimated_cost: totalCost,
+      tier_breakdown: simDims.flatMap((d) =>
+        Array.isArray(d.tier_breakdown) ? d.tier_breakdown : [],
+      ),
+      simulation_breakdown: subMetrics,
+      source_dimensions: simDims,
+    };
+  }
+
+  const out = [];
+  let inserted = false;
+  for (const dim of dimensions) {
+    if (SIMULATION_DIMENSION_KEYS.has(dim?.key)) {
+      if (!inserted) {
+        out.push(unified);
+        inserted = true;
+      }
+    } else {
+      out.push(dim);
+    }
+  }
+  return out;
+}
 
 // Each dimension keeps one data-palette slot so its colour matches everywhere.
 const dimensionColor = (theme, config) =>
@@ -359,40 +469,59 @@ function DimensionCard({ dim, periodCaption, periodMonthCount }) {
           alignItems="center"
           mt={0.5}
         >
-          <Typography variant="caption" color="text.secondary">
-            <Box
-              component="span"
-              sx={{ fontWeight: 600, color: "text.primary" }}
+          {Array.isArray(dim.simulation_breakdown) &&
+          dim.simulation_breakdown.length > 0 ? (
+            <Typography
+              variant="caption"
+              color="text.secondary"
+              data-testid="simulation-unified-usage-summary"
             >
-              {formatUsage(displayedCurrentUsage, dim.display_unit, {
-                exact: showExactCurrentUsage,
-              })}
-            </Box>
-            {freeAllowance > 0 && billableUsage <= 0 && (
-              <>
-                {" "}
-                of{" "}
-                {formatUsage(freeAllowance, dim.display_unit, {
+              {dim.simulation_breakdown
+                .map(
+                  (part) =>
+                    `${part.label}: ${formatUsage(part.usage, part.unit, {
+                      exact: isDiscreteUnit(part.unit),
+                    })}`,
+                )
+                .join(" · ")}{" "}
+              · Sandbox compute + model credits
+            </Typography>
+          ) : (
+            <Typography variant="caption" color="text.secondary">
+              <Box
+                component="span"
+                sx={{ fontWeight: 600, color: "text.primary" }}
+              >
+                {formatUsage(displayedCurrentUsage, dim.display_unit, {
                   exact: showExactCurrentUsage,
-                })}{" "}
-                free
-              </>
-            )}
-            {freeAllowance > 0 && billableUsage > 0 && (
-              <>
-                {" "}
-                (
-                {formatUsageNumber(freeAllowance, dim.display_unit, {
-                  exact: true,
-                })}{" "}
-                free +{" "}
-                {formatUsageNumber(billableUsage, dim.display_unit, {
-                  exact: true,
-                })}{" "}
-                billed)
-              </>
-            )}
-          </Typography>
+                })}
+              </Box>
+              {freeAllowance > 0 && billableUsage <= 0 && (
+                <>
+                  {" "}
+                  of{" "}
+                  {formatUsage(freeAllowance, dim.display_unit, {
+                    exact: showExactCurrentUsage,
+                  })}{" "}
+                  free
+                </>
+              )}
+              {freeAllowance > 0 && billableUsage > 0 && (
+                <>
+                  {" "}
+                  (
+                  {formatUsageNumber(freeAllowance, dim.display_unit, {
+                    exact: true,
+                  })}{" "}
+                  free +{" "}
+                  {formatUsageNumber(billableUsage, dim.display_unit, {
+                    exact: true,
+                  })}{" "}
+                  billed)
+                </>
+              )}
+            </Typography>
+          )}
           {projectedUsage > currentUsage && (
             <Stack direction="row" spacing={0.5} alignItems="center">
               <Iconify
@@ -537,7 +666,17 @@ function DimensionCard({ dim, periodCaption, periodMonthCount }) {
 
 const dimensionPropType = PropTypes.shape({
   key: PropTypes.string,
+  source_key: PropTypes.string,
   display_name: PropTypes.string,
+  simulation_breakdown: PropTypes.arrayOf(
+    PropTypes.shape({
+      key: PropTypes.string,
+      label: PropTypes.string,
+      usage: PropTypes.number,
+      unit: PropTypes.string,
+      estimated_cost: PropTypes.number,
+    }),
+  ),
   current_usage: PropTypes.number,
   current_usage_raw: PropTypes.number,
   projected_usage: PropTypes.number,
@@ -755,6 +894,11 @@ export default function UsageSummaryV2() {
     return Math.max(0, Math.ceil((end - now) / (1000 * 60 * 60 * 24)));
   }, [overview]);
 
+  const displayDimensions = useMemo(
+    () => foldSimulationDimensions(overview?.dimensions),
+    [overview?.dimensions],
+  );
+
   const freeTierSavings = useMemo(() => {
     if (!overview?.dimensions) return 0;
     return overview.dimensions.reduce((sum, dim) => {
@@ -769,10 +913,13 @@ export default function UsageSummaryV2() {
     }, 0);
   }, [overview, periodMonthCount]);
 
-  const activeDimensions = useMemo(() => {
-    if (!overview?.dimensions) return 0;
-    return overview.dimensions.filter((d) => (d.current_usage || 0) > 0).length;
-  }, [overview]);
+  const activeDimensions = useMemo(
+    () =>
+      displayDimensions.filter(
+        (d) => (d.current_usage || 0) > 0 || (d.estimated_cost || 0) > 0,
+      ).length,
+    [displayDimensions],
+  );
 
   if (isLoading) {
     return (
@@ -808,8 +955,7 @@ export default function UsageSummaryV2() {
   const planAndAddonFeeTotal = Number(
     overview?.platform_fee ?? addonFeesUsd ?? 0,
   );
-  const showPlanAndAddonFeesRow =
-    planAndAddonFeeTotal > 0 || addonFeesUsd > 0;
+  const showPlanAndAddonFeesRow = planAndAddonFeeTotal > 0 || addonFeesUsd > 0;
 
   return (
     <Box>
@@ -1002,7 +1148,7 @@ export default function UsageSummaryV2() {
           {
             label: "Active products",
             value: `${activeDimensions}`,
-            hint: `of ${overview?.dimensions?.length || 0} available`,
+            hint: `of ${displayDimensions.length} available`,
             tooltip: "Products with usage this billing period",
           },
           {
@@ -1028,7 +1174,7 @@ export default function UsageSummaryV2() {
       </Stack>
 
       <Stack spacing={2}>
-        {overview?.dimensions?.map((dim) => (
+        {displayDimensions.map((dim) => (
           <DimensionCard
             key={dim.key}
             dim={dim}
@@ -1095,7 +1241,7 @@ export default function UsageSummaryV2() {
       </Stack>
 
       {/* Empty state */}
-      {(!overview?.dimensions || overview.dimensions.length === 0) && (
+      {displayDimensions.length === 0 && (
         <Section variant="panel" sx={{ p: 0 }}>
           <EmptyState
             icon="solar:pie-chart-2-linear"
@@ -1110,9 +1256,9 @@ export default function UsageSummaryV2() {
       <SimulationRunLimitCard />
 
       {/* ── Dimension Detail (chart + workspace breakdown) ── */}
-      {overview?.dimensions?.length > 0 && (
+      {displayDimensions.length > 0 && (
         <DimensionDetail
-          dimensions={overview.dimensions}
+          dimensions={displayDimensions}
           period={periodParams.period}
           periodEnd={periodParams.period_end}
         />
@@ -1199,7 +1345,7 @@ function DimensionDetail({ dimensions, period, periodEnd }) {
           </Stack>
         </Stack>
         <UsageChart
-          dimension={selectedDim}
+          dimension={selected.source_key || selectedDim}
           period={period}
           periodEnd={periodEnd}
           freeAllowance={selected.free_allowance}
@@ -1213,7 +1359,7 @@ function DimensionDetail({ dimensions, period, periodEnd }) {
           Usage by workspace — {selected.display_name}
         </Typography>
         <WorkspaceBreakdown
-          dimension={selectedDim}
+          dimension={selected.source_key || selectedDim}
           period={period}
           periodEnd={periodEnd}
           displayUnit={selected.display_unit}

@@ -313,28 +313,33 @@ def test_simulate_v2_run_limit_pricing_and_sandbox_usage_emission(monkeypatch):
 
     monkeypatch.setattr(harness_usage, "is_oss", lambda: False)
 
-    # Stub Cloud EE pricing_v2 catalog ($0.25/min Developer/Team, $0.20/min Business)
+    # Stub Cloud EE pricing_v2 catalog: separate per-minute voice_sim_minutes
+    # pricing is retired; voice simulation follows uniform sandbox compute rates.
     fake_cat = SimpleNamespace(
         usage_rates={
-            "voice_sim_minutes": SimpleNamespace(
-                plan_usd={
-                    "developer": Decimal("0.25"),
-                    "team": Decimal("0.25"),
-                    "business": Decimal("0.20"),
-                },
-                usd=Decimal("0.25"),
+            "sandbox_vcpu_hours": SimpleNamespace(
+                plan_usd={},
+                usd=Decimal("0.048"),
                 tiers=(),
-            )
+            ),
+            "sandbox_ram_gib_hours": SimpleNamespace(
+                plan_usd={},
+                usd=Decimal("0.015"),
+                tiers=(),
+            ),
         }
     )
     pv2_mod = types.ModuleType("ee.cloud.billing.pricing_v2")
     pv2_mod.load_catalog = lambda: fake_cat
+    pv2_mod.V2_RETIRED_LEGACY_DIMENSIONS = frozenset({"voice_sim_minutes"})
     ee_cloud_billing = types.ModuleType("ee.cloud.billing")
     ee_cloud_billing.pricing_v2 = pv2_mod
     monkeypatch.setitem(sys.modules, "ee.cloud.billing", ee_cloud_billing)
     monkeypatch.setitem(sys.modules, "ee.cloud.billing.pricing_v2", pv2_mod)
 
-    assert harness_usage.dimension_unit_usd("voice_sim_minutes") == Decimal("0.25")
+    assert harness_usage.dimension_unit_usd("voice_sim_minutes") == Decimal("0")
+    assert harness_usage.dimension_unit_usd("sandbox_vcpu_hours") == Decimal("0.048")
+    assert harness_usage.dimension_unit_usd("sandbox_ram_gib_hours") == Decimal("0.015")
 
     # Sandbox runtime emission produces idempotent vCPU-hours and GiB-hours events
     emitted = []

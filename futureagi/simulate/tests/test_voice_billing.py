@@ -1,4 +1,4 @@
-"""Voice simulation is billed per second with a 10-second minimum (OME-2289)."""
+"""Voice simulation call duration normalization helpers (per-second, 10s floor)."""
 
 from __future__ import annotations
 
@@ -14,9 +14,11 @@ from simulate.services.voice_billing import (
     voice_sim_seconds_to_minutes,
 )
 
-# Published rate card: $0.25/min Developer & Team, $0.20/min Business.
-TEAM_RATE = Decimal("0.25")
-BUSINESS_RATE = Decimal("0.20")
+# Legacy/custom per-minute rate fixtures used solely to verify per-second duration math.
+# Under Pricing V2, separate per-minute voice simulation pricing is retired in favor
+# of uniform simulation pricing (sandbox compute + model credits).
+SAMPLE_RATE_A = Decimal("0.08")
+SAMPLE_RATE_B = Decimal("0.04")
 BOUNDARIES = [1, 10, 11, 59, 60, 61]
 
 
@@ -41,7 +43,9 @@ def test_61_seconds_is_not_two_minutes():
     assert billable_voice_sim_minutes(89) == Decimal("1.483333")
 
 
-@pytest.mark.parametrize("rate", [TEAM_RATE, BUSINESS_RATE], ids=["team", "business"])
+@pytest.mark.parametrize(
+    "rate", [SAMPLE_RATE_A, SAMPLE_RATE_B], ids=["rate_a", "rate_b"]
+)
 @pytest.mark.parametrize("duration", BOUNDARIES)
 def test_cost_is_per_second_at_the_published_rate(rate, duration):
     billed_seconds = max(10, duration)
@@ -50,9 +54,9 @@ def test_cost_is_per_second_at_the_published_rate(rate, duration):
     assert usd == expected
 
 
-def test_10s_team_call_is_about_4_cents_not_25():
-    usd = (billable_voice_sim_minutes(10) * TEAM_RATE).quantize(Decimal("0.0001"))
-    assert usd == Decimal("0.0417")
+def test_10s_call_scales_proportionally_not_whole_minute():
+    usd = (billable_voice_sim_minutes(10) * SAMPLE_RATE_A).quantize(Decimal("0.0001"))
+    assert usd == Decimal("0.0133")
 
 
 def test_seconds_convert_to_minutes_once():
@@ -75,7 +79,9 @@ def _call_model(*durations):
     )
 
 
-@pytest.mark.parametrize("rate", [TEAM_RATE, BUSINESS_RATE], ids=["team", "business"])
+@pytest.mark.parametrize(
+    "rate", [SAMPLE_RATE_A, SAMPLE_RATE_B], ids=["rate_a", "rate_b"]
+)
 @pytest.mark.parametrize("duration", BOUNDARIES)
 def test_native_run_usage_and_cost_bill_per_second(rate, duration):
     """Run cost, run caps and resume checks read native_sim_usd/native_sim_usage."""

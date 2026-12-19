@@ -142,9 +142,7 @@ function v2AddonBullets(addon, pricingV2) {
       addon?.features?.warm_pool_microvms_per_pack ??
       pricingV2?.warm_pool_microvms_per_pack ??
       pricingV2?.burst_pack_sandboxes;
-    return perPack
-      ? [`Reserves ${perPack} always-warm microVMs per pack`]
-      : [];
+    return perPack ? [`Reserves ${perPack} always-warm microVMs per pack`] : [];
   }
   return [];
 }
@@ -269,15 +267,14 @@ function V2PlanCard({
   const showAnnual = isAnnual && annualUsd > 0;
   const rank = Number(plan?.rank);
   const isLower =
-    Number.isFinite(rank) &&
-    Number.isFinite(currentRank) &&
-    rank < currentRank;
+    Number.isFinite(rank) && Number.isFinite(currentRank) && rank < currentRank;
 
   let price;
   if (isDeveloper) {
     price = <V2PlanPrice amount={fCurrency(0)} suffix="/mo" />;
   } else if (showAnnual) {
-    const perMonth = Number(plan?.annual_monthly_equivalent_usd) || annualUsd / 12;
+    const perMonth =
+      Number(plan?.annual_monthly_equivalent_usd) || annualUsd / 12;
     price = (
       <V2PlanPrice
         amount={fCurrency(perMonth)}
@@ -286,9 +283,7 @@ function V2PlanCard({
       />
     );
   } else if (monthlyUsd > 0) {
-    price = (
-      <V2PlanPrice amount={fCurrency(monthlyUsd)} suffix="/mo minimum" />
-    );
+    price = <V2PlanPrice amount={fCurrency(monthlyUsd)} suffix="/mo minimum" />;
   } else {
     price = null;
   }
@@ -404,7 +399,8 @@ function AddonCard({
   // Add-ons have one monthly price (ee bills them monthly whatever the plan's
   // interval), so the card always shows that price.
   const monthlyFee = addon.platform_fee_monthly;
-  const bullets = ADDON_DESCRIPTIONS[addon.key] || v2AddonBullets(addon, pricingV2);
+  const bullets =
+    ADDON_DESCRIPTIONS[addon.key] || v2AddonBullets(addon, pricingV2);
   const canPurchase = ADDON_ELIGIBLE_PLANS.includes(currentPlan);
   const purchaseEnabled = isAddonPurchaseEnabled(addon);
   const disabledReason =
@@ -686,7 +682,13 @@ function formatNumericEntitlement(val) {
 
 const V2_MATRIX_PLAN_ORDER = ["developer", "team", "business", "enterprise"];
 const V2_EXCLUSIVE_PLAN_KEYS = ["developer", "team", "business"];
-const LEGACY_MATRIX_PLAN_ORDER = ["free", "payg", "boost", "scale", "enterprise"];
+const LEGACY_MATRIX_PLAN_ORDER = [
+  "free",
+  "payg",
+  "boost",
+  "scale",
+  "enterprise",
+];
 const LEGACY_MATRIX_PLAN_LABELS = {
   free: "Free",
   payg: "PAYG",
@@ -709,7 +711,9 @@ function hasV2MatrixPlans(plansData) {
 // pricing_v2 catalog entry's top-level limits.
 function v2PlanValues(plan) {
   const features =
-    plan?.features && typeof plan.features === "object" && !Array.isArray(plan.features)
+    plan?.features &&
+    typeof plan.features === "object" &&
+    !Array.isArray(plan.features)
       ? plan.features
       : {};
   const retention =
@@ -743,7 +747,9 @@ function securityPackPlans(pricingV2) {
 export function resolveMatrixPlans(plansData) {
   const hasV2 = hasV2MatrixPlans(plansData);
   if (hasV2) {
-    const keys = V2_MATRIX_PLAN_ORDER.filter((key) => Boolean(plansData?.[key]));
+    const keys = V2_MATRIX_PLAN_ORDER.filter((key) =>
+      Boolean(plansData?.[key]),
+    );
     return keys.map((key) => {
       const cfg = plansData[key] || {};
       const name = cfg.display_name || V2_MATRIX_PLAN_LABELS[key] || key;
@@ -766,9 +772,7 @@ export function resolveMatrixPlans(plansData) {
 
 // Usage billed in credits on the invoice, so the rate tables have no
 // per-unit row for it.
-const CREDIT_BILLED_DIMENSIONS = new Set([
-  "rl_environment_model_usd",
-]);
+const CREDIT_BILLED_DIMENSIONS = new Set(["rl_environment_model_usd"]);
 
 const STATIC_RATE_ROW_DIMENSION_COVERAGE = {
   sandboxes_deployments: [
@@ -778,7 +782,6 @@ const STATIC_RATE_ROW_DIMENSION_COVERAGE = {
     "deployment_ram_gib_hours",
   ],
   ai_gateway_direct: ["model_passthrough_usd"],
-  voice_simulation: ["voice_sim_minutes"],
   evals: ["eval_code_checks", "eval_judge_runs"],
 };
 
@@ -970,7 +973,10 @@ function FeatureMatrix({ plansData, pricingV2 }) {
                       if (!has && securityPack.eligible.includes(p)) {
                         return (
                           <TableCell key={p} align="center">
-                            <Typography variant="caption" color="text.secondary">
+                            <Typography
+                              variant="caption"
+                              color="text.secondary"
+                            >
                               Security Pack
                             </Typography>
                           </TableCell>
@@ -1078,52 +1084,48 @@ export default function PricingPage() {
   });
   const [downgradeOpen, setDowngradeOpen] = useState(false);
 
-  const fetchPlanPreview = useCallback(
-    async (targetPlan, interval) => {
-      const previewEndpoint = getBillingV2Endpoint("planPreview");
+  const fetchPlanPreview = useCallback(async (targetPlan, interval) => {
+    const previewEndpoint = getBillingV2Endpoint("planPreview");
+    setPreviewState({
+      loading: true,
+      data: null,
+      error: null,
+      unavailable: false,
+    });
+    try {
+      const res = await axios.post(previewEndpoint, {
+        plan: targetPlan,
+        billing_interval: interval,
+      });
       setPreviewState({
-        loading: true,
-        data: null,
+        loading: false,
+        data: res?.data?.result ?? null,
         error: null,
         unavailable: false,
       });
-      try {
-        const res = await axios.post(previewEndpoint, {
-          plan: targetPlan,
-          billing_interval: interval,
-        });
-        setPreviewState({
-          loading: false,
-          data: res?.data?.result ?? null,
-          error: null,
-          unavailable: false,
-        });
-      } catch (err) {
-        const status =
-          err?.statusCode ?? err?.response?.status ?? err?.status;
-        if (status === 404 || status === 501) {
-          setPreviewState({
-            loading: false,
-            data: null,
-            error: null,
-            unavailable: true,
-          });
-          return;
-        }
+    } catch (err) {
+      const status = err?.statusCode ?? err?.response?.status ?? err?.status;
+      if (status === 404 || status === 501) {
         setPreviewState({
           loading: false,
           data: null,
-          error:
-            err?.result ||
-            err?.response?.data?.result ||
-            err?.message ||
-            "Could not calculate proration preview.",
-          unavailable: false,
+          error: null,
+          unavailable: true,
         });
+        return;
       }
-    },
-    [],
-  );
+      setPreviewState({
+        loading: false,
+        data: null,
+        error:
+          err?.result ||
+          err?.response?.data?.result ||
+          err?.message ||
+          "Could not calculate proration preview.",
+        unavailable: false,
+      });
+    }
+  }, []);
   const queryClient = useQueryClient();
 
   // Handle Stripe Checkout redirect (upgrade=success&session_id=...)
@@ -1178,14 +1180,18 @@ export default function PricingPage() {
               { variant: "info" },
             );
             queryClient.invalidateQueries({ queryKey: PLANS_QUERY_KEY });
-            queryClient.invalidateQueries({ queryKey: ["v2-billing-overview"] });
+            queryClient.invalidateQueries({
+              queryKey: ["v2-billing-overview"],
+            });
             pollTimer = setTimeout(
               () => pollUntilTeamActive(0),
               PENDING_POLL_INTERVAL_MS,
             );
             return;
           }
-          enqueueSnackbar("Plan upgraded successfully!", { variant: "success" });
+          enqueueSnackbar("Plan upgraded successfully!", {
+            variant: "success",
+          });
           queryClient.invalidateQueries({ queryKey: PLANS_QUERY_KEY });
           queryClient.invalidateQueries({ queryKey: ["v2-billing-overview"] });
           queryClient.invalidateQueries({ queryKey: ["v2-usage-overview"] });
@@ -1257,7 +1263,10 @@ export default function PricingPage() {
         plan: normalizedPlan === "developer" ? "team" : normalizedPlan,
         billing_interval: billingInterval || (isAnnual ? "annual" : "monthly"),
       };
-      const res = await axios.post(endpoints.settings.v2.upgradeToPayg, payload);
+      const res = await axios.post(
+        endpoints.settings.v2.upgradeToPayg,
+        payload,
+      );
       const result = res.data?.result;
       if (result?.checkout_url) {
         // Redirect to Stripe Checkout when no default payment method is on file
@@ -1744,8 +1753,14 @@ export default function PricingPage() {
                       </TableRow>
                     </TableHead>
                     <TableBody>
-                      {canonicalEntries(customDetails.pricing).filter(([dimKey]) => !CREDIT_BILLED_DIMENSIONS.has(String(dimKey || "").toLowerCase())).flatMap(
-                        ([dimKey, dim]) =>
+                      {canonicalEntries(customDetails.pricing)
+                        .filter(
+                          ([dimKey]) =>
+                            !CREDIT_BILLED_DIMENSIONS.has(
+                              String(dimKey || "").toLowerCase(),
+                            ),
+                        )
+                        .flatMap(([dimKey, dim]) =>
                           dim.tiers.map((tier, idx) => (
                             <TableRow key={`${dimKey}-${idx}`}>
                               {idx === 0 && (
@@ -1778,7 +1793,7 @@ export default function PricingPage() {
                               </TableCell>
                             </TableRow>
                           )),
-                      )}
+                        )}
                     </TableBody>
                   </Table>
                 </TableContainer>
@@ -1906,7 +1921,9 @@ export default function PricingPage() {
                     isAnnual={isAnnual}
                     currentRank={currentPlanRank}
                     onUpgrade={handleUpgrade}
-                    signupCreditEligible={data?.signup_credit_eligible !== false}
+                    signupCreditEligible={
+                      data?.signup_credit_eligible !== false
+                    }
                   />
                 );
               }
@@ -2038,13 +2055,17 @@ export default function PricingPage() {
                 <TableRow sx={{ "& th": { py: 1.5 } }}>
                   <TableCell sx={{ fontWeight: 600 }}>Surface</TableCell>
                   <TableCell sx={{ fontWeight: 600 }}>Rate</TableCell>
-                  <TableCell sx={{ fontWeight: 600 }}>Included &amp; Rules</TableCell>
+                  <TableCell sx={{ fontWeight: 600 }}>
+                    Included &amp; Rules
+                  </TableCell>
                 </TableRow>
               </TableHead>
               <TableBody>
                 {PLATFORM_RATE_CARD_ROWS.map((row) => (
                   <TableRow key={row.key}>
-                    <TableCell sx={{ fontWeight: 600 }}>{row.surface}</TableCell>
+                    <TableCell sx={{ fontWeight: 600 }}>
+                      {row.surface}
+                    </TableCell>
                     <TableCell sx={{ fontVariantNumeric: "tabular-nums" }}>
                       {row.rate}
                     </TableCell>
@@ -2099,71 +2120,78 @@ export default function PricingPage() {
                   </TableRow>
                 </TableHead>
                 <TableBody>
-                  {canonicalEntries(data.pricing).filter(([dimKey]) => !CREDIT_BILLED_DIMENSIONS.has(String(dimKey || "").toLowerCase())).map(([dimKey, pricing]) => {
-                    const isSingleTier = pricing.tiers.length === 1;
-                    return pricing.tiers.map((tier, i) => (
-                      <TableRow key={`${dimKey}-${i}`}>
-                        {i === 0 ? (
+                  {canonicalEntries(data.pricing)
+                    .filter(
+                      ([dimKey]) =>
+                        !CREDIT_BILLED_DIMENSIONS.has(
+                          String(dimKey || "").toLowerCase(),
+                        ),
+                    )
+                    .map(([dimKey, pricing]) => {
+                      const isSingleTier = pricing.tiers.length === 1;
+                      return pricing.tiers.map((tier, i) => (
+                        <TableRow key={`${dimKey}-${i}`}>
+                          {i === 0 ? (
+                            <TableCell
+                              rowSpan={pricing.tiers.length}
+                              sx={{
+                                fontWeight: 600,
+                                verticalAlign: "top",
+                                borderRight: "1px solid",
+                                borderRightColor: "divider",
+                              }}
+                            >
+                              {pricing.display_name}
+                            </TableCell>
+                          ) : null}
                           <TableCell
-                            rowSpan={pricing.tiers.length}
                             sx={{
-                              fontWeight: 600,
-                              verticalAlign: "top",
-                              borderRight: "1px solid",
-                              borderRightColor: "divider",
+                              borderLeft: "1px solid",
+                              borderLeftColor: "divider",
                             }}
                           >
-                            {pricing.display_name}
+                            {isSingleTier
+                              ? "Flat rate (non-tiered)"
+                              : tier.price_per_unit === 0
+                                ? `First ${formatCompact(tier.up_to || 0)} ${pricing.display_unit} (free)`
+                                : tier.up_to
+                                  ? `${formatCompact(pricing.tiers[i - 1]?.up_to || 0)} – ${formatCompact(tier.up_to)} ${pricing.display_unit}`
+                                  : `${formatCompact(pricing.tiers[i - 1]?.up_to || 0)}+ ${pricing.display_unit}`}
                           </TableCell>
-                        ) : null}
-                        <TableCell
-                          sx={{
-                            borderLeft: "1px solid",
-                            borderLeftColor: "divider",
-                          }}
-                        >
-                          {isSingleTier
-                            ? "Flat rate (non-tiered)"
-                            : tier.price_per_unit === 0
-                              ? `First ${formatCompact(tier.up_to || 0)} ${pricing.display_unit} (free)`
-                              : tier.up_to
-                                ? `${formatCompact(pricing.tiers[i - 1]?.up_to || 0)} – ${formatCompact(tier.up_to)} ${pricing.display_unit}`
-                                : `${formatCompact(pricing.tiers[i - 1]?.up_to || 0)}+ ${pricing.display_unit}`}
-                        </TableCell>
-                        <TableCell
-                          sx={{
-                            borderLeft: "1px solid",
-                            borderLeftColor: "divider",
-                          }}
-                        >
-                          <Stack
-                            direction="row"
-                            justifyContent="space-between"
-                            alignItems="center"
+                          <TableCell
+                            sx={{
+                              borderLeft: "1px solid",
+                              borderLeftColor: "divider",
+                            }}
                           >
-                            {tier.price_per_unit === 0 ? (
-                              <Chip
-                                label="Free"
-                                size="small"
-                                color="success"
-                                variant="outlined"
-                              />
-                            ) : (
-                              <Typography variant="body2" fontWeight={500}>
-                                {fCurrency(tier.price_per_unit, true)}
-                              </Typography>
-                            )}
-                            <Typography
-                              variant="caption"
-                              color="text.secondary"
+                            <Stack
+                              direction="row"
+                              justifyContent="space-between"
+                              alignItems="center"
                             >
-                              per {rateUnit(dimKey, pricing)}
-                            </Typography>
-                          </Stack>
-                        </TableCell>
-                      </TableRow>
-                    ));
-                  })}
+                              {tier.price_per_unit === 0 ? (
+                                <Chip
+                                  label="Free"
+                                  size="small"
+                                  color="success"
+                                  variant="outlined"
+                                />
+                              ) : (
+                                <Typography variant="body2" fontWeight={500}>
+                                  {fCurrency(tier.price_per_unit, true)}
+                                </Typography>
+                              )}
+                              <Typography
+                                variant="caption"
+                                color="text.secondary"
+                              >
+                                per {rateUnit(dimKey, pricing)}
+                              </Typography>
+                            </Stack>
+                          </TableCell>
+                        </TableRow>
+                      ));
+                    })}
                 </TableBody>
               </Table>
             </TableContainer>
@@ -2177,7 +2205,9 @@ export default function PricingPage() {
         onClose={closeUpgradeDialog}
         title={`Upgrade to ${
           previewState.data?.target_plan_display_name ||
-          (upgradeDialog.plan === "payg" ? "Team" : upgradeDialog.plan || "Paid")
+          (upgradeDialog.plan === "payg"
+            ? "Team"
+            : upgradeDialog.plan || "Paid")
         }`}
         actionButton="Confirm upgrade"
         color="primary"
@@ -2209,7 +2239,8 @@ export default function PricingPage() {
                   alignItems="baseline"
                 >
                   <Typography variant="body2" color="text.secondary">
-                    Charged today{previewState.data.prorated ? " (prorated)" : ""}
+                    Charged today
+                    {previewState.data.prorated ? " (prorated)" : ""}
                   </Typography>
                   <Typography
                     variant="h6"
@@ -2263,7 +2294,10 @@ export default function PricingPage() {
                 )}
               {Array.isArray(previewState.data.removed_addons) &&
                 previewState.data.removed_addons.length > 0 && (
-                  <Alert severity="warning" data-testid="upgrade-removed-addons">
+                  <Alert
+                    severity="warning"
+                    data-testid="upgrade-removed-addons"
+                  >
                     {previewState.data.removed_addons.map((addon) => (
                       <Typography
                         key={addon.addon || addon.display_name}
@@ -2282,7 +2316,11 @@ export default function PricingPage() {
               {Array.isArray(previewState.data.lost_features) &&
                 previewState.data.lost_features.length > 0 && (
                   <Box data-testid="upgrade-lost-features">
-                    <Typography variant="caption" fontWeight={600} display="block">
+                    <Typography
+                      variant="caption"
+                      fontWeight={600}
+                      display="block"
+                    >
                       Features changing
                       {previewState.data.effective_date
                         ? ` effective ${previewState.data.effective_date}`
@@ -2341,7 +2379,11 @@ export default function PricingPage() {
             <Iconify icon="solar:close-linear" width={20} />
           </IconButton>
         </Stack>
-        <TableContainer component={Paper} variant="outlined" sx={{ borderRadius: 2 }}>
+        <TableContainer
+          component={Paper}
+          variant="outlined"
+          sx={{ borderRadius: 2 }}
+        >
           <Table size="small">
             <TableHead>
               <TableRow>
@@ -2386,7 +2428,10 @@ export default function PricingPage() {
         color={addonDialog.action === "remove" ? "error" : "primary"}
         onClickAction={handleDialogConfirm}
         isData={addonDialog.action === "add" ? canConfirmPreview : true}
-        loading={isDialogLoading || (addonDialog.action === "add" && previewState.loading)}
+        loading={
+          isDialogLoading ||
+          (addonDialog.action === "add" && previewState.loading)
+        }
         preTitleIcon={
           ADDON_ICONS[addonDialog.plan] ||
           (addonDialog.action === "add"

@@ -119,6 +119,16 @@ def estimate_run(
     )
     try:
         unit_usd = dimension_unit_usd(dimension, org_id=env_org_id)
+        if voice and unit_usd <= 0:
+            for uniform_dim in (
+                "sandbox_vcpu_hours",
+                "sandbox_ram_gib_hours",
+                "rl_environment_model_usd",
+            ):
+                uniform_usd = dimension_unit_usd(uniform_dim, org_id=env_org_id)
+                if uniform_usd > 0:
+                    unit_usd = uniform_usd
+                    break
     except Exception:
         logger.exception(
             "run_estimate_price_lookup_failed environment_id=%s dimension=%s",

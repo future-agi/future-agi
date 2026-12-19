@@ -45,13 +45,15 @@ export const UNIFIED_PLANS = Object.freeze({
   developer: Object.freeze({
     key: "developer",
     name: "Developer",
-    tagline: "Build and ship with core Observe, Evals, Sandboxes, Memory, and AI Gateway.",
+    tagline:
+      "Build and ship with core Observe, Evals, Sandboxes, Memory, and AI Gateway.",
     monthlyMinUsd: 0,
     annualMonthlyEquivUsd: 0,
     annualTotalUsd: 0,
     priceLabel: "$0",
     annualPriceLabel: "$0",
-    billingNote: "Free allowances + 10 one-time signup credits (+10 on card verify). No monthly recurring credits.",
+    billingNote:
+      "Free allowances + 10 one-time signup credits (+10 on card verify). No monthly recurring credits.",
     defaultHardCapLabel: "Credits & allowances only (no surprise charges)",
     workspacesLabel: "1 workspace",
     concurrencyLabel: "20 concurrent sandboxes (1 GPU)",
@@ -88,13 +90,15 @@ export const UNIFIED_PLANS = Object.freeze({
     key: "team",
     name: "Team",
     badge: "Most popular",
-    tagline: "Full platform for growing AI teams. Minimum is 100% applied to eligible usage.",
+    tagline:
+      "Full platform for growing AI teams. Minimum is 100% applied to eligible usage.",
     monthlyMinUsd: 29,
     annualMonthlyEquivUsd: 26,
     annualTotalUsd: 312,
     priceLabel: "$29/mo min",
     annualPriceLabel: "$26/mo min",
-    billingNote: "$29/mo usage minimum ($312/yr annual, ~10% off) — 100% applied to eligible usage.",
+    billingNote:
+      "$29/mo usage minimum ($312/yr annual, ~10% off) — 100% applied to eligible usage.",
     defaultHardCapLabel: "$87/mo default editable hard cap",
     workspacesLabel: "3 workspaces",
     concurrencyLabel: "100 concurrent sandboxes (burst to 250 · $0 slot fee)",
@@ -129,16 +133,19 @@ export const UNIFIED_PLANS = Object.freeze({
   business: Object.freeze({
     key: "business",
     name: "Business",
-    tagline: "High-concurrency production fleets, governance, and optional Security Pack.",
+    tagline:
+      "High-concurrency production fleets, governance, and optional Security Pack.",
     monthlyMinUsd: 150,
     annualMonthlyEquivUsd: 135,
     annualTotalUsd: 1620,
     priceLabel: "$150/mo min",
     annualPriceLabel: "$135/mo min",
-    billingNote: "$150/mo usage minimum ($1,620/yr annual, 10% off) — optional +$250/mo Security Pack.",
+    billingNote:
+      "$150/mo usage minimum ($1,620/yr annual, 10% off) — optional +$250/mo Security Pack.",
     defaultHardCapLabel: "$450/mo default editable hard cap",
     workspacesLabel: "10 workspaces",
-    concurrencyLabel: "1,000 concurrent sandboxes (burst to 2,500 · $0 slot fee)",
+    concurrencyLabel:
+      "1,000 concurrent sandboxes (burst to 2,500 · $0 slot fee)",
     maxSessionLabel: "24h max session (auto-checkpoint)",
     maxConcurrentSandboxes: 1000,
     burstConcurrentSandboxes: 2500,
@@ -164,20 +171,22 @@ export const UNIFIED_PLANS = Object.freeze({
       "$0/seat unlimited builders · 10 workspaces",
       "1,000 concurrent sandboxes (elastic burst to 2,500, $0 slot fee) · 32 GPUs · 24h max session",
       "25 GB Living Memory · Cryptographic ACLs + TrajectDB Compiler",
-      "Voice Sim at $0.20/min (all AI included) · 90d retention",
+      "Text & Voice Simulation (sandbox compute + model credits) · 90d retention",
       "Optional +$250/mo Security Pack (SAML SSO, HIPAA BAA, PII masking, audit export)",
     ]),
   }),
   enterprise: Object.freeze({
     key: "enterprise",
     name: "Enterprise",
-    tagline: "Dedicated capacity, PrivateLink / VPC / BYOC, self-hosted EE, and custom SLA.",
+    tagline:
+      "Dedicated capacity, PrivateLink / VPC / BYOC, self-hosted EE, and custom SLA.",
     monthlyMinUsd: 2500,
     annualMonthlyEquivUsd: 2500,
     annualTotalUsd: 30000,
     priceLabel: "Custom",
     annualPriceLabel: "Custom",
-    billingNote: "Custom annual contract (AWS/GCP Marketplace eligible). Security Pack + SLA included.",
+    billingNote:
+      "Custom annual contract (AWS/GCP Marketplace eligible). Security Pack + SLA included.",
     defaultHardCapLabel: "Contract cap + custom alerts",
     workspacesLabel: "Unlimited workspaces",
     concurrencyLabel: "10,000+ concurrent sandboxes (dedicated/BYOC)",
@@ -307,8 +316,7 @@ export function resolveCatalogPlans(pricingV2) {
       live.retention?.included_days != null
         ? Number(live.retention.included_days)
         : base.traceRetentionDays;
-    const workspaces =
-      live.workspaces != null ? Number(live.workspaces) : null;
+    const workspaces = live.workspaces != null ? Number(live.workspaces) : null;
 
     let cardSummary = base.cardSummary;
     if (base.key === "team" || base.key === "business") {
@@ -320,7 +328,11 @@ export function resolveCatalogPlans(pricingV2) {
     }
 
     let cardFeatures = base.cardFeatures;
-    if (base.key === "developer" || base.key === "team" || base.key === "business") {
+    if (
+      base.key === "developer" ||
+      base.key === "team" ||
+      base.key === "business"
+    ) {
       const wsBullet =
         workspaces == null
           ? base.cardFeatures[0]
@@ -328,7 +340,8 @@ export function resolveCatalogPlans(pricingV2) {
             ? "Unlimited workspaces"
             : `${formatCount(workspaces)} ${workspaces === 1 ? "workspace" : "workspaces"}`;
       const burstPart =
-        burstConcurrentSandboxes && burstConcurrentSandboxes > maxConcurrentSandboxes
+        burstConcurrentSandboxes &&
+        burstConcurrentSandboxes > maxConcurrentSandboxes
           ? ` (burst ${formatCount(burstConcurrentSandboxes)})`
           : "";
       const gpuPart =
@@ -436,7 +449,8 @@ export const HOSTED_SANDBOX_DIMENSIONS = Object.freeze([
     label: "Sandbox & Deployment CPU",
     rateDisplay: "$0.048 / vCPU-hour",
     perSecondDisplay: "$0.00001333 / vCPU-s",
-    allowanceDisplay: "Active-only ($0 paused / approval-wait) · covered by signup credits or plan minimum",
+    allowanceDisplay:
+      "Active-only ($0 paused / approval-wait) · covered by signup credits or plan minimum",
   }),
   Object.freeze({
     key: "ram",
@@ -457,7 +471,8 @@ export const HOSTED_SANDBOX_DIMENSIONS = Object.freeze([
     label: "Persistent Volumes & Kept Files",
     rateDisplay: "$0.13 / GB-mo Vol · $0.10 / GB-mo Kept Files",
     perSecondDisplay: null,
-    allowanceDisplay: "First 5 GB volumes + 1 GB Kept Files (datasets/KB/prompts) free",
+    allowanceDisplay:
+      "First 5 GB volumes + 1 GB Kept Files (datasets/KB/prompts) free",
   }),
 ]);
 
@@ -474,7 +489,8 @@ export const HOSTED_SANDBOX_EXTRA_DIMENSIONS = Object.freeze([
     label: "Paused / Hibernated / Approval-Wait",
     rateDisplay: "$0.00 / hour",
     perSecondDisplay: "$0.000000 / s",
-    allowanceDisplay: "Auto-hibernate stops CPU, RAM & GPU billing immediately; infra errors bill $0.00",
+    allowanceDisplay:
+      "Auto-hibernate stops CPU, RAM & GPU billing immediately; infra errors bill $0.00",
   }),
 ]);
 
@@ -588,53 +604,63 @@ export const DEPLOYMENT_AND_STATE_RATES = Object.freeze({
   observeUsdPerGb: 1.0,
   evalChecksCreditsPer1k: 0.5,
   evalJudgeCreditsPer1k: 1.0,
-  voiceSimTeamUsdPerMin: 0.25,
-  voiceSimBusinessUsdPerMin: 0.2,
 });
 
 export const DEPLOYMENT_STATE_DIMENSIONS = Object.freeze([
   Object.freeze({
     key: "gateway_core",
     label: "AI Gateway (0% Model Markup & Optional Logs)",
-    rateDisplay: "0.0% markup · $0/req unlogged · Logs: $0.50/GB raw / $1.00/GB indexed",
-    allowanceDisplay: "Log Storage toggle OFF = $0 ZDR · Protect AI $0.60/1K · Semantic Cache $1/100K · Auto-Router $0.50/100K",
+    rateDisplay:
+      "0.0% markup · $0/req unlogged · Logs: $0.50/GB raw / $1.00/GB indexed",
+    allowanceDisplay:
+      "Log Storage toggle OFF = $0 ZDR · Protect AI $0.60/1K · Semantic Cache $1/100K · Auto-Router $0.50/100K",
   }),
   Object.freeze({
     key: "mcp_connectors",
     label: "Connectors & Managed MCP",
-    rateDisplay: "$0.24 / 1K BYO MCP · $1.50 / 1K Managed OAuth · $0.15 / 1K triggers",
-    allowanceDisplay: "20K free calls/mo Dev (100K Team+) · $0 auth event fee · 0% markup on 3rd-party paid tools",
+    rateDisplay:
+      "$0.24 / 1K BYO MCP · $1.50 / 1K Managed OAuth · $0.15 / 1K triggers",
+    allowanceDisplay:
+      "20K free calls/mo Dev (100K Team+) · $0 auth event fee · 0% markup on 3rd-party paid tools",
   }),
   Object.freeze({
     key: "living_memory",
     label: "Agent memory",
-    rateDisplay: "$0.00 recalls · $0.15 / GB-mo · $1.50 / 1M text · $3.00 / 1M multimodal",
-    allowanceDisplay: "1 / 5 / 25 GB included · $0 BYOK writes · consolidation $0.50/1M ($0 BYOK) · memory graph view free on all plans",
+    rateDisplay:
+      "$0.00 recalls · $0.15 / GB-mo · $1.50 / 1M text · $3.00 / 1M multimodal",
+    allowanceDisplay:
+      "1 / 5 / 25 GB included · $0 BYOK writes · consolidation $0.50/1M ($0 BYOK) · memory graph view free on all plans",
   }),
   Object.freeze({
     key: "observe_evals",
     label: "Observe & Evaluations",
-    rateDisplay: "Observe $1.00 → $0.50 / GB · Checks $0.50 / 1K · Judge $1.00 → $0.75 / 1K",
-    allowanceDisplay: "1 GB/mo free Observe (no per-event tariff) · Local SDK evals $0 · Error Feed $20/1K traces",
+    rateDisplay:
+      "Observe $1.00 → $0.50 / GB · Checks $0.50 / 1K · Judge $1.00 → $0.75 / 1K",
+    allowanceDisplay:
+      "1 GB/mo free Observe (no per-event tariff) · Local SDK evals $0 · Error Feed $20/1K traces",
   }),
   Object.freeze({
     key: "simulate_voice",
-    label: "Simulate & Voice Agents",
-    rateDisplay: "Voice $0.25/min (Dev/Team) · $0.20/min (Business) — all AI included",
-    allowanceDisplay: "Per-second billing (10s min) · Real-call import scoring $0.02/min · Text Sim & Epochs: compute + model + evals",
+    label: "Simulate (Text & Voice)",
+    rateDisplay: "Active sandbox compute + model credits + Evals",
+    allowanceDisplay:
+      "Uniform simulation pricing across text, voice & RL environments · Real-call import scoring $0.02/min",
   }),
   Object.freeze({
     key: "omega_console",
     label: "Omega Console & Cloud Deployments",
-    rateDisplay: "Console: model at provider list ($0 BYOK) + active compute · Deploy: $0/run",
+    rateDisplay:
+      "Console: model at provider list ($0 BYOK) + active compute · Deploy: $0/run",
     allowanceDisplay:
       "$0/seat · $0 idle · 100K/1M/10M free edge reqs/mo then $0.40/1M · Warm 0.5c/1G ~$28/mo vs Mastra $100/mo · LangSmith $380/mo",
   }),
   Object.freeze({
     key: "managed_postgres",
     label: "Managed PostgreSQL, Redis/KV & Object Store",
-    rateDisplay: "PG $0.096/CU-h + $0.25/GB · KV $0.15/100K + $0.20/GB · Object $0.02/GB",
-    allowanceDisplay: "50 CU-h + 1 GB PG, 500K + 256 MB KV, 5 GB Object free · $0 for BYO databases",
+    rateDisplay:
+      "PG $0.096/CU-h + $0.25/GB · KV $0.15/100K + $0.20/GB · Object $0.02/GB",
+    allowanceDisplay:
+      "50 CU-h + 1 GB PG, 500K + 256 MB KV, 5 GB Object free · $0 for BYO databases",
   }),
 ]);
 
@@ -645,7 +671,8 @@ export const HOSTED_SANDBOX_COPY = Object.freeze({
   plansHeading: "Unified platform plans",
   ratesHeading: "Active-only sandbox & storage rates",
   gpuHeading: "On-demand GPU rates (9 tiers · T4 to B200)",
-  deploymentsHeading: "AI Gateway, MCP, Living Memory, Observe, Evals, Voice & Console",
+  deploymentsHeading:
+    "AI Gateway, MCP, Living Memory, Observe, Evals, Voice & Console",
   deploymentsDescription:
     "Billed transparently in credits (1 credit = $1) with $0/seat across all plans, $0 approval-wait, $0 Zero-Vector Memory recalls, and 0% model markup on AI Gateway.",
   calculatorHeading: "Interactive monthly cost & TCO savings calculator",
@@ -669,7 +696,8 @@ function roundUsd2(value) {
  * Monthly free outbound egress allowance (GB) for the given Unified V2 plan.
  */
 export function getEgressFreeGbForPlan(plan = "developer") {
-  const key = typeof plan === "string" ? plan.trim().toLowerCase() : "developer";
+  const key =
+    typeof plan === "string" ? plan.trim().toLowerCase() : "developer";
   if (key === "business" || key === "enterprise") {
     return HOSTED_SANDBOX_RATES.egressFreeGbPerMonth.business;
   }
@@ -732,14 +760,39 @@ export function estimateSandboxSizeHourlyUsd(cpus, memoryMb) {
 // ── Monthly Spend Estimator (pure client-side math) ─────────────────────────
 
 export const GATEWAY_LOG_MODES = Object.freeze([
-  Object.freeze({ id: "off", label: "ZDR off", usdPerGb: 0, caption: "$0 · zero-data-retention passthrough" }),
-  Object.freeze({ id: "raw", label: "Raw logs", usdPerGb: 0.5, caption: "$0.50 / GB raw gateway logs" }),
-  Object.freeze({ id: "indexed", label: "Indexed", usdPerGb: 1.0, caption: "$1.00 / GB full Observe trace + eval index" }),
+  Object.freeze({
+    id: "off",
+    label: "ZDR off",
+    usdPerGb: 0,
+    caption: "$0 · zero-data-retention passthrough",
+  }),
+  Object.freeze({
+    id: "raw",
+    label: "Raw logs",
+    usdPerGb: 0.5,
+    caption: "$0.50 / GB raw gateway logs",
+  }),
+  Object.freeze({
+    id: "indexed",
+    label: "Indexed",
+    usdPerGb: 1.0,
+    caption: "$1.00 / GB full Observe trace + eval index",
+  }),
 ]);
 
 export const MCP_MODES = Object.freeze([
-  Object.freeze({ id: "byo", label: "BYO / custom", usdPer1k: 0.24, caption: "$0.24 / 1K calls" }),
-  Object.freeze({ id: "managed", label: "Managed OAuth", usdPer1k: 1.5, caption: "$1.50 / 1K calls · $0 auth events" }),
+  Object.freeze({
+    id: "byo",
+    label: "BYO / custom",
+    usdPer1k: 0.24,
+    caption: "$0.24 / 1K calls",
+  }),
+  Object.freeze({
+    id: "managed",
+    label: "Managed OAuth",
+    usdPer1k: 1.5,
+    caption: "$1.50 / 1K calls · $0 auth events",
+  }),
 ]);
 
 export const ESTIMATOR_ASSUMPTIONS = Object.freeze({
@@ -798,9 +851,12 @@ export function estimateMonthlySpend({
   const computeUsd = cents(cpuUsd + ramUsd);
 
   const gpuTier = SANDBOX_GPU_TIERS.find((g) => g.id === gpuTierId) || null;
-  const gpuUsd = gpuTier ? cents(nonNegative(gpuHours) * gpuTier.usdPerGpuHour) : 0;
+  const gpuUsd = gpuTier
+    ? cents(nonNegative(gpuHours) * gpuTier.usdPerGpuHour)
+    : 0;
 
-  const log = GATEWAY_LOG_MODES.find((m) => m.id === logMode) || GATEWAY_LOG_MODES[0];
+  const log =
+    GATEWAY_LOG_MODES.find((m) => m.id === logMode) || GATEWAY_LOG_MODES[0];
   const logsUsd = cents(nonNegative(logGb) * log.usdPerGb);
 
   const mcp = MCP_MODES.find((m) => m.id === mcpMode) || MCP_MODES[0];
@@ -865,65 +921,253 @@ export const RATE_CARD_TABS = Object.freeze([
 ]);
 
 export const CONCURRENCY_LADDER = Object.freeze([
-  Object.freeze({ key: "developer", name: "Developer", concurrent: "20", session: "1h", note: "1 GPU · 14d retention · $0 slot fee" }),
-  Object.freeze({ key: "team", name: "Team", concurrent: "100 (burst 250)", session: "8h", note: "8 GPUs · $0 burst fee · optional +$200/mo Dedicated Warm Pool" }),
-  Object.freeze({ key: "business", name: "Business", concurrent: "1,000 (burst 2,500)", session: "24h", note: "32 GPUs · $0 burst fee · optional +$200/mo Dedicated Warm Pool" }),
-  Object.freeze({ key: "enterprise", name: "Enterprise", concurrent: "10,000+", session: "Unlimited", note: "Custom GPUs · Dedicated pool / BYOC" }),
+  Object.freeze({
+    key: "developer",
+    name: "Developer",
+    concurrent: "20",
+    session: "1h",
+    note: "1 GPU · 14d retention · $0 slot fee",
+  }),
+  Object.freeze({
+    key: "team",
+    name: "Team",
+    concurrent: "100 (burst 250)",
+    session: "8h",
+    note: "8 GPUs · $0 burst fee · optional +$200/mo Dedicated Warm Pool",
+  }),
+  Object.freeze({
+    key: "business",
+    name: "Business",
+    concurrent: "1,000 (burst 2,500)",
+    session: "24h",
+    note: "32 GPUs · $0 burst fee · optional +$200/mo Dedicated Warm Pool",
+  }),
+  Object.freeze({
+    key: "enterprise",
+    name: "Enterprise",
+    concurrent: "10,000+",
+    session: "Unlimited",
+    note: "Custom GPUs · Dedicated pool / BYOC",
+  }),
 ]);
 
 export const GATEWAY_RATE_ROWS = Object.freeze([
-  Object.freeze({ label: "Model markup (BYOK & Managed)", rate: "0.0%", note: "Provider list price · outside the plan minimum" }),
-  Object.freeze({ label: "Gateway routing", rate: "$0 / req", note: "Unlogged passthrough · 1-line base_url swap" }),
-  Object.freeze({ label: "Log storage · ZDR off", rate: "$0", note: "Aggregate counters only" }),
-  Object.freeze({ label: "Raw gateway logs", rate: "$0.50 / GB", note: "14d Dev · 30d Team · 90d Business" }),
-  Object.freeze({ label: "Full Observe trace + eval index", rate: "$1.00 / GB", note: "Extended retention $0.20 / GB-mo" }),
-  Object.freeze({ label: "Protect AI guardrails", rate: "$0.60 / 1K", note: "$0.40 / 1K above 10M/mo · rule/regex/JSON $0" }),
-  Object.freeze({ label: "Semantic cache hits", rate: "$1.00 / 100K", note: "Exact & provider prompt cache $0" }),
-  Object.freeze({ label: "Smart auto-router", rate: "$0.50 / 100K", note: "Routed decisions" }),
+  Object.freeze({
+    label: "Model markup (BYOK & Managed)",
+    rate: "0.0%",
+    note: "Provider list price · outside the plan minimum",
+  }),
+  Object.freeze({
+    label: "Gateway routing",
+    rate: "$0 / req",
+    note: "Unlogged passthrough · 1-line base_url swap",
+  }),
+  Object.freeze({
+    label: "Log storage · ZDR off",
+    rate: "$0",
+    note: "Aggregate counters only",
+  }),
+  Object.freeze({
+    label: "Raw gateway logs",
+    rate: "$0.50 / GB",
+    note: "14d Dev · 30d Team · 90d Business",
+  }),
+  Object.freeze({
+    label: "Full Observe trace + eval index",
+    rate: "$1.00 / GB",
+    note: "Extended retention $0.20 / GB-mo",
+  }),
+  Object.freeze({
+    label: "Protect AI guardrails",
+    rate: "$0.60 / 1K",
+    note: "$0.40 / 1K above 10M/mo · rule/regex/JSON $0",
+  }),
+  Object.freeze({
+    label: "Semantic cache hits",
+    rate: "$1.00 / 100K",
+    note: "Exact & provider prompt cache $0",
+  }),
+  Object.freeze({
+    label: "Smart auto-router",
+    rate: "$0.50 / 100K",
+    note: "Routed decisions",
+  }),
 ]);
 
 export const MCP_RATE_ROWS = Object.freeze([
-  Object.freeze({ label: "BYO / custom MCP calls", rate: "$0.24 / 1K", note: "Standard BYO MCP execution rate" }),
-  Object.freeze({ label: "Managed OAuth connectors", rate: "$1.50 / 1K", note: "$0 auth events · transparent metered execution" }),
-  Object.freeze({ label: "Webhook & event triggers", rate: "$0.15 / 1K", note: "50K free / mo" }),
-  Object.freeze({ label: "Free tool calls", rate: "100K / mo", note: "Team+ (25K managed) · Developer 20K (5K managed)" }),
-  Object.freeze({ label: "3rd-party paid tools", rate: "0% markup", note: "Upstream list price + $0.24 / 1K execution" }),
+  Object.freeze({
+    label: "BYO / custom MCP calls",
+    rate: "$0.24 / 1K",
+    note: "Standard BYO MCP execution rate",
+  }),
+  Object.freeze({
+    label: "Managed OAuth connectors",
+    rate: "$1.50 / 1K",
+    note: "$0 auth events · transparent metered execution",
+  }),
+  Object.freeze({
+    label: "Webhook & event triggers",
+    rate: "$0.15 / 1K",
+    note: "50K free / mo",
+  }),
+  Object.freeze({
+    label: "Free tool calls",
+    rate: "100K / mo",
+    note: "Team+ (25K managed) · Developer 20K (5K managed)",
+  }),
+  Object.freeze({
+    label: "3rd-party paid tools",
+    rate: "0% markup",
+    note: "Upstream list price + $0.24 / 1K execution",
+  }),
 ]);
 
 export const MEMORY_RATE_ROWS = Object.freeze([
-  Object.freeze({ label: "Memory recalls", rate: "$0.00", note: "Unlimited · 20 / 100 / 500 RPS by plan" }),
-  Object.freeze({ label: "Active memory storage", rate: "$0.15 / GB-mo", note: "1 / 5 / 25 GB included" }),
-  Object.freeze({ label: "Managed text extraction & graph", rate: "$1.50 / 1M", note: "Tokens · or $0.50 / 1K episodes" }),
-  Object.freeze({ label: "Multimodal vault ingest", rate: "$3.00 / 1M", note: "PDF, image, audio, video tokens" }),
-  Object.freeze({ label: "Memory consolidation", rate: "$0.50 / 1M", note: "Team+ · $0 on BYOK" }),
-  Object.freeze({ label: "BYOK / direct writes", rate: "$0", note: "No platform fee" }),
-  Object.freeze({ label: "Memory graph view", rate: "Free", note: "Every plan, including Developer" }),
+  Object.freeze({
+    label: "Memory recalls",
+    rate: "$0.00",
+    note: "Unlimited · 20 / 100 / 500 RPS by plan",
+  }),
+  Object.freeze({
+    label: "Active memory storage",
+    rate: "$0.15 / GB-mo",
+    note: "1 / 5 / 25 GB included",
+  }),
+  Object.freeze({
+    label: "Managed text extraction & graph",
+    rate: "$1.50 / 1M",
+    note: "Tokens · or $0.50 / 1K episodes",
+  }),
+  Object.freeze({
+    label: "Multimodal vault ingest",
+    rate: "$3.00 / 1M",
+    note: "PDF, image, audio, video tokens",
+  }),
+  Object.freeze({
+    label: "Memory consolidation",
+    rate: "$0.50 / 1M",
+    note: "Team+ · $0 on BYOK",
+  }),
+  Object.freeze({
+    label: "BYOK / direct writes",
+    rate: "$0",
+    note: "No platform fee",
+  }),
+  Object.freeze({
+    label: "Memory graph view",
+    rate: "Free",
+    note: "Every plan, including Developer",
+  }),
 ]);
 
-export const MEMORY_COMPETITOR_COLUMNS = Object.freeze(["Omega", "Mem0", "Zep", "Supermemory"]);
+export const MEMORY_COMPETITOR_COLUMNS = Object.freeze([
+  "Omega",
+  "Mem0",
+  "Zep",
+  "Supermemory",
+]);
 
 export const MEMORY_COMPETITOR_GRID = Object.freeze([
-  Object.freeze({ label: "Recall / search", values: Object.freeze(["$0.00", "Metered per retrieval", "$0", "$5 / 1M searches"]) }),
-  Object.freeze({ label: "Text ingest", values: Object.freeze(["$1.50 / 1M tokens", "Metered per add", "$25 / 10K credits (350 B)", "$5 / 1M tokens"]) }),
-  Object.freeze({ label: "Multimodal ingest", values: Object.freeze(["$3.00 / 1M tokens", "Basic anchoring", "Text / JSON only", "$10 / 1M tokens"]) }),
-  Object.freeze({ label: "Graph view", values: Object.freeze(["All plans", "$249/mo Pro", "Graph API", "No bi-temporal graph"]) }),
-  Object.freeze({ label: "Consolidation", values: Object.freeze(["Team $29+", "$249/mo Pro", "Limited", "Limited"]) }),
-  Object.freeze({ label: "Seat fee", values: Object.freeze(["$0 / seat", "Plan-gated", "Plan-gated", "3 seats on Pro"]) }),
+  Object.freeze({
+    label: "Recall / search",
+    values: Object.freeze([
+      "$0.00",
+      "Metered per retrieval",
+      "$0",
+      "$5 / 1M searches",
+    ]),
+  }),
+  Object.freeze({
+    label: "Text ingest",
+    values: Object.freeze([
+      "$1.50 / 1M tokens",
+      "Metered per add",
+      "$25 / 10K credits (350 B)",
+      "$5 / 1M tokens",
+    ]),
+  }),
+  Object.freeze({
+    label: "Multimodal ingest",
+    values: Object.freeze([
+      "$3.00 / 1M tokens",
+      "Basic anchoring",
+      "Text / JSON only",
+      "$10 / 1M tokens",
+    ]),
+  }),
+  Object.freeze({
+    label: "Graph view",
+    values: Object.freeze([
+      "All plans",
+      "$249/mo Pro",
+      "Graph API",
+      "No bi-temporal graph",
+    ]),
+  }),
+  Object.freeze({
+    label: "Consolidation",
+    values: Object.freeze(["Team $29+", "$249/mo Pro", "Limited", "Limited"]),
+  }),
+  Object.freeze({
+    label: "Seat fee",
+    values: Object.freeze([
+      "$0 / seat",
+      "Plan-gated",
+      "Plan-gated",
+      "3 seats on Pro",
+    ]),
+  }),
 ]);
 
 export const OBSERVE_RATE_ROWS = Object.freeze([
-  Object.freeze({ label: "Observe ingest", rate: "$1.00 → $0.50 / GB", note: "$0.75 above 1 TB · $0.50 above 10 TB · 1 GB/mo free" }),
-  Object.freeze({ label: "Extended trace retention", rate: "$0.20 / GB-mo", note: "Team 30→90d · Business 90d→1yr at $0.20" }),
-  Object.freeze({ label: "Evals · code & rule checks", rate: "$0.50 / 1K", note: "Local SDK evals $0" }),
-  Object.freeze({ label: "Evals · Judge & Turing Flash", rate: "$1.00 / 1K", note: "$0.75 / 1K above 1M/mo" }),
-  Object.freeze({ label: "Error Feed", rate: "$20 / 1K traces", note: "Traces analyzed" }),
-  Object.freeze({ label: "Voice simulation", rate: "$0.25 / $0.20 per min", note: "Dev & Team / Business · all AI included" }),
-  Object.freeze({ label: "Real-call import scoring", rate: "$0.02 / min", note: "Per-second billing, 10s minimum" }),
-  Object.freeze({ label: "Omega Console", rate: "Provider list", note: "$0 markup on managed & BYOK · $0 approval wait · no seat fee" }),
+  Object.freeze({
+    label: "Observe ingest",
+    rate: "$1.00 → $0.50 / GB",
+    note: "$0.75 above 1 TB · $0.50 above 10 TB · 1 GB/mo free",
+  }),
+  Object.freeze({
+    label: "Extended trace retention",
+    rate: "$0.20 / GB-mo",
+    note: "Team 30→90d · Business 90d→1yr at $0.20",
+  }),
+  Object.freeze({
+    label: "Evals · code & rule checks",
+    rate: "$0.50 / 1K",
+    note: "Local SDK evals $0",
+  }),
+  Object.freeze({
+    label: "Evals · Judge & Turing Flash",
+    rate: "$1.00 / 1K",
+    note: "$0.75 / 1K above 1M/mo",
+  }),
+  Object.freeze({
+    label: "Error Feed",
+    rate: "$20 / 1K traces",
+    note: "Traces analyzed",
+  }),
+  Object.freeze({
+    label: "Simulation (Text & Voice)",
+    rate: "Sandbox + model credits",
+    note: "Active sandbox compute ($0.048/vCPU-hr + $0.015/GiB-hr) + model credits + Evals",
+  }),
+  Object.freeze({
+    label: "Real-call import scoring",
+    rate: "$0.02 / min",
+    note: "Per-second billing, 10s minimum",
+  }),
+  Object.freeze({
+    label: "Omega Console",
+    rate: "Provider list",
+    note: "$0 markup on managed & BYOK · $0 approval wait · no seat fee",
+  }),
   Object.freeze({
     label: "Cloud Deployments",
     rate: "$0 / run",
     note: "Active compute only ($0 idle) · 100K/1M/10M free edge reqs/mo, then $0.40/1M · Warm 0.5c/1G ~$28/mo vs Mastra $100/mo · LangSmith $380/mo",
   }),
-  Object.freeze({ label: "Managed Postgres · KV · Object", rate: "$0.096 / CU-h", note: "KV $0.15 / 100K · Object $0.02 / GB-mo · BYO $0" }),
+  Object.freeze({
+    label: "Managed Postgres · KV · Object",
+    rate: "$0.096 / CU-h",
+    note: "KV $0.15 / 100K · Object $0.02 / GB-mo · BYO $0",
+  }),
 ]);

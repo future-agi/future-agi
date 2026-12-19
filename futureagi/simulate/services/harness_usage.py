@@ -133,12 +133,27 @@ _V2_DIMENSION_ALIASES = {
     "voice_sim_minutes": "voice_sim_minutes",
 }
 
+_UNIFORM_SIM_PRICING_DIMENSIONS = (
+    "sandbox_vcpu_hours",
+    "sandbox_ram_gib_hours",
+    "rl_environment_model_usd",
+)
+
+# Separate per-minute voice simulation pricing is retired under Pricing V2;
+# voice simulation follows uniform simulation pricing (sandbox compute + model credits).
+_V2_RETIRED_SIM_DIMENSIONS = frozenset({"voice_sim_minutes"})
+
 
 def _v2_dimension_unit_usd(dimension: str, org_id: str | None = None) -> Decimal | None:
     """Resolve the Pricing V2 unit rate for a Simulate dimension when the Cloud
-    Pricing V2 catalog is installed (e.g. $0.25/min voice on Developer/Team,
-    $0.20/min on Business) so per-run caps, provisional holds, and native runs
-    match the V2 invoice."""
+    Pricing V2 catalog is installed so per-run caps, provisional holds, and runs
+    match the V2 invoice.
+
+    Separate per-minute ``voice_sim_minutes`` pricing is retired under Pricing V2
+    and resolves to ``Decimal("0")`` (never falling back to legacy V1 tariffs);
+    voice simulation is priced uniformly via active sandbox compute and model
+    credits.
+    """
     try:
         from ee.cloud.billing import pricing_v2 as pv2
     except ImportError:
@@ -156,6 +171,11 @@ def _v2_dimension_unit_usd(dimension: str, org_id: str | None = None) -> Decimal
     v2_dim = _V2_DIMENSION_ALIASES.get(dimension, dimension)
     rate_cfg = getattr(cat, "usage_rates", {}).get(v2_dim)
     if rate_cfg is None:
+        retired = set(getattr(pv2, "V2_RETIRED_LEGACY_DIMENSIONS", ())) | set(
+            getattr(pv2, "V2_INFORMATIONAL_DIMENSIONS", ())
+        )
+        if dimension in _V2_RETIRED_SIM_DIMENSIONS or v2_dim in retired:
+            return Decimal(0)
         return None
 
     v2_plan = "developer"
@@ -358,6 +378,14 @@ def resolve_run_limit(
                 resolved_org_id = None
         try:
             unit_usd = dimension_unit_usd(dimension, org_id=resolved_org_id)
+            if voice and unit_usd <= 0:
+                for uniform_dim in _UNIFORM_SIM_PRICING_DIMENSIONS:
+                    uniform_usd = dimension_unit_usd(
+                        uniform_dim, org_id=resolved_org_id
+                    )
+                    if uniform_usd > 0:
+                        unit_usd = uniform_usd
+                        break
         except Exception as exc:
             logger.exception("run_limit_price_lookup_failed dimension=%s", dimension)
             raise HostedHarnessError(
