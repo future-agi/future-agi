@@ -19,6 +19,7 @@ from simulate.selectors.held_back import (
     VERIFY_READ_LEFT_OUT_KEY,
     HeldBack,
     held_back,
+    verify_result,
     version_verify,
 )
 from simulate.services.harness_agent_versions import advisory_xact_lock
@@ -282,6 +283,14 @@ def no_held_back() -> HostedHarnessError:
     )
 
 
+def _is_unmeasured_completed_verify(run: HostedHarnessJob) -> bool:
+    """Return True when a completed verify ran trials but decided none of them."""
+    if run.state != HostedHarnessJob.State.COMPLETED:
+        return False
+    result = verify_result(run)
+    return result["total"] > 0 and (result["passed"] + result["failed"]) == 0
+
+
 def start_verify(
     environment: HostedHarnessJob, *, agent_version_id: UUID, trials: int
 ) -> HostedHarnessJob:
@@ -295,7 +304,8 @@ def start_verify(
     for one."""
     chosen = ensure_held_back(environment)
     if (existing := version_verify(environment, agent_version_id)) is not None:
-        return existing
+        if not _is_unmeasured_completed_verify(existing):
+            return existing
     # A case its suite dropped stays held back but can no longer run. Without a suite
     # version nothing was held back, so there is nothing to run either.
     cases = (
@@ -321,7 +331,15 @@ def start_verify(
         # Same-version verifies take turns, so a concurrent one finds the first.
         advisory_xact_lock(f"harness-verify:{environment.id}:{agent_version_id}")
         if (existing := version_verify(environment, agent_version_id)) is not None:
-            return existing
+            if not _is_unmeasured_completed_verify(existing):
+                return existing
+            existing.state = HostedHarnessJob.State.FAILED
+            existing.failure = {
+                **(existing.failure or {}),
+                "code": "nothing_measured",
+                "message": "Verify finished without deciding any held-back trial.",
+            }
+            existing.save(update_fields=["state", "failure", "updated_at"])
         run, created = create_selected_harness_run(
             environment,
             scenario_keys=cases,
