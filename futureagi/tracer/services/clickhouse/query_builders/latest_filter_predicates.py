@@ -2292,6 +2292,118 @@ def _environment_release_column_plan(
     )
 
 
+# Input and output are the span's stored content columns, not typed-map
+# attributes. Either may hold a plain string (lighthouse-birch) or a
+# JSON-encoded string scalar ("lighthouse-birch"); a comparison sees the
+# unwrapped string, and an empty JSON string ("") counts as empty, exactly as
+# in the filter builder's input/output branch and the list projection.
+_CONTENT_SYSTEM_METRICS = frozenset({"input", "output"})
+
+
+def _content_value_sql(value: str) -> str:
+    return (
+        f"if(startsWith({value}, '\"') AND endsWith({value}, '\"') "
+        f"AND JSONType({value}) = 'String', JSONExtractString({value}), {value})"
+    )
+
+
+def _refuse_content_comparison(project_ids: Any) -> None:
+    """A comparison over the stored content column matches a preview on a
+    compacted (trajectory store) side. Refuse it, as the filter builder does,
+    while the store is readable and the scope can hold compacted rows.
+    NOT_READY reads no state; emptiness predicates never get here."""
+    from tracer.services.clickhouse.v2 import trajectory_sql
+
+    state = trajectory_sql.trajectory_read_state()
+    if state is trajectory_sql.TrajectoryReadState.NOT_READY:
+        return
+    if trajectory_sql.require_logical_reads_for(
+        trajectory_sql.scope_project_ids(project_ids), state
+    ):
+        from tracer.services.clickhouse.v2.trajectory_hydration import (
+            TrajectoryHydrationUnavailable,
+        )
+
+        raise TrajectoryHydrationUnavailable(
+            "logical_system_metric_content_unsupported"
+        )
+
+
+def _content_column_plan(
+    item: dict[str, Any],
+    *,
+    index: int,
+    column: str,
+    trace_mode: bool,
+    project_ids: Any = None,
+) -> LatestFilterPredicate:
+    """Latest-state plan for the input/output SYSTEM_METRIC filter.
+
+    The comparison is case-sensitive, like the filter builder's: Output
+    "equals" means the exact stored text. A trace matches when any of its
+    latest live spans matches, as the filter builder's trace_id wrap does.
+    """
+
+    _, config = _parts(item)
+    filter_type = str(
+        config.get("filter_type") or config.get("filterType") or ""
+    ).lower()
+    if filter_type not in {"text", "string", "categorical"}:
+        raise UnsupportedFilterShapeError("content metric requires a text filter")
+    alias = f"latest_content_value_{index}"
+    operation = normalize_filter_op(
+        str(config.get("filter_op") or config.get("filterOp") or "")
+    )
+    params: dict[str, Any]
+    if operation == "is_null":
+        predicate = f"({alias} IS NULL OR {alias} = '' OR {alias} = '\"\"')"
+        seed_predicate = f"({column} IS NULL OR {column} = '' OR {column} = '\"\"')"
+        params = {}
+    elif operation == "is_not_null":
+        predicate = f"({alias} IS NOT NULL AND {alias} != '' AND {alias} != '\"\"')"
+        seed_predicate = (
+            f"({column} IS NOT NULL AND {column} != '' AND {column} != '\"\"')"
+        )
+        params = {}
+    else:
+        _refuse_content_comparison(project_ids)
+        predicate, params = _comparison(
+            alias=_content_value_sql(alias),
+            exists_alias=None,
+            config=config,
+            coerce=str,
+            value_type="text",
+            index=index,
+            case_insensitive=False,
+        )
+        seed_predicate, seed_params = _comparison(
+            alias=_content_value_sql(column),
+            exists_alias=None,
+            config=config,
+            coerce=str,
+            value_type="text",
+            index=index,
+            case_insensitive=False,
+        )
+        if seed_params != params:
+            raise AssertionError("latest and seed predicates must share bound values")
+    return LatestFilterPredicate(
+        aggregates=(f"argMax({column}, _peerdb_version) AS {alias}",),
+        predicate=predicate,
+        seed_predicate=seed_predicate,
+        params=params,
+        scope="any" if trace_mode else "span",
+        raw_witness_predicate=(
+            seed_predicate if operation in _POSITIVE_RAW_WITNESS_OPS else None
+        ),
+        raw_witness_rank=(
+            {"equals": 0, "in": 0}.get(operation, 10)
+            if operation in _POSITIVE_RAW_WITNESS_OPS
+            else None
+        ),
+    )
+
+
 _NUMERIC_SYSTEM_COLUMNS = {
     "latency_ms",
     "cost",
@@ -2329,6 +2441,16 @@ def _system_metric_plan(
     ):
         return _environment_release_column_plan(
             item, index=index, column=key, trace_mode=trace_mode
+        )
+    if key in _CONTENT_SYSTEM_METRICS:
+        # The stored content columns, not typed-map keys: the fallback below
+        # would compare span_attr_str['output'] instead of spans.output.
+        return _content_column_plan(
+            item,
+            index=index,
+            column=key,
+            trace_mode=trace_mode,
+            project_ids=project_ids,
         )
 
     filter_type = str(
