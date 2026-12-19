@@ -317,3 +317,44 @@ class TestEpochWebsocketNotifications:
             organization_id="org-1",
             environment_id="env-1",
         )
+
+
+@pytest.mark.unit
+class TestRedisClientConfig:
+    """Tests for fail-fast Redis notification client configuration."""
+
+    def test_get_redis_uses_short_fail_fast_timeouts_without_retry(self):
+        import simulate.utils.websocket_notifications as wn
+
+        original = wn._redis_client
+        wn._redis_client = None
+        try:
+            mock_client = MagicMock()
+            with (
+                patch.object(wn.settings, "REDIS_URL", "redis://localhost:6379/0"),
+                patch.object(
+                    wn.redis, "from_url", return_value=mock_client
+                ) as mock_from_url,
+            ):
+                client = wn._get_redis()
+                assert client is mock_client
+                mock_from_url.assert_called_once_with(
+                    "redis://localhost:6379/0",
+                    socket_connect_timeout=1.0,
+                    socket_timeout=1.0,
+                    retry_on_timeout=False,
+                )
+        finally:
+            wn._redis_client = original
+
+    @patch("simulate.utils.websocket_notifications._get_redis")
+    def test_notify_simulation_update_fails_open_on_redis_timeout(self, mock_get_redis):
+        mock_redis = MagicMock()
+        mock_redis.publish.side_effect = TimeoutError("Redis timed out")
+        mock_get_redis.return_value = mock_redis
+
+        notify_simulation_update(
+            organization_id="org-123",
+            run_test_id="run-456",
+            test_execution_id="exec-789",
+        )

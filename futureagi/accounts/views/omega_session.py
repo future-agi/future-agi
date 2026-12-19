@@ -15,9 +15,13 @@ current organization and workspace. Fail closed at every step:
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import re
+import time
 from uuid import UUID
 
+from django.utils import timezone
 from rest_framework.exceptions import (
     APIException,
     AuthenticationFailed,
@@ -31,6 +35,8 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.authentication import workspace_read_only
+from accounts.host_events.config import load_shared_secret
+from accounts.key_cache import touch_revocation_feed_heartbeat
 from accounts.models.auth_token import AuthToken, AuthTokenType
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.workspace import Workspace, WorkspaceMembership
@@ -71,6 +77,47 @@ VIEWER_MESSAGE = " ".join(
 )
 THROTTLED_MESSAGE = get_error_message("OMEGA_SESSION_THROTTLED")
 SIGNER_UNAVAILABLE_MESSAGE = "Omega delegation is unavailable."
+GATEWAY_BATCH_SIGNATURE_HEADER = "X-Omega-Gateway-Batch-Signature"
+GATEWAY_BATCH_DOMAIN = "omega-gateway-api-key-batch/v1\n"
+GATEWAY_BATCH_MAX_CLOCK_SKEW_SECONDS = 30
+_GATEWAY_BATCH_SIGNATURE_RE = re.compile(
+    r"t=(\d+),kid=([A-Za-z0-9][A-Za-z0-9_.-]{0,63}),v1=([0-9a-f]{64})\Z",
+    re.ASCII,
+)
+
+
+def _is_trusted_gateway_batch_request(request, *, audience: str, count: int) -> bool:
+    """Verify that a batched API-key exchange was signed by the trusted internal omega-gateway.
+
+    Direct external API-key callers cannot produce this HMAC signature and continue to receive
+    400 on any batched request.
+    """
+    signing = load_shared_secret()
+    if signing is None:
+        return False
+    expected_key_id, secret = signing
+    header = request.headers.get(GATEWAY_BATCH_SIGNATURE_HEADER, "")
+    match = _GATEWAY_BATCH_SIGNATURE_RE.fullmatch(header)
+    if match is None:
+        return False
+    ts_str, key_id, provided_sig = match.groups()
+    try:
+        timestamp = int(ts_str)
+    except ValueError:
+        return False
+    if abs(time.time() - timestamp) > GATEWAY_BATCH_MAX_CLOCK_SKEW_SECONDS:
+        return False
+    if not hmac.compare_digest(key_id, expected_key_id):
+        return False
+    api_key = request.headers.get("X-Api-Key", "")
+    if not api_key:
+        return False
+    api_key_sha256 = hashlib.sha256(api_key.encode("utf-8")).hexdigest()
+    message = (
+        f"{GATEWAY_BATCH_DOMAIN}{timestamp}.{audience}.{count}.{api_key_sha256}"
+    ).encode("ascii")
+    expected_sig = hmac.new(secret, message, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(expected_sig, provided_sig)
 
 
 def _scope_display_name(scope):
@@ -151,15 +198,23 @@ class OmegaSessionExchangeView(APIView):
 
         auth_method = getattr(request, "omega_auth_method", None)
         auth_time: int | None = None
+        api_key_obj = None
         if auth_method == API_KEY:
             if data.get("purpose") in HUMAN_ONLY_PURPOSES:
                 raise PermissionDenied(
                     "This purpose requires a browser session.",
                     code="omega_purpose_human_only",
                 )
-            # Keys are minted one per request at the gateway, so a revoked key stops at once;
-            # a batch would outlive the key by up to the assertion lifetime.
-            if data.get("count") is not None:
+            # Direct external API-key callers cannot batch: keys are minted one per request so a
+            # direct caller never obtains 8x45s assertions per throttle unit. Only the trusted
+            # internal omega-gateway, authenticated via domain-separated HMAC with the shared
+            # host-events secret, may request bounded single-use batches (count <= MAX_BATCH) for
+            # its revocation-checked assertion pool.
+            if data.get("count") is not None and not _is_trusted_gateway_batch_request(
+                request,
+                audience=data["audience"],
+                count=data["count"],
+            ):
                 raise ValidationError(
                     {"count": ["Batch assertions require a browser session."]}
                 )
@@ -173,6 +228,10 @@ class OmegaSessionExchangeView(APIView):
                 raise PermissionDenied(
                     "This API key's workspace is unavailable to its owner"
                 )
+            api_key_obj = key
+            # Publish a throttled HMAC-signed heartbeat into Django's revocation Redis so
+            # omega-gateway can verify its dedicated revocation feed before enabling pooling.
+            touch_revocation_feed_heartbeat()
         elif auth_method == SESSION:
             # Read again: a sign-out or revocation since authentication mints nothing.
             token_id = getattr(request, "omega_browser_token_id", None)
@@ -225,6 +284,16 @@ class OmegaSessionExchangeView(APIView):
             organization.pk, current_workspace.pk, route="key_batch"
         )
         count = data.get("count")
+        effective_count = count or 1
+        # Never pool assertions for an API key nearing its expires_at window.
+        if (
+            auth_method == API_KEY
+            and count is not None
+            and api_key_obj is not None
+            and api_key_obj.expires_at is not None
+            and (api_key_obj.expires_at - timezone.now()).total_seconds() <= 60
+        ):
+            effective_count = 1
         try:
             issued = [
                 self.signer.issue(
@@ -249,7 +318,7 @@ class OmegaSessionExchangeView(APIView):
                         org_level, ws_level, auth_method
                     ),
                 )
-                for _ in range(count or 1)
+                for _ in range(effective_count)
             ]
         except DelegationUnavailable:
             return Response(

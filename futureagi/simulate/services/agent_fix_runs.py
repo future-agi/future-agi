@@ -1443,6 +1443,31 @@ def require_shippable(candidate: AgentFixCandidate, *, override_reason: str) -> 
             "Reopen this epoch before shipping it.",
             status_code=409,
         )
+    from simulate.selectors.agent_fix import agent_moved_on
+
+    if agent_moved_on(candidate.fix_run):
+        fix_run = candidate.fix_run
+        base_ver = getattr(fix_run, "base_agent_version", None)
+        base = (
+            f"v{base_ver.version_number}"
+            if base_ver is not None
+            and getattr(base_ver, "version_number", None) is not None
+            else "its base version"
+        )
+        env = getattr(fix_run, "environment", None)
+        cur_ver = getattr(env, "agent_version", None) if env is not None else None
+        now = (
+            f"the agent is now v{cur_ver.version_number}"
+            if cur_ver is not None
+            and getattr(cur_ver, "version_number", None) is not None
+            else "the environment has no default version any more"
+        )
+        raise HostedHarnessError(
+            "fix_base_moved",
+            f"The agent changed since this epoch started: the epoch was made on {base} and"
+            f" {now}. Re-check this epoch against the current version before shipping.",
+            status_code=409,
+        )
     # A verified winner on a finished non-outside Epoch stays shippable even if a
     # later resumed segment ended stopped, failed, or with no_improvement; outside
     # attempts ship only when ready. A finalist passed its screens only and never ships.

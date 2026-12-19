@@ -568,4 +568,138 @@ describe("ScenariosStep bulk Organise flows", () => {
     expect(amendScenarios).not.toHaveBeenCalled();
     expect(axios.patch).not.toHaveBeenCalled();
   });
+
+  it("excludes archived and dropped scenarios when Save as suite is used with selection", async () => {
+    const versionedEnv = { ...TEST_ENV, versioning: { enabled: true } };
+    vi.mocked(axios.get).mockImplementation(async (url: string) => {
+      if (String(url).includes("/named-suites/")) {
+        return { data: { suites: [] } };
+      }
+      if (String(url).includes("/evidence-imports/")) {
+        return { data: [] };
+      }
+      return { data: { tags: [] } };
+    });
+    vi.mocked(axios.post).mockResolvedValue({
+      data: {
+        suite: {
+          id: "suite-created",
+          name: "Live only",
+          description: "",
+          version: 1,
+          scenario_keys: [API_ROWS[0].scenario_key],
+          revs: {},
+        },
+      },
+    });
+
+    const mixedRows = [
+      API_ROWS[0],
+      {
+        ...API_ROWS[1],
+        lifecycle: { ...API_ROWS[1].lifecycle, state: "archived" },
+      },
+      {
+        ...API_ROWS[2],
+        draft_change: "added",
+      },
+    ];
+    vi.mocked(listScenarios).mockImplementation(
+      async (_jobId: string, params: Record<string, unknown> = {}) => ({
+        ...queryScenarioFixture(params, mixedRows),
+        results: mixedRows,
+        total: mixedRows.length,
+        total_pages: 1,
+      }),
+    );
+
+    renderWithClient(
+      <ScenariosStep
+        env={versionedEnv}
+        envState={envStateFor(mixedRows)}
+        canRun
+        onStartRun={vi.fn()}
+      />,
+    );
+
+    await screen.findByText(API_ROWS[0].name);
+    const table = screen.getByRole("table");
+    const checkboxes = within(table).getAllByRole("checkbox");
+    fireEvent.click(checkboxes[1]);
+    fireEvent.click(checkboxes[2]);
+
+    fireEvent.click(screen.getByRole("button", { name: "New suite" }));
+    fireEvent.change(screen.getByPlaceholderText("Refund release gate"), {
+      target: { value: "Live only" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Create suite" }));
+
+    await waitFor(() =>
+      expect(axios.post).toHaveBeenCalledWith(
+        expect.stringContaining("/named-suites/"),
+        expect.objectContaining({
+          name: "Live only",
+          scenario_keys: [API_ROWS[0].scenario_key],
+        }),
+      ),
+    );
+  });
+
+  it("shows an info notice and skips suite creation when Save as suite selection contains only archived scenarios", async () => {
+    const versionedEnv = { ...TEST_ENV, versioning: { enabled: true } };
+    vi.mocked(axios.get).mockImplementation(async (url: string) => {
+      if (String(url).includes("/named-suites/")) {
+        return { data: { suites: [] } };
+      }
+      if (String(url).includes("/evidence-imports/")) {
+        return { data: [] };
+      }
+      return { data: { tags: [] } };
+    });
+
+    const archivedRows = [
+      {
+        ...API_ROWS[0],
+        lifecycle: { ...API_ROWS[0].lifecycle, state: "archived" },
+      },
+    ];
+    vi.mocked(listScenarios).mockImplementation(
+      async (_jobId: string, params: Record<string, unknown> = {}) => ({
+        ...queryScenarioFixture(params, archivedRows),
+        results: archivedRows,
+        total: archivedRows.length,
+        total_pages: 1,
+      }),
+    );
+
+    renderWithClient(
+      <ScenariosStep
+        env={versionedEnv}
+        envState={envStateFor(archivedRows)}
+        canRun
+        onStartRun={vi.fn()}
+      />,
+    );
+
+    await screen.findByText(API_ROWS[0].name);
+    const table = screen.getByRole("table");
+    fireEvent.click(within(table).getAllByRole("checkbox")[1]);
+
+    fireEvent.click(screen.getByRole("button", { name: "New suite" }));
+    fireEvent.change(screen.getByPlaceholderText("Refund release gate"), {
+      target: { value: "Archived only" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Create suite" }));
+
+    await waitFor(() =>
+      expect(enqueueSnackbarMock).toHaveBeenCalledWith(
+        "Only saved, non-archived scenarios can be added to a suite.",
+        expect.objectContaining({ variant: "info" }),
+      ),
+    );
+    const suitePosts = vi
+      .mocked(axios.post)
+      .mock.calls.filter(([url]) => String(url).includes("/named-suites/"));
+    expect(suitePosts).toHaveLength(0);
+  });
 });

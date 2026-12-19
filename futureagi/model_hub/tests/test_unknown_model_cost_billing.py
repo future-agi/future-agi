@@ -93,10 +93,10 @@ def test_a_dataset_cell_on_an_unpriced_model_sends_one_run_event():
     emit.assert_called_once()
     event = emit.call_args.args[0]
     # A dataset cell counts runs; the per-run fee rides in its properties.
-    assert event.amount == 1
-    assert event.properties["count_is_runs"] is True
+    assert event.amount == pytest.approx(PER_RUN_FEE * 100)
+    assert "unit" not in event.properties
+    assert "count_is_runs" not in event.properties
     assert float(event.properties["raw_cost_usd"]) == pytest.approx(PER_RUN_FEE)
-    assert float(event.properties["legacy_credits"]) == pytest.approx(PER_RUN_FEE * 100)
     failures = [
         c
         for c in logger.warning.call_args_list

@@ -18,7 +18,7 @@ from django.db.models import Q
 from django.http import Http404
 from drf_yasg import openapi
 from drf_yasg.utils import swagger_auto_schema
-from rest_framework import viewsets
+from rest_framework import serializers, viewsets
 from rest_framework.decorators import action
 from rest_framework.generics import CreateAPIView
 from rest_framework.permissions import IsAuthenticated
@@ -2340,6 +2340,17 @@ class RunPrompts:
             cell.save()
 
 
+class AddRunPromptColumnResultSerializer(serializers.Serializer):
+    message = serializers.CharField()
+    column_id = serializers.UUIDField()
+    run_prompt_id = serializers.UUIDField()
+
+
+class AddRunPromptColumnResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = AddRunPromptColumnResultSerializer()
+
+
 class AddRunPromptColumnView(APIView):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
@@ -2347,7 +2358,7 @@ class AddRunPromptColumnView(APIView):
     @validated_request(
         request_serializer=AddRunPromptSerializer,
         responses={
-            200: DevelopDatasetMessageResponseSerializer,
+            200: AddRunPromptColumnResponseSerializer,
             **MODEL_HUB_ERROR_RESPONSES,
         },
         reject_unknown_fields=True,
@@ -2444,6 +2455,7 @@ class AddRunPromptColumnView(APIView):
                     run_prompter.tools.set(tools)
 
                 run_prompter_id = str(run_prompter.id)
+                column_id = str(column.id)
 
             # After transaction commits, trigger workflow and update status
             from model_hub.tasks.run_prompt import process_prompts_single
@@ -2476,7 +2488,13 @@ class AddRunPromptColumnView(APIView):
                     "Failed to start run prompt workflow"
                 )
 
-            return self._gm.success_response("Run prompt column added successfully")
+            return self._gm.success_response(
+                {
+                    "message": "Run prompt column added successfully",
+                    "column_id": column_id,
+                    "run_prompt_id": run_prompter_id,
+                }
+            )
 
         except Exception as e:
             traceback.print_exc()
