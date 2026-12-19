@@ -280,7 +280,7 @@ def _build_huggingface_cell_safe(row_data, dataset, column, rows, index):
         return Cell(dataset_id=dataset.id, column_id=column.id, **fields)
     except Exception as e:
         traceback.print_exc()
-        logger.exception(f"huggingface: Exception in Adding cell {e}")
+        logger.exception("huggingface_add_cell_failed", error=str(e))
         return None
 
 
@@ -295,7 +295,7 @@ def process_huggingface_columns(data_dict, dataset_id, column_id, rows, index):
         Cell.objects.create(dataset=dataset, column=column, **fields)
     except Exception as e:
         traceback.print_exc()
-        logger.exception(f"huggingface: Exception in Adding cell {e}")
+        logger.exception("huggingface_add_cell_failed", error=str(e))
     finally:
         close_old_connections()
 
