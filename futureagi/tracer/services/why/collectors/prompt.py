@@ -29,6 +29,37 @@ def _name(version) -> str:
     return f"{version.original_template.name} {version.template_version}"
 
 
+# A version Prompts knows reads as the page names it, "Prompt v2.4"; its
+# template's own name stays on the event as ``prompt_label``.
+SHORT = "Prompt {}"
+
+
+def _version_event(version, at, ramp=None) -> dict:
+    ref = str(version.id)
+    found = lanes.event(
+        "prompt", ref, at, SHORT.format(version.template_version), FROM_PROMPTS, ref
+    )
+    found["ramp"] = ramp
+    found["prompt_label"] = _name(version)
+    return found
+
+
+def _distinct(events: list[dict]) -> list[dict]:
+    """Versions of two templates that would read the same ("Prompt v2" and
+    "Prompt v2") keep their templates' names."""
+    seen: dict[str, set[str]] = {}
+    for event in events:
+        if event.get("prompt_label"):
+            seen.setdefault(event["label"], set()).add(event["prompt_label"])
+    kept = []
+    for event in events:
+        full = event.get("prompt_label")
+        if full and len(seen[event["label"]]) > 1:
+            event = {**event, "label": full}
+        kept.append(event)
+    return kept
+
+
 def _move_label(move) -> str:
     version = move.version.template_version
     if move.action == "remove":
@@ -151,8 +182,9 @@ def collect(project, start, end, run) -> tuple[str, list[dict]]:
     events = []
     for key, first, ramp in lanes.appeared(rows, key_of, start):
         if key in versions:
-            name, origin, ref = _name(versions[key]), FROM_PROMPTS, key
-        elif key in unknown:
+            events.append(_version_event(versions[key], first, ramp))
+            continue
+        if key in unknown:
             name, origin, ref = unknown[key], FROM_ATTRIBUTE, ""
         else:
             name, origin, ref = f"Prompt version {key}", FROM_LINK, ""
@@ -167,12 +199,9 @@ def collect(project, start, end, run) -> tuple[str, list[dict]]:
         created_at__lt=end,
     ).select_related("original_template")
     for version in created:
-        ref = str(version.id)
-        if ref not in reported:
-            at = version.created_at
-            events.append(
-                lanes.event("prompt", ref, at, _name(version), FROM_PROMPTS, ref)
-            )
+        if str(version.id) not in reported:
+            events.append(_version_event(version, version.created_at))
+    events = _distinct(events)
     events.extend(_label_moves(template_ids, start, end))
     if versions:
         return FROM_PROMPTS, events

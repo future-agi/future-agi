@@ -1993,6 +1993,17 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
                 "create view makes, from that same queryset"
             ),
         ),
+        "speech_ramp_query": filed(
+            PROJECT_SET,
+            why=(
+                "speech-model ramp of a change explanation's model lane reads the "
+                "voice spans of the one project the view took from "
+                "project_queryset_for_request, which uses "
+                "Project.no_workspace_objects; the saved-explanation workflow reads "
+                "for the project of a WhyExplanation row, which only the create "
+                "view makes, from that same queryset"
+            ),
+        ),
     },
     "tracer.services.clickhouse.v2.query_builders.run_summary": {
         "RunSummaryQueryBuilderV2.build_run_summary": filed(

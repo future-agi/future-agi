@@ -58,6 +58,7 @@ from tracer.services.why import (
 )
 from tracer.services.why.collectors import agent as agent_lane
 from tracer.services.why.collectors import eval as eval_lane
+from tracer.services.why.collectors import model as model_lane
 
 # A topic measure that is one of the project's evals (``eval:<config id>``).
 EVAL_MEASURE = "eval:"
@@ -693,6 +694,9 @@ def collect_events(explanation_id: str) -> None:
         )
     else:
         found = events.collect(explanation.project, since, until)
+    if since > start:
+        earlier = events.recorded(explanation.project, start, since)
+        found = _with_recorded(found, earlier)
     _keep(
         explanation,
         EVENTS,
@@ -701,6 +705,27 @@ def collect_events(explanation_id: str) -> None:
         events_window={"start": since, "end": until},
         **chart,
     )
+
+
+def _with_recorded(found: dict, earlier: dict) -> dict:
+    """``found`` with the changes Postgres holds earlier in the window
+    (``events.recorded``): each one not already read, and the lanes they
+    connect. A lane read as connected or unavailable keeps its state."""
+    seen = {event["id"] for event in found["events"]}
+    added = [event for event in earlier["events"] if event["id"] not in seen]
+    connected = {
+        row["source"]: row["origin"]
+        for row in earlier["sources"]
+        if row["state"] == lanes.CONNECTED
+    }
+    sources = []
+    for row in found["sources"]:
+        origin = connected.get(row["source"])
+        if row["state"] == lanes.NOT_CONNECTED and origin:
+            row = {**row, "state": lanes.CONNECTED, "origin": origin}
+        sources.append(row)
+    merged = sorted([*added, *found["events"]], key=lambda event: event["at"])
+    return {**found, "sources": sources, "events": merged}
 
 
 def _fits(event: dict, onset: datetime, bucket: str) -> bool:
@@ -728,12 +753,13 @@ def _comparable(event: dict) -> bool:
     """A change the reads can split traces by: a prompt version Prompts
     knows, a model, or a release, that ramped up on spans. A label move or a
     version no span ran yet has no ramp, and "removed from" read as "with"
-    would be backwards."""
+    would be backwards. A speech model is no trace's LLM model, so it is not
+    split by."""
     if span_release(event) is not None:
         return True
     if event["kind"] not in COMPARED_KINDS or not event.get("ref"):
         return False
-    if not event.get("ramp"):
+    if not event.get("ramp") or model_lane.is_speech(event):
         return False
     if event["kind"] == "prompt":
         try:
@@ -799,10 +825,11 @@ def _named_release(event: dict) -> bool:
 
 def _named_version(event: dict) -> bool:
     """A prompt version Prompts knows by its id, or a model: what a topic's
-    sessions record they ran. A label moved onto a version is not one."""
+    sessions record they ran. A label moved onto a version is not one, and
+    neither is a speech model."""
     if event["kind"] not in COMPARED_KINDS or not event.get("ref"):
         return False
-    if str(event["id"]).startswith("prompt:label-"):
+    if str(event["id"]).startswith("prompt:label-") or model_lane.is_speech(event):
         return False
     if event["kind"] == "prompt":
         try:

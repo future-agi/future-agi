@@ -209,7 +209,9 @@ def fold_releases(
             event = {**event, explain.FOLDED: folded}
             shipped = " ".join(str(release_in.get("label") or "").split())
             if event["kind"] == "prompt" and shipped and shipped != event["label"]:
-                event = {**event, "label": shipped, "prompt_label": event["label"]}
+                # The version's own name, kept as its collector named it.
+                own = event.get("prompt_label") or event["label"]
+                event = {**event, "label": shipped, "prompt_label": own}
         elif event["id"] in released and _words(event["label"]) in taken:
             event = {**event, "label": f"{event['label']} ({RELEASE_WORD})"}
         kept.append(event)
@@ -238,6 +240,40 @@ def _marker_metadata(project) -> Callable[[list[str]], dict[str, dict]]:
         }
 
     return read
+
+
+def recorded(project, start, end) -> dict:
+    """``{sources, events}`` of the changes Postgres holds over ``[start,
+    end)``, read without the spans: release markers, changes marked by hand
+    and new kinds of requests. An explanation reads them over the part of its
+    window before the changes it checks, so a lane with a change there reads
+    its last change ("Nothing near Dec 16 · last change Dec 11") rather than
+    "No change", and the change stays on the explanation's charts."""
+    start, end = whole_hours(start, end)
+    claimed: dict[str, str] = {}
+    found: list[dict] = []
+    if not isinstance(project, Project) or start >= end:
+        return {"sources": lanes.source_states(claimed), "events": found}
+    from accounts.models.organization import Organization
+
+    if not gate.enabled_for(Organization(pk=project.organization_id)):
+        return {"sources": lanes.source_states(claimed), "events": found}
+    for lane, collector in (("agent", agent.collect), ("traffic", traffic.collect)):
+        try:
+            # No reader: the agent lane then reads its markers alone.
+            origin, lane_events = collector(project, start, end, None)
+        except Exception as exc:
+            if not is_clickhouse_api_read_unavailable_error(exc):
+                raise
+            continue
+        if origin:
+            claimed[lane] = origin
+        found.extend(lane_events)
+    for marker in marked_changes(project, start, end):
+        found.append(marker)
+        claimed.setdefault(marker["kind"], marker["origin"])
+    found.sort(key=lambda event: event["at"])
+    return {"sources": lanes.source_states(claimed), "events": found}
 
 
 def collect(project, start, end, kinds=None, run=None, *, settings_since=None) -> dict:
