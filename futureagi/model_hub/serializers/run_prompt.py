@@ -394,10 +394,47 @@ class PromptConfigSerializer(serializers.Serializer):
             return bool(outer.get("url", "").strip())
         return False
 
+    @staticmethod
+    def _messages_contain_audio(messages) -> bool:
+        if not isinstance(messages, list):
+            return False
+        for message in messages:
+            if not isinstance(message, dict):
+                continue
+            content = message.get("content")
+            if not isinstance(content, list):
+                continue
+            for item in content:
+                if not isinstance(item, dict):
+                    continue
+                item_type = str(item.get("type", "")).strip().lower()
+                if item_type in {"audio_url", "input_audio"}:
+                    return True
+                if (
+                    item.get("audio_url")
+                    or item.get("audioUrl")
+                    or item.get("input_audio")
+                ):
+                    return True
+        return False
+
+    @staticmethod
+    def _model_supports_audio_input(model_name: str, model_type: str = "") -> bool:
+        if str(model_type or "").strip().lower() in {"audio", "stt", "tts"}:
+            return True
+        import litellm
+
+        from agentic_eval.core_evals.run_prompt.litellm_response import get_model_mode
+
+        if get_model_mode(model_name) in ("audio", "stt", "tts"):
+            return True
+        return bool(litellm.utils.supports_audio_input(model=model_name))
+
     def validate(self, attrs):
-        run_prompt_config = attrs.get("run_prompt_config", {})
+        run_prompt_config = attrs.get("run_prompt_config", {}) or {}
 
         # Validate model name is non-empty when provided
+        model_name = None
         if run_prompt_config and "modelName" in run_prompt_config:
             model_name = run_prompt_config.get("modelName")
             if model_name is not None and not str(model_name).strip():
@@ -413,6 +450,23 @@ class PromptConfigSerializer(serializers.Serializer):
                 raise serializers.ValidationError(
                     {"run_prompt_config": "Voice is required for TTS models."}
                 )
+
+        if (
+            model_name
+            and str(model_name).strip()
+            and self._messages_contain_audio(attrs.get("messages"))
+            and not self._model_supports_audio_input(
+                str(model_name).strip(), model_type
+            )
+        ):
+            raise serializers.ValidationError(
+                {
+                    "messages": (
+                        f"Model {str(model_name).strip()} does not support audio attachments. "
+                        "Select an audio-capable model or remove the audio attachment."
+                    )
+                }
+            )
 
         return attrs
 
