@@ -1608,6 +1608,9 @@ class WorkspaceMembershipView(APIView):
                                 )
                                 continue
 
+                if target_user is None:
+                    continue
+
                 # Check if user is already in workspace
                 existing_membership = WorkspaceMembership.no_workspace_objects.filter(
                     workspace=workspace, user=target_user, is_active=True
@@ -1936,10 +1939,10 @@ class WorkspaceMembershipView(APIView):
             if not membership.deleted:
                 live_org_memberships.append(membership)
                 if membership.is_active:
-                    account = users_by_id.get(membership.user_id)
-                    if account is not None:
+                    member_account = users_by_id.get(membership.user_id)
+                    if member_account is not None:
                         active_org_memberships_by_email.setdefault(
-                            account.email.lower(), membership
+                            member_account.email.lower(), membership
                         )
 
         removed_org_member_ids = frozenset(

@@ -114,17 +114,19 @@ def test_lock_member_targets_acquires_canonical_lock_order_and_classifies_rows(
     org_mem_all_mgr = _ChainStub(memberships, lock_log, "org_mem_all")
     ws_mem_mgr = _ChainStub([], lock_log, "ws_mem")
 
-    monkeypatch.setattr(workspace_views.User, "objects", user_mgr)
+    monkeypatch.setattr(workspace_views, "User", SimpleNamespace(objects=user_mgr))
     monkeypatch.setattr(
-        workspace_views.OrganizationMembership,
-        "no_workspace_objects",
-        org_mem_live_mgr,
+        workspace_views,
+        "OrganizationMembership",
+        SimpleNamespace(
+            no_workspace_objects=org_mem_live_mgr,
+            all_objects=org_mem_all_mgr,
+        ),
     )
     monkeypatch.setattr(
-        workspace_views.OrganizationMembership, "all_objects", org_mem_all_mgr
-    )
-    monkeypatch.setattr(
-        workspace_views.WorkspaceMembership, "_base_manager", ws_mem_mgr
+        workspace_views,
+        "WorkspaceMembership",
+        SimpleNamespace(_base_manager=ws_mem_mgr),
     )
 
     view = WorkspaceMembershipView()
@@ -166,11 +168,13 @@ def test_sub_admin_grant_refusal_reuses_locked_targets_without_requerying(monkey
             "unexpected unlocked query when locked_targets was supplied"
         )
 
-    monkeypatch.setattr(workspace_views.User, "objects", SimpleNamespace(filter=_boom))
     monkeypatch.setattr(
-        workspace_views.OrganizationMembership,
-        "no_workspace_objects",
-        SimpleNamespace(filter=_boom),
+        workspace_views, "User", SimpleNamespace(objects=SimpleNamespace(filter=_boom))
+    )
+    monkeypatch.setattr(
+        workspace_views,
+        "OrganizationMembership",
+        SimpleNamespace(no_workspace_objects=SimpleNamespace(filter=_boom)),
     )
 
     locked = workspace_views._LockedMemberTargets(
@@ -238,7 +242,9 @@ def test_lock_member_targets_empty_emails_skips_queries(monkeypatch):
     def _boom(*args, **kwargs):
         raise AssertionError("should not query for empty emails")
 
-    monkeypatch.setattr(workspace_views.User, "objects", SimpleNamespace(filter=_boom))
+    monkeypatch.setattr(
+        workspace_views, "User", SimpleNamespace(objects=SimpleNamespace(filter=_boom))
+    )
 
     view = WorkspaceMembershipView()
     locked = view._lock_member_targets(org, ws, [])
