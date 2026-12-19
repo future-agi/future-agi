@@ -818,7 +818,7 @@ class TestEditRunPromptColumnView:
         run_prompt_column.save()
         run_prompter.run_prompt_config = {
             "template_format": "f-string",
-            "modelType": "llm",
+            "modelType": "tts",
             "reasoning": {"effort": "high"},
             "voice": "alloy",
         }
@@ -841,7 +841,7 @@ class TestEditRunPromptColumnView:
                 "output_format": "string",
                 # Partial patch switching models: no template_format and none
                 # of the old model's keys.
-                "run_prompt_config": {"modelType": "tts"},
+                "run_prompt_config": {"modelType": "llm"},
             },
         }
 
@@ -857,7 +857,7 @@ class TestEditRunPromptColumnView:
         # Exactly the patch plus the carried saved format — the old model's
         # keys are gone.
         assert run_prompter.run_prompt_config == {
-            "modelType": "tts",
+            "modelType": "llm",
             "template_format": "f-string",
         }
 
