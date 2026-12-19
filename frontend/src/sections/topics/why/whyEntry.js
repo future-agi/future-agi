@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import axios from "src/utils/axios";
 import { apiPath } from "src/api/contracts/api-surface";
@@ -245,8 +246,57 @@ export function evalChangeTip(changed) {
 // ---------------------------------------------------------------- pill
 
 export const changesSummaryKeys = {
-  summary: (projectId, end) => ["why", "changes-summary", projectId, end],
+  summary: (projectId, end, seen = null) => [
+    "why",
+    "changes-summary",
+    projectId,
+    end,
+    ...(seen ? [seen] : []),
+  ],
 };
+
+// When this browser last opened a project's What changed this week, kept
+// per project, so the Reports tab's badge counts the changes new since
+// then ("3 new"), as the design words it. A browser that never opened it,
+// or keeps nothing, counts every change as new.
+const SEEN_KEY = (projectId) => `why-changes-seen:${projectId}`;
+const SEEN_EVENT = "why-changes-seen";
+
+/** The ISO time this browser last opened the project's changes, or null. */
+export function readChangesSeen(projectId) {
+  if (!projectId) return null;
+  try {
+    const t = Date.parse(window.localStorage.getItem(SEEN_KEY(projectId)));
+    return Number.isFinite(t) ? new Date(t).toISOString() : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Notes that the project's changes were seen now (or at `at`, in ms). */
+export function markChangesSeen(projectId, at = Date.now()) {
+  if (!projectId) return;
+  try {
+    window.localStorage.setItem(SEEN_KEY(projectId), new Date(at).toISOString());
+  } catch {
+    return;
+  }
+  window.dispatchEvent(new CustomEvent(SEEN_EVENT, { detail: projectId }));
+}
+
+/** readChangesSeen, read again whenever markChangesSeen notes the project. */
+export function useChangesSeen(projectId) {
+  const [seen, setSeen] = useState(() => readChangesSeen(projectId));
+  useEffect(() => {
+    setSeen(readChangesSeen(projectId));
+    const update = (event) => {
+      if (event?.detail === projectId) setSeen(readChangesSeen(projectId));
+    };
+    window.addEventListener(SEEN_EVENT, update);
+    return () => window.removeEventListener(SEEN_EVENT, update);
+  }, [projectId]);
+  return seen;
+}
 
 /**
  * The two weeks' changes as the server counts them: `{ changes, moved,
@@ -255,9 +305,17 @@ export const changesSummaryKeys = {
  * so a path missing from the generated contract fails the read instead of
  * the render.
  */
-export async function fetchChangesSummary(projectId, range, signal) {
+export async function fetchChangesSummary(
+  projectId,
+  range,
+  signal,
+  seen = null,
+) {
+  const params = { project_id: projectId, start: range.start, end: range.end };
+  // The server counts the changes after it as new since the last visit.
+  if (seen) params.seen_at = seen;
   const response = await axios.get(apiPath("/tracer/why/changes-summary/"), {
-    params: { project_id: projectId, start: range.start, end: range.end },
+    params,
     signal,
   });
   return response?.data?.result ?? null;
@@ -273,10 +331,11 @@ export function useChangesSummary(projectId) {
   const licence = useFeatureAllowed(CAPABILITY.INSIGHTS);
   const enabled = Boolean(projectId) && flag.enabled && licence.allowed;
   const range = allChangesWindow();
+  const seen = useChangesSeen(projectId);
   const query = useQuery({
-    queryKey: changesSummaryKeys.summary(projectId, range.end),
+    queryKey: changesSummaryKeys.summary(projectId, range.end, seen),
     queryFn: ({ signal }) =>
-      fetchChangesSummary(projectId, readRange(range), signal),
+      fetchChangesSummary(projectId, readRange(range), signal, seen),
     enabled,
     staleTime: CHANGE_COUNT_STALE_MS,
     refetchOnWindowFocus: false,
@@ -288,9 +347,14 @@ export function useChangesSummary(projectId) {
   const changes = Number(data?.changes);
   if (!data || !Number.isFinite(changes)) return { summary: null };
   const moved = Number(data.moved);
+  // New since this browser last opened the changes; every change when it
+  // never did, or the server did not say.
+  const fresh = Number(data.new_since_last_visit);
   const summary = {
     changes,
     moved: Number.isFinite(moved) ? moved : null,
+    fresh: Number.isFinite(fresh) ? Math.min(fresh, changes) : changes,
+    seen,
     tooltip: isText(data.tooltip) ? data.tooltip.trim() : "",
   };
   return { summary };

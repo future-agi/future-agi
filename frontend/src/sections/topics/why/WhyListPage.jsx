@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import PropTypes from "prop-types";
 import {
   Link as RouterLink,
@@ -45,6 +45,7 @@ import ReleaseMarkerDrawer from "./ReleaseMarkerDrawer";
 import WhyDelta from "./WhyDelta";
 import WhySaveDialog from "./WhySaveDialog";
 import { changeWindow, useChangeCount } from "./useChangeCount";
+import { markChangesSeen } from "./whyEntry";
 import { useWhyExplainerFlag } from "./whyExplainerFlag";
 import {
   LANE_ICON,
@@ -1098,6 +1099,11 @@ export default function WhyListPage() {
   const query = useWhyExplanations(observeId, { enabled: reading });
   const { count: weekCount } = useChangeCount(reading ? observeId : null);
   const recent = useRecentChanges(observeId, { enabled: reading });
+  // The week's changes are seen once this page opens on them: the Reports
+  // tab's "N new" then counts only the ones after now.
+  useEffect(() => {
+    if (reading && observeId) markChangesSeen(observeId);
+  }, [reading, observeId]);
   const cached = Array.isArray(query.data);
   const status = query.isError ? errorStatus(query.error) : null;
   const refused = query.isError && isFinalError(status);
