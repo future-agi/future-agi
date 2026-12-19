@@ -48,8 +48,12 @@ RUN printf '%s' "${FI_VERSION}" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(\.post[0-9]+
         "livekit-plugins-google==${LIVEKIT_AGENTS_VERSION}" \
         "livekit-plugins-openai==${LIVEKIT_AGENTS_VERSION}" \
         "livekit-plugins-silero==${LIVEKIT_AGENTS_VERSION}" \
-    && /opt/alk-venv/bin/python -c "import fi.simulate.hosted.child_entrypoint, fi.simulate.simulation.engines.livekit"     && /opt/alk-venv/bin/python -c "import ast, inspect, fi.simulate.agent.wrappers.http as h, fi.simulate.endpoints.vapi as v; ht = ast.parse(inspect.getsource(h)); hcs = [n for n in ast.walk(ht) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr in ('Client', 'AsyncClient')]; assert hcs and all(any(k.arg == 'follow_redirects' and isinstance(k.value, ast.Constant) and k.value.value is False for k in c.keywords) for c in hcs), 'http wrapper must set follow_redirects=False'; assert h._NoRedirect().redirect_request(None, None, 302, '', {}, 'https://example.invalid') is None, '_NoRedirect must disable redirects'; vt = ast.parse(inspect.getsource(v)); assert not any(isinstance(n, ast.keyword) and n.arg in ('follow_redirects', 'allow_redirects') and not (isinstance(n.value, ast.Constant) and n.value.value is False) for n in ast.walk(vt)), 'vapi endpoint must not enable redirects'; vcs = [n for n in ast.walk(vt) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr in ('get', 'post', 'put', 'patch', 'delete', 'send', 'request') and isinstance(n.func.value, ast.Attribute) and n.func.value.attr == '_client']; assert vcs and all(any(k.arg == 'follow_redirects' and isinstance(k.value, ast.Constant) and k.value.value is False for k in c.keywords) for c in vcs), 'vapi client calls must set follow_redirects=False'" \
+    && /opt/alk-venv/bin/python -c "import fi.simulate.hosted.child_entrypoint, fi.simulate.simulation.engines.livekit" \
     && /opt/alk-venv/bin/pip freeze > /opt/alk-venv/requirements.lock
+
+COPY futureagi/simulate/alk_redirect_check.py /tmp/alk_redirect_check.py
+RUN /opt/alk-venv/bin/python /tmp/alk_redirect_check.py \
+    && rm -f /tmp/alk_redirect_check.py
 
 # The activity reads this to spawn the SDK child.
 ENV ALK_RUNNER_PYTHON=/opt/alk-venv/bin/python
