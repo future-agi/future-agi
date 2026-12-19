@@ -1,4 +1,5 @@
 import { formatCount } from "src/sections/projects/Insights/insightsFormat";
+import { isUnsorted } from "../../topic/topicChips";
 
 // Edit topics: what the list does in edit mode and what it says. Every
 // change goes to the server at once (POST /tracer/topics/edits/) and can be
@@ -100,10 +101,12 @@ export const renamedText = (name, many) =>
 /**
  * What hiding a topic says. A topic still sorting, or one a person added,
  * is removed instead: the server says so by sorting again (`result.resort`
- * "queued"), since a part of a split topic, added too, is only hidden.
+ * "queued"), since a part of a split topic, added too, is only hidden. A
+ * person's topic that couldn't sort is removed too, with nothing to sort
+ * again, so its chip says so.
  */
 export function hiddenText(topic, many, result = null) {
-  if (stillSorting(topic) || result?.resort === "queued")
+  if (stillSorting(topic) || isUnsorted(topic) || result?.resort === "queued")
     return `Removed “${topic.name}”.`;
   return `Hid “${topic.name}”. Its ${formatCount(topic.sessions ?? 0)} ${many} now show under Other.`;
 }

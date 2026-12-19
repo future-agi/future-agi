@@ -93,6 +93,11 @@ describe("messages", () => {
     // One a person added: the server removes it and sorts again.
     const added = hiddenText(topic("a", 0), "runs", { resort: "queued" });
     expect(added).toBe("Removed “A”.");
+    // One that couldn't sort: removed, with nothing to sort again.
+    const unsorted = topic("a", 0, { chips: ["unsorted"] });
+    expect(hiddenText(unsorted, "runs", { resort: "none" })).toBe(
+      "Removed “A”.",
+    );
   });
   it("names the saved version on Done, or that nothing changed", () => {
     expect(doneText({ changed: true, version: 14 })).toBe(
