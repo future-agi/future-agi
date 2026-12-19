@@ -376,6 +376,26 @@ def test_the_note_names_at_most_max_noted_sessions(monkeypatch):
     assert ref["seed"] == {}
 
 
+def test_a_full_note_takes_no_more_so_the_undo_stays_exact(
+    auth_client, coding, resorts, monkeypatch
+):
+    """An added topic whose note is full takes nothing more: it is under-
+    filled, and undoing it still puts every session back."""
+    from tracer.services.topics import store
+
+    monkeypatch.setattr(store, "MAX_NOTED", 3)
+    project = coding.project
+    before = _where(project)
+
+    added = _add(auth_client, project, resorts, "Said tests pass", ["flaky-0"])
+    made = added["topic_ids"][0]
+    held = [unit for unit, row in _where(project).items() if row[0] == made]
+    assert len(held) == 3
+
+    _undo(auth_client, project, resorts, added)
+    assert _where(project) == before
+
+
 def test_the_topic_page_leaves_the_note_out(auth_client, coding, resorts):
     """The note serves the undo only: the topic's read never carries it."""
     from tracer.services.topics import topic_detail

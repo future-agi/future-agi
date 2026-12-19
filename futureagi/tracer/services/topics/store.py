@@ -291,9 +291,9 @@ def write_centroids(
 # note older than the undo window, and the topic's page read leaves it out.
 TOOK = "took"
 TOOK_KEPT = timedelta(hours=24)
-# Topic rows are read whole by the lens's reads, so the note stays small:
-# past this many sessions, what a topic takes is not noted, and undoing the
-# add sends those to the nearest kept topic, as before notes were kept.
+# Topic rows are read whole by the lens's reads, so the note stays small: an
+# added topic whose note names this many sessions takes no more (the
+# re-sort leaves the rest where they are), so its undo stays exact.
 MAX_NOTED = 5000
 # Placed by: the session had no place in the lens before.
 UNPLACED = ""

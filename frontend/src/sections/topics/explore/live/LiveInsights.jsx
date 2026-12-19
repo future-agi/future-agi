@@ -1517,8 +1517,9 @@ function HurtView({ data, items, open, pairs, explain, sessionsOf, units }) {
           const slice = item.cut
             ? null
             : groupSlice(item.property?.key, item.v, item.property?.type);
+          // No count: the list reads its own window, not this card's.
           const go = groupLink(item, slice)
-            ? `Click to see these ${formatCount(item.sessions ?? 0)} ${many}`
+            ? `Click to see these ${many}`
             : openGo(item.name);
           return (
             <Box

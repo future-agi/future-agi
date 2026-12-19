@@ -767,6 +767,9 @@ def _assign_pass(store, assign, embed, project, config, lens, p: _Pass) -> int:
             # nothing more. What an added topic takes is noted in the same
             # transaction, so undoing the add gives every session back.
             gone = _lock_gone(sorting_ids)
+            # An added topic takes only what its note can name, so undoing
+            # the add gives back every session it took.
+            room = _note_room(store, noting)
             existing = {
                 str(row.unit_id): row
                 for row in store.assignments(
@@ -798,6 +801,8 @@ def _assign_pass(store, assign, embed, project, config, lens, p: _Pass) -> int:
                     members[held] += 1
                     continue
                 hit, distance = found.get(i, (None, None))
+                if hit and str(hit) != held and room.get(str(hit), 1) <= 0:
+                    hit = None
                 topic_id = str(hit) if hit else held
                 if topic_id == held and not hit:
                     distance = getattr(current, "distance", None)
@@ -827,6 +832,7 @@ def _assign_pass(store, assign, embed, project, config, lens, p: _Pass) -> int:
                 if not unchanged:
                     moved += 1
                     if topic_id in noting:
+                        room[topic_id] = room.get(topic_id, 0) - 1
                         moves = took.setdefault(topic_id, {})
                         moves[str(fact.unit_id)] = _placed_before(store, current)
             _keep_notes(store, project, lens, took, p.now)
@@ -878,6 +884,25 @@ def _lock_gone(topic_ids: list[str]) -> set[str]:
     )
     kept = {str(topic.id) for topic in rows if not _excluded(topic)}
     return set(topic_ids) - kept
+
+
+def _note_room(store, noting: set[str]) -> dict[str, int]:
+    """{added topic id: sessions its note can still name}, read under the
+    batch's lock."""
+    from tracer.models.topics import Topic
+
+    if not noting:
+        return {}
+    room = {}
+    for topic in Topic.no_workspace_objects.filter(id__in=list(noting)):
+        note = store.took_note(topic.origin_ref) or {}
+        noted = sum(
+            len(group.get("units") or [])
+            for group in note.get("from") or []
+            if isinstance(group, dict)
+        )
+        room[str(topic.id)] = store.MAX_NOTED - noted
+    return room
 
 
 def _placed_before(store, current) -> tuple:

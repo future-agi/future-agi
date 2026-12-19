@@ -216,7 +216,7 @@ def topic_filter_entries(
     if narrowing:
         # A slice of the topic: its units that ended that way, showed that
         # behaviour or carried that attribute value.
-        in_topic = in_topic.filter(_slice_q(narrowing))
+        in_topic = _narrowed(in_topic, narrowing)
         rows = list(
             in_topic.order_by("-started_at", "unit_id").values_list(
                 "unit_id", flat=True
@@ -258,9 +258,10 @@ def topic_filter_entries(
     return entries, meta
 
 
-def _slice_q(narrowing: dict):
+def _narrowed(assignments, narrowing: dict):
     """The assignments whose facts are in the slice."""
     from django.db.models import Q
+    from django.db.models.fields.json import KeyTextTransform
 
     from tracer.models.topics import OUTCOME_BUCKET
     from tracer.services.topics.measures import signal_q
@@ -275,10 +276,15 @@ def _slice_q(narrowing: dict):
         query &= Q(fact__outcome__in=outcomes)
     if narrowing.get("signal"):
         query &= signal_q("fact__", narrowing["signal"])
-    for key, value in (narrowing.get("attrs") or {}).items():
-        # Containment: the key is read as one key, whatever its name.
-        query &= Q(fact__attrs__contains={key: value})
-    return query
+    assignments = assignments.filter(query)
+    for index, (key, value) in enumerate((narrowing.get("attrs") or {}).items()):
+        # The value as text, as Who is hit hardest groups it (a number or a
+        # yes/no too); the key is one key, whatever its name.
+        name = f"slice_attr_{index}"
+        assignments = assignments.annotate(
+            **{name: KeyTextTransform(key, "fact__attrs")}
+        ).filter(**{name: value})
+    return assignments
 
 
 def attach_topic_meta(response, meta: dict):
