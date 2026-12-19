@@ -196,7 +196,8 @@ def issue_credential(
     if set(request) != {"purpose", "grants", "binding_ids", "expires_at"}:
         _invalid_scope()
     # Serialize issue/replay on an existing scope row, not an absent receipt.
-    Workspace.no_workspace_objects.select_for_update().get(
+    # NO KEY UPDATE, so foreign key checks on the workspace are not blocked.
+    Workspace.no_workspace_objects.select_for_update(no_key=True).get(
         pk=principal.scope.workspace_id, organization_id=principal.scope.organization_id
     )
     expiry = request["expires_at"]
