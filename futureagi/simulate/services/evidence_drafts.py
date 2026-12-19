@@ -983,9 +983,14 @@ def start_next_batch(
             read_batch(locked, cases, evidence, reads=repeat_reads)
             ready = [c for c in cases if c.status == EvidenceImportCase.Status.QUEUED]
             if locked.starting_data == EvidenceImport.StartingData.BLOCKED:
-                # No source records its starting state yet, so every case is held.
-                _block(ready, NO_STARTING_STATE)
-                ready = []
+                # No source records its starting state yet, so every queued case is held.
+                remaining = list(
+                    locked.cases.select_for_update(of=("self",))
+                    .filter(status=EvidenceImportCase.Status.QUEUED)
+                    .order_by("position", "variant")
+                )
+                _block(remaining, NO_STARTING_STATE)
+                return None
             batches_attempted += 1
             if not ready:
                 if max_batches is not None and batches_attempted >= max_batches:

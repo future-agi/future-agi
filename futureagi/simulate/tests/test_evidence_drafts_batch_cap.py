@@ -34,7 +34,7 @@ def test_start_next_batch_stops_after_one_batch_when_max_batches_is_one() -> Non
         environment_id=env_id,
         drafting_job_id=None,
         drafting_stopped_at=None,
-        starting_data="blocked",
+        starting_data="ready",
         cases=cases_qs,
     )
     imp_qs = MagicMock()
@@ -54,6 +54,10 @@ def test_start_next_batch_stops_after_one_batch_when_max_batches_is_one() -> Non
         return {}
 
     scheduled_continuations: list[str] = []
+
+    def _mark_duplicate(_locked, batch_cases, *_a, **_kw) -> None:
+        for batch_case in batch_cases:
+            batch_case.status = "duplicate"
 
     with (
         patch.object(evidence_drafts.transaction, "atomic", _fake_atomic),
@@ -88,14 +92,17 @@ def test_start_next_batch_stops_after_one_batch_when_max_batches_is_one() -> Non
             "simulate.services.evidence_import.require_import_production_scenarios_allowed"
         ),
         patch("simulate.services.evidence_import.lock_import_environment"),
-        patch("simulate.services.evidence_import.read_batch"),
+        patch(
+            "simulate.services.evidence_import.read_batch",
+            side_effect=_mark_duplicate,
+        ),
     ):
         result = evidence_drafts.start_next_batch(str(import_id), max_batches=1)
+        assert len(on_commit_callbacks) == 1
+        on_commit_callbacks[0]()
 
     assert result is None
     assert read_calls == 1
-    assert len(on_commit_callbacks) == 1
-    on_commit_callbacks[0]()
     assert scheduled_continuations == [str(import_id)]
 
 
