@@ -1580,6 +1580,10 @@ describe("the hand-off seeds", () => {
       before: ["2026-11-21T00:00:00.000Z", "2026-11-24T22:00:00.000Z"],
       after: ["2026-11-24T22:00:00.000Z", "2026-12-01T00:00:00.000Z"],
     });
+    // Ask and a report from it read the same days: the ones compared.
+    const days = ["2026-11-21T00:00:00.000Z", "2026-12-01T00:00:00.000Z"];
+    expect(askSeed(later, "Why?").window).toEqual(days);
+    expect(reportSeed(later).window).toEqual(days);
   });
 
   it("has the window alone when nothing moved, and nothing without one", () => {

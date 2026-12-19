@@ -1,4 +1,5 @@
 import {
+  askName,
   changeOf,
   countWords,
   eventById,
@@ -385,6 +386,57 @@ export function behaviourOf(result) {
     reason: rows.length || path ? null : why,
     groups: result?.family === "users",
   };
+}
+
+// What a behaviour row's measure did, as a story chip says it, by which way
+// it moved: "More refund.create calls", "Fewer errors". Null for a row the
+// chip has no words for.
+function movedWords(row, up) {
+  const more = up ? "More" : "Fewer";
+  if (String(row.key).startsWith("tool:")) return `${more} ${row.label} calls`;
+  if (row.key === "llm_calls") return `${more} LLM calls`;
+  if (row.key === "spans") return `${more} spans`;
+  if (row.key === "output_tokens") return `${more} output tokens`;
+  if (row.key === "errored_runs") return `${more} errors`;
+  return null;
+}
+
+/**
+ * The story's own question for Ask, from the coloured behaviour row, the
+ * measure the runs with the change moved most on, as the design's first
+ * chip asks the story's own check ("Said done while tool pending?"):
+ * `{ key, label, question }`, its label at most six words ("More
+ * refund.create calls with Prompt v2.4?") and its full question for Ask.
+ * Null unless the agent changed and a row is coloured.
+ */
+export function behaviourQuestion(explanation) {
+  const result = explanation?.result;
+  if (result?.family !== "agent" || result?.verdict?.kind !== "cause") {
+    return null;
+  }
+  const row = behaviourOf(result)?.rows.find((item) => item.hot);
+  const name = askName(eventById(result, leadEventId(result)));
+  if (!row || !isText(name) || !isNumber(row.a) || !isNumber(row.b)) {
+    return null;
+  }
+  const words = movedWords(row, row.b > row.a);
+  if (!words) return null;
+  return {
+    key: "behaviour",
+    label: `${words} with ${name}?`,
+    question: `Why do runs with ${name} have ${words.toLowerCase()} than runs without it?`,
+  };
+}
+
+/**
+ * The Ask row's chips: the story's own question first where the behaviour
+ * rows give one, in place of the general "Did replies change after …?",
+ * then the others, three at most.
+ */
+export function storyQuestions(questions, story) {
+  const list = Array.isArray(questions) ? questions : [];
+  if (!story) return list.slice(0, 3);
+  return [story, ...list.filter((item) => item.key !== "cause")].slice(0, 3);
 }
 
 /** The words the rows and "+n more" show at rest. */

@@ -3484,8 +3484,15 @@ export function askSeed(explanation, question, options = {}) {
   const bad = askQuestions(explanation).find(
     (item) => item.question === question,
   )?.bad;
+  const seed = scopeSeed(explanation, options);
+  // The days a report from this change reads too, from the first day
+  // compared before the change to the last after it, so both hand-offs
+  // name the same days.
+  const before = seed.windows?.before;
+  const after = seed.windows?.after;
   return {
-    ...scopeSeed(explanation, options),
+    ...seed,
+    ...(before && after ? { window: [before[0], after[1]] } : {}),
     questions: [{ question }],
     ...(bad ? { bad } : {}),
   };
@@ -3501,7 +3508,7 @@ const ASK_CHIPS = 3;
 // it still read apart: a prompt version by its version alone ("Prompt
 // v2.4", not "support-agent system prompt v2.4"); any other by its label.
 const PROMPT_VERSION = /\s(v[\w.-]+)$/i;
-function askName(event) {
+export function askName(event) {
   const name = isText(event?.label) ? event.label.trim() : "";
   const version = event?.kind === "prompt" ? PROMPT_VERSION.exec(name) : null;
   return version ? `Prompt ${version[1]}` : name;

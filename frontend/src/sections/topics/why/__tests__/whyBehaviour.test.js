@@ -7,6 +7,7 @@ import {
   WORD_CAP,
   alignSpans,
   behaviourOf,
+  behaviourQuestion,
   changeWindowsOf,
   dumbbellOf,
   examplePairOf,
@@ -31,6 +32,7 @@ import {
   showsPairs,
   stepLabel,
   stepTip,
+  storyQuestions,
   traceScale,
   traceSpans,
   valueText,
@@ -265,6 +267,52 @@ describe("rowsOf", () => {
     expect(rowTitle(tokens)).toBe("Tokens per call");
     expect(rowTitle(spans)).toBe("Spans per run");
     expect(rowTitle(errors)).toBe("Runs with errors");
+  });
+});
+
+describe("the story's own question for Ask", () => {
+  const withRows = (rows, result = {}) =>
+    explanation({
+      result: { behaviour: behaviour({ summary: { rows } }), ...result },
+    });
+
+  it.each([
+    [ROWS[0], "Fewer reminder.create calls with Prompt v2.4?"],
+    [{ ...ROWS[1], b: 4.1 }, "More LLM calls with Prompt v2.4?"],
+    [ROWS[2], "Fewer output tokens with Prompt v2.4?"],
+    [{ ...ROWS[4], change: 0.6 }, "More errors with Prompt v2.4?"],
+  ])("asks about the coloured row %#", (row, label) => {
+    const story = behaviourQuestion(withRows([row]));
+    expect(story.key).toBe("behaviour");
+    expect(story.label).toBe(label);
+    expect(countWords(story.label)).toBeLessThanOrEqual(6);
+    expect(story.question).toMatch(/^Why do runs with Prompt v2\.4 have /);
+  });
+
+  it("asks nothing without a coloured row, a named change or an agent change", () => {
+    const trivial = [{ ...ROWS[0], change: 0.1 }];
+    expect(behaviourQuestion(withRows(trivial))).toBeNull();
+    const unknown = [{ key: "turns", label: "Turns", a: 3, b: 5, change: 2 }];
+    expect(behaviourQuestion(withRows(unknown))).toBeNull();
+    expect(
+      behaviourQuestion(withRows([ROWS[0]], { family: "measurement" })),
+    ).toBeNull();
+    expect(behaviourQuestion(null)).toBeNull();
+  });
+
+  it("puts it first in place of the general question, three at most", () => {
+    const asked = [
+      { key: "cause", question: "Did replies change after Prompt v2.4?" },
+      { key: "failures", question: "Which Prompt v2.4 traces went wrong?" },
+      { key: "where", question: "What went wrong in checkout?" },
+    ];
+    const story = { key: "behaviour", label: "x", question: "y" };
+    expect(storyQuestions(asked, story).map((item) => item.key)).toEqual([
+      "behaviour",
+      "failures",
+      "where",
+    ]);
+    expect(storyQuestions(asked, null)).toEqual(asked);
   });
 });
 

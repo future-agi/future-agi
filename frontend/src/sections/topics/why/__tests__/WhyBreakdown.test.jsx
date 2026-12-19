@@ -1424,6 +1424,42 @@ describe("Ask about this change", () => {
     ]);
   });
 
+  it("puts the story's own question first, from what the runs did differently", () => {
+    // The runs with Prompt v2.4 called reminder.create far less: the
+    // coloured behaviour row is the story's question, as the design's
+    // first chip asks the story's own check.
+    state.query = loaded(
+      breakdownExplanation({ result: { behaviour: behaviour() } }),
+    );
+    renderPage();
+    fireEvent.focus(input());
+    const suggestions = screen.getByTestId("why-ask-suggestions");
+    const chips = within(suggestions).getAllByRole("button");
+    expect(chips.map((chip) => chip.textContent)).toEqual([
+      "Fewer reminder.create calls with Prompt v2.4?",
+      "Which Prompt v2.4 traces went wrong?",
+      "What went wrong in checkout?",
+    ]);
+    expect(countWords(chips[0].textContent)).toBeLessThanOrEqual(6);
+    const question =
+      "Why do runs with Prompt v2.4 have fewer reminder.create calls than runs without it?";
+    expect(chips[0]).toHaveAttribute("title", question);
+    fireEvent.click(chips[0]);
+    expect(landing().seed.questions).toEqual([{ question }]);
+  });
+
+  it("keeps the general first question when no behaviour row stands out", () => {
+    const flat = behaviour({
+      summary: { rows: [{ label: "Spans", a: 2, b: 2.1, change: 0.05 }] },
+    });
+    state.query = loaded(breakdownExplanation({ result: { behaviour: flat } }));
+    renderPage();
+    fireEvent.focus(input());
+    const suggestions = screen.getByTestId("why-ask-suggestions");
+    const chips = within(suggestions).getAllByRole("button");
+    expect(chips[0]).toHaveTextContent("Did replies change after Prompt v2.4?");
+  });
+
   it("writes the first suggestion from the family", () => {
     state.query = loaded(breakdownExplanation({ result: { family: "users" } }));
     renderPage();
@@ -1550,7 +1586,7 @@ describe("Ask about this change", () => {
     });
   });
 
-  it("reports on a topic's sessions over the whole window when the groups are a version split", async () => {
+  it("reports on a topic's sessions from both sides of the change when the groups are a version split", async () => {
     const base = explanation();
     const topic = {
       type: "topic_measure",
@@ -1589,13 +1625,20 @@ describe("Ask about this change", () => {
     await screen.findByTestId("landed");
     const { path, seed } = landing();
     expect(path).toBe("/dashboard/insights/p1/reports");
-    // One read of the topic's sessions over the days both groups span: the
+    // As many of the topic's sessions from the days after the change as
+    // from the days before, so the earlier versions are not crowded out by
+    // the newest sessions, and the report spans the days Ask reads. The
     // server puts each in its group by the prompt version it ran.
-    expect(topicUnits).toHaveBeenCalledTimes(1);
-    const [projectId, topicId, read] = topicUnits.mock.calls[0];
-    expect([projectId, topicId]).toEqual(["p1", "refund-status"]);
-    expect([read.start, read.end]).toEqual(seed.compare.split.window);
-    expect(read.limit).toBe(1000);
+    expect(topicUnits).toHaveBeenCalledTimes(2);
+    const [first, second] = topicUnits.mock.calls;
+    expect(first.slice(0, 2)).toEqual(["p1", "refund-status"]);
+    expect(second.slice(0, 2)).toEqual(["p1", "refund-status"]);
+    expect([first[2].start, first[2].end]).toEqual(seed.windows.after);
+    expect([second[2].start, second[2].end]).toEqual(seed.windows.before);
+    expect([first[2].limit, second[2].limit]).toEqual([500, 500]);
+    expect([seed.windows.before[0], seed.windows.after[1]]).toEqual(
+      seed.compare.split.window,
+    );
     expect(seed.compare).toMatchObject({
       a: { label: "Prompt v2.4" },
       b: { label: "earlier versions" },
