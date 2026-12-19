@@ -217,6 +217,8 @@ const WorkspaceSwitcher = ({ collapsed }) => {
   const [orgPopperAnchorEl, setOrgPopperAnchorEl] = useState(null);
   const [themePopperOpen, setThemePopperOpen] = useState(false);
   const [themePopperAnchorEl, setThemePopperAnchorEl] = useState(null);
+  // Opened by a click, the Theme submenu stays open when the pointer leaves.
+  const [themePinned, setThemePinned] = useState(false);
   const [deleteModalOpen, setDeleteModalOpen] = useState(false);
   const [inviteUser, setInviteUser] = useState(false);
   const [inviteFormMounted, setInviteFormMounted] = useState(false);
@@ -264,6 +266,18 @@ const WorkspaceSwitcher = ({ collapsed }) => {
     setOrgPopperOpen(false);
     setThemePopperOpen(false);
   };
+
+  useEffect(() => {
+    if (!themePopperOpen) setThemePinned(false);
+  }, [themePopperOpen]);
+
+  // Every way the menu closes takes its submenus with it, a pinned one too.
+  useEffect(() => {
+    if (open) return;
+    setWsPopperOpen(false);
+    setOrgPopperOpen(false);
+    setThemePopperOpen(false);
+  }, [open]);
 
   // Cleanup timeouts on unmount
   useEffect(() => {
@@ -593,6 +607,7 @@ const WorkspaceSwitcher = ({ collapsed }) => {
             }
             setThemePopperAnchorEl(e.currentTarget);
             setThemePopperOpen(true);
+            setThemePinned(true);
             setWsPopperOpen(false);
             setOrgPopperOpen(false);
           }}
@@ -607,6 +622,7 @@ const WorkspaceSwitcher = ({ collapsed }) => {
             setOrgPopperOpen(false);
           }}
           onMouseLeave={() => {
+            if (themePinned) return;
             themePopperTimeoutRef.current = setTimeout(
               () => setThemePopperOpen(false),
               100,
@@ -650,6 +666,7 @@ const WorkspaceSwitcher = ({ collapsed }) => {
         open={themePopperOpen}
         anchorEl={themePopperAnchorEl}
         setOpen={setThemePopperOpen}
+        pinned={themePinned}
         ref={themePopperTimeoutRef}
       />
 

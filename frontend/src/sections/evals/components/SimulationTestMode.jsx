@@ -45,6 +45,7 @@ import {
   VOICE_ONLY_METRICS,
   isHiddenPickerPath,
   isTextCallDetail,
+  transcriptTurns,
   translateDeepScenarioColumn,
 } from "../utils/simulationTestModeUtils";
 import {
@@ -75,6 +76,87 @@ function formatTooltipValue(val) {
     ? `${text.slice(0, TOOLTIP_MAX)}… (${text.length - TOOLTIP_MAX} more chars)`
     : text;
 }
+
+const TRANSCRIPT_KEY = "call.transcript";
+
+function valueMessages(name, value, messagesByPath) {
+  const stored = messagesByPath?.get(name);
+  if (stored?.length) return stored;
+  return name === TRANSCRIPT_KEY ? transcriptTurns(value) : null;
+}
+
+function TranscriptMessages({ messages }) {
+  return messages.map((message, index) => (
+    <Box
+      key={index}
+      component="span"
+      sx={{
+        display: "block",
+        whiteSpace: "pre-wrap",
+        wordBreak: "break-word",
+        "& + &": {
+          mt: 1,
+          pt: 1,
+          borderTop:
+            "1px solid color-mix(in srgb, currentColor 12%, transparent)",
+        },
+      }}
+    >
+      {message.speaker && (
+        <Box
+          component="span"
+          sx={{
+            display: "block",
+            fontWeight: "fontWeightSemiBold",
+            textTransform: "capitalize",
+          }}
+        >
+          {message.speaker}
+        </Box>
+      )}
+      {message.text}
+    </Box>
+  ));
+}
+
+TranscriptMessages.propTypes = {
+  messages: PropTypes.arrayOf(
+    PropTypes.shape({ speaker: PropTypes.string, text: PropTypes.string }),
+  ).isRequired,
+};
+
+function TooltipValue({ messages, value }) {
+  return (
+    <Box
+      component="span"
+      sx={{
+        display: "block",
+        maxWidth: 520,
+        maxHeight: "40vh",
+        overflowY: "auto",
+        overscrollBehavior: "contain",
+        fontSize: 12,
+        whiteSpace: "pre-wrap",
+      }}
+    >
+      {messages ? (
+        <TranscriptMessages messages={messages} />
+      ) : (
+        <Box
+          component="span"
+          sx={{ fontFamily: "monospace", wordBreak: "break-all" }}
+        >
+          {formatTooltipValue(value)}
+        </Box>
+      )}
+    </Box>
+  );
+}
+
+TooltipValue.propTypes = {
+  messages: PropTypes.array,
+  value: PropTypes.any,
+};
 
 // Priority for the Columns/Value display table. Dot-hierarchy keys
 // (call.transcript, agent.name, etc.) are matched by prefix so the
@@ -151,7 +233,7 @@ const COMMON_RESOLVER_KEYS = ["call.transcript", "call.agent_prompt"];
 // is only for the test panel preview.
 function splitChatTranscript(transcript) {
   if (!transcript || typeof transcript !== "string")
-    return { user: "", assistant: "" };
+    return { userLines: [], assistantLines: [] };
   const lines = transcript.split("\n");
   const userLines = [];
   const assistantLines = [];
@@ -161,7 +243,7 @@ function splitChatTranscript(transcript) {
     if (match[1].toLowerCase() === "user") userLines.push(match[2]);
     else assistantLines.push(match[2]);
   }
-  return { user: userLines.join("\n"), assistant: assistantLines.join("\n") };
+  return { userLines, assistantLines };
 }
 
 function sortEntries(entries) {
@@ -876,6 +958,7 @@ const SimulationTestMode = React.forwardRef(
           // rather than the map key.
           const sc = callData.scenario_columns;
           const scenarioIdsByPath = new Map();
+          const messagesByPath = new Map();
           const scenarioValuesById = new Map();
           if (sc && typeof sc === "object") {
             for (const [, col] of Object.entries(sc)) {
@@ -915,10 +998,11 @@ const SimulationTestMode = React.forwardRef(
             ["text", "chat", "prompt"].includes(callType.toLowerCase());
 
           if (isTextCall) {
-            let rawTranscript, user, assistant;
+            let rawTranscript, userLines, assistantLines;
             if (typeof callData.transcript === "string") {
               rawTranscript = callData.transcript;
-              ({ user, assistant } = splitChatTranscript(rawTranscript));
+              ({ userLines, assistantLines } =
+                splitChatTranscript(rawTranscript));
             } else {
               // Mirror getContentMessage: chat_messages → messages[0]; voice → content.
               const turns = (
@@ -939,18 +1023,28 @@ const SimulationTestMode = React.forwardRef(
               rawTranscript = turns
                 .map((r) => `${r.role}: ${r.content}`)
                 .join("\n");
-              user = turns
+              userLines = turns
                 .filter((r) => r.role === "user")
-                .map((r) => r.content)
-                .join("\n");
-              assistant = turns
+                .map((r) => r.content);
+              assistantLines = turns
                 .filter((r) => r.role === "assistant")
-                .map((r) => r.content)
-                .join("\n");
+                .map((r) => r.content);
+              messagesByPath.set(
+                "call.transcript",
+                turns.map((r) => ({ speaker: r.role, text: r.content })),
+              );
             }
             flat.call.transcript = rawTranscript;
-            flat.call.user_chat_transcript = user;
-            flat.call.assistant_chat_transcript = assistant;
+            flat.call.user_chat_transcript = userLines.join("\n");
+            flat.call.assistant_chat_transcript = assistantLines.join("\n");
+            messagesByPath.set(
+              "call.user_chat_transcript",
+              userLines.map((text) => ({ text })),
+            );
+            messagesByPath.set(
+              "call.assistant_chat_transcript",
+              assistantLines.map((text) => ({ text })),
+            );
           } else {
             // Voice sim: pull recordings from the serializer's
             // `recordings` dict / `audio_url`, with provider_call_data
@@ -959,21 +1053,27 @@ const SimulationTestMode = React.forwardRef(
             // Voice transcript arrives as an array of turn objects. Mirror
             // the BE eval-runtime shape (`agent: ...\ncustomer: ...`) so the
             // preview matches what the eval actually consumes.
+            const voiceTurns = Array.isArray(callData.transcript)
+              ? callData.transcript
+                  .filter(
+                    (r) =>
+                      r?.content?.trim() &&
+                      (r.speaker_role === "user" ||
+                        r.speaker_role === "assistant"),
+                  )
+                  .map((r) => ({
+                    speaker:
+                      r.speaker_role === "assistant" ? "agent" : "customer",
+                    text: r.content,
+                  }))
+              : null;
+            if (voiceTurns) messagesByPath.set("call.transcript", voiceTurns);
             flat.call.transcript =
               typeof callData.transcript === "string"
                 ? callData.transcript
-                : Array.isArray(callData.transcript)
-                  ? callData.transcript
-                      .filter(
-                        (r) =>
-                          r?.content?.trim() &&
-                          (r.speaker_role === "user" ||
-                            r.speaker_role === "assistant"),
-                      )
-                      .map(
-                        (r) =>
-                          `${r.speaker_role === "assistant" ? "agent" : "customer"}: ${r.content}`,
-                      )
+                : voiceTurns
+                  ? voiceTurns
+                      .map((turn) => `${turn.speaker}: ${turn.text}`)
                       .join("\n")
                   : "";
             flat.call.voice_recording =
@@ -1059,7 +1159,12 @@ const SimulationTestMode = React.forwardRef(
           }
 
           if (cancelled) return;
-          const entry = { detail: flat, scenarioIdsByPath, scenarioValuesById };
+          const entry = {
+            detail: flat,
+            scenarioIdsByPath,
+            scenarioValuesById,
+            messagesByPath,
+          };
           if (cacheKey) detailCacheRef.current.set(cacheKey, entry);
           setPreview(entry);
         } catch (requestError) {
@@ -1462,7 +1567,7 @@ const SimulationTestMode = React.forwardRef(
           display: "flex",
           flexDirection: "column",
           gap: 1.5,
-          height: "100%",
+          minHeight: "100%",
         }}
       >
         {/* Simulation (Run Test) selector */}
@@ -2045,6 +2150,11 @@ const SimulationTestMode = React.forwardRef(
                         val === "" ||
                         (isObj && Object.keys(val).length === 0) ||
                         (isArr && val.length === 0);
+                      const messages = valueMessages(
+                        key,
+                        val,
+                        preview?.messagesByPath,
+                      );
                       const isAudioUrl =
                         (key === "audio_url" ||
                           key === "recording_url" ||
@@ -2129,19 +2239,14 @@ const SimulationTestMode = React.forwardRef(
                             ) : (
                               <Tooltip
                                 title={
-                                  <Box
-                                    component="span"
-                                    sx={{
-                                      display: "block",
-                                      whiteSpace: "pre-wrap",
-                                      wordBreak: "break-all",
-                                      fontFamily: "monospace",
-                                      fontSize: 12,
-                                      maxWidth: 520,
-                                    }}
-                                  >
-                                    {formatTooltipValue(val)}
-                                  </Box>
+                                  expandedCols[key] ? (
+                                    ""
+                                  ) : (
+                                    <TooltipValue
+                                      messages={messages}
+                                      value={val}
+                                    />
+                                  )
                                 }
                                 placement="top-start"
                                 enterDelay={300}
@@ -2176,13 +2281,18 @@ const SimulationTestMode = React.forwardRef(
                                   slips through (e.g. an unflattened
                                   nested struct), JSON.stringify rather
                                   than falling back to "[object Object]". */}
-                                  {typeof val === "boolean"
-                                    ? String(val)
-                                    : typeof val === "string"
-                                      ? `"${val}"`
-                                      : val !== null && typeof val === "object"
-                                        ? JSON.stringify(val)
-                                        : String(val)}
+                                  {expandedCols[key] && messages ? (
+                                    <TranscriptMessages messages={messages} />
+                                  ) : typeof val === "boolean" ? (
+                                    String(val)
+                                  ) : typeof val === "string" ? (
+                                    `"${val}"`
+                                  ) : val !== null &&
+                                    typeof val === "object" ? (
+                                    JSON.stringify(val)
+                                  ) : (
+                                    String(val)
+                                  )}
                                 </Typography>
                               </Tooltip>
                             )}

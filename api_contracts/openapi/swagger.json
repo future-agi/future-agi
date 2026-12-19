@@ -113688,6 +113688,26 @@
                         "type": "string"
                     },
                     {
+                        "name": "tags",
+                        "in": "query",
+                        "description": "Only scenarios whose Tag is one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "tags_not",
+                        "in": "query",
+                        "description": "Only scenarios whose Tag is not one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
                         "name": "name",
                         "in": "query",
                         "description": "Only scenarios whose Scenario is one of these values.",
@@ -113701,6 +113721,36 @@
                         "name": "name_not",
                         "in": "query",
                         "description": "Only scenarios whose Scenario is not one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "name__contains",
+                        "in": "query",
+                        "description": "Only scenarios whose Scenario contains one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "name__not_contains",
+                        "in": "query",
+                        "description": "Only scenarios whose Scenario not contains one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "name__starts_with",
+                        "in": "query",
+                        "description": "Only scenarios whose Scenario starts with one of these values.",
                         "required": false,
                         "type": "array",
                         "items": {
@@ -113741,6 +113791,36 @@
                         "name": "instruction_not",
                         "in": "query",
                         "description": "Only scenarios whose Situation is not one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "instruction__contains",
+                        "in": "query",
+                        "description": "Only scenarios whose Situation contains one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "instruction__not_contains",
+                        "in": "query",
+                        "description": "Only scenarios whose Situation not contains one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "instruction__starts_with",
+                        "in": "query",
+                        "description": "Only scenarios whose Situation starts with one of these values.",
                         "required": false,
                         "type": "array",
                         "items": {
@@ -298224,7 +298304,8 @@
                     "title": "Stale",
                     "type": "boolean"
                 }
-            }
+            },
+            "x-nullable": true
         },
         "HarnessScenarioQualityReviewResult": {
             "required": [
@@ -302993,6 +303074,7 @@
                 "max_turns",
                 "max_lines",
                 "scenarios",
+                "scenario_names",
                 "arrival_overrides",
                 "provenance",
                 "removable",
@@ -303146,6 +303228,14 @@
                     "description": "Scenarios that include the actor.",
                     "type": "integer"
                 },
+                "scenario_names": {
+                    "description": "The keys of the scenarios that include the actor; `scenarios` counts them.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
                 "review_decision": {
                     "title": "Review decision",
                     "description": "The decision taken on the actor in the draft's change review; null when none holds.",
@@ -303171,6 +303261,7 @@
                     "type": "boolean"
                 },
                 "removal_blocked_by": {
+                    "description": "Why the actor cannot be removed. When it is in any scenario, the first reason says so.",
                     "type": "array",
                     "items": {
                         "type": "string",

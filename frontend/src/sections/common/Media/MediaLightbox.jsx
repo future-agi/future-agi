@@ -4,13 +4,7 @@
 // this layer (MUI Dialog) and focus returns to the opener. Copy URL.
 import React, { useEffect, useState } from "react";
 import PropTypes from "prop-types";
-import {
-  Box,
-  Button,
-  IconButton,
-  Stack,
-  Typography,
-} from "@mui/material";
+import { Box, Button, IconButton, Stack, Typography } from "@mui/material";
 import { ClosableDialog } from "src/components/custom-dialog";
 import Iconify from "src/components/iconify";
 import CopyButton from "src/sections/common/ux/CopyButton";
@@ -111,7 +105,13 @@ export default function MediaLightbox({ open, items, index = 0, onClose }) {
         direction="row"
         alignItems="center"
         gap={1}
-        sx={{ px: 2, py: 1, borderBottom: "1px solid", borderColor: "divider" }}
+        sx={{
+          pl: 2,
+          pr: 7,
+          py: 1,
+          borderBottom: "1px solid",
+          borderColor: "divider",
+        }}
       >
         <Typography
           typography="s1"
@@ -180,9 +180,6 @@ export default function MediaLightbox({ open, items, index = 0, onClose }) {
           </Button>
         ) : null}
         <CopyButton value={item.url} tooltip="Copy URL" />
-        <IconButton size="small" aria-label="Close" onClick={onClose}>
-          <Iconify icon="solar:close-linear" width={18} />
-        </IconButton>
       </Stack>
       <Stack
         direction="row"

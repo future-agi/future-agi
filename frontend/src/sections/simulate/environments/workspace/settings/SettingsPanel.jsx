@@ -16,6 +16,8 @@ import { useRenameEnvironment } from "src/api/simulate-environments/environments
 import { useUpdateWorkspaceProductionScenarios } from "src/api/simulate-environments/evidenceSources";
 import SectionCard from "../../components/SectionCard";
 import CopyField from "../../components/CopyField";
+import CopyButton from "src/sections/common/ux/CopyButton";
+import OverflowTooltip from "src/components/tooltip/OverflowTooltip";
 import { validateEnvName, MAX_ENV_NAME } from "../renameEnvironment";
 import { envVarGroups } from "./envVarGroups";
 import ViewerLock from "../../components/ViewerLock";
@@ -439,18 +441,45 @@ function EnvVarsBody({ loading, groups }) {
           >
             {v.key}
           </Typography>
-          <Typography
-            noWrap
-            sx={{
-              flex: 1,
-              minWidth: 0,
-              typography: "s1",
-              fontFamily: MONO,
-              color: "text.subtitle",
-            }}
-          >
-            {v.masked ? MASK : v.value}
-          </Typography>
+          {v.masked ? (
+            <Typography
+              noWrap
+              sx={{
+                flex: 1,
+                minWidth: 0,
+                typography: "s1",
+                fontFamily: MONO,
+                color: "text.subtitle",
+              }}
+            >
+              {MASK}
+            </Typography>
+          ) : (
+            <OverflowTooltip title={v.value}>
+              <Typography
+                noWrap
+                sx={{
+                  flex: 1,
+                  minWidth: 0,
+                  typography: "s1",
+                  fontFamily: MONO,
+                  color: "text.subtitle",
+                }}
+              >
+                {v.value}
+              </Typography>
+            </OverflowTooltip>
+          )}
+          {/* Same slot on every row so the kind tags line up; secrets have nothing to copy. */}
+          <Box sx={{ width: 28, flexShrink: 0, display: "flex" }}>
+            {!v.masked && (
+              <CopyButton
+                value={v.value}
+                tooltip={`Copy ${v.key}`}
+                iconSize={14}
+              />
+            )}
+          </Box>
           <KindTag label={v.kind} />
         </Stack>
       ))}

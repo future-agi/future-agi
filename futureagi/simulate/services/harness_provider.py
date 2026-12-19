@@ -7620,6 +7620,11 @@ class HostedHarnessProvider:
                 if is_environment and group_by == "batch"
                 else None
             ),
+            suites=(
+                _suite_names_by_key(job, all_filtered_keys)
+                if is_environment and group_by == "suite"
+                else None
+            ),
         )
         if is_environment:
             if lifecycle is not None:
@@ -9263,6 +9268,18 @@ def _effective_draft_must_pass(
     if view is not None:
         return bool(view.get("must_pass"))
     return bool(getattr(row, "draft_must_pass", False))
+
+
+def _suite_names_by_key(job, scenario_keys) -> dict[str, list[str]]:
+    """Named-suite names for each scenario key, for the suite grouping's totals."""
+    from simulate.selectors.harness_named_suites import page_named_suite_members
+
+    names: dict[str, list[str]] = {}
+    for member in page_named_suite_members(
+        environment=job, scenario_keys=scenario_keys
+    ):
+        names.setdefault(member.scenario_key, []).append(member.named_suite.name)
+    return names
 
 
 def _effective_lifecycle_views(
