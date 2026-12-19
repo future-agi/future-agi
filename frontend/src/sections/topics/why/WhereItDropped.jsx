@@ -402,22 +402,70 @@ KeptSplitPicker.propTypes = {
 };
 
 // "3 more splits: even": the other attributes the run scored that split
-// evenly, so the reader knows they were looked at.
-function MoreEven({ count }) {
+// evenly, so the reader knows they were looked at. As the design's line
+// does, it opens to name each one ("channel: even").
+function MoreEven({ count, names = [] }) {
+  const [open, setOpen] = useState(false);
+  const listId = useId();
   if (!count) return null;
+  const line = `${count} more split${count === 1 ? "" : "s"}: even`;
+  if (!names.length) {
+    return (
+      <Typography
+        variant="s3"
+        component="p"
+        data-testid="why-where-more-even"
+        sx={{ color: "text.tertiary", mt: 1 }}
+      >
+        {line}
+      </Typography>
+    );
+  }
   return (
-    <Typography
-      variant="s3"
-      component="p"
-      data-testid="why-where-more-even"
-      sx={{ color: "text.tertiary", mt: 1 }}
-    >
-      {`${count} more split${count === 1 ? "" : "s"}: even`}
-    </Typography>
+    <Box sx={{ mt: 1 }}>
+      <Button
+        size="small"
+        color="inherit"
+        aria-expanded={open}
+        aria-controls={listId}
+        onClick={() => setOpen((was) => !was)}
+        startIcon={
+          <Iconify
+            icon="solar:alt-arrow-down-linear"
+            width={14}
+            sx={{
+              transform: open ? "rotate(180deg)" : "none",
+              transition: "transform 0.15s",
+            }}
+          />
+        }
+        data-testid="why-where-more-even"
+        sx={{ color: "text.tertiary", px: 0.5 }}
+      >
+        {line}
+      </Button>
+      {open && (
+        <Box
+          component="ul"
+          id={listId}
+          data-testid="why-where-even-list"
+          sx={{ m: 0, mt: 0.5, pl: 3.5, color: "text.secondary" }}
+        >
+          {names.map((name) => (
+            <Typography key={name} component="li" variant="s3">
+              {name}: even
+            </Typography>
+          ))}
+        </Box>
+      )}
+    </Box>
   );
 }
 
-MoreEven.propTypes = { count: PropTypes.number };
+MoreEven.propTypes = {
+  count: PropTypes.number,
+  names: PropTypes.arrayOf(PropTypes.string),
+};
 
 // The section once there is a saved split to show. The picker stays in
 // place whatever is picked, so the focus returns to it after a pick.
@@ -522,7 +570,7 @@ function WhereSection({ model, explanation, projectId }) {
             body: (
               <>
                 <Rows model={model} request={explanation?.request} />
-                <MoreEven count={model.moreEven} />
+                <MoreEven count={model.moreEven} names={model.evenSplits} />
               </>
             ),
           };

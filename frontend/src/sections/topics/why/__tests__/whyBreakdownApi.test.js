@@ -1424,6 +1424,11 @@ describe("whereModel", () => {
     expect(segmentPlural("service_name")).toBe("services");
     expect(segmentPlural("attr:plans")).toBe("plans");
     expect(segmentPlural("attr: odd ")).toBe("values");
+    // In words, and made plural as English does.
+    expect(segmentPlural("attr:country")).toBe("countries");
+    expect(segmentPlural("attr:plan_tier")).toBe("plan tiers");
+    expect(segmentPlural("attr:day")).toBe("days");
+    expect(segmentPlural("attr:box")).toBe("boxes");
   });
 
   it("leaves out a split with one value, and says when there were none", () => {
@@ -1454,6 +1459,8 @@ describe("whereModel", () => {
     const where = whereModel(result);
     expect(where.options).toEqual(["attr:channel", "attr:plan"]);
     expect(where.moreEven).toBe(2);
+    // Named in words, as the opened line lists them.
+    expect(where.evenSplits).toEqual(["plan", "language"]);
     const picked = keptWhereModel(result, "attr:plan");
     expect(picked).toMatchObject({ key: "attr:plan", by: "plan" });
     expect(picked.answer).toBe("Even across plans · −31 overall");

@@ -2823,14 +2823,20 @@ const SPLIT_REASONS = {
 
 /**
  * The segment key's values in words, for "Even across …": "services", an
- * attribute's own name made plural ("channels"), or "values" for a name
- * that cannot be written plainly.
+ * attribute's own name in words and made plural ("channels", "plan tiers",
+ * "countries"), or "values" for a name that cannot be written plainly.
  */
 export function segmentPlural(key) {
   if (key === SERVICE_NAME) return "services";
   const word = segmentWord(key);
   if (!word || word.startsWith("Attribute ")) return "values";
-  return /s$/i.test(word) ? word : `${word}s`;
+  // An attribute's key in words: "plan_tier" reads "plan tier".
+  const words = word.replace(/[_.]+/g, " ").replace(/\s+/g, " ").trim();
+  if (!words) return "values";
+  if (/s$/i.test(words)) return words;
+  if (/[^aeiou]y$/i.test(words)) return `${words.slice(0, -1)}ies`;
+  if (/(x|z|ch|sh)$/i.test(words)) return `${words}es`;
+  return `${words}s`;
 }
 
 /** The segment key in words: "service", or the attribute's own name. */
@@ -2953,6 +2959,10 @@ export function whereModel(result, saved = result?.decompose) {
     even,
     unit,
     moreEven: scored.filter((item) => item.even === true).length,
+    // Which they are, in words, as the opened list names them.
+    evenSplits: scored
+      .filter((item) => item.even === true)
+      .map((item) => segmentWord(item.key) || item.key),
     options: [key, ...scored.map((item) => item.key)].filter(
       (option) => option === key || isRow(splits[option]),
     ),

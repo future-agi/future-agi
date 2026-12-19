@@ -1713,8 +1713,14 @@ describe("A topic's filters and groups", () => {
       },
     });
     renderPage();
-    expect(screen.getByTestId("why-where-more-even")).toHaveTextContent(
-      /^1 more split: even$/,
+    const more = screen.getByTestId("why-where-more-even");
+    expect(more).toHaveTextContent(/^1 more split: even$/);
+    // It opens to name each even split, as the design's line does.
+    expect(more).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(more);
+    expect(more).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByTestId("why-where-even-list")).toHaveTextContent(
+      "plan: even",
     );
     fireEvent.click(screen.getByTestId("why-where-kept-picker"));
     fireEvent.click(screen.getByRole("menuitem", { name: "plan" }));
