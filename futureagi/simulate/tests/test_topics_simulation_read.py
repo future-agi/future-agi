@@ -51,7 +51,9 @@ def project(environment):
 
 def _sorted_into(project, topic, sessions):
     for session in sessions:
-        fact = store.upsert_fact(project, "sessions", session, started_at=timezone.now())
+        fact = store.upsert_fact(
+            project, "sessions", session, started_at=timezone.now()
+        )
         store.assign(
             project,
             topic.lens,
