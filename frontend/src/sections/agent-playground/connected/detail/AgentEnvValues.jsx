@@ -1,13 +1,12 @@
 import PropTypes from "prop-types";
 import React, { useMemo, useRef, useState } from "react";
 import { useSnackbar } from "notistack";
-import { Link as RouterLink, useOutletContext } from "react-router-dom";
+import { useOutletContext } from "react-router-dom";
 import {
   Alert,
   Box,
   Button,
   IconButton,
-  Link,
   Stack,
   TextField,
   Typography,
@@ -18,6 +17,7 @@ import { useAgentDefinitionVersions } from "src/api/agent-definition/agent-defin
 import {
   pollWhileChecking,
   toVersion,
+  useAgentVersion,
   useAgentVersionValues,
   useChangeVersion,
 } from "src/api/agents/agentDetail";
@@ -28,7 +28,6 @@ import { HintLine } from "src/sections/simulate/environments/buildDrawer/forms/f
 import { choiceNeededText } from "src/sections/agent-playground/connect/envChoices";
 import { LineSkeleton } from "./bits";
 import { MONO } from "./format";
-import { agentDetailPath } from "./agentDetailTabs";
 import {
   changeBody,
   draftEmpty,
@@ -70,14 +69,22 @@ const monoInputSx = {
 
 const noteSx = { typography: "s2", color: "text.secondary" };
 
-function useDraft(agentId) {
+function useDraft(agentId, versionId) {
   const page = useOutletContext();
   const own = useState(null);
   const [held, setHeld] = page?.valuesDraft ?? own;
-  const of = (one) => (one?.agentId === agentId ? one.draft : emptyDraft());
+  const of = (one) =>
+    one?.agentId === agentId && one?.versionId === versionId
+      ? one.draft
+      : emptyDraft();
   return [
     of(held),
-    (change) => setHeld((current) => ({ agentId, draft: change(of(current)) })),
+    (change) =>
+      setHeld((current) => ({
+        agentId,
+        versionId,
+        draft: change(of(current)),
+      })),
   ];
 }
 
@@ -496,9 +503,14 @@ export default function AgentEnvValues({ agentId, agent, versionId, canEdit }) {
     : newest?.label ?? "the newest version";
   const shownId = versionId ?? baseId;
   const onBase = !!shownId && shownId === baseId;
+  const listed = recent.find((v) => v.id === shownId) ?? null;
+  const older = useAgentVersion(agentId, onBase || listed ? null : shownId);
+  const shownVersion = listed ?? older.data ?? null;
+  const shownLabel = onBase ? baseLabel : shownVersion?.label ?? "this version";
+  const promotes = !productionId || shownId === productionId;
   const values = useAgentVersionValues(agentId, shownId);
   const checking = recent.find((v) => v.check === "pending") ?? null;
-  const [draft, setDraft] = useDraft(agentId);
+  const [draft, setDraft] = useDraft(agentId, versionId ?? null);
   const [pasting, setPasting] = useState(false);
   const [note, setNote] = useState(null);
   const [saveError, setSaveError] = useState(null);
@@ -509,8 +521,10 @@ export default function AgentEnvValues({ agentId, agent, versionId, canEdit }) {
   const loading =
     !agent || values.isLoading || (!productionId && versions.isLoading);
   const failed = values.isError && !values.data;
-  const editable = canEdit && !managed && onBase && !loading && !failed;
-  const toUpdate = onBase ? valuesToUpdate(newest) : [];
+  const editable = canEdit && !managed && !!shownId && !loading && !failed;
+  const toUpdate = onBase
+    ? valuesToUpdate(newest)
+    : valuesToUpdate(shownVersion);
   const madeByEnvironment = values.data?.madeByEnvironment ?? [];
   const requiredChoices = values.data?.requiredChoices ?? [];
   const missingRequiredChoices = values.data?.missingRequiredChoices ?? [];
@@ -570,7 +584,7 @@ export default function AgentEnvValues({ agentId, agent, versionId, canEdit }) {
     const saved = draft;
     setSaveError(null);
     setRejected(null);
-    change.mutate(changeBody(saved), {
+    change.mutate(changeBody(saved, onBase ? undefined : shownId), {
       onSuccess: (data) => {
         setDraft((current) => withoutSaved(current, saved));
         setNote(null);
@@ -673,18 +687,7 @@ export default function AgentEnvValues({ agentId, agent, versionId, canEdit }) {
       )}
       {!loading && shownId && !onBase && (
         <Typography sx={{ ...noteSx, mb: 1 }}>
-          {"Values are changed on "}
-          <Link
-            component={RouterLink}
-            to={`${agentDetailPath(agentId, "definition")}${
-              baseId === productionId ? "" : `?v=${baseId}`
-            }`}
-            underline="hover"
-            sx={{ fontWeight: 500 }}
-          >
-            {baseLabel}
-          </Link>
-          {", the version a new one starts from."}
+          {`Saving changes here makes a new version from ${shownLabel} with these values.`}
         </Typography>
       )}
       {values.isError && (
@@ -754,7 +757,7 @@ export default function AgentEnvValues({ agentId, agent, versionId, canEdit }) {
               row={row}
               draft={editable ? draft : emptyDraft()}
               editable={editable}
-              checkLabel={newest?.label ?? "the last"}
+              checkLabel={(onBase ? newest : shownVersion)?.label ?? "the last"}
               setDraft={setDraft}
               rejected={editable && stillRejected(rejected, draft, row.name)}
             />
@@ -802,9 +805,10 @@ export default function AgentEnvValues({ agentId, agent, versionId, canEdit }) {
               </Typography>
             ))}
             <Typography sx={noteSx}>
-              Saving makes a new version from {baseLabel}, and it is checked.
-              Once its check passes it becomes the production version, and the
-              environments that follow production move to it.
+              Saving makes a new version from {shownLabel}, and it is checked.
+              {promotes
+                ? " Once its check passes it becomes the production version, and the environments that follow production move to it."
+                : ` Production stays on ${baseLabel}: once the check passes, the environments are offered the new version, and it becomes production only when you set it as production.`}
               {summary.namesChange
                 ? " A name added or removed: each environment is prepared again before its next run."
                 : ""}

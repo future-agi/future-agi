@@ -9,6 +9,7 @@ from unittest.mock import MagicMock, patch
 from uuid import UUID, uuid4
 
 from simulate.selectors import agent_fix_verify as mod
+from simulate.selectors.agent_fix import SplitHistory
 
 
 @dataclass(frozen=True)
@@ -27,25 +28,19 @@ class _StubHeldBack:
     locked_version_id: UUID | None = None
 
 
-@dataclass(frozen=True)
-class _StubSplitHistory:
-    carried: frozenset[str] = frozenset()
-    searched: frozenset[str] = frozenset()
-
-
 def _run_compute_verify_split(
     source_run: Any,
     *,
     ran: list[_StubScenarioResult],
     locked_version: Any = None,
     preview_held_back_val: Any = None,
-    split_history: _StubSplitHistory | None = None,
+    split_history: SplitHistory | None = None,
     prior_held_back: list[str] | None = None,
     held_back_keys_fn: Any = None,
     pick_held_back_fn: Any = None,
     min_failing_cases: int = 4,
 ) -> tuple[Any, dict[str, MagicMock]]:
-    history = split_history or _StubSplitHistory()
+    history = split_history or SplitHistory()
     mocks: dict[str, MagicMock] = {
         "scenario_results": MagicMock(return_value=ran),
         "run_locked_version": MagicMock(return_value=locked_version),
@@ -170,7 +165,7 @@ def test_unlocked_verify_split_excludes_epoch_searched_keys_and_falls_back_when_
         seen_keys=("k2",),
         read_keys=("k3",),
     )
-    history = _StubSplitHistory(searched=frozenset({"k1"}))
+    history = SplitHistory(searched=frozenset({"k1"}))
     captured: list[tuple[str, list[str]]] = []
 
     def fake_pick(seed: str, keys: list[str]) -> list[str]:
@@ -215,8 +210,8 @@ def test_unlocked_verify_split_fallback_arms_exclude_seen_and_read_keys() -> Non
         seen_keys=("k2",),
         read_keys=("k3",),
     )
-    history = _StubSplitHistory(
-        carried=frozenset({"k2", "k5"}),
+    history = SplitHistory(
+        held=frozenset({"k2", "k5"}),
         searched=frozenset({"k1"}),
     )
     seen_args: list[tuple[list[str], frozenset[str], frozenset[str]]] = []
@@ -279,7 +274,7 @@ def test_unlocked_verify_split_reuses_prior_verify_held_back_across_attempts() -
         source_run,
         ran=ran,
         preview_held_back_val=chosen,
-        split_history=_StubSplitHistory(),
+        split_history=SplitHistory(),
         prior_held_back=None,
     )
     assert first_split.held_back_keys == ["k2", "k4"]
@@ -290,7 +285,7 @@ def test_unlocked_verify_split_reuses_prior_verify_held_back_across_attempts() -
         source_run,
         ran=ran,
         preview_held_back_val=chosen,
-        split_history=_StubSplitHistory(searched=frozenset({"k2"})),
+        split_history=SplitHistory(searched=frozenset({"k2"})),
         prior_held_back=first_split.held_back_keys,
     )
 
@@ -351,8 +346,8 @@ def test_unlocked_verify_split_without_suite_held_back_uses_env_history_and_seed
         _StubScenarioResult("k3", ("passed", "passed", "failed"), ["g1"]),
         _StubScenarioResult("k4", ("passed", "passed", "failed"), ["g1"]),
     ]
-    history = _StubSplitHistory(
-        carried=frozenset({"k4"}),
+    history = SplitHistory(
+        held=frozenset({"k4"}),
         searched=frozenset({"k1", "k2"}),
     )
 
@@ -384,7 +379,7 @@ def test_unlocked_fallback_pick_held_back_uses_env_seed_and_excludes_searched() 
         _StubScenarioResult("k3", ("passed", "passed", "failed"), ["g1"]),
         _StubScenarioResult("k4", ("passed", "passed", "failed"), ["g1"]),
     ]
-    history = _StubSplitHistory(searched=frozenset({"k1"}))
+    history = SplitHistory(searched=frozenset({"k1"}))
     captured: list[tuple[str, list[str]]] = []
 
     def fake_pick(seed: str, keys: list[str]) -> list[str]:

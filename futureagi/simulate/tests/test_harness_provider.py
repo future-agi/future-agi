@@ -3917,6 +3917,33 @@ def test_source_upload_rejects_a_lone_archive(user):
     assert "archives are not supported" in response.json()["detail"]
 
 
+def test_source_upload_reports_the_request_limit_including_framing():
+    limit = (
+        harness_provider._SOURCE_UPLOAD_MAX_BYTES
+        + harness_provider._SOURCE_UPLOAD_FRAMING_BYTES
+    )
+    request = SimpleNamespace(META={"CONTENT_LENGTH": str(limit)})
+    assert harness_provider._oversized_upload(request) is None
+
+    request.META["CONTENT_LENGTH"] = str(limit + 1)
+    response = harness_provider._oversized_upload(request)
+    assert response is not None
+    assert response.status_code == 413
+    assert response.data["detail"] == (
+        f"source upload request may not exceed {limit // (1024 * 1024)} MiB"
+    )
+
+
+def test_source_upload_reports_the_configured_field_limit(rf, settings):
+    settings.DATA_UPLOAD_MAX_MEMORY_SIZE = 64
+    request = rf.post("/simulate/api/harness-jobs/sources/", {"paths": "x" * 65})
+
+    response = harness_provider._unparsable_upload(request)
+    assert response is not None
+    assert response.status_code == 413
+    assert response.data["detail"] == "source upload fields may not exceed 64 bytes"
+
+
 _SOURCE_STORES = [
     ("hosted", "simulate.services.hosted_harness_gateway.store_source_archive"),
     ("sandbox", "simulate.services.harness_sandbox.HarnessSandboxClient.upload_source"),

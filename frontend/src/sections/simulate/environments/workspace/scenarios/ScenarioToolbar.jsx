@@ -203,10 +203,6 @@ export default function ScenarioToolbar({
                       "& .MuiMenuItem-root": {
                         minHeight: 32,
                         typography: "s1",
-                        gap: 0.5,
-                      },
-                      "& .MuiMenuItem-root .MuiListItemIcon-root": {
-                        minWidth: 24,
                       },
                     },
                   },
@@ -241,7 +237,7 @@ export default function ScenarioToolbar({
                       >
                         <Iconify
                           icon={groupingIcon(grouping.value)}
-                          width={14}
+                          width={16}
                         />
                       </ListItemIcon>
                       <ListItemText primary={label} />

@@ -371,3 +371,345 @@ class TestSandboxKeyRetirementAndRetryBehavior:
             retire_mock.assert_not_called()
             callbacks[0]()
             retire_mock.assert_called_once_with("job-uuid-456")
+
+
+class TestFallbackReadingModelTokenRetirement:
+    """Regression tests proving fallback reading-model tokens are retired at hosted job end."""
+
+    @staticmethod
+    def _mint_and_remember(
+        run_id: str,
+        *,
+        organization_id: str = "7d1f6c1e-0000-4000-8000-000000000101",
+    ) -> str:
+        from simulate.services import reading_model_credentials
+
+        token, _expires_at = reading_model_credentials.mint(
+            organization_id=organization_id,
+            models=("vertex_ai/gemini-3.7-flash",),
+            run_seconds=600,
+            label=run_id,
+        )
+        reading_model_credentials.remember_run_token(run_id, token, 600)
+        return token
+
+    def test_retires_job_and_author_fallback_tokens_without_affecting_active_runs(
+        self,
+    ) -> None:
+        from simulate.services import reading_model_credentials
+        from simulate.services.hosted_harness import HostedHarnessError
+        from simulate.services.hosted_harness_key_retirement import (
+            retire_job_sandbox_keys,
+        )
+
+        job_id = "retire-fallback-01"
+        active_job_id = "active-fallback-02"
+        chat_conv_id = "active-chat-03"
+
+        job_token = self._mint_and_remember(f"job-{job_id}")
+        author_token = self._mint_and_remember(f"author-{job_id}")
+        active_job_token = self._mint_and_remember(f"job-{active_job_id}")
+        chat_token = self._mint_and_remember(f"chat-{chat_conv_id}")
+
+        try:
+            assert (
+                reading_model_credentials.authorize(job_token).label == f"job-{job_id}"
+            )
+            assert (
+                reading_model_credentials.authorize(author_token).label
+                == f"author-{job_id}"
+            )
+
+            failed = retire_job_sandbox_keys(job_id)
+
+            assert failed == []
+            for revoked_token, run_id in (
+                (job_token, f"job-{job_id}"),
+                (author_token, f"author-{job_id}"),
+            ):
+                with pytest.raises(HostedHarnessError) as exc_info:
+                    reading_model_credentials.authorize(revoked_token)
+                assert exc_info.value.status_code == 401
+                assert reading_model_credentials._peek_run_token(run_id) is None
+
+            # Active sibling jobs and chat conversations keep their live tokens.
+            assert (
+                reading_model_credentials.authorize(active_job_token).label
+                == f"job-{active_job_id}"
+            )
+            assert (
+                reading_model_credentials.authorize(chat_token).label
+                == f"chat-{chat_conv_id}"
+            )
+        finally:
+            reading_model_credentials.revoke_run_token(f"job-{active_job_id}")
+            reading_model_credentials.revoke_run_token(f"chat-{chat_conv_id}")
+
+    def test_repeated_retirement_and_already_revoked_or_missing_tokens_are_idempotent(
+        self,
+    ) -> None:
+        from simulate.services import reading_model_credentials
+        from simulate.services.hosted_harness import HostedHarnessError
+        from simulate.services.hosted_harness_key_retirement import (
+            retire_job_sandbox_keys,
+        )
+
+        # Missing token is a clean no-op.
+        assert retire_job_sandbox_keys("never-minted-job") == []
+
+        # Repeated retirement after a token was minted is idempotent.
+        job_id = "repeat-retire-01"
+        token = self._mint_and_remember(f"job-{job_id}")
+        assert retire_job_sandbox_keys(job_id) == []
+        with pytest.raises(HostedHarnessError) as exc_info:
+            reading_model_credentials.authorize(token)
+        assert exc_info.value.status_code == 401
+        assert retire_job_sandbox_keys(job_id) == []
+
+        # Already-revoked token whose run mapping still lingers is cleaned up safely.
+        already_id = "already-revoked-02"
+        already_token = self._mint_and_remember(f"job-{already_id}")
+        reading_model_credentials.revoke(already_token)
+        assert (
+            reading_model_credentials._peek_run_token(f"job-{already_id}")
+            == already_token
+        )
+        assert retire_job_sandbox_keys(already_id) == []
+        assert reading_model_credentials._peek_run_token(f"job-{already_id}") is None
+
+    def test_retires_cross_worker_cached_token_and_stale_in_memory_token(self) -> None:
+        from simulate.services import reading_model_credentials
+        from simulate.services.hosted_harness import HostedHarnessError
+        from simulate.services.hosted_harness_key_retirement import (
+            retire_job_sandbox_keys,
+        )
+
+        # Cross-worker: remembered in shared cache, absent from this worker's in-memory map.
+        cross_id = "cross-worker-01"
+        cross_token = self._mint_and_remember(f"job-{cross_id}")
+        with reading_model_credentials._ACTIVE_RUN_TOKENS_LOCK:
+            reading_model_credentials._ACTIVE_RUN_TOKENS.pop(f"job-{cross_id}", None)
+
+        assert retire_job_sandbox_keys(cross_id) == []
+        with pytest.raises(HostedHarnessError) as exc_info:
+            reading_model_credentials.authorize(cross_token)
+        assert exc_info.value.status_code == 401
+        assert reading_model_credentials._peek_run_token(f"job-{cross_id}") is None
+
+        # Stale local in-memory token alongside a newer token in shared cache.
+        stale_id = "stale-local-02"
+        stale_token = self._mint_and_remember(f"job-{stale_id}")
+        newer_token = self._mint_and_remember(f"job-{stale_id}")
+        with reading_model_credentials._ACTIVE_RUN_TOKENS_LOCK:
+            reading_model_credentials._ACTIVE_RUN_TOKENS[f"job-{stale_id}"] = (
+                stale_token
+            )
+
+        assert retire_job_sandbox_keys(stale_id) == []
+        for token in (stale_token, newer_token):
+            with pytest.raises(HostedHarnessError) as exc_info:
+                reading_model_credentials.authorize(token)
+            assert exc_info.value.status_code == 401
+        assert reading_model_credentials._peek_run_token(f"job-{stale_id}") is None
+
+    def test_ephemeral_key_and_reading_token_retirement_isolate_each_other_errors(
+        self,
+    ) -> None:
+        from simulate.services import reading_model_credentials
+        from simulate.services.hosted_harness import HostedHarnessError
+        from simulate.services.hosted_harness_key_retirement import (
+            retire_job_sandbox_keys,
+        )
+
+        # Ephemeral revoke failure still retires the fallback reading-model token.
+        job_id = "isolated-error-01"
+        token = self._mint_and_remember(f"job-{job_id}")
+        fake_ephemeral = SimpleNamespace(
+            _peek_key_id=lambda run_id: (
+                "key-fail-1" if run_id == f"job-{job_id}" else None
+            ),
+            revoke_ephemeral_sandbox_key=MagicMock(
+                side_effect=RuntimeError("gateway down")
+            ),
+        )
+        fake_tasks = SimpleNamespace(
+            schedule_sandbox_key_revoke_retry=MagicMock(return_value=True)
+        )
+        with patch.dict(
+            "sys.modules",
+            {
+                "simulate.services.sandbox_ephemeral_key": fake_ephemeral,
+                "simulate.tasks.hosted_harness_key_retirement": fake_tasks,
+            },
+        ):
+            failed = retire_job_sandbox_keys(job_id)
+
+        assert failed == [f"job-{job_id}"]
+        fake_tasks.schedule_sandbox_key_revoke_retry.assert_called_once_with(
+            job_id, f"job-{job_id}", "key-fail-1"
+        )
+        with pytest.raises(HostedHarnessError) as exc_info:
+            reading_model_credentials.authorize(token)
+        assert exc_info.value.status_code == 401
+
+        # Reading-model peek/revoke error does not raise or block ephemeral key revoke.
+        job_id_2 = "isolated-error-02"
+        revoke_ephemeral = MagicMock(return_value=True)
+        fake_ephemeral_ok = SimpleNamespace(
+            _peek_key_id=lambda run_id: (
+                "key-ok-2" if run_id == f"job-{job_id_2}" else None
+            ),
+            revoke_ephemeral_sandbox_key=revoke_ephemeral,
+        )
+        with (
+            patch.dict(
+                "sys.modules",
+                {
+                    "simulate.services.sandbox_ephemeral_key": fake_ephemeral_ok,
+                    "simulate.tasks.hosted_harness_key_retirement": fake_tasks,
+                },
+            ),
+            patch.object(
+                reading_model_credentials,
+                "_peek_run_token",
+                side_effect=RuntimeError("cache unreachable"),
+            ),
+        ):
+            failed_2 = retire_job_sandbox_keys(job_id_2)
+
+        assert failed_2 == []
+        revoke_ephemeral.assert_called_once_with(f"job-{job_id_2}", key_id="key-ok-2")
+
+    @pytest.mark.django_db(transaction=True)
+    @pytest.mark.parametrize("outcome", ["success", "failure", "cancel"])
+    def test_hosted_job_end_revokes_fallback_reading_model_tokens_in_postgres_and_redis(
+        self,
+        organization,
+        outcome: str,
+    ) -> None:
+        import os
+        import uuid
+
+        from django.core.cache import cache
+        from django.test import override_settings
+
+        from simulate.models import HostedHarnessJob
+        from simulate.services import reading_model_credentials
+        from simulate.services.hosted_harness import (
+            HostedHarnessError,
+            create_hosted_job,
+            fail_unscheduled,
+            record_cleanup,
+            register_attempt,
+            request_cancellation,
+        )
+        from simulate.services.hosted_harness_key_retirement import (
+            retire_job_sandbox_keys,
+        )
+        from simulate.tests.hosted_job_payloads import hosted_job_payload
+
+        redis_url = os.environ.get("REDIS_URL", "redis://localhost:6379/0")
+        redis_caches = {
+            "default": {
+                "BACKEND": "django_redis.cache.RedisCache",
+                "LOCATION": redis_url,
+                "KEY_PREFIX": f"retire-rd-{uuid.uuid4().hex[:8]}",
+                "OPTIONS": {"CLIENT_CLASS": "django_redis.client.DefaultClient"},
+            }
+        }
+
+        with override_settings(CACHES=redis_caches):
+            try:
+                payload = hosted_job_payload()
+                payload["metadata"] = {"design": True}
+                job, _ = create_hosted_job(
+                    organization,
+                    payload,
+                    idempotency_key=f"retire-fallback-{outcome}-{uuid.uuid4().hex[:8]}",
+                )
+                active_job, _ = create_hosted_job(
+                    organization,
+                    payload,
+                    idempotency_key=f"active-fallback-{outcome}-{uuid.uuid4().hex[:8]}",
+                )
+
+                job_token = self._mint_and_remember(
+                    f"job-{job.id}", organization_id=str(organization.id)
+                )
+                author_token = self._mint_and_remember(
+                    f"author-{job.id}", organization_id=str(organization.id)
+                )
+                active_token = self._mint_and_remember(
+                    f"job-{active_job.id}", organization_id=str(organization.id)
+                )
+
+                # Clear local in-memory state so retirement must resolve tokens via Redis.
+                with reading_model_credentials._ACTIVE_RUN_TOKENS_LOCK:
+                    reading_model_credentials._ACTIVE_RUN_TOKENS.pop(
+                        f"job-{job.id}", None
+                    )
+                    reading_model_credentials._ACTIVE_RUN_TOKENS.pop(
+                        f"author-{job.id}", None
+                    )
+
+                assert reading_model_credentials.authorize(
+                    job_token
+                ).organization_id == str(organization.id)
+                assert reading_model_credentials.authorize(
+                    author_token
+                ).organization_id == str(organization.id)
+
+                if outcome == "success":
+                    attempt = register_attempt(
+                        job.id,
+                        endpoint_base_url="https://platform.example.test",
+                        provider_ref="sbx-done",
+                    ).attempt
+                    attempt.terminal_stage = "completed"
+                    attempt.save(update_fields=["terminal_stage", "updated_at"])
+                    settled = record_cleanup(
+                        attempt.id,
+                        provider_ref=attempt.provider_ref or "sbx-done",
+                        verified_absent=True,
+                    )
+                    assert settled.state == HostedHarnessJob.State.COMPLETED
+                elif outcome == "failure":
+                    ended_at = fail_unscheduled(job, "scheduler unavailable")
+                    assert ended_at is not None
+                    job.refresh_from_db()
+                    assert job.state == HostedHarnessJob.State.FAILED
+                else:
+                    attempt = register_attempt(
+                        job.id,
+                        endpoint_base_url="https://platform.example.test",
+                        provider_ref="sbx-cancel",
+                    ).attempt
+                    canceling = request_cancellation(job, reason="user_canceled")
+                    assert canceling.state == HostedHarnessJob.State.CLEANING_UP
+                    canceled = record_cleanup(
+                        attempt.id,
+                        provider_ref=attempt.provider_ref or "sbx-cancel",
+                        verified_absent=True,
+                    )
+                    assert canceled.state == HostedHarnessJob.State.CANCELED
+
+                # Both execution and authoring fallback tokens must be revoked in Redis on commit.
+                for revoked_token, run_id in (
+                    (job_token, f"job-{job.id}"),
+                    (author_token, f"author-{job.id}"),
+                ):
+                    with pytest.raises(HostedHarnessError) as exc_info:
+                        reading_model_credentials.authorize(revoked_token)
+                    assert exc_info.value.status_code == 401
+                    assert reading_model_credentials._peek_run_token(run_id) is None
+
+                # Concurrent active job token stays valid in Redis.
+                assert reading_model_credentials.authorize(
+                    active_token
+                ).organization_id == str(organization.id)
+
+                # Repeated retirement is an idempotent no-op.
+                assert retire_job_sandbox_keys(job.id) == []
+            finally:
+                reading_model_credentials.revoke_run_token(f"job-{active_job.id}")
+                cache.delete_pattern("*")

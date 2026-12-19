@@ -45,6 +45,7 @@ import { useGatewayContext } from "../context/useGatewayContext";
 import { snippetBaseUrl } from "../utils/snippetBaseUrl";
 import { useGatewayAdmin } from "../hooks/useGatewayAdmin";
 import { useMCPStatus } from "../mcp/hooks/useMCPConfig";
+import { useMCPOAuthServerMetadata } from "../mcp/hooks/useMCPOAuthServerMetadata";
 import { usePendingApprovalCount } from "../mcp/hooks/usePendingApprovalCount";
 import {
   InnerPillSwitch,
@@ -535,6 +536,14 @@ export default function IntegrationsSection() {
     isPending: statusPending,
     isError: statusError,
   } = statusRead;
+  // Client OAuth for MCP clients (the same flag the MCP > Clients tab reads).
+  // Unknown or unreadable status counts as off, so the dialog never offers an
+  // OAuth sign-in the gateway will refuse.
+  const universalMcpClientOAuth =
+    !statusError && mcpStatus?.features?.client_oauth === true;
+  const universalMcpOAuthMetadataQuery = useMCPOAuthServerMetadata({
+    enabled: universalMcpOpen && universalMcpClientOAuth,
+  });
   const pendingApprovals = usePendingApprovalCount(
     gatewayId,
     Boolean(gatewayId) && !statusError && mcpStatus?.features?.approvals === true,
@@ -2290,6 +2299,11 @@ export default function IntegrationsSection() {
         workspaceCount={connectedSummary.workspaceCount}
         personalTools={connectedSummary.personalTools}
         workspaceTools={connectedSummary.workspaceTools}
+        clientOAuthEnabled={universalMcpClientOAuth}
+        oauthMetadata={universalMcpOAuthMetadataQuery.data || null}
+        oauthMetadataLoading={
+          universalMcpClientOAuth && universalMcpOAuthMetadataQuery.isPending
+        }
       />
     </GatewayPageFrame>
   );

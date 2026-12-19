@@ -1127,20 +1127,19 @@
     },
     {
       "path": "futureagi/agentic_eval/core/embeddings/embedding_manager.py",
-      "before_sha256": "e549ccb4296d81c6f20d2f59de3daa13a8e1a66f15538fe18530e1d57897b0f0",
-      "after_sha256": "02049f5837c7f5447c49f47e6266aac6dd5818c5a7b8188a0ea7f901b163ef7f",
+      "before_sha256": "02049f5837c7f5447c49f47e6266aac6dd5818c5a7b8188a0ea7f901b163ef7f",
+      "after_sha256": "c79cdfcb194b090e6524bdacb1fe53fc667373558600a06b1eee4aa89d668a52",
       "declaration": {
         "schema_version": 1,
         "risk_classes": [
-          "clickhouse_change",
-          "clickhouse_mutation"
+          "clickhouse_change"
         ],
         "tables": [
           "clickhouse:syn"
         ],
-        "mitigation": "delete_kb_chunks adds one ALTER TABLE syn DELETE mutation, run only when a user deletes a whole knowledge base (remove_kb_files). It is scoped by eval_id (the KB id) and organization_id with both values bound as query parameters, the same mutation kind the existing per-file delete_chunks already issues on syn. Asynchronous (no mutations_sync): ClickHouse rewrites the parts holding that KB's chunks in the background. No schema change, no upgrade-time statement, no backfill; a missing table is a logged no-op. The other three statements are unchanged; the only other edit is a structured log event.",
+        "mitigation": "No ClickHouse statement, schema, or query is added, removed, or modified: all three existing ALTER TABLE statements on syn (soft-delete UPDATE deleted = 1, per-file DELETE WHERE in delete_chunks, and KB-wide DELETE WHERE in delete_kb_chunks) are byte-identical and only shifted up 5 lines. The only code change is that EmbeddingManager.close() no longer iterates over django.db.connections.all() to close Django database connections and instead closes only self.db_client. No stored data or ClickHouse behavior changes; rollback is code-only.",
         "reviewer": "nik13",
-        "review": "https://github.com/future-agi/future-agi/pull/12384#discussion_r4959817372",
+        "review": "https://github.com/future-agi/future-agi/pull/12082#discussion_r4986738413",
         "large_volume_rehearsal": true
       }
     },
@@ -1296,8 +1295,8 @@
     },
     {
       "path": "futureagi/tracer/services/clickhouse/v2/retention.py",
-      "before_sha256": null,
-      "after_sha256": "1ea147e0e41d4b27437347f0b6aaf2b3a9fd9b007a6eff7d947d56b11fc86524",
+      "before_sha256": "1ea147e0e41d4b27437347f0b6aaf2b3a9fd9b007a6eff7d947d56b11fc86524",
+      "after_sha256": "72e94abe356794bfc83c68ad60bdecc9df1a0ac873cb5f586140f331ee6e3509",
       "declaration": {
         "schema_version": 1,
         "risk_classes": [
@@ -1313,8 +1312,8 @@
           "clickhouse:dashboard_attr_rollup",
           "clickhouse:spans_v2_dead_letter"
         ],
-        "mitigation": "Destructive and irreversible by design; manual operator tool only. manage.py ch_trace_retention is a dry run unless --apply; no update step, migration, schedule or entrypoint runs it, and TRACE_RETENTION_DAYS defaults to 0, so --apply plans nothing on self-hosted. Per-org policy mode (plan window, active contract only lengthens it, plus TRACE_RETENTION_GRACE_DAYS, default 90) applies only when the cloud retention app is installed. Statements: ALTER TABLE <t> DROP PARTITION ID when every project in the partition has expired (metadata-only, no part rewrite; the project set is re-read first; max_partition_size_to_drop=0 on this query only), else ALTER TABLE <t> DELETE IN PARTITION ID ... WHERE bound project ids and UTC cutoffs, a classic mutation that rewrites only that partition's parts. Table and column names come only from the TABLES constant; partition ids are regex-checked against each table's UTC day/month key. Before each action: refuse on any pending mutation (every replica when TRACE_RETENTION_CH_CLUSTER is set; replicated tables without a cluster are refused); refuse a delete unless every disk holding the partition has 3x its bytes free; --max-gb rewrite budget (default 50 GiB); one action at a time, waiting for the mutation and stopping if it fails; one still running after 6 h is left to finish and the next run refuses until it does. spans_v2_dead_letter keeps its own 30 days with no grace. Unknown or NULL projects and unresolved, unconfigured or unlimited orgs are kept. Connects through get_v2_config (CH25_*), where the v2 tables live. Large volume: rehearsed on the real v2 DDL (see review). Rollback: none for removed data; back up ClickHouse before --apply.",
-        "review": "https://github.com/future-agi/future-agi/pull/11213#discussion_r4963210872",
+        "mitigation": "Destructive and irreversible; manual operator tool only. manage.py ch_trace_retention defaults to dry-run unless --apply; no update step, migration, schedule or entrypoint runs it, and TRACE_RETENTION_DAYS defaults to 0 so --apply plans nothing on self-hosted. Per-org policy mode runs only when cloud retention is installed: window is the longest of the uncached retention_traces_days entitlement, resolved plan included_days via _resolve_plan_config_for_org_id(..., strict=True) (contract plan_key, Cloud V2 plan, legacy plan), and active contract (only lengthens), plus TRACE_RETENTION_GRACE_DAYS (default 90) from data age. Kept: orgs with no subscription, unknown plan, missing plan config, 0/-1 entitlement or failed lookup; unknown/NULL projects. --org removes only that org's projects and skips fixed windows. Statements: ALTER TABLE <t> DROP PARTITION ID when all projects expired (metadata-only; re-reads project set first; max_partition_size_to_drop=0 on this query only), else ALTER TABLE <t> DELETE IN PARTITION ID ... WHERE bound project ids and UTC cutoffs, rewriting only that partition. Table/column names come only from TABLES; partition ids are regex-checked. Before each action: re-read each removed org's window uncached (skip on change/error); refuse on any pending mutation (all replicas with TRACE_RETENTION_CH_CLUSTER; replicated without cluster refused); require 3x free disk for deletes; --max-gb (default 50 GiB) covers drops and deletes; one action at a time, stopping on failure (6 h timeout leaves it running and blocks next run). spans_v2_dead_letter keeps 30 days with no grace. Uses get_v2_config (CH25_*). Large volume: rehearsed on real v2 DDL (see review); statements and guards unchanged since. Rollback: none; back up ClickHouse before --apply.",
+        "review": "https://github.com/future-agi/future-agi/pull/11213#discussion_r4968309328",
         "reviewer": "nik13",
         "large_volume_rehearsal": true
       }

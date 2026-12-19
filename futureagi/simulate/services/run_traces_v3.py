@@ -52,6 +52,9 @@ COST_KIND_KEY = "fi.cost.kind"
 # Unicode spaces such as U+00A0; this does not.
 _COST_TEXT_SPACE = " \\t\\n\\v\\f\\r"
 READ_TIMEOUT_MS = 2000
+RUN_USAGE_MAX_TIMEOUT_MS = 15_000
+_RUN_USAGE_BASE_CALLS = 50
+_RUN_USAGE_MS_PER_EXTRA_CALL = 20
 MAX_TRACES = 200
 # Reset pairs per usage read; the size the span reader uses for ids in a query.
 _RESET_PAIRS_PER_READ = 2500
@@ -488,6 +491,29 @@ def _epoch_ms(at: datetime) -> float:
     return (at if at.tzinfo else at.replace(tzinfo=UTC)).timestamp() * 1000
 
 
+def _run_usage_timeout_ms(
+    execution: TestExecution, *, call_count: int | None = None
+) -> int:
+    """Scale the ClickHouse usage read budget with the run's call count.
+
+    Small runs keep ``READ_TIMEOUT_MS``; larger runs scale linearly up to
+    ``RUN_USAGE_MAX_TIMEOUT_MS`` so high-volume jobs do not fail with a 503
+    before ClickHouse finishes aggregating their spans.
+    """
+    if call_count is None:
+        execution_id = getattr(execution, "id", None)
+        if execution_id is None:
+            return READ_TIMEOUT_MS
+        call_count = CallExecution.objects.filter(
+            test_execution_id=execution_id
+        ).count()
+    extra_calls = max(int(call_count) - _RUN_USAGE_BASE_CALLS, 0)
+    return min(
+        READ_TIMEOUT_MS + extra_calls * _RUN_USAGE_MS_PER_EXTRA_CALL,
+        RUN_USAGE_MAX_TIMEOUT_MS,
+    )
+
+
 def run_usage(execution: TestExecution) -> dict[str, CallUsage] | None:
     """Each call's model calls in a run, by call id; a call that exported no LLM or
     embedding span, and that the sandbox did not flag partial, is missing. None when the run's agent is not traced, so none of its
@@ -499,6 +525,7 @@ def run_usage(execution: TestExecution) -> dict[str, CallUsage] | None:
     source = run_traces_source(execution)
     if source is None:
         return None
+    timeout_ms = _run_usage_timeout_ms(execution)
     resets = call_resets(execution)
     calls = list(resets)
     rows: list[Any] = []
@@ -511,7 +538,7 @@ def run_usage(execution: TestExecution) -> dict[str, CallUsage] | None:
         read, _columns, _elapsed_ms = get_clickhouse_client().execute_read(
             run_usage_sql(),
             {**_job_scope_params(source), **_reset_params(chunk)},
-            timeout_ms=READ_TIMEOUT_MS,
+            timeout_ms=timeout_ms,
         )
         # A reset call is bound only by the chunk that holds its reset; in another
         # chunk it reads unbounded. A call never reset reads the same in every chunk.

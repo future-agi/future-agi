@@ -99,7 +99,11 @@ export default function BudgetCapForm({
         <Button onClick={onClose} disabled={mutation.isPending}>
           Cancel
         </Button>
-        <Button onClick={onReload} disabled={busy || mutation.isPending}>
+        <Button
+          variant="outlined"
+          onClick={onReload}
+          disabled={busy || mutation.isPending}
+        >
           Reload cap
         </Button>
         <Button

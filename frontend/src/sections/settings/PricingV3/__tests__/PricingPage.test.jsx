@@ -265,7 +265,9 @@ describe("PricingPage", () => {
     expect(await screen.findByText("Choose your tier")).toBeInTheDocument();
     // No hard-coded discount: without pricing_v2 annual prices there is
     // nothing to state, so neither the switch nor a "Save" chip renders.
-    expect(screen.queryByTestId("annual-billing-toggle")).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId("annual-billing-toggle"),
+    ).not.toBeInTheDocument();
     expect(screen.queryByText(/Save \d+%/)).not.toBeInTheDocument();
     expect(screen.queryByText(/billed annually/i)).not.toBeInTheDocument();
     // Add-on cards keep their monthly price.
@@ -359,6 +361,9 @@ describe("PricingPage", () => {
     expect(rlRow).toHaveTextContent(
       "Active sandbox time ($0.048/vCPU-hr + $0.015/GiB-hr) + model credits + Evals",
     );
+    expect(rlRow).toHaveTextContent("Includes Text & Voice Simulation");
+    expect(rateTable).not.toHaveTextContent("$0.25/min");
+    expect(rateTable).not.toHaveTextContent("$0.20/min");
     expect(rlRow?.textContent || "").not.toMatch(/\$0\s*model fee|on BYOK/i);
     expect(rateTable).toHaveTextContent("AI Gateway (Direct Model Usage)");
     expect(rateTable).toHaveTextContent("0.0% markup (1.0×)");
@@ -566,7 +571,9 @@ describe("PricingPage", () => {
     renderWithQuery(<PricingPage />);
 
     expect(
-      await screen.findByText(/Additional organization — one-time sign-up credits/i),
+      await screen.findByText(
+        /Additional organization — one-time sign-up credits/i,
+      ),
     ).toBeInTheDocument();
     expect(screen.queryByText(/SCIM Provisioning/i)).not.toBeInTheDocument();
   });
@@ -672,7 +679,6 @@ describe("PricingPage", () => {
     ).toBeInTheDocument();
   });
 
-
   it("renders V2 plan columns in Compare plans and catalog-driven usage rates without $0-only rows", async () => {
     mockGet.mockResolvedValue({
       data: {
@@ -773,7 +779,11 @@ describe("PricingPage", () => {
     vi.useFakeTimers();
     const { enqueueSnackbar } = await import("notistack");
     const originalUrl = window.location.href;
-    window.history.replaceState({}, "", "/pricing?upgrade=success&session_id=cs_pending_123");
+    window.history.replaceState(
+      {},
+      "",
+      "/pricing?upgrade=success&session_id=cs_pending_123",
+    );
 
     mockPut.mockResolvedValueOnce({
       status: 202,
@@ -887,11 +897,15 @@ describe("PricingPage", () => {
 
     expect(await screen.findByText("Choose your tier")).toBeInTheDocument();
     // Expired Enterprise must NOT mark Pay-as-you-go as Current plan or mark Team/Business as Included
-    expect(screen.getByRole("button", { name: "Upgrade to PAYG" })).toBeEnabled();
+    expect(
+      screen.getByRole("button", { name: "Upgrade to PAYG" }),
+    ).toBeEnabled();
     expect(screen.queryByText("Included in your plan")).not.toBeInTheDocument();
     expect(screen.queryByText("Remove add-on")).not.toBeInTheDocument();
     expect(screen.queryByText(/Current: Enterprise/i)).not.toBeInTheDocument();
-    expect(screen.queryByText(/Current:\s*Pay-as-you-go/i)).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(/Current:\s*Pay-as-you-go/i),
+    ).not.toBeInTheDocument();
   });
 
   it("shows immediate-removal and proration copy when removing Security Pack instead of end-of-period text", async () => {
@@ -980,8 +994,12 @@ describe("PricingPage", () => {
 
     const { default: PricingPage } = await import("../PricingPage");
     renderWithQuery(<PricingPage />);
-    expect(await screen.findByText(/Team \(\$49\.00\/mo\)/)).toBeInTheDocument();
-    expect(screen.queryByText(/Current:\s*Pay-as-you-go/i)).not.toBeInTheDocument();
+    expect(
+      await screen.findByText(/Team \(\$49\.00\/mo\)/),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText(/Current:\s*Pay-as-you-go/i),
+    ).not.toBeInTheDocument();
   });
 
   it("allows upgrade confirmation when plan-change preview endpoint returns 404 or 501 (PR #9895)", async () => {
