@@ -19,6 +19,8 @@ deterministic.
 
 from __future__ import annotations
 
+import functools
+import json
 import math
 import re
 import uuid
@@ -45,6 +47,9 @@ WORSE_RELATIVE = 0.12
 SPLIT_MAX_UNITS = 200_000
 SUGGEST_MAX_UNITS = 20_000
 SUGGEST_MAX_KEYS = 40
+# A key with more stored values than this among the newest units is never
+# read for Suggested: it folds into Other.
+SUGGEST_MAX_DISTINCT = 1_000
 SUGGEST_LIMIT = 3
 FACT_CHUNK = 5_000
 UNIT_DATA_CHUNK = 500
@@ -402,6 +407,66 @@ def _value_fn(measure: _Measure, fallback=None):
     return lambda members: _aggregate(measure, [u["m"] for u in members])
 
 
+# A grouped read (``_grouped_live``) gives one row per topic, value and
+# reading with how many units hold it: a unit row with ``n`` (units) and
+# ``ms`` ([(reading, units)]). A unit read on its own counts once.
+def _weight(unit: dict) -> int:
+    return int(unit.get("n", 1))
+
+
+def _size(units) -> int:
+    return sum(_weight(u) for u in units)
+
+
+def _mean_counted(pairs) -> float:
+    """The mean of each reading taken ``count`` times: exactly what
+    ``math.fsum`` over every unit's reading gives (whole readings repeated
+    are summed as integers, which fsum adds exactly)."""
+    total = 0
+    whole = 0
+    has_whole = False
+    parts: list[float] = []
+    for value, count in pairs:
+        total += count
+        number = float(value)
+        if count > 1 and number.is_integer():
+            whole += int(number) * count
+            has_whole = True
+        else:
+            parts.extend([number] * count)
+    if has_whole:
+        if int(float(whole)) != whole:
+            parts = [float(v) for v, c in pairs for _ in range(c)]
+        else:
+            parts.append(float(whole))
+    return math.fsum(parts) / total
+
+
+def _aggregate_counted(measure: _Measure, pairs: list) -> float | None:
+    """``_aggregate`` over (reading, units) pairs, equal to it over the
+    readings each repeated that many times."""
+    if measure.agg == "eval":
+        flags = [(v[0], c) for v, c in pairs if v and v[0] is not None]
+        if flags:
+            return _mean_counted(flags)
+        scores = [(v[1], c) for v, c in pairs if v and v[1] is not None]
+        return _mean_counted(scores) if scores else None
+    numbers = [(v, c) for v, c in pairs if v is not None]
+    if not numbers:
+        return None
+    if measure.agg in ("p50", "p95"):
+        every = [float(v) for v, c in numbers for _ in range(c)]
+        return _percentile(every, 50 if measure.agg == "p50" else 95)
+    return _mean_counted(numbers)
+
+
+def _counted_value_fn(measure: _Measure):
+    """``_value_fn`` for grouped unit rows."""
+    return lambda members: _aggregate_counted(
+        measure, [pair for u in members for pair in u["ms"]]
+    )
+
+
 def _live_fallback(project, unit: str, window, measure_id: str):
     """measures.value() over a group's facts, for measures only it knows."""
 
@@ -668,7 +733,10 @@ def _value_groups(units: list[dict]) -> dict:
     values: list[dict] = []
     note = None
     if kind == "buckets":
-        numbers = [float(r) for r in raws if r is not None]
+        numbers = []
+        for u in units:
+            if u["raw"] is not None:
+                numbers.extend([float(u["raw"])] * _weight(u))
         segments = _segments(_quartiles(numbers))
         for u in units:
             u["g"] = (
@@ -687,7 +755,10 @@ def _value_groups(units: list[dict]) -> dict:
         distinct = len(set(numbers))
     else:
         texts = [_text(r) for r in raws]
-        counts = Counter(t for t in texts if t is not None)
+        counts: Counter = Counter()
+        for u, text in zip(units, texts, strict=True):
+            if text is not None:
+                counts[text] += _weight(u)
         ranked = sorted(counts.items(), key=lambda item: (-item[1], item[0]))
         distinct = len(ranked)
         top = ranked[:TOP_VALUES]
@@ -951,7 +1022,7 @@ def _topic_rows(units, values, measure: _Measure, value_of) -> list[dict]:
             cells.append(
                 {
                     "v": v,
-                    "sessions": len(group),
+                    "sessions": _size(group),
                     "value": value_of(group),
                     "special": v in special,
                 }
@@ -975,7 +1046,7 @@ def _topic_rows(units, values, measure: _Measure, value_of) -> list[dict]:
         rows.append(
             {
                 "topic_id": str(topic_id),
-                "sessions": len(members),
+                "sessions": _size(members),
                 "value": overall,
                 "gap": worst["gap"] if worst else None,
                 "gap_label": _gap_label(worst["gap"], measure)
@@ -1021,7 +1092,9 @@ def _row_out(row: dict) -> dict:
 def _ordered_values(values: list[dict], units: list[dict], kind: str) -> list[dict]:
     """values[] with their unit counts: named by units (ranges in order),
     then Other, then Not set; groups left empty are dropped."""
-    counts = Counter(u["g"] for u in units)
+    counts: Counter = Counter()
+    for u in units:
+        counts[u["g"]] += _weight(u)
     out = []
     for value in values:
         sessions = counts.get(value["v"], 0)
@@ -1291,6 +1364,314 @@ def _load_live(
     return _Loaded(units, truncated)
 
 
+# ── Grouped reads (live) ────────────────────────────────────────────────────
+# A live split counts its units in the database: one row per topic, value of
+# each property read and measure reading, with how many units hold it (and,
+# for a continuous measure, the numbers its units hold), instead of one row
+# per unit decoded here. The rows fold into the same groups, cells and rows
+# as the units read one by one (``_load_live``, still used for a measure only
+# measures.value() computes).
+@dataclass
+class _GroupPlan:
+    """How a measure's per-unit reading is read by a grouped read: the fact
+    fields it groups by (alias -> (expression, holds JSON)), the reading of
+    a unit from them, and for a continuous measure the number collected per
+    row and the reading of a unit that holds one."""
+
+    group: dict
+    reading: Callable[[dict], Any]
+    number: Any = None
+    numbered: Callable[[dict, float], Any] | None = None
+
+
+@dataclass
+class _Grouped:
+    # _read_id(read) -> its unit rows ({topic_id, raw, n, ms}).
+    by_read: dict
+    truncated: bool = False
+
+
+def _json_type(expr):
+    from django.db.models import CharField, Func
+
+    return Func(expr, function="jsonb_typeof", output_field=CharField())
+
+
+def _number_or_null(entry, text):
+    """A stored JSON number as a float (what json decoding gives); NULL for
+    any other value."""
+    from django.db.models import Case, FloatField, Value, When
+    from django.db.models.functions import Cast
+    from django.db.models.lookups import Exact
+
+    return Case(
+        When(Exact(_json_type(entry), Value("number")), then=Cast(text, FloatField())),
+        default=None,
+        output_field=FloatField(),
+    )
+
+
+def _unless_number(entry):
+    """A stored JSON value unless it is a number (whose units are counted
+    with ``_number_or_null``)."""
+    from django.db.models import Case, JSONField, Value, When
+    from django.db.models.lookups import Exact
+
+    return Case(
+        When(Exact(_json_type(entry), Value("number")), then=Value(None)),
+        default=entry,
+        output_field=JSONField(),
+    )
+
+
+def _group_plan(measure: _Measure) -> _GroupPlan | None:
+    """The grouped read of a measure's per-unit reading: each unit's reading
+    is ``measure.per_unit`` of the fields grouped (or of its number). None
+    for a measure only measures.value() computes."""
+    from django.db.models import Case, F, JSONField, Value, When
+    from django.db.models.fields.json import KeyTextTransform, KeyTransform
+    from django.db.models.lookups import Exact
+
+    if measure.fallback:
+        return None
+    per_unit = measure.per_unit
+    mid = measure.id
+    if mid in _RATE_OUTCOMES:
+        return _GroupPlan(
+            {"m_outcome": (F("fact__outcome"), False)},
+            lambda g: per_unit({"outcome": g["m_outcome"]}),
+        )
+    if mid == "error_share":
+        return _GroupPlan(
+            {
+                "m_errors": (KeyTransform("error_count", "fact__metrics"), True),
+                "m_failure": (F("fact__failure_present"), False),
+            },
+            lambda g: per_unit(
+                {
+                    "metrics": {"error_count": g["m_errors"]},
+                    "failure_present": g["m_failure"],
+                }
+            ),
+        )
+    if mid in ("cost_per_session", "latency_p50", "latency_p95"):
+        name = "cost_usd" if mid == "cost_per_session" else "latency_ms"
+        entry = KeyTransform(name, "fact__metrics")
+        return _GroupPlan(
+            {"m_other": (_unless_number(entry), True)},
+            lambda g: per_unit({"metrics": {name: g["m_other"]}}),
+            number=_number_or_null(entry, KeyTextTransform(name, "fact__metrics")),
+            numbered=lambda g, x: per_unit({"metrics": {name: x}}),
+        )
+    if mid == "sentiment_avg":
+        return _GroupPlan(
+            {"m_sentiment": (F("fact__sentiment"), False)},
+            lambda g: per_unit({"sentiment": g["m_sentiment"]}),
+        )
+    if mid in _SIGNALS:
+        signal = _SIGNALS[mid]
+        return _GroupPlan(
+            {"m_signal": (KeyTransform(signal, "fact__signals"), True)},
+            lambda g: per_unit({"signals": {signal: g["m_signal"]}}),
+        )
+    if mid in _FEELINGS:
+        return _GroupPlan(
+            {"m_feeling": (F("fact__feeling"), False)},
+            lambda g: per_unit({"feeling": g["m_feeling"]}),
+        )
+    if measure.needs and measure.needs[0] == "evals":
+        result = KeyTransform(measure.needs[1], "fact__evals")
+        score = KeyTransform("score", result)
+        return _GroupPlan(
+            {
+                "m_passed": (KeyTransform("passed", result), True),
+                "m_score": (_unless_number(score), True),
+            },
+            lambda g: per_unit(
+                {"mraw": {"passed": g["m_passed"], "score": g["m_score"]}}
+            ),
+            number=_number_or_null(score, KeyTextTransform("score", result)),
+            numbered=lambda g, x: per_unit(
+                {"mraw": {"passed": g["m_passed"], "score": x}}
+            ),
+        )
+    if measure.needs and measure.needs[0] == "attrs":
+        key = measure.needs[1]
+        entry = KeyTransform(key, "fact__attrs")
+        flag = Case(
+            When(Exact(_json_type(entry), Value("boolean")), then=entry),
+            default=None,
+            output_field=JSONField(),
+        )
+        return _GroupPlan(
+            {"m_flag": (flag, True)},
+            lambda g: per_unit({"mraw": g["m_flag"]}),
+            number=_number_or_null(entry, KeyTextTransform(key, "fact__attrs")),
+            numbered=lambda g, x: per_unit({"mraw": x}),
+        )
+    return None
+
+
+def _read_columns(read: _Read) -> list:
+    """The stored entries a property's value is read from, one column each:
+    an attribute's value, or an eval result's label and passed."""
+    from django.db.models.fields.json import KeyTransform
+
+    if read.source == "evals":
+        columns = []
+        for key in read.keys:
+            result = KeyTransform(key, "fact__evals")
+            columns += [KeyTransform("label", result), KeyTransform("passed", result)]
+        return columns
+    return [KeyTransform(key, "fact__attrs") for key in read.keys]
+
+
+def _read_entries(read: _Read, values: list) -> list:
+    """The entries ``_read_value`` reads, from the columns' values."""
+    if read.source == "evals":
+        return [
+            {"label": values[i], "passed": values[i + 1]}
+            for i in range(0, len(values), 2)
+        ]
+    return values
+
+
+def _loads(text):
+    return None if text is None else json.loads(text)
+
+
+def _grouped_live(
+    project,
+    *,
+    lens: str,
+    unit: str,
+    window,
+    unit_ids,
+    topic_ids,
+    reads: list[_Read],
+    measure: _Measure,
+    limit: int,
+) -> _Grouped | None:
+    """The live units of the scope ``_load_live`` reads, counted by topic,
+    each read's value and the measure's reading, in one grouped read for
+    every property in ``reads``. None for a measure only measures.value()
+    computes, or without a property to read."""
+    from django.db import connections
+    from django.db.models import F
+
+    from tracer.models.topics import TopicAssignment
+    from tracer.services.topics import store
+
+    plan = _group_plan(measure)
+    read_cols = [_read_columns(read) for read in reads]
+    width = max((len(cols) for cols in read_cols), default=0)
+    if plan is None or not width:
+        return None
+    scope = store.assignments(
+        project,
+        lens,
+        window=window,
+        topic_ids=topic_ids,
+        unit_ids=unit_ids,
+        include_other=False,
+    )
+    # Counted on the assignments alone, as the unit reads count them: a scope
+    # over the limit reads only its newest assignments.
+    truncated = scope.order_by().values("pk")[: limit + 1].count() > limit
+    if truncated:
+        newest = scope.order_by("-started_at").values("pk")[:limit]
+        scope = TopicAssignment.no_workspace_objects.filter(pk__in=newest)
+    assignments = store.with_fact_scope(scope, project, window).filter(fact__unit=unit)
+
+    wanted = {str(t) for t in topic_ids or []}
+    columns: dict = {"g_topic": F("topic_id")}
+    if wanted:
+        columns["g_sub"] = F("sub_topic_id")
+    names = []
+    for j, cols in enumerate(read_cols):
+        names.append([f"r{j}_{i}" for i in range(len(cols))])
+        columns.update(zip(names[-1], cols, strict=True))
+    for alias, (expr, _) in plan.group.items():
+        columns[alias] = expr
+    if plan.number is not None:
+        columns["g_num"] = plan.number
+    inner = assignments.order_by().values(**columns)
+    inner_sql, params = inner.query.sql_with_params()
+
+    def text(alias: str) -> str:
+        return f'u."{alias}"::text'
+
+    # Each unit once per property read: (read index, its columns as text).
+    values_sql = ", ".join(
+        "({}, {})".format(
+            j, ", ".join([text(a) for a in cols] + ["NULL::text"] * (width - len(cols)))
+        )
+        for j, cols in enumerate(names)
+    )
+    keys = [f"kv.v{i}" for i in range(width)]
+    groups = ['u."g_topic"', *(['u."g_sub"'] if wanted else []), "kv.i", *keys]
+    groups += [
+        text(alias) if is_json else f'u."{alias}"'
+        for alias, (_, is_json) in plan.group.items()
+    ]
+    select = [*groups, "COUNT(*)"]
+    if plan.number is not None:
+        select.append('ARRAY_AGG(u."g_num")')
+    kv_columns = ", ".join(f"v{i}" for i in range(width))
+    sql = (
+        f"SELECT {', '.join(select)} FROM ({inner_sql}) AS u "
+        f"CROSS JOIN LATERAL (VALUES {values_sql}) AS kv(i, {kv_columns}) "
+        f"GROUP BY {', '.join(groups)}"
+    )
+    with connections[inner.db].cursor() as cursor:
+        cursor.execute(sql, params)
+        rows = cursor.fetchall()
+
+    seen = {row[0] for row in rows}
+    if wanted:
+        seen |= {row[1] for row in rows if row[1]}
+    topic_of = _live_topics(project, seen)
+    head = 2 if wanted else 1
+    plan_aliases = list(plan.group)
+    by_read: dict = {_read_id(read): [] for read in reads}
+    for row in rows:
+        target = topic_of.get(str(row[0]))
+        if wanted and target not in wanted:
+            sub = row[1]
+            sub_target = topic_of.get(str(sub)) if sub else None
+            target = sub_target if sub_target in wanted else None
+        if target is None:
+            continue
+        j = row[head]
+        read = reads[j]
+        stored = [_loads(v) for v in row[head + 1 : head + 1 + len(names[j])]]
+        at = head + 1 + width
+        g = {}
+        for alias in plan_aliases:
+            value = row[at]
+            g[alias] = _loads(value) if plan.group[alias][1] else value
+            at += 1
+        n = int(row[at])
+        numbered = plan.numbered
+        numbers = (
+            [x for x in row[at + 1] or () if x is not None]
+            if plan.number is not None and numbered is not None
+            else []
+        )
+        ms = [(numbered(g, x), 1) for x in numbers] if numbered is not None else []
+        if n > len(numbers):
+            ms.append((plan.reading(g), n - len(numbers)))
+        by_read[_read_id(read)].append(
+            {
+                "topic_id": target,
+                "raw": _read_value(read, _read_entries(read, stored)),
+                "n": n,
+                "ms": ms,
+            }
+        )
+    return _Grouped(by_read, truncated)
+
+
 def _bridge_unit_data(project, ids: list[str], window, reader: str) -> dict:
     """unit_data reads for the bridge's sessions, 500 at a time, keyed by
     canonical id; empty when the reader is not installed."""
@@ -1430,6 +1811,52 @@ def _group_text(name: str, value: dict) -> str:
     return f"{name} = {label}"
 
 
+def _candidates(coverage: Counter, observed: dict, exclude: set) -> list[tuple]:
+    """The keys a suggestion may name, as (key, units, value type, kind): the
+    most covered SUGGEST_MAX_KEYS that can split."""
+    candidates = []
+    for key, count in coverage.items():
+        if key.startswith("annotation.") or key in NOT_GROUPS or key in exclude:
+            continue
+        value_type = _observed_type(observed[key])
+        kind = "system" if key in SYSTEM_DIMS else "attribute"
+        ok, _ = eligible({"key": key, "type": kind, "value_type": value_type})
+        if ok:
+            candidates.append((key, count, value_type, kind))
+    candidates.sort(key=lambda c: (-c[1], c[0]))
+    return candidates[:SUGGEST_MAX_KEYS]
+
+
+def _score(key, kind, value_type, units, measure: _Measure, value_of) -> dict | None:
+    """How much one key's values explain (the gaps' squares weighted by
+    units) and its worst clear gap; None for a key folded into Other or
+    with no value clearly worse. ``units`` hold the key's value as raw."""
+    groups = _value_groups(units)
+    if groups["kind"] == "topN":
+        return None
+    by_v = {v["v"]: v for v in groups["values"]}
+    weighted = 0.0
+    total = 0
+    best = None
+    for row in _topic_rows(units, groups["values"], measure, value_of):
+        for cell in row["cells"]:
+            if cell["special"] or cell["value"] is None or cell["gap"] is None:
+                continue
+            weighted += cell["sessions"] * cell["gap"] ** 2
+            total += cell["sessions"]
+            if cell["worse"] and (best is None or cell["gap"] < best[0] - EPS):
+                best = (cell["gap"], row["topic_id"], by_v[cell["v"]])
+    if best is None:
+        return None
+    return {
+        "key": key,
+        "kind": kind,
+        "value_type": value_type,
+        "score": weighted / total if total else 0.0,
+        "best": best,
+    }
+
+
 def _rank(units, measure: _Measure, value_of, names: dict, exclude: set) -> list[dict]:
     """The keys whose values explain the biggest gaps, best first (≤3)."""
     coverage: Counter = Counter()
@@ -1441,47 +1868,18 @@ def _rank(units, measure: _Measure, value_of, names: dict, exclude: set) -> list
                 continue
             coverage[key] += 1
             observed[key].add(_type_name(value))
-    candidates = []
-    for key, count in coverage.items():
-        if key.startswith("annotation.") or key in NOT_GROUPS or key in exclude:
-            continue
-        value_type = _observed_type(observed[key])
-        kind = "system" if key in SYSTEM_DIMS else "attribute"
-        ok, _ = eligible({"key": key, "type": kind, "value_type": value_type})
-        if ok:
-            candidates.append((key, count, value_type, kind))
-    candidates.sort(key=lambda c: (-c[1], c[0]))
-
     scored = []
-    for key, _, value_type, kind in candidates[:SUGGEST_MAX_KEYS]:
+    for key, _, value_type, kind in _candidates(coverage, observed, exclude):
         for u in units:
             u["raw"] = _norm((u.get("attrs") or {}).get(key))
-        groups = _value_groups(units)
-        if groups["kind"] == "topN":
-            continue
-        by_v = {v["v"]: v for v in groups["values"]}
-        weighted = 0.0
-        total = 0
-        best = None
-        for row in _topic_rows(units, groups["values"], measure, value_of):
-            for cell in row["cells"]:
-                if cell["special"] or cell["value"] is None or cell["gap"] is None:
-                    continue
-                weighted += cell["sessions"] * cell["gap"] ** 2
-                total += cell["sessions"]
-                if cell["worse"] and (best is None or cell["gap"] < best[0] - EPS):
-                    best = (cell["gap"], row["topic_id"], by_v[cell["v"]])
-        if best is None:
-            continue
-        scored.append(
-            {
-                "key": key,
-                "kind": kind,
-                "value_type": value_type,
-                "score": weighted / total if total else 0.0,
-                "best": best,
-            }
-        )
+        entry = _score(key, kind, value_type, units, measure, value_of)
+        if entry is not None:
+            scored.append(entry)
+    return _suggestions(scored, measure, names)
+
+
+def _suggestions(scored: list[dict], measure: _Measure, names: dict) -> list[dict]:
+    """The best SUGGEST_LIMIT scored keys as E15 items."""
     scored.sort(key=lambda s: (-round(s["score"], 12), s["key"]))
 
     unit_word = " points " if measure.unit == "pct" else "% "
@@ -1544,23 +1942,131 @@ def _suggest(
         )
         units = loaded.units[:SUGGEST_MAX_UNITS]
     else:
-        loaded = _load_live(
+        return _suggest_live(
             project,
             lens=lens,
-            unit=_config_unit(project),
+            measure=measure,
             window=window,
             unit_ids=unit_ids,
             topic_ids=topic_ids,
-            read=blank,
-            measure=measure,
-            limit=SUGGEST_MAX_UNITS,
-            with_attrs=True,
+            exclude=exclude,
         )
-        units = loaded.units
     if not units:
         return []
     names = _topic_names(project, run, {u["topic_id"] for u in units})
     return _rank(units, measure, _value_fn(measure), names, exclude)
+
+
+@functools.cache
+def _blank_chars() -> str:
+    """The characters ``str.strip()`` takes off (what ``_norm`` trims)."""
+    return "".join(c for c in map(chr, range(0x3001)) if c.isspace())
+
+
+def _key_coverage(
+    project, *, lens: str, unit: str, window, unit_ids, topic_ids
+) -> tuple[Counter, dict, Counter]:
+    """Over the scope's newest SUGGEST_MAX_UNITS units (as the unit reads
+    take them: by their assignments, then their facts): each attribute key's
+    units holding a value (``_norm``), the types of its values, and its
+    distinct stored values. One grouped read of the units' stored keys."""
+    from django.db import connections
+    from django.db.models import F
+
+    from tracer.services.topics import store
+
+    fact_topic, _ = _fact_topics(
+        project,
+        lens=lens,
+        window=window,
+        unit_ids=unit_ids,
+        topic_ids=topic_ids,
+        limit=SUGGEST_MAX_UNITS,
+    )
+    coverage: Counter = Counter()
+    observed: dict[str, set] = defaultdict(set)
+    distinct: Counter = Counter()
+    if not fact_topic:
+        return coverage, observed, distinct
+    facts = store.facts(project, unit=unit, window=window)
+    inner = facts.order_by().values(g_id=F("id"), g_attrs=F("attrs"))
+    inner_sql, params = inner.query.sql_with_params()
+    # Each key's stored values, but JSON null and text that trims to nothing
+    # (as ``_norm`` reads them).
+    sql = (
+        "SELECT e.key, jsonb_typeof(e.value), COUNT(*), COUNT(DISTINCT e.value) "
+        f"FROM ({inner_sql}) AS u CROSS JOIN LATERAL jsonb_each("
+        """CASE WHEN jsonb_typeof(u."g_attrs") = 'object' THEN u."g_attrs" """
+        "ELSE '{}'::jsonb END) AS e "
+        """WHERE u."g_id" = ANY(%s) AND jsonb_typeof(e.value) <> 'null' """
+        "AND NOT (jsonb_typeof(e.value) = 'string' "
+        "AND btrim(left(e.value #>> '{}', %s), %s) = '') "
+        "GROUP BY 1, 2"
+    )
+    with connections[inner.db].cursor() as cursor:
+        cursor.execute(
+            sql, [*params, list(fact_topic), VALUE_MAX_CHARS, _blank_chars()]
+        )
+        rows = cursor.fetchall()
+    types = {"boolean": "bool", "number": "number"}
+    for key, kind, n, values in rows:
+        coverage[key] += int(n)
+        observed[key].add(types.get(kind, "string"))
+        # Values of two types are never equal: their counts add up.
+        distinct[key] += int(values)
+    return coverage, observed, distinct
+
+
+def _suggest_live(
+    project, *, lens, measure: _Measure, window, unit_ids, topic_ids, exclude: set
+) -> list[dict]:
+    """Suggested on live Topics: the keys the scope's newest units hold, each
+    scored on every unit a split of it reads (SPLIT_MAX_UNITS), so a
+    suggestion's gap is the one Split view shows. Counted in the database:
+    the keys in one grouped read, then every key's values in another."""
+    unit = _config_unit(project)
+    coverage, observed, distinct = _key_coverage(
+        project,
+        lens=lens,
+        unit=unit,
+        window=window,
+        unit_ids=unit_ids,
+        topic_ids=topic_ids,
+    )
+    # A key holding more than SUGGEST_MAX_DISTINCT values among the newest
+    # units folds into Other however they trim (a number never does).
+    keys = [
+        candidate
+        for candidate in _candidates(coverage, observed, exclude)
+        if candidate[2] == "number" or distinct[candidate[0]] <= SUGGEST_MAX_DISTINCT
+    ]
+    if not keys:
+        return []
+    reads = [_Read("attrs", (key,), "last_root_span") for key, *_ in keys]
+    grouped = _grouped_live(
+        project,
+        lens=lens,
+        unit=unit,
+        window=window,
+        unit_ids=unit_ids,
+        topic_ids=topic_ids,
+        reads=reads,
+        measure=measure,
+        limit=SPLIT_MAX_UNITS,
+    )
+    if grouped is None:
+        return []
+    value_of = _counted_value_fn(measure)
+    scored = []
+    topic_ids_seen: set = set()
+    for (key, _, value_type, kind), read in zip(keys, reads, strict=True):
+        units = grouped.by_read[_read_id(read)]
+        topic_ids_seen |= {u["topic_id"] for u in units}
+        entry = _score(key, kind, value_type, units, measure, value_of)
+        if entry is not None:
+            scored.append(entry)
+    names = _topic_names(project, None, topic_ids_seen)
+    return _suggestions(scored, measure, names)
 
 
 def suggest(
@@ -1575,7 +2081,9 @@ def suggest(
     topic_id,
 ) -> list[dict]:
     """The properties whose values explain the biggest gaps on the measure,
-    best first (≤3; E15 items). Deterministic; no model."""
+    best first (≤3; E15 items). Deterministic; no model. On live Topics each
+    gap is read on the units a split of the property reads, so it is the gap
+    Split view shows."""
     run = _run(project, run_id) if source == BRIDGE else None
     return _suggest(
         project,
@@ -1683,18 +2191,35 @@ def split(
             )
         value_of = _value_fn(measure)
     else:
-        loaded = _load_live(
+        grouped = _grouped_live(
             project,
             lens=lens,
             unit=unit,
             window=window,
             unit_ids=unit_ids,
             topic_ids=topic_ids,
-            read=read,
+            reads=[read],
             measure=measure,
             limit=SPLIT_MAX_UNITS,
         )
-        value_of = _value_fn(measure, _live_fallback(project, unit, window, measure.id))
+        if grouped is not None:
+            loaded = _Loaded(grouped.by_read[_read_id(read)], grouped.truncated)
+            value_of = _counted_value_fn(measure)
+        else:
+            loaded = _load_live(
+                project,
+                lens=lens,
+                unit=unit,
+                window=window,
+                unit_ids=unit_ids,
+                topic_ids=topic_ids,
+                read=read,
+                measure=measure,
+                limit=SPLIT_MAX_UNITS,
+            )
+            value_of = _value_fn(
+                measure, _live_fallback(project, unit, window, measure.id)
+            )
     return _finish(
         prop_out,
         read,
@@ -1748,7 +2273,7 @@ def _finish(
         return _result(
             prop_out,
             read.rule,
-            sessions_total=len(units),
+            sessions_total=_size(units),
             blocked=_blocked(
                 "no_values",
                 f"No values of {label} are recorded on these {unit_many}.",
@@ -1773,7 +2298,7 @@ def _finish(
         return _result(
             prop_out,
             read.rule,
-            sessions_total=len(units),
+            sessions_total=_size(units),
             blocked=_blocked(
                 "single_value_filter",
                 f"Your filter keeps one {label} value{kept}, so there is nothing to split.",
@@ -1813,6 +2338,15 @@ class Batch:
     truncated: bool = False
     # A property's read (source, keys) -> its value on each unit, in order.
     raws: dict = field(default_factory=dict)
+    # Read grouped (``_grouped_live``): a property's read -> its unit rows.
+    grouped: dict | None = None
+
+    @property
+    def size(self) -> int:
+        """How many units the batch read."""
+        if self.grouped is None:
+            return len(self.units)
+        return _size(next(iter(self.grouped.values()), []))
 
 
 def _read_id(read: _Read) -> tuple:
@@ -1851,6 +2385,33 @@ def read_batch(
         if read.keys and _read_id(read) not in seen:
             seen.add(_read_id(read))
             reads.append(read)
+
+    # Counted by topic, value and reading in the database when the measure
+    # can be (every measure but those only measures.value() computes).
+    if _group_plan(measure) is not None:
+        grouped = (
+            _grouped_live(
+                project,
+                lens=lens,
+                unit=unit,
+                window=window,
+                unit_ids=unit_ids,
+                topic_ids=topic_ids,
+                reads=reads,
+                measure=measure,
+                limit=SPLIT_MAX_UNITS,
+            )
+            if reads
+            else None
+        )
+        return Batch(
+            project=project,
+            unit=unit,
+            window=window,
+            measure=measure,
+            truncated=grouped.truncated if grouped is not None else False,
+            grouped=grouped.by_read if grouped is not None else {},
+        )
 
     def exprs(prefix: str) -> dict:
         out = {
@@ -1934,21 +2495,32 @@ def split_batch(batch: Batch, *, prop: dict, filters: list) -> dict:
         # eligible() gives a reason whenever it refuses.
         assert reason is not None
         return _result(prop_out, read.rule, blocked=_blocked("ineligible", reason))
-    values = batch.raws.get(_read_id(read))
-    if values is None:
-        raise LookupError(f"{key} was not read with this batch.")
-    for unit_row, raw in zip(batch.units, values, strict=True):
-        unit_row["raw"] = raw
     measure = batch.measure
-    fallback = _live_fallback(batch.project, batch.unit, batch.window, measure.id)
+    if batch.grouped is not None:
+        rows = batch.grouped.get(_read_id(read))
+        if rows is None:
+            raise LookupError(f"{key} was not read with this batch.")
+        loaded = _Loaded(rows, batch.truncated)
+        value_of = _counted_value_fn(measure)
+    else:
+        values = batch.raws.get(_read_id(read))
+        if values is None:
+            raise LookupError(f"{key} was not read with this batch.")
+        for unit_row, raw in zip(batch.units, values, strict=True):
+            unit_row["raw"] = raw
+        loaded = _Loaded(batch.units, batch.truncated)
+        value_of = _value_fn(
+            measure,
+            _live_fallback(batch.project, batch.unit, batch.window, measure.id),
+        )
     return _finish(
         prop_out,
         read,
         key=key,
         label=label,
-        loaded=_Loaded(batch.units, batch.truncated),
+        loaded=loaded,
         measure=measure,
-        value_of=_value_fn(measure, fallback),
+        value_of=value_of,
         filters=filters,
         unit_many=_unit_many(batch.project, batch.unit, LIVE),
         suggestions=_no_suggestions,

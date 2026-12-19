@@ -485,9 +485,27 @@ def test_the_list_reads_the_facts_four_times_then_from_its_copy(world):
 
 
 def distinct_reads(queries) -> int:
+    """Reads of distinct users: a distinct count, or the users' read of its
+    own (each topic's distinct users, then counted)."""
     return sum(
-        1 for query in queries.captured_queries if "COUNT(DISTINCT" in query["sql"]
+        1
+        for query in queries.captured_queries
+        if "COUNT(DISTINCT" in query["sql"] or "SELECT DISTINCT" in query["sql"]
     )
+
+
+def test_the_users_read_counts_each_topics_users_once(world):
+    from tracer.services.topics import store
+
+    project = world["project"]
+    qs = store.assignments(project, "want", window=WINDOW)
+    with CaptureQueriesContext(connection) as read:
+        users = analytics._users_by_topic(qs, project, WINDOW)
+
+    assert distinct_reads(read) == 1
+    refunds = Topic.objects.get(project=project, name="Refunds")
+    # u1 twice, u2, u3 and two without a user: three users.
+    assert users[refunds.id] == 3
 
 
 def test_a_new_order_is_read_from_the_copy(world):

@@ -836,6 +836,23 @@ describe("InsightsView", () => {
     ).toBeInTheDocument();
   });
 
+  it("reads the report's latest run beside the report, not after it", async () => {
+    const base = mocks.readQuery.getMockImplementation();
+    const configUrl = `/tracer/insights/configs/${CONFIG_ID}/`;
+    // The report itself has not answered yet.
+    mocks.readQuery.mockImplementation((url, options) =>
+      url === configUrl ? new Promise(() => {}) : base(url, options),
+    );
+    renderAt(`?report=${CONFIG_ID}`);
+    await waitFor(() =>
+      expect(mocks.readQuery).toHaveBeenCalledWith(
+        `/tracer/insights/runs/${RUN_ID}/`,
+        expect.anything(),
+      ),
+    );
+    expect(mocks.readQuery).toHaveBeenCalledWith(configUrl, expect.anything());
+  });
+
   it("opens the most recent report when none is chosen", async () => {
     renderAt("");
     await waitFor(() =>

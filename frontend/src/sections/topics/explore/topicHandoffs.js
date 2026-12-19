@@ -70,6 +70,44 @@ export const explainQuestion = (lens, name) =>
     ? `Why is “${name}” unresolved?`
     : `Why does “${name}” happen?`;
 
+// A report reads at most this many of a live topic's sessions: the newest.
+export const REPORT_HANDOVER = 1000;
+
+/**
+ * A new report on a live topic's newest sessions (`selected`, as the topic's
+ * units read returns them): what its page and its overview row's Explain
+ * in Reports both hand to Reports, with the design's question unless the
+ * report was started with its own.
+ */
+export function liveReportSeed({
+  unit,
+  selected,
+  topic,
+  lens,
+  lensName,
+  question,
+  back,
+}) {
+  const population = (selected.unit_ids ?? []).map((id) => ({
+    id,
+    time: "",
+    user_id: "",
+  }));
+  // When only the newest go, the label says so. Reports already leads with
+  // the count handed over, so the label adds only the topic's size.
+  const newest = selected.truncated && topic.sessions > population.length;
+  return {
+    unit,
+    population,
+    label: newest
+      ? `${topic.name} · newest of ${formatCount(topic.sessions)}`
+      : topic.name,
+    source: "Topics",
+    question: question || explainQuestion(lens, topic.name),
+    back: { ...back, from: `From Topics: ${lensName || lens} · ${topic.name}` },
+  };
+}
+
 /** A new report over the topic's sampled sessions. */
 export const newReportSeed = (topic, rows) => ({
   unit: "sessions",

@@ -18,6 +18,7 @@ import {
   useLocation,
 } from "react-router-dom";
 import { enqueueSnackbar } from "notistack";
+import { readHandoff } from "src/sections/projects/observeHandoff";
 import { palette } from "src/theme/palette";
 import { typography } from "src/theme/typography";
 import LiveDashboard from "../LiveDashboard";
@@ -489,6 +490,56 @@ describe("Worth your attention", () => {
     expect(
       screen.queryByRole("region", { name: "Worth your attention" }),
     ).toBeNull();
+  });
+});
+
+describe("a row's Explain in Reports", () => {
+  const explain = async () => {
+    await table();
+    const [button] = screen.getAllByRole("button", { name: "Refunds actions" });
+    fireEvent.click(button);
+    fireEvent.click(
+      screen.getByRole("menuitem", { name: /^Explain in Reports/ }),
+    );
+  };
+
+  it("hands the topic's newest sessions straight to a new report", async () => {
+    serve({
+      units: () =>
+        ok({ unit: "sessions", unit_ids: ["u1", "u2"], truncated: true }),
+    });
+    setup();
+    await explain();
+    const sent = new URL(await landed(), "http://localhost");
+    // A new report, without opening the topic's page first.
+    expect(sent.pathname).toBe("/dashboard/insights/one/reports");
+    const seed = readHandoff(sent.searchParams.get("seed"));
+    expect(seed.population.map((row) => row.id)).toEqual(["u1", "u2"]);
+    expect(seed.label).toBe("Refunds · newest of 508");
+    expect(seed.question).toBe("Why is “Refunds” unresolved?");
+    expect(seed.back).toMatchObject({
+      label: "Back to topic",
+      from: "From Topics: What users want · Refunds",
+    });
+    expect(seed.back.href).toContain("refunds");
+    expect(seed.back.href).not.toContain("action=");
+    expect(readsOf("units")).toBe(1);
+    expect(reads.find((url) => url.endsWith("/units/"))).toContain("refunds");
+  });
+
+  it("stays on the list when the topic has no sessions to hand over", async () => {
+    serve({
+      units: () => ok({ unit: "sessions", unit_ids: [], truncated: false }),
+    });
+    setup();
+    await explain();
+    await waitFor(() =>
+      expect(enqueueSnackbar).toHaveBeenCalledWith(
+        "No retained sessions to open.",
+        { variant: "info" },
+      ),
+    );
+    expect(screen.queryByTestId("landed")).toBeNull();
   });
 });
 

@@ -585,6 +585,76 @@ def _cards_key(
     return f"{CARDS_CACHE_PREFIX}:{project.id}:{lens}:{digest}"
 
 
+def _read_ahead(
+    project,
+    lens: str,
+    *,
+    window,
+    compare: str,
+    measure_id: str,
+    unit: str,
+    config,
+    stamp: str,
+    want_reads: _WantReads,
+) -> None:
+    """The cards' independent reads at once, as the Topics list's first read
+    runs its own (``analytics.prefetch``): the window's totals, the rows'
+    grouped reads, the series the cards draw and, beside a lens other than
+    What users want, its reads. Each is kept (under the stamp, or on
+    ``want_reads``), so the cards then read them from their copies."""
+    ids = [
+        str(t)
+        for t in analytics._open_topics(project, lens).values_list("id", flat=True)
+    ]
+    calls = [
+        lambda: analytics.window_totals(
+            project,
+            lens,
+            unit,
+            window,
+            None,
+            analytics.resolved_measure(project, measure_id, window),
+            stamp=stamp,
+        ),
+        lambda: analytics.topic_rows(
+            project,
+            lens,
+            window=window,
+            compare=_effective_compare(compare, window),
+            measure_id=measure_id,
+            unit_ids=None,
+            filters=[],
+            _context={"config": config, "stamp": stamp},
+        ),
+        lambda: analytics.daily(
+            project,
+            lens,
+            ids,
+            window=window,
+            measure_id=measure_id,
+            unit_ids=None,
+            _stamp=stamp,
+        ),
+    ]
+    if lens != "want":
+        calls += [want_reads.rows, want_reads.cross]
+    if lens != "short":
+        # A drop names the release it follows: which units carry each
+        # release is read (and kept) here, over the span its chart draws.
+        end = window[1]
+        span_start = min(window[0], end - timedelta(days=analytics.DAILY_DAYS))
+        calls.append(lambda: _warm_releases(project, lens, (span_start, end)))
+    analytics.prefetch(calls)
+
+
+def _warm_releases(project, lens: str, window) -> None:
+    try:
+        from tracer.services.topics.release_attribution import warm_bases
+    except ImportError:
+        return
+    warm_bases(project, lens, window=window)
+
+
 def _cards_body(
     project,
     lens: str,
@@ -615,6 +685,18 @@ def _cards_body(
     start, end = window
     # Peaks and "mix changed" read What users want: once, for both.
     want_reads = _WantReads(project, lens, window, unit_ids)
+    if stamp is not None and unit_ids is None and not filters:
+        _read_ahead(
+            project,
+            lens,
+            window=window,
+            compare=compare,
+            measure_id=measure_id,
+            unit=unit,
+            config=config,
+            stamp=stamp,
+            want_reads=want_reads,
+        )
 
     # The window's units and the measure over them, read once and kept beside
     # the Topics list's (whose read is the same).
@@ -1289,8 +1371,21 @@ def _concentration_cards(
         and int(row["sessions"] or 0) >= MIN_N
         and frame(tid)["bad"]
     ][:CONCENTRATION_TOPICS]
+    # Each topic's suggestions at once (each read on its own), then in order.
+    found: dict[str, dict | None] = {}
+
+    def suggest(tid):
+        return lambda: found.__setitem__(
+            tid, _concentration(project, lens, tid, window, measure_id, unit_ids)
+        )
+
+    analytics.prefetch([suggest(tid) for tid in bad])
     for tid in bad:
-        item = _concentration(project, lens, tid, window, measure_id, unit_ids)
+        if tid not in found:
+            found[tid] = _concentration(
+                project, lens, tid, window, measure_id, unit_ids
+            )
+        item = found[tid]
         if not item:
             continue
         why = str(item.get("why") or "")

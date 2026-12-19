@@ -17,6 +17,7 @@ from __future__ import annotations
 import contextvars
 import hashlib
 import json
+import threading
 import time
 import uuid
 from collections.abc import Callable
@@ -25,7 +26,7 @@ from datetime import UTC, date, datetime, timedelta
 
 import structlog
 from django.core.cache import cache
-from django.db.models import Count, Max, Q, Sum
+from django.db.models import Count, F, Max, Q, Sum
 from django.db.models.functions import TruncDate
 
 from tracer.services.topics import measures, stats
@@ -60,6 +61,9 @@ SHARED_POLL_S = 0.05
 SHARED_LOCK_S = 120
 # A first read's independent reads run at once in this many threads.
 PREFETCH_WORKERS = 5
+# At most this many threads (each with its own connection) read at once for
+# one request, however deep its reads at once nest.
+PREFETCH_BUDGET = 16
 MAX_WHY_QUERIES = 50
 OTHER_LABEL = "Other"
 
@@ -241,11 +245,54 @@ def prefetch(calls) -> None:
         finally:
             connections.close_all()
 
-    with ThreadPoolExecutor(max_workers=min(PREFETCH_WORKERS, len(calls))) as pool:
-        for future in [
-            pool.submit(run, contextvars.copy_context(), call) for call in calls
-        ]:
-            future.result()
+    # Reads at once nest (a page's parts read their own parts at once): one
+    # request's threads share PREFETCH_BUDGET connections, and a prefetch
+    # that finds fewer than two left reads here, one after another.
+    slots = _prefetch_slots.get()
+    token = None
+    if slots is None:
+        slots = _Slots(PREFETCH_BUDGET)
+        token = _prefetch_slots.set(slots)
+    try:
+        workers = slots.take(min(PREFETCH_WORKERS, len(calls)))
+        try:
+            if workers < 2:
+                for call in calls:
+                    guarded(call)
+                return
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                for future in [
+                    pool.submit(run, contextvars.copy_context(), call) for call in calls
+                ]:
+                    future.result()
+        finally:
+            slots.give(workers)
+    finally:
+        if token is not None:
+            _prefetch_slots.reset(token)
+
+
+class _Slots:
+    """The threads one request's reads may still start at once."""
+
+    def __init__(self, size: int):
+        self.free = size
+        self.lock = threading.Lock()
+
+    def take(self, wanted: int) -> int:
+        with self.lock:
+            taken = max(0, min(wanted, self.free))
+            self.free -= taken
+            return taken
+
+    def give(self, taken: int) -> None:
+        with self.lock:
+            self.free += taken
+
+
+_prefetch_slots: contextvars.ContextVar[_Slots | None] = contextvars.ContextVar(
+    "topics_prefetch_slots", default=None
+)
 
 
 # ── Compare ─────────────────────────────────────────────────────────────────
@@ -518,19 +565,30 @@ def _hidden(project, topic_ids) -> set[str]:
     }
 
 
-def _users_by_topic(qs) -> dict:
-    """{raw topic id | None: distinct users} over the assignments ``qs``.
-    Read on its own: a distinct count inside the grouped read makes the
-    database sort every joined row with all of its columns (to disk on a
-    week of a large project), while this read sorts two narrow columns."""
-    rows = (
-        qs.order_by()
-        .values("topic_id")
-        .annotate(
-            users=Count("fact__user_id", distinct=True, filter=~Q(fact__user_id=""))
-        )
+def _users_by_topic(qs, project, window) -> dict:
+    """{raw topic id | None: distinct users} over the assignments ``qs`` (of
+    ``window``), a topic without a user left out. Read on its own: a
+    distinct count inside the grouped read makes the database sort every
+    joined row with all of its columns. Here the facts are scoped as the
+    store reads a window's facts (the project, live, the window), so both
+    sides read their narrow covering indexes alone, and each topic's
+    (topic, user) pairs are hashed once, then counted."""
+    from django.db import connections
+
+    pairs = (
+        _store()
+        .with_fact_scope(qs, project, window)
+        .exclude(fact__user_id="")
+        .order_by()
+        .values(u_topic=F("topic_id"), u_user=F("fact__user_id"))
+        .distinct()
     )
-    return {row["topic_id"]: int(row["users"] or 0) for row in rows}
+    sql, params = pairs.query.sql_with_params()
+    with connections[pairs.db].cursor() as cursor:
+        cursor.execute(
+            f'SELECT s."u_topic", COUNT(*) FROM ({sql}) AS s GROUP BY 1', params
+        )
+        return {topic_id: int(users) for topic_id, users in cursor.fetchall()}
 
 
 def _open_topics(project, lens: str):
@@ -563,7 +621,7 @@ def shared_users(project, lens: str, *, window, unit_ids, stamp: str) -> dict:
         project,
         lens,
         _aggregate_request(window, unit_ids, None),
-        lambda: _users_by_topic(qs),
+        lambda: _users_by_topic(qs, project, window),
         stamp=stamp,
     )
 
@@ -619,25 +677,31 @@ def topic_aggregates(
         )
 
     def users() -> dict:
-        return _users_by_topic(qs)
+        return _users_by_topic(qs, project, window)
 
     if _stamp is None:
         rows = grouped()
         found_users = users() if with_users else {}
     else:
-        rows = shared_read(
-            "rows",
-            project,
-            lens,
-            {**request, "measure": read_measure},
-            grouped,
-            stamp=_stamp,
-        )
-        found_users = (
-            shared_read("users", project, lens, request, users, stamp=_stamp)
-            if with_users
-            else {}
-        )
+
+        def read_rows() -> list[dict]:
+            return shared_read(
+                "rows",
+                project,
+                lens,
+                {**request, "measure": read_measure},
+                grouped,
+                stamp=_stamp,
+            )
+
+        def read_users() -> dict:
+            return shared_read("users", project, lens, request, users, stamp=_stamp)
+
+        if with_users:
+            # Neither needs the other: both at once, then from their copies.
+            prefetch([read_rows, read_users])
+        rows = read_rows()
+        found_users = read_users() if with_users else {}
     if with_users:
         for row in rows:
             row["users"] = found_users.get(row["topic_id"], 0)
@@ -953,17 +1017,9 @@ def topic_rows(
     # the grouped reads are shared with the other reads of the same lens.
     stamp = (_context or {}).get("stamp")
 
-    now = topic_aggregates(
-        project,
-        lens,
-        window=window,
-        unit_ids=unit_ids,
-        measure_id=agg_measure,
-        topic_ids=ids if topic_ids else None,
-        _stamp=stamp,
-    )
     compared = compare_window(project, window, compare)
-    prev: dict = {}
+    prior = None
+    prior_ids = None
     if compared["start"] is not None:
         prior = (compared["start"], compared["end"])
         prior_ids = prev_unit_ids
@@ -971,8 +1027,34 @@ def topic_rows(
             prior_ids = _prev_unit_ids(project, config, filters, prior)
             if prior_ids is None:
                 prior_ids = set()
+    # The sparkline spans 14 days: the filters are read over that span, not
+    # the window's units alone, so its first days don't read as zero. It
+    # counts units a day, which the assignments alone hold; a caller that
+    # draws the measure a day too (the topic page, the list's Over time view)
+    # asks for it through ``_context["daily_measure"]`` and finds the series
+    # in its context and each row's ``measure_daily``.
+    series_ids = unit_ids
+    if unit_ids is not None and filters:
+        span = (end - timedelta(days=DAILY_DAYS), end)
+        series_ids = _prev_unit_ids(project, config, filters, span)
+    with_measure = bool((_context or {}).get("daily_measure"))
+
+    def read_now() -> dict:
+        return topic_aggregates(
+            project,
+            lens,
+            window=window,
+            unit_ids=unit_ids,
+            measure_id=agg_measure,
+            topic_ids=ids if topic_ids else None,
+            _stamp=stamp,
+        )
+
+    def read_prev() -> dict:
+        if prior is None:
+            return {}
         # No row shows the compare window's users.
-        prev = topic_aggregates(
+        return topic_aggregates(
             project,
             lens,
             window=prior,
@@ -982,6 +1064,27 @@ def topic_rows(
             with_users=False,
             _stamp=stamp,
         )
+
+    def read_series() -> dict:
+        if not ids:
+            return {}
+        return daily(
+            project,
+            lens,
+            ids,
+            window=window,
+            measure_id=measure_id,
+            unit_ids=series_ids,
+            with_measure=with_measure,
+            _stamp=stamp,
+        )
+
+    if stamp is not None:
+        # Kept under the stamp, the three grouped reads run at once; each is
+        # then read from its copy.
+        prefetch([read_now, read_prev, read_series])
+    now = read_now()
+    prev = read_prev()
 
     matched = (_context or {}).get("matched")
     if matched is None:
@@ -1001,31 +1104,7 @@ def topic_rows(
     known = [p for p in p_values if p is not None]
     q_values = dict(zip(tested, stats.bh(known), strict=True)) if tested else {}
 
-    # The sparkline spans 14 days: the filters are read over that span, not
-    # the window's units alone, so its first days don't read as zero. It
-    # counts units a day, which the assignments alone hold; a caller that
-    # draws the measure a day too (the topic page, the list's Over time view)
-    # asks for it through ``_context["daily_measure"]`` and finds the series
-    # in its context and each row's ``measure_daily``.
-    series_ids = unit_ids
-    if unit_ids is not None and filters:
-        span = (end - timedelta(days=DAILY_DAYS), end)
-        series_ids = _prev_unit_ids(project, config, filters, span)
-    with_measure = bool((_context or {}).get("daily_measure"))
-    series = (
-        daily(
-            project,
-            lens,
-            ids,
-            window=window,
-            measure_id=measure_id,
-            unit_ids=series_ids,
-            with_measure=with_measure,
-            _stamp=stamp,
-        )
-        if ids
-        else {}
-    )
+    series = read_series()
     parents = {
         str(p)
         for p in Topic.objects.filter(

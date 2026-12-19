@@ -1,6 +1,7 @@
 """Topics' small statistics (tracer/services/topics/stats.py): Fisher's
 exact p, Benjamini–Hochberg q-values, the Wilson interval and the rule that
-decides whether a rate moved enough to show as a change."""
+decides whether a rate moved enough to show as a change; and how many of a
+request's reads run at once (analytics.prefetch)."""
 
 from __future__ import annotations
 
@@ -93,3 +94,46 @@ def test_a_given_q_replaces_the_p():
     assert stats.significant_rate_change(61, 100, 92, 100, q=0.2) is False
     assert stats.significant_rate_change(40, 100, 48, 100, q=0.05) is True
     assert not math.isnan(stats.fisher_p(40, 100, 48, 100))
+
+
+def test_a_table_tested_again_is_the_same_p():
+    first = stats.fisher_p(17, 120, 40, 130)
+    assert stats.fisher_p(17, 120, 40, 130) == first
+    _, expected = fisher_exact([[17, 103], [40, 90]], alternative="two-sided")
+    assert first == pytest.approx(expected)
+
+
+# ── Reads at once ────────────────────────────────────────────────────────────
+def test_nested_reads_at_once_share_one_budget(monkeypatch):
+    """However deep reads at once nest, one request's threads stay within
+    the budget: a nested read that finds too few left reads its parts one
+    after another, and every part still runs."""
+    import threading
+    import time
+
+    from tracer.services.topics import analytics
+
+    monkeypatch.setattr(analytics, "PREFETCH_BUDGET", 3)
+    lock = threading.Lock()
+    seen = {"running": 0, "most": 0, "done": 0, "threads": set()}
+
+    def part():
+        with lock:
+            seen["running"] += 1
+            seen["most"] = max(seen["most"], seen["running"])
+            seen["threads"].add(threading.get_ident())
+        time.sleep(0.05)
+        with lock:
+            seen["running"] -= 1
+            seen["done"] += 1
+
+    def parent():
+        analytics.prefetch([part, part, part])
+
+    analytics.prefetch([parent, parent, parent])
+
+    assert seen["done"] == 9
+    assert seen["most"] <= 3
+    assert len(seen["threads"]) <= 3
+    # The budget is the request's: none of it is left held.
+    assert analytics._prefetch_slots.get() is None

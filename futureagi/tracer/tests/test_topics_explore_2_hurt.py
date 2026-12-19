@@ -2,14 +2,14 @@
 
 The catalog, candidate, ranking and wording helpers are pure; ``compute``
 runs with split, stats, the catalog and the topic list faked, so no database
-is needed.
+is needed. Only the falls-short group totals read facts from the database.
 """
 
 from __future__ import annotations
 
 import sys
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -942,3 +942,81 @@ def test_a_slow_read_leaves_the_budget_for_the_splits(fakes, monkeypatch, no_cac
     assert split_calls == ["prompt_version", "model", "metadata.plan_tier"]
     assert len(out["items"]) == 1
     assert [timeout for _value, timeout in no_cache] == [hurt.CACHE_S]
+
+
+# --------------------------------------------------------------------------
+# Falls short: each group's units across every topic
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.django_db
+def test_group_totals_count_every_unit_in_the_window_in_one_read(
+    observe_project, django_assert_num_queries
+):
+    from tracer.services.topics import store
+
+    started = WEEK[0] + timedelta(hours=1)
+    for attrs, n in (
+        ({"plan": "free", "retries": 0}, 4),
+        ({"plan": "team", "retries": 2.5}, 3),
+        ({"plan": "", "retries": "7"}, 1),
+        ({}, 2),
+        ({"plan": True, "retries": 10}, 1),
+    ):
+        for _ in range(n):
+            store.upsert_fact(
+                observe_project,
+                "sessions",
+                str(uuid.uuid4()),
+                started_at=started,
+                attrs=attrs,
+            )
+    # Outside the window: never counted.
+    store.upsert_fact(
+        observe_project,
+        "sessions",
+        str(uuid.uuid4()),
+        started_at=WEEK[1],
+        attrs={"plan": "free"},
+    )
+    config = SimpleNamespace(unit="sessions")
+    with django_assert_num_queries(1):
+        counts = hurt.value_counts(
+            observe_project, config, WEEK, None, ["plan", "retries"]
+        )
+    assert counts[1] == 11
+
+    def totals(key, res):
+        return hurt.value_totals(
+            observe_project, config, WEEK, None, {"key": key}, res, counts=counts
+        )
+
+    plans = {
+        "property": {"kind": "enum"},
+        "values": [
+            {"v": "free"},
+            {"v": "team"},
+            {"v": True},
+            {"v": "__other__", "is_other": True},
+            {"v": "__unset__", "is_unset": True},
+        ],
+    }
+    # Empty text is a value of its own here: it falls in Other.
+    assert totals("plan", plans) == (
+        {"free": 4, "team": 3, "true": 1, "__other__": 1, "__unset__": 2},
+        11,
+    )
+    retries = {
+        "property": {"kind": "buckets"},
+        "values": [
+            {"v": "q1", "cut": {"lo": None, "hi": 2.5}},
+            {"v": "q4", "cut": {"lo": 2.5, "hi": None}},
+            {"v": "__unset__", "is_unset": True},
+        ],
+    }
+    # Text that reads as a number is not a number.
+    assert totals("retries", retries) == ({"q1": 4, "q4": 4, "__unset__": 2}, 11)
+    # Read on its own, a key's totals are the same.
+    assert hurt.value_totals(
+        observe_project, config, WEEK, None, {"key": "plan"}, plans
+    ) == totals("plan", plans)

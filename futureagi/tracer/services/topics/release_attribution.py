@@ -46,7 +46,7 @@ from datetime import UTC, date, datetime, time, timedelta
 import structlog
 from django.core.cache import cache
 from django.core.exceptions import FieldError
-from django.db.models import Q
+from django.db.models import Case, Count, IntegerField, Q, Value, When
 
 from tracer.models.topics import TopicConfig
 from tracer.models.why import MARKER_NAME_MAX, RELEASE, ChangeMarker
@@ -259,6 +259,18 @@ def attribute(
     return items
 
 
+def warm_bases(project, lens: str, *, window) -> None:
+    """Which units carry each release ``attribute`` evaluates over
+    ``window`` (the newest ATTRIBUTE_NEWEST), worked out and kept ahead of
+    the topics' attribution, which then reads them from their copies."""
+    found = markers_in(project, window)
+    if not found:
+        return
+    population = _Population(project, lens, _bounds(window))
+    for marker in found[-ATTRIBUTE_NEWEST:]:
+        population.sides(marker)
+
+
 def attribute_many(
     project, lens: str, topic_ids, *, window, measure_id: str
 ) -> dict[str, list[dict]]:
@@ -379,6 +391,37 @@ class _Population:
         return Q(started_at__gte=marker["at"]), Q(started_at__lt=marker["at"])
 
     def _basis(self, marker: dict) -> tuple[str, str] | None:
+        """Which units carry the release, kept as long as the release list
+        (MARKERS_TTL_S): every topic a page or its cards attribute reads the
+        same, and finding no unit with the version reads every fact in the
+        window."""
+        start, end = self.window
+        parts = "|".join(
+            [
+                str(marker["id"]),
+                str(marker["name"]),
+                str(marker.get("version") or ""),
+                _aware(start).isoformat(),
+                _aware(end).isoformat(),
+            ]
+        )
+        digest = hashlib.blake2s(parts.encode()).hexdigest()[:32]
+        key = f"topics:relbasis:v1:{self.project.pk}:{digest}"
+        try:
+            kept = cache.get(key)
+        except Exception:  # noqa: BLE001 - a cache outage only costs a read
+            kept = None
+        if isinstance(kept, dict) and "basis" in kept:
+            basis = kept["basis"]
+            return (basis[0], basis[1]) if basis else None
+        found = self._read_basis(marker)
+        try:
+            cache.set(key, {"basis": list(found) if found else None}, MARKERS_TTL_S)
+        except Exception:  # noqa: BLE001 - a cache outage only costs a read
+            logger.warning("topics_release_basis_unwritable", exc_info=True)
+        return found
+
+    def _read_basis(self, marker: dict) -> tuple[str, str] | None:
         name = marker["name"]
         if self.facts.filter(**{f"attrs__{VERSION_KEY}": name}).exists():
             return VERSION_KEY, name
@@ -419,13 +462,48 @@ def _rate_measure(measure_id: str) -> str:
     return measure_id if is_rate else DEFAULT_RATE_MEASURE
 
 
+def _sides(topic, on: Q, off: Q, measure: str) -> dict[int, tuple[int, float | None]]:
+    """``{1: (units, measure) on the release, 0: (units, measure) off it}``
+    in one grouped read of the topic's facts: the counts and
+    ``measures.value`` of each side (a side without units is left out)."""
+    side = Case(
+        When(on, then=Value(1)),
+        When(off, then=Value(0)),
+        default=None,
+        output_field=IntegerField(),
+    )
+    rows = (
+        topic.annotate(release_side=side)
+        .filter(release_side__isnull=False)
+        .order_by()
+        .values("release_side")
+        .annotate(units=Count("id"), **measures.aggregates(measure, ""))
+    )
+    return {
+        int(row["release_side"]): (
+            int(row["units"]),
+            measures.from_aggregates(measure, row),
+        )
+        for row in rows
+    }
+
+
 def _rate_gap(topic, on: Q, off: Q, measure_id: str) -> str | None:
     measure = _rate_measure(measure_id)
-    on_facts, off_facts = topic.filter(on), topic.filter(off)
-    if on_facts.count() < MIN_UNITS or off_facts.count() < MIN_UNITS:
-        return None
-    value_on = measures.value(measure, on_facts)
-    value_off = measures.value(measure, off_facts)
+    parsed = measures.parse_id(measure)
+    if parsed == "thumbs_down_rate":
+        # Its attribute is found on each side's own facts.
+        on_facts, off_facts = topic.filter(on), topic.filter(off)
+        if on_facts.count() < MIN_UNITS or off_facts.count() < MIN_UNITS:
+            return None
+        value_on = measures.value(measure, on_facts)
+        value_off = measures.value(measure, off_facts)
+    else:
+        sides = _sides(topic, on, off, parsed)
+        n_on, value_on = sides.get(1, (0, None))
+        n_off, value_off = sides.get(0, (0, None))
+        if n_on < MIN_UNITS or n_off < MIN_UNITS:
+            return None
     if value_on is None or value_off is None:
         return None
     if measures.higher_is_better(measure):

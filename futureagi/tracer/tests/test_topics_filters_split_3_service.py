@@ -885,7 +885,7 @@ def test_a_batch_split_equals_the_split_of_each_property(observe_project):
         topic_ids=None,
     )
 
-    assert len(batch.units) == 90
+    assert batch.size == 90
     for prop in BATCH_PROPS:
         alone = live_split(observe_project, prop["key"], kind=prop["type"])
         together = split_service.split_batch(batch, prop=prop, filters=[])
@@ -899,9 +899,11 @@ def test_a_batch_split_equals_the_split_of_each_property(observe_project):
 
 
 def test_the_joined_read_equals_the_newest_units_read(observe_project, monkeypatch):
-    """A scope within the limit is read in one join; a larger one by its
-    newest assignments, then their facts. With the limit at the scope's
-    size, both read every unit: the splits are the same."""
+    """Read unit by unit (as a measure only measures.value() computes is), a
+    scope within the limit is read in one join; a larger one by its newest
+    assignments, then their facts. With the limit at the scope's size, both
+    read every unit: the splits are the same."""
+    monkeypatch.setattr(split_service, "_group_plan", lambda measure: None)
     refunds = topic(observe_project, "Refund status")
     login = topic(observe_project, "Login")
     for i in range(60):
@@ -974,6 +976,216 @@ def test_a_scope_over_the_limit_reads_its_newest_units(observe_project, monkeypa
     monkeypatch.setattr(split_service, "SPLIT_MAX_UNITS", 5)
     result = live_split(observe_project, "plan_tier")
     assert result["sessions_total"] == 5
+
+
+# ── Grouped reads equal unit reads ──────────────────────────────────────────
+GROUPED_MEASURES = (
+    "resolution_rate",
+    "ended_badly",
+    "error_share",
+    "cost_per_session",
+    "latency_p50",
+    "latency_p95",
+    "sentiment_avg",
+    "signal_reasked",
+    "frustrated_share",
+    "eval:cfg-tone",
+    "attr:beta",
+)
+PARITY_PROPS = [
+    prop_of("region"),
+    prop_of("beta"),
+    prop_of("retries", value_type="number"),
+    prop_of("mixed"),
+    prop_of("blank"),
+    prop_of("cfg-tone", "eval"),
+]
+
+
+def parity_facts(project):
+    """Units holding every kind of value a split groups: text with more than
+    ten values (some padded), booleans, numbers with a mass at zero, numbers
+    beside text, empty text, an eval's label and pass, units without the
+    key, and every kind of measure reading (numbers stored as text too)."""
+    refunds = topic(project, "Refund status")
+    login = topic(project, "Login")
+    outcomes = [
+        "resolved",
+        "partially_resolved",
+        "escalated",
+        "unresolved",
+        "abandoned",
+        "unclear",
+    ]
+    feelings = ["satisfied", "neutral", "confused", "frustrated", ""]
+    for i in range(150):
+        attrs = {
+            "region": f"r{i % 13:02d}" if i % 11 else f" r{i % 13:02d} ",
+            "beta": bool(i % 3),
+            "retries": 0 if i % 4 == 0 else (i % 9) * 1.5,
+            "mixed": "7" if i % 5 == 0 else i % 3,
+            "blank": "" if i % 6 == 0 else "x",
+        }
+        if i % 7 == 0:
+            del attrs["region"], attrs["retries"]
+        evals = {
+            "cfg-tone": {
+                "passed": i % 4 != 0,
+                "score": (i % 10) / 10,
+                "label": "Kind" if i % 6 == 0 else "",
+            }
+        }
+        metrics = {
+            "cost_usd": 0.01 * (i % 17) + 0.003,
+            "latency_ms": 100 + 37 * (i % 23),
+            "error_count": i % 4,
+        }
+        if i % 10 == 0:
+            metrics = {"cost_usd": "0.5", "error_count": "2"}
+        live_fact(
+            project,
+            refunds if i % 2 else login,
+            attrs=attrs,
+            evals={} if i % 9 == 0 else evals,
+            outcome=outcomes[i % len(outcomes)],
+            sentiment=(i % 5) - 2 if i % 4 else None,
+            feeling=feelings[i % len(feelings)],
+            failure_present=i % 3 == 0,
+            signals={"reasked": i % 2},
+            metrics=metrics,
+            started_at=NOW - timedelta(minutes=i + 1),
+        )
+    return refunds, login
+
+
+def parity_reads(project, measure_id, topic_ids, filters=()):
+    """Every parity property split on its own and from one batch."""
+    alone = [
+        split_service.split(
+            project,
+            lens="want",
+            prop=prop,
+            measure_id=measure_id,
+            window=WINDOW,
+            unit_ids=None,
+            topic_ids=topic_ids,
+            source="live",
+            run_id=None,
+            filters=list(filters),
+        )
+        for prop in PARITY_PROPS
+    ]
+    batch = split_service.read_batch(
+        project,
+        lens="want",
+        props=PARITY_PROPS,
+        measure_id=measure_id,
+        window=WINDOW,
+        unit_ids=None,
+        topic_ids=topic_ids,
+    )
+    together = [
+        split_service.split_batch(batch, prop=prop, filters=list(filters))
+        for prop in PARITY_PROPS
+    ]
+    return alone, together, batch.size
+
+
+@pytest.mark.parametrize("measure_id", GROUPED_MEASURES)
+def test_a_grouped_read_equals_the_units_read_one_by_one(
+    observe_project, monkeypatch, measure_id
+):
+    """The units counted by topic, value and reading in the database split
+    exactly as the units read one by one: every value, cell and row."""
+    refunds, _ = parity_facts(observe_project)
+    scopes = [
+        (None, ()),
+        ([str(refunds.id)], ()),
+        (None, (wire("region", "in", ["r01", "r02", "r03"]),)),
+    ]
+    grouped = [parity_reads(observe_project, measure_id, t, f) for t, f in scopes]
+    assert grouped[0][2] == 150
+    assert any(r["blocked"] is None for r in grouped[0][0])
+
+    monkeypatch.setattr(split_service, "_group_plan", lambda measure: None)
+    one_by_one = [parity_reads(observe_project, measure_id, t, f) for t, f in scopes]
+    assert grouped == one_by_one
+
+
+def test_a_grouped_scope_over_the_limit_reads_the_same_newest_units(
+    observe_project, monkeypatch
+):
+    parity_facts(observe_project)
+    monkeypatch.setattr(split_service, "SPLIT_MAX_UNITS", 40)
+    grouped = parity_reads(observe_project, "resolution_rate", None)
+    assert grouped[2] == 40
+    assert grouped[0][0]["note"].startswith("Newest 40 sessions only")
+
+    monkeypatch.setattr(split_service, "_group_plan", lambda measure: None)
+    assert parity_reads(observe_project, "resolution_rate", None) == grouped
+
+
+def test_a_live_suggestion_reads_the_gap_split_view_shows(observe_project, monkeypatch):
+    """Suggested on live Topics names the keys its newest units hold, and
+    reads each key's gap on every unit a split of it reads: a gap only the
+    newest units show is no suggestion, and a suggestion's gap is the
+    split's."""
+    monkeypatch.setattr(split_service, "SUGGEST_MAX_UNITS", 60)
+    refunds = topic(observe_project, "Refund status")
+    # The newest 60: Hindi on v2.4, none resolved; English on v2.3, all.
+    for i in range(60):
+        hindi = i % 2 == 0
+        live_fact(
+            observe_project,
+            refunds,
+            attrs={
+                "language": "hi" if hindi else "en",
+                "prompt_version": "v2.4" if hindi else "v2.3",
+            },
+            outcome="unresolved" if hindi else "resolved",
+            started_at=NOW - timedelta(minutes=i + 1),
+        )
+    # Older, all on v2.3: over every unit Hindi and English both resolve 50%.
+    for i in range(340):
+        hindi = i % 2 == 0
+        resolved = i // 2 < (100 if hindi else 70)
+        live_fact(
+            observe_project,
+            refunds,
+            attrs={"language": "hi" if hindi else "en", "prompt_version": "v2.3"},
+            outcome="resolved" if resolved else "unresolved",
+            started_at=NOW - timedelta(hours=2, minutes=i),
+        )
+
+    items = split_service.suggest(
+        observe_project,
+        lens="want",
+        measure_id="resolution_rate",
+        window=WINDOW,
+        unit_ids=None,
+        source="live",
+        run_id=None,
+        topic_id=None,
+    )
+
+    assert [item["key"] for item in items] == ["prompt_version"]
+    row = row_of(live_split(observe_project, "prompt_version"), str(refunds.id))
+    assert items[0]["gap"] == row["gap"]
+    assert items[0]["gap_label"] == row["gap_label"]
+    assert row_of(live_split(observe_project, "language"), str(refunds.id))["quiet"]
+
+
+def test_counted_readings_average_as_the_readings_one_by_one():
+    measure = split_service._measure("cost_per_session", "live")
+    readings = [0.1, 0.2, 0.3, None, None, 2, 2, 2, 0.30000000000000004]
+    pairs = [(0.1, 1), (0.2, 1), (0.3, 1), (None, 2), (2, 3), (0.30000000000000004, 1)]
+    assert split_service._aggregate_counted(measure, pairs) == split_service._aggregate(
+        measure, readings
+    )
+    p95 = split_service._measure("latency_p95", "live")
+    assert split_service._aggregate_counted(p95, pairs) == split_service._aggregate(
+        p95, readings
+    )
 
 
 def test_a_batch_refuses_a_property_it_did_not_read(observe_project):

@@ -19,6 +19,7 @@ import hashlib
 import inspect
 import json
 import math
+from collections.abc import Callable
 from datetime import UTC, datetime, time, timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -33,6 +34,8 @@ from tracer.services.topics import scope
 logger = structlog.get_logger(__name__)
 
 MAX_LIVE_PROJECTS = 50
+# How many projects' rows are read at once (each reads its parts at once).
+PROJECT_WORKERS = 3
 CACHE_SECONDS = 300
 SHARED_GROUPS = 6
 MOVERS = 5
@@ -308,52 +311,199 @@ def _hero(cards: dict | None) -> dict | None:
     )
 
 
+def _at_once(mods, calls: dict) -> dict:
+    """``{name: fn()}`` for independent reads, at once (the overview's
+    ``prefetch``: each in its own thread and connection, one after another
+    inside a transaction). A read whose thread failed is read again here, so
+    its error is raised as before."""
+    out: dict = {}
+    prefetch = getattr(getattr(mods, "analytics", None), "prefetch", None)
+    if prefetch is not None and len(calls) > 1:
+
+        def keep(name, fn):
+            return lambda: out.__setitem__(name, fn())
+
+        prefetch([keep(name, fn) for name, fn in calls.items()])
+    for name, fn in calls.items():
+        if name not in out:
+            out[name] = fn()
+    return out
+
+
+def _lens_context(mods, project, config, lens: str) -> dict:
+    """What ``topic_rows`` takes beside its request: the project's config,
+    and the lens's data stamp, so its grouped reads share the Topics list's
+    copies (``analytics.shared_read``) on the same window."""
+    analytics = mods.analytics
+    context: dict[str, Any] = {"config": config}
+    try:
+        context["stamp"] = analytics.data_stamp(
+            analytics._latest_read(project),
+            analytics._taxonomy_version(project, lens),
+            analytics.topics_stamp(project, lens),
+        )
+    except Exception:  # noqa: BLE001 - read without the shared copies
+        logger.warning("topics_org_stamp_unread", project_id=str(project.id))
+    return context
+
+
+# A project's topics that could not be read (the row shows without them).
+_UNREAD = object()
+
+
+def _guarded(project, fn: Callable) -> Callable:
+    """``fn``, answering _UNREAD (logged) when it fails: one project's topics
+    never blank the page. Scope errors still answer the request."""
+
+    def run():
+        try:
+            return fn()
+        except scope.ScopeUnavailable:
+            raise
+        except Exception:  # noqa: BLE001 - one project's topics never blank the page
+            logger.exception("topics_org_project_unread", project_id=str(project.id))
+            return _UNREAD
+
+    return run
+
+
+def _topic_reads(
+    project, config, *, window, compare, filters, matching, previous_ids, mods
+) -> tuple[dict, Callable]:
+    """The row's Topics reads (What users want, Where it falls short and the
+    hero card) as calls to run beside its counts, and the card's call. With
+    filters the card is read after the counts, as none is read when they
+    keep no unit."""
+    if mods is None:
+        return {}, lambda: None
+    # The filters narrow the compared window too: hand over its units, read
+    # above, where topic_rows takes them (beyond the contract's signature).
+    narrowed: dict[str, Any] = {}
+    rows_of = mods.analytics.topic_rows
+    if filters and _accepts(rows_of, "filters"):
+        narrowed["filters"] = filters
+    if previous_ids is not None and _accepts(rows_of, "prev_unit_ids"):
+        narrowed["prev_unit_ids"] = previous_ids
+    shared = _accepts(rows_of, "_context")
+
+    def rows(lens: str) -> Callable:
+        def read() -> list:
+            kwargs = dict(narrowed)
+            if shared:
+                kwargs["_context"] = _lens_context(mods, project, config, lens)
+            return list(
+                rows_of(
+                    project,
+                    lens,
+                    window=window,
+                    compare=compare,
+                    measure_id=MEASURE_ID,
+                    unit_ids=matching,
+                    **kwargs,
+                )
+                or []
+            )
+
+        return read
+
+    def card():
+        return _hero(
+            mods.changes.cards(
+                project,
+                WANT,
+                window=window,
+                compare=compare,
+                measure_id=MEASURE_ID,
+                unit_ids=matching,
+                filters=filters,
+            )
+        )
+
+    calls: dict[str, Callable] = {"want": _guarded(project, rows(WANT))}
+    calls["short"] = (
+        _guarded(project, rows(SHORT)) if _lens_enabled(config, SHORT) else list
+    )
+    card_call = _guarded(project, card)
+    if not filters:
+        calls["card"] = card_call
+    return calls, card_call
+
+
 def _live_row(
     project, config, *, window, compare, filters, store, mods
 ) -> tuple[dict, dict]:
-    """The row of a live project, and what the cross-project parts need."""
+    """The row of a live project, and what the cross-project parts need. Its
+    reads that need none of the others run at once."""
     from tracer.models.topics import TopicReviewItem
 
     row = _blank_row(project, config)
     unit = _unit(config)
     matching = scope.matching_unit_ids(str(project.id), unit, filters, window)
     facts = store.facts(project, unit=unit, window=window, unit_ids=matching)
-    sessions = facts.count()
-    sessions_all = (
-        sessions
-        if matching is None
-        else store.facts(project, unit=unit, window=window).count()
-    )
-    outcomes = _outcomes(facts)
     compare, previous = _project_compare(mods, project, window, compare)
-    previous_facts = None
     previous_ids = None
-    previous_sessions = 0
-    if previous is not None:
-        if filters:
-            previous_ids = scope.matching_unit_ids(
-                str(project.id), unit, filters, previous
-            )
-        previous_facts = store.facts(
-            project, unit=unit, window=previous, unit_ids=previous_ids
-        )
-        previous_sessions = previous_facts.count()
+    if previous is not None and filters:
+        previous_ids = scope.matching_unit_ids(str(project.id), unit, filters, previous)
+    previous_facts = (
+        store.facts(project, unit=unit, window=previous, unit_ids=previous_ids)
+        if previous is not None
+        else None
+    )
+
+    def read_now() -> dict:
+        sessions = facts.count()
+        found = {
+            "sessions": sessions,
+            "sessions_all": (
+                sessions
+                if matching is None
+                else store.facts(project, unit=unit, window=window).count()
+            ),
+            "outcomes": _outcomes(facts),
+            "daily": _daily(facts, window[1]),
+            "value": None,
+        }
+        if mods is not None and sessions:
+            found["value"] = mods.measures.value(MEASURE_ID, facts)
+        return found
+
+    def read_before() -> dict:
+        found: dict[str, Any] = {
+            "sessions": 0,
+            "outcomes": dict.fromkeys(OUTCOME_BUCKETS, 0),
+            "value": None,
+        }
+        if previous_facts is None:
+            return found
+        found["sessions"] = previous_facts.count()
+        found["outcomes"] = _outcomes(previous_facts)
+        if mods is not None and found["sessions"]:
+            found["value"] = mods.measures.value(MEASURE_ID, previous_facts)
+        return found
+
+    topic_calls, card_call = _topic_reads(
+        project,
+        config,
+        window=window,
+        compare=compare,
+        filters=filters,
+        matching=matching,
+        previous_ids=previous_ids,
+        mods=mods,
+    )
+    read = _at_once(mods, {"now": read_now, "before": read_before, **topic_calls})
+    sessions = read["now"]["sessions"]
+    sessions_all = read["now"]["sessions_all"]
+    outcomes = read["now"]["outcomes"]
+    previous_sessions = read["before"]["sessions"]
+    previous_outcomes = read["before"]["outcomes"]
     # A compare longer than the window (the 30 days before a week) is set
     # against it at the window's length; the rate keeps its own counts.
     scale = _compare_scale(window, previous)
-    previous_outcomes = (
-        _outcomes(previous_facts)
-        if previous_facts is not None
-        else dict.fromkeys(OUTCOME_BUCKETS, 0)
-    )
 
     if mods is not None:
-        value = mods.measures.value(MEASURE_ID, facts) if sessions else None
-        before = (
-            mods.measures.value(MEASURE_ID, previous_facts)
-            if previous_facts is not None and previous_sessions
-            else None
-        )
+        value = read["now"]["value"]
+        before = read["before"]["value"]
     else:
         value = _resolution(outcomes, sessions)
         before = _resolution(previous_outcomes, previous_sessions)
@@ -379,7 +529,7 @@ def _live_row(
             "previous_sessions": (
                 round(previous_sessions * scale) if scale != 1 else previous_sessions
             ),
-            "daily": _daily(facts, window[1]),
+            "daily": read["now"]["daily"],
             "outcomes": outcomes,
             "measure": {
                 "id": MEASURE_ID,
@@ -401,60 +551,17 @@ def _live_row(
     }
     if mods is None:
         return row, extra
-    # The filters narrow the compared window too: hand over its units, read
-    # above, where topic_rows takes them (beyond the contract's signature).
-    narrowed = {}
-    rows_of = mods.analytics.topic_rows
-    if filters and _accepts(rows_of, "filters"):
-        narrowed["filters"] = filters
-    if previous_ids is not None and _accepts(rows_of, "prev_unit_ids"):
-        narrowed["prev_unit_ids"] = previous_ids
-    try:
-        want = list(
-            mods.analytics.topic_rows(
-                project,
-                WANT,
-                window=window,
-                compare=compare,
-                measure_id=MEASURE_ID,
-                unit_ids=matching,
-                **narrowed,
-            )
-            or []
-        )
-        short = (
-            list(
-                mods.analytics.topic_rows(
-                    project,
-                    SHORT,
-                    window=window,
-                    compare=compare,
-                    measure_id=MEASURE_ID,
-                    unit_ids=matching,
-                    **narrowed,
-                )
-                or []
-            )
-            if _lens_enabled(config, SHORT)
-            else []
-        )
+    want, short = read["want"], read["short"]
+    if want is _UNREAD or short is _UNREAD:
+        return row, extra
+    if "card" in read:
+        card = read["card"]
+    elif filters and sessions == 0:
+        # Filters that keep no unit: no card is read.
         card = None
-        if not (filters and sessions == 0):
-            card = _hero(
-                mods.changes.cards(
-                    project,
-                    WANT,
-                    window=window,
-                    compare=compare,
-                    measure_id=MEASURE_ID,
-                    unit_ids=matching,
-                    filters=filters,
-                )
-            )
-    except scope.ScopeUnavailable:
-        raise
-    except Exception:  # noqa: BLE001 - one project's topics never blank the page
-        logger.exception("topics_org_project_unread", project_id=str(project.id))
+    else:
+        card = card_call()
+    if card is _UNREAD:
         return row, extra
     row["new_topics"] = sum(
         1 for topic in [*want, *short] if "new" in (topic.get("chips") or [])
@@ -704,21 +811,37 @@ def _compute(projects, *, window, compare, filters) -> dict:
         if _status(configs.get(str(project.id))) in LIVE_STATUSES
     ]
     read = _busiest(store, live_projects, configs, window) if store else set()
+
+    def row_of(project) -> Callable:
+        return lambda: _live_row(
+            project,
+            configs.get(str(project.id)),
+            window=window,
+            compare=compare,
+            filters=filters,
+            store=store,
+            mods=mods,
+        )
+
+    # The live projects' rows, PROJECT_WORKERS at a time (each reads its own
+    # parts at once too).
+    jobs = {
+        str(project.id): row_of(project)
+        for project in live_projects
+        if str(project.id) in read
+    }
+    names = list(jobs)
+    found: dict = {}
+    for start in range(0, len(names), PROJECT_WORKERS):
+        chunk = names[start : start + PROJECT_WORKERS]
+        found.update(_at_once(mods, {name: jobs[name] for name in chunk}))
     rows = []
     live = []
     for project in projects:
         config = configs.get(str(project.id))
         status = _status(config)
-        if status in LIVE_STATUSES and str(project.id) in read:
-            row, extra = _live_row(
-                project,
-                config,
-                window=window,
-                compare=compare,
-                filters=filters,
-                store=store,
-                mods=mods,
-            )
+        if str(project.id) in found:
+            row, extra = found[str(project.id)]
             live.append((project, row, extra))
         else:
             row = _blank_row(project, config)

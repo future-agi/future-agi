@@ -9,10 +9,13 @@
 
 from __future__ import annotations
 
+import functools
 import math
 
 # A change is shown only when its p (or BH q) is under this.
 SIGNIFICANCE = 0.1
+# How many Fisher tests are kept (``_fisher``).
+FISHER_MEMO = 16384
 
 
 def fisher_p(k1: int, n1: int, k2: int, n2: int) -> float:
@@ -23,6 +26,13 @@ def fisher_p(k1: int, n1: int, k2: int, n2: int) -> float:
         return 1.0
     k1 = min(max(int(k1 or 0), 0), n1)
     k2 = min(max(int(k2 or 0), 0), n2)
+    return _fisher(k1, n1, k2, n2)
+
+
+@functools.lru_cache(maxsize=FISHER_MEMO)
+def _fisher(k1: int, n1: int, k2: int, n2: int) -> float:
+    """``fisher_p`` of clamped counts, kept: a page's cards and a re-ranking
+    test the same tables again, and each test costs milliseconds."""
     # Imported here: the Topics views import this module, and scipy must stay
     # off the Django startup path (tfc/tests/test_startup_import_graph.py).
     from scipy.stats import fisher_exact
