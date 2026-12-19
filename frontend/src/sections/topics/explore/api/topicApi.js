@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import axios from "src/utils/axios";
 import { cohortCacheParams } from "../live/liveCohort";
 import { apiPath } from "src/api/contracts/api-surface";
@@ -59,6 +59,26 @@ const scopeOf = ({ start, end, compare, filters, measure, lens } = {}) => ({
 // The page's first read (E10 with part=head): its header and number strip
 // only, so they show while the whole page reads.
 export const HEAD_PART = "head";
+// The head is read only for a topic an earlier read (the Topics list) says
+// holds at least this many units, and with no filters: measured on the
+// demo data, it shows a big topic's strip sooner, while on a small topic
+// the whole page is as quick and a second read only adds to it.
+export const HEAD_MIN_UNITS = 20000;
+
+/** Whether an earlier read of the project knows the topic as big. */
+export function bigTopic(client, projectId, topicId) {
+  if (!client || !projectId || !topicId) return false;
+  const reads = client.getQueriesData({ queryKey: ["topics", projectId] });
+  return reads.some(([, data]) => {
+    const found =
+      data?.topic?.id === topicId
+        ? data.topic
+        : Array.isArray(data?.topics)
+          ? data.topics.find((item) => item?.id === topicId)
+          : null;
+    return Number(found?.sessions) >= HEAD_MIN_UNITS;
+  });
+}
 
 /**
  * E10: the topic page's whole read, or with `part` "head" its header and
@@ -101,6 +121,9 @@ export function useTopicDetail(projectId, topicId, opts = {}) {
   const { enabled = true, ...rest } = opts ?? {};
   const params = scopeOf(rest);
   const on = Boolean(projectId && topicId) && enabled !== false;
+  const client = useQueryClient();
+  const headFirst =
+    !params.filters.length && bigTopic(client, projectId, topicId);
   const refetchInterval = useTopicsRefetchInterval(projectId);
   const forget = params.filters.length ? { gcTime: 0 } : {};
   const page = useQuery({
@@ -118,8 +141,8 @@ export function useTopicDetail(projectId, topicId, opts = {}) {
     ...forget,
     queryFn: ({ signal }) =>
       fetchTopicDetail(projectId, topicId, params, signal, HEAD_PART),
-    // Only while the whole page has not read.
-    enabled: on && page.data === undefined,
+    // Only for a big topic, while the whole page has not read.
+    enabled: on && headFirst && page.data === undefined,
     retry: topicRetry,
     meta: { errorHandled: true },
   });
@@ -144,8 +167,10 @@ export function prefetchTopicDetail(client, projectId, topicId, opts = {}) {
       retry: topicRetry,
       meta: { errorHandled: true },
     });
+  const headFirst =
+    !params.filters.length && bigTopic(client, projectId, topicId);
   return Promise.all([
-    read(headKey(projectId, topicId, params), HEAD_PART),
+    headFirst ? read(headKey(projectId, topicId, params), HEAD_PART) : null,
     read(pageKey(projectId, topicId, params), null),
   ]);
 }

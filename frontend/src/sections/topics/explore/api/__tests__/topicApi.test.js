@@ -33,6 +33,18 @@ const SCOPE = {
   measure: null,
 };
 const DETAIL = { topic: { id: "t1", name: "Refund status" }, metrics: [] };
+// The Topics list's read, naming the topic big or small.
+const LIST_KEY = ["topics", "p1", "overview", { lens: "want" }];
+const BIG = { topics: [{ id: "t1", sessions: 47900 }] };
+const SMALL = { topics: [{ id: "t1", sessions: 1248 }] };
+const listed = (list) => {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  client.setQueryData(LIST_KEY, list);
+  return ({ children }) =>
+    React.createElement(QueryClientProvider, { client }, children);
+};
 
 const wrapper = ({ children }) =>
   React.createElement(
@@ -224,7 +236,7 @@ describe("E10u · the topic's units", () => {
     expect(http.get).not.toHaveBeenCalled();
   });
 
-  it("reads the header and strip beside the page and shows them until the page has read", async () => {
+  it("reads a big topic's header and strip beside the page and shows them until the page has read", async () => {
     const HEAD = { ...DETAIL, partial: true };
     let finish;
     http.get.mockImplementation((url, config) =>
@@ -234,9 +246,10 @@ describe("E10u · the topic's units", () => {
             finish = () => resolve({ data: { status: true, result: DETAIL } });
           }),
     );
-    const { result } = renderHook(() => useTopicDetail("p1", "t1", SCOPE), {
-      wrapper,
-    });
+    const { result } = renderHook(
+      () => useTopicDetail("p1", "t1", { ...SCOPE, filters: [] }),
+      { wrapper: listed(BIG) },
+    );
     await waitFor(() => expect(result.current.partial).toBe(true));
     expect(result.current.data).toEqual(HEAD);
     expect(result.current.isLoading).toBe(false);
@@ -247,11 +260,34 @@ describe("E10u · the topic's units", () => {
     expect(result.current.partial).toBeUndefined();
   });
 
+  // A small topic's whole page is as quick as its head: one read, and the
+  // same under filters.
+  it("reads a small topic, or any under filters, in one read", async () => {
+    const { result } = renderHook(
+      () => useTopicDetail("p1", "t1", { ...SCOPE, filters: [] }),
+      { wrapper: listed(SMALL) },
+    );
+    await waitFor(() => expect(result.current.data).toEqual(DETAIL));
+    expect(http.get.mock.calls.map(([, c]) => c.params.part)).toEqual([
+      undefined,
+    ]);
+    http.get.mockClear();
+    const filtered = renderHook(() => useTopicDetail("p1", "t1", SCOPE), {
+      wrapper: listed(BIG),
+    });
+    await waitFor(() => expect(filtered.result.current.data).toEqual(DETAIL));
+    expect(http.get.mock.calls.map(([, c]) => c.params.part)).toEqual([
+      undefined,
+    ]);
+  });
+
   it("starts both reads ahead on the keys the page reads", async () => {
     const client = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     });
-    await prefetchTopicDetail(client, "p1", "t1", SCOPE);
+    client.setQueryData(LIST_KEY, BIG);
+    const noFilters = { ...SCOPE, filters: [] };
+    await prefetchTopicDetail(client, "p1", "t1", noFilters);
     const queries = client.getQueryCache().getAll();
     const keys = queries.map((query) => JSON.stringify(query.queryKey));
     const page = topicsKeys.topic("p1", "t1", {
@@ -259,7 +295,7 @@ describe("E10u · the topic's units", () => {
       end: SCOPE.end,
       compare: "prev7",
       measure: null,
-      filters: SCOPE.filters,
+      filters: [],
     });
     expect(keys).toContain(JSON.stringify(page));
     expect(keys).toContain(JSON.stringify([...page, "head"]));

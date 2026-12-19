@@ -442,6 +442,9 @@ export function semanticCloud(
   };
 }
 
+// How far the islands' one scale is raised, at most, to hold their dots.
+const ISLAND_FIT_MAX = 2;
+
 function layoutCloud(groups, width, height) {
   const all = groups.flatMap((g) => g.points);
   const center = ["x", "y", "z"].map((axis) => {
@@ -484,9 +487,14 @@ function layoutCloud(groups, width, height) {
   const islands = laid.filter(
     (g) => g.topic?.kind === "emerging" && g.topic?.worldRadius > 0,
   );
-  const fit = Math.max(
-    1,
-    ...islands.map((g) => g.radius / (g.topic.worldRadius * factor)),
+  // At most ISLAND_FIT_MAX, so one island's scattered dots can't blow up
+  // every ring.
+  const fit = Math.min(
+    ISLAND_FIT_MAX,
+    Math.max(
+      1,
+      ...islands.map((g) => g.radius / (g.topic.worldRadius * factor)),
+    ),
   );
   return laid.map((g) => ({
     ...g,

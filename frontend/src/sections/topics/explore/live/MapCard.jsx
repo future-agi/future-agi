@@ -178,7 +178,8 @@ export default function MapCard({
       )}
       <Stack direction="row" alignItems="center" gap={1} sx={{ mt: 1 }}>
         <Box sx={{ flex: 1, minWidth: 0 }}>
-          {drawable && (
+          {/* Counted on the full read: the small one draws fewer dots. */}
+          {drawable && full.data && (
             <Typography variant="s3" color="text.secondary">
               {note}
             </Typography>
