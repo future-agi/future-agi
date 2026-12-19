@@ -51,6 +51,12 @@ from tracer.utils.filter_operators import (
     JSON_ARRAY_FILTER_MAX_STRING_UTF8_BYTES,
     JSON_ARRAY_FILTER_MAX_TOTAL_STRING_UTF8_BYTES,
 )
+from tracer.utils.skill_files_read import (
+    RESERVED_KEY_MESSAGE,
+    _text_names_namespace,
+    reserved_value_key,
+    stored_attribute_value,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -408,6 +414,10 @@ class InvalidAttributeKey(ValueError):
     """A requested attribute key is not safe for the public picker API."""
 
 
+class ReservedAttributeKey(InvalidAttributeKey):
+    """A requested key names skill file-read evidence, whose values are never served."""
+
+
 class InvalidAttributeSearch(ValueError):
     """A requested value-search term is not safe for the public picker API."""
 
@@ -595,6 +605,17 @@ def validate_attribute_key(value: Any) -> str:
         return validate_exact_attribute_key(value)
     except ValueError as exc:
         raise InvalidAttributeKey(str(exc)) from exc
+
+
+def validate_value_attribute_key(value: Any) -> str:
+    """The key of a value read: names of skill file-read evidence, and the
+    ``fi`` and ``fi.skill`` containers that hold it, are refused.
+
+    Key names stay discoverable; the values stored under them are not served."""
+    key = validate_attribute_key(value)
+    if reserved_value_key(key):
+        raise ReservedAttributeKey(RESERVED_KEY_MESSAGE)
+    return key
 
 
 def _refuse_promoted_attribute(key: str, *, surface: str, project_ids: Any) -> None:
@@ -1143,7 +1164,8 @@ _LATEST_JSON_TARGET_SQL = """
 
 # The latest-state replays that hydrate an attribute's values. A value read
 # (``read_values``, ``read_value_cursor_page``) passes the rows of each through
-# the recording gate before any count or cursor reads them.
+# the file-read evidence check and the recording gate before any count or
+# cursor reads them.
 _VALUE_TARGET_SQLS = (
     _LATEST_TARGET_SQL,
     _LATEST_TYPED_TARGET_SQL,
@@ -1154,6 +1176,51 @@ _TEXT_VALUE_LANES = (
     ("string_present", "string_value"),
     ("legacy_present", "legacy_value_raw"),
 )
+
+
+def _withhold_file_evidence_values(
+    rows: list[dict[str, Any]], attribute_key: str
+) -> None:
+    """Check, in place, each text lane of a replayed row of a value read the
+    way every other read path checks a stored value (``stored_attribute_value``
+    on the value of ``attribute_key``), before any count, cursor or search
+    reads it.
+
+    Text that names the skill file-read namespace, stored under an ordinary key
+    before writers cleaned it, is served cleaned; when it cannot be shown free
+    of evidence it reads as empty, like a withheld recording value: the row is
+    still consumed as holding the key, and no other lane is read in its place.
+    Text that does not name the namespace is left exactly as stored."""
+
+    for row in rows:
+        if int(row.get("is_deleted") or 0):
+            continue
+        if row.get("string_present"):
+            text = row.get("string_value")
+            if isinstance(text, str):
+                cleaned = stored_attribute_value(text, key=attribute_key)
+                if cleaned is not text:
+                    row["string_value"] = cleaned
+        if row.get("legacy_present"):
+            raw = row.get("legacy_value_raw")
+            # The legacy lane holds each value JSON-encoded: check the value it
+            # encodes, not the encoding. Text that does not name the namespace,
+            # with its escapes resolved, cannot hold it, so it is not decoded.
+            if not isinstance(raw, str) or not _text_names_namespace(raw):
+                continue
+            try:
+                value = json.loads(raw)
+            except (TypeError, ValueError, RecursionError):
+                value = raw
+            cleaned = stored_attribute_value(value, key=attribute_key)
+            if cleaned is value:
+                continue
+            if cleaned in ("", None) or cleaned == {} or cleaned == []:
+                row["legacy_present"] = 0
+                row["legacy_value_raw"] = ""
+            else:
+                row["legacy_value_raw"] = json.dumps(cleaned, separators=(",", ":"))
+
 
 # Certify candidate versions and tombstones without reading any Map subcolumn.
 # The candidate query already proved that its raw row had the requested key;
@@ -2417,7 +2484,13 @@ class AttributeReadSelector:
             and attribute_key is not None
             and sql in _VALUE_TARGET_SQLS
         ):
-            # After the latest-state replay, before any count or cursor.
+            # After the latest-state replay, before any count, cursor or search
+            # of a value read (both value reads set ``_gates_values`` before
+            # any replay): values stored with file-read evidence are served as
+            # every other read path serves them, then values holding a URL of
+            # a withheld trace are left out. A key read serves no value, so
+            # its rows keep each lane as stored and a key keeps its presence.
+            _withhold_file_evidence_values(rows, attribute_key)
             self._withhold_recording_values(rows, attribute_key)
         for row in rows:
             # The flag only starts the evidence read; no row serves it.
@@ -3660,7 +3733,7 @@ class AttributeReadSelector:
     ) -> AttributeValueRead:
         self._begin_value_operation()
         projects = self._project_ids(project_ids)
-        key = validate_attribute_key(key)
+        key = validate_value_attribute_key(key)
         _refuse_promoted_attribute(
             key, surface="attribute_values", project_ids=projects
         )
@@ -5365,7 +5438,7 @@ class AttributeReadSelector:
 
         self._begin_value_operation(continue_operation=continue_operation)
         projects = self._project_ids(project_ids)
-        key = validate_attribute_key(key)
+        key = validate_value_attribute_key(key)
         _refuse_promoted_attribute(
             key, surface="attribute_value_cursor", project_ids=projects
         )
@@ -7224,6 +7297,7 @@ __all__ = [
     "IncompleteLatestStateReplay",
     "InvalidAttributeKey",
     "InvalidAttributeSearch",
+    "ReservedAttributeKey",
     "V2AttributeQueryExecutor",
     "adaptive_attribute_windows",
     "attribute_key_cursor_digest",
@@ -7232,4 +7306,5 @@ __all__ = [
     "merge_read_metadata",
     "validate_attribute_key",
     "validate_attribute_search",
+    "validate_value_attribute_key",
 ]

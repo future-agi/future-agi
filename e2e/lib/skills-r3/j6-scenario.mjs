@@ -66,7 +66,10 @@ const hours = (value) => new Date(Date.now() + value * 3_600_000).toISOString();
 
 export function guestEnvironment({ registry = 'http://skills-fakes:8081', consume, report, bindingId }) {
   return { CTXHUB_REGISTRY_URL: registry, CTXHUB_PROVIDER_URL: 'http://skills-fakes:8082/', CTXHUB_BUSINESS_URL: 'http://skills-fakes:8083/',
-    CTXHUB_CONTEXT_CREDENTIAL: consume, ...(report ? { CTXHUB_REPORT_CREDENTIAL: report } : {}), CTXHUB_BINDING_ID: bindingId, CTXHUB_RUNTIME_DIGEST: RUNTIME_DIGEST };
+    CTXHUB_CONTEXT_CREDENTIAL: consume, ...(report ? { CTXHUB_REPORT_CREDENTIAL: report } : {}), CTXHUB_BINDING_ID: bindingId, CTXHUB_RUNTIME_DIGEST: RUNTIME_DIGEST,
+    // The fakes serve plain http on the test network, and the SDK refuses to send a context
+    // credential over plain http to a non-loopback host unless told to. Test guest only.
+    FI_ALLOW_INSECURE_HTTP: '1' };
 }
 
 export const entrypoint = (request, state, output) => ['python', '-m', 'ctxhub_support.entrypoint', request, '--state', state, '--output', output];

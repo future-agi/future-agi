@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, screen } from '@testing-library/react';
+import { cleanup, fireEvent, screen, within } from '@testing-library/react';
 import { getContractedApiMethods } from 'src/api/contracts/api-surface';
+import { camelizeRuntime } from 'src/api/skills/runtime';
 import ProductionMoveCard from './ProductionMoveCard';
 import { setSkillTracesOverride } from './skillTracesFlag';
-import { MOVE, NOW, SKILL, V3, V4, renderRuntime, success } from './__tests__/fixtures';
+import { ATTRIBUTION, ATTRIBUTION_WIRE, MOVE, NOW, SKILL, V3, V4, renderRuntime, success } from './__tests__/fixtures';
 
 // Integration check against the shipped, generated API contract. Route
 // availability is deliberately not mocked: the card and the dialog read the
@@ -75,5 +76,28 @@ describe('rollback against the generated contract', () => {
     expect(onRollback).not.toHaveBeenCalled();
     expect(hooks.preview).toHaveBeenLastCalledWith(SKILL.id, { label: 'production', eventId: 'event-1' });
     expect(screen.getByText('Production points to v4. Rolling back points it to v3 again.')).toBeInTheDocument();
+  });
+});
+
+// The server's attribution keys (runtime_api._multi_skill_attribution) go
+// through the real comparison mapping, so a renamed or unmapped key shows here.
+describe('multi-skill attribution through the real response mapping', () => {
+  it('camelCases every attribution field and keeps the trace links in wire form', () => {
+    const { attribution } = camelizeRuntime({ attribution: ATTRIBUTION_WIRE });
+    expect(attribution).toEqual(ATTRIBUTION);
+    expect(attribution.onlyThisSkill.links).toBe(ATTRIBUTION_WIRE.only_this_skill.links);
+  });
+
+  it('renders the mapped attribution on the skill move card', () => {
+    const { attribution } = camelizeRuntime({ attribution: ATTRIBUTION_WIRE });
+    hooks.comparison.mockReturnValue(success({ ...MOVE, attribution }));
+    renderRuntime(<ProductionMoveCard skillId={SKILL.id} eventId="event-1" />);
+    const section = document.querySelector('[data-section="attribution"]');
+    expect(section.querySelector('[data-line="attribution-counts"]')).toHaveTextContent('Also loaded another skill: 60 of 300 traces before, 50 of 212 traces after');
+    const items = within(within(section).getByRole('list', { name: 'Skills also loaded in these traces' })).getAllByRole('listitem');
+    expect(within(items[0]).getByRole('link', { name: 'tone' })).toHaveAttribute('href', '/dashboard/skills/skill-b?tab=runtime');
+    expect(within(items[0]).getByText('Version changed')).toBeInTheDocument();
+    const table = within(section).getByRole('table', { name: 'Only this skill' });
+    expect(within(table).getByRole('link', { name: 'traces before: open traces' }).getAttribute('href')).toMatch(/^\/dashboard\/observe\/p1\/llm-tracing\?/);
   });
 });

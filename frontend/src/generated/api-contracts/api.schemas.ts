@@ -29654,6 +29654,10 @@ export type RuntimeComparisonResultApiConsequence = {
   [key: string]: string | null;
 } | null;
 
+export type RuntimeComparisonResultApiAttribution = {
+  [key: string]: string | null;
+} | null;
+
 export interface RuntimeComparisonResultApi {
   event_id: string | null;
   /** @minLength 1 */
@@ -29687,6 +29691,7 @@ export interface RuntimeComparisonResultApi {
   /** @minLength 1 */
   totals_note: string;
   consequence?: RuntimeComparisonResultApiConsequence;
+  attribution?: RuntimeComparisonResultApiAttribution;
 }
 
 export interface SkillsRuntimeComparisonResultResponseApi {
@@ -32333,6 +32338,8 @@ export interface SkillsContextRunSummaryApi {
   candidate: SkillsHubV11SnapshotIdentityApi;
   production: SkillsHubV11SnapshotIdentityApi;
   competitors: SkillsHubV11SnapshotIdentityApi[];
+  base: SkillsHubV11SnapshotIdentityApi;
+  assist_proposal_id: string | null;
   suite_revision: number | null;
   selected_case_ids: string[];
   full_suite: boolean;
@@ -32690,6 +32697,8 @@ export interface SkillsHubV11ContextTestPreviewApi {
   production_event_id: string | null;
   release_revision: number;
   competitors: SkillsHubV11SnapshotIdentityApi[];
+  base: SkillsHubV11SnapshotIdentityApi;
+  assist_proposal_id: string | null;
   case_count: number;
   variant_count: number;
   repetitions: number;
@@ -35892,6 +35901,138 @@ export interface SkillsContextQuarantineInputApi {
   replacement_version_id: string | null;
 }
 
+export interface SkillsWebhookWebhookEndpointOutApi {
+  id: string;
+  /**
+   * Scheme, host and port only; never a path, query or credentials.
+   * @minLength 1
+   */
+  url_display: string;
+  /** True when the destination has a path or query that is not shown. */
+  url_redacted: boolean;
+  description: string;
+  event_types: string[];
+  enabled: boolean;
+  disabled_at: string | null;
+  /** @minimum 1 */
+  revision: number;
+  /** @minLength 1 */
+  secret_hint: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SkillsWebhookWebhookEndpointPageApi {
+  results: SkillsWebhookWebhookEndpointOutApi[];
+  count: number;
+  page: number;
+  page_size: number;
+  total_pages: number;
+}
+
+export interface SkillsWebhookEndpointPageResponseApi {
+  status: boolean;
+  result: SkillsWebhookWebhookEndpointPageApi;
+}
+
+export interface SkillsWebhookWebhookEndpointInputApi {
+  /**
+   * A public HTTPS URL. Stored encrypted; only its origin is shown.
+   * @minLength 1
+   * @maxLength 2048
+   */
+  url: string;
+  /** @maxLength 200 */
+  description?: string;
+  /**
+   * Defaults to every supported type: skill.label.moved
+   * @maxItems 5
+   */
+  event_types?: string[];
+}
+
+export interface SkillsWebhookWebhookEndpointCreatedApi {
+  endpoint: SkillsWebhookWebhookEndpointOutApi;
+  /**
+   * Returned once; never available on replay or list.
+   * @minLength 1
+   */
+  secret: string | null;
+  secret_available: boolean;
+}
+
+export interface SkillsWebhookEndpointCreatedResponseApi {
+  status: boolean;
+  result: SkillsWebhookWebhookEndpointCreatedApi;
+}
+
+export interface SkillsWebhookWebhookEndpointUpdateApi {
+  enabled: boolean;
+  /** @minimum 1 */
+  revision: number;
+}
+
+export interface SkillsWebhookEndpointOutResponseApi {
+  status: boolean;
+  result: SkillsWebhookWebhookEndpointOutApi;
+}
+
+export type SkillsWebhookWebhookDeliveryOutApiStatus =
+  (typeof SkillsWebhookWebhookDeliveryOutApiStatus)[keyof typeof SkillsWebhookWebhookDeliveryOutApiStatus];
+
+export const SkillsWebhookWebhookDeliveryOutApiStatus = {
+  pending: "pending",
+  in_flight: "in_flight",
+  succeeded: "succeeded",
+  failed: "failed",
+  cancelled: "cancelled",
+} as const;
+
+export type SkillsWebhookWebhookDeliveryOutApiLastErrorCode =
+  (typeof SkillsWebhookWebhookDeliveryOutApiLastErrorCode)[keyof typeof SkillsWebhookWebhookDeliveryOutApiLastErrorCode];
+
+export const SkillsWebhookWebhookDeliveryOutApiLastErrorCode = {
+  "": "",
+  destination_blocked: "destination_blocked",
+  http_error: "http_error",
+  timeout: "timeout",
+  network_error: "network_error",
+  secret_unavailable: "secret_unavailable",
+  interrupted: "interrupted",
+} as const;
+
+export interface SkillsWebhookWebhookDeliveryOutApi {
+  id: string;
+  event_id: string;
+  /** @minLength 1 */
+  event_type: string;
+  skill_id: string | null;
+  /** @minLength 1 */
+  label: string | null;
+  status: SkillsWebhookWebhookDeliveryOutApiStatus;
+  /** @minimum 0 */
+  attempts: number;
+  last_status_code: number | null;
+  last_error_code: SkillsWebhookWebhookDeliveryOutApiLastErrorCode;
+  next_attempt_at: string;
+  last_attempt_at: string | null;
+  delivered_at: string | null;
+  created_at: string;
+}
+
+export interface SkillsWebhookWebhookDeliveryPageApi {
+  results: SkillsWebhookWebhookDeliveryOutApi[];
+  count: number;
+  page: number;
+  page_size: number;
+  total_pages: number;
+}
+
+export interface SkillsWebhookDeliveryPageResponseApi {
+  status: boolean;
+  result: SkillsWebhookWebhookDeliveryPageApi;
+}
+
 export type SkillsContextMigrationMappingApiRelation =
   (typeof SkillsContextMigrationMappingApiRelation)[keyof typeof SkillsContextMigrationMappingApiRelation];
 
@@ -36065,6 +36206,7 @@ export const SkillsHubV11CreateAssistRequestApiKind = {
   draft: "draft",
   description: "description",
   summary: "summary",
+  revise: "revise",
 } as const;
 
 export interface SkillsHubV11SecretReviewApi {
@@ -36136,6 +36278,7 @@ export const SkillsHubV11AssistAckApiKind = {
   draft: "draft",
   description: "description",
   summary: "summary",
+  revise: "revise",
 } as const;
 
 export interface SkillsHubV11AssistAckApi {
@@ -36164,6 +36307,7 @@ export const SkillsHubV11AssistInputApiKind = {
   draft: "draft",
   description: "description",
   summary: "summary",
+  revise: "revise",
 } as const;
 
 export interface SkillsHubV11AssistInputApi {
@@ -36244,6 +36388,7 @@ export const SkillsHubV11AssistProposalOutApiKind = {
   draft: "draft",
   description: "description",
   summary: "summary",
+  revise: "revise",
 } as const;
 
 export type SkillsHubV11AssistProposedContentApi = {
@@ -36251,11 +36396,102 @@ export type SkillsHubV11AssistProposedContentApi = {
   reason?: string;
   /** @maxItems 20 */
   tradeoffs?: string[];
+  /**
+   * Revision only: paths whose content differs from the base draft.
+   * @maxItems 3
+   */
+  changed_paths?: string[];
   files: SkillsHubFileInputApi[] | null;
   /** @minLength 1 */
   description: string | null;
   /** @minLength 1 */
   summary: string | null;
+} | null;
+
+export type SkillsHubV11CapabilityChangeApiChange =
+  (typeof SkillsHubV11CapabilityChangeApiChange)[keyof typeof SkillsHubV11CapabilityChangeApiChange];
+
+export const SkillsHubV11CapabilityChangeApiChange = {
+  added: "added",
+  removed: "removed",
+  modified: "modified",
+} as const;
+
+export interface SkillsHubV11CapabilityChangeApi {
+  /** @minLength 1 */
+  path: string;
+  /** @minLength 1 */
+  category: string;
+  /** @minLength 1 */
+  name: string | null;
+  change: SkillsHubV11CapabilityChangeApiChange;
+  /** @minLength 1 */
+  before: string | null;
+  /** @minLength 1 */
+  after: string | null;
+}
+
+export interface SkillsHubV11CapabilityChangesApi {
+  /**
+   * @minLength 1
+   * @pattern ^sha256:[a-f0-9]{64}$
+   */
+  before_digest: string;
+  /**
+   * @minLength 1
+   * @pattern ^sha256:[a-f0-9]{64}$
+   */
+  after_digest: string;
+  changes: SkillsHubV11CapabilityChangeApi[];
+  /** @minLength 1 */
+  scope: string;
+  /** @minLength 1 */
+  notice: string;
+  /** @minLength 1 */
+  fingerprint: string;
+}
+
+export type SkillsHubV11RevisionComparisonApi = {
+  diff: SkillsHubCompareResultApi | null;
+  capabilities: SkillsHubV11CapabilityChangesApi;
+} | null;
+
+export interface SkillsHubV11RevisionArmCountsApi {
+  planned: number;
+  completed: number;
+  routing_passed: number;
+  routing_graded: number;
+  delivery_passed: number;
+  delivery_graded: number;
+  answer_passed: number;
+  answer_graded: number;
+}
+
+export interface SkillsHubV11RevisionDecisionApi {
+  improved_cases: number;
+  regressed_cases: number;
+  unchanged_cases: number;
+  unmatched_cases: number;
+}
+
+export type SkillsHubV11RevisionVerificationApi = {
+  run_id: string;
+  status:
+    | "cancelled"
+    | "cancelling"
+    | "completed"
+    | "failed"
+    | "interrupted"
+    | "queued"
+    | "running"
+    | "timed_out";
+  validity: "reviewed" | "diagnostic";
+  validity_reasons: string[];
+  proposal: SkillsHubV11RevisionArmCountsApi;
+  base: SkillsHubV11RevisionArmCountsApi;
+  decision: SkillsHubV11RevisionDecisionApi;
+  /** Null for diagnostic or incomplete checks. */
+  delta_percentage_points: number | null;
 } | null;
 
 export interface SkillsHubV11AssistProposalOutApi {
@@ -36280,6 +36516,8 @@ export interface SkillsHubV11AssistProposalOutApi {
   metrics: SkillsHubV11MetricsApi;
   error: SkillsHubV11ErrorOutApi | null;
   payload_expired: boolean;
+  comparison: SkillsHubV11RevisionComparisonApi | null;
+  verification: SkillsHubV11RevisionVerificationApi | null;
 }
 
 export interface SkillsAssistProposalOutResponseApi {
@@ -36885,6 +37123,7 @@ export type SkillsHubV11AnswerComparisonApiBaseline =
 export const SkillsHubV11AnswerComparisonApiBaseline = {
   production: "production",
   without_target: "without_target",
+  base: "base",
 } as const;
 
 export interface SkillsHubV11AnswerComparisonApi {
@@ -36921,6 +37160,8 @@ export interface SkillsHubV11RunSummaryApi {
   candidate: SkillsHubV11SnapshotIdentityApi;
   production: SkillsHubV11SnapshotIdentityApi;
   competitors: SkillsHubV11SnapshotIdentityApi[];
+  base: SkillsHubV11SnapshotIdentityApi;
+  assist_proposal_id: string | null;
   suite_revision: number | null;
   selected_case_ids: string[];
   full_suite: boolean;
@@ -36950,6 +37191,29 @@ export interface SkillsRunSummaryPageResponseApi {
   result: SkillsHubV11RunSummaryPageApi;
 }
 
+export type SkillsHubV11RunCandidateRefApiKind =
+  (typeof SkillsHubV11RunCandidateRefApiKind)[keyof typeof SkillsHubV11RunCandidateRefApiKind];
+
+export const SkillsHubV11RunCandidateRefApiKind = {
+  draft: "draft",
+  version: "version",
+  assist_proposal: "assist_proposal",
+} as const;
+
+export interface SkillsHubV11RunCandidateRefApi {
+  kind: SkillsHubV11RunCandidateRefApiKind;
+  /** @minimum 1 */
+  revision?: number;
+  /** @minimum 1 */
+  version?: number;
+  /**
+   * @minLength 1
+   * @pattern ^sha256:[a-f0-9]{64}$
+   */
+  digest: string;
+  proposal_id?: string;
+}
+
 export type SkillsHubV11CaseSelectionApiKind =
   (typeof SkillsHubV11CaseSelectionApiKind)[keyof typeof SkillsHubV11CaseSelectionApiKind];
 
@@ -36976,6 +37240,7 @@ export type SkillsHubV11RunConfigApiBaselinesItem =
 export const SkillsHubV11RunConfigApiBaselinesItem = {
   production: "production",
   without_target: "without_target",
+  base: "base",
 } as const;
 
 export type SkillsHubV11RunConfigApiProfile =
@@ -37003,9 +37268,10 @@ export const SkillsHubV11RunConfigApiPurpose = {
 } as const;
 
 export interface SkillsHubV11RunConfigApi {
-  candidate: SkillsHubV11CandidateRefApi;
+  candidate: SkillsHubV11RunCandidateRefApi;
   cases: SkillsHubV11CaseSelectionApi;
   /**
+   * base is accepted only, and alone, for an assist_proposal.
    * @minItems 1
    * @maxItems 2
    */
@@ -37091,6 +37357,8 @@ export interface SkillsHubV11TestRunPreviewApi {
   production_event_id: string | null;
   release_revision: number;
   competitors: SkillsHubV11SnapshotIdentityApi[];
+  base: SkillsHubV11SnapshotIdentityApi;
+  assist_proposal_id: string | null;
   case_count: number;
   variant_count: number;
   repetitions: number;
@@ -37168,6 +37436,7 @@ export const SkillsHubV11AttemptDetailApiVariant = {
   candidate: "candidate",
   production: "production",
   without_target: "without_target",
+  base: "base",
 } as const;
 
 export type SkillsHubV11ReceiptApiOutcome =
@@ -37272,6 +37541,7 @@ export const SkillsHubV11VariantResultApiVariant = {
   candidate: "candidate",
   production: "production",
   without_target: "without_target",
+  base: "base",
 } as const;
 
 export type SkillsHubV11AttemptSummaryApiStatus =
@@ -84034,6 +84304,7 @@ export interface TraceSkillApi {
   agent: string;
   agent_key: string[];
   evidence: string;
+  root_file: boolean;
   digest_status: TraceSkillApiDigestStatus;
   loads: number;
   span_ids: string[];
@@ -95267,6 +95538,7 @@ export const ModelHubSkillsFilterValuesListField = {
   skillservice: "skill.service",
   skillrequested_label: "skill.requested_label",
   skillcontext_id: "skill.context_id",
+  skillfile: "skill.file",
 } as const;
 
 export type ModelHubSkillsFilterValuesListLoadResult =
@@ -95495,6 +95767,7 @@ export const ModelHubSkillsRuntimeUsageListGroupBy = {
   version: "version",
   agent: "agent",
   context: "context",
+  file: "file",
 } as const;
 
 export type ModelHubSkillsRuntimeUsageListProjection =
@@ -95512,6 +95785,30 @@ export const ModelHubSkillsRuntimeUsageListBucket = {
   hour: "hour",
   day: "day",
 } as const;
+
+export type ModelHubSkillsWebhooksListParams = {
+  /**
+   * @minimum 1
+   */
+  page?: number;
+  /**
+   * @minimum 1
+   * @maximum 100
+   */
+  page_size?: number;
+};
+
+export type ModelHubSkillsWebhooksDeliveriesListParams = {
+  /**
+   * @minimum 1
+   */
+  page?: number;
+  /**
+   * @minimum 1
+   * @maximum 100
+   */
+  page_size?: number;
+};
 
 export type ModelHubSkillsVersionsInspectionListParams = {
   /**
@@ -95716,6 +96013,7 @@ export const ModelHubSkillsTestRunsFilesListVariant = {
   candidate: "candidate",
   production: "production",
   without_target: "without_target",
+  base: "base",
 } as const;
 
 export type ModelHubSkillsTestRunsResultsListParams = {
