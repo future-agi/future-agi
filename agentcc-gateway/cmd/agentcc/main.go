@@ -501,6 +501,7 @@ func main() {
 		redis:          redisClient,
 		stateRedis:     stateRedis,
 		keyStore:       keyStore,
+		tenantStore:    tenantStore,
 		catalogStore:   catalogStore,
 		catalogSources: catalogSources,
 		creditStore:    redisCreditStore,
@@ -510,6 +511,11 @@ func main() {
 	if err := runWiring(wiring, wiringOrder); err != nil {
 		_ = earlyHTTP.Close()
 		slog.Error("failed to wire the gateway", "error", err)
+		os.Exit(1)
+	}
+	if err := configureConnectorTriggerControlPlane(wiring); err != nil {
+		_ = earlyHTTP.Close()
+		slog.Error("failed to configure connector trigger control plane", "error", err)
 		os.Exit(1)
 	}
 	plugins = wiring.plugins
