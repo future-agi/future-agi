@@ -593,6 +593,7 @@ const isSystemField = (property) => property.category === "system";
  * over its short twin, and the panel's own field (`catalogSearchFallback`)
  * over the catalog's. Observe's panels list them as before.
  */
+// eslint-disable-next-line react-refresh/only-export-components
 export function designedPickerProperties(properties) {
   // The one property listed under each system name: the panel's own before
   // the catalog's, then the full name before its short twin, then the first.
