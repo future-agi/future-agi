@@ -7,6 +7,9 @@ from typing import Any, Literal
 
 from django.db.models import OuterRef, QuerySet, Subquery
 from django.db.models.fields.json import KeyTextTransform, KeyTransform
+
+from simulate.constants.hosted_harness import USER_CANCELED
+from simulate.constants.run_unfinished import RUN_STATUS_REASONS, UnfinishedReason
 from simulate.models import (
     CallExecution,
     HostedHarnessAttempt,
@@ -15,14 +18,11 @@ from simulate.models import (
     HostedHarnessReceipt,
     TestExecution,
 )
-from simulate.services.hosted_harness import PLATFORM_FAILURE_DOMAINS
-
-from simulate.constants.hosted_harness import USER_CANCELED
-from simulate.constants.run_unfinished import RUN_STATUS_REASONS, UnfinishedReason
 from simulate.services.harness_usage import (
     NATIVE_RUN_BUDGET_KEY,
     is_billable_receipt,
 )
+from simulate.services.hosted_harness import PLATFORM_FAILURE_DOMAINS
 
 # A Run that ended before every call finished: stopped, over its limit, or lost to a crash.
 INTERRUPTED_JOB_STATES = (
