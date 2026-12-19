@@ -40643,6 +40643,7 @@ export interface AgentVersionSkillAttachItemApi {
 
 export interface AgentVersionChangeRequestApi {
   kind: AgentVersionChangeRequestApiKind;
+  source_version_id?: string;
   archive_artifact_id?: string;
   /**
    * @minLength 1

@@ -82354,6 +82354,7 @@ export const simulateAgentDefinitionsVersionsChangeCreateBodyDetachMax = 200;
 
 export const SimulateAgentDefinitionsVersionsChangeCreateBody = zod.object({
   kind: zod.enum(["sync", "upload", "credentials", "manual", "skills", "move"]),
+  source_version_id: zod.guid().optional(),
   archive_artifact_id: zod.guid().optional(),
   prompt: zod
     .string()

@@ -9613,6 +9613,11 @@
               "move"
             ]
           },
+          "source_version_id": {
+            "title": "Source version id",
+            "type": "string",
+            "format": "uuid"
+          },
           "archive_artifact_id": {
             "title": "Archive artifact id",
             "type": "string",
@@ -9812,6 +9817,7 @@
           "query": [],
           "body": [
             "kind",
+            "source_version_id",
             "archive_artifact_id",
             "prompt",
             "settings",
