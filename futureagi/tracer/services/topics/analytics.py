@@ -1309,6 +1309,7 @@ def topic_rows(
                 "first_seen_at": _iso(getattr(topic, "first_seen_at", None)),
             }
         )
+    _keep_split_counts(rows, topics, now, matched)
     if with_why and rows:
         refs = why_refs(project, lens, rows, window, measure_id)
         for row in rows:
@@ -1325,6 +1326,20 @@ def topic_rows(
             }
         )
     return rows
+
+
+def _keep_split_counts(rows: list[dict], topics, now: dict, matched) -> None:
+    """A split topic stays listed, sorting, until every part has finished
+    (resort._finish_splits hides it then). Its units sort into the parts at
+    once, so meanwhile it keeps the count it had, its own and its parts',
+    instead of reading 0 beside them."""
+    for row, topic in zip(rows, topics, strict=True):
+        parts = (getattr(topic, "origin_ref", None) or {}).get("split_into")
+        if not parts or row["sorting"] is None:
+            continue
+        held = sum(int((now.get(str(part)) or {}).get("n") or 0) for part in parts)
+        row["sessions"] += held
+        row["share"] = _ratio(row["sessions"], matched) or 0.0
 
 
 def _is_other(row: dict) -> bool:

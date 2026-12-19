@@ -367,6 +367,33 @@ def test_a_sorting_topic_shows_sorting_first(observe_project):
     assert row["sorting"] == {"done": 10, "total": 40, "pct": 0.25}
 
 
+def test_a_split_topic_keeps_its_count_until_its_parts_finish(observe_project):
+    """topic.js:854-874: "the original stays until they finish". Its units
+    sort into the parts at once; meanwhile it reads the count it had, not 0
+    beside them. Once it is no longer sorting, it reads its own again."""
+    live(observe_project)
+    started = {"done": 0, "total": 40, "started_at": NOW.isoformat()}
+    late = topic(observe_project, "Refund late", sort_progress=started)
+    lost = topic(observe_project, "Refund lost", sort_progress=started)
+    source = topic(
+        observe_project,
+        "Refund status",
+        sort_progress=started,
+        origin_ref={"split_into": [str(late.id), str(lost.id)]},
+    )
+    many(observe_project, late, 6, 3)
+    many(observe_project, lost, 4, 4)
+    many(observe_project, source, 1, 1)
+
+    rows = rows_by_id(observe_project, compare="none")
+
+    assert rows[str(source.id)]["sessions"] == 11
+    assert rows[str(late.id)]["sessions"] == 6
+    source.sort_progress = {**started, "finished_at": NOW.isoformat()}
+    source.save(update_fields=["sort_progress"])
+    assert rows_by_id(observe_project, compare="none")[str(source.id)]["sessions"] == 1
+
+
 def test_a_topic_nothing_could_seed_says_so(observe_project):
     """Add topic by name alone on a deployment whose sessions can't be
     compared with words: the re-sort finishes it with no_seed, and its row
