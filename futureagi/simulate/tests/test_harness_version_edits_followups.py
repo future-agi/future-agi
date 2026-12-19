@@ -10,7 +10,7 @@ import pytest
 from django.contrib.auth import get_user_model
 from django.utils import timezone
 
-from accounts.models.organization import OrganizationMembership
+from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.workspace import WorkspaceMembership
 from simulate.models import (
     AgentDefinition,
