@@ -635,7 +635,7 @@ class TestRecipientsAndUnsubscribe:
         t1 = _make_task(p1, name="Alpha Task")
         t2 = _make_task(p2, name="Beta Task")
 
-        t1_first = now - timedelta(minutes=20)
+        t1_first = now - timedelta(minutes=12)
         t1_latest = now - timedelta(minutes=4)
         t2_only = now - timedelta(minutes=8)
         _make_eval_log(t1, updated_at=t1_first)
