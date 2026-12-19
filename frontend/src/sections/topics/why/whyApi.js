@@ -3623,15 +3623,18 @@ export function askSeed(explanation, question, options = {}) {
   const seed = scopeSeed(explanation, options);
   // The days a report from this change reads too, from the first day
   // compared before the change to the last after it, so both hand-offs
-  // name the same days.
+  // read and name the same days.
   const before = seed.windows?.before;
   const after = seed.windows?.after;
-  return {
-    ...seed,
-    ...(before && after ? { window: [before[0], after[1]] } : {}),
-    questions: [{ question }],
-    ...(bad ? { bad } : {}),
-  };
+  if (before && after) {
+    const days = windowLabel({ window: { start: before[0], end: after[1] } });
+    const scope = seed.topic
+      ? seed.topic.name || "This topic"
+      : "Whole project";
+    seed.window = [before[0], after[1]];
+    seed.label = [scope, days].filter(Boolean).join(" · ");
+  }
+  return { ...seed, questions: [{ question }], ...(bad ? { bad } : {}) };
 }
 
 const onsetDay = (result) =>
@@ -5267,16 +5270,40 @@ export function canMarkExpected(result, worse) {
 }
 
 /**
- * What Mark as expected's toast says once marked, as the design words it:
- * 'Marked as expected. Every Tone chart now shows a "Tone v4" break, and
- * alerts skip this step.', or with no number or change to name, that alerts
- * skip it.
+ * What marking an explanation's change as expected does for its number:
+ * `{ everyChart, alerts }`. A topic's measure draws the break on every
+ * chart of it (the topic chart and Over time, besides this page) and its
+ * drop alert skips the step; an eval's own change is skipped by the eval's
+ * monitors on a change. Anything else only notes it on this page's chart.
  */
-export function markedToast(measure, change) {
-  if (!isText(measure) || !isText(change)) {
-    return "Marked as expected. Alerts skip this change.";
+export function expectedReach(explanation) {
+  const metric = explanation?.request?.metric ?? explanation?.metric;
+  const family = explanation?.result?.family ?? explanation?.family;
+  const topic = metric?.type === "topic_measure";
+  const evalOwn = metric?.type === "eval_metric" && family === "measurement";
+  return { everyChart: topic, alerts: topic || evalOwn };
+}
+
+/**
+ * What Mark as expected's toast says once marked, as the design words it
+ * where it holds ('Marked as expected. Every Tone chart now shows a "Tone
+ * v4" break, and alerts skip this step.'), and only what it does where not:
+ * the alerts' skip for a number whose alerts skip the step, and the
+ * chart's note otherwise. `reach` is expectedReach's.
+ */
+export function markedToast(measure, change, reach = {}) {
+  const skip = reach.alerts ? ", and alerts skip this step" : "";
+  if (reach.everyChart && isText(measure) && isText(change)) {
+    return `Marked as expected. Every ${measure.trim()} chart now shows a "${change.trim()}" break${skip}.`;
   }
-  return `Marked as expected. Every ${measure.trim()} chart now shows a "${change.trim()}" break, and alerts skip this step.`;
+  return `Marked as expected. The chart now notes this change as expected${skip}.`;
+}
+
+/** Mark as expected's tooltip: what marking does, as `markedToast` says. */
+export function markTip(reach = {}) {
+  const where = reach.everyChart ? "every chart of this number" : "the chart";
+  const skip = reach.alerts ? ", and alerts skip this step" : "";
+  return `Notes on ${where} that this change was expected${skip}.`;
 }
 
 /**

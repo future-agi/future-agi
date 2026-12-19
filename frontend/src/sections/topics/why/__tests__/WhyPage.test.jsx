@@ -2619,9 +2619,10 @@ describe("How we work this out", () => {
       "What changed: changes from 3 days before to just after it started.",
       "Timing fits: the change landed before it started.",
       "Same days: sessions with the change against those without.",
-      // The design's steps the page now runs: re-scoring a changed eval,
-      // and new kinds of request split from the rest over every topic.
-      "Eval or agent: a changed eval can re-score old sessions.",
+      // The design's steps the page now runs: a change to the eval named
+      // apart from the agent's, and new kinds of request split from the
+      // rest over every topic.
+      "Eval or agent: a change to the eval itself is named apart.",
       "Different requests: over every topic, new kinds split from the rest.",
       // The split by the attribute the change sits most unevenly across.
       "Where: the group of sessions it moved most unevenly in.",
@@ -2719,10 +2720,10 @@ describe("Mark as expected", () => {
     const marked = await screen.findByRole("button", { name: "Marked" });
     expect(marked).toBeDisabled();
     expect(markButton()).toBeNull();
-    // The design's toast: the number's charts show the break, and its
-    // change alerts skip the step.
+    // Good news on an eval from an agent change: no alert skips it and only
+    // this page's chart notes it, so the toast says no more.
     expect(enqueueAppSnackbar).toHaveBeenCalledWith(
-      'Marked as expected. Every Task completion chart now shows a "Prompt v2.4" break, and alerts skip this step.',
+      "Marked as expected. The chart now notes this change as expected.",
       { variant: "success" },
     );
     const [note] = noteOnChart();

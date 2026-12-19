@@ -5,17 +5,16 @@ import Iconify from "src/components/iconify";
 import { enqueueSnackbar } from "src/components/snackbar";
 import { actionErrorMessage } from "src/sections/projects/requestErrors";
 import { useCanStartRuns } from "src/sections/projects/runPermission";
-import { markExpected, markedToast } from "./whyApi";
+import { markExpected, markTip, markedToast } from "./whyApi";
 
 // "Mark as expected": records the change the explanation found as one the
-// team meant to make. Every chart of the number notes it as a break, and
-// the alerts that watch the number for a change (a topic's drop alert, an
-// eval monitor on a change) skip that step. Once marked it stays a disabled
-// "Marked".
+// team meant to make. Where the number's charts note it as a break and its
+// alerts skip the step (a topic's measure; an eval's own change), the
+// tooltip and the toast say so, as the design does; elsewhere they say
+// only that the chart notes it. Once marked it stays a disabled "Marked".
 
-const MARK_TIP =
-  "Notes on every chart of this number that the change was expected, and alerts skip this step.";
 const VIEWER_CANT_MARK = "Viewers can read this but can't mark it.";
+const NO_REACH = {};
 
 export default function MarkExpectedButton({
   explanationId,
@@ -23,6 +22,7 @@ export default function MarkExpectedButton({
   onMarked,
   measure = "",
   change = "",
+  reach = NO_REACH,
 }) {
   const canEdit = useCanStartRuns();
   const [busy, setBusy] = useState(false);
@@ -56,7 +56,9 @@ export default function MarkExpectedButton({
       onMarked();
       if (mountedRef.current) {
         // What follows from it: the charts' break and the alerts' skip.
-        enqueueSnackbar(markedToast(measure, change), { variant: "success" });
+        enqueueSnackbar(markedToast(measure, change, reach), {
+          variant: "success",
+        });
       }
     } catch (err) {
       if (!mountedRef.current) return;
@@ -70,7 +72,7 @@ export default function MarkExpectedButton({
   };
 
   return (
-    <Tooltip title={canEdit ? MARK_TIP : VIEWER_CANT_MARK} describeChild>
+    <Tooltip title={canEdit ? markTip(reach) : VIEWER_CANT_MARK} describeChild>
       {/* Focusable, so the reason shows from the keyboard too. */}
       <Box component="span" tabIndex={canEdit ? undefined : 0}>
         <Button
@@ -97,4 +99,9 @@ MarkExpectedButton.propTypes = {
   measure: PropTypes.string,
   /** The change's name, for the toast: "Prompt v2.4". */
   change: PropTypes.string,
+  /** expectedReach(explanation): what marking does for this number. */
+  reach: PropTypes.shape({
+    everyChart: PropTypes.bool,
+    alerts: PropTypes.bool,
+  }),
 };
