@@ -199,6 +199,7 @@ def _scoped_api_key_client(
         api_key=raw_api_key,
         secret_key=raw_secret_key,
         enabled=True,
+        scope=SCOPE_EVALUATIONS_RUN,
     )
     client = APIClient()
     client.credentials(
@@ -478,69 +479,66 @@ def test_version_evaluations_routes_tenancy_and_error_envelopes() -> None:
         user=fx.outsider_b, organization=fx.org_b, workspace=fx.ws_b1
     )
 
-    with patch.object(OrgApiKey, "scope", SCOPE_EVALUATIONS_RUN, create=True):
-        # Own-workspace detail read succeeds.
-        resp = owner_client.get(detail_url)
-        assert resp.status_code == 200
-        assert resp.json()["evaluationId"] == eval_id
+    # Own-workspace detail read succeeds.
+    resp = owner_client.get(detail_url)
+    assert resp.status_code == 200
+    assert resp.json()["evaluationId"] == eval_id
 
-        # Non-terminal verdicts returns 409 with standard error envelope.
-        resp = owner_client.get(verdicts_url)
-        assert resp.status_code == 409
-        _assert_error_envelope(
-            resp.json(), expected_type="conflict", expected_code="not_terminal"
-        )
+    # Non-terminal verdicts returns 409 with standard error envelope.
+    resp = owner_client.get(verdicts_url)
+    assert resp.status_code == 409
+    _assert_error_envelope(
+        resp.json(), expected_type="conflict", expected_code="not_terminal"
+    )
 
-        # Cross-workspace (same org) and cross-org return 404 with standard error envelope.
-        for isolated_client in (ws2_client, outsider_client):
-            for method, target_url in (
-                ("get", detail_url),
-                ("get", verdicts_url),
-                ("post", cancel_url),
-            ):
-                resp = getattr(isolated_client, method)(
-                    target_url, data={}, format="json"
-                )
-                assert resp.status_code == 404, (method, target_url, resp.status_code)
-                _assert_error_envelope(
-                    resp.json(),
-                    expected_type="not_found",
-                    expected_code="not_found",
-                )
-
-        # Non-admin member cannot read/write endpoint-origin (403 standard envelope).
-        resp = ws2_client.get(origin_url)
-        assert resp.status_code == 403
-        _assert_error_envelope(
-            resp.json(), expected_type="permission_error", expected_code="scope"
-        )
-
-        # Admin refused loopback origin returns 400 with standard error envelope.
-        resp = owner_client.put(
-            origin_url, data={"origin": "http://127.0.0.1:8080"}, format="json"
-        )
-        assert resp.status_code == 400
-        _assert_error_envelope(
-            resp.json(),
-            expected_type="validation_error",
-            expected_code="endpoint_origin",
-        )
-
-        # Admin valid HTTPS origin succeeds and reads back.
-        with patch(
-            "tfc.utils.outbound_destination._resolve",
-            return_value=["93.184.216.34"],
+    # Cross-workspace (same org) and cross-org return 404 with standard error envelope.
+    for isolated_client in (ws2_client, outsider_client):
+        for method, target_url in (
+            ("get", detail_url),
+            ("get", verdicts_url),
+            ("post", cancel_url),
         ):
-            resp = owner_client.put(
-                origin_url,
-                data={"origin": "https://agent.example.com"},
-                format="json",
+            resp = getattr(isolated_client, method)(target_url, data={}, format="json")
+            assert resp.status_code == 404, (method, target_url, resp.status_code)
+            _assert_error_envelope(
+                resp.json(),
+                expected_type="not_found",
+                expected_code="not_found",
             )
-        assert resp.status_code == 200
-        assert resp.json()["origin"] == "https://agent.example.com"
-        read_back = owner_client.get(origin_url)
-        assert read_back.status_code == 200
-        assert read_back.json()["origin"] == "https://agent.example.com"
+
+    # Non-admin member cannot read/write endpoint-origin (403 standard envelope).
+    resp = ws2_client.get(origin_url)
+    assert resp.status_code == 403
+    _assert_error_envelope(
+        resp.json(), expected_type="permission_error", expected_code="scope"
+    )
+
+    # Admin refused loopback origin returns 400 with standard error envelope.
+    resp = owner_client.put(
+        origin_url, data={"origin": "http://127.0.0.1:8080"}, format="json"
+    )
+    assert resp.status_code == 400
+    _assert_error_envelope(
+        resp.json(),
+        expected_type="validation_error",
+        expected_code="endpoint_origin",
+    )
+
+    # Admin valid HTTPS origin succeeds and reads back.
+    with patch(
+        "tfc.utils.outbound_destination._resolve",
+        return_value=["93.184.216.34"],
+    ):
+        resp = owner_client.put(
+            origin_url,
+            data={"origin": "https://agent.example.com"},
+            format="json",
+        )
+    assert resp.status_code == 200
+    assert resp.json()["origin"] == "https://agent.example.com"
+    read_back = owner_client.get(origin_url)
+    assert read_back.status_code == 200
+    assert read_back.json()["origin"] == "https://agent.example.com"
 
 
 @pytest.mark.django_db
