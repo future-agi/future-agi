@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = ROOT / ".github" / "workflows" / "update-ci.yml"
 
 
-def run_script(*args: str) -> "subprocess.CompletedProcess[str]":
+def run_script(*args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [sys.executable, str(Path(chunks.__file__)), *args],
         capture_output=True,
