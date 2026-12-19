@@ -31,6 +31,9 @@ import {
 
 // Groups with no topic page of their own.
 const NO_PAGE = new Set(["behaviour", "emerging", "other"]);
+// The most units one move from the map places (the server's
+// MAX_MOVED_UNITS).
+const MAP_MOVE_MAX = 5000;
 
 /**
  * The map's hand-offs and changes for one grouping. `range` is the map's
@@ -357,7 +360,17 @@ export function useMapHandoffs({
   const whole = Boolean(range?.end) && !range?.filters?.length;
   const movedText = (moved, sent, points, name) => {
     const n = Number.isFinite(moved) ? moved : sent;
-    const note = firstOf(points.length) || (n > sent ? "" : ofAbout(n, points));
+    // The server moves at most MAP_MOVE_MAX units at once: a selection
+    // standing for more says so.
+    const all = standsFor(points);
+    const capped =
+      n >= MAP_MOVE_MAX && all > n
+        ? ` (the first ${formatCount(n)} of about ${formatCount(all)})`
+        : "";
+    const note =
+      firstOf(points.length) ||
+      capped ||
+      (n > sent ? "" : ofAbout(n, points));
     return `Moved ${formatCount(n)} ${many}${note} to “${name}”. Their dots move on the map in about 10 minutes.`;
   };
   const addTo = async (points, target) => {
