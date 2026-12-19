@@ -35,6 +35,8 @@ HAND_OFFS_INCOMPLETE = "hand_offs_incomplete"
 SCENARIO_FAILURE_CODES = frozenset({"actor_missing", "worker_limits_not_enforced"})
 # The cancel reason and failure code of a run the user stopped; a fix ending or an environment delete has its own.
 USER_CANCELED = "user_canceled"
+# Connectors whose build seals a provider target record for the agent.
+PROVIDER_IMPORT_CONNECTORS = frozenset({"retell_chat", "retell", "vapi"})
 HARNESS_SUB_GOAL_REASON_MAX_LENGTH = 2000
 # Kinds a complete Run needs as evidence; recordings and other media cannot use their protected share.
 EVIDENCE_ARTIFACT_KINDS = frozenset(
