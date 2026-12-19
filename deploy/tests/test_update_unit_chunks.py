@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -12,6 +14,21 @@ import update_unit_chunks as chunks
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = ROOT / ".github" / "workflows" / "update-ci.yml"
+
+
+def run_script(*args: str) -> "subprocess.CompletedProcess[str]":
+    return subprocess.run(
+        [sys.executable, str(Path(chunks.__file__)), *args],
+        capture_output=True,
+        text=True,
+    )
+
+
+def log(*rows: tuple[str, str], prefix: str = "") -> str:
+    """Log lines as GitHub writes them: seven fractional digits, colour codes."""
+    return "\n".join(
+        f"{prefix}2026-12-18T20:{stamp}Z \x1b[0m{text}" for stamp, text in rows
+    )
 
 
 class UnitChunkPlanTests(unittest.TestCase):
@@ -32,14 +49,50 @@ class UnitChunkPlanTests(unittest.TestCase):
             self.assertTrue(all(groups))
 
     def test_cli_prints_one_chunk_and_refuses_a_bad_spec(self) -> None:
-        script = str(Path(chunks.__file__))
-        run = lambda spec: subprocess.run(  # noqa: E731
-            [sys.executable, script, spec], capture_output=True, text=True
-        )
-        printed = [run(f"{i}/3").stdout.split() for i in (1, 2, 3)]
-        self.assertEqual(sorted(sum(printed, [])), chunks.modules())
+        for total in (3, 4):
+            printed = [
+                run_script(f"{i}/{total}").stdout.split() for i in range(1, total + 1)
+            ]
+            self.assertEqual(sorted(sum(printed, [])), chunks.modules(), total)
+            self.assertTrue(all(printed), total)
         for spec in ("0/3", "4/3", "3", "a/b"):
-            self.assertNotEqual(run(spec).returncode, 0, spec)
+            bad = run_script(spec)
+            self.assertNotEqual(bad.returncode, 0, spec)
+            self.assertEqual(bad.stdout, "", spec)
+            # The usage line names both ways to call the script.
+            self.assertIn("--measure", bad.stderr, spec)
+
+    def test_cli_refuses_a_chunk_that_would_run_nothing(self) -> None:
+        total = len(chunks.modules()) + 1
+        empty = run_script(f"{total}/{total}")
+        self.assertEqual(empty.returncode, 1)
+        self.assertEqual(empty.stdout, "")
+        self.assertIn("has no modules", empty.stderr)
+
+    def test_plan_refuses_times_that_are_negative_or_not_numbers(self) -> None:
+        for bad in (-1.0, float("nan"), float("inf")):
+            with self.assertRaises(ValueError, msg=str(bad)):
+                chunks.plan(["a", "b"], {"a": 5.0, "b": bad}, 2)
+        # Zero is a real time (a module that only skips).
+        self.assertEqual(
+            chunks.plan(["a", "b"], {"a": 5.0, "b": 0.0}, 2), [["a"], ["b"]]
+        )
+
+    def test_cli_names_a_bad_recorded_time_instead_of_a_traceback(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            here = Path(directory)
+            (here / "test_update_x.py").write_text("")
+            (here / "update_unit_durations.json").write_text('{"test_update_x": -3}')
+            shutil.copy(chunks.__file__, here / "update_unit_chunks.py")
+            run = subprocess.run(
+                [sys.executable, str(here / "update_unit_chunks.py"), "1/1"],
+                capture_output=True,
+                text=True,
+            )
+        self.assertEqual(run.returncode, 1)
+        self.assertEqual(run.stdout, "")
+        self.assertIn("test_update_x", run.stderr)
+        self.assertNotIn("Traceback", run.stderr)
 
     def test_workflow_legs_cover_every_chunk(self) -> None:
         # Stdlib only (the job installs no YAML parser): read the unit job's text.
@@ -54,12 +107,10 @@ class UnitChunkPlanTests(unittest.TestCase):
         # The daemon-free step runs once per interpreter, on the last chunk.
         self.assertIn("        if: matrix.chunk == 4\n", unit)
 
-    def test_measure_reads_module_seconds_from_timestamped_logs(self) -> None:
-        # GitHub stamps seven fractional digits and wraps lines in colour codes;
-        # a test with a docstring prints its header and its result on two lines.
-        def log(*rows: tuple[str, str]) -> str:
-            return "\n".join(f"2026-12-18T20:{stamp}Z \x1b[0m{text}" for stamp, text in rows)
 
+class MeasureTests(unittest.TestCase):
+    def test_reads_module_seconds_from_timestamped_logs(self) -> None:
+        # A test with a docstring prints its header and its result on two lines.
         first = log(
             ("00:00.0000000", "test_a (test_update_one.T.test_a) ... ok"),
             ("00:10.5000000", "test_b (test_update_one.T.test_b)"),
@@ -76,6 +127,97 @@ class UnitChunkPlanTests(unittest.TestCase):
             chunks.measure([first, second]),
             {"test_update_one": 6.0, "test_update_two": 26.0},
         )
+
+    def test_reads_the_python_3_9_header_and_job_log_lines_with_a_prefix(self) -> None:
+        # Python 3.9 prints "test (module.Class)"; 3.11 and later print
+        # "test (module.Class.test)". The job-log command of the GitHub CLI puts
+        # the job and step names and a tab before each stamp, after a byte order
+        # mark on the first line.
+        prefix = "unit (Python 3.9, 2/4)\tUNKNOWN STEP\t"
+        text = "﻿" + log(
+            ("00:00.0000000", "test_a (test_update_one.T) ... ok"),
+            ("00:07.0000000", "test_b (test_update_one.T)"),
+            ("00:09.0000000", "A docstring ... ok"),
+            ("00:19.0000000", "test_c (test_update_two.T.test_c) ... ok"),
+            prefix=prefix,
+        )
+        self.assertEqual(
+            chunks.measure([text]), {"test_update_one": 9.0, "test_update_two": 10.0}
+        )
+
+    def test_the_first_test_is_charged_from_the_chunk_line(self) -> None:
+        text = log(
+            ("00:00.0000000", "Chunk 2/4: 2 modules"),
+            ("00:30.0000000", "test_a (test_update_one.T.test_a) ... ok"),
+            ("00:32.0000000", "test_b (test_update_two.T.test_b) ... ok"),
+        )
+        self.assertEqual(
+            chunks.measure([text]), {"test_update_one": 30.0, "test_update_two": 2.0}
+        )
+
+    def test_a_log_with_no_test_results_is_refused(self) -> None:
+        for text in (
+            "",
+            "Run actions/checkout\nnothing here",
+            log(("00:00.0000000", "Ran 0 tests")),
+        ):
+            with self.assertRaisesRegex(ValueError, "no test_update_"):
+                chunks.measure([text])
+        good = log(("00:00.0000000", "test_a (test_update_one.T.test_a) ... ok"))
+        with self.assertRaisesRegex(ValueError, "log 2"):
+            chunks.measure([good, ""])
+
+    def test_a_timestamp_that_goes_backwards_is_refused(self) -> None:
+        text = log(
+            ("00:10.0000000", "test_a (test_update_one.T.test_a) ... ok"),
+            ("00:05.0000000", "test_b (test_update_one.T.test_b) ... ok"),
+        )
+        with self.assertRaisesRegex(ValueError, "backwards"):
+            chunks.measure([text])
+
+    def test_cli_prints_the_times_and_nothing_else(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "leg.log"
+            path.write_text(
+                log(
+                    ("00:00.0000000", "test_a (test_update_one.T.test_a) ... ok"),
+                    ("00:03.0000000", "test_b (test_update_two.T.test_b) ... ok"),
+                ),
+                encoding="utf-8",
+            )
+            run = run_script("--measure", str(path))
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(
+            json.loads(run.stdout), {"test_update_one": 0.0, "test_update_two": 3.0}
+        )
+        self.assertEqual(run.stderr, "")
+
+    def test_cli_fails_loud_with_nothing_on_stdout(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            here = Path(directory)
+            empty = here / "empty.log"
+            empty.write_text("no tests in here\n", encoding="utf-8")
+            backwards = here / "backwards.log"
+            backwards.write_text(
+                log(
+                    ("00:10.0000000", "test_a (test_update_one.T.test_a) ... ok"),
+                    ("00:05.0000000", "test_b (test_update_one.T.test_b) ... ok"),
+                ),
+                encoding="utf-8",
+            )
+            cases = {
+                "no paths": (),
+                "a missing file": (str(here / "missing.log"),),
+                "a directory": (str(here),),
+                "a log with no modules": (str(empty),),
+                "a timestamp going backwards": (str(backwards),),
+            }
+            for label, paths in cases.items():
+                run = run_script("--measure", *paths)
+                self.assertNotEqual(run.returncode, 0, label)
+                self.assertEqual(run.stdout, "", label)
+                self.assertNotEqual(run.stderr.strip(), "", label)
+                self.assertNotIn("Traceback", run.stderr, label)
 
 
 if __name__ == "__main__":
