@@ -208,6 +208,7 @@ ConnectedDrawerMoreMenu.propTypes = {
 export default function ScenarioDrawer({
   envId,
   worldSurface = null,
+  isBenchmark = false,
   row,
   onClose,
   onEdit,
@@ -330,6 +331,7 @@ export default function ScenarioDrawer({
             <ScenarioSheet
               envId={envId}
               worldSurface={worldSurface}
+              isBenchmark={isBenchmark}
               row={row}
               testConditions={testConditions}
               locked={locked}
@@ -345,6 +347,7 @@ export default function ScenarioDrawer({
 ScenarioDrawer.propTypes = {
   envId: PropTypes.string,
   worldSurface: PropTypes.object,
+  isBenchmark: PropTypes.bool,
   row: SCENARIO_SHAPE,
   onClose: PropTypes.func.isRequired,
   onEdit: PropTypes.func,
@@ -450,6 +453,7 @@ SheetCard.propTypes = {
 function ScenarioSheet({
   envId,
   worldSurface = null,
+  isBenchmark = false,
   row,
   testConditions = false,
   locked = false,
@@ -664,7 +668,7 @@ function ScenarioSheet({
 
   return (
     <Stack spacing={2.5} sx={{ px: 2.5, py: 2.25, "& .sd-val": VAL_SX }}>
-      {showSummary && <ScenarioDrawerSummary row={row} />}
+      {showSummary && <ScenarioDrawerSummary row={row} isBenchmark={isBenchmark} />}
       {envId && row.scenarioKey && (
         <ConnectedTrialsByRun envId={envId} scenarioKey={row.scenarioKey} />
       )}
@@ -799,6 +803,7 @@ function ScenarioSheet({
 ScenarioSheet.propTypes = {
   envId: PropTypes.string,
   worldSurface: PropTypes.object,
+  isBenchmark: PropTypes.bool,
   row: SCENARIO_SHAPE,
   testConditions: PropTypes.bool,
   locked: PropTypes.bool,

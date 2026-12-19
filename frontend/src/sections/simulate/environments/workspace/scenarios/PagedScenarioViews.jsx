@@ -259,6 +259,7 @@ export default function PagedScenarioViews({
               }}
             >
               <ScenarioTable
+                  isBenchmark={Boolean(env?.benchmarkRelease)}
                 headerOnly
                 rows={rows}
                 selection={selection}
@@ -296,9 +297,10 @@ export default function PagedScenarioViews({
                 page === 0 &&
                 index === 0 &&
                 batchGroup.batch.id !== UNBATCHED_GROUP_ID;
-              const yieldSummary = hasFullBatchSlice
-                ? buildYieldSummary(batchGroup.rows, onFilterNotProved)
-                : null;
+              const yieldSummary =
+                hasFullBatchSlice && !env?.benchmarkRelease
+                  ? buildYieldSummary(batchGroup.rows, onFilterNotProved)
+                  : null;
               const batchOpen = !collapsedBatchIds.has(batchGroup.batch.id);
               return (
                 <ScenarioBatchContainer
@@ -314,6 +316,7 @@ export default function PagedScenarioViews({
                   onToggle={() => toggleBatchOpen(batchGroup.batch.id)}
                 >
                   <ScenarioTable
+                  isBenchmark={Boolean(env?.benchmarkRelease)}
                     rows={batchGroup.rows}
                     groups={innerGroups}
                     onEdit={onEdit}
@@ -355,6 +358,7 @@ export default function PagedScenarioViews({
                 }}
               >
                 <ScenarioTable
+                  isBenchmark={Boolean(env?.benchmarkRelease)}
                   headerOnly
                   rows={rows}
                   selection={selection}
@@ -369,12 +373,13 @@ export default function PagedScenarioViews({
                 scenarioCount={total}
                 latest={Boolean(batch?.latest)}
                 yieldSummary={
-                  pageCount === 1
+                  pageCount === 1 && !env?.benchmarkRelease
                     ? buildYieldSummary(rows, onFilterNotProved)
                     : null
                 }
               >
                 <ScenarioTable
+                  isBenchmark={Boolean(env?.benchmarkRelease)}
                   rows={rows}
                   groups={shownGroups}
                   onEdit={onEdit}
@@ -406,6 +411,7 @@ export default function PagedScenarioViews({
             </Stack>
           ) : (
             <ScenarioTable
+                  isBenchmark={Boolean(env?.benchmarkRelease)}
               rows={rows}
               groups={shownGroups}
               onEdit={onEdit}
