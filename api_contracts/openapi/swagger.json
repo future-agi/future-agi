@@ -181418,6 +181418,45 @@
                 }
             }
         },
+        "NotificationFilters": {
+            "type": "object",
+            "properties": {
+                "api_keys": {
+                    "description": "Gateway key ids (gateway_key_id). A key name also matches, but is not unique and stops matching when the key is renamed. Exact and case-sensitive.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "maxLength": 256,
+                        "minLength": 1
+                    }
+                },
+                "metadata": {
+                    "title": "Metadata",
+                    "description": "x-agentcc-metadata key (application, service, featureId ...) to the values that match. Exact and case-sensitive.",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "array",
+                        "items": {
+                            "type": "string",
+                            "maxLength": 256,
+                            "minLength": 1
+                        }
+                    }
+                },
+                "status_classes": {
+                    "description": "4xx, 5xx or provider. Narrows error.occurred only.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "enum": [
+                            "4xx",
+                            "5xx",
+                            "provider"
+                        ]
+                    }
+                }
+            }
+        },
         "AgentccEmailAlert": {
             "required": [
                 "name"
@@ -181477,6 +181516,9 @@
                     "type": "integer",
                     "maximum": 2147483647,
                     "minimum": -2147483648
+                },
+                "filters": {
+                    "$ref": "#/definitions/NotificationFilters"
                 },
                 "last_triggered_at": {
                     "title": "Last triggered at",
@@ -192789,6 +192831,9 @@
                 "description": {
                     "title": "Description",
                     "type": "string"
+                },
+                "filters": {
+                    "$ref": "#/definitions/NotificationFilters"
                 },
                 "created_at": {
                     "title": "Created at",

@@ -5,6 +5,7 @@ import {
   ALERT_METRIC_OPTIONS,
 } from "../constants/alerting";
 import { isMaskedSecret } from "../components/SecretField";
+import { describeFilters } from "../notification-filters/filterModel";
 import { EMPTY } from "../utils/formatters";
 
 // Alert rules and channels as the gateway reads them. Two writers store two
@@ -45,15 +46,18 @@ export const channelTypeLabel = (type) =>
   type ||
   EMPTY;
 
-/** "Error Count >= 5 over 5m" */
-export function describeRule(rule) {
+/** "Error Count >= 5 over 5m", then the requests it counts when filtered:
+ * "· application checkout · Status 5xx". */
+export function describeRule(rule, keyLabel) {
   const parts = [
     metricLabel(rule?.metric),
     rule?.condition || ">",
     rule?.threshold ?? EMPTY,
   ];
   const text = parts.join(" ");
-  return rule?.window ? `${text} over ${rule.window}` : text;
+  const when = rule?.window ? `${text} over ${rule.window}` : text;
+  const filtered = describeFilters(rule?.filters, keyLabel);
+  return filtered ? `${when} · ${filtered}` : when;
 }
 
 /**
