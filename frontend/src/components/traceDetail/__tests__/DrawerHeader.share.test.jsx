@@ -36,3 +36,27 @@ describe("trace drawer header actions", () => {
     expect(newTabButton(container)).toBeNull();
   });
 });
+
+describe("trace drawer header topic", () => {
+  // As the session drawer does, when the opener knows the trace's topic.
+  it("shows the topic it was handed, leading to it", () => {
+    const { getByRole } = render(
+      <DrawerHeader
+        open
+        onClose={vi.fn()}
+        topic={{ name: "Fix a test", href: "/dashboard/insights/p1/topics" }}
+      />,
+    );
+
+    expect(getByRole("link", { name: "Topic: Fix a test" })).toHaveAttribute(
+      "href",
+      "/dashboard/insights/p1/topics",
+    );
+  });
+
+  it("shows no topic when it is handed none", () => {
+    const { queryByText } = render(<DrawerHeader open onClose={vi.fn()} />);
+
+    expect(queryByText(/^Topic:/)).toBeNull();
+  });
+});

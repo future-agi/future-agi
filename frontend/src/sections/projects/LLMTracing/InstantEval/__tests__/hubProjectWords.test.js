@@ -75,7 +75,17 @@ describe("the hub's words for a project's units", () => {
       "Only the task and the final answer",
     );
     expect(HUB_RUN_READS[0]).toBe("trace_tree");
-    // Outside the hub, and a voice project's calls, keep their words.
+    // A voice project's calls in the hub: the whole call first.
+    expect(hub("traces", "trace_tree", "call", PROJECT_KINDS.VOICE)).toBe(
+      "The whole call",
+    );
+    expect(hub("traces", "input_output", "call", PROJECT_KINDS.VOICE)).toBe(
+      "The call's input and output",
+    );
+    // Outside the hub, and a voice project's sessions, keep their words.
+    expect(hub("traces", "trace_tree", undefined, PROJECT_KINDS.VOICE)).toBe(
+      "The call's steps",
+    );
     expect(hub("sessions", "transcript")).toBe("The conversation only");
     expect(hub("sessions", "transcript", "call", PROJECT_KINDS.VOICE)).toBe(
       "The transcript only",

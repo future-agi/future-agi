@@ -1,6 +1,7 @@
 import React, { useEffect, useCallback } from "react";
 import PropTypes from "prop-types";
-import { IconButton, Stack, Tooltip, Typography } from "@mui/material";
+import { Chip, IconButton, Stack, Tooltip, Typography } from "@mui/material";
+import { Link as RouterLink } from "react-router-dom";
 import Iconify from "src/components/iconify";
 import { enqueueSnackbar } from "notistack";
 
@@ -77,6 +78,7 @@ const DrawerHeader = ({
   onDelete,
   canDelete = true,
   deleteDisabledReason = null,
+  topic = null,
 }) => {
   // Keyboard shortcuts: J = next, K = prev, Esc = close. They belong to the
   // open drawer only: the persistent Drawer keeps this header mounted while
@@ -224,6 +226,20 @@ const DrawerHeader = ({
             disabled={!hasNext}
           />
         </Stack>
+
+        {topic?.name && (
+          // The trace's topic, when the opener knows it (an Ask answer's row
+          // in the Insights hub), leading to it, as the session drawer does.
+          <Chip
+            component={topic.href ? RouterLink : "div"}
+            to={topic.href || undefined}
+            clickable={Boolean(topic.href)}
+            variant="outlined"
+            size="small"
+            icon={<Iconify icon="solar:widget-4-linear" width={14} />}
+            label={`Topic: ${topic.name}`}
+          />
+        )}
       </Stack>
 
       {/* ── Right: Action buttons + Close ── */}
@@ -319,6 +335,8 @@ DrawerHeader.propTypes = {
   onDelete: PropTypes.func,
   canDelete: PropTypes.bool,
   deleteDisabledReason: PropTypes.string,
+  // The trace's topic, shown as a chip leading to it: {name, href}.
+  topic: PropTypes.shape({ name: PropTypes.string, href: PropTypes.string }),
 };
 
 export default React.memo(DrawerHeader);

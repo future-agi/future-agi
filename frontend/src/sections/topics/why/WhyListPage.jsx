@@ -128,10 +128,14 @@ const FALLBACK_ICON = "solar:notes-linear";
 const UNSURE_ICON = "solar:question-circle-linear";
 
 // The state a link to an explanation passes on: opened from this list, and
-// what it is about, which the page names while it loads.
-function weeklyState(row) {
+// what it is about, which the page names while it loads. A list opened from
+// Topics passes that on, as the design keeps where the explainer came from:
+// the explanation keeps Topics highlighted and its first crumb is Topics.
+function weeklyState(row, listState) {
+  const origin =
+    listState?.from === "topics" ? { from: "topics" } : WEEKLY_ORIGIN;
   const subject = subjectHint(row);
-  return subject ? { ...WEEKLY_ORIGIN, subject } : WEEKLY_ORIGIN;
+  return subject ? { ...origin, subject } : origin;
 }
 
 // A saved explanation's mark beside its title: kept in this list past the
@@ -388,6 +392,7 @@ RowEnd.propTypes = {
 
 // A run still working, or failed: a row, with its state at the end.
 function ExplanationRow({ row, observeId }) {
+  const { state: listState } = useLocation();
   const eyebrow = familyWord(row);
   const line = rowLine(row);
   const span = windowText(row.window);
@@ -396,7 +401,7 @@ function ExplanationRow({ row, observeId }) {
       <Box
         component={RouterLink}
         to={paths.dashboard.insightsHub.why(observeId, String(row.id))}
-        state={weeklyState(row)}
+        state={weeklyState(row, listState)}
         data-testid="why-list-row"
         sx={{
           display: "flex",
@@ -612,6 +617,7 @@ const ExplanationCard = React.memo(function ExplanationCard({
   observeId,
   group,
 }) {
+  const { state: listState } = useLocation();
   const grey = row.family === "noise";
   const eyebrow = familyWord(row, snapshot);
   const icon =
@@ -631,7 +637,7 @@ const ExplanationCard = React.memo(function ExplanationCard({
       <Box
         component={RouterLink}
         to={paths.dashboard.insightsHub.why(observeId, String(row.id))}
-        state={weeklyState(snapshot ?? row)}
+        state={weeklyState(snapshot ?? row, listState)}
         data-testid="why-list-row"
         data-grey={grey ? "true" : undefined}
         sx={{

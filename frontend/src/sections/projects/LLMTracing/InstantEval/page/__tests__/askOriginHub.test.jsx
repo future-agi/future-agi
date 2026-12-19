@@ -25,8 +25,14 @@ vi.mock("notistack", async (importOriginal) => ({
   enqueueSnackbar: vi.fn(),
 }));
 vi.mock("src/components/iconify", () => ({ default: () => null }));
+// The trace drawer says which topic it was handed.
 vi.mock("src/components/traceDetail/TraceDetailDrawerV2", () => ({
-  default: () => null,
+  // eslint-disable-next-line react/prop-types
+  default: ({ topic }) => (
+    <div role="dialog" aria-label="Trace">
+      {topic ? `Topic: ${topic.name} at ${topic.href}` : "No topic"}
+    </div>
+  ),
 }));
 vi.mock("src/hooks/useCapabilities", async (importOriginal) => ({
   ...(await importOriginal()),
@@ -312,6 +318,55 @@ describe("a session opened from its answer, in the hub", () => {
     expect(http.post).toHaveBeenCalledWith(
       expect.stringContaining("assignments/lookup"),
       { project_id: "project-1", unit_ids: ["s1"], lenses: ["want"] },
+      expect.anything(),
+    );
+  });
+});
+
+describe("a trace opened from its answer, in the hub", () => {
+  // An agent's runs are its traces, and Topics counts them: the trace drawer
+  // shows the topic as the session drawer does.
+  it("shows the topic Topics put it in, leading to it", async () => {
+    http.get.mockImplementation((url) =>
+      url.includes("instant-eval/rows")
+        ? ok({
+            rows: [
+              {
+                id: "t1",
+                time: "2026-11-30T10:00:00Z",
+                excerpt: "Fix the failing test",
+                answers: {
+                  [CONFIG]: { answer: "No", confidence: 0.9, status: "done" },
+                },
+              },
+            ],
+            total: 1,
+            next_cursor: null,
+          })
+        : ok({}),
+    );
+    http.post.mockImplementation((url, body) =>
+      url.includes("assignments/lookup")
+        ? ok({
+            topics: {
+              [body.unit_ids[0]]: [
+                { lens: "want", topic_id: "t-9", name: "Fix a test" },
+              ],
+            },
+          })
+        : ok({}),
+    );
+    renderRun(runOf({ unit: "traces" }));
+    fireEvent.click(await screen.findByText("Fix the failing test"));
+    const drawer = await screen.findByRole("dialog", { name: "Trace" });
+    await waitFor(() =>
+      expect(drawer).toHaveTextContent(
+        "Topic: Fix a test at /dashboard/insights/project-1/topics/want/t-9",
+      ),
+    );
+    expect(http.post).toHaveBeenCalledWith(
+      expect.stringContaining("assignments/lookup"),
+      { project_id: "project-1", unit_ids: ["t1"], lenses: ["want"] },
       expect.anything(),
     );
   });

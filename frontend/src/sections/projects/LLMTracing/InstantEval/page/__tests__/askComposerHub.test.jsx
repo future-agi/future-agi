@@ -807,18 +807,23 @@ describe("what Jev reads", () => {
     fireEvent.click(await screen.findByRole("option", { name }));
   };
 
-  it("is worded for a call in a hub voice project, with the same payload", async () => {
+  // The design offers a call two reads, the whole call first. The whole
+  // call is its trace tree (every turn's steps); the other is the call's own
+  // input and output, worded as that, since it needn't be the transcript.
+  it("offers a hub voice project's calls whole, or their input and output", async () => {
     fakes.project.mockReturnValue({ data: { source: "simulator" } });
     const onAsk = renderComposer({ hub: true, unit: "traces" });
     await screen.findByRole("button", { name: HUB_ASK });
     expect(fakes.project).toHaveBeenCalledWith("project-1", true);
-    // Its steps, not the whole call: the steps needn't hold the transcript.
     fireEvent.mouseDown(readsSelect(true));
+    const options = await screen.findAllByRole("option");
+    expect(options).toHaveLength(2);
+    expect(options[0]).toHaveTextContent(/The whole call/);
+    expect(options[1]).toHaveTextContent(/The call's input and output/);
     expect(
-      await screen.findByRole("option", { name: /The call's steps/ }),
-    ).toBeInTheDocument();
-    expect(screen.queryByRole("option", { name: /The whole call/ })).toBeNull();
-    fireEvent.click(screen.getByRole("option", { name: /The call's steps/ }));
+      screen.queryByRole("option", { name: /The call's steps/ }),
+    ).toBeNull();
+    fireEvent.click(options[0]);
     await typeQuestion();
     await clickAsk(HUB_ASK);
     expect(onAsk.mock.calls[0][0].reads).toBe("trace_tree");
