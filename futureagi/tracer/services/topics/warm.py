@@ -73,9 +73,7 @@ def org_due(project) -> bool:
     from tracer.services.topics import org_overview
 
     organization_id = project.organization_id
-    return _free(_org_key(organization_id)) and bool(
-        org_overview.seen(organization_id)
-    )
+    return _free(_org_key(organization_id)) and bool(org_overview.seen(organization_id))
 
 
 def due(project, config) -> bool:

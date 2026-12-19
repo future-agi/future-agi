@@ -46,9 +46,7 @@ describe("the full map's early read", () => {
         filters: [],
       }),
     );
-    expect(h.prefetch.mock.calls[0][2].start).toBe(
-      "2026-12-12T11:00:00.000Z",
-    );
+    expect(h.prefetch.mock.calls[0][2].start).toBe("2026-12-12T11:00:00.000Z");
   });
 
   it("reads the grouping and What the AI did the address names", () => {

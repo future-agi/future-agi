@@ -121,9 +121,7 @@ describe("the Track drawer", () => {
       fireEvent.click(screen.getByRole("checkbox", { name }));
     }
     expect(screen.getByText("Pick at least one condition.")).toBeVisible();
-    expect(
-      screen.getByRole("button", { name: "Create alert" }),
-    ).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Create alert" })).toBeDisabled();
   });
 
   it("edits the topic's alerts in place and stops tracking", async () => {

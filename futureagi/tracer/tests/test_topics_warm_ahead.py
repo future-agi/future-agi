@@ -48,7 +48,8 @@ def counting(monkeypatch, module, name):
     [
         # The page's window ends on the next whole hour.
         ("2026-12-19T10:20:00", ["2026-12-19T11:00"]),
-        ("2026-12-19T11:00:00", ["2026-12-19T11:00"]),
+        # On the hour the window ends now; a second later, the next hour.
+        ("2026-12-19T11:00:00", ["2026-12-19T11:00", "2026-12-19T12:00"]),
         # Close to the hour, the next hour's read too.
         ("2026-12-19T10:52:00", ["2026-12-19T11:00", "2026-12-19T12:00"]),
     ],
@@ -60,9 +61,7 @@ def test_the_hour_windows_are_the_pages(now, ends):
     assert all(end - start == timedelta(days=7) for start, end in windows)
 
 
-def test_all_projects_read_lately_is_read_ahead_for_the_hour(
-    live_project, monkeypatch
-):
+def test_all_projects_read_lately_is_read_ahead_for_the_hour(live_project, monkeypatch):
     now = datetime(2026, 12, 19, 10, 20, tzinfo=UTC)
     (window,) = org_overview.hour_windows(now)
     organization_id = live_project.organization_id

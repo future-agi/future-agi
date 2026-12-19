@@ -88,10 +88,13 @@ vi.mock("../../api/editsApi", async (importOriginal) => ({
   postTopicEdit: (...args) => h.edit(...args),
   undoTopicEdit: (...args) => h.undo(...args),
 }));
-// The alert view's read of the topic's alerts.
+// The alert view's read of the topic's alerts, and the Track drawer's
+// saves.
 vi.mock("../../api/alertsApi", async (importOriginal) => ({
   ...(await importOriginal()),
   useTopicAlerts: (...args) => h.alerts(...args),
+  useSaveTopicAlert: () => ({ mutateAsync: vi.fn() }),
+  useDeleteTopicAlert: () => ({ mutateAsync: vi.fn() }),
 }));
 // The merge picker's list of the lens's topics.
 vi.mock("../../live/liveApi", () => ({
