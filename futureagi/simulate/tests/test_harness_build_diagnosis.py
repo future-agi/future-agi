@@ -191,3 +191,117 @@ def test_generated_runtime_secret_material_detected_preserves_code_and_guidance(
     assert "hardcoded secret" in diagnosis["title"].lower()
     assert "fake_data.py" in (diagnosis["evidence_excerpt"] or "")
     assert "placeholder" in diagnosis["action_hint"].lower()
+
+
+@pytest.mark.parametrize(
+    ("code", "log_line"),
+    [
+        (
+            "dependency_install_failed",
+            "npm ERR! network request to https://registry.npmjs.org/express failed, reason: getaddrinfo ENOTFOUND registry.npmjs.org",
+        ),
+        (
+            "build_failed",
+            "npm error code ECONNREFUSED: connect ECONNREFUSED 104.16.0.35:443 https://registry.npmjs.org/zod",
+        ),
+        (
+            "dependency_install_failed",
+            "ERR_PNPM_FETCH_403 GET https://registry.npmjs.org/@scope/pkg: Forbidden - 403",
+        ),
+        (
+            "source_build_failed",
+            "403 Client Error: Forbidden for url: https://pypi.org/simple/requests/",
+        ),
+        (
+            "dependency_install_failed",
+            "uv sync failed: Failed to download from https://files.pythonhosted.org/packages/foo.whl: ProxyError: Tunneling socket could not be established",
+        ),
+    ],
+)
+def test_package_install_network_refusal_is_classified_as_environment(code, log_line):
+    diagnosis = diagnose_build_failure(
+        {
+            "domain": "environment",
+            "stage": "building",
+            "code": code,
+            "cause": "unknown",
+            "message": "Installing dependencies failed",
+            "details": {
+                "process_logs": log_line,
+            },
+        }
+    )
+
+    assert diagnosis is not None
+    assert diagnosis["owner"] == "environment"
+    assert diagnosis["title"] != "Issue in your agent code"
+    assert (
+        "network" in diagnosis["title"].lower()
+        or "egress" in diagnosis["title"].lower()
+    )
+    assert "allowed_egress_domains" in diagnosis["action_hint"]
+    assert diagnosis["evidence_excerpt"] is not None
+
+
+def test_explicit_egress_blocked_during_npm_install_is_environment_with_hosts():
+    diagnosis = diagnose_build_failure(
+        {
+            "domain": "environment",
+            "stage": "building",
+            "code": "egress_blocked",
+            "cause": "egress_blocked",
+            "message": "npm ERR! code E403",
+            "details": {
+                "blocked_hosts": ["registry.npmjs.org", "registry.yarnpkg.com"],
+                "process_logs": "npm ERR! 403 Forbidden - GET https://registry.npmjs.org/express",
+            },
+        }
+    )
+
+    assert diagnosis is not None
+    assert diagnosis["owner"] == "environment"
+    assert diagnosis["code"] == "egress_blocked"
+    assert "registry.npmjs.org" in diagnosis["message"]
+    assert "registry.yarnpkg.com" in diagnosis["message"]
+    assert "allowed_egress_domains" in diagnosis["action_hint"]
+
+
+def test_package_install_not_found_404_stays_agent_code():
+    diagnosis = diagnose_build_failure(
+        {
+            "domain": "environment",
+            "stage": "building",
+            "code": "dependency_install_failed",
+            "cause": "unknown",
+            "message": "npm ERR! code E404",
+            "details": {
+                "process_logs": "npm ERR! 404 Not Found - GET https://registry.npmjs.org/definitely-nonexistent-pkg-xyz",
+            },
+        }
+    )
+
+    assert diagnosis is not None
+    assert diagnosis["owner"] == "agent_code"
+    assert diagnosis["title"] == "Issue in your agent code"
+
+
+def test_package_install_network_refusal_redacts_secrets_from_excerpt():
+    secret = "npm_SuperSecretRegistryToken1234567890"
+    diagnosis = diagnose_build_failure(
+        {
+            "domain": "environment",
+            "stage": "building",
+            "code": "dependency_install_failed",
+            "cause": "unknown",
+            "message": "dependency install failed",
+            "details": {
+                "process_logs": f"npm ERR! 403 Forbidden https://registry.npmjs.org/pkg?token={secret}",
+            },
+        },
+        secret_values=(secret,),
+    )
+
+    assert diagnosis is not None
+    assert diagnosis["owner"] == "environment"
+    assert secret not in (diagnosis["evidence_excerpt"] or "")
+    assert secret not in diagnosis["message"]

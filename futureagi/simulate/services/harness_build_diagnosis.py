@@ -6,6 +6,11 @@ import re
 from collections.abc import Iterable, Mapping
 from typing import Any
 
+from simulate.constants.hosted_harness import (
+    EGRESS_BLOCKED,
+    blocked_hosts_from,
+    egress_blocked_message,
+)
 from simulate.services.hosted_harness_diagnostics import (
     cached_attempt_redaction_values,
     redact_log_text,
@@ -107,6 +112,48 @@ _AGENT_CODE_ERROR_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
         ),
         "Your agent server failed to bind and start cleanly.",
     ),
+)
+
+_INSTALL_FAILURE_CODES = frozenset(
+    {
+        "dependency_install_failed",
+        "source_build_failed",
+        "build_failed",
+    }
+)
+
+_PACKAGE_INSTALL_CONTEXT_RE = re.compile(
+    r"\b(?:npm|pnpm|yarn|corepack|pip|pip3|uv|poetry|registry\.npmjs\.org|"
+    r"registry\.yarnpkg\.com|npm\.pkg\.github\.com|pypi\.org|files\.pythonhosted\.org)\b",
+    re.IGNORECASE,
+)
+
+_INSTALL_NETWORK_REFUSAL_RE = re.compile(
+    r"(?:"
+    r"\begress_blocked\b"
+    r"|blocked by egress"
+    r"|egress policy"
+    r"|not in allowed egress"
+    r"|disallowed host"
+    r"|\bENOTFOUND\b"
+    r"|\bEAI_AGAIN\b"
+    r"|\bECONNREFUSED\b"
+    r"|\bEHOSTUNREACH\b"
+    r"|\bENETUNREACH\b"
+    r"|\bERR_PNPM_FETCH_403\b"
+    r"|\bERR_PNPM_META_FETCH_FAIL\b"
+    r"|npm (?:ERR!|error) code (?:ENOTFOUND|EAI_AGAIN|ECONNREFUSED|E403|FETCH_ERROR)\b"
+    r"|403\s+Forbidden"
+    r"|403\s+Client\s+Error"
+    r"|HTTP\s+403\b"
+    r"|status\s+code\s+403\b"
+    r"|Tunneling socket could not be established"
+    r"|\bProxyError\b"
+    r"|\bNameResolutionError\b"
+    r"|Temporary failure in name resolution"
+    r"|Failed to establish a new connection"
+    r")",
+    re.IGNORECASE,
 )
 
 _HARNESS_INTERNAL_ERROR_RE = re.compile(
@@ -228,6 +275,31 @@ def _sanitize_excerpt(text: str, secret_values: Iterable[str] = ()) -> str:
     cleaned = _INTERNAL_PATH_RE.sub("[harness]", text)
     cleaned = _SOURCE_PREFIX_RE.sub("", cleaned)
     return redact_log_text(cleaned, secret_values).strip()
+
+
+def _extract_install_egress_refusal(
+    raw_sources: list[str],
+    *,
+    code: str,
+    secret_values: Iterable[str] = (),
+) -> str | None:
+    """Return a sanitized excerpt when logs show a network/egress refusal during package install."""
+    combined = "\n".join(text for text in raw_sources if text)
+    if not combined:
+        return None
+    has_install_context = code in _INSTALL_FAILURE_CODES or bool(
+        _PACKAGE_INSTALL_CONTEXT_RE.search(combined)
+    )
+    if not has_install_context:
+        return None
+    for text in raw_sources:
+        if not text:
+            continue
+        for raw_line in text.splitlines():
+            line = raw_line.strip()
+            if line and _INSTALL_NETWORK_REFUSAL_RE.search(line):
+                return _sanitize_excerpt(line, secret_values)[:400]
+    return None
 
 
 def _extract_code_evidence(
@@ -420,6 +492,61 @@ def diagnose_build_failure(
             "evidence_excerpt": None,
             "cause": cause or None,
             "code": code,
+        }
+
+    if code == EGRESS_BLOCKED or cause == EGRESS_BLOCKED:
+        hosts = blocked_hosts_from(failure)
+        refusal_excerpt = (
+            _extract_install_egress_refusal(
+                raw_sources, code=code, secret_values=secrets
+            )
+            or excerpt
+        )
+        return {
+            "owner": "environment",
+            "title": "Network access blocked by sandbox egress policy",
+            "message": _sanitize_excerpt(egress_blocked_message(hosts), secrets)[:500],
+            "action_hint": (
+                "Allow the required host in Additional egress domains "
+                "(security.allowed_egress_domains) and rebuild."
+            ),
+            "evidence_excerpt": refusal_excerpt,
+            "cause": cause or None,
+            "code": EGRESS_BLOCKED,
+        }
+
+    install_refusal_excerpt = (
+        None
+        if harness_internal
+        else _extract_install_egress_refusal(
+            raw_sources, code=code, secret_values=secrets
+        )
+    )
+    if install_refusal_excerpt is not None:
+        hosts = blocked_hosts_from(failure)
+        return {
+            "owner": "environment",
+            "title": "Package download blocked by sandbox network policy",
+            "message": _sanitize_excerpt(
+                egress_blocked_message(hosts)
+                if hosts
+                else (
+                    "Installing dependencies failed because the hosted sandbox refused "
+                    "or blocked a network request to a package registry."
+                ),
+                secrets,
+            )[:500],
+            "action_hint": (
+                "Add the required package registry domain to Additional egress domains "
+                "(security.allowed_egress_domains) or retry if the registry was temporarily unreachable."
+            ),
+            "evidence_excerpt": install_refusal_excerpt,
+            "cause": cause or None,
+            "code": (
+                EGRESS_BLOCKED
+                if hosts
+                else (code or "dependency_install_network_refused")
+            ),
         }
 
     if cause in _CAUSE_DIAGNOSES:
