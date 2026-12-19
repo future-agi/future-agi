@@ -1832,6 +1832,30 @@ def bulk_create_observation_span_task(
                     lambda ids=_ch_trace_ids: mirror_traces_to_clickhouse(ids)
                 )
 
+            # CH25: mirror the spans this batch inserted into CH `spans`, the
+            # app-level replacement for the removed PG span CDC chain. Rows are
+            # read back from PG, so the mirror carries what was stored: a row the
+            # insert refused is absent, and a resent id the insert skipped keeps
+            # its stored created_at, not this batch's stamp, so it is not sent
+            # again. An id sent twice in the batch is stored once, under one of
+            # its stamps. One insert per batch; post-commit + best-effort. A
+            # read-back that failed sends nothing (stored_span_rows logged it).
+            from tracer.services.clickhouse.v2 import span_writer
+
+            if observation_spans_to_create and span_writer.span_dual_write_enabled():
+                _stamps: dict[str, set] = {}
+                for created in observation_spans_to_create:
+                    _stamps.setdefault(str(created.pk), set()).add(created.created_at)
+                _ch_span_rows = [
+                    row
+                    for row in span_writer.stored_span_rows(_stamps) or ()
+                    if row["created_at"] in _stamps.get(str(row["id"]), ())
+                ]
+                if _ch_span_rows:
+                    transaction.on_commit(
+                        lambda: span_writer.mirror_spans_to_clickhouse(_ch_span_rows)
+                    )
+
             # CH25 (P3b flip): mirror this batch's curated EndUser / TraceSession
             # rows into CH `end_users` / `trace_sessions`, keyed by the DETERMINISTIC
             # ids stamped above. The PG get_or_create is GONE — `ch_end_users` /

@@ -1587,6 +1587,14 @@ def _soft_delete_trace_tree(traces):
         ObservationSpan.no_workspace_objects.filter(trace_id__in=trace_ids).update(
             deleted=True, deleted_at=now
         )
+        # CH25: queue ClickHouse tombstones for the traces' mirrored spans on commit.
+        from tracer.services.clickhouse.v2 import span_writer
+
+        for project_id in project_ids:
+            span_writer.retire_trace_spans_on_commit(
+                project_id,
+                [trace.id for trace in traces if trace.project_id == project_id],
+            )
         soft_delete_eval_results(
             EvalLogger.no_workspace_objects.filter(trace_id__in=trace_ids)
         )

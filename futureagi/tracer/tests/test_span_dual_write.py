@@ -1,0 +1,1414 @@
+"""Postgres span writes mirrored to ClickHouse ``spans`` (span_writer).
+
+Where the legacy PG span CDC chain is dropped, every product path that creates,
+edits or deletes a span in Postgres also writes it to ClickHouse ``spans`` after
+commit, versioned by the stored ``updated_at``. ClickHouse is faked: the tests
+read the rows each path hands the insert, and check that nothing is read back,
+copied or sent while the span flag is off.
+"""
+
+from __future__ import annotations
+
+import base64
+import calendar
+import concurrent.futures
+import copy
+import json
+import sys
+import time
+import uuid
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+from unittest import mock
+
+import pytest
+from structlog.testing import capture_logs
+
+from model_hub.models.ai_model import AIModel
+from model_hub.models.choices import StatusType
+from tracer.models.observation_span import ObservationSpan
+from tracer.models.project import Project
+from tracer.models.trace import Trace
+from tracer.services.clickhouse.v2 import (
+    collector_tombstones,
+    span_writer,
+    trace_writer,
+)
+from tracer.services.clickhouse.v2.adapter import EXPECTED_PG_COLUMNS
+from tracer.services.clickhouse.v2.deterministic_id import (
+    deterministic_trace_session_id,
+)
+from tracer.views import observation_span as span_views
+
+SINGLE_SPAN_INGEST = "/tracer/observation-span/create_otel_span/"
+BULK_INGEST = "/tracer/observation-span/bulk_create/"
+SPAN_TAGS_URL = "/tracer/observation-span/update-tags/"
+PROJECT = "11111111-1111-4111-8111-111111111111"
+TRACE = "33333333-3333-4333-8333-333333333333"
+START = datetime(2026, 5, 1, 12, 30, tzinfo=UTC)
+
+
+class _FakeCHClient:
+    """Records inserts; raises on insert while ``fail`` is set."""
+
+    def __init__(self):
+        self.fail = False
+        self.inserts: list[tuple] = []
+
+    def insert(self, table, rows, column_names=None):
+        if self.fail:
+            raise RuntimeError("forced CH outage")
+        self.inserts.append((table, list(rows), list(column_names or ())))
+
+    def close(self):
+        pass
+
+
+@pytest.fixture
+def span_ch(monkeypatch):
+    """Span and trace mirrors on, with every ClickHouse client faked."""
+    import tracer.services.clickhouse.v2.curated_writer as cw
+
+    monkeypatch.setenv("CH25_SPAN_DUAL_WRITE", "true")
+    monkeypatch.setenv("CH25_TRACE_DUAL_WRITE", "true")
+    monkeypatch.delenv("CH25_DROP_LEGACY_CDC_CHAIN", raising=False)
+    fake = _FakeCHClient()
+    monkeypatch.setattr(cw, "_get_client", lambda: fake)
+    monkeypatch.setattr(trace_writer, "_get_client", lambda: fake)
+    return fake
+
+
+@pytest.fixture
+def span_ch_off(span_ch, monkeypatch):
+    """An explicit span flag off wins over the dropped CDC chain."""
+    monkeypatch.setenv("CH25_SPAN_DUAL_WRITE", "false")
+    monkeypatch.setenv("CH25_DROP_LEGACY_CDC_CHAIN", "true")
+    return span_ch
+
+
+@pytest.fixture
+def tombstones(monkeypatch):
+    """Record the tombstone tasks a delete queues (``queued``) and any
+    ``collector_tombstones`` read made outside a task (``pages``): a commit
+    callback queues the task and reads nothing from ClickHouse itself."""
+    from tracer.tasks import span_tombstones
+
+    record = SimpleNamespace(pages=[], queued=[])
+
+    def page(project_id, trace_ids, *, limit):
+        record.pages.append((project_id, list(trace_ids), limit))
+        return 0
+
+    def queue(args, **kwargs):
+        record.queued.append((args[0], list(args[1])))
+
+    monkeypatch.setattr(collector_tombstones, "tombstone_spans", page)
+    monkeypatch.setattr(
+        span_tombstones.tombstone_trace_spans_task, "apply_async", queue
+    )
+    return record
+
+
+def _refuse(*args, **kwargs):
+    raise AssertionError("ran with the span flag off")
+
+
+def _span_inserts(fake):
+    """Each ``spans`` insert the fake received, its rows as column dicts."""
+    return [
+        [dict(zip(columns, row, strict=True)) for row in rows]
+        for table, rows, columns in fake.inserts
+        if table == "spans"
+    ]
+
+
+def _span_rows(fake):
+    """Every ``spans`` row the fake received, as column dicts."""
+    return [row for insert in _span_inserts(fake) for row in insert]
+
+
+def _ns(moment):
+    """``moment`` as integer nanoseconds since the epoch."""
+    seconds = calendar.timegm(moment.utctimetuple())
+    return seconds * 1_000_000_000 + moment.microsecond * 1000
+
+
+def _pg_row(**overrides):
+    """A stored span row, as ``stored_span_rows`` returns it."""
+    row: dict = dict.fromkeys(EXPECTED_PG_COLUMNS)
+    row.update(
+        id="span-a",
+        project_id=uuid.UUID(PROJECT),
+        trace_id=uuid.UUID(TRACE),
+        name="chat",
+        observation_type="llm",
+        start_time=START,
+        end_time=START + timedelta(seconds=1),
+        created_at=START,
+        updated_at=START + timedelta(microseconds=123_457),
+        deleted=False,
+    )
+    row.update(overrides)
+    return row
+
+
+def _pg_span(project, trace=None, **fields):
+    """A Postgres span written directly, so no mirror runs for it."""
+    if trace is None:
+        trace = Trace.objects.create(project=project, name="trace")
+    return ObservationSpan.objects.create(
+        **{
+            "id": f"span-{uuid.uuid4().hex}",
+            "project": project,
+            "trace": trace,
+            "name": "chat",
+            "observation_type": "llm",
+            "start_time": START,
+            "end_time": START + timedelta(seconds=1),
+            "tags": [],
+            **fields,
+        }
+    )
+
+
+def _otel_span(project, *, trace_id, span_id, parent_id=None, session_name=None):
+    """A span as the OTel conversion takes it."""
+    attributes = {"fi.span.kind": "LLM", "input.value": "hi", "output.value": "yo"}
+    if session_name is not None:
+        attributes["session.id"] = session_name
+    return {
+        "trace_id": trace_id,
+        "span_id": span_id,
+        "parent_id": parent_id,
+        "name": "chat",
+        "start_time": 1_700_000_000_000_000_000,
+        "end_time": 1_700_000_001_000_000_000,
+        "attributes": attributes,
+        "resource": {"attributes": {"service.name": "svc"}},
+        "events": [],
+        "status": "OK",
+        "project_name": project.name,
+        "project_type": "observe",
+    }
+
+
+def _root_span(project):
+    """The root span of a new trace."""
+    return _otel_span(project, trace_id=uuid.uuid4().hex, span_id=uuid.uuid4().hex)
+
+
+def _create_single(data, organization, workspace):
+    from tracer.utils.create_otel_span import create_single_otel_span
+
+    return create_single_otel_span(
+        data, str(organization.id), None, workspace_id=str(workspace.id)
+    )
+
+
+class _InlinePool(concurrent.futures.Executor):
+    """Runs each task when it is submitted, on this thread, so the endpoint's
+    spans are stored in the test's transaction and in the order sent."""
+
+    def __init__(self, *_args, **_kwargs):
+        pass
+
+    def submit(self, fn, /, *args, **kwargs):
+        future: concurrent.futures.Future = concurrent.futures.Future()
+        try:
+            future.set_result(fn(*args, **kwargs))
+        except Exception as exc:  # noqa: BLE001 - handed to the caller
+            future.set_exception(exc)
+        return future
+
+
+def _bulk_row(project, trace):
+    return {
+        "id": f"bulk-{uuid.uuid4().hex}",
+        "project": str(project.pk),
+        "trace": str(trace.pk),
+        "name": "chat",
+        "observation_type": "llm",
+    }
+
+
+def _no_recording_gate(self, request, span_obj, span_payload, **kwargs):
+    """The recording gate for a trace with no recording: the payload as is."""
+    return span_payload, None, False
+
+
+def _b64(hex_id):
+    return base64.b64encode(bytes.fromhex(hex_id)).decode()
+
+
+def _kv(key, value):
+    return {"key": key, "value": {"stringValue": value}}
+
+
+def _otlp_span(trace_id, span_id, *, parent_id=None, session_name=None, text="hi"):
+    now = time.time()
+    attributes = [
+        _kv("fi.span.kind", "LLM"),
+        _kv("input.value", text),
+        _kv("output.value", "yo"),
+    ]
+    if session_name is not None:
+        attributes.append(_kv("session.id", session_name))
+    span = {
+        "trace_id": _b64(trace_id),
+        "span_id": _b64(span_id),
+        "name": "chat",
+        "start_time_unix_nano": str(int((now - 1.0) * 1e9)),
+        "end_time_unix_nano": str(int(now * 1e9)),
+        "attributes": attributes,
+        "status": {"code": "STATUS_CODE_OK"},
+        "events": [],
+    }
+    if parent_id is not None:
+        span["parent_span_id"] = _b64(parent_id)
+    return span
+
+
+def _otlp_payload(project_name, spans):
+    resource = [_kv("project_name", project_name), _kv("project_type", "observe")]
+    payload = {
+        "resource_spans": [
+            {
+                "resource": {"attributes": resource},
+                "scope_spans": [
+                    {"scope": {"name": "t", "version": "1"}, "spans": spans}
+                ],
+            }
+        ]
+    }
+    return json.dumps(payload).encode("utf-8")
+
+
+def _run_task(payload, organization, user, workspace):
+    """Run the OTLP batch task body; return the exception it raised, or None."""
+    from tracer.utils import trace_ingestion
+
+    task = trace_ingestion.bulk_create_observation_span_task._original_func
+    with (
+        mock.patch.object(
+            trace_ingestion.payload_storage, "retrieve", return_value=payload
+        ),
+        mock.patch("ee.usage.deployment.DeploymentMode.is_oss", return_value=True),
+    ):
+        try:
+            task(
+                "payload-key",
+                str(organization.id),
+                str(user.id),
+                str(workspace.id),
+                payload_format="json",
+            )
+        except Exception as exc:  # noqa: BLE001 - asserted on by the caller
+            return exc
+    return None
+
+
+def _langfuse_trace(external_id, observations):
+    return {
+        "id": external_id,
+        "name": "lf-trace",
+        "observations": observations,
+        "scores": [],
+    }
+
+
+def _observation(obs_id, hour):
+    return {
+        "id": obs_id,
+        "type": "GENERATION",
+        "name": "gen",
+        "startTime": f"2026-05-01T{hour:02d}:30:00.000Z",
+        "endTime": f"2026-05-01T{hour:02d}:30:01.000Z",
+        "input": "hi",
+        "output": "yo",
+    }
+
+
+def _upsert(project, organization, workspace, assembled):
+    from integrations.transformers.langfuse_transformer import LangfuseTransformer
+    from tracer.utils.langfuse_upsert import upsert_langfuse_trace
+
+    return upsert_langfuse_trace(
+        assembled_trace=copy.deepcopy(assembled),
+        transformer=LangfuseTransformer(),
+        project_id=str(project.id),
+        org=organization,
+        workspace=workspace,
+        org_id=str(organization.id),
+    )
+
+
+# ── span_writer ─────────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    "span_flag, drop_flag, expected",
+    [
+        (None, "true", True),
+        (None, "false", False),
+        (None, None, False),
+        ("false", "true", False),
+        ("true", "false", True),
+    ],
+)
+def test_span_flag_follows_the_dropped_chain_unless_set(
+    monkeypatch, span_flag, drop_flag, expected
+):
+    for name, value in (
+        ("CH25_SPAN_DUAL_WRITE", span_flag),
+        ("CH25_DROP_LEGACY_CDC_CHAIN", drop_flag),
+    ):
+        if value is None:
+            monkeypatch.delenv(name, raising=False)
+        else:
+            monkeypatch.setenv(name, value)
+    assert span_writer.span_dual_write_enabled() is expected
+
+
+def test_the_mirror_sends_nothing_with_the_span_flag_off(span_ch_off):
+    assert span_writer.mirror_spans_to_clickhouse([_pg_row()]) is True
+    assert span_ch_off.inserts == []
+
+
+def test_the_version_is_the_stored_updated_at_in_nanoseconds(span_ch):
+    row = _pg_row()
+    assert span_writer.mirror_spans_to_clickhouse([row]) is True
+    ((table, _rows, columns),) = span_ch.inserts
+    assert table == "spans" and columns[-1] == "_version"
+    (sent,) = _span_rows(span_ch)
+    assert sent["id"] == "span-a" and sent["is_deleted"] == 0
+    assert sent["_version"] == _ns(row["updated_at"])
+
+
+def test_a_move_to_another_hour_retires_the_old_key(span_ch):
+    stored = _pg_row()
+    moved = _pg_row(
+        start_time=START - timedelta(hours=2),
+        updated_at=START + timedelta(seconds=5),
+    )
+    span_writer.mirror_spans_to_clickhouse([moved], previous_spans=[stored])
+    tombstone, live = _span_rows(span_ch)
+    assert (tombstone["is_deleted"], tombstone["start_time"]) == (1, START)
+    assert (live["is_deleted"], live["start_time"]) == (0, moved["start_time"])
+    # The live row stays the span's newest version, so a later delete, which
+    # finds a span by its id, tombstones the new key; the retired row still
+    # replaces the old one.
+    assert live["_version"] == _ns(moved["updated_at"])
+    assert _ns(stored["updated_at"]) < tombstone["_version"] < live["_version"]
+
+    # Within the same hour the key is unchanged: one row replaces the old one.
+    span_ch.inserts.clear()
+    renamed = _pg_row(name="renamed", updated_at=START + timedelta(seconds=6))
+    span_writer.mirror_spans_to_clickhouse([renamed], previous_spans=[stored])
+    (only,) = _span_rows(span_ch)
+    assert (only["is_deleted"], only["name"]) == (0, "renamed")
+
+
+def test_a_row_the_adapter_refuses_is_skipped_and_counted(span_ch):
+    refused = _pg_row(id="span-bad", prompt_label_id="not-a-uuid-private-text")
+    with capture_logs() as logs:
+        assert span_writer.mirror_spans_to_clickhouse([refused, _pg_row()]) is True
+    assert [row["id"] for row in _span_rows(span_ch)] == ["span-a"]
+    (event,) = [e for e in logs if e["event"] == "span_dual_write_rows_skipped"]
+    assert event["n_rows"] == 1
+    assert "not-a-uuid-private-text" not in json.dumps(logs, default=str)
+
+
+def test_a_pre_image_the_adapter_refuses_still_sends_the_row(span_ch):
+    refused = _pg_row(prompt_label_id="not-a-uuid-private-text")
+    fixed = _pg_row(
+        start_time=START - timedelta(hours=2),
+        updated_at=START + timedelta(seconds=5),
+    )
+    other = _pg_row(id="span-b")
+    with capture_logs() as logs:
+        assert (
+            span_writer.mirror_spans_to_clickhouse(
+                [fixed, other], previous_spans=[refused]
+            )
+            is True
+        )
+    sent = _span_rows(span_ch)
+    assert [(row["id"], row["is_deleted"]) for row in sent] == [
+        ("span-a", 0),
+        ("span-b", 0),
+    ]
+    (event,) = [
+        e for e in logs if e["event"] == "span_dual_write_previous_rows_skipped"
+    ]
+    assert event["n_rows"] == 1
+    assert "not-a-uuid-private-text" not in json.dumps(logs, default=str)
+
+
+def test_a_clickhouse_failure_is_logged_without_content_and_not_raised(
+    span_ch, monkeypatch
+):
+    reset = mock.Mock()
+    monkeypatch.setattr(trace_writer, "_reset_client", reset)
+    span_ch.fail = True
+    row = _pg_row(input="private prompt text")
+    with capture_logs() as logs:
+        assert span_writer.mirror_spans_to_clickhouse([row]) is False
+    reset.assert_called_once_with()
+    (event,) = [e for e in logs if e["event"] == "span_dual_write_failed"]
+    assert (event["log_level"], event["error_type"]) == ("warning", "RuntimeError")
+    assert event["n_rows"] == 1
+    assert "private prompt text" not in json.dumps(logs, default=str)
+
+
+def test_the_shared_writer_client_has_no_session(monkeypatch):
+    import clickhouse_connect
+
+    client = object()
+    calls: list[dict] = []
+
+    def get_client(**kwargs):
+        calls.append(kwargs)
+        return client
+
+    config = {
+        "host": "clickhouse",
+        "http_port": 8123,
+        "user": "default",
+        "password": "",
+        "database": "default",
+    }
+    monkeypatch.setattr(trace_writer, "_client", None)
+    monkeypatch.setattr(trace_writer, "get_v2_config", lambda: config)
+    monkeypatch.setattr(clickhouse_connect, "get_client", get_client)
+    assert trace_writer._get_client() is client
+    (kwargs,) = calls
+    assert kwargs["autogenerate_session_id"] is False
+
+
+def test_changed_rows_leave_out_updated_at_and_keep_new_ids():
+    stored = _pg_row()
+    replay = {**stored, "updated_at": stored["updated_at"] + timedelta(seconds=1)}
+    edited = _pg_row(id="span-b", name="edited")
+    new = _pg_row(id="span-c")
+    previous = [stored, _pg_row(id="span-b")]
+    changed = span_writer.changed_span_rows([replay, edited, new], previous)
+    assert changed == [edited, new]
+
+
+def test_deleted_rows_are_marked_and_versioned_after_the_stored_row():
+    stored = _pg_row()
+    (gone,) = span_writer.deleted_span_rows([stored])
+    assert gone["deleted"] is True
+    assert gone["updated_at"] > stored["updated_at"]
+    assert {**gone, "deleted": False, "updated_at": stored["updated_at"]} == stored
+    assert stored["deleted"] is False
+
+
+@pytest.mark.django_db
+def test_stored_rows_take_the_trace_session_and_honour_the_project(
+    observe_project, organization, workspace
+):
+    other = Project.objects.create(
+        name=f"other-{uuid.uuid4().hex[:8]}",
+        organization=organization,
+        workspace=workspace,
+        model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+        trace_type="observe",
+    )
+    session_id = deterministic_trace_session_id(observe_project.id, "session")
+    span = _pg_span(observe_project)
+    Trace.objects.filter(id=span.trace_id).update(session_id=session_id)
+    foreign = _pg_span(other)
+    ids = [span.id, foreign.id, "span-unknown"]
+
+    (row,) = span_writer.stored_span_rows(ids, project_id=observe_project.id)
+    assert set(row) == set(EXPECTED_PG_COLUMNS)
+    assert row["id"] == span.id and row["deleted"] is False
+    assert str(row["trace_session_id"]) == str(session_id)
+    both = span_writer.stored_span_rows(ids)
+    assert {stored["id"] for stored in both} == {span.id, foreign.id}
+
+
+@pytest.mark.django_db
+def test_a_failed_read_back_returns_none_and_keeps_the_transaction(observe_project):
+    from django.db import connection, transaction
+
+    span = _pg_span(observe_project)
+
+    def broken(execute, sql, params, many, context):
+        # The span read fails in the database, which aborts its transaction.
+        if sql.lstrip().upper().startswith("SELECT") and "observation_span" in sql:
+            return execute("SELECT 1 / 0", None, many, context)
+        return execute(sql, params, many, context)
+
+    with transaction.atomic():
+        with capture_logs() as logs, connection.execute_wrapper(broken):
+            assert span_writer.stored_span_rows([span.id]) is None
+        # The read rolled back to its own savepoint: the caller goes on.
+        assert ObservationSpan.objects.filter(id=span.id).exists()
+    (event,) = [e for e in logs if e["event"] == "span_dual_write_read_failed"]
+    assert (event["n_spans"], event["error_type"]) == (1, "DataError")
+
+
+# ── OTel create (REST single span) ──────────────────────────────────────────
+
+
+@pytest.mark.django_db
+def test_otel_create_mirrors_each_span_with_its_trace_session(
+    observe_project,
+    organization,
+    workspace,
+    span_ch,
+    django_capture_on_commit_callbacks,
+):
+    trace_id = uuid.uuid4().hex
+    session_name = f"sess-{uuid.uuid4().hex[:8]}"
+    session_id = deterministic_trace_session_id(observe_project.id, session_name)
+    root_data = _otel_span(
+        observe_project,
+        trace_id=trace_id,
+        span_id=uuid.uuid4().hex,
+        session_name=session_name,
+    )
+    with django_capture_on_commit_callbacks(execute=True):
+        root = _create_single(root_data, organization, workspace)
+    tables = [table for table, _rows, _columns in span_ch.inserts]
+    assert tables.index("traces") < tables.index("spans"), tables
+    (row,) = _span_rows(span_ch)
+    root.refresh_from_db()
+    assert row["id"] == root.id and row["parent_span_id"] == ""
+    assert row["trace_session_id"] == str(session_id)
+    assert row["is_deleted"] == 0
+    assert row["_version"] == _ns(root.updated_at)
+
+    # A child span schedules no trace mirror; its row takes the trace's session.
+    span_ch.inserts.clear()
+    child_data = _otel_span(
+        observe_project,
+        trace_id=trace_id,
+        span_id=uuid.uuid4().hex,
+        parent_id=root_data["span_id"],
+    )
+    with django_capture_on_commit_callbacks(execute=True):
+        child = _create_single(child_data, organization, workspace)
+    assert [table for table, _rows, _columns in span_ch.inserts] == ["spans"]
+    (row,) = _span_rows(span_ch)
+    child.refresh_from_db()
+    assert row["id"] == child.id
+    assert row["parent_span_id"] == child.parent_span_id
+    assert row["trace_session_id"] == str(session_id)
+    assert row["_version"] == _ns(child.updated_at)
+
+
+@pytest.mark.django_db
+def test_otel_create_copies_nothing_with_the_span_flag_off(
+    observe_project,
+    organization,
+    workspace,
+    span_ch_off,
+    django_capture_on_commit_callbacks,
+    monkeypatch,
+):
+    monkeypatch.setattr(span_writer, "span_to_pg_row", _refuse)
+    with django_capture_on_commit_callbacks(execute=True):
+        span = _create_single(_root_span(observe_project), organization, workspace)
+    assert ObservationSpan.objects.filter(id=span.id).exists()
+    tables = [table for table, _rows, _columns in span_ch_off.inserts]
+    assert "traces" in tables and "spans" not in tables, tables
+
+
+@pytest.mark.django_db
+def test_otel_create_keeps_the_span_when_clickhouse_is_down(
+    observe_project,
+    organization,
+    workspace,
+    span_ch,
+    django_capture_on_commit_callbacks,
+):
+    span_ch.fail = True
+    with django_capture_on_commit_callbacks(execute=True):
+        span = _create_single(_root_span(observe_project), organization, workspace)
+    assert ObservationSpan.objects.filter(id=span.id).exists()
+    assert span_ch.inserts == []
+
+
+@pytest.mark.django_db
+def test_otel_endpoint_mirrors_every_stored_span(
+    trace_write_client,
+    observe_project,
+    span_ch,
+    django_capture_on_commit_callbacks,
+):
+    spans = [_root_span(observe_project) for _ in range(3)]
+    with (
+        mock.patch.object(concurrent.futures, "ThreadPoolExecutor", _InlinePool),
+        django_capture_on_commit_callbacks(execute=True),
+    ):
+        response = trace_write_client.post(SINGLE_SPAN_INGEST, spans, format="json")
+    assert response.status_code == 201, response.content
+    spans_of_project = ObservationSpan.objects.filter(project=observe_project)
+    stored = set(spans_of_project.values_list("id", flat=True))
+    assert len(stored) == 3
+    (sent,) = _span_inserts(span_ch)
+    assert {row["id"] for row in sent} == stored
+
+
+@pytest.mark.django_db
+def test_otel_endpoint_mirrors_the_stored_spans_when_a_sibling_fails(
+    trace_write_client,
+    observe_project,
+    span_ch,
+    django_capture_on_commit_callbacks,
+    monkeypatch,
+):
+    from tracer.utils import create_otel_span as otel_module
+
+    store = otel_module._store_otel_span
+    calls: list[int] = []
+
+    def store_then_fail(parsed_data, organization_id, span_rows=None):
+        calls.append(1)
+        if len(calls) == 2:
+            raise RuntimeError("store failed")
+        return store(parsed_data, organization_id, span_rows)
+
+    monkeypatch.setattr(otel_module, "_store_otel_span", store_then_fail)
+    spans = [_root_span(observe_project) for _ in range(3)]
+    with (
+        mock.patch.object(concurrent.futures, "ThreadPoolExecutor", _InlinePool),
+        django_capture_on_commit_callbacks(execute=True),
+    ):
+        response = trace_write_client.post(SINGLE_SPAN_INGEST, spans, format="json")
+    assert response.status_code == 500, response.content
+    spans_of_project = ObservationSpan.objects.filter(project=observe_project)
+    stored = set(spans_of_project.values_list("id", flat=True))
+    assert len(stored) == 2
+    (sent,) = _span_inserts(span_ch)
+    assert {row["id"] for row in sent} == stored
+
+
+@pytest.mark.django_db
+def test_the_request_batch_leaves_out_a_store_that_rolls_back(
+    span_ch, django_capture_on_commit_callbacks
+):
+    from functools import partial
+
+    from django.db import transaction
+
+    from tracer.utils.create_otel_span import mirrored_otel_spans
+
+    kept, rolled_back = _pg_row(id="span-kept"), _pg_row(id="span-gone")
+    with django_capture_on_commit_callbacks(execute=True):
+        with pytest.raises(RuntimeError), mirrored_otel_spans() as span_rows:
+            transaction.on_commit(partial(span_rows.append, kept))
+            with transaction.atomic():
+                transaction.on_commit(partial(span_rows.append, rolled_back))
+                raise RuntimeError("store failed")
+    (sent,) = _span_inserts(span_ch)
+    assert [row["id"] for row in sent] == ["span-kept"]
+
+
+# ── REST bulk create, edit and delete ───────────────────────────────────────
+
+
+@pytest.mark.django_db
+def test_bulk_create_mirrors_the_stored_spans_in_one_insert(
+    trace_write_client,
+    observe_project,
+    span_ch,
+    django_capture_on_commit_callbacks,
+):
+    trace = Trace.objects.create(project=observe_project, name="bulk")
+    rows = [_bulk_row(observe_project, trace) for _ in range(2)]
+    with django_capture_on_commit_callbacks(execute=True):
+        response = trace_write_client.post(
+            BULK_INGEST, {"observation_spans": rows}, format="json"
+        )
+    assert response.status_code == 200, response.content
+    (sent,) = _span_inserts(span_ch)
+    assert sorted(row["id"] for row in sent) == sorted(row["id"] for row in rows)
+
+
+@pytest.mark.django_db
+def test_bulk_create_reads_nothing_back_with_the_span_flag_off(
+    trace_write_client,
+    observe_project,
+    span_ch_off,
+    django_capture_on_commit_callbacks,
+    monkeypatch,
+):
+    monkeypatch.setattr(span_writer, "stored_span_rows", _refuse)
+    trace = Trace.objects.create(project=observe_project, name="bulk")
+    rows = [_bulk_row(observe_project, trace) for _ in range(2)]
+    with django_capture_on_commit_callbacks(execute=True):
+        response = trace_write_client.post(
+            BULK_INGEST, {"observation_spans": rows}, format="json"
+        )
+    assert response.status_code == 200, response.content
+    assert ObservationSpan.objects.filter(trace=trace).count() == 2
+    assert _span_inserts(span_ch_off) == []
+
+
+@pytest.mark.django_db
+def test_patch_to_another_hour_retires_the_old_key(
+    auth_client,
+    observe_project,
+    span_ch,
+    django_capture_on_commit_callbacks,
+    monkeypatch,
+):
+    monkeypatch.setattr(
+        span_views.ObservationSpanView,
+        "_gate_postgres_single_span",
+        _no_recording_gate,
+    )
+    span = _pg_span(observe_project)
+    before = span.updated_at
+    moved = START - timedelta(hours=2)
+    with django_capture_on_commit_callbacks(execute=True):
+        response = auth_client.patch(
+            f"/tracer/observation-span/{span.id}/",
+            {"start_time": moved.isoformat()},
+            format="json",
+        )
+    assert response.status_code == 200, response.content
+    span.refresh_from_db()
+    assert span.start_time == moved and span.updated_at > before
+    tombstone, live = _span_rows(span_ch)
+    assert (tombstone["is_deleted"], tombstone["start_time"]) == (1, START)
+    assert (live["is_deleted"], live["start_time"]) == (0, moved)
+    assert _ns(before) < tombstone["_version"] < live["_version"]
+    assert live["_version"] == _ns(span.updated_at)
+
+
+@pytest.mark.django_db
+def test_tags_edit_mirrors_the_row_at_its_new_version(
+    auth_client,
+    observe_project,
+    span_ch,
+    django_capture_on_commit_callbacks,
+    settings,
+):
+    settings.FI_SAVED_TAGS_ENABLED = False
+    span = _pg_span(observe_project)
+    before = span.updated_at
+    with django_capture_on_commit_callbacks(execute=True):
+        response = auth_client.post(
+            SPAN_TAGS_URL, {"span_id": span.id, "tags": ["reviewed"]}, format="json"
+        )
+    assert response.status_code == 200, response.content
+    span.refresh_from_db()
+    assert span.tags == ["reviewed"] and span.updated_at > before
+    (row,) = _span_rows(span_ch)
+    assert json.loads(row["tags"]) == ["reviewed"]
+    assert row["_version"] == _ns(span.updated_at)
+
+
+@pytest.mark.django_db
+def test_tags_edit_with_saved_tags_on_sends_no_span_row(
+    auth_client,
+    observe_project,
+    span_ch,
+    django_capture_on_commit_callbacks,
+    settings,
+    monkeypatch,
+):
+    settings.FI_SAVED_TAGS_ENABLED = True
+    monkeypatch.setattr(span_views, "write_saved_tags", lambda **kwargs: None)
+    span = _pg_span(observe_project)
+    with django_capture_on_commit_callbacks(execute=True):
+        response = auth_client.post(
+            SPAN_TAGS_URL, {"span_id": span.id, "tags": ["reviewed"]}, format="json"
+        )
+    assert response.status_code == 200, response.content
+    assert _span_inserts(span_ch) == []
+
+
+@pytest.mark.django_db
+def test_delete_mirrors_the_soft_deleted_row(
+    auth_client,
+    observe_project,
+    span_ch,
+    django_capture_on_commit_callbacks,
+):
+    span = _pg_span(observe_project)
+    with django_capture_on_commit_callbacks(execute=True):
+        response = auth_client.delete(f"/tracer/observation-span/{span.id}/")
+    assert response.status_code == 204, response.content
+    stored = ObservationSpan.all_objects.get(id=span.id)
+    assert stored.deleted and stored.updated_at > span.updated_at
+    (row,) = _span_rows(span_ch)
+    assert row["id"] == span.id and row["is_deleted"] == 1
+    assert row["_version"] == _ns(stored.updated_at)
+
+
+# ── OTLP batch task ─────────────────────────────────────────────────────────
+
+
+@pytest.mark.django_db
+def test_otlp_batch_mirrors_its_spans_in_one_insert(
+    observe_project,
+    organization,
+    user,
+    workspace,
+    span_ch,
+    django_capture_on_commit_callbacks,
+):
+    trace_id = uuid.uuid4().hex
+    root_id, child_id = uuid.uuid4().hex[:16], uuid.uuid4().hex[:16]
+    session_name = f"sess-{uuid.uuid4().hex[:8]}"
+    spans = [
+        _otlp_span(trace_id, root_id, session_name=session_name),
+        _otlp_span(trace_id, child_id, parent_id=root_id, session_name=session_name),
+    ]
+    payload = _otlp_payload(observe_project.name, spans)
+    with django_capture_on_commit_callbacks(execute=True):
+        error = _run_task(payload, organization, user, workspace)
+    assert error is None, error
+    trace = Trace.objects.get(id=uuid.UUID(trace_id))
+    stored = set(trace.observation_spans.values_list("id", flat=True))
+    assert len(stored) == 2
+    (sent,) = _span_inserts(span_ch)
+    assert {row["id"] for row in sent} == stored
+    session_id = deterministic_trace_session_id(observe_project.id, session_name)
+    assert {row["trace_session_id"] for row in sent} == {str(session_id)}
+
+
+@pytest.mark.django_db
+def test_otlp_batch_reads_nothing_back_with_the_span_flag_off(
+    observe_project,
+    organization,
+    user,
+    workspace,
+    span_ch_off,
+    django_capture_on_commit_callbacks,
+    monkeypatch,
+):
+    monkeypatch.setattr(span_writer, "stored_span_rows", _refuse)
+    trace_id = uuid.uuid4().hex
+    spans = [_otlp_span(trace_id, uuid.uuid4().hex[:16])]
+    payload = _otlp_payload(observe_project.name, spans)
+    with django_capture_on_commit_callbacks(execute=True):
+        error = _run_task(payload, organization, user, workspace)
+    assert error is None, error
+    assert Trace.objects.get(id=uuid.UUID(trace_id)).observation_spans.count() == 1
+    assert _span_inserts(span_ch_off) == []
+
+
+@pytest.mark.django_db
+def test_otlp_resend_of_a_stored_span_is_not_mirrored_again(
+    observe_project,
+    organization,
+    user,
+    workspace,
+    span_ch,
+    django_capture_on_commit_callbacks,
+):
+    trace_id, span_id = uuid.uuid4().hex, uuid.uuid4().hex[:16]
+
+    def send(text):
+        span_ch.inserts.clear()
+        payload = _otlp_payload(
+            observe_project.name, [_otlp_span(trace_id, span_id, text=text)]
+        )
+        with django_capture_on_commit_callbacks(execute=True):
+            assert _run_task(payload, organization, user, workspace) is None
+        return _span_rows(span_ch)
+
+    assert len(send("first")) == 1
+    # The insert skips the stored id, which keeps its first created_at.
+    assert send("second") == []
+    assert Trace.objects.get(id=uuid.UUID(trace_id)).observation_spans.count() == 1
+
+
+# ── Langfuse upsert ─────────────────────────────────────────────────────────
+
+
+@pytest.mark.django_db
+def test_langfuse_upsert_mirrors_changed_spans_only(
+    observe_project,
+    organization,
+    workspace,
+    span_ch,
+    django_capture_on_commit_callbacks,
+):
+    external_id = uuid.uuid4().hex
+    root_id = f"root-{external_id}"
+    first_id, early_id = uuid.uuid4().hex, uuid.uuid4().hex
+    first = _langfuse_trace(external_id, [_observation(first_id, 12)])
+    with django_capture_on_commit_callbacks(execute=True):
+        _upsert(observe_project, organization, workspace, first)
+    assert {row["id"] for row in _span_rows(span_ch)} == {first_id, root_id}
+
+    # An earlier observation moves the synthetic root to another hour: its old
+    # key is retired, and the unchanged observation is not sent again.
+    span_ch.inserts.clear()
+    observations = [_observation(first_id, 12), _observation(early_id, 9)]
+    second = _langfuse_trace(external_id, observations)
+    with django_capture_on_commit_callbacks(execute=True):
+        _upsert(observe_project, organization, workspace, second)
+    sent = _span_rows(span_ch)
+    assert {row["id"] for row in sent} == {early_id, root_id}
+    root_rows = [row for row in sent if row["id"] == root_id]
+    keys = sorted((row["is_deleted"], row["start_time"]) for row in root_rows)
+    assert keys == [
+        (0, datetime(2026, 5, 1, 9, 30, tzinfo=UTC)),
+        (1, datetime(2026, 5, 1, 12, 30, tzinfo=UTC)),
+    ]
+    versions = {row["is_deleted"]: row["_version"] for row in root_rows}
+    assert versions[1] == versions[0] - 1
+
+    # A replay that changes nothing sends no span.
+    span_ch.inserts.clear()
+    with django_capture_on_commit_callbacks(execute=True):
+        _upsert(observe_project, organization, workspace, second)
+    assert _span_inserts(span_ch) == []
+
+
+@pytest.mark.django_db
+def test_langfuse_replay_that_adds_a_session_sends_its_spans_again(
+    observe_project,
+    organization,
+    workspace,
+    span_ch,
+    django_capture_on_commit_callbacks,
+):
+    external_id = uuid.uuid4().hex
+    obs_id = uuid.uuid4().hex
+    first = _langfuse_trace(external_id, [_observation(obs_id, 12)])
+    with django_capture_on_commit_callbacks(execute=True):
+        _upsert(observe_project, organization, workspace, first)
+
+    span_ch.inserts.clear()
+    session_name = f"sess-{uuid.uuid4().hex[:8]}"
+    second = {**first, "sessionId": session_name}
+    with django_capture_on_commit_callbacks(execute=True):
+        _upsert(observe_project, organization, workspace, second)
+    sent = _span_rows(span_ch)
+    assert {row["id"] for row in sent} == {obs_id, f"root-{external_id}"}
+    session_id = deterministic_trace_session_id(observe_project.id, session_name)
+    assert {row["trace_session_id"] for row in sent} == {str(session_id)}
+
+    # The same session again changes nothing.
+    span_ch.inserts.clear()
+    with django_capture_on_commit_callbacks(execute=True):
+        _upsert(observe_project, organization, workspace, second)
+    assert _span_inserts(span_ch) == []
+
+
+def _legacy_span_tree(project, monkeypatch, settings):
+    """A Langfuse trace stored before id redaction: its root, an observation
+    whose id redaction now changes, and a child of that observation."""
+    from tracer.utils import langfuse_upsert
+
+    settings.ID_TOKEN_SECRET = "synthetic-id-token-test-secret"
+    legacy_id, new_id = f"raw-{uuid.uuid4().hex}", f"keyed-{uuid.uuid4().hex}"
+    monkeypatch.setattr(
+        langfuse_upsert,
+        "redact_span_id",
+        lambda value, _project_pk: new_id if value == legacy_id else value,
+    )
+    external_id = uuid.uuid4().hex
+    trace = Trace.objects.create(project=project, name="lf", external_id=external_id)
+    _pg_span(project, trace, id=f"root-{external_id}", observation_type="chain")
+    _pg_span(project, trace, id=legacy_id)
+    child = _pg_span(project, trace, parent_span_id=legacy_id)
+    return legacy_id, new_id, child.id
+
+
+@pytest.mark.django_db
+def test_the_id_backfill_mirrors_the_moved_rows_beside_the_retired_one(
+    observe_project,
+    span_ch,
+    django_capture_on_commit_callbacks,
+    monkeypatch,
+    settings,
+):
+    from tracer.utils.langfuse_upsert import backfill_legacy_observation_ids
+
+    legacy_id, new_id, child_id = _legacy_span_tree(
+        observe_project, monkeypatch, settings
+    )
+    with django_capture_on_commit_callbacks(execute=True):
+        counts = backfill_legacy_observation_ids(observe_project)
+    assert counts["spans_migrated"] == 1
+
+    (sent,) = _span_inserts(span_ch)
+    by_key = {(row["id"], row["is_deleted"]): row for row in sent}
+    assert set(by_key) == {(legacy_id, 1), (new_id, 0), (child_id, 0)}
+    moved = ObservationSpan.objects.get(id=new_id)
+    child = ObservationSpan.objects.get(id=child_id)
+    assert child.parent_span_id == new_id
+    assert by_key[(child_id, 0)]["parent_span_id"] == new_id
+    assert by_key[(new_id, 0)]["_version"] == _ns(moved.updated_at)
+    assert by_key[(child_id, 0)]["_version"] == _ns(child.updated_at)
+    assert by_key[(legacy_id, 1)]["_version"] > by_key[(child_id, 0)]["_version"]
+
+
+@pytest.mark.django_db
+def test_the_id_backfill_reads_nothing_back_with_the_span_flag_off(
+    observe_project,
+    span_ch_off,
+    django_capture_on_commit_callbacks,
+    monkeypatch,
+    settings,
+):
+    from tracer.utils.langfuse_upsert import backfill_legacy_observation_ids
+
+    legacy_id, new_id, _child_id = _legacy_span_tree(
+        observe_project, monkeypatch, settings
+    )
+    monkeypatch.setattr(span_writer, "stored_span_rows", _refuse)
+    with django_capture_on_commit_callbacks(execute=True):
+        counts = backfill_legacy_observation_ids(observe_project)
+    assert counts["spans_migrated"] == 1
+    assert not ObservationSpan.all_objects.filter(id=legacy_id).exists()
+    assert ObservationSpan.objects.filter(id=new_id).exists()
+    assert _span_inserts(span_ch_off) == []
+
+
+@pytest.mark.django_db
+def test_langfuse_upsert_reads_nothing_back_with_the_span_flag_off(
+    observe_project,
+    organization,
+    workspace,
+    span_ch_off,
+    django_capture_on_commit_callbacks,
+    monkeypatch,
+):
+    monkeypatch.setattr(span_writer, "stored_span_rows", _refuse)
+    obs_id = uuid.uuid4().hex
+    assembled = _langfuse_trace(uuid.uuid4().hex, [_observation(obs_id, 12)])
+    with django_capture_on_commit_callbacks(execute=True):
+        _upsert(observe_project, organization, workspace, assembled)
+    assert ObservationSpan.no_workspace_objects.filter(id=obs_id).exists()
+    assert _span_inserts(span_ch_off) == []
+
+
+# ── Trace and session deletes ───────────────────────────────────────────────
+
+
+@pytest.mark.django_db
+def test_trace_delete_queues_its_span_tombstones_after_commit(
+    observe_project,
+    span_ch,
+    tombstones,
+    django_capture_on_commit_callbacks,
+):
+    from tracer.views.trace import _soft_delete_trace_tree
+
+    trace = _pg_span(observe_project).trace
+    with django_capture_on_commit_callbacks(execute=True):
+        _soft_delete_trace_tree([trace])
+        assert tombstones.queued == []
+    # The commit callback only queues the task: nothing is read from ClickHouse.
+    assert tombstones.queued == [(str(observe_project.id), [str(trace.id)])]
+    assert tombstones.pages == []
+
+
+@pytest.mark.django_db
+def test_trace_delete_asks_for_no_tombstone_with_the_span_flag_off(
+    observe_project,
+    span_ch_off,
+    tombstones,
+    django_capture_on_commit_callbacks,
+):
+    from tracer.views.trace import _soft_delete_trace_tree
+
+    trace = _pg_span(observe_project).trace
+    with django_capture_on_commit_callbacks(execute=True):
+        _soft_delete_trace_tree([trace])
+    assert Trace.all_objects.get(id=trace.id).deleted
+    assert tombstones.pages == tombstones.queued == []
+
+
+@pytest.mark.django_db
+def test_a_tombstone_task_that_cannot_be_queued_leaves_the_delete_standing(
+    observe_project,
+    span_ch,
+    tombstones,
+    django_capture_on_commit_callbacks,
+    monkeypatch,
+):
+    from tracer.tasks import span_tombstones
+    from tracer.views.trace import _soft_delete_trace_tree
+
+    def refuse(*args, **kwargs):
+        raise RuntimeError("temporal unavailable")
+
+    monkeypatch.setattr(
+        span_tombstones.tombstone_trace_spans_task, "apply_async", refuse
+    )
+    trace = _pg_span(observe_project).trace
+    with capture_logs() as logs, django_capture_on_commit_callbacks(execute=True):
+        _soft_delete_trace_tree([trace])
+    assert Trace.all_objects.get(id=trace.id).deleted
+    failed = "span_dual_write_tombstone_not_queued"
+    (event,) = [e for e in logs if e["event"] == failed]
+    assert (event["n_traces"], event["error_type"]) == (1, "RuntimeError")
+    assert tombstones.pages == []
+
+
+@pytest.mark.django_db
+def test_a_tombstone_task_that_cannot_be_queued_is_logged(
+    span_ch, tombstones, django_capture_on_commit_callbacks, monkeypatch
+):
+    from tracer.tasks import span_tombstones
+
+    def refuse_t1(args, **kwargs):
+        if args[1] == ["t1"]:
+            raise RuntimeError("temporal unavailable")
+        tombstones.queued.append((args[0], list(args[1])))
+
+    monkeypatch.setattr(span_writer, "_TOMBSTONE_TASK_TRACES", 1)
+    monkeypatch.setattr(
+        span_tombstones.tombstone_trace_spans_task, "apply_async", refuse_t1
+    )
+    with capture_logs() as logs, django_capture_on_commit_callbacks(execute=True):
+        span_writer.retire_trace_spans_on_commit(PROJECT, ["t1", "t2"])
+    failed = "span_dual_write_tombstone_not_queued"
+    (event,) = [e for e in logs if e["event"] == failed]
+    assert (event["n_traces"], event["error_type"]) == (1, "RuntimeError")
+    # The failure is swallowed: the next chunk is still queued.
+    assert tombstones.queued == [(PROJECT, ["t2"])]
+    assert tombstones.pages == []
+
+
+@pytest.mark.django_db
+def test_session_delete_queues_its_span_tombstones_after_commit(
+    observe_project,
+    trace_session,
+    session_trace,
+    span_ch,
+    tombstones,
+    django_capture_on_commit_callbacks,
+    monkeypatch,
+):
+    from tracer.services.attachments import session_deletion
+    from tracer.views.trace_session import _soft_delete_trace_session_tree
+
+    monkeypatch.setattr(session_deletion, "sweep_deleted_sessions", lambda **kw: 0)
+    _pg_span(observe_project, trace=session_trace)
+    with django_capture_on_commit_callbacks(execute=True):
+        _soft_delete_trace_session_tree([trace_session])
+        assert tombstones.queued == []
+    expected = (str(observe_project.id), [str(session_trace.id)])
+    assert tombstones.queued == [expected]
+    assert tombstones.pages == []
+
+
+@pytest.mark.django_db
+def test_session_delete_asks_for_no_tombstone_with_the_span_flag_off(
+    observe_project,
+    trace_session,
+    session_trace,
+    span_ch_off,
+    tombstones,
+    django_capture_on_commit_callbacks,
+    monkeypatch,
+):
+    from tracer.services.attachments import session_deletion
+    from tracer.views.trace_session import _soft_delete_trace_session_tree
+
+    monkeypatch.setattr(session_deletion, "sweep_deleted_sessions", lambda **kw: 0)
+    _pg_span(observe_project, trace=session_trace)
+    with django_capture_on_commit_callbacks(execute=True):
+        _soft_delete_trace_session_tree([trace_session])
+    assert Trace.all_objects.get(id=session_trace.id).deleted
+    assert tombstones.pages == tombstones.queued == []
+
+
+@pytest.mark.django_db
+def test_a_delete_is_queued_once_per_chunk_of_distinct_trace_ids(
+    span_ch, tombstones, django_capture_on_commit_callbacks, monkeypatch
+):
+    monkeypatch.setattr(span_writer, "_TOMBSTONE_TASK_TRACES", 2)
+    with django_capture_on_commit_callbacks(execute=True):
+        span_writer.retire_trace_spans_on_commit(PROJECT, ["t1", "t2", "", "t3", "t1"])
+    assert tombstones.queued == [(PROJECT, ["t1", "t2"]), (PROJECT, ["t3"])]
+    assert tombstones.pages == []
+
+
+def test_the_tombstone_task_pages_through_every_span_of_its_traces(monkeypatch):
+    from tracer.tasks.span_tombstones import tombstone_trace_spans_task
+
+    calls: list[tuple] = []
+
+    def record(project_id, trace_ids, *, limit):
+        calls.append((list(trace_ids), limit))
+        return 3
+
+    monkeypatch.setattr(collector_tombstones, "tombstone_spans", record)
+    monkeypatch.setattr(span_writer, "_TOMBSTONE_TRACE_CHUNK", 2)
+    tombstone_trace_spans_task._original_func(PROJECT, ["t1", "t2", "t3"])
+    assert calls == [(["t1", "t2"], sys.maxsize), (["t3"], sys.maxsize)]
+
+
+def test_a_failed_tombstone_task_raises_without_the_error_text(monkeypatch):
+    from tracer.tasks.span_tombstones import tombstone_trace_spans_task
+
+    def refuse(*args, **kwargs):
+        raise RuntimeError("private span text")
+
+    monkeypatch.setattr(collector_tombstones, "tombstone_spans", refuse)
+    with capture_logs() as logs, pytest.raises(RuntimeError) as raised:
+        tombstone_trace_spans_task._original_func(PROJECT, ["t1"])
+    assert "private span text" not in str(raised.value)
+    assert raised.value.__cause__ is None
+    (event,) = [e for e in logs if e["event"] == "span_dual_write_tombstone_failed"]
+    assert (event["n_traces"], event["error_type"]) == (1, "RuntimeError")
+
+
+def test_the_tombstone_task_is_registered_with_the_worker():
+    from tfc.temporal.common.registry import TEMPORAL_ACTIVITY_MODULES
+    from tfc.temporal.drop_in.decorator import _ACTIVITY_REGISTRY
+    from tracer.tasks.span_tombstones import tombstone_trace_spans_task
+
+    assert "tracer.tasks.span_tombstones" in TEMPORAL_ACTIVITY_MODULES
+    assert _ACTIVITY_REGISTRY[tombstone_trace_spans_task.name]["queue"] == "tasks_s"
+
+
+@pytest.mark.django_db
+def test_version_delete_mirrors_its_spans_outside_its_traces(
+    project,
+    project_version,
+    span_ch,
+    tombstones,
+    django_capture_on_commit_callbacks,
+    monkeypatch,
+):
+    from tracer.views import project_version as version_views
+
+    monkeypatch.setattr(
+        version_views, "_retire_version_only_span_evaluations", lambda *args: None
+    )
+    unversioned_trace = Trace.objects.create(project=project, name="no version")
+    span = _pg_span(project, unversioned_trace, project_version=project_version)
+    with django_capture_on_commit_callbacks(execute=True):
+        version_views._soft_delete_project_version_tree([project_version])
+    stored = ObservationSpan.all_objects.get(id=span.id)
+    assert stored.deleted and stored.updated_at > span.updated_at
+    (row,) = _span_rows(span_ch)
+    assert (row["id"], row["is_deleted"]) == (span.id, 1)
+    assert row["_version"] == _ns(stored.updated_at)
+    assert tombstones.pages == tombstones.queued == []
+
+
+# ── Eval status ─────────────────────────────────────────────────────────────
+
+
+def _not_started_span(project, trace, project_version):
+    return _pg_span(
+        project,
+        trace,
+        project_version=project_version,
+        eval_status=StatusType.NOT_STARTED.value,
+    )
+
+
+@pytest.mark.django_db
+def test_the_eval_pass_mirrors_the_spans_it_moved_in_one_insert(
+    project,
+    trace,
+    project_version,
+    span_ch,
+    django_capture_on_commit_callbacks,
+):
+    import tracer.utils.span as span_module
+
+    spans = [_not_started_span(project, trace, project_version) for _ in range(2)]
+    with django_capture_on_commit_callbacks(execute=True):
+        span_module.run_evals_on_spans._original_func()
+    (sent,) = _span_inserts(span_ch)
+    assert {row["id"] for row in sent} == {span.id for span in spans}
+    for row in sent:
+        stored = ObservationSpan.objects.get(id=row["id"])
+        assert row["eval_status"] == StatusType.COMPLETED.value
+        assert row["_version"] == _ns(stored.updated_at)
+
+
+@pytest.mark.django_db
+def test_the_eval_pass_reads_nothing_back_with_the_span_flag_off(
+    project,
+    trace,
+    project_version,
+    span_ch_off,
+    django_capture_on_commit_callbacks,
+    monkeypatch,
+):
+    import tracer.utils.span as span_module
+
+    monkeypatch.setattr(span_writer, "stored_span_rows", _refuse)
+    span = _not_started_span(project, trace, project_version)
+    with django_capture_on_commit_callbacks(execute=True):
+        span_module.run_evals_on_spans._original_func()
+    span.refresh_from_db()
+    assert span.eval_status == StatusType.COMPLETED.value
+    assert _span_inserts(span_ch_off) == []
+
+
+@pytest.mark.django_db
+def test_an_eval_status_save_mirrors_the_changed_row(
+    project,
+    trace,
+    project_version,
+    span_ch,
+    django_capture_on_commit_callbacks,
+):
+    from tracer.utils.eval import _save_eval_status
+
+    span = _not_started_span(project, trace, project_version)
+    with django_capture_on_commit_callbacks(execute=True):
+        _save_eval_status(span, StatusType.FAILED.value)
+    (row,) = _span_rows(span_ch)
+    span.refresh_from_db()
+    assert row["eval_status"] == StatusType.FAILED.value
+    assert row["_version"] == _ns(span.updated_at)
+
+    # A span read from ClickHouse saves nothing to Postgres: nothing is sent.
+    span_ch.inserts.clear()
+    span.save = lambda *args, **kwargs: None
+    with django_capture_on_commit_callbacks(execute=True):
+        _save_eval_status(span, StatusType.COMPLETED.value)
+    assert _span_inserts(span_ch) == []
+
+
+@pytest.mark.django_db
+def test_an_eval_status_save_keeps_a_span_deleted_during_its_evals(
+    project,
+    trace,
+    project_version,
+    span_ch,
+    django_capture_on_commit_callbacks,
+):
+    from tracer.utils.eval import _save_eval_status
+
+    span = _not_started_span(project, trace, project_version)
+    # A trace delete marks the span with a queryset update while it runs.
+    ObservationSpan.objects.filter(id=span.id).update(deleted=True)
+    with django_capture_on_commit_callbacks(execute=True):
+        _save_eval_status(span, StatusType.COMPLETED.value)
+    stored = ObservationSpan.all_objects.get(id=span.id)
+    assert stored.deleted and stored.eval_status == StatusType.COMPLETED.value
+    (row,) = _span_rows(span_ch)
+    assert (row["is_deleted"], row["_version"]) == (1, _ns(stored.updated_at))
+
+
+@pytest.mark.django_db
+def test_an_eval_status_save_reads_nothing_back_with_the_span_flag_off(
+    project,
+    trace,
+    project_version,
+    span_ch_off,
+    django_capture_on_commit_callbacks,
+    monkeypatch,
+):
+    from tracer.utils.eval import _save_eval_status
+
+    monkeypatch.setattr(span_writer, "stored_span_rows", _refuse)
+    span = _not_started_span(project, trace, project_version)
+    with django_capture_on_commit_callbacks(execute=True):
+        _save_eval_status(span, StatusType.COMPLETED.value)
+    span.refresh_from_db()
+    assert span.eval_status == StatusType.COMPLETED.value
+    assert _span_inserts(span_ch_off) == []
