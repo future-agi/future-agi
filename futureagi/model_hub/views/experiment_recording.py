@@ -19,7 +19,11 @@ from model_hub.services.experiment_recording import (
     recording_settings,
     source_available,
 )
-from model_hub.services.results_catalog import live_runs, project_run
+from model_hub.services.results_catalog import (
+    detail_results_projection,
+    live_runs,
+    project_run,
+)
 from model_hub.services.run_metadata_public import RUN_WRITE_METADATA_KEY
 from model_hub.utils.workspace_scope import request_workspace, scoped_dataset_queryset
 from tfc.routers import primary_required
@@ -162,12 +166,16 @@ def update_recording_settings(request, experiment_id):
                 run_metadata=metadata,
             )
             experiment.run_metadata = metadata
+        projection = detail_results_projection(request, experiment)
         return Response(
             {
                 "status": True,
                 "result": ExperimentDetailV2Serializer(
                     experiment,
-                    context={"request": request},
+                    context={
+                        "request": request,
+                        "results_projection": projection,
+                    },
                 ).data,
             }
         )

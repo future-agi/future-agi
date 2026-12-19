@@ -1084,7 +1084,7 @@ def experiment_runs_detail(request, experiment, *, limit=500, offset=0):
     }
 
 
-def detail_results_projection(request, experiment):
+def detail_results_projection(request, experiment, *, limit=500, offset=0):
     """Keep GET errors; admitted mutations get null optional Results, not failure."""
     from tfc.routers import force_primary
 
@@ -1093,7 +1093,9 @@ def detail_results_projection(request, experiment):
     try:
         with force_primary():
             return {
-                **experiment_runs_detail(request, experiment),
+                **experiment_runs_detail(
+                    request, experiment, limit=limit, offset=offset
+                ),
                 "runs_availability": {"available": True, "status": 200, "reason": None},
             }
     except ResultsReadError as exc:

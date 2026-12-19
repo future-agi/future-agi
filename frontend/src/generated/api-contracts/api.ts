@@ -1542,6 +1542,7 @@ import type {
   ModelHubExperimentsV2PairwiseSummaryCreateBody,
   ModelHubExperimentsV2PairwiseSummaryList200,
   ModelHubExperimentsV2PairwiseSummaryListParams,
+  ModelHubExperimentsV2ReadParams,
   ModelHubExperimentsV2RowsListParams,
   ModelHubExperimentsV2RowsReadParams,
   ModelHubFeedbackGetFeedbackDetailsParams,
@@ -64033,16 +64034,36 @@ export type modelHubExperimentsV2ReadResponse =
   | modelHubExperimentsV2ReadResponseSuccess
   | modelHubExperimentsV2ReadResponseError;
 
-export const getModelHubExperimentsV2ReadUrl = (experimentId: string) => {
-  return `/model-hub/experiments/v2/${experimentId}/`;
+export const getModelHubExperimentsV2ReadUrl = (
+  experimentId: string,
+  params?: ModelHubExperimentsV2ReadParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/model-hub/experiments/v2/${experimentId}/?${stringifiedParams}`
+    : `/model-hub/experiments/v2/${experimentId}/`;
 };
 
 export const modelHubExperimentsV2Read = async (
   experimentId: string,
+  params?: ModelHubExperimentsV2ReadParams,
   options?: RequestInit,
 ): Promise<modelHubExperimentsV2ReadResponse> => {
   return apiMutator<modelHubExperimentsV2ReadResponse>(
-    getModelHubExperimentsV2ReadUrl(experimentId),
+    getModelHubExperimentsV2ReadUrl(experimentId, params),
     {
       ...options,
       method: "GET",

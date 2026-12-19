@@ -7153,6 +7153,17 @@
         "properties": {
           "experiment_id": {
             "type": "string"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "offset": {
+            "type": "integer",
+            "default": 0,
+            "minimum": 0,
+            "maximum": 1000000
           }
         },
         "additionalProperties": false,
@@ -7173,7 +7184,10 @@
           "path": [
             "experiment_id"
           ],
-          "query": [],
+          "query": [
+            "limit",
+            "offset"
+          ],
           "body": []
         }
       },

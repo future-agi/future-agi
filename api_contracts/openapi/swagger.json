@@ -54023,7 +54023,25 @@
             "get": {
                 "operationId": "model-hub_experiments_v2_read",
                 "description": "",
-                "parameters": [],
+                "parameters": [
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "maximum": 500,
+                        "minimum": 1
+                    },
+                    {
+                        "name": "offset",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "default": 0,
+                        "maximum": 1000000,
+                        "minimum": 0
+                    }
+                ],
                 "responses": {
                     "200": {
                         "description": "",
@@ -54070,7 +54088,9 @@
                 },
                 "tags": [
                     "model-hub"
-                ]
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
             },
             "put": {
                 "operationId": "model-hub_experiments_v2_update",
@@ -240657,6 +240677,29 @@
                 }
             }
         },
+        "RunsAvailability": {
+            "required": [
+                "available",
+                "status",
+                "reason"
+            ],
+            "type": "object",
+            "properties": {
+                "available": {
+                    "title": "Available",
+                    "type": "boolean"
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "integer"
+                },
+                "reason": {
+                    "title": "Reason",
+                    "type": "string",
+                    "x-nullable": true
+                }
+            }
+        },
         "ExperimentDetailV2": {
             "required": [
                 "name"
@@ -240749,6 +240792,35 @@
                     "type": "string",
                     "format": "date-time",
                     "readOnly": true
+                },
+                "runs": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/CanonicalRun"
+                    },
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "runs_total": {
+                    "title": "Runs total",
+                    "type": "integer",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "runs_has_more": {
+                    "title": "Runs has more",
+                    "type": "boolean",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "runs_next": {
+                    "title": "Runs next",
+                    "type": "integer",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "runs_availability": {
+                    "$ref": "#/definitions/RunsAvailability"
                 }
             }
         },
