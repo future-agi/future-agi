@@ -113,3 +113,45 @@ def test_app_config_skips_storage_policy_tighten_for_inline_python(monkeypatch):
 
     TfcConfig._tighten_bundled_storage_policy()
     assert called is False
+
+
+def test_compare_prefix_is_in_private_prefixes_and_deny_policy():
+    from tfc.utils import storage_client as sc
+
+    assert "compare/" in sc.PRIVATE_PREFIXES
+    stmt = sc._private_objects_statement("uploads")
+    assert stmt["Effect"] == "Deny"
+    assert "arn:aws:s3:::uploads/compare/*" in stmt["Resource"]
+
+
+def test_restrict_anonymous_access_upgrades_policy_missing_compare_prefix():
+    from tfc.utils import storage_client as sc
+
+    stale_resources = [
+        f"arn:aws:s3:::uploads/{prefix}*"
+        for prefix in sc.PRIVATE_PREFIXES
+        if prefix != "compare/"
+    ]
+    existing_policy = {
+        "Version": "2012-10-17",
+        "Statement": [
+            sc._anonymous_read_statement("uploads"),
+            {
+                "Sid": sc.PRIVATE_OBJECTS_SID,
+                "Effect": "Deny",
+                "Principal": {"AWS": ["*"]},
+                "Action": ["s3:GetObject"],
+                "Resource": stale_resources,
+                "Condition": {"Null": {"aws:userid": "true"}},
+            },
+        ],
+    }
+    updated = sc._restrict_anonymous_access(
+        existing_policy, "uploads", private_objects=True
+    )
+    assert updated is not None
+    private_stmts = [
+        s for s in updated["Statement"] if s.get("Sid") == sc.PRIVATE_OBJECTS_SID
+    ]
+    assert len(private_stmts) == 1
+    assert "arn:aws:s3:::uploads/compare/*" in private_stmts[0]["Resource"]

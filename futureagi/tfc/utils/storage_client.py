@@ -623,6 +623,8 @@ PRIVATE_PREFIXES = (
     # RL training/session logs and approved environment contracts.
     "rl-logs/",
     "environment-contracts/",
+    # Dataset comparison page snapshots read only by the backend.
+    "compare/",
 )
 PRIVATE_OBJECTS_SID = "PrivateObjectsNotAnonymous"
 
