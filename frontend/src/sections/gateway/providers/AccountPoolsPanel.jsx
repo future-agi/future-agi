@@ -1,5 +1,17 @@
-import React, { useContext, useEffect, useMemo, useRef, useState } from "react";
+import React, {
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import PropTypes from "prop-types";
+import {
+  useInRouterContext,
+  useLocation,
+  useSearchParams,
+} from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
@@ -287,6 +299,174 @@ ClientConnectDialog.propTypes = {
   models: PropTypes.array,
 };
 
+const OAUTH_CALLBACK_PARAMS = [
+  "oauth",
+  "code",
+  "state",
+  "error",
+  "error_description",
+];
+const MAX_OAUTH_ERROR_MESSAGE_LENGTH = 240;
+
+function useOAuthCallbackLanding({
+  searchString,
+  callbackUrl,
+  clearCallbackParams,
+  onNotice,
+}) {
+  const queryClient = useQueryClient();
+  const { mutateAsync: exchangeOAuthMutateAsync } = useExchangePoolOAuth();
+  const handledCallbackKeyRef = useRef(null);
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    const params = new URLSearchParams(searchString || "");
+    const oauthOutcome = params.get("oauth");
+    const code = params.get("code");
+    const state = params.get("state");
+    const oauthError = params.get("error");
+    const oauthErrorDesc = params.get("error_description");
+    const hasCallbackParam =
+      Boolean(oauthOutcome) ||
+      Boolean(oauthError) ||
+      params.has("code") ||
+      Boolean(code && state);
+    if (!hasCallbackParam) return;
+
+    const callbackKey = `${oauthOutcome || ""}|${code || ""}|${state || ""}|${oauthError || ""}|${oauthErrorDesc || ""}`;
+    if (handledCallbackKeyRef.current === callbackKey) return;
+    handledCallbackKeyRef.current = callbackKey;
+
+    clearCallbackParams();
+
+    if (oauthOutcome === "connected") {
+      const msg = "Connected account OAuth sign-in completed.";
+      onNotice({ severity: "success", message: msg });
+      enqueueSnackbar(msg, { variant: "success" });
+      queryClient.invalidateQueries({ queryKey: ACCOUNT_POOLS_QUERY_KEY });
+      queryClient.invalidateQueries({
+        queryKey: ACCOUNT_POOL_MODELS_QUERY_KEY,
+      });
+      queryClient.invalidateQueries({
+        queryKey: ACCOUNT_POOL_HEALTH_QUERY_KEY,
+      });
+      return;
+    }
+
+    if (oauthOutcome === "error") {
+      const msg = "OAuth sign-in did not complete. Please try again.";
+      onNotice({ severity: "error", message: msg });
+      enqueueSnackbar(msg, { variant: "error" });
+      return;
+    }
+
+    if (oauthError) {
+      const msg = String(oauthErrorDesc || oauthError)
+        .trim()
+        .slice(0, MAX_OAUTH_ERROR_MESSAGE_LENGTH);
+      onNotice({ severity: "error", message: msg });
+      enqueueSnackbar(msg, { variant: "error" });
+      return;
+    }
+
+    if (code && state) {
+      exchangeOAuthMutateAsync({ code, state, callback_url: callbackUrl })
+        .then(() => {
+          if (!isMountedRef.current) return;
+          const msg = "Connected account OAuth sign-in completed.";
+          onNotice({ severity: "success", message: msg });
+          enqueueSnackbar(msg, { variant: "success" });
+        })
+        .catch((err) => {
+          if (!isMountedRef.current) return;
+          const msg = extractPoolError(
+            err,
+            "Could not complete OAuth sign-in. Please try again.",
+          );
+          onNotice({ severity: "error", message: msg });
+          enqueueSnackbar(msg, { variant: "error" });
+        });
+    }
+  }, [
+    callbackUrl,
+    clearCallbackParams,
+    exchangeOAuthMutateAsync,
+    onNotice,
+    queryClient,
+    searchString,
+  ]);
+}
+
+function RouterOAuthCallbackBridge({ onNotice }) {
+  const location = useLocation();
+  const [, setSearchParams] = useSearchParams();
+  const origin = typeof window !== "undefined" ? window.location.origin : "";
+  const callbackUrl = `${origin}${location.pathname}${location.search}${location.hash}`;
+
+  const clearCallbackParams = useCallback(() => {
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        OAUTH_CALLBACK_PARAMS.forEach((key) => next.delete(key));
+        return next;
+      },
+      { replace: true },
+    );
+  }, [setSearchParams]);
+
+  useOAuthCallbackLanding({
+    searchString: location.search,
+    callbackUrl,
+    clearCallbackParams,
+    onNotice,
+  });
+
+  return null;
+}
+
+RouterOAuthCallbackBridge.propTypes = {
+  onNotice: PropTypes.func.isRequired,
+};
+
+function WindowOAuthCallbackBridge({ onNotice }) {
+  const searchString =
+    typeof window !== "undefined" ? window.location.search || "" : "";
+  const callbackUrl = typeof window !== "undefined" ? window.location.href : "";
+
+  const clearCallbackParams = useCallback(() => {
+    if (typeof window === "undefined") return;
+    const cleaned = new URLSearchParams(window.location.search || "");
+    OAUTH_CALLBACK_PARAMS.forEach((key) => cleaned.delete(key));
+    const nextSearch = cleaned.toString();
+    const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ""}${window.location.hash || ""}`;
+    try {
+      window.history.replaceState({}, "", nextUrl);
+    } catch {
+      // ignore history errors in restricted frames
+    }
+  }, []);
+
+  useOAuthCallbackLanding({
+    searchString,
+    callbackUrl,
+    clearCallbackParams,
+    onNotice,
+  });
+
+  return null;
+}
+
+WindowOAuthCallbackBridge.propTypes = {
+  onNotice: PropTypes.func.isRequired,
+};
+
 export default function AccountPoolsPanel({
   canEdit = true,
   hideHeader = false,
@@ -341,85 +521,10 @@ export default function AccountPoolsPanel({
   });
   const updateAccount = useUpdatePoolAccount();
   const deleteAccount = useDeletePoolAccount();
-  const queryClient = useQueryClient();
+  const inRouter = useInRouterContext();
   const updatePolicy = useUpdatePoolPolicy();
   const refreshOAuth = useRefreshPoolOAuth();
-  const exchangeOAuth = useExchangePoolOAuth();
   const [oauthNotice, setOauthNotice] = useState(null);
-  const handledCallbackRef = useRef(false);
-
-  useEffect(() => {
-    if (handledCallbackRef.current || typeof window === "undefined") return;
-    const params = new URLSearchParams(window.location.search || "");
-    const oauthOutcome = params.get("oauth");
-    const code = params.get("code");
-    const state = params.get("state");
-    const oauthError = params.get("error");
-    const oauthErrorDesc = params.get("error_description");
-    if (!oauthOutcome && !oauthError && !(code && state)) return;
-
-    handledCallbackRef.current = true;
-    const callbackUrl = window.location.href;
-    const cleaned = new URLSearchParams(params);
-    ["oauth", "code", "state", "error", "error_description"].forEach((key) =>
-      cleaned.delete(key),
-    );
-    const nextSearch = cleaned.toString();
-    const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ""}${window.location.hash || ""}`;
-    try {
-      window.history.replaceState({}, "", nextUrl);
-    } catch {
-      // ignore history errors in restricted frames
-    }
-
-    if (oauthOutcome === "connected") {
-      const msg = "Connected account OAuth sign-in completed.";
-      setOauthNotice({ severity: "success", message: msg });
-      enqueueSnackbar(msg, { variant: "success" });
-      queryClient.invalidateQueries({ queryKey: ACCOUNT_POOLS_QUERY_KEY });
-      queryClient.invalidateQueries({ queryKey: ACCOUNT_POOL_MODELS_QUERY_KEY });
-      queryClient.invalidateQueries({ queryKey: ACCOUNT_POOL_HEALTH_QUERY_KEY });
-      return;
-    }
-
-    if (oauthOutcome === "error") {
-      const msg = "OAuth sign-in did not complete. Please try again.";
-      setOauthNotice({ severity: "error", message: msg });
-      enqueueSnackbar(msg, { variant: "error" });
-      return;
-    }
-
-    if (oauthError) {
-      const msg = String(oauthErrorDesc || oauthError).trim();
-      setOauthNotice({ severity: "error", message: msg });
-      enqueueSnackbar(msg, { variant: "error" });
-      return;
-    }
-
-    if (code && state) {
-      let active = true;
-      exchangeOAuth
-        .mutateAsync({ code, state, callback_url: callbackUrl })
-        .then(() => {
-          if (!active) return;
-          const msg = "Connected account OAuth sign-in completed.";
-          setOauthNotice({ severity: "success", message: msg });
-          enqueueSnackbar(msg, { variant: "success" });
-        })
-        .catch((err) => {
-          if (!active) return;
-          const msg = extractPoolError(
-            err,
-            "Could not complete OAuth sign-in. Please try again.",
-          );
-          setOauthNotice({ severity: "error", message: msg });
-          enqueueSnackbar(msg, { variant: "error" });
-        });
-      return () => {
-        active = false;
-      };
-    }
-  }, [exchangeOAuth, queryClient]);
 
   const canMutateAccount = (account) => {
     const isWorkspace =
@@ -814,6 +919,12 @@ export default function AccountPoolsPanel({
           </Button>
         </Stack>
       </Box>
+
+      {inRouter ? (
+        <RouterOAuthCallbackBridge onNotice={setOauthNotice} />
+      ) : (
+        <WindowOAuthCallbackBridge onNotice={setOauthNotice} />
+      )}
 
       {oauthNotice && (
         <Alert

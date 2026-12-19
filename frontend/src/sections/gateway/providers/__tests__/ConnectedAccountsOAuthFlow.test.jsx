@@ -1,11 +1,16 @@
 import React from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { HelmetProvider } from "react-helmet-async";
+import { BrowserRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { ThemeProvider, createTheme } from "@mui/material/styles";
+import { ThemeProvider } from "@mui/material/styles";
 
 import AccountPoolsPanel from "../AccountPoolsPanel";
 import AddPoolAccountDialog from "../AddPoolAccountDialog";
+import ConnectedAccountsPage from "../ConnectedAccountsPage";
+import { faTestTheme } from "../../__tests__/faTheme";
 
 const { mockGet, mockPost, mockPut, mockSnackbar } = vi.hoisted(() => ({
   mockGet: vi.fn(),
@@ -22,11 +27,24 @@ vi.mock("src/utils/axios", () => ({
     patch: vi.fn(),
     delete: vi.fn(),
   },
+  endpoints: {},
 }));
 
-vi.mock("notistack", () => ({
-  enqueueSnackbar: mockSnackbar,
-}));
+vi.mock("notistack", async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    enqueueSnackbar: mockSnackbar,
+  };
+});
+
+vi.mock("../../hooks/useGatewayAdmin", async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    useGatewayAdmin: () => ({ canEdit: true, isLoading: false }),
+  };
+});
 
 vi.mock("../hooks/useAccountPoolPolicy", () => ({
   default: () => ({
@@ -41,8 +59,26 @@ function renderWithProviders(ui) {
   });
   return render(
     <QueryClientProvider client={qc}>
-      <ThemeProvider theme={createTheme()}>{ui}</ThemeProvider>
+      <ThemeProvider theme={faTestTheme("light")}>{ui}</ThemeProvider>
     </QueryClientProvider>,
+  );
+}
+
+function renderPageInBrowserRouter(path) {
+  window.history.replaceState({}, "", path);
+  const qc = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  return render(
+    <HelmetProvider>
+      <BrowserRouter>
+        <QueryClientProvider client={qc}>
+          <ThemeProvider theme={faTestTheme("light")}>
+            <ConnectedAccountsPage />
+          </ThemeProvider>
+        </QueryClientProvider>
+      </BrowserRouter>
+    </HelmetProvider>,
   );
 }
 
@@ -78,6 +114,9 @@ describe("Connected Accounts OAuth callback & origin gating", () => {
         health: { total_accounts: 0, healthy_accounts: 0 },
         policy: { strategy: "cache_sticky_balanced", fallback_to_byok: true },
         oauth_client_configs: [],
+        providers: [],
+        logs: [],
+        summary: {},
       },
     });
     mockPost.mockResolvedValue({ data: { id: "pool_exchanged" } });
@@ -88,6 +127,7 @@ describe("Connected Accounts OAuth callback & origin gating", () => {
       configurable: true,
       value: origLocation,
     });
+    window.history.replaceState({}, "", "/");
   });
 
   it("allows browser OAuth on RFC 8252 loopback http://localhost and http://127.0.0.1", () => {
@@ -111,11 +151,10 @@ describe("Connected Accounts OAuth callback & origin gating", () => {
     }
   });
 
-  it("blocks non-loopback http:// and private-IP https:// for browser OAuth while keeping OpenAI Codex enabled", () => {
+  it("blocks browser OAuth on non-loopback HTTP and private-IP HTTPS while keeping Codex paste enabled", () => {
     for (const url of [
-      "http://192.168.1.50:3000/dashboard/gateway/accounts",
-      "http://app.example.com/dashboard/gateway/accounts",
-      "https://10.0.0.5/dashboard/gateway/accounts",
+      "http://staging.example.com/dashboard/gateway/accounts",
+      "https://10.0.0.12/dashboard/gateway/accounts",
     ]) {
       setWindowUrl(url);
       const { unmount } = renderWithProviders(
@@ -163,45 +202,177 @@ describe("Connected Accounts OAuth callback & origin gating", () => {
     expect(screen.getByText("Custom OAuth Ready")).toBeInTheDocument();
   });
 
-  it("surfaces server-side ?oauth=connected and ?oauth=error redirects and cleans URL params", async () => {
-    const replaceSpy = vi
-      .spyOn(window.history, "replaceState")
-      .mockImplementation(() => {});
-    try {
-      setWindowUrl(
-        "https://app.example.com/dashboard/gateway/accounts?oauth=connected",
-      );
-      const first = renderWithProviders(<AccountPoolsPanel />);
-      expect(
-        await screen.findByTestId("oauth-callback-notice"),
-      ).toHaveTextContent("Connected account OAuth sign-in completed.");
-      expect(replaceSpy).toHaveBeenCalledWith(
-        {},
-        "",
-        "/dashboard/gateway/accounts",
-      );
-      first.unmount();
+  it("surfaces server-side ?oauth=connected and ?oauth=error redirects via BrowserRouter without replaying on tab switches", async () => {
+    const user = userEvent.setup();
+    const first = renderPageInBrowserRouter(
+      "/dashboard/gateway/accounts?oauth=connected",
+    );
 
-      replaceSpy.mockClear();
-      setWindowUrl(
-        "https://app.example.com/dashboard/gateway/accounts?oauth=error",
-      );
-      const second = renderWithProviders(<AccountPoolsPanel />);
-      expect(
-        await screen.findByTestId("oauth-callback-notice"),
-      ).toHaveTextContent("OAuth sign-in did not complete. Please try again.");
-      expect(replaceSpy).toHaveBeenCalledWith(
-        {},
-        "",
-        "/dashboard/gateway/accounts",
-      );
-      second.unmount();
-    } finally {
-      replaceSpy.mockRestore();
-    }
+    expect(
+      await screen.findByTestId("oauth-callback-notice"),
+    ).toHaveTextContent("Connected account OAuth sign-in completed.");
+    expect(mockSnackbar).toHaveBeenCalledTimes(1);
+    await waitFor(() => {
+      expect(window.location.search).toBe("");
+    });
+
+    await user.click(screen.getByTestId("connected-accounts-tab-usage"));
+    await waitFor(() => {
+      expect(window.location.search).toBe("?tab=usage");
+    });
+
+    await user.click(screen.getByTestId("connected-accounts-tab-accounts"));
+    await waitFor(() => {
+      expect(window.location.search).toBe("");
+    });
+    expect(
+      screen.queryByTestId("oauth-callback-notice"),
+    ).not.toBeInTheDocument();
+    expect(mockSnackbar).toHaveBeenCalledTimes(1);
+    first.unmount();
+
+    mockSnackbar.mockClear();
+    const second = renderPageInBrowserRouter(
+      "/dashboard/gateway/accounts?oauth=error",
+    );
+    expect(
+      await screen.findByTestId("oauth-callback-notice"),
+    ).toHaveTextContent("OAuth sign-in did not complete. Please try again.");
+    expect(mockSnackbar).toHaveBeenCalledWith(
+      "OAuth sign-in did not complete. Please try again.",
+      { variant: "error" },
+    );
+    await waitFor(() => {
+      expect(window.location.search).toBe("");
+    });
+    second.unmount();
   });
 
-  it("exchanges direct ?code=&state= browser callbacks once and translates exchange failures", async () => {
+  it("exchanges direct ?code=&state= callback once after 150ms latency, shows success notice, and keeps params cleared across tab switches", async () => {
+    const user = userEvent.setup();
+    mockPost.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          setTimeout(() => resolve({ data: { id: "pool_exchanged" } }), 150);
+        }),
+    );
+
+    const view = renderPageInBrowserRouter(
+      "/dashboard/gateway/accounts?code=c9&state=s9",
+    );
+
+    await waitFor(() => {
+      expect(window.location.search).toBe("");
+    });
+    await waitFor(() => {
+      expect(mockPost).toHaveBeenCalledTimes(1);
+      expect(mockPost).toHaveBeenCalledWith(
+        "/agentcc/account-pools/oauth/exchange",
+        expect.objectContaining({
+          code: "c9",
+          state: "s9",
+        }),
+        expect.any(Object),
+      );
+    });
+
+    expect(
+      await screen.findByTestId("oauth-callback-notice"),
+    ).toHaveTextContent("Connected account OAuth sign-in completed.");
+    expect(mockSnackbar).toHaveBeenCalledWith(
+      "Connected account OAuth sign-in completed.",
+      { variant: "success" },
+    );
+
+    await user.click(screen.getByTestId("connected-accounts-tab-usage"));
+    await waitFor(() => {
+      expect(window.location.search).toBe("?tab=usage");
+    });
+
+    await user.click(screen.getByTestId("connected-accounts-tab-accounts"));
+    await waitFor(() => {
+      expect(window.location.search).toBe("");
+    });
+    expect(mockPost).toHaveBeenCalledTimes(1);
+    view.unmount();
+  });
+
+  it("shows error notice and snackbar when direct ?code=&state= exchange rejects after 150ms latency", async () => {
+    mockPost.mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          setTimeout(
+            () =>
+              reject({
+                response: {
+                  data: {
+                    error: {
+                      message: "invalid input: OAuth state expired",
+                    },
+                  },
+                },
+              }),
+            150,
+          );
+        }),
+    );
+
+    const view = renderPageInBrowserRouter(
+      "/dashboard/gateway/accounts?code=pkce_bad&state=st_old",
+    );
+
+    await waitFor(() => {
+      expect(window.location.search).toBe("");
+    });
+    expect(
+      await screen.findByTestId("oauth-callback-notice"),
+    ).toHaveTextContent("OAuth state expired");
+    expect(mockSnackbar).toHaveBeenCalledWith("OAuth state expired", {
+      variant: "error",
+    });
+    expect(mockPost).toHaveBeenCalledTimes(1);
+    view.unmount();
+  });
+
+  it("clears orphan ?code= without state through BrowserRouter without posting an exchange", async () => {
+    const user = userEvent.setup();
+    const view = renderPageInBrowserRouter(
+      "/dashboard/gateway/accounts?code=orphan_only&tab=accounts",
+    );
+
+    await waitFor(() => {
+      expect(window.location.search).toBe("?tab=accounts");
+    });
+    expect(mockPost).not.toHaveBeenCalled();
+    expect(
+      screen.queryByTestId("oauth-callback-notice"),
+    ).not.toBeInTheDocument();
+
+    await user.click(screen.getByTestId("connected-accounts-tab-usage"));
+    await waitFor(() => {
+      expect(window.location.search).toBe("?tab=usage");
+    });
+    view.unmount();
+  });
+
+  it("surfaces direct provider ?error= callbacks without posting an exchange", async () => {
+    const view = renderPageInBrowserRouter(
+      "/dashboard/gateway/accounts?error=access_denied&error_description=User+cancelled",
+    );
+    expect(
+      await screen.findByTestId("oauth-callback-notice"),
+    ).toHaveTextContent("User cancelled");
+    expect(mockSnackbar).toHaveBeenCalledWith("User cancelled", {
+      variant: "error",
+    });
+    await waitFor(() => {
+      expect(window.location.search).toBe("");
+    });
+    expect(mockPost).not.toHaveBeenCalled();
+    view.unmount();
+  });
+
+  it("falls back cleanly when AccountPoolsPanel is rendered outside a Router", async () => {
     const replaceSpy = vi
       .spyOn(window.history, "replaceState")
       .mockImplementation(() => {});
@@ -212,14 +383,6 @@ describe("Connected Accounts OAuth callback & origin gating", () => {
       const ok = renderWithProviders(<AccountPoolsPanel />);
       await waitFor(() => {
         expect(mockPost).toHaveBeenCalledTimes(1);
-        expect(mockPost).toHaveBeenCalledWith(
-          "/agentcc/account-pools/oauth/exchange",
-          expect.objectContaining({
-            code: "pkce_123",
-            state: "st_456",
-          }),
-          expect.any(Object),
-        );
       });
       expect(
         await screen.findByTestId("oauth-callback-notice"),
@@ -230,43 +393,6 @@ describe("Connected Accounts OAuth callback & origin gating", () => {
         "/dashboard/gateway/accounts?tab=accounts",
       );
       ok.unmount();
-
-      mockPost.mockReset();
-      mockPost.mockRejectedValueOnce({
-        response: {
-          data: {
-            error: {
-              message: "invalid input: OAuth state expired",
-            },
-          },
-        },
-      });
-      setWindowUrl(
-        "https://app.example.com/dashboard/gateway/accounts?code=pkce_bad&state=st_old",
-      );
-      const fail = renderWithProviders(<AccountPoolsPanel />);
-      expect(
-        await screen.findByTestId("oauth-callback-notice"),
-      ).toHaveTextContent("OAuth state expired");
-      fail.unmount();
-    } finally {
-      replaceSpy.mockRestore();
-    }
-  });
-
-  it("surfaces direct provider ?error= callbacks without posting an exchange", async () => {
-    const replaceSpy = vi
-      .spyOn(window.history, "replaceState")
-      .mockImplementation(() => {});
-    try {
-      setWindowUrl(
-        "https://app.example.com/dashboard/gateway/accounts?error=access_denied&error_description=User+cancelled",
-      );
-      renderWithProviders(<AccountPoolsPanel />);
-      expect(
-        await screen.findByTestId("oauth-callback-notice"),
-      ).toHaveTextContent("User cancelled");
-      expect(mockPost).not.toHaveBeenCalled();
     } finally {
       replaceSpy.mockRestore();
     }
