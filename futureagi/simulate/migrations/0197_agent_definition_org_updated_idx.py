@@ -8,7 +8,7 @@ class Migration(migrations.Migration):
     atomic = False
 
     dependencies = [
-        ("simulate", "0194_merge_r14_simulate"),
+        ("simulate", "0196_sandboxslot_released_owner_index"),
     ]
 
     operations = [
