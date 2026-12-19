@@ -754,6 +754,16 @@ def expected_step(project, topic_id, measure_id, since, until) -> bool:
     return any(_same_number(r, topic_id, measure_id) for r in requests)
 
 
+def eval_expected_step(project, eval_config_id, since, until) -> bool:
+    """Whether the eval's own change, marked as expected from an explanation
+    of that eval, lands in ``[since, until)``: Observe's eval monitors skip
+    that step as topic alerts on the eval's measure do."""
+    if not eval_config_id:
+        return False
+    measure = f"{EVAL_MEASURE_PREFIX}{eval_config_id}"
+    return expected_step(project, None, measure, since, until)
+
+
 def process_topic_monitor(monitor: UserAlertMonitor, now) -> None:
     """Evaluates one topic monitor for the hourly sweep and sends its alert
     through the Observe senders (at most one message a day per monitor)."""
@@ -815,8 +825,14 @@ def process_topic_monitor(monitor: UserAlertMonitor, now) -> None:
         value = current_value(project, topic_id, lens, measure_id, window)
         if value is None:
             return None
+        # A step someone marked as expected in the last week is the reason
+        # the number crossed: no alert on it until it leaves those days, as
+        # the drop alert skips it. Read only once the number has crossed.
+        def marked() -> bool:
+            return expected_step(project, topic_id, measure_id, base[0], now)
+
         if kind == "measure_below":
-            if not value < threshold:
+            if not value < threshold or marked():
                 return None
             message = (
                 f"{where}: {label} is {fmt_value(measure_id, value)} over the last "
@@ -826,8 +842,12 @@ def process_topic_monitor(monitor: UserAlertMonitor, now) -> None:
         else:
             state = "above" if value > threshold else "below"
             previous = _last_state(monitor.logs)
+            # The state is kept either way, so a marked step that leaves
+            # the days compares from where the number really stood.
             _append(monitor, {"state": state, "value": value, "at": now.isoformat()})
             if not (previous and previous.get("state") == "below" and state == "above"):
+                return None
+            if marked():
                 return None
             message = (
                 f"{where}: {label} is back above {fmt_value(measure_id, threshold)} "
