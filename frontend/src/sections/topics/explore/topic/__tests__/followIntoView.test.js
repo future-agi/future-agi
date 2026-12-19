@@ -80,6 +80,30 @@ describe("followIntoView", () => {
     expect(settled).toHaveBeenCalledTimes(1);
   });
 
+  it("brings a card left out of sight back before its outline starts", () => {
+    // The smooth scroll never lands (the card stays below the fold, and
+    // never moves, so no check sees a section push it).
+    let top = 1000;
+    const target = {
+      scrollIntoView: vi.fn(({ behavior }) => {
+        if (behavior === "auto") top = 0;
+      }),
+      getBoundingClientRect: () => ({ top }),
+    };
+    const settled = vi.fn(() => expect(top).toBe(0));
+    followIntoView(target, settled);
+    vi.advanceTimersByTime(SETTLE_MS + POLL_MS);
+    expect(target.scrollIntoView).toHaveBeenLastCalledWith({
+      behavior: "auto",
+      block: "start",
+    });
+    expect(settled).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps following a page that still loads after ten seconds", () => {
+    expect(FOLLOW_MAX_MS).toBeGreaterThanOrEqual(12000);
+  });
+
   it("lets a person who scrolls take over", () => {
     const target = card();
     const settled = vi.fn();

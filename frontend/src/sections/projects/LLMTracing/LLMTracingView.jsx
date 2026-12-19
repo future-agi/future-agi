@@ -239,7 +239,12 @@ import {
   withoutTopicColumn,
 } from "src/sections/topics/explore/observe/observeTopicColumn";
 import { readTopicFilter } from "src/sections/topics/explore/topicSessionsLink";
-import { useTopicFilterMeta } from "src/sections/topics/explore/topicFilterStore";
+import {
+  callPageMetadata,
+  setTopicFilterMeta,
+  topicParamOf,
+  useTopicFilterMeta,
+} from "src/sections/topics/explore/topicFilterStore";
 import {
   OBSERVE_SKILL_COPY,
   filterPanelDateFilter,
@@ -1404,6 +1409,24 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
   // non-simulator source, the restore effects must not re-run and give the
   // saved extra filters new ids, which would rebuild the early list request.
   const isSimulatorProject = projectSource === PROJECT_SOURCE.SIMULATOR;
+  // A voice project's Trace tab lists its calls. Opened from a topic
+  // (`topic=<lens>:<id>`), the call list is narrowed to the topic's calls,
+  // and the server names the topic back for the bar above the list.
+  const voiceTopic = isSimulatorProject
+    ? topicParamOf(globalThis.location?.search)
+    : null;
+  // Another topic forgets the last one's count until its own page arrives.
+  // Not on mount: the grid may already hold a page it has just reported.
+  const listedVoiceTopic = useRef(voiceTopic);
+  useEffect(() => {
+    if (listedVoiceTopic.current === voiceTopic) return;
+    listedVoiceTopic.current = voiceTopic;
+    setTopicFilterMeta("traces", null);
+  }, [voiceTopic]);
+  const handleVoicePage = useCallback(
+    (page) => setTopicFilterMeta("traces", callPageMetadata(page)),
+    [],
+  );
   const hydrateProjectFilterList = useCallback(
     (filters, createId) => {
       // SKILL items (SKILL-TRACES §6.3) are validated by skillFilters: the
@@ -4293,7 +4316,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
       {/* Opened from a topic: "Topic is <name> ×", its count and the way
           back to the topic page. */}
       {!isUserMode && selectedTab === "trace" && (
-        <TopicFilterBar list="traces" filtered={!isSimulatorProject} />
+        <TopicFilterBar list="traces" />
       )}
       {/* Active filter chips — in compare mode, only show Clear/Save at top (chips are inline on each graph) */}
       {!filterChipsSaved && !showCompare && (
@@ -6070,11 +6093,13 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                         ...(metricFilters || []),
                       ]),
                     ),
+                    ...(voiceTopic && { topic: voiceTopic }),
                   }}
                   onRowClicked={handleRowClicked}
                   onConfigLoaded={handleSimulatorConfigLoaded}
                   onSelectionChanged={(ids) => setSelectedCallIds(ids)}
                   onSelectionMeta={setSimCallMeta}
+                  onPageLoaded={voiceTopic ? handleVoicePage : undefined}
                 />
               </Suspense>
             )}
@@ -6113,6 +6138,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                         ...(metricFilters || []),
                       ]),
                     ),
+                    ...(voiceTopic && { topic: voiceTopic }),
                   }}
                   onRowClicked={handleRowClicked}
                   onConfigLoaded={handleSimulatorConfigLoaded}

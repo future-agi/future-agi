@@ -91,6 +91,7 @@ from tracer.serializers.filters import (
 from tracer.serializers.topics_assignments import (
     TraceListTopicQuerySerializer,
     TraceObserveListTopicQuerySerializer,
+    TraceVoiceCallListTopicQuerySerializer,
 )
 from tracer.serializers.trace import (
     TraceAgentGraphQuerySerializer,
@@ -4698,7 +4699,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
     )
     @validated_request(
         read_post=True,
-        query_serializer=TraceVoiceCallListQuerySerializer,
+        query_serializer=TraceVoiceCallListTopicQuerySerializer,
         responses={
             200: TraceVoiceCallListResponseSerializer,
             400: ApiErrorResponseSerializer,
@@ -4718,9 +4719,14 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         - project_id (required)
         - page (1-based, optional, default 1)
         - page_size (optional, default 30)
+        - topic (optional): ``<lens>:<topic id>`` narrows the list to the
+          topic's calls, as on the trace list, and names it back in
+          ``metadata.topic_filter``
         """
         project_id = ""
         try:
+            # A topic narrows the calls to its own (its newest calls' ids).
+            topic_meta = apply_topic_filter(request, project_of_query)
             validated_data = getattr(request, "validated_query_data", None)
             if not validated_data:
                 # Direct unit calls unwrap ``validated_request``. Keep those
@@ -4775,7 +4781,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             # Per-query routing gate was removed in the CH25 close-out — CH
             # is the single source of truth; CH failures propagate.
             analytics = V2AnalyticsQueryService()
-            return self._list_voice_calls_clickhouse(
+            calls = self._list_voice_calls_clickhouse(
                 request,
                 project_id,
                 validated_data,
@@ -4784,6 +4790,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 include_export_fields=bounded_export,
                 read_deadline=kwargs.get("read_deadline"),
             )
+            return attach_topic_meta(calls, topic_meta)
 
         except ListCursorError as exc:
             return self._gm.custom_error_response(

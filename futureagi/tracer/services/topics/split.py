@@ -1207,15 +1207,18 @@ def _unit_many(project, unit: str, source: str) -> str:
     return "calls" if getattr(project, "source", "") == "simulator" else "runs"
 
 
-def _live_topics(project, ids) -> dict[str, str]:
+def _live_topics(project, ids, keep=()) -> dict[str, str]:
     """{stored topic id: the live topic it counts under}; hidden and deleted
-    topics are left out, merged ones follow their target."""
+    topics are left out, merged ones follow their target. A hidden topic
+    in ``keep`` (the topics a read asks for by id, as a hidden topic's own
+    page does) stays: its groups read as they do while it is shown."""
     from tracer.models.topics import Topic
     from tracer.services.topics import store
 
     clean = sorted({str(i) for i in ids if i})
     if not clean:
         return {}
+    kept = {str(i) for i in keep or ()}
     out = {}
     for topic in Topic.objects.filter(project=project, id__in=clean):
         target = topic
@@ -1223,7 +1226,8 @@ def _live_topics(project, ids) -> dict[str, str]:
             target = store.resolve_topic(topic)
         if target is None or getattr(target, "deleted", False):
             continue
-        if str(getattr(target, "status", "")) == "hidden":
+        hidden = str(getattr(target, "status", "")) == "hidden"
+        if hidden and str(target.id) not in kept:
             continue
         out[str(topic.id)] = str(target.id)
     return out
@@ -1253,7 +1257,7 @@ def _fact_topics(
     rows = rows[:limit]
     wanted = {str(t) for t in topic_ids or []}
     topic_of = _live_topics(
-        project, [r[1] for r in rows] + [r[2] for r in rows if r[2]]
+        project, [r[1] for r in rows] + [r[2] for r in rows if r[2]], keep=wanted
     )
     fact_topic = {}
     for fact_id, topic_id, sub_topic_id in rows:
@@ -1305,6 +1309,7 @@ def _joined_rows(
     topic_of = _live_topics(
         project,
         {r["topic_id"] for r in rows} | {r["sub_topic_id"] for r in rows},
+        keep=wanted,
     )
     fact_topic = {}
     kept = []
@@ -1683,7 +1688,7 @@ def _grouped_live(
     seen = {row[0] for row in rows}
     if wanted:
         seen |= {row[1] for row in rows if row[1]}
-    topic_of = _live_topics(project, seen)
+    topic_of = _live_topics(project, seen, keep=wanted)
     head = 2 if wanted else 1
     plan_aliases = list(plan.group)
     by_read: dict = {_read_id(read): [] for read in reads}

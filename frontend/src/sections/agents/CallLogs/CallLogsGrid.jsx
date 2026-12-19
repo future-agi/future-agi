@@ -266,6 +266,9 @@ const CallLogsGrid = React.forwardRef(function CallLogsGrid(
     // its pagination, as the trace and span grids beside it do. Other hosts
     // (agent call logs, the add-items dialog) keep the fixed height.
     fitToWindow = false,
+    // Each page as the server sent it (its count and metadata), for a host
+    // that says above the list what it holds (a list narrowed to a topic).
+    onPageLoaded,
   },
   forwardedRef,
 ) {
@@ -481,6 +484,9 @@ const CallLogsGrid = React.forwardRef(function CallLogsGrid(
     enabled,
   });
   const exactPage = data?.__exactPage || data?.result?.__exactPage || null;
+  useEffect(() => {
+    if (data) onPageLoaded?.(data);
+  }, [data, onPageLoaded]);
   const hasBufferedSameGenerationError =
     module === "project" &&
     Boolean(error) &&
@@ -1131,4 +1137,5 @@ CallLogsGrid.propTypes = {
   showErrors: PropTypes.bool,
   setExtraFilters: PropTypes.func,
   fitToWindow: PropTypes.bool,
+  onPageLoaded: PropTypes.func,
 };

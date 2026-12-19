@@ -44,6 +44,20 @@ export function topicFilterMeta(metadata) {
   };
 }
 
+/**
+ * The list metadata of a voice project's call list page (list_voice_calls,
+ * its Trace tab), which sends its count and metadata beside its calls
+ * rather than in a result; null without a topic.
+ */
+export function callPageMetadata(page) {
+  if (!page?.metadata?.topic_filter) return null;
+  return {
+    ...page.metadata,
+    total_rows: page.count,
+    total_rows_is_lower_bound: page.count_is_lower_bound !== false,
+  };
+}
+
 /** Records a list's topic meta ("sessions" or "traces"). */
 export function setTopicFilterMeta(list, metadata) {
   useTopicFilterMeta.setState({ [list]: topicFilterMeta(metadata) });
