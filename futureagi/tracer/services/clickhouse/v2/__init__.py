@@ -62,6 +62,26 @@ def get_v2_config() -> dict[str, Any]:
             return env_value
         return fallback
 
+    from tfc.utils.clickhouse_auth import resolve_ch_password
+
+    auth_mode = configured(
+        "CH25_AUTH_MODE",
+        "CH25_AUTH_MODE",
+        legacy.get("CH_AUTH_MODE", "password"),
+    )
+    token_file = configured(
+        "CH25_TOKEN_FILE",
+        "CH25_TOKEN_FILE",
+        legacy.get("CH_TOKEN_FILE", ""),
+        allow_empty=True,
+    )
+    static_password = configured(
+        "CH25_PASSWORD",
+        "CH25_PASSWORD",
+        legacy.get("CH_PASSWORD", ""),
+        allow_empty=True,
+    )
+
     return {
         "host": configured(
             "CH25_HOST", "CH25_HOST", legacy.get("CH_HOST", "127.0.0.1")
@@ -73,12 +93,13 @@ def get_v2_config() -> dict[str, Any]:
         "user": configured(
             "CH25_USER", "CH25_USER", legacy.get("CH_USERNAME", "default")
         ),
-        "password": configured(
-            "CH25_PASSWORD",
-            "CH25_PASSWORD",
-            legacy.get("CH_PASSWORD", ""),
-            allow_empty=True,
+        "password": resolve_ch_password(
+            auth_mode=auth_mode,
+            token_file=token_file,
+            password=static_password,
         ),
+        "auth_mode": auth_mode,
+        "token_file": token_file,
         "database": configured(
             "CH25_DATABASE", "CH25_DATABASE", legacy.get("CH_DATABASE", "futureagi")
         ),

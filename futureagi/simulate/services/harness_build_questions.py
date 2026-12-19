@@ -2053,6 +2053,11 @@ def expire_parked_builds(now: datetime | None = None) -> int:
                     "updated_at",
                 ]
             )
+            from simulate.services.hosted_harness_key_retirement import (
+                schedule_job_sandbox_key_retirement,
+            )
+
+            schedule_job_sandbox_key_retirement(locked.id)
             HostedHarnessConversation.no_workspace_objects.filter(job=locked).update(
                 blocking_input=None,
                 state=HostedHarnessConversation.State.COLD,

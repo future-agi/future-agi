@@ -8,7 +8,7 @@ from tfc.temporal.drop_in import temporal_activity
 logger = structlog.get_logger(__name__)
 
 
-@temporal_activity(time_limit=60, max_retries=30, retry_delay=15, queue="default")
+@temporal_activity(time_limit=150, max_retries=30, retry_delay=15, queue="default")
 def confirm_hosted_harness_provider_cancel(job_id: str) -> dict:
     from django.utils import timezone
 
@@ -43,7 +43,11 @@ def confirm_hosted_harness_provider_cancel(job_id: str) -> dict:
         return {"job_id": job_id, "confirmed": True}
     if outcome is ProviderCalls.ACTIVE:
         remember_check(job, answered=str(outcome))
-    if outcome in (ProviderCalls.ACTIVE, ProviderCalls.UNREACHABLE):
+    if outcome in (
+        ProviderCalls.ACTIVE,
+        ProviderCalls.UNREACHABLE,
+        ProviderCalls.RATE_LIMITED,
+    ):
         requested = job.cancel_requested_at
         if requested and timezone.now() - requested < PROVIDER_CHECK_WINDOW:
             raise ProviderCallsActive(job_id)

@@ -123,9 +123,10 @@ jobs:
           # and packaging inside this 360-minute job. Startup is 4200s, not 900s.
           # Wave-3 PR CI may call the same entrypoint with --purpose pr-validation;
           # that evidence is deliberately ineligible for this product packager.
-          # The product producer selects a matching six-suite milestone for
-          # every authenticated predecessor/layout and connects its in-process
-          # QualificationSession. Until that plan exists this job refuses.
+          # The product producer selects the six-suite qualification milestone for
+          # every authenticated predecessor/layout, connects its in-process
+          # QualificationSession, executes all six suites, and emits evidence.json
+          # and policy.json. Any refusal or failed suite exits nonzero.
           # A new workspace is mandatory. No artifact is executed or imported.
           python3 -I scripts/rehearse_update_compatibility.py \
             --target "$RUNNER_TEMP/candidate/future-agi-update-manifest.json" \
