@@ -328,6 +328,12 @@ export default function ConversationPlot({
   }, [spatial, extras, world, visible, project]);
   const { drawn: projected, motion } = useRegrouping(target, grouping);
   view.current = { camera, width, height, projected };
+  // A filter that leaves none of a group's dots keeps its label, dimmed, so
+  // the labels do not change with the filters.
+  const labelled = useMemo(
+    () => [...projected, ...loose.map((g) => ({ ...g, match: 0 }))],
+    [projected, loose],
+  );
   const showLobes = spatial && scale?.kind !== "ramp" && !isolated;
   const groupColor = (group) =>
     scale?.groupColor?.(group) ?? seriesColor(theme, group.index);
@@ -350,7 +356,7 @@ export default function ConversationPlot({
     if (compact) return projected.slice(0, 24).map((group) => ({ group }));
     if (!spatial) return labelLocations(projected, width, height, selected);
     const obstacles = [];
-    for (const g of projected) {
+    for (const g of labelled) {
       if (g.topic.kind !== "other")
         obstacles.push({ id: g.topic.id, x: g.x, y: g.y, r: g.radius });
       for (const ring of g.rings ?? []) {
@@ -366,7 +372,7 @@ export default function ConversationPlot({
     }
     const plain = !selected && !isolated;
     const candidates = labelCandidates({
-      projected,
+      projected: labelled,
       mode: size,
       focusTopic,
       zoom: camera.zoom,
@@ -404,6 +410,7 @@ export default function ConversationPlot({
     compact,
     spatial,
     projected,
+    labelled,
     width,
     height,
     selected,
@@ -607,7 +614,7 @@ export default function ConversationPlot({
   };
   // A group most of whose dots a filter leaves out keeps a dim label.
   const lowMatch = new Set(
-    projected.filter((g) => g.match < 0.5).map((g) => g.topic.id),
+    labelled.filter((g) => g.match < 0.5).map((g) => g.topic.id),
   );
   const dimmed = (label) =>
     (Boolean(selected) && label.owner !== selected) ||

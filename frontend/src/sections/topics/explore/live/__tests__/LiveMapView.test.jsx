@@ -1265,9 +1265,11 @@ describe("the map's days", () => {
       </ThemeProvider>,
     );
     expect(filtered.faded.get("Promo code")).toHaveLength(10);
-    // Promo code keeps its place, faded, with no label of its own.
+    // Promo code keeps its place, faded, and its label, dimmed: the labels
+    // do not change with the filters (the design dims low-match labels).
     expect(filtered.groups.map((g) => g.topic.id)).toContain("Promo code");
-    expect(screen.queryByRole("button", { name: /^Promo code/ })).toBeNull();
+    const promo = screen.getByRole("button", { name: /^Promo code/ });
+    expect(promo).toHaveStyle({ opacity: "0.4" });
     expect(container.querySelector('path[opacity="0.12"]')).not.toBeNull();
   });
 
