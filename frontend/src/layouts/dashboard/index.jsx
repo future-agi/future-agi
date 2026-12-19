@@ -53,7 +53,7 @@ import RerunWithChangesHost, {
 } from "src/sections/common/RunSources/RerunWithChangesHost";
 import { isSurfaceShown } from "src/launch/launchSwitch";
 import SkipLink, { MAIN_CONTENT_START_ID } from "./SkipLink";
-import { useHostsReady } from "./deferredHosts";
+import { defersHosts, useHostsReady } from "./deferredHosts";
 import PaletteBoundary from "src/sections/common/CommandPalette/PaletteBoundary";
 import { ClosableDialog } from "src/components/custom-dialog";
 
@@ -63,8 +63,9 @@ const FalconAISidebar = lazy(
   () => import("src/sections/falcon-ai/FalconAISidebar"),
 );
 
-// Always-mounted hosts that open on demand load after the page has had its
-// turn (useHostsReady), in their own chunks: the page never waits for the
+// Always-mounted hosts that open on demand load after the shell paints (and
+// on a link straight to a change explanation, after the page has had its
+// turn: useHostsReady), in their own chunks: the page never waits for the
 // ⌘K palette, the ? sheet or the run tray, and their bodies stay out of the
 // entry chunk.
 const GlobalKeyboard = lazy(
@@ -112,8 +113,9 @@ export default function DashboardLayout({ children }) {
   useEffect(() => {
     if (falconOpen) setFalconMounted(true);
   }, [falconOpen]);
-  // The on-demand hosts below load after the page's own code and reads.
-  const hostsReady = useHostsReady();
+  // The on-demand hosts below load after the page's own code and reads
+  // when the app opens straight on a change explanation.
+  const hostsReady = useHostsReady(defersHosts(pathname));
   const pendingNavigation = useFalconStore((s) => s.pendingNavigation);
   const clearPendingNavigation = useFalconStore(
     (s) => s.clearPendingNavigation,
