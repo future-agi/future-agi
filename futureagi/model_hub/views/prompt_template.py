@@ -1814,6 +1814,8 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 }
 
             return self._gm.success_response(response)
+        except (Http404, APIException):
+            raise
         except Exception as e:
             logger.exception(f"Error retrieving evaluations: {str(e)}")
             return self._gm.internal_server_error_response(
