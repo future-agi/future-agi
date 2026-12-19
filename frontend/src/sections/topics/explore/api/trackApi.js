@@ -19,6 +19,16 @@ export const trackKeys = {
     projectId,
     configId,
   ],
+  // The report's categories the server said Topics already counts as
+  // another topic (`{category id: existing}`), kept for the session: the
+  // server says so only when asked to add one.
+  matched: (projectId, configId) => [
+    "topics",
+    "track",
+    "matched",
+    projectId,
+    configId,
+  ],
 };
 
 const resultOf = (response) => response?.data?.result;

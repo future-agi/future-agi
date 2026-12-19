@@ -54,6 +54,7 @@ vi.mock("src/sections/topics/explore/api/trackApi", () => ({
   },
   trackKeys: {
     tracked: (pid, cid) => ["topics", "track", "tracked", pid, cid],
+    matched: (pid, cid) => ["topics", "track", "matched", pid, cid],
   },
 }));
 
@@ -89,10 +90,10 @@ function Where() {
   return <div data-testid="where">{`${pathname}${search}`}</div>;
 }
 
-function renderItem(props = {}) {
+function renderItem(props = {}, client = new QueryClient()) {
   const onClose = vi.fn();
-  render(
-    <QueryClientProvider client={new QueryClient()}>
+  const view = render(
+    <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={["/dashboard/insights/p1/reports"]}>
         <MenuList>
           <TrackCategoryMenuItem
@@ -111,10 +112,11 @@ function renderItem(props = {}) {
       </MemoryRouter>
     </QueryClientProvider>,
   );
-  return { onClose };
+  return { onClose, unmount: view.unmount };
 }
 
 const item = () => screen.getByRole("menuitem", { name: "Track as a topic" });
+const openItem = () => screen.getByRole("menuitem", { name: "Open in Topics" });
 const lastToast = () => vi.mocked(enqueueSnackbar).mock.calls.at(-1);
 
 /** Renders the last toast's action and clicks it. */
@@ -221,6 +223,40 @@ describe("TrackCategoryMenuItem", () => {
     );
   });
 
+  it("opens the matching topic from then on, without asking again", async () => {
+    track.mutateAsync.mockResolvedValueOnce({
+      topic_id: "t9",
+      already_exists: true,
+      existing: {
+        topic_id: "t9",
+        name: "Card declined",
+        lens: "short",
+        reason: "matches",
+      },
+    });
+    const client = new QueryClient();
+    const first = renderItem({}, client);
+    fireEvent.click(item());
+    await waitFor(() => expect(enqueueSnackbar).toHaveBeenCalled());
+    first.unmount();
+
+    // The row's menu opened again: the item says where it leads.
+    const again = renderItem({}, client);
+    expect(openItem()).toHaveAttribute(
+      "title",
+      "Topics already counts this as “Card declined” in Where it falls short. Opens that topic.",
+    );
+    fireEvent.click(openItem());
+    expect(track.mutateAsync).toHaveBeenCalledTimes(1);
+    expect(screen.getAllByTestId("where").at(-1)).toHaveTextContent(
+      "/dashboard/insights/p1/topics/short/t9?source=live",
+    );
+    again.unmount();
+    // Another category of the same report still offers to track it.
+    renderItem({ category: { ...CATEGORY, id: "c2" } }, client);
+    expect(item()).toHaveAttribute("title", TIP_ADD);
+  });
+
   it("says a category added before is already in Topics", async () => {
     track.mutateAsync.mockResolvedValueOnce({
       topic_id: "t1",
@@ -259,19 +295,18 @@ describe("TrackCategoryMenuItem", () => {
     expect(lastToast()[0]).toBe("Couldn't add it to Topics. Try again.");
   });
 
-  it("does not post a category already tracked", () => {
-    renderItem({
+  it("opens a category already tracked instead of posting it", () => {
+    const { onClose } = renderItem({
       tracked: { topic_id: "t1", lens: "want", sorting: true },
     });
-    expect(item()).toHaveAttribute(
+    expect(openItem()).toHaveAttribute(
       "title",
-      "Already in Topics · What users want, sorting the last 30 days",
+      "In Topics · What users want. Sorting the last 30 days. Opens that topic.",
     );
-    fireEvent.click(item());
+    fireEvent.click(openItem());
+    expect(onClose).toHaveBeenCalled();
     expect(track.mutateAsync).not.toHaveBeenCalled();
-    expect(lastToast()[0]).toBe("Already added to Topics · What users want");
-    expect(lastToast()[1].variant).toBe("info");
-    clickToastAction("Open topic");
+    expect(enqueueSnackbar).not.toHaveBeenCalled();
     expect(screen.getAllByTestId("where").at(-1)).toHaveTextContent(
       "/dashboard/insights/p1/topics/want/t1?source=live",
     );
@@ -279,9 +314,9 @@ describe("TrackCategoryMenuItem", () => {
 
   it("says a tracked category is in Topics once it is sorted", () => {
     renderItem({ tracked: { topic_id: "t1", lens: "want", sorting: false } });
-    expect(item()).toHaveAttribute(
+    expect(openItem()).toHaveAttribute(
       "title",
-      "Already in Topics · What users want",
+      "In Topics · What users want. Opens that topic.",
     );
   });
 });

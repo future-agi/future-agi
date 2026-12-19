@@ -49,6 +49,7 @@ vi.mock("src/sections/topics/explore/api/trackApi", () => ({
   },
   trackKeys: {
     tracked: (pid, cid) => ["topics", "track", "tracked", pid, cid],
+    matched: (pid, cid) => ["topics", "track", "matched", pid, cid],
   },
 }));
 
