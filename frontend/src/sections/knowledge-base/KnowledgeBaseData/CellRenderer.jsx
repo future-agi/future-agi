@@ -55,8 +55,8 @@ export const ProcessingStatusCell = ({
             <Iconify
               icon="solar:info-circle-linear"
               color="text.secondary"
-              width={14}
-              height={14}
+              width={13}
+              height={13}
             />
           </IconButton>
         </CustomTooltip>
@@ -77,8 +77,8 @@ export const ProcessingStatusCell = ({
             <Iconify
               icon="solar:restart-linear"
               color="text.secondary"
-              width={14}
-              height={14}
+              width={13}
+              height={13}
             />
           </IconButton>
         </CustomTooltip>

@@ -721,13 +721,13 @@ const GraphSection = ({
             getYAxisUnit("default"),
           style: isCollapsed
             ? { fontSize: "6px", fontWeight: 400 }
-            : { fontSize: "12px", fontWeight: 400 },
+            : { fontSize: "11px", fontWeight: 400 },
         },
         labels: {
           formatter: (val) => formatYAxisValue(val, selectedGraphProperty),
           style: isCollapsed
             ? { fontSize: "6px", fontWeight: 400 }
-            : { fontSize: "12px", fontWeight: 400 },
+            : { fontSize: "11px", fontWeight: 400 },
         },
         opposite: false,
         forceNiceScale: true,
@@ -748,13 +748,13 @@ const GraphSection = ({
           text: "Traffic",
           style: isCollapsed
             ? { fontSize: "6px", fontWeight: 400 }
-            : { fontSize: "12px", fontWeight: 400 },
+            : { fontSize: "11px", fontWeight: 400 },
         },
         labels: {
           formatter: (val) => formatYAxisValue(val),
           style: isCollapsed
             ? { fontSize: "6px", fontWeight: 400 }
-            : { fontSize: "12px", fontWeight: 400 },
+            : { fontSize: "11px", fontWeight: 400 },
         },
         opposite: true,
       });
@@ -765,7 +765,7 @@ const GraphSection = ({
       convertedCatToNumeric: false, // include this explicitly
       labels: {
         datetimeUTC: false,
-        style: isCollapsed ? { fontSize: "6px" } : { fontSize: "12px" },
+        style: isCollapsed ? { fontSize: "6px" } : { fontSize: "11px" },
         offsetY: -4,
       },
     };
@@ -981,7 +981,7 @@ const GraphSection = ({
                       display: "flex",
                       alignItems: "center",
                       justifyContent: "center",
-                      fontSize: 12,
+                      fontSize: 11,
                       fontWeight: 600,
                       color: text,
                     };
@@ -1082,13 +1082,13 @@ const GraphSection = ({
               >
                 <EmptyGraph />
                 <Typography
-                  fontSize="12px"
+                  fontSize="11px"
                   fontWeight={600}
                   color="text.secondary"
                 >
                   View Graph
                 </Typography>
-                <Typography fontSize="12px" fontWeight={400} color="text.muted">
+                <Typography fontSize="11px" fontWeight={400} color="text.muted">
                   Choose from the filter above to view your graph
                 </Typography>
               </Box>
@@ -1108,7 +1108,7 @@ const GraphSection = ({
               <ShowComponent condition={Boolean(apiGraphReadMessage)}>
                 <Typography
                   role="status"
-                  fontSize="12px"
+                  fontSize="11px"
                   color="text.secondary"
                   sx={{ px: 1 }}
                 >
@@ -1143,7 +1143,7 @@ const GraphSection = ({
                   color: "text.secondary",
                 }}
               >
-                <Typography fontSize="12px">
+                <Typography fontSize="11px">
                   {apiGraphReadMessage ||
                     "No data available for this time range"}
                 </Typography>
@@ -1175,7 +1175,7 @@ const GraphSection = ({
                   color: "text.secondary",
                 }}
               >
-                <Typography fontSize="12px">{apiGraphReadMessage}</Typography>
+                <Typography fontSize="11px">{apiGraphReadMessage}</Typography>
               </Box>
             </ShowComponent>
           </Box>
@@ -1200,7 +1200,7 @@ const GraphSection = ({
         >
           <Iconify
             icon="solar:chevrons-down-up-linear"
-            width={16}
+            width={14}
             sx={{ color: "text.disabled" }}
           />
         </Box>
@@ -1224,7 +1224,7 @@ const GraphSection = ({
         >
           <Iconify
             icon="solar:grip-horizontal-linear"
-            width={16}
+            width={14}
             sx={{ color: "text.disabled", padding: theme.spacing(0.25) }}
           />
         </Box> */}

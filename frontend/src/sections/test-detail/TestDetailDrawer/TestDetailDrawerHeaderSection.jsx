@@ -43,12 +43,12 @@ const TestDetailDrawerHeaderSection = ({ data }) => {
           {data?.type === CallType.INBOUND ? (
             <Iconify
               icon="solar:phone-linear"
-              sx={{ width: 24, height: 24, color: "status.info.fg" }}
+              sx={{ width: 22, height: 22, color: "status.info.fg" }}
             />
           ) : (
             <Iconify
               icon="solar:chat-round-line-linear"
-              sx={{ width: 24, height: 24, color: "status.success.fg" }}
+              sx={{ width: 22, height: 22, color: "status.success.fg" }}
             />
           )}
         </Box> */}
@@ -108,8 +108,8 @@ const TestDetailDrawerHeaderSection = ({ data }) => {
               <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
                 <Iconify
                   icon="solar:clock-circle-linear"
-                  width="14px"
-                  height="14px"
+                  width="13px"
+                  height="13px"
                   color="text.disabled"
                 />
                 <Typography
@@ -151,7 +151,7 @@ const TestDetailDrawerHeaderSection = ({ data }) => {
         >
           <SvgColor
             src="/assets/icons/agent/docs.svg"
-            sx={{ height: 16, width: 16, mr: 1 }}
+            sx={{ height: 14, width: 14, mr: 1 }}
           />
           <Typography typography="s2" fontWeight="fontWeightMedium">
             View Docs

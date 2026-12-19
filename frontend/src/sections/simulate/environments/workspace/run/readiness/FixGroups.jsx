@@ -38,7 +38,7 @@ function GroupCard({ group, count, lead, action, note, children }) {
             {lead ?? (
               <Iconify
                 icon={GROUP_ICON[group]}
-                width={16}
+                width={14}
                 sx={{ color: "text.secondary" }}
               />
             )}

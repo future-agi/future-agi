@@ -231,7 +231,7 @@ function NoEnvironment({
               size="small"
               variant="outlined"
               startIcon={
-                <Iconify icon="solar:link-minimalistic-2-linear" width={14} />
+                <Iconify icon="solar:link-minimalistic-2-linear" width={13} />
               }
               onClick={onLinkAgent}
               data-testid="epoch-no-env-link-agent"
@@ -340,7 +340,7 @@ function EnvironmentPicker({ environments, value, onPick }) {
                   <InputAdornment position="start">
                     <Iconify
                       icon="solar:magnifer-linear"
-                      width={16}
+                      width={14}
                       sx={{ color: "text.disabled" }}
                     />
                   </InputAdornment>
@@ -688,7 +688,7 @@ function PlanForm({
                       startIcon={
                         <Iconify
                           icon="solar:link-minimalistic-2-linear"
-                          width={14}
+                          width={13}
                         />
                       }
                       onClick={onLinkAgent}

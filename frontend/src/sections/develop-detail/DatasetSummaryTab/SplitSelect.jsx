@@ -37,7 +37,7 @@ const SplitSelect = ({ splits, value, onChange }) => {
         color="inherit"
         disabled={!splits.length}
         onClick={(e) => setAnchor(e.currentTarget)}
-        endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={16} />}
+        endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
         sx={{
           borderColor: "divider",
         }}

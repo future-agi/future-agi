@@ -97,7 +97,7 @@ const A2AConfigTab = ({ a2a, onChange }) => {
   return (
     <Box>
       <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 2 }}>
-        <Icon icon="solar:bot-linear" width={24} />
+        <Icon icon="solar:bot-linear" width={22} />
         <Typography variant="h6">A2A (Agent-to-Agent)</Typography>
       </Stack>
 
@@ -202,7 +202,7 @@ const A2AConfigTab = ({ a2a, onChange }) => {
                       size="small"
                       onClick={() => handleRemoveAgent(name)}
                     >
-                      <Icon icon="solar:trash-bin-trash-linear" width={18} />
+                      <Icon icon="solar:trash-bin-trash-linear" width={16} />
                     </IconButton>
                   </Stack>
 
@@ -307,7 +307,7 @@ const A2AConfigTab = ({ a2a, onChange }) => {
                         size="small"
                         variant="text"
                         onClick={() => handleAddSkill(name)}
-                        startIcon={<Icon icon="solar:add-linear" width={14} />}
+                        startIcon={<Icon icon="solar:add-linear" width={13} />}
                       >
                         Add Skill
                       </Button>
@@ -366,7 +366,7 @@ const A2AConfigTab = ({ a2a, onChange }) => {
                           >
                             <Icon
                               icon="solar:trash-bin-trash-linear"
-                              width={16}
+                              width={14}
                             />
                           </IconButton>
                         </Stack>

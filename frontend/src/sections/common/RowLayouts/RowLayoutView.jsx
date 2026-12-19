@@ -175,7 +175,7 @@ const RowLayoutView = ({ spec, columns, model, edit, renderer, controls }) => {
                   ? "solar:alt-arrow-down-linear"
                   : "solar:alt-arrow-right-linear"
               }
-              width={16}
+              width={14}
             />
             {`Hidden fields (${allHidden.length})`}
           </ButtonBase>

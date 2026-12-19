@@ -182,7 +182,7 @@ function BudgetWarning({ children }) {
         aria-label="Warning"
         sx={{ display: "inline-flex", flexShrink: 0, color: "warning.main" }}
       >
-        <Iconify icon="solar:danger-triangle-linear" width={16} />
+        <Iconify icon="solar:danger-triangle-linear" width={14} />
       </Box>
       <Typography variant="s1" color="text.primary">
         {children}
@@ -476,7 +476,7 @@ export default function BudgetManager() {
                   >
                     <Iconify
                       icon={actionConfig.icon}
-                      width={20}
+                      width={18}
                       sx={{ color: `${actionConfig.color}.main` }}
                     />
                     <Box>
@@ -547,7 +547,7 @@ export default function BudgetManager() {
                       disabled={!canEdit}
                       aria-describedby={describedBy}
                     >
-                      <Iconify icon="solar:pen-linear" width={20} />
+                      <Iconify icon="solar:pen-linear" width={18} />
                     </IconButton>
                     <IconButton
                       size="small"
@@ -559,7 +559,7 @@ export default function BudgetManager() {
                       disabled={!canEdit}
                       aria-describedby={describedBy}
                     >
-                      <Iconify icon="solar:trash-bin-trash-linear" width={20} />
+                      <Iconify icon="solar:trash-bin-trash-linear" width={18} />
                     </IconButton>
                   </Stack>
                 </Stack>

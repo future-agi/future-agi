@@ -578,7 +578,7 @@ export const InputCell = ({ data, context }) => {
           flexShrink: 0,
           color: "text.secondary",
           whiteSpace: "normal",
-          lineHeight: "16px",
+          lineHeight: "14px",
           // At most the two lines the row keeps for it, cut at a whole line.
           display: "-webkit-box",
           WebkitLineClamp: 2,

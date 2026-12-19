@@ -14,7 +14,7 @@
 
 .prompt-section-quill.quill-editor-container .ql-editor {
   min-height: 120px;
-  font-size: 14px;
+  font-size: 13px;
   padding: 16px;
 }
 
@@ -47,7 +47,7 @@
   width: 100%;
   min-height: 200px;
   /* padding: 10px; */
-  font-size: 16px;
+  font-size: 14px;
   border: 1px solid var(--border-default);
   border-radius: 5px;
   background-color: var(--bg-paper);

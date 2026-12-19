@@ -211,7 +211,7 @@ export default function RegistryTab() {
               <Button
                 variant="contained"
                 color="primary"
-                startIcon={<Iconify icon="solar:add-linear" width={16} />}
+                startIcon={<Iconify icon="solar:add-linear" width={14} />}
                 onClick={openAdd}
                 disabled={!canEdit}
               >

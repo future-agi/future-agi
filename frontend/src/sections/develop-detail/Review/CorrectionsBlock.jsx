@@ -165,7 +165,7 @@ function CorrectionsContent({ datasetId, queueId }) {
         gap={1}
         sx={{ px: 1.5, py: 1 }}
       >
-        <Iconify icon="solar:document-text-linear" width={18} />
+        <Iconify icon="solar:document-text-linear" width={16} />
         <Typography
           typography="s1"
           fontWeight="fontWeightSemiBold"

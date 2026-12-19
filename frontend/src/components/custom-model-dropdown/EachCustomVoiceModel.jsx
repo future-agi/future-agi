@@ -159,7 +159,7 @@ const EachCustomVoiceModel = forwardRef((props, ref) => {
             },
           }}
         >
-          <Typography component="span" sx={{ fontSize: "20px" }}>
+          <Typography component="span" sx={{ fontSize: "18px" }}>
             +
           </Typography>{" "}
           &nbsp; Add Custom Voice

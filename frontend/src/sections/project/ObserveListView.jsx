@@ -172,7 +172,7 @@ const ObserveListView = forwardRef(
             <Typography
               variant="body2"
               noWrap
-              sx={{ fontWeight: 500, fontSize: 12 }}
+              sx={{ fontWeight: 500, fontSize: 11 }}
             >
               {getValue()}
             </Typography>
@@ -192,7 +192,7 @@ const ObserveListView = forwardRef(
               return (
                 <Typography
                   variant="body2"
-                  sx={{ fontSize: 12, color: "text.disabled" }}
+                  sx={{ fontSize: 11, color: "text.disabled" }}
                 >
                   —
                 </Typography>
@@ -285,7 +285,7 @@ const ObserveListView = forwardRef(
                     flexShrink: 0,
                   }}
                 />
-                <Typography variant="body2" noWrap sx={{ fontSize: 12 }}>
+                <Typography variant="body2" noWrap sx={{ fontSize: 11 }}>
                   {formatLastActive(parsed, {
                     hourly:
                       activityDate !== null &&

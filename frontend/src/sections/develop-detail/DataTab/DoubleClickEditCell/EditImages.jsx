@@ -83,7 +83,7 @@ const SortableImageItem = ({ id, url, index, onDelete }) => {
       >
         <SvgColor
           src="/assets/icons/components/ic_drag.svg"
-          sx={{ width: 16, height: 16, color: "common.white" }}
+          sx={{ width: 14, height: 14, color: "common.white" }}
         />
       </Box>
       <GridIcon
@@ -123,7 +123,7 @@ const SortableImageItem = ({ id, url, index, onDelete }) => {
       >
         <SvgColor
           src="/assets/icons/components/ic_delete.svg"
-          sx={{ width: 16, height: 16, color: "common.white" }}
+          sx={{ width: 14, height: 14, color: "common.white" }}
         />
       </IconButton>
     </Box>
@@ -468,7 +468,7 @@ const EditImages = ({ params, onClose, onCellValueChanged }) => {
                 size="small"
                 startIcon={
                   <SvgColor
-                    width={24}
+                    width={22}
                     src="/assets/icons/components/ic_replace.svg"
                     sx={{ color: "text.primary" }}
                   />
@@ -493,7 +493,7 @@ const EditImages = ({ params, onClose, onCellValueChanged }) => {
                   size="small"
                   startIcon={
                     <SvgColor
-                      width={24}
+                      width={22}
                       src="/assets/icons/components/ic_delete.svg"
                       sx={{ color: "text.primary" }}
                     />
@@ -527,8 +527,8 @@ const EditImages = ({ params, onClose, onCellValueChanged }) => {
             <SvgColor
               src="/assets/icons/components/ic_save.svg"
               sx={{
-                width: 20,
-                height: 20,
+                width: 18,
+                height: 18,
                 mr: 1,
                 color: "divider",
               }}

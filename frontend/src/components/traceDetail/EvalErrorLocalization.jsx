@@ -230,7 +230,7 @@ const EvalErrorLocalization = ({
         }}
       >
         <CircularProgress size={12} thickness={5} />
-        <Typography variant="caption" sx={{ fontSize: 12 }}>
+        <Typography variant="caption" sx={{ fontSize: 11 }}>
           Checking error localization…
         </Typography>
       </Box>
@@ -258,7 +258,7 @@ const EvalErrorLocalization = ({
           <Typography
             variant="caption"
             sx={{
-              fontSize: 12,
+              fontSize: 11,
               fontWeight: 600,
               color: "text.secondary",
               textTransform: "none",
@@ -319,7 +319,7 @@ const EvalErrorLocalization = ({
           <Typography
             variant="caption"
             color="text.secondary"
-            sx={{ display: "block", fontSize: 12 }}
+            sx={{ display: "block", fontSize: 11 }}
           >
             Usually 30–90 seconds.
           </Typography>
@@ -351,7 +351,7 @@ const EvalErrorLocalization = ({
           <Typography
             variant="caption"
             color="text.secondary"
-            sx={{ fontSize: 12 }}
+            sx={{ fontSize: 11 }}
           >
             {statusMessage}
           </Typography>
@@ -404,21 +404,21 @@ const EvalErrorLocalization = ({
     >
       <Iconify
         icon="solar:target-bold"
-        width={16}
+        width={14}
         sx={{ color: "primary.main", flexShrink: 0 }}
       />
       <Box sx={{ flex: 1, minWidth: 0 }}>
         <Typography
           variant="caption"
           fontWeight={600}
-          sx={{ display: "block", fontSize: 12 }}
+          sx={{ display: "block", fontSize: 11 }}
         >
           No error localization yet
         </Typography>
         <Typography
           variant="caption"
           color="text.secondary"
-          sx={{ display: "block", fontSize: 12 }}
+          sx={{ display: "block", fontSize: 11 }}
         >
           {mode === "cell"
             ? "Pinpoint which parts of the input caused this eval to fail."

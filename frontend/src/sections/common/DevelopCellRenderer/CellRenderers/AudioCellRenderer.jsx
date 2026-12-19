@@ -188,8 +188,8 @@ const AudioCellRenderer = ({
                   <SvgColor
                     src={`/assets/icons/ic_edit.svg`}
                     sx={{
-                      width: 16,
-                      height: 16,
+                      width: 14,
+                      height: 14,
                       color: theme.palette.text.primary,
                       pointerEvents: "none",
                     }}
@@ -208,8 +208,8 @@ const AudioCellRenderer = ({
                   <SvgColor
                     src={"/assets/icons/components/ic_delete.svg"}
                     sx={{
-                      width: 16,
-                      height: 16,
+                      width: 14,
+                      height: 14,
                       color: theme.palette.text.primary,
                       pointerEvents: "none",
                     }}

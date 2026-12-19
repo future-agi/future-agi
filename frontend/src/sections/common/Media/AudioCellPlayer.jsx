@@ -286,14 +286,14 @@ export default function AudioCellPlayer({
                   ? "solar:pause-linear"
                   : "solar:play-linear"
             }
-            width={14}
+            width={13}
           />
         </IconButton>
       </CustomTooltip>
       {dense ? (
         <Iconify
           icon="solar:soundwave-linear"
-          width={14}
+          width={13}
           sx={{ color: "text.secondary", flexShrink: 0 }}
         />
       ) : (

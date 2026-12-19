@@ -704,7 +704,7 @@ export default function AccountPoolsPanel({
             size="small"
             variant="text"
             onClick={() => setClientDialogOpen(true)}
-            startIcon={<Iconify icon="solar:code-square-linear" width={15} />}
+            startIcon={<Iconify icon="solar:code-square-linear" width={14} />}
             data-testid="use-in-clients-btn"
             sx={{ flexShrink: 0 }}
           >

@@ -79,13 +79,13 @@ export function avatar(theme) {
           }),
         }),
         avatar: {
-          fontSize: 11,
+          fontSize: 10,
           fontWeight: 500,
           color: theme.palette.text.primary,
           backgroundColor: tile,
           borderColor: theme.palette.background.paper,
           "&:first-of-type": {
-            fontSize: 11,
+            fontSize: 10,
             color: theme.palette.text.primary,
             backgroundColor: tile,
           },

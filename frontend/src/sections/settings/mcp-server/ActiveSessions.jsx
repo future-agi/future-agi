@@ -122,7 +122,7 @@ export default function ActiveSessions() {
                             typography: "s2",
                             color: "text.secondary",
                             textTransform: "none",
-                            fontSize: 12,
+                            fontSize: 11,
                           }}
                         >
                           {TRANSPORT_LABELS[session.transport] ||
@@ -168,7 +168,7 @@ export default function ActiveSessions() {
             >
               <Iconify
                 icon="solar:plug-circle-linear"
-                width={32}
+                width={29}
                 sx={{ color: "text.disabled", mb: 1 }}
               />
               <Typography

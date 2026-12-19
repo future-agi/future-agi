@@ -25,7 +25,7 @@ const DockMoreMenu = ({ dock }) => {
       <Button
         size="small"
         color="inherit"
-        endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={16} />}
+        endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
         onClick={(e) => setAnchor(e.currentTarget)}
         sx={{ typography: "s2", color: "text.secondary", minWidth: 0 }}
       >
@@ -66,7 +66,7 @@ const DockMoreMenu = ({ dock }) => {
               useIterateStore.getState().resetDraft(parent.run_id);
             }}
           >
-            <Iconify icon="solar:restart-linear" width={16} />
+            <Iconify icon="solar:restart-linear" width={14} />
             {`Start over from ${dock.label}'s config`}
           </MenuItem>
         ) : null}

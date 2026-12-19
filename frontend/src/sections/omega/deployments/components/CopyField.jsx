@@ -86,7 +86,7 @@ export default function CopyField({
           minWidth: 0,
           py: 0.75,
           fontFamily: "monospace",
-          fontSize: 13,
+          fontSize: 12,
           color: "text.primary",
           ...(failed && { userSelect: "all" }),
           ...(wrap || failed

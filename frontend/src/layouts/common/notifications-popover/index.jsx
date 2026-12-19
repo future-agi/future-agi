@@ -154,7 +154,7 @@ export default function NotificationsPopover() {
         onClick={drawer.onTrue}
       >
         <Badge badgeContent={totalUnRead} color="error">
-          <Iconify icon="solar:bell-bing-bold-duotone" width={24} />
+          <Iconify icon="solar:bell-bing-bold-duotone" width={22} />
         </Badge>
       </IconButton>
 

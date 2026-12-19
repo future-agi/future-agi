@@ -69,7 +69,7 @@ const WalkChainStepper = ({ chain, value, onChange }) => {
             aria-label="Previous run in the chain"
             sx={{ p: 0.25 }}
           >
-            <Iconify icon="solar:alt-arrow-left-linear" width={16} />
+            <Iconify icon="solar:alt-arrow-left-linear" width={14} />
           </IconButton>
         </span>
       </CustomTooltip>
@@ -112,7 +112,7 @@ const WalkChainStepper = ({ chain, value, onChange }) => {
             aria-label="Next run in the chain"
             sx={{ p: 0.25 }}
           >
-            <Iconify icon="solar:alt-arrow-right-linear" width={16} />
+            <Iconify icon="solar:alt-arrow-right-linear" width={14} />
           </IconButton>
         </span>
       </CustomTooltip>

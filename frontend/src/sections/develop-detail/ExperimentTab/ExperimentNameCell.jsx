@@ -45,7 +45,7 @@ const Pill = ({ children, tone = "default", title }) => (
         borderRadius: "2px",
         typography: "s3",
         fontWeight: 500,
-        lineHeight: "16px",
+        lineHeight: "14px",
         bgcolor: (t) =>
           tone === "primary"
             ? alpha(t.palette.primary.main, 0.12)
@@ -181,7 +181,7 @@ const chipSx = {
   px: 0.75,
   borderRadius: "2px",
   typography: "s3",
-  lineHeight: "18px",
+  lineHeight: "16px",
   whiteSpace: "nowrap",
   bgcolor: (t) => t.palette.action.hover,
   color: "text.secondary",
@@ -342,7 +342,7 @@ function ExperimentGroupName({ node, context }) {
             <Typography
               typography="s3"
               color="text.secondary"
-              sx={{ flexShrink: 0, lineHeight: "18px" }}
+              sx={{ flexShrink: 0, lineHeight: "16px" }}
             >
               {fmtCount(runs.length, "run")}
             </Typography>
@@ -386,7 +386,7 @@ function ExperimentGroupName({ node, context }) {
             >
               <Typography
                 typography="s3"
-                sx={{ flexShrink: 0, lineHeight: "18px" }}
+                sx={{ flexShrink: 0, lineHeight: "16px" }}
               >
                 {fmtCount(runs.length, "run")}
               </Typography>

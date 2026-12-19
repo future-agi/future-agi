@@ -61,7 +61,7 @@ function Change({ delta, unit = "", higherIsBetter = true, vs }) {
       >
         <Iconify
           icon={up ? "solar:arrow-up-linear" : "solar:arrow-down-linear"}
-          width={12}
+          width={11}
           sx={{ alignSelf: "center" }}
         />
         <Typography

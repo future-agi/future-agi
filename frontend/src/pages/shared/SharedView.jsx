@@ -282,7 +282,7 @@ export default function SharedView() {
             />
             <Typography
               sx={{
-                fontSize: 12,
+                fontSize: 11,
                 fontWeight: 600,
                 color: "text.primary",
                 flexShrink: 0,
@@ -313,7 +313,7 @@ export default function SharedView() {
                   noWrap
                   title={resourceId}
                   sx={{
-                    fontSize: 12,
+                    fontSize: 11,
                     fontFamily: "monospace",
                     color: "text.secondary",
                   }}
@@ -332,7 +332,7 @@ export default function SharedView() {
                     onClick={handleCopyId}
                     sx={{ p: 0.25, flexShrink: 0, color: "text.secondary" }}
                   >
-                    <Iconify icon="solar:copy-linear" width={14} />
+                    <Iconify icon="solar:copy-linear" width={13} />
                   </IconButton>
                 </CustomTooltip>
               </Box>
@@ -340,7 +340,7 @@ export default function SharedView() {
           </Box>
           <Typography
             sx={{
-              fontSize: 11,
+              fontSize: 10,
               color: "text.secondary",
               whiteSpace: "nowrap",
               flexShrink: 0,
@@ -355,7 +355,7 @@ export default function SharedView() {
             sx={{
               px: 2,
               py: 1,
-              fontSize: 12,
+              fontSize: 11,
               color: "text.secondary",
               bgcolor: "background.default",
               borderBottom: "1px solid",
@@ -486,10 +486,10 @@ export default function SharedView() {
                 >
                   <Iconify
                     icon="solar:cursor-linear"
-                    width={40}
+                    width={36}
                     sx={{ mb: 1, opacity: 0.5 }}
                   />
-                  <Typography variant="body2" fontSize={12}>
+                  <Typography variant="body2" fontSize={11}>
                     Select a span to view details
                   </Typography>
                   {summary && (
@@ -536,7 +536,7 @@ export default function SharedView() {
             </Alert>
             <pre
               style={{
-                fontSize: 12,
+                fontSize: 11,
                 fontFamily: "monospace",
                 whiteSpace: "pre-wrap",
               }}
@@ -601,7 +601,7 @@ function SharedProjectView({ project }) {
               href={projectUrl}
               variant="contained"
               startIcon={
-                <Iconify icon="solar:arrow-right-up-linear" width={16} />
+                <Iconify icon="solar:arrow-right-up-linear" width={14} />
               }
               sx={{ flexShrink: 0 }}
             >
@@ -621,7 +621,7 @@ function SharedProjectView({ project }) {
         >
           <Box sx={{ p: 2.5 }}>
             <Typography
-              sx={{ fontSize: 12, fontWeight: 600, color: "text.primary" }}
+              sx={{ fontSize: 11, fontWeight: 600, color: "text.primary" }}
             >
               Project details
             </Typography>
@@ -685,7 +685,7 @@ function SharedDashboardView({ dashboard }) {
               <Typography
                 sx={{
                   mt: 0.75,
-                  fontSize: 12,
+                  fontSize: 11,
                   color: "text.secondary",
                   maxWidth: 760,
                 }}
@@ -697,7 +697,7 @@ function SharedDashboardView({ dashboard }) {
           <Chip
             size="small"
             variant="outlined"
-            icon={<Iconify icon="solar:widget-4-linear" width={16} />}
+            icon={<Iconify icon="solar:widget-4-linear" width={14} />}
             label={`${widgetCount} ${widgetCount === 1 ? "widget" : "widgets"}`}
             sx={{ flexShrink: 0 }}
           />
@@ -771,7 +771,7 @@ function DashboardWidgetPreview({ widget }) {
           <Box sx={{ minWidth: 0 }}>
             <Typography
               sx={{
-                fontSize: 12,
+                fontSize: 11,
                 fontWeight: 600,
                 color: "text.primary",
                 wordBreak: "break-word",
@@ -783,7 +783,7 @@ function DashboardWidgetPreview({ widget }) {
               <Typography
                 sx={{
                   mt: 0.5,
-                  fontSize: 12,
+                  fontSize: 11,
                   color: "text.secondary",
                   wordBreak: "break-word",
                 }}
@@ -815,7 +815,7 @@ function DashboardWidgetPreview({ widget }) {
         <Typography
           sx={{
             mb: 1,
-            fontSize: 11,
+            fontSize: 10,
             fontWeight: 600,
             color: "text.secondary",
             textTransform: "none",
@@ -835,7 +835,7 @@ function DashboardWidgetPreview({ widget }) {
             ))}
           </Stack>
         ) : (
-          <Typography sx={{ fontSize: 12, color: "text.disabled" }}>
+          <Typography sx={{ fontSize: 11, color: "text.disabled" }}>
             No metrics configured
           </Typography>
         )}
@@ -849,7 +849,7 @@ function WidgetStat({ label, value }) {
     <Box>
       <Typography
         sx={{
-          fontSize: 11,
+          fontSize: 10,
           fontWeight: 600,
           color: "text.disabled",
           textTransform: "none",
@@ -859,7 +859,7 @@ function WidgetStat({ label, value }) {
       </Typography>
       <Typography
         sx={{
-          fontSize: 12,
+          fontSize: 11,
           fontWeight: 600,
           color: "text.primary",
           wordBreak: "break-word",

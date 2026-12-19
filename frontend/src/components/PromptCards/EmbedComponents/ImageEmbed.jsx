@@ -71,7 +71,7 @@ const ImageEmbed = ({
               textOverflow: "ellipsis",
               whiteSpace: "nowrap",
               fontWeight: 500,
-              fontSize: "12px",
+              fontSize: "11px",
               fontFamily: "IBM Plex Sans,sans-serif",
               color: "var(--text-primary)",
             }}
@@ -81,7 +81,7 @@ const ImageEmbed = ({
           <ShowComponent condition={size !== undefined}>
             <span
               style={{
-                fontSize: "12px",
+                fontSize: "11px",
                 fontFamily: "IBM Plex Sans,sans-serif",
                 color: "var(--text-disabled)",
               }}

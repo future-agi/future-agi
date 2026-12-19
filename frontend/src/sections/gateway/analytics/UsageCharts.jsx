@@ -53,7 +53,7 @@ function buildRequestChartOptions(theme, time, colors) {
     },
     xaxis: localTimeAxis({
       color: theme.palette.text.secondary,
-      fontSize: "12px",
+      fontSize: "11px",
       utc: time.utc,
     }),
     yaxis: {
@@ -61,7 +61,7 @@ function buildRequestChartOptions(theme, time, colors) {
       tickAmount: 5,
       forceNiceScale: true,
       labels: {
-        style: { colors: theme.palette.text.secondary, fontSize: "12px" },
+        style: { colors: theme.palette.text.secondary, fontSize: "11px" },
         formatter: (val) => countAxisLabel(val),
       },
     },
@@ -114,7 +114,7 @@ function buildTokenChartOptions(theme, time, groupColors) {
     },
     xaxis: localTimeAxis({
       color: theme.palette.text.secondary,
-      fontSize: "12px",
+      fontSize: "11px",
       utc: time.utc,
     }),
     yaxis: {
@@ -122,7 +122,7 @@ function buildTokenChartOptions(theme, time, groupColors) {
       tickAmount: 5,
       forceNiceScale: true,
       labels: {
-        style: { colors: theme.palette.text.secondary, fontSize: "12px" },
+        style: { colors: theme.palette.text.secondary, fontSize: "11px" },
         formatter: (val) => countAxisLabel(val),
       },
     },

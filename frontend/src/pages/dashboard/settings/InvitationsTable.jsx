@@ -282,7 +282,7 @@ const InvitationsTable = ({
             backgroundColor: "background.default",
           },
           "& .MuiDataGrid-columnHeaders": {
-            fontSize: "12px",
+            fontSize: "11px",
             padding: "8px",
             backgroundColor: "background.paper",
             color: "text.disabled",
@@ -292,7 +292,7 @@ const InvitationsTable = ({
             borderColor: theme.palette.divider, // Use theme color for the border
           },
           "& .MuiDataGrid-cell": {
-            fontSize: "12px",
+            fontSize: "11px",
             padding: "16px",
           },
           "& .MuiDataGrid-cell.Mui-selected": {

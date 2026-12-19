@@ -55,8 +55,8 @@ function PromptItem({ name, desc, icon, onClick }) {
         src={icon}
         sx={{
           color: "text.secondary",
-          height: 30,
-          width: 30,
+          height: 27,
+          width: 27,
         }}
       />
     </Stack>

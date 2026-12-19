@@ -245,7 +245,7 @@ export default function RunTab({ sandbox }) {
             }}
             helperText="Enter runs, Shift+Enter adds a line."
             InputProps={{
-              sx: { "& textarea": { fontFamily: monoFont, fontSize: 13 } },
+              sx: { "& textarea": { fontFamily: monoFont, fontSize: 12 } },
             }}
             inputProps={{
               "aria-label": "Command",

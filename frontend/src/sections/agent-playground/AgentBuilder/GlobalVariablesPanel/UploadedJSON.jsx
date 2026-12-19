@@ -49,7 +49,7 @@ export default function UploadedJSON({
         >
           <SvgColor
             src="/assets/icons/ic_delete.svg"
-            sx={{ width: 20, height: 20 }}
+            sx={{ width: 18, height: 18 }}
           />
         </IconButton>
       </Stack>

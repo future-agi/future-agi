@@ -317,7 +317,7 @@ function EditorSession({ skill, initialDraft, refetchDraft, kind = 'skill', reso
     {isContext && <Box data-slot="context-details" sx={{ flexShrink: 0, minWidth: 0, border: 1, borderColor: 'divider', borderRadius: 1 }}>
       <Stack direction="row" alignItems="center" flexWrap="wrap" columnGap={1} rowGap={0.5} sx={{ px: 1, py: 0.5, minWidth: 0 }}>
         <Button size="small" aria-expanded={detailsOpen} aria-controls="context-details-panel" onClick={() => setDetailsOpen((open) => !open)} sx={{ flexShrink: 0 }}
-          startIcon={<Iconify icon={detailsOpen ? 'solar:alt-arrow-down-linear' : 'solar:alt-arrow-right-linear'} width={16} />}>Linked skills and settings</Button>
+          startIcon={<Iconify icon={detailsOpen ? 'solar:alt-arrow-down-linear' : 'solar:alt-arrow-right-linear'} width={14} />}>Linked skills and settings</Button>
         <Typography variant="s3" color="text.secondary" noWrap sx={{ flexShrink: 0 }}>{linkCount} linked skill{linkCount === 1 ? '' : 's'}</Typography>
         {/* The purpose is one line, so it is edited in the summary row itself: changing it never opens the
             panel or takes room from the editor. It is versioned with the instructions and accepted skills. */}

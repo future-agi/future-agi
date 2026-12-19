@@ -158,7 +158,7 @@ export default function CapabilityGraph({
       >
         <Iconify
           icon="solar:graph-new-linear"
-          width={16}
+          width={14}
           sx={{ color: "text.tertiary" }}
         />
         <Typography sx={{ typography: "s2", fontWeight: 600 }}>
@@ -176,7 +176,7 @@ export default function CapabilityGraph({
         </Typography>
         <Iconify
           icon="solar:alt-arrow-down-linear"
-          width={14}
+          width={13}
           sx={{ color: "text.tertiary" }}
         />
       </ButtonBase>
@@ -212,7 +212,7 @@ export default function CapabilityGraph({
               variant="outlined"
               onClick={() => setOpen(false)}
               startIcon={
-                <Iconify icon="solar:alt-arrow-up-linear" width={14} />
+                <Iconify icon="solar:alt-arrow-up-linear" width={13} />
               }
               sx={{ color: "text.primary", borderColor: "divider" }}
             >
@@ -254,7 +254,7 @@ export default function CapabilityGraph({
               y={agentY - 3}
               textAnchor="middle"
               fill={strong}
-              fontSize={12}
+              fontSize={11}
               fontWeight={medium}
             >
               {env.name.length > 18 ? `${env.name.slice(0, 17)}…` : env.name}
@@ -264,7 +264,7 @@ export default function CapabilityGraph({
               y={agentY + 12}
               textAnchor="middle"
               fill={dim}
-              fontSize={11}
+              fontSize={10}
             >
               read from your agent
             </text>
@@ -289,7 +289,7 @@ export default function CapabilityGraph({
                     x={colX + 2}
                     y={b.top + 18}
                     fill={b.color}
-                    fontSize={11}
+                    fontSize={10}
                     fontWeight={medium}
                   >
                     {b.label}
@@ -299,7 +299,7 @@ export default function CapabilityGraph({
                     y={b.top + 18}
                     textAnchor="end"
                     fill={b.color}
-                    fontSize={11}
+                    fontSize={10}
                     fontWeight={medium}
                   >
                     {b.items.length}
@@ -326,7 +326,7 @@ export default function CapabilityGraph({
                           x={leafX + 8}
                           y={y + 4}
                           fill={dim}
-                          fontSize={11}
+                          fontSize={10}
                           fontFamily={
                             b.id === "tools"
                               ? "ui-monospace, Menlo, monospace"
@@ -391,7 +391,7 @@ export default function CapabilityGraph({
                         x={leafX + 8}
                         y={b.top + headH + leaves.length * rowH + 12}
                         fill={b.color}
-                        fontSize={11}
+                        fontSize={10}
                         fontWeight={medium}
                         style={{ cursor: "default" }}
                       >
@@ -418,7 +418,7 @@ export default function CapabilityGraph({
         >
           <Iconify
             icon="solar:info-circle-linear"
-            width={15}
+            width={14}
             sx={{ color: "text.subtitle", flexShrink: 0 }}
           />
           <Typography sx={{ typography: "s1", color: "text.secondary" }}>

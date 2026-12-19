@@ -92,8 +92,8 @@ const CategoricalFields = ({
                 deleteIcon={
                   <Iconify
                     icon="solar:close-linear"
-                    width="12px"
-                    height="12px"
+                    width="11px"
+                    height="11px"
                   />
                 }
                 sx={{

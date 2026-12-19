@@ -95,7 +95,7 @@ export default function VoiceSelectorPopover({
               },
             }}
           >
-            <Typography type="span" sx={{ fontSize: "20px" }}>
+            <Typography type="span" sx={{ fontSize: "18px" }}>
               +
             </Typography>{" "}
             &nbsp; Add Custom Voice

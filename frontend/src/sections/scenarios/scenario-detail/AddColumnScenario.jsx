@@ -264,8 +264,8 @@ const AddColumnScenario = ({ open, onClose, datasetId, scenarioId }) => {
               startIcon={
                 <SvgColor
                   src="/assets/icons/ic_add.svg"
-                  width={15}
-                  height={15}
+                  width={14}
+                  height={14}
                   sx={{ mr: 1 }}
                 />
               }

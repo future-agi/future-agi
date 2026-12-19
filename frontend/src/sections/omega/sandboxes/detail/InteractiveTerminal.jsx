@@ -414,7 +414,7 @@ export default function InteractiveTerminal({ sandbox, caps = null }) {
               sx={{ minWidth: 100 }}
               inputProps={{
                 "data-testid": "terminal-geometry",
-                style: { paddingTop: 4, paddingBottom: 4, fontSize: 12 },
+                style: { paddingTop: 4, paddingBottom: 4, fontSize: 11 },
               }}
             >
               {GEOMETRY_PRESETS.map((preset) => (
@@ -528,7 +528,7 @@ export default function InteractiveTerminal({ sandbox, caps = null }) {
           bgcolor: "grey.925",
           color: "grey.150",
           fontFamily: monoFont,
-          fontSize: 13,
+          fontSize: 12,
           lineHeight: 1.55,
           cursor: "text",
           "& pre": {
@@ -610,7 +610,7 @@ export default function InteractiveTerminal({ sandbox, caps = null }) {
             bgcolor: "transparent",
             color: "grey.150",
             fontFamily: monoFont,
-            fontSize: 13,
+            fontSize: 12,
             "&::placeholder": {
               color: "grey.500",
             },

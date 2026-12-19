@@ -51,24 +51,24 @@ export const typography = {
   fontFamily: primaryFont,
   fontSecondaryFamily: secondaryFont,
   subheader: {
-    fontSize: pxToRem(11),
-    lineHeight: "16px",
+    fontSize: pxToRem(10),
+    lineHeight: "14px",
     fontWeight: 500,
     letterSpacing: "0.04em",
   },
   // Interface and reading text are both 12px; nothing uses 13px.
-  s1: { fontSize: pxToRem(12), lineHeight: "18px" },
-  s1_2: { fontSize: pxToRem(12), lineHeight: "18px" },
-  s2: { fontSize: pxToRem(11), lineHeight: "16px" },
-  s2_1: { fontSize: pxToRem(12), lineHeight: "18px" },
-  s3: { fontSize: pxToRem(11), lineHeight: "16px" },
+  s1: { fontSize: pxToRem(11), lineHeight: "16px" },
+  s1_2: { fontSize: pxToRem(11), lineHeight: "16px" },
+  s2: { fontSize: pxToRem(10), lineHeight: "14px" },
+  s2_1: { fontSize: pxToRem(11), lineHeight: "16px" },
+  s3: { fontSize: pxToRem(10), lineHeight: "14px" },
   // Page titles: compact, like Linear and PostHog.
-  m1: { fontSize: pxToRem(15), lineHeight: "22px" },
-  m2: { fontSize: pxToRem(15), lineHeight: "22px" },
+  m1: { fontSize: pxToRem(14), lineHeight: "20px" },
+  m2: { fontSize: pxToRem(14), lineHeight: "20px" },
   // 15px is only for drawer/dialog titles (m2); m3 was used for body and
   // card text, so it is the 12px section/body size.
-  m3: { fontSize: pxToRem(12), lineHeight: "18px" },
-  l1: { fontSize: pxToRem(24), lineHeight: "32px" },
-  l2: { fontSize: pxToRem(24), lineHeight: "32px" },
-  l3: { fontSize: pxToRem(20), lineHeight: "28px" },
+  m3: { fontSize: pxToRem(11), lineHeight: "16px" },
+  l1: { fontSize: pxToRem(22), lineHeight: "29px" },
+  l2: { fontSize: pxToRem(22), lineHeight: "29px" },
+  l3: { fontSize: pxToRem(18), lineHeight: "25px" },
 };

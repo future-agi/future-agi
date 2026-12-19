@@ -149,7 +149,7 @@ export default function AccountBillingPlan({ cardList, addressBook, plans }) {
               <Button
                 onClick={openAddress.onTrue}
                 endIcon={
-                  <Iconify width={16} icon="solar:alt-arrow-down-linear" />
+                  <Iconify width={14} icon="solar:alt-arrow-down-linear" />
                 }
                 sx={{ typography: "subtitle2", p: 0, }}
               >
@@ -184,7 +184,7 @@ export default function AccountBillingPlan({ cardList, addressBook, plans }) {
               <Button
                 onClick={openCards.onTrue}
                 endIcon={
-                  <Iconify width={16} icon="solar:alt-arrow-down-linear" />
+                  <Iconify width={14} icon="solar:alt-arrow-down-linear" />
                 }
                 sx={{ typography: "subtitle2", p: 0, }}
               >

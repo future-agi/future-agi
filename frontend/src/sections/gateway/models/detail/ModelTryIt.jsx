@@ -448,7 +448,7 @@ function ResponsePane({
             <Typography
               typography="s3"
               color="text.secondary"
-              sx={{ fontFamily: GATEWAY_MONO, fontSize: 11 }}
+              sx={{ fontFamily: GATEWAY_MONO, fontSize: 10 }}
               noWrap
             >
               {run?.model && run.model !== modelId ? `${modelId} → ${run.model}` : modelId}
@@ -554,7 +554,7 @@ function ResponsePane({
                     bgcolor: "background.neutral",
                     color: "text.primary",
                     fontFamily: GATEWAY_MONO,
-                    fontSize: 12,
+                    fontSize: 11,
                     overflowX: "auto",
                   }}
                 >
@@ -678,7 +678,7 @@ function ViewApiModal({
             bgcolor: "background.neutral",
             color: "text.primary",
             fontFamily: GATEWAY_MONO,
-            fontSize: 12,
+            fontSize: 11,
             lineHeight: 1.6,
             overflowX: "auto",
             maxHeight: 400,

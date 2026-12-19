@@ -305,8 +305,8 @@ export default function AgentVoiceForm() {
               src="/assets/icons/ic_refresh.svg"
               sx={{
                 animation: isPending ? `${spin} 1s linear infinite` : "none",
-                width: "16px",
-                height: "16px",
+                width: "14px",
+                height: "14px",
               }}
             />
             <Typography typography={"s3"} fontWeight={"fontWeightMedium"}>
@@ -326,7 +326,7 @@ export default function AgentVoiceForm() {
           >
             <SvgColor
               src="/assets/icons/ic_success_fill.svg"
-              sx={{ width: 16, height: 16, color: "status.success.fg" }}
+              sx={{ width: 14, height: 14, color: "status.success.fg" }}
             />
             <Typography typography={"s3"} fontWeight={"fontWeightMedium"}>
               {`Synced with ${selectedProvider}`}
@@ -513,7 +513,7 @@ export default function AgentVoiceForm() {
                     target="_blank"
                     rel="noopener noreferrer"
                     fontWeight="fontWeightMedium"
-                    fontSize="12px"
+                    fontSize="11px"
                     sx={{ textDecoration: "underline" }}
                   >
                     Learn more
@@ -632,7 +632,7 @@ export default function AgentVoiceForm() {
             <Box display="flex" alignItems="center" gap={0.5}>
               <SvgColor
                 src="/assets/icons/ic_success_fill.svg"
-                sx={{ width: 16, height: 16, color: "status.success.fg" }}
+                sx={{ width: 14, height: 14, color: "status.success.fg" }}
               />
               <Typography
                 typography="s2"
@@ -647,7 +647,7 @@ export default function AgentVoiceForm() {
             <Box display="flex" alignItems="center" gap={0.5}>
               <SvgColor
                 src="/assets/icons/ic_failed.svg"
-                sx={{ width: 16, height: 16, color: "status.danger.fg" }}
+                sx={{ width: 14, height: 14, color: "status.danger.fg" }}
               />
               <Typography
                 typography="s2"

@@ -167,7 +167,7 @@ const DatasetVersionChipInner = () => {
           </Stack>
           <Iconify
             icon="solar:alt-arrow-down-linear"
-            width={16}
+            width={14}
             sx={{ color: "text.secondary", flexShrink: 0 }}
           />
         </ButtonBase>

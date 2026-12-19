@@ -53,8 +53,8 @@ const DuplicateMonitor = ({
           <IconButton onClick={onClose}>
             <Iconify
               icon="solar:close-linear"
-              width={24}
-              height={24}
+              width={22}
+              height={22}
               color="text.primary"
             />
           </IconButton>
@@ -65,7 +65,7 @@ const DuplicateMonitor = ({
         sx={{ paddingX: theme.spacing(2), paddingTop: theme.spacing(0.5) }}
       >
         <Box sx={{ display: "flex", alignItems: "center", gap: 1, mb: 3 }}>
-          {/* <Iconify icon="solar:info-circle-bold" color="text.disabled" width={20} /> */}
+          {/* <Iconify icon="solar:info-circle-bold" color="text.disabled" width={18} /> */}
           <Typography
             variant="s1"
             fontWeight={"fontWeightRegular"}
@@ -94,7 +94,7 @@ const DuplicateMonitor = ({
                 error={!!fieldState.error}
               />
               {fieldState.error ? (
-                <Typography color="error" fontSize="12px" mt={1}>
+                <Typography color="error" fontSize="11px" mt={1}>
                   {fieldState.error.message}
                 </Typography>
               ) : null}

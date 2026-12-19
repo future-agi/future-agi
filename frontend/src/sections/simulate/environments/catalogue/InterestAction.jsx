@@ -37,7 +37,7 @@ export default function InterestAction({
       >
         <Iconify
           icon="solar:check-circle-linear"
-          width={14}
+          width={13}
           sx={{ color: "status.success.fg", flexShrink: 0 }}
         />
         <Typography

@@ -30,7 +30,7 @@ const CustomHeader = (props) => {
       {/* Render Icon Based on Data Type */}
       <Iconify
         icon={icon}
-        width={24}
+        width={22}
         style={{ marginRight: "8px" }}
         sx={{ color: iconColor }}
       />
@@ -38,7 +38,7 @@ const CustomHeader = (props) => {
       {displayName}
       {/* Optional Menu Icon */}
       {menuIcon && (
-        <Iconify icon={menuIcon} width={20} style={{ marginLeft: "8px" }} />
+        <Iconify icon={menuIcon} width={18} style={{ marginLeft: "8px" }} />
       )}
     </div>
   );

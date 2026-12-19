@@ -193,7 +193,7 @@ const SharedVoiceView = ({ resourceData, voiceData }) => {
           >
             <Typography
               sx={{
-                fontSize: 11,
+                fontSize: 10,
                 fontWeight: 600,
                 color: "text.secondary",
                 textTransform: "none",

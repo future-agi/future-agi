@@ -100,7 +100,7 @@ const ConditionEdge = (props) => {
             sx={{
               position: "absolute",
               transform: `translate(-50%, -50%) translate(${labelX}px,${labelY}px)`,
-              fontSize: 12,
+              fontSize: 11,
               pointerEvents: "all",
               display: "flex",
               alignItems: "center",

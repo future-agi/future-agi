@@ -112,8 +112,8 @@ const TotpSection = ({ totp, onStatusChange }) => {
                 <Iconify
                   icon="solar:check-circle-bold"
                   sx={{
-                    width: "16px",
-                    height: "16px",
+                    width: "14px",
+                    height: "14px",
                     color: "success.main",
                   }}
                 />

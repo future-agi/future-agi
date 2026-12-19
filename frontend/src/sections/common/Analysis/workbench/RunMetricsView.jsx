@@ -43,7 +43,7 @@ export default function RunMetricsView({ datasetId, runs, metricDefs }) {
         <Button
           size="small"
           variant="outlined"
-          startIcon={<Iconify icon="solar:add-circle-linear" width={16} />}
+          startIcon={<Iconify icon="solar:add-circle-linear" width={14} />}
           onClick={() => setDialog({ editing: null })}
         >
           New run metric
@@ -144,7 +144,7 @@ export default function RunMetricsView({ datasetId, runs, metricDefs }) {
                       aria-label={`Edit ${m.name}`}
                       onClick={() => setDialog({ editing: m })}
                     >
-                      <Iconify icon="solar:pen-linear" width={16} />
+                      <Iconify icon="solar:pen-linear" width={14} />
                     </IconButton>
                     <IconButton
                       size="small"
@@ -154,7 +154,7 @@ export default function RunMetricsView({ datasetId, runs, metricDefs }) {
                         save.mutate(metrics.filter((x) => x.id !== m.id))
                       }
                     >
-                      <Iconify icon="solar:trash-bin-trash-linear" width={16} />
+                      <Iconify icon="solar:trash-bin-trash-linear" width={14} />
                     </IconButton>
                   </Box>
                 </tr>

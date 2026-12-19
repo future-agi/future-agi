@@ -158,7 +158,7 @@ export default function Hero({
                 aria-label="How we know"
                 sx={{ color: "text.disabled" }}
               >
-                <Iconify icon="solar:info-circle-linear" width={14} />
+                <Iconify icon="solar:info-circle-linear" width={13} />
               </IconButton>
             </Tooltip>
           </Stack>

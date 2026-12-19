@@ -37,7 +37,7 @@ const RadioField = ({
           {label && (
             <Typography
               sx={{
-                fontSize: "12px",
+                fontSize: "11px",
                 fontWeight: "600",
                 lineHeight: "18.2px",
                 letterSpacing: "0.02em",
@@ -163,7 +163,7 @@ const RadioField = ({
                   )}
                   <Typography
                     sx={{
-                      fontSize: "12px",
+                      fontSize: "11px",
                       fontWeight: 500,
                       color: "text.primary",
                       ...other?.labelTxtsx,
@@ -202,7 +202,7 @@ const RadioField = ({
                     },
                     "& .MuiTypography-root": {
                       m: 0,
-                      fontSize: "12px",
+                      fontSize: "11px",
                     },
                     ...other.optionSx,
                   }}
@@ -215,7 +215,7 @@ const RadioField = ({
             <Typography
               sx={{
                 color: "status.danger.fg",
-                fontSize: "12px",
+                fontSize: "11px",
                 marginTop: "5px",
                 ...other.helperTextSx,
               }}

@@ -9,7 +9,7 @@ const ExpressionFilterTab = ({ expr, onEdit, onRemove }) => (
   <Stack spacing={1} data-testid="filter-expression-tab">
     {expr ? (
       <>
-        <Typography sx={{ fontSize: 12, color: "text.secondary", px: 0.5 }}>
+        <Typography sx={{ fontSize: 11, color: "text.secondary", px: 0.5 }}>
           Rows must match this expression
         </Typography>
         <Box
@@ -17,7 +17,7 @@ const ExpressionFilterTab = ({ expr, onEdit, onRemove }) => (
           sx={{
             display: "block",
             fontFamily: "monospace",
-            fontSize: 13,
+            fontSize: 12,
             px: 1,
             py: 0.75,
             borderRadius: 0.5,
@@ -29,7 +29,7 @@ const ExpressionFilterTab = ({ expr, onEdit, onRemove }) => (
         </Box>
       </>
     ) : (
-      <Typography sx={{ fontSize: 12, color: "text.secondary", px: 0.5 }}>
+      <Typography sx={{ fontSize: 11, color: "text.secondary", px: 0.5 }}>
         Keep the rows a formula over this dataset&apos;s columns is true for.
       </Typography>
     )}
@@ -42,7 +42,7 @@ const ExpressionFilterTab = ({ expr, onEdit, onRemove }) => (
       <Button
         size="small"
         variant="outlined"
-        startIcon={<Iconify icon="solar:code-linear" width={16} />}
+        startIcon={<Iconify icon="solar:code-linear" width={14} />}
         onClick={onEdit}
       >
         {expr ? "Edit expression" : "Write an expression"}

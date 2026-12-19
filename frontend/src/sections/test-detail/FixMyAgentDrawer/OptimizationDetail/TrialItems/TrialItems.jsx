@@ -112,7 +112,7 @@ const TrialItems = ({ optimizationId, trialId }) => {
       >
         <SvgColor
           src="/assets/icons/ic_info.svg"
-          sx={{ width: 16, height: 16, color: "status.info.fg" }}
+          sx={{ width: 14, height: 14, color: "status.info.fg" }}
         />
         <Typography typography="s2">
           Iterations ran to optimize the prompt

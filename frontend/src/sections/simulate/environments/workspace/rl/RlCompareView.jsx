@@ -42,7 +42,7 @@ export default function RlCompareView({ env, runIds, onBack, onChangeRuns }) {
         variant="outlined"
         size="small"
         onClick={onBack}
-        startIcon={<Iconify icon="solar:alt-arrow-left-linear" width={16} />}
+        startIcon={<Iconify icon="solar:alt-arrow-left-linear" width={14} />}
         sx={{ flexShrink: 0, color: "text.primary", borderColor: "divider" }}
       >
         {COPY.back}

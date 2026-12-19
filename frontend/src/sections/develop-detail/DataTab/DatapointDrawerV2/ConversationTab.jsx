@@ -47,7 +47,7 @@ const VerdictLine = ({ conv, onTurn }) => {
     >
       <Iconify
         icon={fail ? "solar:close-circle-bold" : "solar:check-circle-bold"}
-        width={16}
+        width={14}
         sx={{
           color: fail ? "status.danger.fg" : "status.success.fg",
           mt: "1px",
@@ -103,7 +103,7 @@ const SystemPrompt = ({ text }) => {
       >
         <Iconify
           icon={open ? "solar:alt-arrow-down-linear" : "solar:alt-arrow-right-linear"}
-          width={16}
+          width={14}
         />
         <Typography typography="s2" fontWeight={600}>
           System prompt
@@ -230,7 +230,7 @@ const ConversationTab = ({ datasetId, rowId, row }) => {
             >
               <Iconify
                 icon="solar:history-linear"
-                width={16}
+                width={14}
                 sx={{ color: "status.warning.fg", flexShrink: 0 }}
               />
               <Typography typography="s2">

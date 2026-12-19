@@ -204,7 +204,7 @@ const CompareDatasetDrawer = ({
           onChange={(e) => setSearchQuery(e.target.value)}
         />
         <Typography
-          sx={{ fontWeight: 400, fontSize: "12px", color: "text.primary" }}
+          sx={{ fontWeight: 400, fontSize: "11px", color: "text.primary" }}
         >
           Select datasets to compare with:
         </Typography>
@@ -241,7 +241,7 @@ const CompareDatasetDrawer = ({
                       sx={{
                         color: "text.primary",
                         fontWeight: 400,
-                        fontSize: "12px",
+                        fontSize: "11px",
                       }}
                     >
                       {val?.label?.length > 68

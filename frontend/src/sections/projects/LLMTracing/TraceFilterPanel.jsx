@@ -983,7 +983,7 @@ export const isCompleteNumericValue = (v) => {
 
 const NUMERIC_HELPER_TEXT_PROPS = {
   sx: {
-    fontSize: 12,
+    fontSize: 11,
     mx: 0.5,
     mt: 0,
     position: "absolute",
@@ -3386,7 +3386,7 @@ export function PropertyPicker({
                   <InputAdornment position="start">
                     <Iconify
                       icon="solar:magnifier-linear"
-                      width={16}
+                      width={14}
                       sx={{ color: "text.disabled" }}
                     />
                   </InputAdornment>
@@ -3396,13 +3396,13 @@ export function PropertyPicker({
                     <Typography
                       variant="caption"
                       aria-label="Property search result count"
-                      sx={{ color: "text.disabled", fontSize: 12 }}
+                      sx={{ color: "text.disabled", fontSize: 11 }}
                     >
                       {displayedPropertyCount}
                     </Typography>
                   </InputAdornment>
                 ),
-                sx: { fontSize: 12 },
+                sx: { fontSize: 11 },
               }}
             />
             {(enableExactAttributeLookup || legacyAttributeFallbackActive) &&
@@ -3411,7 +3411,7 @@ export function PropertyPicker({
               effectiveAttributeReadState !== "complete" && (
                 <Typography
                   role="status"
-                  sx={{ mt: 0.75, fontSize: 12, color: "warning.main" }}
+                  sx={{ mt: 0.75, fontSize: 11, color: "warning.main" }}
                 >
                   {getAttributeLookupMessage(effectiveAttributeReadState)}
                 </Typography>
@@ -3421,7 +3421,7 @@ export function PropertyPicker({
                 role="status"
                 sx={{ mt: 0.75, display: "flex", alignItems: "center", gap: 1 }}
               >
-                <Typography sx={{ fontSize: 12, color: "warning.main" }}>
+                <Typography sx={{ fontSize: 11, color: "warning.main" }}>
                   Exact attribute search could not be completed. Retained
                   matches remain available.
                 </Typography>
@@ -3442,7 +3442,7 @@ export function PropertyPicker({
               !effectiveAttributeLoading && (
                 <Typography
                   role="status"
-                  sx={{ mt: 0.75, fontSize: 12, color: "warning.main" }}
+                  sx={{ mt: 0.75, fontSize: 11, color: "warning.main" }}
                 >
                   {getAttributeLookupMessage(effectiveAttributeReadState)}
                 </Typography>
@@ -3450,7 +3450,7 @@ export function PropertyPicker({
             {effectiveCatalogError && (
               <Typography
                 role="status"
-                sx={{ mt: 0.75, fontSize: 12, color: "warning.main" }}
+                sx={{ mt: 0.75, fontSize: 11, color: "warning.main" }}
               >
                 {getQueryReadMessage("error")}
               </Typography>
@@ -3520,7 +3520,7 @@ export function PropertyPicker({
                   >
                     <Iconify
                       icon={cat.icon}
-                      width={14}
+                      width={13}
                       sx={{
                         color:
                           category === cat.key
@@ -3530,7 +3530,7 @@ export function PropertyPicker({
                     />
                     <Typography
                       sx={{
-                        fontSize: 12,
+                        fontSize: 11,
                         fontWeight: category === cat.key ? 600 : 400,
                         color:
                           category === cat.key
@@ -3556,7 +3556,7 @@ export function PropertyPicker({
                               : "Exact count unavailable"
                             : undefined
                         }
-                        sx={{ fontSize: 12, color: "text.disabled" }}
+                        sx={{ fontSize: 11, color: "text.disabled" }}
                       >
                         {counts[cat.key] === null
                           ? isCategoryCountLoading(cat.key)
@@ -3585,7 +3585,7 @@ export function PropertyPicker({
                     sx={{
                       p: 2,
                       textAlign: "center",
-                      fontSize: 12,
+                      fontSize: 11,
                       color: "text.disabled",
                     }}
                   >
@@ -3603,7 +3603,7 @@ export function PropertyPicker({
                     sx={{
                       p: 2,
                       textAlign: "center",
-                      fontSize: 12,
+                      fontSize: 11,
                       color: "text.secondary",
                     }}
                   >
@@ -3625,7 +3625,7 @@ export function PropertyPicker({
                     }}
                   >
                     <CircularProgress size={16} />
-                    <Typography sx={{ fontSize: 12, color: "text.secondary" }}>
+                    <Typography sx={{ fontSize: 11, color: "text.secondary" }}>
                       {trimmedSearch
                         ? "Searching property catalog…"
                         : "Loading properties…"}
@@ -3648,7 +3648,7 @@ export function PropertyPicker({
                     }}
                   >
                     <CircularProgress size={14} />
-                    <Typography sx={{ fontSize: 12 }}>
+                    <Typography sx={{ fontSize: 11 }}>
                       Searching property catalog…
                     </Typography>
                   </Box>
@@ -3684,7 +3684,7 @@ export function PropertyPicker({
                 >
                   <OverflowText
                     text={prop.name}
-                    sx={{ fontSize: 12, flex: 1, maxWidth: 250 }}
+                    sx={{ fontSize: 11, flex: 1, maxWidth: 250 }}
                   />
                   {prop.outputType && (
                     <Chip
@@ -3736,10 +3736,10 @@ export function PropertyPicker({
                 >
                   <Iconify
                     icon="solar:add-circle-linear"
-                    width={16}
+                    width={14}
                     sx={{ color: "primary.main", flexShrink: 0 }}
                   />
-                  <Typography noWrap sx={{ fontSize: 12, flex: 1 }}>
+                  <Typography noWrap sx={{ fontSize: 11, flex: 1 }}>
                     Use exact attribute:{" "}
                     <strong>{manualAttributeProperty.id}</strong>
                   </Typography>
@@ -3780,10 +3780,10 @@ export function PropertyPicker({
                 >
                   <Iconify
                     icon="solar:add-circle-linear"
-                    width={16}
+                    width={14}
                     sx={{ color: "primary.main", flexShrink: 0 }}
                   />
-                  <Typography noWrap sx={{ fontSize: 12, flex: 1 }}>
+                  <Typography noWrap sx={{ fontSize: 11, flex: 1 }}>
                     {customProperty.label}: <strong>{trimmedSearch}</strong>
                   </Typography>
                   <Chip
@@ -3802,7 +3802,7 @@ export function PropertyPicker({
                   sx={{
                     px: 1.5,
                     pt: 0.75,
-                    fontSize: 12,
+                    fontSize: 11,
                     color: "warning.main",
                   }}
                 >
@@ -4398,7 +4398,7 @@ function ValuePicker({
         }}
       >
         {selectedValues.length === 0 ? (
-          <Typography sx={{ fontSize: 12, color: "text.disabled", flex: 1 }}>
+          <Typography sx={{ fontSize: 11, color: "text.disabled", flex: 1 }}>
             {triggerPlaceholder}
           </Typography>
         ) : singleSelect ? (
@@ -4424,7 +4424,7 @@ function ValuePicker({
                 key={pickerValueKey(v, selectedValueTypes[0])}
                 text={displayLabel}
                 sx={{
-                  fontSize: 12,
+                  fontSize: 11,
                   color: "text.primary",
                   minWidth: 0,
                   flex: 1,
@@ -4478,7 +4478,7 @@ function ValuePicker({
                       ),
                     );
                   }}
-                  deleteIcon={<Iconify icon="solar:close-linear" width={12} />}
+                  deleteIcon={<Iconify icon="solar:close-linear" width={11} />}
                   sx={{
                     maxWidth: 70,
                     "& .MuiChip-label": { px: 0.5 },
@@ -4489,7 +4489,7 @@ function ValuePicker({
           })
         )}
         {!singleSelect && selectedValues.length > 3 && (
-          <Typography sx={{ fontSize: 12, color: "text.disabled" }}>
+          <Typography sx={{ fontSize: 11, color: "text.disabled" }}>
             +{selectedValues.length - 3}
           </Typography>
         )}
@@ -4499,7 +4499,7 @@ function ValuePicker({
               ? "solar:alt-arrow-up-linear"
               : "solar:alt-arrow-down-linear"
           }
-          width={14}
+          width={13}
           sx={{ color: "text.disabled", ml: "auto", flexShrink: 0 }}
         />
       </Box>
@@ -4553,16 +4553,16 @@ function ValuePicker({
                 <InputAdornment position="start">
                   <Iconify
                     icon="solar:magnifier-linear"
-                    width={14}
+                    width={13}
                     sx={{ color: "text.disabled" }}
                   />
                 </InputAdornment>
               ),
-              sx: { fontSize: 12, height: 30 },
+              sx: { fontSize: 11, height: 30 },
             }}
           />
           <Typography
-            sx={{ fontSize: 12, color: "text.disabled", mt: 0.5, px: 0.25 }}
+            sx={{ fontSize: 11, color: "text.disabled", mt: 0.5, px: 0.25 }}
           >
             {singleSelect
               ? "Select a single value"
@@ -4589,7 +4589,7 @@ function ValuePicker({
           {customSearchValueTooLong && (
             <Typography
               role="alert"
-              sx={{ px: 1.5, py: 1, fontSize: 12, color: "error.main" }}
+              sx={{ px: 1.5, py: 1, fontSize: 11, color: "error.main" }}
             >
               Exact values are limited to {exactValueMaxUtf8Bytes / 1024} KiB (
               {exactValueMaxUtf8Bytes.toLocaleString("en-US")} UTF-8 bytes).
@@ -4608,7 +4608,7 @@ function ValuePicker({
               }}
             >
               <CircularProgress size={16} />
-              <Typography sx={{ fontSize: 12, color: "text.secondary" }}>
+              <Typography sx={{ fontSize: 11, color: "text.secondary" }}>
                 Loading values…
               </Typography>
             </Box>
@@ -4627,7 +4627,7 @@ function ValuePicker({
             >
               <Typography
                 sx={{
-                  fontSize: 12,
+                  fontSize: 11,
                   color:
                     readState === "sampled" ? "text.secondary" : "warning.main",
                 }}
@@ -4664,7 +4664,7 @@ function ValuePicker({
                 sx={{
                   p: 1.5,
                   textAlign: "center",
-                  fontSize: 12,
+                  fontSize: 11,
                   color: "text.disabled",
                 }}
               >
@@ -4732,7 +4732,7 @@ function ValuePicker({
                   <OverflowText
                     text={label}
                     sx={{
-                      fontSize: 12,
+                      fontSize: 11,
                       fontWeight: isSelected ? 500 : 400,
                       color: "text.primary",
                     }}
@@ -4740,7 +4740,7 @@ function ValuePicker({
                   {secondaryLabel && (
                     <OverflowText
                       text={secondaryLabel}
-                      sx={{ fontSize: 12, color: "text.secondary", mt: 0.1 }}
+                      sx={{ fontSize: 11, color: "text.secondary", mt: 0.1 }}
                     />
                   )}
                 </Box>
@@ -4786,13 +4786,13 @@ function ValuePicker({
               >
                 <Iconify
                   icon="solar:add-circle-linear"
-                  width={20}
+                  width={18}
                   sx={{
                     color: "primary.main",
                     flexShrink: 0,
                   }}
                 />
-                <Typography sx={{ fontSize: 12 }}>
+                <Typography sx={{ fontSize: 11 }}>
                   + Specify: <strong>{customSearchValue}</strong>
                 </Typography>
               </Box>
@@ -4807,7 +4807,7 @@ function ValuePicker({
                 sx={{
                   px: 1.5,
                   py: 0.75,
-                  fontSize: 12,
+                  fontSize: 11,
                   color: "text.secondary",
                 }}
               >
@@ -4846,7 +4846,7 @@ function ValuePicker({
                 py: 0.75,
               }}
             >
-              <Typography sx={{ fontSize: 12, color: "text.secondary" }}>
+              <Typography sx={{ fontSize: 11, color: "text.secondary" }}>
                 {selectedValues.length} selected
               </Typography>
               <Button
@@ -5160,7 +5160,7 @@ function FilterRow({
             flex: 1,
             minWidth: 80,
             maxWidth: 140,
-            fontSize: 12,
+            fontSize: 11,
             height: 28,
           }}
         >
@@ -5197,10 +5197,10 @@ function FilterRow({
               }}
               sx={{ flex: "1 1 120px", minWidth: 0 }}
               inputProps={{
-                style: { fontSize: 12, height: 12, padding: "6px 6px" },
+                style: { fontSize: 11, height: 12, padding: "6px 6px" },
               }}
             />
-            <Typography sx={{ fontSize: 12, color: "text.secondary" }}>
+            <Typography sx={{ fontSize: 11, color: "text.secondary" }}>
               and
             </Typography>
             <TextField
@@ -5216,7 +5216,7 @@ function FilterRow({
               }}
               sx={{ flex: "1 1 120px", minWidth: 0 }}
               inputProps={{
-                style: { fontSize: 12, height: 12, padding: "6px 6px" },
+                style: { fontSize: 11, height: 12, padding: "6px 6px" },
               }}
             />
           </Stack>
@@ -5230,7 +5230,7 @@ function FilterRow({
           onChange={(e) => updateRow({ value: e.target.value })}
           sx={{ flex: "1 1 160px", minWidth: 0, maxWidth: "100%" }}
           inputProps={{
-            style: { fontSize: 12, height: 12, padding: "6px 6px" },
+            style: { fontSize: 11, height: 12, padding: "6px 6px" },
           }}
         />
       );
@@ -5271,11 +5271,11 @@ function FilterRow({
               }}
               sx={NUMERIC_TEXTFIELD_SX}
               inputProps={{
-                style: { fontSize: 12, height: 12, padding: "6px 8px" },
+                style: { fontSize: 11, height: 12, padding: "6px 8px" },
               }}
               FormHelperTextProps={NUMERIC_HELPER_TEXT_PROPS}
             />
-            <Typography sx={{ fontSize: 12, color: "text.secondary" }}>
+            <Typography sx={{ fontSize: 11, color: "text.secondary" }}>
               and
             </Typography>
             <TextField
@@ -5295,7 +5295,7 @@ function FilterRow({
               }}
               sx={NUMERIC_TEXTFIELD_SX}
               inputProps={{
-                style: { fontSize: 12, height: 12, padding: "6px 8px" },
+                style: { fontSize: 11, height: 12, padding: "6px 8px" },
               }}
               FormHelperTextProps={NUMERIC_HELPER_TEXT_PROPS}
             />
@@ -5320,7 +5320,7 @@ function FilterRow({
             position: "relative",
           }}
           inputProps={{
-            style: { fontSize: 12, height: 12, padding: "6px 8px" },
+            style: { fontSize: 11, height: 12, padding: "6px 8px" },
           }}
           FormHelperTextProps={NUMERIC_HELPER_TEXT_PROPS}
         />
@@ -5351,7 +5351,7 @@ function FilterRow({
             position: "relative",
           }}
           inputProps={{
-            style: { fontSize: 12, height: 12, padding: "6px 8px" },
+            style: { fontSize: 11, height: 12, padding: "6px 8px" },
           }}
           FormHelperTextProps={NUMERIC_HELPER_TEXT_PROPS}
         />
@@ -5378,7 +5378,7 @@ function FilterRow({
           onChange={(e) => updateRow({ value: e.target.value })}
           sx={{ flex: "1 1 160px", minWidth: 0, maxWidth: "100%" }}
           inputProps={{
-            style: { fontSize: 12, height: 12, padding: "6px 8px" },
+            style: { fontSize: 11, height: 12, padding: "6px 8px" },
           }}
           // A property whose value must stay out of session replay (both
           // recorders) marks its box, and only its box.
@@ -5458,7 +5458,7 @@ function FilterRow({
         size="small"
         variant="outlined"
         onClick={(e) => setPickerAnchor(e.currentTarget)}
-        endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
+        endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={13} />}
         sx={{
           flex: "1 1 150px",
           minWidth: 0,
@@ -5472,7 +5472,7 @@ function FilterRow({
           text={
             selectedProp?.name || filter.fieldName || filter.field || "Property"
           }
-          sx={{ fontSize: 12, maxWidth: "100%" }}
+          sx={{ fontSize: 11, maxWidth: "100%" }}
         />
       </Button>
       <PropertyPicker
@@ -5511,7 +5511,7 @@ function FilterRow({
           sx={{
             flex: "0 1 104px",
             minWidth: 84,
-            fontSize: 12,
+            fontSize: 11,
             height: 28,
           }}
         >
@@ -5531,7 +5531,7 @@ function FilterRow({
           flex: "0 1 128px",
           minWidth: 90,
           maxWidth: { xs: "100%", sm: 150 },
-          fontSize: 12,
+          fontSize: 11,
           height: 28,
         }}
       >
@@ -5549,7 +5549,7 @@ function FilterRow({
         onClick={() => onRemove(index)}
         sx={{ p: 0.25, flexShrink: 0, ml: "auto" }}
       >
-        <Iconify icon="solar:close-linear" width={14} />
+        <Iconify icon="solar:close-linear" width={13} />
       </IconButton>
     </Stack>
   );
@@ -6802,17 +6802,17 @@ const TraceFilterPanel = ({
                         onClick={handleAiFilter}
                         sx={{ p: 0.25 }}
                       >
-                        <Iconify icon="solar:arrow-right-linear" width={16} />
+                        <Iconify icon="solar:arrow-right-linear" width={14} />
                       </IconButton>
                     </InputAdornment>
                   ) : null,
-                sx: { fontSize: 12, height: 32 },
+                sx: { fontSize: 11, height: 32 },
               }}
             />
             {aiError && (
               <Typography
                 variant="caption"
-                sx={{ fontSize: 12, color: "text.secondary", px: 0.5 }}
+                sx={{ fontSize: 11, color: "text.secondary", px: 0.5 }}
               >
                 AI unavailable, use filters below
               </Typography>
@@ -6821,7 +6821,7 @@ const TraceFilterPanel = ({
               <Typography
                 role="status"
                 variant="caption"
-                sx={{ fontSize: 12, color: "text.secondary", px: 0.5 }}
+                sx={{ fontSize: 11, color: "text.secondary", px: 0.5 }}
               >
                 Could not derive filters from that query. Try rephrasing or add
                 a filter manually below.
@@ -6874,7 +6874,7 @@ const TraceFilterPanel = ({
                   sx={{ display: "flex", alignItems: "center", gap: 0.75 }}
                 >
                   <CircularProgress size={14} />
-                  <Typography sx={{ fontSize: 12, color: "text.secondary" }}>
+                  <Typography sx={{ fontSize: 11, color: "text.secondary" }}>
                     Loading properties…
                   </Typography>
                 </Box>
@@ -6971,7 +6971,7 @@ const TraceFilterPanel = ({
             >
               <Button
                 size="small"
-                startIcon={<Iconify icon="solar:add-linear" width={14} />}
+                startIcon={<Iconify icon="solar:add-linear" width={13} />}
                 onClick={() =>
                   setRows((prev) => [...prev, { ...effectiveDefaultRow }])
                 }
@@ -7102,7 +7102,7 @@ const TraceFilterPanel = ({
             {shouldFetchQueryValues && queryValuesMessage && (
               <Typography
                 role="status"
-                sx={{ fontSize: 12, color: "warning.main", mt: 0.75, px: 0.5 }}
+                sx={{ fontSize: 11, color: "warning.main", mt: 0.75, px: 0.5 }}
               >
                 {queryValuesMessage}
               </Typography>
@@ -7110,7 +7110,7 @@ const TraceFilterPanel = ({
             {queryNotice && (
               <Typography
                 role="status"
-                sx={{ fontSize: 12, color: "warning.main", mt: 0.75, px: 0.5 }}
+                sx={{ fontSize: 11, color: "warning.main", mt: 0.75, px: 0.5 }}
               >
                 {queryNotice}
               </Typography>
@@ -7130,7 +7130,7 @@ const TraceFilterPanel = ({
               </Button>
             </Stack>
             <Typography
-              sx={{ fontSize: 12, color: "text.disabled", mt: 1, px: 0.5 }}
+              sx={{ fontSize: 11, color: "text.disabled", mt: 1, px: 0.5 }}
             >
               Type property → pick operator → pick/type value. Backspace to
               undo. Click chip to edit.

@@ -35,7 +35,7 @@ function CostDot({ cx, cy, payload, colColors, theme, onOpenColumn }) {
         stroke={theme.surface}
         strokeWidth={2}
       />
-      <text x={cx + 9} y={cy - 9} fontSize={12} fill={theme.ink}>
+      <text x={cx + 9} y={cy - 9} fontSize={11} fill={theme.ink}>
         {payload.col.label}
       </text>
     </g>
@@ -177,7 +177,7 @@ const CostQualityChart = ({
                 position: "insideBottom",
                 offset: -10,
                 fill: t.axis,
-                fontSize: 12,
+                fontSize: 11,
               }}
             />
             <YAxis
@@ -197,7 +197,7 @@ const CostQualityChart = ({
                 angle: -90,
                 position: "insideLeft",
                 fill: t.axis,
-                fontSize: 12,
+                fontSize: 11,
                 dy: 20,
               }}
             />
@@ -331,7 +331,7 @@ const CostQualityChart = ({
               position: "insideBottom",
               offset: -10,
               fill: t.axis,
-              fontSize: 12,
+              fontSize: 11,
             }}
           />
           <YAxis
@@ -350,7 +350,7 @@ const CostQualityChart = ({
               angle: -90,
               position: "insideLeft",
               fill: t.axis,
-              fontSize: 12,
+              fontSize: 11,
               dy: 60,
             }}
           />

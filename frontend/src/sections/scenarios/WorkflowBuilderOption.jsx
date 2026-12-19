@@ -31,7 +31,7 @@ const WorkflowBuilderOption = ({ control }) => {
     >
       <SvgColor
         src={`/assets/icons/navbar/ic_sessions.svg`}
-        sx={{ width: "32px", height: "32px", color: "primary.main" }}
+        sx={{ width: "29px", height: "29px", color: "primary.main" }}
       />
       <Box
         sx={{
@@ -84,7 +84,7 @@ const WorkflowBuilderOption = ({ control }) => {
               fieldName="config.generateGraph"
               label="Auto Generate Graph"
               labelPlacement="start"
-              labelStyle={{ fontSize: "12px", fontWeight: "fontWeightMedium" }}
+              labelStyle={{ fontSize: "11px", fontWeight: "fontWeightMedium" }}
             />
           </Box>
         </CustomTooltip>

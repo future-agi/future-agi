@@ -63,12 +63,12 @@ function buildLatencyChartOptions(theme, time) {
     },
     xaxis: localTimeAxis({
       color: theme.palette.text.secondary,
-      fontSize: "12px",
+      fontSize: "11px",
       utc: time.utc,
     }),
     yaxis: {
       labels: {
-        style: { colors: theme.palette.text.secondary, fontSize: "12px" },
+        style: { colors: theme.palette.text.secondary, fontSize: "11px" },
         // Whole milliseconds only (axisLabels.js); the tooltip shows each
         // point's own value.
         formatter: (val) =>
@@ -80,7 +80,7 @@ function buildLatencyChartOptions(theme, time) {
         text: "Latency (ms)",
         style: {
           color: theme.palette.text.secondary,
-          fontSize: "12px",
+          fontSize: "11px",
           fontWeight: 500,
         },
       },

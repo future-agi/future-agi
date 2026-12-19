@@ -83,7 +83,7 @@ export default function AgentSummarySection({
         ) : (
           <Iconify
             icon={line.icon}
-            width={16}
+            width={14}
             sx={{ color: "text.secondary", flexShrink: 0 }}
           />
         )}
@@ -114,7 +114,7 @@ export default function AgentSummarySection({
             href={`${CONNECTED_AGENTS_PATH}/${subject.id}`}
             size="small"
             variant="outlined"
-            endIcon={<Iconify icon="solar:arrow-right-linear" width={14} />}
+            endIcon={<Iconify icon="solar:arrow-right-linear" width={13} />}
             sx={{ color: "text.primary", flexShrink: 0 }}
           >
             {AGENT_SUMMARY_COPY.viewAgent}
@@ -128,7 +128,7 @@ export default function AgentSummarySection({
                 color="primary"
                 disabled={connectDisabled}
                 onClick={onConnectAgent}
-                endIcon={<Iconify icon="solar:arrow-right-linear" width={14} />}
+                endIcon={<Iconify icon="solar:arrow-right-linear" width={13} />}
                 sx={{ flexShrink: 0 }}
               >
                 {connectActionLabel}
@@ -142,7 +142,7 @@ export default function AgentSummarySection({
             aria-label={AGENT_SUMMARY_COPY.more}
             onClick={(event) => setMenuAnchor(event.currentTarget)}
           >
-            <Iconify icon="solar:menu-dots-bold" width={20} />
+            <Iconify icon="solar:menu-dots-bold" width={18} />
           </IconButton>
         )}
       </Stack>
@@ -162,7 +162,7 @@ export default function AgentSummarySection({
             }}
           >
             <ListItemIcon>
-              <Iconify icon="solar:document-text-linear" width={16} />
+              <Iconify icon="solar:document-text-linear" width={14} />
             </ListItemIcon>
             <ListItemText>{AGENT_SUMMARY_COPY.viewPrompt}</ListItemText>
           </MenuItem>
@@ -175,7 +175,7 @@ export default function AgentSummarySection({
             }}
           >
             <ListItemIcon>
-              <Iconify icon="solar:layers-minimalistic-linear" width={16} />
+              <Iconify icon="solar:layers-minimalistic-linear" width={14} />
             </ListItemIcon>
             <ListItemText>{AGENT_SUMMARY_COPY.manage}</ListItemText>
           </MenuItem>

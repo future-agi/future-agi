@@ -48,7 +48,7 @@ const columns = ({ setUpdateMetricData }) => {
           color="primary"
           size="small"
           fullWidth
-          startIcon={<Iconify icon="solar:pen-bold" width={16} />}
+          startIcon={<Iconify icon="solar:pen-bold" width={14} />}
           onClick={(e) => {
             e.stopPropagation();
             // trackEvent(Events.customMetricEditStart);
@@ -97,11 +97,11 @@ const CustomMetricTable = ({
           },
           height: "100%",
           "& .MuiDataGrid-columnHeaders": {
-            fontSize: "12px",
+            fontSize: "11px",
             padding: "8px",
           },
           "& .MuiDataGrid-cell": {
-            fontSize: "12px",
+            fontSize: "11px",
             padding: "8px",
           },
         }}

@@ -157,7 +157,7 @@ export default function ObserveHandoff({
       {environments.isError ? (
         <MenuItem onClick={() => environments.refetch()}>
           <ListItemIcon>
-            <Iconify icon="solar:refresh-linear" width={16} />
+            <Iconify icon="solar:refresh-linear" width={14} />
           </ListItemIcon>
           {`${HANDOFF_COPY.loadError} ${HANDOFF_COPY.retry}`}
         </MenuItem>
@@ -167,7 +167,7 @@ export default function ObserveHandoff({
         return (
           <MenuItem key={env.id} onClick={() => go(env.id)}>
             <ListItemIcon>
-              <Iconify icon="solar:test-tube-linear" width={16} />
+              <Iconify icon="solar:test-tube-linear" width={14} />
             </ListItemIcon>
             {caption ? (
               <Box sx={{ minWidth: 0 }}>

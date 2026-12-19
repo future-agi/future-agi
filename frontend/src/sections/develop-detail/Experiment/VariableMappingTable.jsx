@@ -320,7 +320,7 @@ const VariableMappingTable = ({
                     title={`{{${v}}}`}
                     sx={{
                       fontFamily: "monospace",
-                      fontSize: 12,
+                      fontSize: 11,
                       color: "text.primary",
                       maxWidth: "100%",
                     }}
@@ -442,12 +442,12 @@ const VariableMappingTable = ({
                           borderRadius: 0.5,
                           typography: "s3",
                           fontWeight: 500,
-                          lineHeight: "20px",
+                          lineHeight: "18px",
                           bgcolor: "action.hover",
                           color: "text.secondary",
                         }}
                       >
-                        <Iconify icon={kindIcon(media)} width={14} />
+                        <Iconify icon={kindIcon(media)} width={13} />
                         {media}
                       </Box>
                       <Typography typography="s3" color="text.disabled" noWrap>
@@ -521,7 +521,7 @@ const VariableMappingTable = ({
                 <Box sx={{ ...cell, justifyContent: "center" }}>
                   <Iconify
                     icon={ok && !rename ? "solar:check-circle-bold" : "solar:danger-triangle-bold"}
-                    width={16}
+                    width={14}
                     sx={{
                       color: ok && !rename ? "success.main" : "warning.main",
                     }}
@@ -534,7 +534,7 @@ const VariableMappingTable = ({
                   >
                     <Iconify
                       icon="solar:danger-triangle-bold"
-                      width={14}
+                      width={13}
                       sx={{ color: "warning.main", flexShrink: 0 }}
                     />
                     <Typography typography="s2" color="warning.dark">
@@ -576,7 +576,7 @@ const VariableMappingTable = ({
             >
               <Iconify
                 icon="solar:danger-triangle-bold"
-                width={14}
+                width={13}
                 sx={{ color: "warning.main", flexShrink: 0 }}
               />
               {w.letter ? (

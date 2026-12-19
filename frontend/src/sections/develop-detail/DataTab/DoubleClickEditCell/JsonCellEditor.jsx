@@ -344,7 +344,7 @@ const JsonCellEditor = forwardRef((props, ref) => {
           onChange={handleValueChange}
           valueTypes={[imageType]}
           sx={{
-            fontSize: "12px",
+            fontSize: "11px",
             "& .jv-edit-input": {
               border: "1px solid var(--border-default)",
               borderRadius: "4px",
@@ -369,8 +369,8 @@ const JsonCellEditor = forwardRef((props, ref) => {
               <Icon
                 icon="solar:check-linear"
                 style={{
-                  width: 16,
-                  height: 16,
+                  width: 14,
+                  height: 14,
                   color: "inherit",
                 }}
               />

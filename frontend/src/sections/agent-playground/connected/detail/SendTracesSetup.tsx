@@ -125,7 +125,7 @@ function CopyCommandBlock({
         startIcon={
           <Iconify
             icon={copied ? "solar:check-circle-linear" : "solar:copy-linear"}
-            width={14}
+            width={13}
           />
         }
         sx={{ flexShrink: 0, color: "text.secondary" }}
@@ -383,7 +383,7 @@ function DraftPullRequestRow({
       >
         <Iconify
           icon="solar:branching-paths-up-linear"
-          width={16}
+          width={14}
           sx={{ color: "text.primary", flexShrink: 0 }}
         />
         <Box sx={{ flex: 1, minWidth: 0 }}>
@@ -423,7 +423,7 @@ function DraftPullRequestRow({
             disabled={disabled || openPr.isPending}
             onClick={handleOpen}
             startIcon={
-              <Iconify icon="solar:branching-paths-up-linear" width={14} />
+              <Iconify icon="solar:branching-paths-up-linear" width={13} />
             }
             sx={{ flexShrink: 0 }}
           >
@@ -656,7 +656,7 @@ export default function SendTracesSetup({
       >
         <Iconify
           icon="solar:info-circle-linear"
-          width={14}
+          width={13}
           sx={{ color: "text.secondary", flexShrink: 0, mt: 0.25 }}
         />
         <Typography sx={{ typography: "s3", color: "text.secondary" }}>
@@ -690,7 +690,7 @@ export default function SendTracesSetup({
         >
           <Iconify
             icon="solar:magic-stick-3-linear"
-            width={16}
+            width={14}
             sx={{ color: "text.secondary", flexShrink: 0 }}
           />
           <Box sx={{ flex: 1, minWidth: 0 }}>
@@ -725,7 +725,7 @@ export default function SendTracesSetup({
                     ? "solar:check-circle-linear"
                     : "solar:copy-linear"
                 }
-                width={14}
+                width={13}
               />
             }
             sx={{ flexShrink: 0 }}
@@ -862,7 +862,7 @@ export default function SendTracesSetup({
                 ? "solar:alt-arrow-down-linear"
                 : "solar:alt-arrow-right-linear"
             }
-            width={14}
+            width={13}
             sx={{ color: "text.secondary", flexShrink: 0 }}
           />
           <Box sx={{ flex: 1, minWidth: 0 }}>

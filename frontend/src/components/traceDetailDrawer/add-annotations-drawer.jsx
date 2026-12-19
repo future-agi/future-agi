@@ -90,7 +90,7 @@ const AddAnnotationsDrawerChild = ({
         </Typography>
         <Box>
           <IconButton onClick={onClose}>
-            <Iconify icon="solar:close-linear" width={20} />
+            <Iconify icon="solar:close-linear" width={18} />
           </IconButton>
         </Box>
       </Box>
@@ -154,7 +154,7 @@ const AddAnnotationsDrawerChild = ({
                   <IconButton size="small" onClick={() => setEditLabel(item)}>
                     <SvgColor
                       src="/assets/icons/ic_edit.svg"
-                      sx={{ width: 20, height: 20 }}
+                      sx={{ width: 18, height: 18 }}
                     />
                   </IconButton>
                   <IconButton
@@ -163,7 +163,7 @@ const AddAnnotationsDrawerChild = ({
                   >
                     <SvgColor
                       src="/assets/icons/ic_delete.svg"
-                      sx={{ width: 20, height: 20 }}
+                      sx={{ width: 18, height: 18 }}
                     />
                   </IconButton>
                 </ListItem>

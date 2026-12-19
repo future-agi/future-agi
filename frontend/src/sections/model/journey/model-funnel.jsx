@@ -274,7 +274,7 @@ export default function ModelFunnel() {
                   handleRemoveInsight(index, "metrics", event)
                 }
               >
-                <Iconify icon="solar:close-linear" width={16} />
+                <Iconify icon="solar:close-linear" width={14} />
               </IconButton> */}
             </Section>
           ))}

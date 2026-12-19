@@ -70,7 +70,7 @@ const ProfilePopover = ({ anchorEl, open, onClose }) => {
               <Typography
                 variant="subtitle2"
                 sx={{
-                  fontSize: "12px",
+                  fontSize: "11px",
                   fontWeight: 500,
                   color: "text.primary",
                   letterSpacing: "-0.2px",
@@ -90,7 +90,7 @@ const ProfilePopover = ({ anchorEl, open, onClose }) => {
               <Typography
                 variant="subtitle2"
                 sx={{
-                  fontSize: "12px",
+                  fontSize: "11px",
                   fontWeight: 400,
                   color: "text.secondary",
                   letterSpacing: "-0.2px",
@@ -113,15 +113,15 @@ const ProfilePopover = ({ anchorEl, open, onClose }) => {
                 <SvgColor
                   src="/assets/icons/settings/userManagement.svg"
                   sx={{
-                    width: 20,
-                    height: 20,
+                    width: 18,
+                    height: 18,
                   }}
                 />
               </ListItemIcon>
               <ListItemText
                 primary="Administration"
                 primaryTypographyProps={{
-                  fontSize: "12px",
+                  fontSize: "11px",
                   fontWeight: 400,
                   paddingLeft: 0.4,
                   color: "text.primary",
@@ -145,15 +145,15 @@ const ProfilePopover = ({ anchorEl, open, onClose }) => {
               <SvgColor
                 src="/assets/icons/settings/Profile.svg"
                 sx={{
-                  width: 20,
-                  height: 20,
+                  width: 18,
+                  height: 18,
                 }}
               />
             </ListItemIcon>
             <ListItemText
               primary="Profile"
               primaryTypographyProps={{
-                fontSize: "12px",
+                fontSize: "11px",
                 fontWeight: 400,
                 paddingLeft: 0.4,
                 color: "text.primary",
@@ -183,7 +183,7 @@ const ProfilePopover = ({ anchorEl, open, onClose }) => {
                 <ListItemText
                   primary="API Keys"
                   primaryTypographyProps={{
-                    fontSize: "12px",
+                    fontSize: "11px",
                     fontWeight: 500,
                     paddingLeft: 0.4,
                     color: "grey",
@@ -204,15 +204,15 @@ const ProfilePopover = ({ anchorEl, open, onClose }) => {
                     icon="solar:dollar-minimalistic-linear"
                     sx={{
                       color: "text.primary",
-                      width: 20,
-                      height: 20,
+                      width: 18,
+                      height: 18,
                     }}
                   />
                 </ListItemIcon>
                 <ListItemText
                   primary="Manage Plans"
                   primaryTypographyProps={{
-                    fontSize: "12px",
+                    fontSize: "11px",
                     fontWeight: 400,
                     paddingLeft: 0.4,
                     color: "text.primary",
@@ -234,8 +234,8 @@ const ProfilePopover = ({ anchorEl, open, onClose }) => {
               <Iconify
                 icon="solar:logout-linear"
                 sx={{
-                  width: 20,
-                  height: 20,
+                  width: 18,
+                  height: 18,
                   color: "status.danger.fg",
                 }}
               />
@@ -243,7 +243,7 @@ const ProfilePopover = ({ anchorEl, open, onClose }) => {
             <ListItemText
               primary="Log out"
               primaryTypographyProps={{
-                fontSize: "12px",
+                fontSize: "11px",
                 fontWeight: 400,
                 color: "status.danger.fg",
               }}

@@ -132,7 +132,7 @@ export default function IntegrationCard({ connection }) {
           {isActionOnly && connection.status === "active" ? (
             <RunStatusBadge
               status="connected"
-              icon={<Iconify icon="solar:check-circle-bold" width={14} />}
+              icon={<Iconify icon="solar:check-circle-bold" width={13} />}
             />
           ) : (
             <StatusBadge status={connection.status} />

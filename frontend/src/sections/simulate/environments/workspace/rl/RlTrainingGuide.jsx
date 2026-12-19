@@ -261,7 +261,7 @@ export default function RlTrainingGuide({
       >
         <Iconify
           icon="solar:lock-keyhole-linear"
-          width={16}
+          width={14}
           sx={{ color: "text.secondary", mt: 0.25, flexShrink: 0 }}
         />
         <Box sx={{ flex: 1, minWidth: 0 }}>
@@ -337,7 +337,7 @@ export default function RlTrainingGuide({
                     lockVersion.isPending ? (
                       <CircularProgress size={12} color="inherit" />
                     ) : (
-                      <Iconify icon="solar:lock-keyhole-linear" width={14} />
+                      <Iconify icon="solar:lock-keyhole-linear" width={13} />
                     )
                   }
                   sx={{ flexShrink: 0 }}
@@ -543,7 +543,7 @@ function WaysToTrain({ support, outsideOff }) {
             {WAYS.unplayable(unplayable.length)}
             <Iconify
               icon="solar:alt-arrow-down-linear"
-              width={14}
+              width={13}
               sx={{
                 transform: open ? "rotate(180deg)" : "none",
                 transition: (theme) => theme.transitions.create("transform"),

@@ -25,7 +25,7 @@ export default function EpochIssueIcon({ status }) {
           color: statusColors(theme, mark.role).solid,
         }}
       >
-        <Iconify icon={mark.icon} width={14} />
+        <Iconify icon={mark.icon} width={13} />
       </Box>
     </Tooltip>
   );

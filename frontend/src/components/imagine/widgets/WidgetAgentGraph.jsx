@@ -22,7 +22,7 @@ export default function WidgetAgentGraph({ config, traceData }) {
           justifyContent: "center",
         }}
       >
-        <Typography variant="body2" color="text.disabled" fontSize={12}>
+        <Typography variant="body2" color="text.disabled" fontSize={11}>
           No agent graph data available
         </Typography>
       </Box>

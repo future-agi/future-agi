@@ -228,7 +228,7 @@ export default function DerivingAnimation({ label, source, world = null, failed 
                 bgcolor: "status.danger.bg",
               }}
             >
-              <Iconify icon="solar:close-circle-bold" width={20} sx={{ color: "status.danger.fg" }} />
+              <Iconify icon="solar:close-circle-bold" width={18} sx={{ color: "status.danger.fg" }} />
             </Box>
           </>
         ) : (
@@ -297,7 +297,7 @@ export default function DerivingAnimation({ label, source, world = null, failed 
           >
             <Iconify
               icon={failed ? "solar:danger-triangle-bold" : "solar:box-linear"}
-              width={12}
+              width={11}
               sx={{ color: failed ? "status.danger.fg" : "text.secondary" }}
             />
             <Typography sx={{ typography: "s3", color: "text.secondary", fontWeight: 500 }}>

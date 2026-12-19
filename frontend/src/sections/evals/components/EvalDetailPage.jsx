@@ -1385,7 +1385,7 @@ const EvalDetailPage = () => {
                 px: 1,
                 py: 0.25,
                 borderRadius: "4px",
-                fontSize: "12px",
+                fontSize: "11px",
                 fontWeight: 600,
                 backgroundColor: "status.warning.bg",
                 color: "status.warning.fg",
@@ -1399,7 +1399,7 @@ const EvalDetailPage = () => {
               px: 1,
               py: 0.25,
               borderRadius: "4px",
-              fontSize: "12px",
+              fontSize: "11px",
               fontWeight: 600,
               backgroundColor: `status.${typeRole}.bg`,
               color: `status.${typeRole}.fg`,
@@ -1443,7 +1443,7 @@ const EvalDetailPage = () => {
                 aria-label="More actions"
                 onClick={(e) => setMenuAnchor(e.currentTarget)}
               >
-                <Iconify icon="solar:menu-dots-bold" width={20} />
+                <Iconify icon="solar:menu-dots-bold" width={18} />
               </IconButton>
               <Menu
                 anchorEl={menuAnchor}
@@ -1483,7 +1483,7 @@ const EvalDetailPage = () => {
                       });
                     }}
                   >
-                    <Iconify icon="solar:copy-bold" width={16} sx={{ mr: 1 }} />{" "}
+                    <Iconify icon="solar:copy-bold" width={14} sx={{ mr: 1 }} />{" "}
                     Duplicate
                   </MenuItem>
                 </CustomTooltip>
@@ -1501,7 +1501,7 @@ const EvalDetailPage = () => {
                   >
                     <Iconify
                       icon="solar:trash-bin-trash-bold"
-                      width={16}
+                      width={14}
                       sx={{ mr: 1 }}
                     />{" "}
                     Delete
@@ -1602,12 +1602,12 @@ const EvalDetailPage = () => {
                     >
                       <Iconify
                         icon="solar:eye-bold"
-                        width={16}
+                        width={14}
                         sx={{ color: "primary.main", flexShrink: 0 }}
                       />
                       <Typography
                         variant="caption"
-                        sx={{ flex: 1, fontSize: "12px" }}
+                        sx={{ flex: 1, fontSize: "11px" }}
                       >
                         Viewing{" "}
                         <strong>V{viewingVersion.version_number}</strong>{" "}
@@ -2042,7 +2042,7 @@ const EvalDetailPage = () => {
                         }) => (
                           <Chip
                             key={key}
-                            icon={<Iconify icon={icon} width={14} />}
+                            icon={<Iconify icon={icon} width={13} />}
                             label={label}
                             size="small"
                             variant={selected ? "filled" : "outlined"}
@@ -2199,7 +2199,7 @@ const EvalDetailPage = () => {
                     <Typography
                       variant="caption"
                       color="status.danger.fg"
-                      sx={{ mr: "auto", fontSize: "12px", maxWidth: 300 }}
+                      sx={{ mr: "auto", fontSize: "11px", maxWidth: 300 }}
                       noWrap
                     >
                       {testError}
@@ -2216,13 +2216,13 @@ const EvalDetailPage = () => {
                     >
                       <Iconify
                         icon="solar:check-circle-bold"
-                        width={16}
+                        width={14}
                         sx={{ color: "status.success.fg" }}
                       />
                       <Typography
                         variant="caption"
                         color="status.success.fg"
-                        sx={{ fontSize: "12px" }}
+                        sx={{ fontSize: "11px" }}
                       >
                         {testRanWorkingCopy
                           ? "Test completed (working copy)"
@@ -2261,7 +2261,7 @@ const EvalDetailPage = () => {
                           ) : (
                             <Iconify
                               icon="solar:play-circle-linear"
-                              width={16}
+                              width={14}
                             />
                           )
                         }
@@ -2301,7 +2301,7 @@ const EvalDetailPage = () => {
                             ) : (
                               <Iconify
                                 icon="solar:diskette-linear"
-                                width={16}
+                                width={14}
                               />
                             )
                           }
@@ -2337,7 +2337,7 @@ const EvalDetailPage = () => {
                             ) : (
                               <Iconify
                                 icon="solar:diskette-linear"
-                                width={16}
+                                width={14}
                               />
                             )
                           }

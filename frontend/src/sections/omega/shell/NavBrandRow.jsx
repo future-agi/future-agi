@@ -21,7 +21,7 @@ export default function NavBrandRow({ showCollapse = true }) {
       direction="row"
       alignItems="center"
       justifyContent="space-between"
-      sx={{ mb: "4px", pr: "4px", columnGap: "8px" }}
+      sx={{ flex: 1, minWidth: 0, pr: "4px", columnGap: "8px" }}
       data-testid="omega-nav-brand-row"
     >
       <ProductSwitcher />
@@ -43,7 +43,7 @@ export default function NavBrandRow({ showCollapse = true }) {
           >
             {/* A sidebar panel with an arrow: it reads as "sidebar", not "back". */}
             <SvgColor
-              sx={{ height: "18px", width: "18px" }}
+              sx={{ height: "16px", width: "16px" }}
               src="/assets/icons/navbar/ic_nav_toggle.svg"
             />
           </IconButton>

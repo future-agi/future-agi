@@ -133,7 +133,7 @@ export const TargetCell = (params) => {
     <Cell gap={0.5}>
       <Iconify
         icon={TARGET_ICON[data.target_type] ?? "solar:question-circle-linear"}
-        width={16}
+        width={14}
         sx={{ color: "text.secondary", flexShrink: 0 }}
       />
       <Text>{TARGET_LABEL[data.target_type] ?? data.target_type}</Text>
@@ -432,7 +432,7 @@ export const ErrorsCell = (params) => {
             color: "common.white",
             typography: "s3",
             fontWeight: 600,
-            lineHeight: "18px",
+            lineHeight: "16px",
           }}
         >
           {count}
@@ -579,11 +579,11 @@ export const CreatedByCell = (params) => {
         sx={{
           width: 20,
           height: 20,
-          fontSize: 11,
+          fontSize: 10,
         }}
       >
         {ci ? (
-          <Iconify icon="solar:bot-linear" width={13} />
+          <Iconify icon="solar:bot-linear" width={12} />
         ) : (
           who.name
             .split(" ")
@@ -718,7 +718,7 @@ export const IterationNameCell = (params) => {
         {!isRoot ? (
           <Iconify
             icon="solar:map-arrow-right-linear"
-            width={14}
+            width={13}
             sx={{ color: "text.disabled", mr: 0.5, flexShrink: 0 }}
           />
         ) : null}
@@ -757,7 +757,7 @@ export const IterationNameCell = (params) => {
           >
             <Iconify
               icon="solar:alt-arrow-right-linear"
-              width={16}
+              width={14}
               sx={{
                 transition: "transform 120ms",
                 transform: open ? "rotate(90deg)" : "none",

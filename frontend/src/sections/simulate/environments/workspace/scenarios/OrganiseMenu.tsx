@@ -71,7 +71,7 @@ export default function OrganiseMenu({
       {onSuite && (
         <MenuItem onClick={runAndClose(onSuite)}>
           <ListItemIcon>
-            <Iconify icon="solar:folder-linear" width={14} />
+            <Iconify icon="solar:folder-linear" width={13} />
           </ListItemIcon>
           <ListItemText primary="Add to suite…" />
         </MenuItem>
@@ -80,7 +80,7 @@ export default function OrganiseMenu({
       {onTag && (
         <MenuItem onClick={runAndClose(onTag)}>
           <ListItemIcon>
-            <Iconify icon="solar:tag-linear" width={14} />
+            <Iconify icon="solar:tag-linear" width={13} />
           </ListItemIcon>
           <ListItemText primary="Tag…" />
         </MenuItem>
@@ -93,7 +93,7 @@ export default function OrganiseMenu({
           onClick={runAndClose(onValidate)}
         >
           <ListItemIcon>
-            <Iconify icon="solar:check-circle-linear" width={14} />
+            <Iconify icon="solar:check-circle-linear" width={13} />
           </ListItemIcon>
           <ListItemText
             primary="Validate"
@@ -110,7 +110,7 @@ export default function OrganiseMenu({
       {onPromote && (
         <MenuItem onClick={runAndClose(onPromote)}>
           <ListItemIcon>
-            <Iconify icon="solar:lock-keyhole-minimalistic-linear" width={14} />
+            <Iconify icon="solar:lock-keyhole-minimalistic-linear" width={13} />
           </ListItemIcon>
           <ListItemText primary="Promote to regression" />
         </MenuItem>
@@ -119,7 +119,7 @@ export default function OrganiseMenu({
       {onArchive && (
         <MenuItem onClick={runAndClose(onArchive)}>
           <ListItemIcon>
-            <Iconify icon="solar:archive-linear" width={14} />
+            <Iconify icon="solar:archive-linear" width={13} />
           </ListItemIcon>
           <ListItemText primary="Archive" />
         </MenuItem>

@@ -25,7 +25,7 @@ const RerunScopeField = ({
 }) =>
   rerunScopeSupported(definition) ? (
     <Stack gap={0.5} sx={{ mt: 1 }}>
-      <Typography fontWeight={700} fontSize="12px" color="text.secondary">
+      <Typography fontWeight={700} fontSize="11px" color="text.secondary">
         On save
       </Typography>
       <RadioGroup
@@ -46,7 +46,7 @@ const RerunScopeField = ({
     </Stack>
   ) : (
     <Stack gap={0.5} sx={{ mt: 1 }} data-testid="rerun-scope-line">
-      <Typography fontWeight={700} fontSize="12px" color="text.secondary">
+      <Typography fontWeight={700} fontSize="11px" color="text.secondary">
         On save
       </Typography>
       <Typography typography="s2" color="text.secondary">

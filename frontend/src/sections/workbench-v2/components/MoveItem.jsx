@@ -92,8 +92,8 @@ const MoveItem = ({ id, open, onClose, name, folderId }) => {
         </Typography>
         <Typography
           color="text.primary"
-          fontSize={12}
-          lineHeight="20px"
+          fontSize={11}
+          lineHeight="18px"
           fontWeight={"fontWeightMedium"}
         >
           {currentFolder?.label}

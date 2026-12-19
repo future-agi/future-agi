@@ -98,7 +98,7 @@ const ReplayTraces = ({ gridApi }) => {
             color={selectAll || toggledNodes.length > 0 ? "primary" : "inherit"}
             startIcon={
               <SvgColor
-                width="16px"
+                width="14px"
                 sx={{
                   color:
                     selectAll || toggledNodes.length > 0

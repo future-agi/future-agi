@@ -348,8 +348,8 @@ const DevelopDataRightSection = ({ hideScenarioFeatures = false }) => {
           disabled={writeOff}
           aria-haspopup="dialog"
           data-testid="add-rows-button"
-          startIcon={<Iconify icon="solar:add-linear" width={16} />}
-          endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={16} />}
+          startIcon={<Iconify icon="solar:add-linear" width={14} />}
+          endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
           onClick={() => {
             trackEvent(Events.addRowsClicked, { [PropertyName.id]: dataset });
             setAddRowDrawerOpen(true);
@@ -566,7 +566,7 @@ const DevelopDataRightSection = ({ hideScenarioFeatures = false }) => {
                     disabled={downloadAction.disabled}
                     onClick={downloadAction.run}
                     startIcon={
-                      <Iconify icon="solar:download-linear" width={16} />
+                      <Iconify icon="solar:download-linear" width={14} />
                     }
                     data-testid="selection-download-all-rows"
                   >

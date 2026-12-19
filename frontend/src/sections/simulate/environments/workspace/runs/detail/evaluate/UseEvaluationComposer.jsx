@@ -69,7 +69,7 @@ const headSx = {
 const groupSx = {
   typography: "s3",
   color: "text.tertiary",
-  lineHeight: "28px",
+  lineHeight: "25px",
 };
 
 /**

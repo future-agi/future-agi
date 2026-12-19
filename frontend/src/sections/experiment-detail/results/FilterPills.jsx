@@ -63,12 +63,12 @@ const FilterPills = ({
             icon={
               <Iconify
                 icon={PILL_ICON[pill.type] ?? "solar:filter-linear"}
-                width={14}
+                width={13}
               />
             }
             label={label}
             onDelete={() => onRemove(pill)}
-            deleteIcon={<Iconify icon="solar:close-linear" width={14} />}
+            deleteIcon={<Iconify icon="solar:close-linear" width={13} />}
             sx={{
               typography: "s2",
               bgcolor: (t) => `${t.palette.primary.main}14`,

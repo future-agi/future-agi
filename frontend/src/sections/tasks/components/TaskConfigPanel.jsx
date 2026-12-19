@@ -75,7 +75,7 @@ const SectionHeader = ({ title, subtitle, action }) => (
         variant="subtitle2"
         fontWeight={600}
         component="h2"
-        sx={{ fontSize: "12px" }}
+        sx={{ fontSize: "11px" }}
       >
         {title}
       </Typography>
@@ -83,7 +83,7 @@ const SectionHeader = ({ title, subtitle, action }) => (
         <Typography
           variant="caption"
           color="text.secondary"
-          sx={{ fontSize: "12px", display: "block", mt: 0.25 }}
+          sx={{ fontSize: "11px", display: "block", mt: 0.25 }}
         >
           {subtitle}
         </Typography>
@@ -170,14 +170,14 @@ const ConfiguredEvalCard = ({ evalItem, onEdit, onRemove }) => {
         >
           <Iconify
             icon={typeMeta.icon}
-            width={14}
+            width={13}
             sx={{ color: "text.secondary", flexShrink: 0 }}
           />
           <Typography
             variant="body2"
             fontWeight={500}
             noWrap
-            sx={{ fontSize: "12px" }}
+            sx={{ fontSize: "11px" }}
           >
             {name}
           </Typography>
@@ -228,7 +228,7 @@ const ConfiguredEvalCard = ({ evalItem, onEdit, onRemove }) => {
             sx={{
               display: "block",
               mt: 0.5,
-              fontSize: "12px",
+              fontSize: "11px",
               color: "error.main",
             }}
           >
@@ -270,7 +270,7 @@ const ConfiguredEvalCard = ({ evalItem, onEdit, onRemove }) => {
               onClick={onEdit}
               sx={{ p: 0.25, color: "text.secondary" }}
             >
-              <Iconify icon="solar:pen-2-linear" width={16} />
+              <Iconify icon="solar:pen-2-linear" width={14} />
             </IconButton>
           </Tooltip>
         )}
@@ -280,7 +280,7 @@ const ConfiguredEvalCard = ({ evalItem, onEdit, onRemove }) => {
             onClick={onRemove}
             sx={{ p: 0.25, color: "text.secondary" }}
           >
-            <Iconify icon="solar:close-linear" width={16} />
+            <Iconify icon="solar:close-linear" width={14} />
           </IconButton>
         </Tooltip>
       </Box>
@@ -710,7 +710,7 @@ const TaskConfigPanel = ({
                     <Typography
                       variant="caption"
                       color="text.secondary"
-                      sx={{ fontSize: "12px", display: "block", mb: 0.75 }}
+                      sx={{ fontSize: "11px", display: "block", mb: 0.75 }}
                     >
                       Run evaluations on
                     </Typography>
@@ -735,7 +735,7 @@ const TaskConfigPanel = ({
                                 gap: 0.5,
                               }}
                             >
-                              <Iconify icon={t.icon} width={14} />
+                              <Iconify icon={t.icon} width={13} />
                               {t.label}
                             </Box>
                           }
@@ -753,7 +753,7 @@ const TaskConfigPanel = ({
               <Typography
                 variant="caption"
                 color="text.secondary"
-                sx={{ fontSize: "12px", display: "block", fontStyle: "italic" }}
+                sx={{ fontSize: "11px", display: "block", fontStyle: "italic" }}
               >
                 {isDatasetSource
                   ? "Select a dataset to configure evaluations."
@@ -797,7 +797,7 @@ const TaskConfigPanel = ({
                       disabled={!isSourceReady}
                       ref={addEvaluationButtonRef}
                       onClick={handleAddEval}
-                      startIcon={<Iconify icon="solar:add-linear" width={14} />}
+                      startIcon={<Iconify icon="solar:add-linear" width={13} />}
                     >
                       Add evaluation
                     </Button>
@@ -830,7 +830,7 @@ const TaskConfigPanel = ({
                     <Typography
                       variant="body2"
                       color="text.disabled"
-                      sx={{ fontSize: "12px" }}
+                      sx={{ fontSize: "11px" }}
                     >
                       No evaluations added yet
                     </Typography>

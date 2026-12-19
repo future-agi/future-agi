@@ -82,7 +82,7 @@ export default function CancelBuildControl({
           color="error"
           disabled={!canEdit || cancel.isPending}
           onClick={() => setConfirming(true)}
-          startIcon={<Iconify icon="solar:close-circle-linear" width={15} />}
+          startIcon={<Iconify icon="solar:close-circle-linear" width={14} />}
           sx={{ typography: "s2" }}
         >
           {cancel.isPending ? "Canceling…" : copy.button}

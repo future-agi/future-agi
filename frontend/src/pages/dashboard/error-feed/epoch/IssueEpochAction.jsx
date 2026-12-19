@@ -45,7 +45,7 @@ export default function IssueEpochAction({
         color="primary"
         component={RouterLink}
         href={epochHref(fix)}
-        endIcon={<Iconify icon="solar:arrow-right-linear" width={14} />}
+        endIcon={<Iconify icon="solar:arrow-right-linear" width={13} />}
       >
         {action.label}
       </Button>
@@ -61,7 +61,7 @@ export default function IssueEpochAction({
           variant="contained"
           color="primary"
           startIcon={
-            <Iconify icon="solar:link-minimalistic-2-linear" width={14} />
+            <Iconify icon="solar:link-minimalistic-2-linear" width={13} />
           }
           onClick={() => setLinking(true)}
           data-testid="issue-link-agent"
@@ -86,7 +86,7 @@ export default function IssueEpochAction({
       size="small"
       variant="contained"
       color="primary"
-      startIcon={<Iconify icon="solar:magic-stick-3-linear" width={14} />}
+      startIcon={<Iconify icon="solar:magic-stick-3-linear" width={13} />}
       onClick={onOpenDrawer}
       data-testid="issue-run-epoch"
     >

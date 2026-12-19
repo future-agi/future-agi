@@ -85,7 +85,7 @@ function ReopenedBannerContent({
     >
       <Iconify
         icon="solar:restart-linear"
-        width={16}
+        width={14}
         aria-hidden="true"
         sx={{ color: "status.danger.fg", flexShrink: 0 }}
       />
@@ -104,7 +104,7 @@ function ReopenedBannerContent({
           size="small"
           variant="contained"
           color="primary"
-          startIcon={<Iconify icon="solar:magic-stick-3-linear" width={14} />}
+          startIcon={<Iconify icon="solar:magic-stick-3-linear" width={13} />}
           onClick={onFixAgain}
           data-testid="reopened-fix-again"
           sx={{ flexShrink: 0 }}

@@ -372,7 +372,7 @@ export default function BulkSuitePopover({
                   ? "solar:check-circle-linear"
                   : "solar:code-linear"
               }
-              width={14}
+              width={13}
             />
           }
           onClick={() => void handleCopyCommand()}

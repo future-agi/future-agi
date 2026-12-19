@@ -734,7 +734,7 @@ const PlaygroundRunner = ({
             helperText={
               jsonError || 'An object, for example {"query": "refund"}.'
             }
-            InputProps={{ sx: { fontFamily: GATEWAY_MONO, fontSize: 12 } }}
+            InputProps={{ sx: { fontFamily: GATEWAY_MONO, fontSize: 11 } }}
           />
         ) : (
           fields.map((field) => (

@@ -62,7 +62,7 @@ export default function CustomAnalyticsRangeDialog({
     >
       <DialogTitle
         id="custom-analytics-title"
-        sx={{ fontSize: 16, fontWeight: 600 }}
+        sx={{ fontSize: 14, fontWeight: 600 }}
       >
         Custom interval
       </DialogTitle>

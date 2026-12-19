@@ -15,7 +15,7 @@ const ICON = {
 const StateIcon = ({ state }) => (
   <Iconify
     icon={ICON[state][0]}
-    width={14}
+    width={13}
     sx={{ color: ICON[state][1], flexShrink: 0 }}
   />
 );
@@ -206,7 +206,7 @@ export default function DesignBuildView({
             bgcolor: bg,
           }}
         >
-          <Iconify icon={icon} width={16} sx={{ color, flexShrink: 0 }} />
+          <Iconify icon={icon} width={14} sx={{ color, flexShrink: 0 }} />
           <Typography sx={{ typography: "s1", color: "text.primary", flex: 1 }}>
             {problem
               ? problem.text

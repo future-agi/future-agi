@@ -157,7 +157,7 @@ export default function EditDrawer({
             </Typography>
           </Box>
           <IconButton aria-label="Close" onClick={onClose} size="small">
-            <Iconify icon="solar:close-linear" width={18} />
+            <Iconify icon="solar:close-linear" width={16} />
           </IconButton>
         </Stack>
         <Box sx={{ flex: 1, overflowY: "auto", px: 2.5, py: 2.5 }}>

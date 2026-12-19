@@ -180,7 +180,7 @@ export default function EnvironmentFilters({
             <InputAdornment position="start">
               <Iconify
                 icon="solar:magnifer-linear"
-                width={16}
+                width={14}
                 sx={{ color: "text.subtitle" }}
               />
             </InputAdornment>

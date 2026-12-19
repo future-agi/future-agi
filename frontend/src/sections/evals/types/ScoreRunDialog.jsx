@@ -149,7 +149,7 @@ export default function ScoreRunDialog({
       fullWidth
       data-testid="score-run-dialog"
     >
-      <DialogTitle sx={{ fontSize: 16 }}>Score a run with {name}</DialogTitle>
+      <DialogTitle sx={{ fontSize: 14 }}>Score a run with {name}</DialogTitle>
       <DialogContent>
         <Stack spacing={1.5} sx={{ pt: 1 }}>
           <TextField

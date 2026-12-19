@@ -29,7 +29,7 @@ export default function WidgetRadarChart({ config }) {
     legend: {
       show: series.length > 1,
       position: "bottom",
-      fontSize: "12px",
+      fontSize: "11px",
     },
   };
 

@@ -51,7 +51,7 @@ const CustomTraceHeaderRenderer = ({
     column?.colDef?.context?.sourceColumn?.target_type;
 
   const textStyle = {
-    fontSize: "12px",
+    fontSize: "11px",
     color: theme.palette.text.primary,
     fontWeight: 500,
     lineHeight: 1.4,

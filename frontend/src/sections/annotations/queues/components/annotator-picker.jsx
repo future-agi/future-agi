@@ -155,7 +155,7 @@ export default function AnnotatorPicker({
             <InputAdornment position="start">
               <Iconify
                 icon="solar:magnifier-linear"
-                sx={{ color: "text.disabled", width: 16, height: 16 }}
+                sx={{ color: "text.disabled", width: 14, height: 14 }}
               />
             </InputAdornment>
           ),
@@ -223,7 +223,7 @@ export default function AnnotatorPicker({
                 sx={{ p: 0.5 }}
               />
               <Box sx={{ minWidth: 0, flex: 1 }}>
-                <Typography noWrap sx={{ fontSize: 12, fontWeight: 500 }}>
+                <Typography noWrap sx={{ fontSize: 11, fontWeight: 500 }}>
                   {m.name || "Unnamed"}
                   {isCreator && (
                     <Typography
@@ -288,7 +288,7 @@ export default function AnnotatorPicker({
                     sx={{
                       m: 0,
                       "& .MuiFormControlLabel-label": {
-                        fontSize: 12,
+                        fontSize: 11,
                         color: roleLabelColor,
                         // MUI draws a disabled label (a locked role, such as
                         // the creator's Manager) in text.disabled, about

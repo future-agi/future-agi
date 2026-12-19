@@ -283,7 +283,7 @@ export function TestEndpointPanel({
                 bgcolor: "background.neutral",
                 color: "text.primary",
                 fontFamily: MONO,
-                fontSize: 11,
+                fontSize: 10,
                 overflowX: "auto",
                 maxHeight: 200,
               }}
@@ -523,7 +523,7 @@ export function DeploymentOverviewMetrics({ deployment, healthProbe = null }) {
         <Typography
           typography="s3"
           color="text.primary"
-          sx={{ fontFamily: MONO, fontSize: 12, fontVariantNumeric: "tabular-nums" }}
+          sx={{ fontFamily: MONO, fontSize: 11, fontVariantNumeric: "tabular-nums" }}
         >
           {capacityRateSummary(scaling)}
         </Typography>
@@ -640,14 +640,14 @@ export function DeploymentLiveLogs({ deployment }) {
           bgcolor: "background.neutral",
           color: "text.primary",
           fontFamily: MONO,
-          fontSize: 12,
+          fontSize: 11,
           display: "flex",
           flexDirection: "column",
           gap: 0.75,
         }}
       >
         {logs.length === 0 ? (
-          <Typography sx={{ fontFamily: MONO, fontSize: 12, color: "text.secondary" }}>
+          <Typography sx={{ fontFamily: MONO, fontSize: 11, color: "text.secondary" }}>
             No matching log entries. Use Test Endpoint to generate live invocations.
           </Typography>
         ) : (
@@ -658,7 +658,7 @@ export function DeploymentLiveLogs({ deployment }) {
             >
               <Typography
                 component="span"
-                sx={{ fontFamily: MONO, fontSize: 11, color: "text.tertiary", flexShrink: 0 }}
+                sx={{ fontFamily: MONO, fontSize: 10, color: "text.tertiary", flexShrink: 0 }}
               >
                 {entry.ts ? new Date(entry.ts).toLocaleTimeString() : "--:--:--"}
               </Typography>
@@ -666,7 +666,7 @@ export function DeploymentLiveLogs({ deployment }) {
                 component="span"
                 sx={{
                   fontFamily: MONO,
-                  fontSize: 11,
+                  fontSize: 10,
                   width: 44,
                   flexShrink: 0,
                   color:
@@ -682,14 +682,14 @@ export function DeploymentLiveLogs({ deployment }) {
               {entry.revision && (
                 <Typography
                   component="span"
-                  sx={{ fontFamily: MONO, fontSize: 11, color: "status.info.fg", flexShrink: 0 }}
+                  sx={{ fontFamily: MONO, fontSize: 10, color: "status.info.fg", flexShrink: 0 }}
                 >
                   [{entry.revision}]
                 </Typography>
               )}
               <Typography
                 component="span"
-                sx={{ fontFamily: MONO, fontSize: 12, color: "text.primary", wordBreak: "break-word" }}
+                sx={{ fontFamily: MONO, fontSize: 11, color: "text.primary", wordBreak: "break-word" }}
               >
                 {entry.message}
               </Typography>
@@ -762,7 +762,7 @@ export function DeploymentRevisionsPane({ deployment }) {
                       label={isLive ? `Live · ${rev.trafficPct ?? 100}%` : rev.status || "archived"}
                     />
                   </TableCell>
-                  <TableCell sx={{ fontFamily: MONO, fontSize: 12, color: "text.secondary" }}>
+                  <TableCell sx={{ fontFamily: MONO, fontSize: 11, color: "text.secondary" }}>
                     {rev.commit || "—"}
                   </TableCell>
                   <TableCell>
@@ -1181,7 +1181,7 @@ export function DeploymentTracesPane({ deployment }) {
                     data-testid={`trace-row-${idx}`}
                     hover
                   >
-                    <TableCell sx={{ fontFamily: MONO, fontSize: 12, whiteSpace: "nowrap" }}>
+                    <TableCell sx={{ fontFamily: MONO, fontSize: 11, whiteSpace: "nowrap" }}>
                       {formatTraceTimestamp(trace.timestamp)}
                     </TableCell>
                     <TableCell>
@@ -1194,7 +1194,7 @@ export function DeploymentTracesPane({ deployment }) {
                       />
                     </TableCell>
                     <TableCell
-                      sx={{ fontFamily: MONO, fontSize: 12 }}
+                      sx={{ fontFamily: MONO, fontSize: 11 }}
                       data-testid={`trace-revision-${idx}`}
                     >
                       {trace.revision ?? "—"}
@@ -1202,14 +1202,14 @@ export function DeploymentTracesPane({ deployment }) {
                     <TableCell
                       sx={{
                         fontFamily: MONO,
-                        fontSize: 12,
+                        fontSize: 11,
                         fontVariantNumeric: "tabular-nums",
                         whiteSpace: "nowrap",
                       }}
                     >
                       {formatTraceLatency(trace.latencyMs)}
                     </TableCell>
-                    <TableCell sx={{ fontFamily: MONO, fontSize: 12 }}>
+                    <TableCell sx={{ fontFamily: MONO, fontSize: 11 }}>
                       {traceHref ? (
                         <Link
                           component={RouterLink}

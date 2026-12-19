@@ -209,7 +209,7 @@ function FooterRow({ icon, title, note }) {
     >
       <Iconify
         icon={icon}
-        width={16}
+        width={14}
         sx={{ color: "text.tertiary", flexShrink: 0, mt: "1px" }}
       />
       <Box minWidth={0}>

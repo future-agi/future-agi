@@ -85,7 +85,7 @@ function CopyId({ id }) {
       aria-label="Copy agent id"
       onClick={() => navigator.clipboard?.writeText(id)}
     >
-      <Iconify icon="solar:copy-linear" width={16} />
+      <Iconify icon="solar:copy-linear" width={14} />
     </IconButton>
   );
 }

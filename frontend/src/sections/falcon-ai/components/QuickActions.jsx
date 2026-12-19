@@ -84,13 +84,13 @@ export default function QuickActions({ onAction }) {
         >
           <Iconify
             icon={action.icon}
-            width={16}
+            width={14}
             sx={{ color: "text.disabled", flexShrink: 0 }}
           />
           <Typography
             variant="body2"
             sx={{
-              fontSize: 12,
+              fontSize: 11,
               color: "text.secondary",
               whiteSpace: "nowrap",
             }}

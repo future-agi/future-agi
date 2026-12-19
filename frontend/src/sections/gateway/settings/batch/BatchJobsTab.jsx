@@ -288,7 +288,7 @@ const BatchJobsView = ({
                 <Button
                   variant="contained"
                   color="primary"
-                  startIcon={<Iconify icon="solar:add-circle-linear" width={16} />}
+                  startIcon={<Iconify icon="solar:add-circle-linear" width={14} />}
                   onClick={() => setSubmitOpen(true)}
                   disabled={!canEdit || !submissionAvailable}
                   aria-describedby={
@@ -519,7 +519,7 @@ const BatchJobsView = ({
                 sx={{
                   "& .MuiInputBase-input": {
                     fontFamily: GATEWAY_MONO,
-                    fontSize: "12px",
+                    fontSize: "11px",
                   },
                 }}
               />
@@ -698,7 +698,7 @@ const BatchJobCardActions = ({
         size="medium"
         onClick={(event) => setAnchor(event.currentTarget)}
       >
-        <Iconify icon="solar:menu-dots-bold" width={18} />
+        <Iconify icon="solar:menu-dots-bold" width={16} />
       </IconButton>
       <Menu
         anchorEl={cardMenuAnchor(anchor)}
@@ -779,7 +779,7 @@ const BatchJobRow = ({
               size="small"
               onClick={() => onViewDetails(job.batch_id)}
             >
-              <Iconify icon="solar:eye-linear" width={18} />
+              <Iconify icon="solar:eye-linear" width={16} />
             </IconButton>
           </Tooltip>
           <Tooltip title="Check status">
@@ -787,7 +787,7 @@ const BatchJobRow = ({
               size="small"
               onClick={() => refetch({ cancelRefetch: false })}
             >
-              <Iconify icon="solar:refresh-linear" width={18} />
+              <Iconify icon="solar:refresh-linear" width={16} />
             </IconButton>
           </Tooltip>
           {cancellable(batchStatus) &&
@@ -798,7 +798,7 @@ const BatchJobRow = ({
                   color="error"
                   onClick={() => onCancel(job.batch_id)}
                 >
-                  <Iconify icon="solar:close-circle-linear" width={18} />
+                  <Iconify icon="solar:close-circle-linear" width={16} />
                 </IconButton>
               </Tooltip>
             ) : (
@@ -809,7 +809,7 @@ const BatchJobRow = ({
                   aria-label="Cancel"
                   disabled
                 >
-                  <Iconify icon="solar:close-circle-linear" width={18} />
+                  <Iconify icon="solar:close-circle-linear" width={16} />
                 </IconButton>
               </GatewayAdminOnly>
             ))}
@@ -1172,7 +1172,7 @@ const BatchDetailDialog = ({
                                   ? "solar:alt-arrow-up-linear"
                                   : "solar:alt-arrow-down-linear"
                               }
-                              width={18}
+                              width={16}
                             />
                           </TableCell>
                         </TableRow>

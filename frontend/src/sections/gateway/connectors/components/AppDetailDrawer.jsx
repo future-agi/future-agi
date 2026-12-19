@@ -1995,7 +1995,7 @@ export default function AppDetailDrawer({
                     variant="outlined"
                     component={RouterLink}
                     href={`${paths.dashboard.gateway.connectors}?hub=calls&sub=analytics&connector_id=${encodeURIComponent(app.id)}`}
-                    startIcon={<Iconify icon="solar:chart-2-linear" width={14} />}
+                    startIcon={<Iconify icon="solar:chart-2-linear" width={13} />}
                     data-testid={`drawer-connector-usage-btn-${app.id}`}
                     onClick={(event) => {
                       if (onOpenUsage) {

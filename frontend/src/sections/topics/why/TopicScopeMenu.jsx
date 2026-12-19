@@ -132,7 +132,7 @@ export default function TopicScopeMenu({
             disabled={!canRun || busy}
             aria-haspopup="menu"
             aria-expanded={Boolean(anchorEl)}
-            endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
+            endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={13} />}
             data-testid="why-scope-scope"
             sx={{ maxWidth: "100%" }}
             onClick={(event) => setAnchorEl(event.currentTarget)}

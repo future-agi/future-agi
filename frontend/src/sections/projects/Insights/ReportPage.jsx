@@ -181,7 +181,7 @@ function InlineName({ config, question }) {
         }}
         sx={{ color: "text.subtitle" }}
       >
-        <Iconify icon="solar:pen-linear" width={15} />
+        <Iconify icon="solar:pen-linear" width={14} />
       </IconButton>
     </Stack>
   );
@@ -333,7 +333,7 @@ export function ReportHeader({
         <Button
           size="small"
           {...RUN_NOW_BUTTON[inHub ? "hub" : "observe"]}
-          startIcon={<Iconify icon="solar:play-linear" width={16} />}
+          startIcon={<Iconify icon="solar:play-linear" width={14} />}
           onClick={onRunNow}
           disabled={busy || !canRun}
         >
@@ -343,7 +343,7 @@ export function ReportHeader({
           size="small"
           variant="outlined"
           color="inherit"
-          startIcon={<Iconify icon="solar:settings-linear" width={16} />}
+          startIcon={<Iconify icon="solar:settings-linear" width={14} />}
           onClick={onEdit}
           disabled={!canRun}
         >
@@ -355,7 +355,7 @@ export function ReportHeader({
           onClick={(event) => setAnchor(event.currentTarget)}
           sx={{ border: "1px solid", borderColor: "divider" }}
         >
-          <Iconify icon="solar:menu-dots-bold" width={18} />
+          <Iconify icon="solar:menu-dots-bold" width={16} />
         </IconButton>
         <Menu
           anchorEl={anchor}
@@ -373,7 +373,7 @@ export function ReportHeader({
             sx={{ maxWidth: 340, whiteSpace: "normal" }}
           >
             <ListItemIcon>
-              <Iconify icon="solar:widget-add-linear" width={18} />
+              <Iconify icon="solar:widget-add-linear" width={16} />
             </ListItemIcon>
             <ListItemText
               primary="Rediscover categories"
@@ -389,7 +389,7 @@ export function ReportHeader({
             }}
           >
             <ListItemIcon sx={{ color: "inherit" }}>
-              <Iconify icon="solar:trash-bin-trash-linear" width={18} />
+              <Iconify icon="solar:trash-bin-trash-linear" width={16} />
             </ListItemIcon>
             <ListItemText>Delete report</ListItemText>
           </MenuItem>

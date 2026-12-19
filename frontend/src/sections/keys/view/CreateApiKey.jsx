@@ -115,7 +115,7 @@ const CreateApiKey = ({ open, onClose, refreshGrid }) => {
             alignItems="center"
             justifyContent="space-between"
           >
-            <Typography color="text.primary" fontWeight={600} fontSize="16px">
+            <Typography color="text.primary" fontWeight={600} fontSize="14px">
               {isSecretKey ? "Key’s Generated" : "Key Name"}
             </Typography>
             <IconButton onClick={handleClose}>
@@ -205,8 +205,8 @@ const CreateApiKey = ({ open, onClose, refreshGrid }) => {
                     src="/assets/icons/ic_copy.svg"
                     alt="Copy"
                     sx={{
-                      width: "20px",
-                      height: "20px",
+                      width: "18px",
+                      height: "18px",
                       cursor: "pointer",
                       color: "text.disabled",
                     }}
@@ -242,8 +242,8 @@ const CreateApiKey = ({ open, onClose, refreshGrid }) => {
                     src="/assets/icons/ic_copy.svg"
                     alt="Copy"
                     sx={{
-                      width: "20px",
-                      height: "20px",
+                      width: "18px",
+                      height: "18px",
                       cursor: "pointer",
                       color: "text.disabled",
                     }}

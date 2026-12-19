@@ -145,7 +145,7 @@ export default function UsePersonaInEnvironmentDialog({
                     />
                     <Iconify
                       icon="solar:play-linear"
-                      width={16}
+                      width={14}
                       sx={{ color: "text.secondary", ml: 1 }}
                     />
                   </ListItemButton>

@@ -213,7 +213,7 @@ export default function FrozenResultsPanel({
             aria-label="Close frozen snapshots"
             onClick={onClose}
           >
-            <Iconify icon="solar:close-linear" width={18} />
+            <Iconify icon="solar:close-linear" width={16} />
           </IconButton>
         )}
       </Stack>
@@ -256,7 +256,7 @@ export default function FrozenResultsPanel({
             variant="contained"
             size="small"
             disabled={readOnly || freezeMutation.isPending || !experimentId}
-            startIcon={<Iconify icon="solar:lock-linear" width={16} />}
+            startIcon={<Iconify icon="solar:lock-linear" width={14} />}
             onClick={handleFreeze}
           >
             {freezeMutation.isPending ? "Freezing…" : "Freeze snapshot"}
@@ -292,7 +292,7 @@ export default function FrozenResultsPanel({
                   clickable
                   color={selected ? "primary" : "default"}
                   variant={selected ? "filled" : "outlined"}
-                  icon={<Iconify icon="solar:lock-linear" width={14} />}
+                  icon={<Iconify icon="solar:lock-linear" width={13} />}
                   label={`${snap.label} (${snap.row_count ?? snap.rows?.length ?? 0} rows)`}
                   onClick={() => setSelectedSnapshotId(snap.snapshot_id)}
                 />
@@ -319,7 +319,7 @@ export default function FrozenResultsPanel({
                     variant="outlined"
                     color="info"
                     data-testid="frozen-immutable-badge"
-                    icon={<Iconify icon="solar:lock-linear" width={14} />}
+                    icon={<Iconify icon="solar:lock-linear" width={13} />}
                     label={`Frozen · ${shortShaOf(displayedSnapshot)} · ${formatTimestamp(displayedSnapshot.created_at)}`}
                   />
                 </Stack>

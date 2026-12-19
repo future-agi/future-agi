@@ -132,7 +132,7 @@ const RecoveryCodesSection = ({ remaining, hasTotp, onStatusChange }) => {
               {isLow && (
                 <Chip
                   icon={
-                    <Iconify width={14} icon="solar:danger-triangle-linear" />
+                    <Iconify width={13} icon="solar:danger-triangle-linear" />
                   }
                   label="Low"
                   color="warning"

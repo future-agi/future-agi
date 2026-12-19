@@ -458,13 +458,13 @@ const BillingPage = () => {
                           startIcon={
                             last4digits ? (
                               <Iconify
-                                width={20}
+                                width={18}
                                 icon="solar:refresh-linear"
                                 color="text.primary"
                               />
                             ) : (
                               <Iconify
-                                width={20}
+                                width={18}
                                 icon="solar:add-linear"
                                 color="primary.contrastText"
                               />
@@ -504,7 +504,7 @@ const BillingPage = () => {
                       }}
                       startIcon={
                         <Iconify
-                          width={20}
+                          width={18}
                           icon="solar:add-linear"
                           color="primary.contrastText"
                         />
@@ -553,8 +553,8 @@ const BillingPage = () => {
                         icon="solar:danger-circle-linear"
                         color="status.danger.fg"
                         sx={{
-                          width: "20px",
-                          height: "20px",
+                          width: "18px",
+                          height: "18px",
                         }}
                       />
                       <Typography
@@ -787,7 +787,7 @@ const BillingPage = () => {
                 <Iconify icon="solar:pen-linear" color="primary.contrastText" />
               ) : (
                 <Iconify
-                  width={20}
+                  width={18}
                   icon="solar:add-linear"
                   color="primary.contrastText"
                 />

@@ -75,7 +75,7 @@ export default function StartingRecords({ envId, scenarioKey }) {
                 >
                   <Iconify
                     icon="solar:document-text-linear"
-                    width={16}
+                    width={14}
                     sx={{ color: "text.tertiary" }}
                   />
                 </Box>

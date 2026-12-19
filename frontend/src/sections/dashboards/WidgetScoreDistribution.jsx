@@ -63,10 +63,10 @@ export default function WidgetScoreDistribution({
   const maxCount = points.reduce((max, point) => Math.max(max, point.y), 0);
   const axisLabelStyle = {
     colors: theme.palette.text.secondary,
-    fontSize: "12px",
+    fontSize: "11px",
   };
   const axisTitleStyle = {
-    fontSize: "12px",
+    fontSize: "11px",
     color: theme.palette.text.secondary,
   };
   const options = {
@@ -90,7 +90,7 @@ export default function WidgetScoreDistribution({
       enabled: true,
       formatter: formatDistributionCount,
       offsetY: -18,
-      style: { fontSize: "11px", colors: [theme.palette.text.secondary] },
+      style: { fontSize: "10px", colors: [theme.palette.text.secondary] },
     },
     xaxis: {
       type: "category",
@@ -116,7 +116,7 @@ export default function WidgetScoreDistribution({
     },
     tooltip: {
       theme: theme.palette.mode,
-      style: { fontSize: "12px" },
+      style: { fontSize: "11px" },
       x: { formatter: (label) => `Score ${label}` },
       y: {
         formatter: formatDistributionCount,

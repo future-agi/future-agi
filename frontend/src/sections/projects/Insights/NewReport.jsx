@@ -269,7 +269,7 @@ function LensPicker({ value, onChange, disabled }) {
             }}
           >
             <Stack direction="row" spacing={0.75} alignItems="center">
-              <Iconify icon={lens.icon} width={16} />
+              <Iconify icon={lens.icon} width={14} />
               <Typography variant="subtitle2">{lens.title}</Typography>
             </Stack>
             <Typography variant="caption" color="text.secondary">
@@ -328,7 +328,7 @@ function SamplePicker({
           aria-expanded={anchor ? "true" : undefined}
           onClick={(event) => setAnchor(event.currentTarget)}
           disabled={disabled}
-          endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
+          endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={13} />}
           sx={{ gap: 0.75 }}
         >
           <Typography
@@ -740,7 +740,7 @@ export default function NewReport({
             onClick={onCancel}
             size="small"
           >
-            <Iconify icon="solar:close-linear" width={18} />
+            <Iconify icon="solar:close-linear" width={16} />
           </IconButton>
         }
         sx={{ mb: 0 }}
@@ -749,7 +749,7 @@ export default function NewReport({
       {seed?.source && (
         <Alert
           severity="info"
-          icon={<Iconify icon="solar:link-linear" width={20} />}
+          icon={<Iconify icon="solar:link-linear" width={18} />}
         >
           From {seed.source}
           {seed.label ? ` · ${seed.label}` : ""}
@@ -829,7 +829,7 @@ export default function NewReport({
                 gap: 1.25,
               }}
             >
-              <Iconify icon="solar:checklist-minimalistic-linear" width={18} />
+              <Iconify icon="solar:checklist-minimalistic-linear" width={16} />
               {inHub ? (
                 <Typography variant="body2" data-testid="report-scope">
                   {headlineText}
@@ -1067,7 +1067,7 @@ export default function NewReport({
                       size="small"
                       variant="outlined"
                       startIcon={
-                        <Iconify icon="solar:magic-stick-3-linear" width={16} />
+                        <Iconify icon="solar:magic-stick-3-linear" width={14} />
                       }
                       onClick={draftWithAI}
                       disabled={
@@ -1145,7 +1145,7 @@ export default function NewReport({
             <Button
               size="small"
               variant="outlined"
-              startIcon={<Iconify icon="solar:eye-linear" width={16} />}
+              startIcon={<Iconify icon="solar:eye-linear" width={14} />}
               onClick={() =>
                 preview(
                   previewState.status === "done" && !previewStale
@@ -1289,7 +1289,7 @@ export default function NewReport({
               costing ||
               (fixed ? handedCost.isError : count.isError)
             }
-            startIcon={<Iconify icon="solar:play-linear" width={16} />}
+            startIcon={<Iconify icon="solar:play-linear" width={14} />}
           >
             Run report
           </Button>

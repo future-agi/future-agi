@@ -478,13 +478,13 @@ const ResultsTab = ({ experimentId, experiment }) => {
                             ? "solar:alt-arrow-down-linear"
                             : "solar:alt-arrow-right-linear"
                         }
-                        width={20}
+                        width={18}
                       />
                     </TableCell>
                     <TableCell>
                       <Typography
                         variant="body2"
-                        sx={{ fontFamily: GATEWAY_MONO, fontSize: "12px" }}
+                        sx={{ fontFamily: GATEWAY_MONO, fontSize: "11px" }}
                       >
                         <EventTime value={r.created_at} />
                       </Typography>

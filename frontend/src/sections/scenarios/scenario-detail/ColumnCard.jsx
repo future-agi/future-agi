@@ -108,8 +108,8 @@ export const ColumnCard = ({
             <SvgColor
               src="/assets/icons/custom/lucide--chevron-down.svg"
               sx={{
-                width: "20px",
-                height: "20px",
+                width: "18px",
+                height: "18px",
                 color: "text.primary",
                 transform: expand ? "rotate(180deg)" : "rotate(0deg)",
                 transition: "transform 0.2s ease",
@@ -133,8 +133,8 @@ export const ColumnCard = ({
             <SvgColor
               src="/assets/icons/ic_delete.svg"
               sx={{
-                width: 24,
-                height: 24,
+                width: 22,
+                height: 22,
                 color: "text.primary",
               }}
             />

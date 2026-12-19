@@ -457,7 +457,7 @@ const LeftSection = ({
       >
         <Typography
           fontWeight={600}
-          sx={{ fontSize: "12px" }}
+          sx={{ fontSize: "11px" }}
           color="text.primary"
         >
           Improve AI
@@ -479,7 +479,7 @@ const LeftSection = ({
         >
           <Box sx={{ display: "flex", gap: 1, alignItems: "center" }}>
             {/* <Iconify icon="solar:info-circle-bold" color="text.secondary" /> */}
-            <Typography fontSize="12px" color="text.secondary">
+            <Typography fontSize="11px" color="text.secondary">
               You can generate a structured prompt by sharing basic details
               about your task
             </Typography>
@@ -523,7 +523,7 @@ const LeftSection = ({
                     name={"improvement_requirements"}
                   />
                 ) : (
-                  <Typography sx={{ fontSize: "12px" }}>
+                  <Typography sx={{ fontSize: "11px" }}>
                     {promptData}
                   </Typography>
                 )}
@@ -574,7 +574,7 @@ const LeftSection = ({
             paddingBottom: "10px",
           }}
         >
-          <Typography sx={{ fontSize: "12px" }}>
+          <Typography sx={{ fontSize: "11px" }}>
             To run the Improvement, It has to be run prompt only.
           </Typography>
         </Box>
@@ -613,8 +613,8 @@ const LeftSection = ({
                           icon="codex:loader"
                           sx={{
                             color: "primary.main",
-                            width: "40px",
-                            height: "40px",
+                            width: "36px",
+                            height: "36px",
                           }}
                         />
                       </InputAdornment>
@@ -701,7 +701,7 @@ const RightSection = ({
       >
         <Typography
           fontWeight={600}
-          sx={{ fontSize: "12px" }}
+          sx={{ fontSize: "11px" }}
           color="text.secondary"
         >
           Prompt Improvement
@@ -752,8 +752,8 @@ const RightSection = ({
           padding: "10px",
           paddingTop: isGenerateVisible && "0px",
           overflow: "auto",
-          lineHeight: "24px",
-          fontSize: "12px",
+          lineHeight: "22px",
+          fontSize: "11px",
           // paddingBottom: "10px",
           borderRadius: "8px",
           backgroundColor: "background.neutral",
@@ -779,7 +779,7 @@ const AllInputField = ({ label, ...rest }) => {
       {label && (
         <Typography
           sx={{
-            fontSize: "12px",
+            fontSize: "11px",
             fontWeight: "600",
             lineHeight: "18.2px",
             letterSpacing: "0.02em",

@@ -288,7 +288,7 @@ export default function ImageRegistryView({
             minRows={5}
             value={dockerfileText}
             onChange={(e) => setDockerfileText(e.target.value)}
-            InputProps={{ sx: { fontFamily: "monospace", fontSize: 12 } }}
+            InputProps={{ sx: { fontFamily: "monospace", fontSize: 11 } }}
           />
           <Box
             sx={{
@@ -529,7 +529,7 @@ export default function ImageRegistryView({
                 borderColor: "divider",
                 bgcolor: "background.default",
                 fontFamily: "monospace",
-                fontSize: 12,
+                fontSize: 11,
                 whiteSpace: "pre-wrap",
                 overflowX: "auto",
               }}

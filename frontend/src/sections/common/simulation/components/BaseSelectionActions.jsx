@@ -46,7 +46,7 @@ const BaseSelectionActions = ({
       <Button
         size="small"
         variant="outlined"
-        startIcon={<Iconify icon="solar:play-linear" width={16} />}
+        startIcon={<Iconify icon="solar:play-linear" width={14} />}
         onClick={onRunEvals}
         sx={{
           whiteSpace: "nowrap",

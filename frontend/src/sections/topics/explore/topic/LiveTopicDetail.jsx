@@ -395,8 +395,8 @@ function SignalsGrid({ signals, units }) {
               <Stack direction="row" alignItems="baseline" gap={0.75}>
                 <Typography
                   sx={{
-                    fontSize: 20,
-                    lineHeight: "28px",
+                    fontSize: 18,
+                    lineHeight: "25px",
                     fontWeight: 600,
                     color: lifted ? "error.main" : "text.primary",
                   }}

@@ -169,7 +169,7 @@ export default function AdmissionBindingsEditor({
             }}
             onClick={() => setBindings(bindings.filter((_, i) => i !== index))}
           >
-            <Icon icon="solar:trash-bin-trash-linear" width={16} />
+            <Icon icon="solar:trash-bin-trash-linear" width={14} />
           </IconButton>
         </Box>
       ))}

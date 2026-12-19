@@ -210,7 +210,7 @@ const CreateEditLabelChild = ({ projectId, onClose, onSuccess, editData }) => {
           />
           <Box sx={{ display: "flex", flexDirection: "column" }}>
             <Typography
-              fontSize={12}
+              fontSize={11}
               fontWeight={500}
               color={theme.palette.text.secondary}
             >
@@ -227,7 +227,7 @@ const CreateEditLabelChild = ({ projectId, onClose, onSuccess, editData }) => {
               rows={2}
               placeholder="Enter description here"
               sx={{
-                fontSize: "16px",
+                fontSize: "14px",
                 "& .MuiOutlinedInput-root": {
                   backgroundColor: theme.palette.background.neutral,
                   "& textarea": {

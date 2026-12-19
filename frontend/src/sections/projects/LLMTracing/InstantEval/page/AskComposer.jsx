@@ -171,7 +171,7 @@ function HubInfo({ tip, name }) {
           },
         }}
       >
-        <Iconify icon="solar:info-circle-linear" width={14} />
+        <Iconify icon="solar:info-circle-linear" width={13} />
       </Box>
     </CustomTooltip>
   );
@@ -661,7 +661,7 @@ function ScopeCard({
       <Stack direction="row" spacing={1.5} alignItems="flex-start">
         <Iconify
           icon={embedded ? "solar:widget-linear" : "solar:eye-scan-linear"}
-          width={20}
+          width={18}
           sx={{ color: "text.secondary", mt: 0.25, flexShrink: 0 }}
         />
         <Box sx={{ flex: 1, minWidth: 0 }}>
@@ -1086,7 +1086,7 @@ function ConfirmDrawer({
             {title}
           </Typography>
           <IconButton aria-label="Close" size="small" onClick={onBack}>
-            <Iconify icon="solar:close-linear" width={18} />
+            <Iconify icon="solar:close-linear" width={16} />
           </IconButton>
         </Stack>
         <Stack
@@ -1771,7 +1771,7 @@ export default function AskComposer({
           <Button
             size="small"
             variant="text"
-            startIcon={<Iconify icon="solar:add-linear" width={16} />}
+            startIcon={<Iconify icon="solar:add-linear" width={14} />}
             disabled={fullOfQuestions}
             onClick={addOne}
           >
@@ -1837,7 +1837,7 @@ export default function AskComposer({
       {cameFrom && (
         <Alert
           severity="info"
-          icon={<Iconify icon="solar:widget-4-linear" width={16} />}
+          icon={<Iconify icon="solar:widget-4-linear" width={14} />}
           action={
             <Button
               size="small"
@@ -1885,7 +1885,7 @@ export default function AskComposer({
             <Button
               size="small"
               variant="outlined"
-              startIcon={<Iconify icon="solar:add-linear" width={16} />}
+              startIcon={<Iconify icon="solar:add-linear" width={14} />}
               disabled={fullOfQuestions}
               onClick={addOne}
             >
@@ -1946,7 +1946,7 @@ export default function AskComposer({
                 key={item.configId}
                 size="small"
                 variant="outlined"
-                icon={<Iconify icon="solar:history-linear" width={14} />}
+                icon={<Iconify icon="solar:history-linear" width={13} />}
                 label={item.question}
                 title={item.question}
                 onClick={() => {
@@ -2037,7 +2037,7 @@ export default function AskComposer({
         {inlineConfirm && (
           <Alert
             severity="warning"
-            icon={<Iconify icon="solar:wallet-money-linear" width={20} />}
+            icon={<Iconify icon="solar:wallet-money-linear" width={18} />}
             action={
               <Stack direction="row" spacing={1}>
                 <Button
@@ -2071,7 +2071,7 @@ export default function AskComposer({
         {inlineServerConfirm && (
           <Alert
             severity="warning"
-            icon={<Iconify icon="solar:wallet-money-linear" width={20} />}
+            icon={<Iconify icon="solar:wallet-money-linear" width={18} />}
             action={
               <Stack direction="row" spacing={1}>
                 <Button
@@ -2139,7 +2139,7 @@ export default function AskComposer({
                   starting ? (
                     <CircularProgress size={16} color="inherit" />
                   ) : (
-                    <Iconify icon="solar:magic-stick-3-linear" width={18} />
+                    <Iconify icon="solar:magic-stick-3-linear" width={16} />
                   )
                 }
               >

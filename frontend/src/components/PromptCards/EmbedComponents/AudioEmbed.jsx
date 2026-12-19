@@ -58,7 +58,7 @@ const AudioEmbed = ({ isEmbed, id, name, size, onDelete, url, mimeType }) => {
                 textOverflow: "ellipsis",
                 whiteSpace: "nowrap",
                 fontWeight: 500,
-                fontSize: "12px",
+                fontSize: "11px",
                 fontFamily: "IBM Plex Sans,sans-serif",
                 color: "var(--text-primary)",
               }}
@@ -68,7 +68,7 @@ const AudioEmbed = ({ isEmbed, id, name, size, onDelete, url, mimeType }) => {
             <ShowComponent condition={size !== undefined}>
               <span
                 style={{
-                  fontSize: "12px",
+                  fontSize: "11px",
                   fontFamily: "IBM Plex Sans,sans-serif",
                   color: "var(--text-disabled)",
                 }}

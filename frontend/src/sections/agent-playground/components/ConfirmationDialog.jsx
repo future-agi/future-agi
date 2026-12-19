@@ -79,8 +79,8 @@ export const ConfirmationDialog = ({
           >
             <SvgColor
               sx={{
-                height: "24px",
-                width: "24px",
+                height: "22px",
+                width: "22px",
               }}
               src={"/assets/icons/ic_close.svg"}
             />

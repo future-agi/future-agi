@@ -300,7 +300,7 @@ const DatasetOptimizationForm = ({
                   variant="outlined"
                   onClick={handleViewDocs}
                   startIcon={
-                    <SvgColor width={16} src="/assets/icons/ic_paper.svg" />
+                    <SvgColor width={14} src="/assets/icons/ic_paper.svg" />
                   }
                 >
                   View Docs

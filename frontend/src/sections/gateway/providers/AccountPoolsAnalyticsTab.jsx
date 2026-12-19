@@ -575,7 +575,7 @@ export default function AccountPoolsAnalyticsTab({
           <Button
             size="small"
             variant="outlined"
-            startIcon={<Iconify icon="solar:refresh-linear" width={16} />}
+            startIcon={<Iconify icon="solar:refresh-linear" width={14} />}
             disabled={analyticsQuery.isFetching}
             onClick={() => analyticsQuery.refetch()}
             data-testid="account-analytics-refresh-btn"
@@ -587,7 +587,7 @@ export default function AccountPoolsAnalyticsTab({
             variant="outlined"
             component={RouterLink}
             href={openLogsHref}
-            endIcon={<Iconify icon="solar:arrow-right-linear" width={15} />}
+            endIcon={<Iconify icon="solar:arrow-right-linear" width={14} />}
             data-testid="account-analytics-open-logs-link"
           >
             Open in Gateway Logs

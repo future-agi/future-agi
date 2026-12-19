@@ -198,8 +198,8 @@ const TestDetailHeader = () => {
             startIcon={
               <Iconify
                 icon="solar:arrow-left-linear"
-                width={16}
-                height={16}
+                width={14}
+                height={14}
                 color={"text.primary"}
               />
             }
@@ -272,7 +272,7 @@ const TestDetailHeader = () => {
                 sx={{
                   paddingX: theme.spacing(1),
                   paddingBottom: theme.spacing(0.5),
-                  fontSize: 12,
+                  fontSize: 11,
                   fontWeight: 600,
                   color: "text.disabled",
                 }}
@@ -535,7 +535,7 @@ const TestDetailHeader = () => {
               size="small"
               onClick={handleEvalClick}
               startIcon={
-                <Iconify width={16} icon="solar:check-circle-linear" />
+                <Iconify width={14} icon="solar:check-circle-linear" />
               }
             >
               Evals ({testData?.evals?.length})
@@ -552,7 +552,7 @@ const TestDetailHeader = () => {
               startIcon={
                 <SvgColor
                   src="/assets/icons/navbar/ic_optimize.svg"
-                  sx={{ width: "16px", height: "16px" }}
+                  sx={{ width: "14px", height: "14px" }}
                 />
               }
             >

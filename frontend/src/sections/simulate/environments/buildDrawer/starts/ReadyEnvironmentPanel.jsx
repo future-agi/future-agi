@@ -133,7 +133,7 @@ function WorldTab({ world, onUse, onCustomize }) {
       {world.lock && (
         <Alert
           severity="info"
-          icon={<Iconify icon="solar:lock-keyhole-linear" width={18} />}
+          icon={<Iconify icon="solar:lock-keyhole-linear" width={16} />}
         >
           Locked release · Train {world.lock.train} · Test {world.lock.test}{" "}
           tasks. The source tasks and scoring checks are fixed.
@@ -229,7 +229,7 @@ function WorldTab({ world, onUse, onCustomize }) {
                   ? "solar:alt-arrow-up-linear"
                   : "solar:alt-arrow-down-linear"
               }
-              width={14}
+              width={13}
             />
           }
           sx={{ ...BTN_SX, alignSelf: "flex-start", color: "text.secondary" }}
@@ -316,7 +316,7 @@ function WorldTab({ world, onUse, onCustomize }) {
           variant="contained"
           color="primary"
           onClick={onUse}
-          endIcon={<Iconify icon="solar:arrow-right-linear" width={14} />}
+          endIcon={<Iconify icon="solar:arrow-right-linear" width={13} />}
           sx={BTN_SX}
         >
           Use with my agent
@@ -895,7 +895,7 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
                       !canRun
                     }
                     onClick={() => start("run")}
-                    startIcon={<Iconify icon="solar:play-bold" width={14} />}
+                    startIcon={<Iconify icon="solar:play-bold" width={13} />}
                     sx={{ ...BTN_SX, whiteSpace: "nowrap" }}
                   >
                     {isLockedBenchmark
@@ -1041,7 +1041,7 @@ function CustomizeTab({ world }) {
             disabled={!ready}
             onClick={build}
             startIcon={
-              <Iconify icon="solar:pen-new-square-linear" width={14} />
+              <Iconify icon="solar:pen-new-square-linear" width={13} />
             }
             sx={BTN_SX}
           >

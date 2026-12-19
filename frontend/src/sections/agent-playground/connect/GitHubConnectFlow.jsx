@@ -237,7 +237,7 @@ function InstallApp({ onInstall, onPaste, canInstall, waiting, requestedAt }) {
               color="inherit"
               disabled={!canInstall || waiting || requested}
               onClick={onInstall}
-              startIcon={<Iconify icon="simple-icons:github" width={14} />}
+              startIcon={<Iconify icon="simple-icons:github" width={13} />}
               sx={{ flexShrink: 0, borderColor: "divider" }}
             >
               Install GitHub App
@@ -1238,7 +1238,7 @@ export default function GitHubConnectFlow({
         color="primary"
         disabled={actionDisabled}
         onClick={toDetails}
-        endIcon={<Iconify icon="solar:alt-arrow-right-linear" width={14} />}
+        endIcon={<Iconify icon="solar:alt-arrow-right-linear" width={13} />}
         sx={{ ...BTN_SX, ...ACTION_SX }}
       >
         Continue
@@ -1385,7 +1385,7 @@ export default function GitHubConnectFlow({
           color="primary"
           disabled={connectDisabled}
           onClick={() => connectAgent(false)}
-          startIcon={<Iconify icon="solar:link-circle-linear" width={14} />}
+          startIcon={<Iconify icon="solar:link-circle-linear" width={13} />}
           sx={{ ...BTN_SX, flexShrink: 0 }}
         >
           Connect agent
@@ -1409,7 +1409,7 @@ export default function GitHubConnectFlow({
               color="inherit"
               onClick={backToPick}
               startIcon={
-                <Iconify icon="solar:alt-arrow-left-linear" width={14} />
+                <Iconify icon="solar:alt-arrow-left-linear" width={13} />
               }
               sx={{ flexShrink: 0, color: "text.secondary" }}
             >

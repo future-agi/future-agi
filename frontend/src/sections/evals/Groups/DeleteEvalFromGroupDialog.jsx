@@ -93,7 +93,7 @@ const DeleteEvalFromGroupDialog = ({
       }}
     >
       <Typography
-        fontSize="12px"
+        fontSize="11px"
         color="text.primary"
         fontWeight="fontWeightRegular"
         sx={{ lineHeight: 1.5 }}

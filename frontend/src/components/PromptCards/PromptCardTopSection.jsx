@@ -177,8 +177,8 @@ function PromptMenu({
       >
         <SvgColor
           sx={{
-            height: 16,
-            width: 16,
+            height: 14,
+            width: 14,
             color: "text.primary",
             rotate: "90deg",
           }}
@@ -293,8 +293,8 @@ const PromptTopSection = ({
             <SvgColor
               sx={{
                 rotate: "90deg",
-                height: 16,
-                width: 16,
+                height: 14,
+                width: 14,
               }}
               src="/assets/icons/ic_dragger_rect.svg"
             />

@@ -93,7 +93,7 @@ export default function LeaderboardLeader({ board, wrap = false }) {
         <Typography
           variant="caption"
           color="text.secondary"
-          sx={{ flexShrink: 0, lineHeight: "20px" }}
+          sx={{ flexShrink: 0, lineHeight: "18px" }}
         >
           Leader
         </Typography>

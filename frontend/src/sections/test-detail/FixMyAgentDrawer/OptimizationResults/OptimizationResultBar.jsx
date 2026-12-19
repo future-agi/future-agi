@@ -133,8 +133,8 @@ const OptimizationResultBar = ({ optimizationData }) => {
             src="/assets/icons/ic_info.svg"
             sx={{
               color: "status.info.fg",
-              width: "16px",
-              height: "16px",
+              width: "14px",
+              height: "14px",
             }}
           />
           <Typography typography={"s2_1"} fontWeight={"fontWeightRegular"}>

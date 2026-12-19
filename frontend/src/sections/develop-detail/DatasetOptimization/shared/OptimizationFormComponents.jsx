@@ -45,7 +45,7 @@ FieldWrapper.propTypes = {
 export const OptimizerOptionComponent = ({ model }) => (
   <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, py: 0.5 }}>
     <SvgColor
-      sx={{ color: "primary.main", width: 24, height: 24 }}
+      sx={{ color: "primary.main", width: 22, height: 22 }}
       src={model.icon}
     />
     <Box>
@@ -98,7 +98,7 @@ export const OptimizerSelectField = ({
         startAdornment: optimizerValue && (
           <InputAdornment position="start">
             <SvgColor
-              sx={{ color: "primary.main", width: 20, height: 20 }}
+              sx={{ color: "primary.main", width: 18, height: 18 }}
               src={getSelectedOptimizerIcon(optimizerValue)}
             />
           </InputAdornment>

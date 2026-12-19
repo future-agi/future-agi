@@ -57,7 +57,7 @@ export default function CapabilityGate({ feature, label, children }) {
       >
         <Iconify
           icon="solar:cloud-cross-linear"
-          sx={{ width: 48, height: 48, color: "text.secondary" }}
+          sx={{ width: 43, height: 43, color: "text.secondary" }}
         />
         <Typography variant="body1">
           Couldn&apos;t verify feature access.

@@ -72,7 +72,7 @@ export default function TagChips({ tags, max, size }) {
             .map((t) => t.name)
             .join(", ")}
         >
-          <Box component="span" sx={{ fontSize: 11, color: "text.secondary" }}>
+          <Box component="span" sx={{ fontSize: 10, color: "text.secondary" }}>
             +{more}
           </Box>
         </Tooltip>

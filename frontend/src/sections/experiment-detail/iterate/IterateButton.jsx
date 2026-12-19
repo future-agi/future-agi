@@ -130,7 +130,7 @@ const IterateButton = ({
           size={size}
           disabled={Boolean(reason)}
           data-testid="iterate-button"
-          startIcon={<Iconify icon="solar:git-branch-linear" width={18} />}
+          startIcon={<Iconify icon="solar:git-branch-linear" width={16} />}
           onClick={() => navigate(href)}
         >
           {VOCAB.TEST_A_FIX}

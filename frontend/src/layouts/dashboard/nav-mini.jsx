@@ -118,7 +118,7 @@ export default function NavMini() {
               }}
             >
               <SvgColor
-                sx={{ height: "18px", width: "18px" }}
+                sx={{ height: "16px", width: "16px" }}
                 src="/assets/icons/navbar/ic_nav_expand.svg"
               />
             </IconButton>
@@ -216,8 +216,8 @@ export default function NavMini() {
                   <SvgColor
                     src="/assets/icons/custom/lucide--chevron-right.svg"
                     sx={{ transform: "rotate(180deg)" }}
-                    width={16}
-                    height={16}
+                    width={14}
+                    height={14}
                     color="text.secondary"
                   />
                 </IconButton>
@@ -273,8 +273,8 @@ export default function NavMini() {
                   <SvgColor
                     src="/assets/icons/custom/lucide--chevron-right.svg"
                     sx={{ transform: "rotate(180deg)" }}
-                    width={16}
-                    height={16}
+                    width={14}
+                    height={14}
                     color="text.primary"
                   />
                 </IconButton>

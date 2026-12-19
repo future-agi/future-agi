@@ -175,7 +175,7 @@ const PasskeySection = ({ passkey: _passkey, onStatusChange }) => {
           >
             <Iconify
               icon="solar:info-circle-linear"
-              sx={{ width: "18px", height: "18px", color: "info.main" }}
+              sx={{ width: "16px", height: "16px", color: "info.main" }}
             />
             <Typography
               variant="s2"
@@ -226,8 +226,8 @@ const PasskeySection = ({ passkey: _passkey, onStatusChange }) => {
                     <Iconify
                       icon="solar:key-linear"
                       sx={{
-                        width: "20px",
-                        height: "20px",
+                        width: "18px",
+                        height: "18px",
                         color: "text.secondary",
                       }}
                     />
@@ -246,7 +246,7 @@ const PasskeySection = ({ passkey: _passkey, onStatusChange }) => {
                         sx={{
                           color: "text.disabled",
                           fontWeight: "fontWeightRegular",
-                          fontSize: "12px",
+                          fontSize: "11px",
                         }}
                       >
                         Added {formatDate(pk.created_at)}
@@ -264,8 +264,8 @@ const PasskeySection = ({ passkey: _passkey, onStatusChange }) => {
                       <Iconify
                         icon="solar:trash-bin-trash-linear"
                         sx={{
-                          width: "18px",
-                          height: "18px",
+                          width: "16px",
+                          height: "16px",
                           color: "error.main",
                         }}
                       />

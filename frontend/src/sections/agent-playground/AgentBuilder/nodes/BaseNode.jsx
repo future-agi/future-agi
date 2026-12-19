@@ -145,8 +145,8 @@ const BaseNode = ({
             <SvgColor
               src={typeConfig.iconSrc ?? "/assets/icons/ic_chat_single.svg"}
               sx={{
-                width: 16,
-                height: 16,
+                width: 14,
+                height: 14,
                 bgcolor: iconColor,
               }}
             />
@@ -195,8 +195,8 @@ const BaseNode = ({
                   <SvgColor
                     src="/assets/icons/ic_delete.svg"
                     sx={{
-                      width: 16,
-                      height: 16,
+                      width: 14,
+                      height: 14,
                     }}
                   />
                 </IconButton>
@@ -269,8 +269,8 @@ const BaseNode = ({
           <SvgColor
             src="/assets/icons/ic_add.svg"
             sx={{
-              width: 20,
-              height: 20,
+              width: 18,
+              height: 18,
               bgcolor: "status.info.solid",
             }}
           />

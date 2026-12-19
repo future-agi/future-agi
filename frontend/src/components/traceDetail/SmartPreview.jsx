@@ -334,13 +334,13 @@ const ErrorBanner = ({ title, message }) => (
     severity="error"
     sx={{ "& .MuiAlert-message": { overflow: "hidden" } }}
   >
-    <Typography sx={{ fontSize: 12, fontWeight: 600, mb: message ? 0.25 : 0 }}>
+    <Typography sx={{ fontSize: 11, fontWeight: 600, mb: message ? 0.25 : 0 }}>
       {title || "Error"}
     </Typography>
     {message && (
       <Typography
         sx={{
-          fontSize: 12,
+          fontSize: 11,
           whiteSpace: "pre-wrap",
           wordBreak: "break-word",
           maxHeight: 140,
@@ -390,26 +390,26 @@ const ModelHeader = ({ model, provider, providerLogo, tokens, cost }) => (
       ) : (
         <Iconify
           icon="solar:brain-linear"
-          width={14}
+          width={13}
           sx={{ color: "text.secondary" }}
         />
       )}
-      <Typography sx={{ fontSize: 12, fontWeight: 600, color: "text.primary" }}>
+      <Typography sx={{ fontSize: 11, fontWeight: 600, color: "text.primary" }}>
         {model}
       </Typography>
       {provider && (
-        <Typography sx={{ fontSize: 12, color: "text.secondary" }}>
+        <Typography sx={{ fontSize: 11, color: "text.secondary" }}>
           ({provider})
         </Typography>
       )}
     </Box>
     {tokens != null && tokens > 0 && (
-      <Typography sx={{ fontSize: 12, color: "text.secondary" }}>
+      <Typography sx={{ fontSize: 11, color: "text.secondary" }}>
         {formatTokenCount(tokens)} tokens
       </Typography>
     )}
     {cost != null && cost > 0 && (
-      <Typography sx={{ fontSize: 12, color: "text.secondary" }}>
+      <Typography sx={{ fontSize: 11, color: "text.secondary" }}>
         {formatCost(cost)}
       </Typography>
     )}
@@ -454,17 +454,17 @@ const ToolPreview = ({
       >
         <Iconify
           icon="solar:toolbox-linear"
-          width={14}
+          width={13}
           sx={{ color: "status.warning.fg" }}
         />
         <Typography
-          sx={{ fontSize: 13, fontWeight: 600, color: "status.warning.fg" }}
+          sx={{ fontSize: 12, fontWeight: 600, color: "status.warning.fg" }}
         >
           {name || "Tool"}
         </Typography>
       </Box>
       {latency != null && (
-        <Typography sx={{ fontSize: 12, color: "text.secondary" }}>
+        <Typography sx={{ fontSize: 11, color: "text.secondary" }}>
           {formatLatency(latency)}
         </Typography>
       )}
@@ -529,7 +529,7 @@ const RetrieverPreview = ({
         <Box>
           <Typography
             data-search-skip="true"
-            sx={{ fontSize: 13, fontWeight: 500, mb: 0.75 }}
+            sx={{ fontSize: 12, fontWeight: 500, mb: 0.75 }}
           >
             Retrieved Documents ({docs.length})
           </Typography>
@@ -555,7 +555,7 @@ const RetrieverPreview = ({
                 >
                   <Typography
                     sx={{
-                      fontSize: 12,
+                      fontSize: 11,
                       fontWeight: 600,
                       color: "status.success.fg",
                     }}
@@ -564,7 +564,7 @@ const RetrieverPreview = ({
                   </Typography>
                   {doc.score != null && (
                     <Typography
-                      sx={{ fontSize: 12, color: "status.success.fg" }}
+                      sx={{ fontSize: 11, color: "status.success.fg" }}
                     >
                       Score:{" "}
                       {typeof doc.score === "number"
@@ -575,7 +575,7 @@ const RetrieverPreview = ({
                 </Box>
                 <Typography
                   sx={{
-                    fontSize: 12,
+                    fontSize: 11,
                     color: "text.primary",
                     whiteSpace: "pre-wrap",
                     maxHeight: 80,
@@ -590,7 +590,7 @@ const RetrieverPreview = ({
               </Box>
             ))}
             {docs.length > 10 && (
-              <Typography sx={{ fontSize: 12, color: "text.disabled" }}>
+              <Typography sx={{ fontSize: 11, color: "text.disabled" }}>
                 +{docs.length - 10} more documents
               </Typography>
             )}
@@ -659,12 +659,12 @@ const GuardrailPreview = ({
                 ? "solar:shield-check-linear"
                 : "solar:shield-warning-linear"
             }
-            width={14}
+            width={13}
             sx={{ color: passed ? "accent.pass" : "accent.fail" }}
           />
           <Typography
             sx={{
-              fontSize: 12,
+              fontSize: 11,
               fontWeight: 600,
               color: passed ? "accent.pass" : "accent.fail",
             }}
@@ -835,11 +835,11 @@ const AgentPreview = ({
         >
           <Iconify
             icon="solar:bot-linear"
-            width={14}
+            width={13}
             sx={{ color: "accent.agent" }}
           />
           <Typography
-            sx={{ fontSize: 12, fontWeight: 600, color: "accent.agent" }}
+            sx={{ fontSize: 11, fontWeight: 600, color: "accent.agent" }}
           >
             {agentName}
           </Typography>
@@ -868,29 +868,29 @@ const AgentPreview = ({
             ) : (
               <Iconify
                 icon="solar:brain-linear"
-                width={14}
+                width={13}
                 sx={{ color: "text.secondary" }}
               />
             )}
             <Typography
-              sx={{ fontSize: 12, fontWeight: 500, color: "text.primary" }}
+              sx={{ fontSize: 11, fontWeight: 500, color: "text.primary" }}
             >
               {model}
             </Typography>
           </Box>
         )}
         {tokens > 0 && (
-          <Typography sx={{ fontSize: 12, color: "text.secondary" }}>
+          <Typography sx={{ fontSize: 11, color: "text.secondary" }}>
             {formatTokenCount(tokens)} tokens
           </Typography>
         )}
         {cost > 0 && (
-          <Typography sx={{ fontSize: 12, color: "text.secondary" }}>
+          <Typography sx={{ fontSize: 11, color: "text.secondary" }}>
             {formatCost(cost)}
           </Typography>
         )}
         {latency > 0 && (
-          <Typography sx={{ fontSize: 12, color: "text.secondary" }}>
+          <Typography sx={{ fontSize: 11, color: "text.secondary" }}>
             {formatLatency(latency)}
           </Typography>
         )}
@@ -915,16 +915,16 @@ const AgentPreview = ({
             >
               <Iconify
                 icon="solar:toolbox-linear"
-                width={12}
+                width={11}
                 sx={{ color: "status.warning.fg" }}
               />
-              <Typography sx={{ fontSize: 12, color: "status.warning.fg" }}>
+              <Typography sx={{ fontSize: 11, color: "status.warning.fg" }}>
                 {agentConfig.tools} tools
               </Typography>
             </Box>
           )}
           {agentConfig.model && (
-            <Typography sx={{ fontSize: 12, color: "text.disabled" }}>
+            <Typography sx={{ fontSize: 11, color: "text.disabled" }}>
               Model: {agentConfig.model}
             </Typography>
           )}

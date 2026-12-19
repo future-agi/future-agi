@@ -108,7 +108,7 @@ export default function PagerdutyCredentials({
           variant="outlined"
           onClick={onBack}
           startIcon={
-            <Iconify icon="solar:arrow-left-linear" width={16} height={16} />
+            <Iconify icon="solar:arrow-left-linear" width={14} height={14} />
           }
           sx={backButtonSx}
         >

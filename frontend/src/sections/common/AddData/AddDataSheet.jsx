@@ -1051,7 +1051,7 @@ const SheetBody = ({ initial, onClose, setDirty }) => {
           disabled={realNoNew}
           sx={{ typography: "s2", gap: 1 }}
         >
-          <Iconify icon="solar:add-linear" width={16} />
+          <Iconify icon="solar:add-linear" width={14} />
           {realNoNew ? "New dataset (not available here yet)" : "New dataset"}
         </MenuItem>
         {datasets.map((d) => (
@@ -1180,7 +1180,7 @@ const SheetBody = ({ initial, onClose, setDirty }) => {
                 variant="outlined"
                 size="small"
                 disabled={!target}
-                startIcon={<Iconify icon="solar:upload-linear" width={16} />}
+                startIcon={<Iconify icon="solar:upload-linear" width={14} />}
                 onClick={() => setFileOpen(true)}
               >
                 Choose a file
@@ -1347,7 +1347,7 @@ const SheetBody = ({ initial, onClose, setDirty }) => {
         <Button
           size="small"
           variant="text"
-          startIcon={<Iconify icon="solar:arrow-left-linear" width={16} />}
+          startIcon={<Iconify icon="solar:arrow-left-linear" width={14} />}
           onClick={() => setReviewDrafts(false)}
           sx={{ typography: "s2", px: 0.5 }}
         >
@@ -1437,7 +1437,7 @@ const SheetBody = ({ initial, onClose, setDirty }) => {
     >
       <Iconify
         icon="solar:eye-closed-linear"
-        width={28}
+        width={25}
         sx={{ color: "text.disabled" }}
       />
       <Typography typography="s2" color="text.secondary" sx={{ maxWidth: 300 }}>

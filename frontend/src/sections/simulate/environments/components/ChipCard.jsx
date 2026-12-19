@@ -23,7 +23,7 @@ export default function ChipCard({ icon, logo, label, on, onClick, comingSoon })
         bgcolor: on ? "action.selected" : "background.paper",
       }}
     >
-      {logo || (icon && <Iconify icon={icon} width={13} sx={{ color: on ? "text.primary" : "text.subtitle" }} />)}
+      {logo || (icon && <Iconify icon={icon} width={12} sx={{ color: on ? "text.primary" : "text.subtitle" }} />)}
       {label != null && <Typography noWrap sx={{ typography: "s1", fontWeight: 500 }}>{label}</Typography>}
     </Stack>
   );

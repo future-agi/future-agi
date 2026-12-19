@@ -221,7 +221,7 @@ export default function HarnessPaths({ entry, form, onForm, ids, recipe }) {
                     ? "solar:alt-arrow-down-linear"
                     : "solar:alt-arrow-right-linear"
                 }
-                width={18}
+                width={16}
               />
               Get the script
             </ButtonBase>
@@ -245,7 +245,7 @@ export default function HarnessPaths({ entry, form, onForm, ids, recipe }) {
               size="small"
               variant="outlined"
               onClick={copyAll}
-              startIcon={<Iconify icon="solar:copy-linear" width={14} />}
+              startIcon={<Iconify icon="solar:copy-linear" width={13} />}
               data-testid="copy-harness-script"
               sx={{ typography: "s2", flexShrink: 0 }}
             >

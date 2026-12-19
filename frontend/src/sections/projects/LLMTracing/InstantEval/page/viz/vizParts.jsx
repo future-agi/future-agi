@@ -201,7 +201,7 @@ export function InfoTip({ tip, name }) {
           },
         }}
       >
-        <Iconify icon="solar:info-circle-linear" width={14} />
+        <Iconify icon="solar:info-circle-linear" width={13} />
       </Box>
     </Tooltip>
   );
@@ -262,7 +262,7 @@ export function VizCard({
               ? "solar:alt-arrow-down-linear"
               : "solar:alt-arrow-right-linear"
           }
-          width={14}
+          width={13}
         />
       </Box>
       {title}

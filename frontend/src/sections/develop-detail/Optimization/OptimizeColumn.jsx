@@ -59,7 +59,7 @@ const OptimizeColumn = ({ control, allColumns, isEvaluationOpen }) => {
           <Iconify
             icon="solar:info-circle-bold"
             color="text.secondary"
-            width={14}
+            width={13}
           />
           <Typography variant="body2" color="text.secondary">
             Use Run Prompt before using Optimization

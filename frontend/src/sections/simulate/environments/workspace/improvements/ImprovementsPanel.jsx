@@ -400,7 +400,7 @@ export default function ImprovementsPanel({ env }) {
               size="small"
               variant="outlined"
               disabled={!canRun}
-              startIcon={<Iconify icon="solar:play-linear" width={16} />}
+              startIcon={<Iconify icon="solar:play-linear" width={14} />}
               onClick={() => setLaunching(true)}
               data-testid="epochs-tab-run-epoch"
             >
@@ -413,7 +413,7 @@ export default function ImprovementsPanel({ env }) {
               variant="outlined"
               disabled={!canRun}
               startIcon={
-                <Iconify icon="solar:check-circle-linear" width={16} />
+                <Iconify icon="solar:check-circle-linear" width={14} />
               }
               onClick={() => setVerifying(true)}
               data-testid="epochs-tab-verify-change"

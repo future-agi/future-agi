@@ -32,7 +32,7 @@ export default function RetryButton({ fix }) {
         variant="contained"
         color="primary"
         disabled={!canRun || retry.isPending}
-        startIcon={<Iconify icon="solar:refresh-linear" width={16} />}
+        startIcon={<Iconify icon="solar:refresh-linear" width={14} />}
         onClick={() =>
           retry.mutate(undefined, {
             onSuccess: (next) =>

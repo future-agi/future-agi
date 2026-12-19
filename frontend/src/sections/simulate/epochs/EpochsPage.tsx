@@ -204,7 +204,7 @@ export default function EpochsPage() {
                 <InputAdornment position="start">
                   <Iconify
                     icon="solar:magnifer-linear"
-                    width={16}
+                    width={14}
                     sx={{ color: "text.subtitle" }}
                   />
                 </InputAdornment>
@@ -274,7 +274,7 @@ export default function EpochsPage() {
           <Button
             size="small"
             variant="outlined"
-            startIcon={<Iconify icon="solar:check-circle-linear" width={16} />}
+            startIcon={<Iconify icon="solar:check-circle-linear" width={14} />}
             onClick={() => setVerifying(true)}
             data-testid="epochs-page-verify-change"
           >
@@ -284,7 +284,7 @@ export default function EpochsPage() {
             size="small"
             variant="contained"
             color="primary"
-            startIcon={<Iconify icon="solar:add-linear" width={16} />}
+            startIcon={<Iconify icon="solar:add-linear" width={14} />}
             onClick={() => setCreating(true)}
           >
             {EPOCHS_COPY.newEpoch}

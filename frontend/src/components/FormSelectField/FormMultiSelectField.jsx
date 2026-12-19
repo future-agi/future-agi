@@ -132,7 +132,7 @@ const FormMultiSelectField = (
                         />
                         <Typography
                           sx={{
-                            fontSize: "12px",
+                            fontSize: "11px",
                             fontWeight: theme.typography.fontWeightRegular,
                             color: "text.secondary",
                           }}
@@ -224,7 +224,7 @@ const style = {
     width: "20px",
     height: "20px",
     objectFit: "cover",
-    fontSize: "12px",
+    fontSize: "11px",
     backgroundColor: "background.neutral",
     color: "text.secondary",
   },

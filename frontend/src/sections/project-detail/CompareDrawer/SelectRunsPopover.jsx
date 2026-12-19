@@ -96,14 +96,14 @@ const SelectRunsPopover = ({
             startAdornment: (
               <InputAdornment position="start">
                 <Iconify
-                  icon="solar:magnifier-linear" width={16}
+                  icon="solar:magnifier-linear" width={14}
                   sx={{ color: "divider" }}
                 />
               </InputAdornment>
             ),
           }}
         />
-        <Typography fontWeight={600} fontSize="12px" color="text.tertiary">
+        <Typography fontWeight={600} fontSize="11px" color="text.tertiary">
           All runs
         </Typography>
         <Box
@@ -170,7 +170,7 @@ const RunItem = ({ item, selected, onChange }) => {
           <ListItemText
             primaryTypographyProps={{
               fontWeight: 500,
-              fontSize: "12px",
+              fontSize: "11px",
               borderRadius: "6px",
               maxWidth: "170px",
               overflow: "hidden",

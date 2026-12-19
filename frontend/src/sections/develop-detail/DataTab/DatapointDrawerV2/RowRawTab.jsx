@@ -73,7 +73,7 @@ const RowRawTab = ({ model, rowJson }) => {
           InputProps={{
             startAdornment: (
               <InputAdornment position="start">
-                <Iconify icon="solar:magnifer-linear" width={16} />
+                <Iconify icon="solar:magnifer-linear" width={14} />
               </InputAdornment>
             ),
           }}
@@ -100,7 +100,7 @@ const RowRawTab = ({ model, rowJson }) => {
             onChange={() => setWrap((w) => !w)}
             aria-label="Wrap lines"
           >
-            <Iconify icon="solar:text-field-linear" width={15} sx={{ mr: 0.5 }} />
+            <Iconify icon="solar:text-field-linear" width={14} sx={{ mr: 0.5 }} />
             Wrap
           </ToggleButton>
         </CustomTooltip>
@@ -205,7 +205,7 @@ export const CopyRowJsonButton = ({ getText }) => {
         startIcon={
           <Iconify
             icon={copied ? "solar:check-linear" : "solar:copy-linear"}
-            width={15}
+            width={14}
             sx={{ color: copied ? "status.success.fg" : undefined }}
           />
         }

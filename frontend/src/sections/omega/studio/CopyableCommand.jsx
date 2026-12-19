@@ -67,7 +67,7 @@ export default function CopyableCommand({ command, testId }) {
       <Box
         component="span"
         aria-hidden
-        sx={{ fontFamily: MONO, fontSize: 13, color: "text.disabled" }}
+        sx={{ fontFamily: MONO, fontSize: 12, color: "text.disabled" }}
       >
         $
       </Box>
@@ -79,8 +79,8 @@ export default function CopyableCommand({ command, testId }) {
           flex: 1,
           minWidth: 0,
           fontFamily: MONO,
-          fontSize: 13,
-          lineHeight: "20px",
+          fontSize: 12,
+          lineHeight: "18px",
           color: "text.primary",
           whiteSpace: "normal",
           py: 0.5,

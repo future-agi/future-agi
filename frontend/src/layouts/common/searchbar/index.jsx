@@ -121,7 +121,7 @@ function Searchbar({ variant }) {
         bgcolor: "background.paper",
         color: "text.tertiary",
         font: "inherit",
-        fontSize: 12,
+        fontSize: 11,
         cursor: "text",
         textAlign: "left",
         "&:hover": { borderColor: (t) => t.palette.border.hover },
@@ -131,7 +131,7 @@ function Searchbar({ variant }) {
         },
       }}
     >
-      <Iconify icon="solar:magnifier-linear" width={14} />
+      <Iconify icon="solar:magnifier-linear" width={13} />
       <Box component="span" sx={{ flex: 1 }}>
         Search
       </Box>
@@ -139,8 +139,8 @@ function Searchbar({ variant }) {
         component="kbd"
         sx={{
           fontFamily: "inherit",
-          fontSize: 11,
-          lineHeight: "16px",
+          fontSize: 10,
+          lineHeight: "14px",
           px: 0.5,
           borderRadius: "4px",
           border: (t) => `1px solid ${t.palette.border.default}`,
@@ -162,7 +162,7 @@ function Searchbar({ variant }) {
         </IconButton>
 
         {lgUp && (
-          <Label sx={{ px: 0.75, fontSize: 12, color: "text.secondary" }}>
+          <Label sx={{ px: 0.75, fontSize: 11, color: "text.secondary" }}>
             ⌘K
           </Label>
         )}
@@ -202,7 +202,7 @@ function Searchbar({ variant }) {
               <InputAdornment position="start">
                 <Iconify
                   icon="solar:magnifier-linear"
-                  width={16}
+                  width={14}
                   sx={{ color: "text.disabled" }}
                 />
               </InputAdornment>

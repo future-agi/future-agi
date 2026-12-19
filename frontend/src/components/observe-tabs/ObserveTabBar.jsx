@@ -531,7 +531,7 @@ const ObserveTabBar = ({
                 }}
               >
                 {/* The Insights hub's icon in the sidebar. */}
-                <Iconify icon="solar:chart-2-linear" width={16} />
+                <Iconify icon="solar:chart-2-linear" width={14} />
                 <Typography
                   component="span"
                   variant="s1"
@@ -547,7 +547,7 @@ const ObserveTabBar = ({
                 </Typography>
                 <Iconify
                   icon="solar:arrow-right-up-linear"
-                  width={14}
+                  width={13}
                   sx={{ color: "text.secondary" }}
                 />
                 {hubLinkLocked && <EnterpriseMark compact />}
@@ -646,7 +646,7 @@ const ObserveTabBar = ({
             >
               <Iconify
                 icon="solar:add-linear"
-                width={16}
+                width={14}
                 sx={{ color: "text.primary" }}
               />
             </ButtonBase>

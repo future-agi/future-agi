@@ -168,7 +168,7 @@ const SavedViewsMenu = ({ datasetId, display, defaultName, onApply }) => {
         <Button
           size="small"
           variant="outlined"
-          endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={16} />}
+          endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
           onClick={(e) => setAnchor(e.currentTarget)}
           sx={{
             flex: 1,
@@ -233,7 +233,7 @@ const SavedViewsMenu = ({ datasetId, display, defaultName, onApply }) => {
                     ? "solar:users-group-rounded-linear"
                     : "solar:lock-linear"
                 }
-                width={16}
+                width={14}
               />
             </ListItemIcon>
             <ListItemText
@@ -250,7 +250,7 @@ const SavedViewsMenu = ({ datasetId, display, defaultName, onApply }) => {
               }}
               sx={{ p: 0.25 }}
             >
-              <Iconify icon="solar:menu-dots-linear" width={16} />
+              <Iconify icon="solar:menu-dots-linear" width={14} />
             </IconButton>
           </MenuItem>
         ))}

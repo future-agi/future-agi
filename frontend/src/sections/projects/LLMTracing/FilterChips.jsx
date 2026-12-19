@@ -343,7 +343,7 @@ const FilterChips = ({
             },
           }}
         >
-          <Iconify icon="solar:add-linear" width={14} />
+          <Iconify icon="solar:add-linear" width={13} />
         </Box>
       </Box>
 

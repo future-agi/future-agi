@@ -67,7 +67,7 @@ export default function ConditionRow({
         {condition.right_alias ? (
           <Typography
             variant="body2"
-            sx={{ alignSelf: "flex-end", lineHeight: "32px" }}
+            sx={{ alignSelf: "flex-end", lineHeight: "29px" }}
           >
             Compared with {condition.right_alias} (saved source)
           </Typography>

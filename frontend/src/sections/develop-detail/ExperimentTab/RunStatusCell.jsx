@@ -199,7 +199,7 @@ const RunStatusCell = (params) => {
       gap={0.5}
       // AG Grid gives cells the row's line height (39 px); reset it so the
       // chip line stays 20 px and the progress line fits under it.
-      sx={{ height: "100%", minWidth: 0, width: "100%", lineHeight: "20px" }}
+      sx={{ height: "100%", minWidth: 0, width: "100%", lineHeight: "18px" }}
     >
       {node.rowPinned ? (
         <RunStatusChip run={data} compact />

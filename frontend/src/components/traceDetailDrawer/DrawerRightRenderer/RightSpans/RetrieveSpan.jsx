@@ -138,7 +138,7 @@ const RetreiveSpan = ({
                       <Typography
                         sx={{
                           color: "text.secondary",
-                          fontSize: "12px",
+                          fontSize: "11px",
                           fontWeight: "500",
                         }}
                       >
@@ -162,7 +162,7 @@ const RetreiveSpan = ({
                         >
                           <Typography
                             variant="body2"
-                            sx={{ fontSize: "12px", fontWeight: 500 }}
+                            sx={{ fontSize: "11px", fontWeight: 500 }}
                           >
                             Score - {doc.score}
                           </Typography>

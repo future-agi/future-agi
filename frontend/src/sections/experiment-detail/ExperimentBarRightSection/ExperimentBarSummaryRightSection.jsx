@@ -84,11 +84,11 @@ export function SummaryViewToggle() {
       sx={SEGMENTED_SX}
     >
       <ToggleButton value="overview">
-        <Iconify icon="solar:widget-linear" width={16} />
+        <Iconify icon="solar:widget-linear" width={14} />
         Overview
       </ToggleButton>
       <ToggleButton value="workbench">
-        <Iconify icon="solar:table-linear" width={16} />
+        <Iconify icon="solar:table-linear" width={14} />
         Workbench
       </ToggleButton>
     </ToggleButtonGroup>
@@ -118,7 +118,7 @@ function AskFalconButton({ questions, context }) {
       <Button
         variant="outlined"
         startIcon={<Iconify icon="solar:stars-minimalistic-linear" />}
-        endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={18} />}
+        endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={16} />}
         onClick={(e) => setAnchor(e.currentTarget)}
       >
         Ask Falcon
@@ -141,7 +141,7 @@ function AskFalconButton({ questions, context }) {
         {questions.map((q) => (
           <MenuItem key={q} onClick={() => ask(q)}>
             <ListItemIcon>
-              <Iconify icon="solar:question-circle-linear" width={18} />
+              <Iconify icon="solar:question-circle-linear" width={16} />
             </ListItemIcon>
             <ListItemText primaryTypographyProps={{ typography: "s1" }}>
               {q}
@@ -151,7 +151,7 @@ function AskFalconButton({ questions, context }) {
         <Divider />
         <MenuItem onClick={() => ask("")}>
           <ListItemIcon>
-            <Iconify icon="solar:pen-2-linear" width={18} />
+            <Iconify icon="solar:pen-2-linear" width={16} />
           </ListItemIcon>
           <ListItemText primaryTypographyProps={{ typography: "s1" }}>
             Ask your own question
@@ -338,7 +338,7 @@ const ExperimentBarSummaryRightSection = ({
               <Chip
                 size="small"
                 variant="outlined"
-                icon={<Iconify icon="solar:flag-linear" width={16} />}
+                icon={<Iconify icon="solar:flag-linear" width={14} />}
                 label={`Compare with dataset baseline ${datasetBaseline.label}`}
                 clickable
                 onClick={() =>

@@ -62,7 +62,7 @@ export function FinishedActions({ fix, onReview }) {
         <Button
           size="small"
           variant="outlined"
-          startIcon={<Iconify icon="solar:shield-check-linear" width={16} />}
+          startIcon={<Iconify icon="solar:shield-check-linear" width={14} />}
           onClick={() => setDeciding(true)}
         >
           How it was decided
@@ -72,7 +72,7 @@ export function FinishedActions({ fix, onReview }) {
         <Button
           size="small"
           variant="outlined"
-          endIcon={<Iconify icon="solar:arrow-right-linear" width={14} />}
+          endIcon={<Iconify icon="solar:arrow-right-linear" width={13} />}
           onClick={() => onReview(winner.id)}
         >
           {`Review Candidate ${candidateNumber(winner, fix.candidates)}`}
@@ -233,7 +233,7 @@ function endingPrimary(fix, onLaunch, onVerify, canRun) {
           variant="contained"
           color="primary"
           disabled={!canRun}
-          startIcon={<Iconify icon="solar:check-circle-linear" width={16} />}
+          startIcon={<Iconify icon="solar:check-circle-linear" width={14} />}
           onClick={onVerify}
         >
           Verify another version
@@ -256,7 +256,7 @@ function endingPrimary(fix, onLaunch, onVerify, canRun) {
     variant: "contained",
     color: "primary",
     disabled: !canRun,
-    startIcon: <Iconify icon="solar:play-linear" width={16} />,
+    startIcon: <Iconify icon="solar:play-linear" width={14} />,
   };
   let button = null;
   if (fix.issue) {

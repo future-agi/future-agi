@@ -69,7 +69,7 @@ export function MetricValue({
   return (
     <Stack direction="row" alignItems="center" spacing={0.625}>
       {bad && (
-        <Iconify icon="solar:danger-triangle-bold" width={13} sx={{ color: "status.danger.solid", flexShrink: 0 }} />
+        <Iconify icon="solar:danger-triangle-bold" width={12} sx={{ color: "status.danger.solid", flexShrink: 0 }} />
       )}
       <Typography
         component="span"
@@ -420,7 +420,7 @@ export function Field({ icon, label, value }) {
       direction="row" alignItems="flex-start" spacing={0.75}
       sx={{ px: 1, py: 0.5, borderRadius: "4px", bgcolor: "background.neutral" }}
     >
-      <Iconify icon={icon} width={13} sx={{ color: "text.subtitle", flexShrink: 0, mt: "3px" }} />
+      <Iconify icon={icon} width={12} sx={{ color: "text.subtitle", flexShrink: 0, mt: "3px" }} />
       <Typography noWrap sx={{ typography: "s3", color: "text.subtitle", flexShrink: 0 }}>{label}:</Typography>
       <Typography
         sx={{

@@ -71,7 +71,7 @@ function Section({ label, children, defaultOpen = true }) {
         </Typography>
         <Iconify
           icon={open ? "solar:alt-arrow-up-linear" : "solar:alt-arrow-down-linear"}
-          width={16}
+          width={14}
           sx={{ color: "text.disabled" }}
         />
       </Stack>
@@ -139,7 +139,7 @@ function RailSelect({
                       ? "solar:arrow-up-linear"
                       : "solar:arrow-down-linear"
                   }
-                  width={14}
+                  width={13}
                   sx={{ color: "text.secondary" }}
                 />
               )}
@@ -420,7 +420,7 @@ const WorkbenchRail = ({
                       inputProps={{
                         "aria-label": "Group by expression",
                         spellCheck: false,
-                        style: { fontFamily: "monospace", fontSize: 12 },
+                        style: { fontFamily: "monospace", fontSize: 11 },
                       }}
                       error={Boolean(exprError)}
                       helperText={
@@ -484,7 +484,7 @@ const WorkbenchRail = ({
                         arrow
                       >
                         <Box sx={{ display: "flex" }}>
-                          <Iconify icon={c.icon} width={18} />
+                          <Iconify icon={c.icon} width={16} />
                         </Box>
                       </CustomTooltip>
                     </ToggleButton>

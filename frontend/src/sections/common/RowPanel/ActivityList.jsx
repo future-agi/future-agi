@@ -166,7 +166,7 @@ function describeEvent(ev, { onOpenRun, onOpenComment } = {}) {
               icon={
                 v === "up" ? "solar:like-linear" : "solar:dislike-linear"
               }
-              width={13}
+              width={12}
               sx={{
                 verticalAlign: "-2px",
                 color: v === "up" ? "success.main" : "error.main",
@@ -274,7 +274,7 @@ function ActivityRow({ ev, onOpenVersion, onOpenRun, onOpenComment }) {
           sx={{
             width: 20,
             height: 20,
-            fontSize: 11,
+            fontSize: 10,
             fontWeight: 600,
             mt: 0.125,
                                   }}
@@ -284,7 +284,7 @@ function ActivityRow({ ev, onOpenVersion, onOpenRun, onOpenComment }) {
           ) : (
             <Iconify
               icon={TYPE_ICON[ev.type] ?? "solar:record-circle-linear"}
-              width={12}
+              width={11}
             />
           )}
         </Avatar>
@@ -357,7 +357,7 @@ function ActivityRow({ ev, onOpenVersion, onOpenRun, onOpenComment }) {
                     ? "solar:alt-arrow-up-linear"
                     : "solar:alt-arrow-down-linear"
                 }
-                width={14}
+                width={13}
               />
             </ButtonBase>
           )}

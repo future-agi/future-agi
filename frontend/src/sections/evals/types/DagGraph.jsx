@@ -14,7 +14,7 @@ const graphSx = {
   borderColor: "divider",
   borderRadius: 1,
   "& .react-flow__node": {
-    fontSize: "11px",
+    fontSize: "10px",
     width: 200,
     padding: "6px 8px",
     borderRadius: "6px",

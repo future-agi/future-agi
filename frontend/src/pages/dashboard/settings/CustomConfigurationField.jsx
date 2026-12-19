@@ -24,8 +24,8 @@ const CustomConfigurationField = ({
         <Typography
           sx={{
             fontWeight: 600,
-            fontSize: "12px",
-            lineHeight: "18px",
+            fontSize: "11px",
+            lineHeight: "16px",
           }}
         >
           Add Custom Configuration

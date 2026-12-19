@@ -42,7 +42,7 @@ export function EstimateSummary({
         endIcon={
           <Iconify
             icon={open ? "solar:alt-arrow-down-linear" : "solar:alt-arrow-up-linear"}
-            width={16}
+            width={14}
           />
         }
         sx={{

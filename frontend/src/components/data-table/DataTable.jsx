@@ -254,7 +254,7 @@ export default function DataTable({
                   overflow: "hidden",
                   textOverflow: "ellipsis",
                   whiteSpace: "nowrap",
-                  fontSize: "13px",
+                  fontSize: "12px",
                   fontWeight: 500,
                   color: "text.secondary",
                 }}
@@ -851,7 +851,7 @@ export default function DataTable({
           // Design system table: headers 11/500 in fg.tertiary, values 12/18.
           "& .MuiDataGrid-columnHeaderTitle": {
             fontSize: strongHeader ? "12px" : "11px",
-            lineHeight: "16px",
+            lineHeight: "14px",
             fontWeight: 500,
             color: strongHeader
               ? theme.palette.text.secondary
@@ -869,7 +869,7 @@ export default function DataTable({
           "& .MuiDataGrid-cell": {
             borderBottom: "1px solid",
             borderColor: "divider",
-            fontSize: "12px",
+            fontSize: "11px",
             cursor: onRowClick ? "pointer" : "default",
             // Keep pointer focus quiet; delegated controls own their ring.
             "&:not(:focus-visible)": { outline: "none" },

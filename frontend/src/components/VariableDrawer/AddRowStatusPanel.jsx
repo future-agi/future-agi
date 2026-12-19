@@ -29,7 +29,7 @@ const AddRowStatusPanel = ({ handleAddRow, disabled }) => {
     >
       <SvgColor
         src="/assets/icons/components/ic_add.svg"
-        sx={{ width: "16px", height: "16px", color: "text.disabled" }}
+        sx={{ width: "14px", height: "14px", color: "text.disabled" }}
       />
       <Typography typography="s2" fontWeight="fontWeightMedium">
         Add row

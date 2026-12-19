@@ -128,8 +128,8 @@ const ConversationCard = ({
           <SvgColor
             src="/assets/icons/ic_bot.svg"
             sx={{
-              height: 16,
-              width: 16,
+              height: 14,
+              width: 14,
               color: "status.discovery.fg",
             }}
           />
@@ -221,8 +221,8 @@ const ConversationCard = ({
           <SvgColor
             src="/icons/runTest/ic_user.svg"
             sx={{
-              height: 16,
-              width: 16,
+              height: 14,
+              width: 14,
               color: "status.info.fg",
             }}
           />

@@ -39,7 +39,7 @@ export default function FilterChips({
               }
               sx={{
                 typography: "s2",
-                "& .MuiChip-deleteIcon": { fontSize: 11, px: 0.5 },
+                "& .MuiChip-deleteIcon": { fontSize: 10, px: 0.5 },
               }}
               data-testid="filter-chip"
             />

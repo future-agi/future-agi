@@ -57,7 +57,7 @@ export default function RlTrainingPage() {
             variant="outlined"
             color="inherit"
             size="small"
-            startIcon={<Iconify icon="solar:refresh-linear" width={16} />}
+            startIcon={<Iconify icon="solar:refresh-linear" width={14} />}
             onClick={() => runs.refetch()}
           >
             {RL_TRAINING_COPY.retry}

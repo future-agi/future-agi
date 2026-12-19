@@ -23,7 +23,7 @@ const ColumnCellRenderer = (params) => {
       <CustomTooltip show size="small" arrow title={displayName}>
         <Typography
           fontWeight={500}
-          fontSize="12px"
+          fontSize="11px"
           color={"text.secondary"}
           sx={{
             textOverflow: "ellipsis",

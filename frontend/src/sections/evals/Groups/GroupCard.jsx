@@ -135,8 +135,8 @@ export default function GroupCard({
         >
           <SvgColor
             sx={{
-              height: "16px",
-              width: "16px",
+              height: "14px",
+              width: "14px",
               color: "text.primary",
             }}
             src="/assets/icons/ic_rounded_square.svg"
@@ -160,8 +160,8 @@ export default function GroupCard({
         >
           <SvgColor
             sx={{
-              height: "16px",
-              width: "16px",
+              height: "14px",
+              width: "14px",
               color: "text.primary",
             }}
             src="/assets/prompt/slider-options.svg"
@@ -198,8 +198,8 @@ export default function GroupCard({
         startIcon={
           <SvgColor
             sx={{
-              width: "16px",
-              height: "16px",
+              width: "14px",
+              height: "14px",
               color: "text.disabled",
             }}
             src="/assets/icons/navbar/ic_get_started.svg"
@@ -218,8 +218,8 @@ export default function GroupCard({
           startIcon={
             <SvgColor
               sx={{
-                width: "16px",
-                height: "16px",
+                width: "14px",
+                height: "14px",
                 color: "text.disabled",
               }}
               src="/assets/icons/ic_completed.svg"
@@ -246,8 +246,8 @@ export default function GroupCard({
             <SvgColor
               sx={{
                 rotate: "90deg",
-                height: "18px",
-                width: "18px",
+                height: "16px",
+                width: "16px",
               }}
               src="/assets/icons/ic_ellipsis.svg"
             />
@@ -273,8 +273,8 @@ export default function GroupCard({
             <SvgColor
               src="/assets/icons/ic_pen.svg"
               sx={{
-                width: 16,
-                height: 16,
+                width: 14,
+                height: 14,
                 ml: 0.5,
               }}
             />
@@ -282,7 +282,7 @@ export default function GroupCard({
           <ListItemText
             primary="Edit"
             primaryTypographyProps={{
-              fontSize: 12,
+              fontSize: 11,
               fontWeight: 400,
             }}
           />
@@ -292,15 +292,15 @@ export default function GroupCard({
             <SvgColor
               src="/assets/icons/ic_delete.svg"
               sx={{
-                height: 20,
-                width: 20,
+                height: 18,
+                width: 18,
               }}
             />
           </ListItemIcon>
           <ListItemText
             primary="Delete"
             primaryTypographyProps={{
-              fontSize: 12,
+              fontSize: 11,
               fontWeight: 400,
             }}
           />

@@ -70,10 +70,10 @@ export default function CreateAgentsButton({ canCreatePlayground = true }) {
         startIcon={
           <SvgColor
             src="/assets/icons/ic_add.svg"
-            sx={{ height: 20, width: 20 }}
+            sx={{ height: 18, width: 18 }}
           />
         }
-        endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={20} />}
+        endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={18} />}
       >
         New agent
       </LoadingButton>
@@ -100,8 +100,8 @@ export default function CreateAgentsButton({ canCreatePlayground = true }) {
             <SvgColor
               src={option.iconSrc}
               sx={{
-                width: 20,
-                height: 20,
+                width: 18,
+                height: 18,
                 mt: 0.25,
                 color: "text.secondary",
                 flexShrink: 0,

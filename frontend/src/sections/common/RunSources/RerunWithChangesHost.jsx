@@ -107,7 +107,7 @@ export default function RerunWithChangesHost() {
               Rerun with changes…
             </Typography>
             <IconButton size="small" aria-label="Close" onClick={close}>
-              <Iconify icon="solar:close-linear" width={18} />
+              <Iconify icon="solar:close-linear" width={16} />
             </IconButton>
           </Stack>
         </DialogTitle>

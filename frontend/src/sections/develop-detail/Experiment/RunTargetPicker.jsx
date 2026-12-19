@@ -230,7 +230,7 @@ const RunTargetPicker = ({ anchorEl, type, onPick, onClose, onWrite }) => {
               size="small"
               onClick={close}
               data-testid="run-target-back"
-              startIcon={<Iconify icon="solar:alt-arrow-left-linear" width={18} />}
+              startIcon={<Iconify icon="solar:alt-arrow-left-linear" width={16} />}
               sx={{ flexShrink: 0, ml: -0.75, color: "text.secondary" }}
             >
               Back
@@ -246,7 +246,7 @@ const RunTargetPicker = ({ anchorEl, type, onPick, onClose, onWrite }) => {
             {isPrompt ? "Choose a prompt" : "Choose an agent"}
           </Typography>
           <IconButton size="small" aria-label="Close" onClick={close}>
-            <Iconify icon="solar:close-linear" width={18} />
+            <Iconify icon="solar:close-linear" width={16} />
           </IconButton>
         </Stack>
       ) : null}
@@ -264,13 +264,13 @@ const RunTargetPicker = ({ anchorEl, type, onPick, onClose, onWrite }) => {
               <InputAdornment position="start">
                 <Iconify
                   icon="solar:magnifer-linear"
-                  width={16}
+                  width={14}
                   sx={{ color: "text.disabled" }}
                 />
               </InputAdornment>
             ),
           }}
-          sx={{ "& .MuiOutlinedInput-root": { fontSize: 13, height: 30 } }}
+          sx={{ "& .MuiOutlinedInput-root": { fontSize: 12, height: 30 } }}
         />
       </Box>
       <Box
@@ -294,7 +294,7 @@ const RunTargetPicker = ({ anchorEl, type, onPick, onClose, onWrite }) => {
               color="primary"
               data-testid="run-target-write"
               startIcon={
-                <Iconify icon="solar:pen-new-square-linear" width={14} />
+                <Iconify icon="solar:pen-new-square-linear" width={13} />
               }
               onClick={() => {
                 onWrite();
@@ -359,7 +359,7 @@ const RunTargetPicker = ({ anchorEl, type, onPick, onClose, onWrite }) => {
                 color="primary"
                 data-testid="run-target-write"
                 startIcon={
-                  <Iconify icon="solar:pen-new-square-linear" width={14} />
+                  <Iconify icon="solar:pen-new-square-linear" width={13} />
                 }
                 onClick={() => {
                   onWrite();
@@ -382,7 +382,7 @@ const RunTargetPicker = ({ anchorEl, type, onPick, onClose, onWrite }) => {
                 href={copy.href}
                 target="_blank"
                 rel="noopener noreferrer"
-                endIcon={<Iconify icon="solar:arrow-right-up-linear" width={14} />}
+                endIcon={<Iconify icon="solar:arrow-right-up-linear" width={13} />}
                 sx={{ color: "status.info.fg", typography: "s2" }}
               >
                 {canWrite ? WRITE_COPY.open : copy.create}
@@ -392,7 +392,7 @@ const RunTargetPicker = ({ anchorEl, type, onPick, onClose, onWrite }) => {
                 color="inherit"
                 disabled={Boolean(query.isFetching)}
                 onClick={() => query.refetch?.()}
-                startIcon={<Iconify icon="solar:refresh-linear" width={14} />}
+                startIcon={<Iconify icon="solar:refresh-linear" width={13} />}
                 sx={{ typography: "s2" }}
               >
                 {query.isFetching ? "Refreshing…" : "Refresh list"}

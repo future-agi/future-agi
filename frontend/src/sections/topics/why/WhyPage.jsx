@@ -482,7 +482,7 @@ function AlertMenuItem({ candidate, projectId, onPick, ...other }) {
   return (
     <MenuItem {...other} onClick={() => onPick(plan)}>
       <ListItemIcon>
-        <Iconify icon="solar:bell-linear" width={16} />
+        <Iconify icon="solar:bell-linear" width={14} />
       </ListItemIcon>
       {plan.label}
     </MenuItem>
@@ -534,7 +534,7 @@ function PageMenu({ onAddMarker, alertOffer = null, promptLink = null }) {
           }}
         >
           <ListItemIcon>
-            <Iconify icon={LANE_ICON.agent} width={16} />
+            <Iconify icon={LANE_ICON.agent} width={14} />
           </ListItemIcon>
           Add a release marker
         </MenuItem>
@@ -545,7 +545,7 @@ function PageMenu({ onAddMarker, alertOffer = null, promptLink = null }) {
             onClick={() => setAnchorEl(null)}
           >
             <ListItemIcon>
-              <Iconify icon={LANE_ICON.prompt} width={16} />
+              <Iconify icon={LANE_ICON.prompt} width={14} />
             </ListItemIcon>
             Open in Prompts
           </MenuItem>
@@ -568,7 +568,7 @@ function PageMenu({ onAddMarker, alertOffer = null, promptLink = null }) {
           }}
         >
           <ListItemIcon>
-            <Iconify icon="solar:info-circle-linear" width={16} />
+            <Iconify icon="solar:info-circle-linear" width={14} />
           </ListItemIcon>
           {METHOD_TITLE}
         </MenuItem>
@@ -791,7 +791,7 @@ function ScopeRow({
                 label={item.text}
                 icon={
                   item.icon ? (
-                    <Iconify icon={item.icon} width={14} />
+                    <Iconify icon={item.icon} width={13} />
                   ) : undefined
                 }
                 tabIndex={0}

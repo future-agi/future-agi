@@ -129,7 +129,7 @@ const SPAN_TOGGLE_OPTIONS = [
 const spanToggleSx = {
   textTransform: "none",
   fontWeight: 500,
-  fontSize: 12,
+  fontSize: 11,
   fontFamily: "'IBM Plex Sans', sans-serif",
   height: 26,
   px: 1,
@@ -507,10 +507,10 @@ const ObserveToolbar = ({
         ref={dateButtonRef}
         variant="outlined"
         size="small"
-        startIcon={<Iconify icon="solar:calendar-linear" width={16} />}
+        startIcon={<Iconify icon="solar:calendar-linear" width={14} />}
         endIcon={
           isPhone ? undefined : (
-            <Iconify icon="solar:alt-arrow-down-linear" width={14} />
+            <Iconify icon="solar:alt-arrow-down-linear" width={13} />
           )
         }
         aria-label={isPhone ? dateLabel : undefined}
@@ -582,7 +582,7 @@ const ObserveToolbar = ({
         onClick={closeSheet}
         sx={{ position: "absolute", top: 12, right: 12 }}
       >
-        <Iconify icon="solar:close-linear" width={20} />
+        <Iconify icon="solar:close-linear" width={18} />
       </IconButton>
       <DialogContent dividers sx={{ px: 2 }}>
         {dateLabel && !isGraphCompareActive && (
@@ -650,7 +650,7 @@ const ObserveToolbar = ({
                   icon={
                     bookmarkedOnly ? "solar:star-bold" : "solar:star-linear"
                   }
-                  width={16}
+                  width={14}
                 />
               </ListItemIcon>
               <ListItemText
@@ -666,7 +666,7 @@ const ObserveToolbar = ({
             )}
           >
             <ListItemIcon>
-              <Iconify icon="solar:tuning-2-linear" width={16} />
+              <Iconify icon="solar:tuning-2-linear" width={14} />
             </ListItemIcon>
             <ListItemText
               primary="Display"
@@ -791,10 +791,10 @@ const ObserveToolbar = ({
             >
               {hasActiveFilter && !(filterCount > 0) ? (
                 <Badge variant="dot" color="error" overlap="circular">
-                  <Iconify icon="solar:filter-linear" width={16} />
+                  <Iconify icon="solar:filter-linear" width={14} />
                 </Badge>
               ) : (
-                <Iconify icon="solar:filter-linear" width={16} />
+                <Iconify icon="solar:filter-linear" width={14} />
               )}
               {filterCount > 0 && (
                 <Typography
@@ -816,10 +816,10 @@ const ObserveToolbar = ({
               startIcon={
                 hasActiveFilter ? (
                   <Badge variant="dot" color="error" overlap="circular">
-                    <Iconify icon="solar:filter-linear" width={16} />
+                    <Iconify icon="solar:filter-linear" width={14} />
                   </Badge>
                 ) : (
-                  <Iconify icon="solar:filter-linear" width={16} />
+                  <Iconify icon="solar:filter-linear" width={14} />
                 )
               }
               onClick={onFilterToggle}
@@ -843,7 +843,7 @@ const ObserveToolbar = ({
                   icon={
                     bookmarkedOnly ? "solar:star-bold" : "solar:star-linear"
                   }
-                  width={16}
+                  width={14}
                   sx={bookmarkedOnly ? { color: "warning.main" } : undefined}
                 />
               }
@@ -866,7 +866,7 @@ const ObserveToolbar = ({
             <Button
               variant="outlined"
               size="small"
-              startIcon={<Iconify icon="solar:diskette-linear" width={16} />}
+              startIcon={<Iconify icon="solar:diskette-linear" width={14} />}
               onClick={saveView}
               sx={{
                 ...pillSx,
@@ -888,7 +888,7 @@ const ObserveToolbar = ({
             <Button
               variant="outlined"
               size="small"
-              startIcon={<Iconify icon="solar:tuning-2-linear" width={16} />}
+              startIcon={<Iconify icon="solar:tuning-2-linear" width={14} />}
               onClick={(e) => setDisplayAnchor(e.currentTarget)}
               sx={{
                 ...pillSx,
@@ -930,10 +930,10 @@ const ObserveToolbar = ({
                     }
                     overlap="circular"
                   >
-                    <Iconify icon="solar:menu-dots-bold" width={16} />
+                    <Iconify icon="solar:menu-dots-bold" width={14} />
                   </Badge>
                 ) : (
-                  <Iconify icon="solar:menu-dots-bold" width={16} />
+                  <Iconify icon="solar:menu-dots-bold" width={14} />
                 )}
               </Button>
               <Menu
@@ -958,7 +958,7 @@ const ObserveToolbar = ({
                     }}
                   >
                     <ListItemIcon>
-                      <Iconify icon="solar:diskette-linear" width={16} />
+                      <Iconify icon="solar:diskette-linear" width={14} />
                     </ListItemIcon>
                     <ListItemText primary="Save view" />
                   </MenuItem>
@@ -980,7 +980,7 @@ const ObserveToolbar = ({
                             ? "solar:star-bold"
                             : "solar:star-linear"
                         }
-                        width={16}
+                        width={14}
                         sx={
                           bookmarkedOnly ? { color: "warning.main" } : undefined
                         }
@@ -996,7 +996,7 @@ const ObserveToolbar = ({
                   }}
                 >
                   <ListItemIcon>
-                    <Iconify icon="solar:tuning-2-linear" width={16} />
+                    <Iconify icon="solar:tuning-2-linear" width={14} />
                   </ListItemIcon>
                   <ListItemText primary="Display" />
                 </MenuItem>
@@ -1067,10 +1067,10 @@ const ObserveToolbar = ({
                 startIcon={
                   bookmarkedOnly || canSaveView ? (
                     <Badge variant="dot" color="primary" overlap="circular">
-                      <Iconify icon="solar:menu-dots-bold" width={16} />
+                      <Iconify icon="solar:menu-dots-bold" width={14} />
                     </Badge>
                   ) : (
-                    <Iconify icon="solar:menu-dots-bold" width={16} />
+                    <Iconify icon="solar:menu-dots-bold" width={14} />
                   )
                 }
                 sx={{

@@ -56,7 +56,7 @@ export default function DateCell({ day, monthStart, range, onClick, maxDate }) {
         display: "flex",
         alignItems: "center",
         justifyContent: "center",
-        fontSize: "12px", // reduced from 14px
+        fontSize: "11px", // reduced from 14px
         fontWeight: isStart || isEnd ? "bold" : "normal",
       }}
     >

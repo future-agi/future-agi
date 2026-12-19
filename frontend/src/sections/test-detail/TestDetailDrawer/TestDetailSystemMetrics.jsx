@@ -53,7 +53,7 @@ const TestDetailSystemMetrics = ({ latencies }) => {
             style: {
               color: theme.palette.text.secondary,
               background: "transparent",
-              fontSize: "12px",
+              fontSize: "11px",
               fontFamily: "Inter",
               fontWeight: 400,
             },
@@ -104,7 +104,7 @@ const TestDetailSystemMetrics = ({ latencies }) => {
           return `${value.toFixed(2)}ms`;
         },
         style: {
-          fontSize: "12px",
+          fontSize: "11px",
           fontFamily: "Inter",
           fontWeight: 400,
           colors: [theme.palette.common.white],
@@ -123,7 +123,7 @@ const TestDetailSystemMetrics = ({ latencies }) => {
           text: "Time (ms)",
           offsetY: 10,
           style: {
-            fontSize: "12px",
+            fontSize: "11px",
             color: theme.palette.text.primary,
             fontWeight: 600,
           },
@@ -131,7 +131,7 @@ const TestDetailSystemMetrics = ({ latencies }) => {
         labels: {
           formatter: (val) => Math.round(val),
           style: {
-            fontSize: "12px",
+            fontSize: "11px",
             fontFamily: "Inter",
             fontWeight: 400,
             colors: [theme.palette.text.secondary],
@@ -161,7 +161,7 @@ const TestDetailSystemMetrics = ({ latencies }) => {
         labels: {
           style: {
             colors: theme.palette.text.primary,
-            fontSize: "16px",
+            fontSize: "14px",
             fontFamily: "Inter",
             fontWeight: 500,
           },

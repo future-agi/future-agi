@@ -69,15 +69,15 @@ const TemplateCard = ({ name, description, createdBy, onClick }) => {
           src="/assets/icons/navbar/ic_agents.svg"
           sx={{
             bgcolor: "status.discovery.solid",
-            height: 16,
-            width: 16,
+            height: 14,
+            width: 14,
           }}
         />
       </Box>
       <Stack>
         <Typography
-          fontSize={12}
-          lineHeight="20px"
+          fontSize={11}
+          lineHeight="18px"
           fontWeight={"fontWeightSemiBold"}
           color={"text.primary"}
           sx={{
@@ -452,8 +452,8 @@ export const ChooseAgentTemplateDrawer = ({
                           key={cat?.name}
                         >
                           <Typography
-                            fontSize={12}
-                            lineHeight="20px"
+                            fontSize={11}
+                            lineHeight="18px"
                             fontWeight={cat?.name === category ? 500 : 400}
                             color={"text.primary"}
                           >

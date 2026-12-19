@@ -138,7 +138,7 @@ const TestDetailCostBreakdown = ({ costBreakdown }) => {
             show: true,
             value: {
               fontWeight: 600,
-              fontSize: "16px",
+              fontSize: "14px",
               fontFamily: "IBM Plex Sans",
               formatter: (val, opts) => {
                 return opts?.seriesIndex != null
@@ -151,7 +151,7 @@ const TestDetailCostBreakdown = ({ costBreakdown }) => {
               showAlways: true,
               label: "Total Cost",
               fontWeight: 600,
-              fontSize: "12px",
+              fontSize: "11px",
               fontFamily: "IBM Plex Sans",
               color: "var(--text-secondary)",
               formatter: () => {
@@ -169,7 +169,7 @@ const TestDetailCostBreakdown = ({ costBreakdown }) => {
         return [formatExactMoney(actualValue), shareText(actualValue)];
       },
       style: {
-        fontSize: "12px",
+        fontSize: "11px",
         fontFamily: "IBM Plex Sans",
         fontWeight: 600,
         colors: [chartAxisColors(theme).surface],
@@ -196,7 +196,7 @@ const TestDetailCostBreakdown = ({ costBreakdown }) => {
           ">
             <div style="
               font-weight: 600;
-              font-size: 12px;
+              font-size: 11px;
               color: var(--text-secondary);
               margin-bottom: 4px;
               text-transform: uppercase;
@@ -217,7 +217,7 @@ const TestDetailCostBreakdown = ({ costBreakdown }) => {
                 background: ${color};
               "></div>
               <div style="
-                font-size: 12px;
+                font-size: 11px;
                 color: var(--text-muted);
               ">
                 ${label}
@@ -225,7 +225,7 @@ const TestDetailCostBreakdown = ({ costBreakdown }) => {
             </div>
             <div style="
               font-weight: 600;
-              font-size: 16px;
+              font-size: 14px;
               color: var(--text-primary);
               margin-top: 4px;
             ">

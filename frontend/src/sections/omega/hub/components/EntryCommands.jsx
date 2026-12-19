@@ -245,9 +245,9 @@ export function TryOneNow({ entry, why, loading = false }) {
   if (loading) {
     return (
       <Box aria-hidden="true" data-testid="hub-try-one-loading" sx={TRY_BOX_SX}>
-        <Skeleton variant="text" width={88} sx={{ fontSize: 13 }} />
+        <Skeleton variant="text" width={88} sx={{ fontSize: 12 }} />
         <Skeleton variant="rounded" height={40} />
-        <Skeleton variant="text" width="85%" sx={{ fontSize: 11 }} />
+        <Skeleton variant="text" width="85%" sx={{ fontSize: 10 }} />
         <Box sx={{ ...TRY_FOOT_SX, justifyContent: "flex-end" }}>
           <Skeleton variant="rounded" width={96} height={26} />
         </Box>

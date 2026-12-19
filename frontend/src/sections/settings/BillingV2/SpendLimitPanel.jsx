@@ -203,7 +203,7 @@ function EditSpendLimitDialog({ open, onClose, savedCap, savedThresholds, sugges
                             ? "solar:check-circle-bold"
                             : "solar:bell-linear"
                         }
-                        width={16}
+                        width={14}
                       />
                     }
                     sx={{ fontVariantNumeric: "tabular-nums", px: 0.5 }}

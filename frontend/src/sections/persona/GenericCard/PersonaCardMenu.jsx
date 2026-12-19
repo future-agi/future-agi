@@ -55,12 +55,12 @@ const PersonaCardMenu = ({
           <ListItemIcon sx={{ minWidth: "unset", mr: 1 }}>
             <SvgColor
               src="/assets/icons/persona/edit.svg"
-              sx={{ width: 16, height: 16, ml: 0.5 }}
+              sx={{ width: 14, height: 14, ml: 0.5 }}
             />
           </ListItemIcon>
           <ListItemText
             primary="Edit"
-            primaryTypographyProps={{ fontSize: 12, fontWeight: 400 }}
+            primaryTypographyProps={{ fontSize: 11, fontWeight: 400 }}
           />
         </MenuItem>
       </ShowComponent>
@@ -70,12 +70,12 @@ const PersonaCardMenu = ({
           <ListItemIcon sx={{ minWidth: "unset", mr: 1 }}>
             <SvgColor
               src="/assets/icons/persona/duplicate.svg"
-              sx={{ height: 20, width: 20 }}
+              sx={{ height: 18, width: 18 }}
             />
           </ListItemIcon>
           <ListItemText
             primary="Duplicate"
-            primaryTypographyProps={{ fontSize: 12, fontWeight: 400 }}
+            primaryTypographyProps={{ fontSize: 11, fontWeight: 400 }}
           />
         </MenuItem>
       </ShowComponent>
@@ -90,12 +90,12 @@ const PersonaCardMenu = ({
         <ListItemIcon sx={{ minWidth: "unset", mr: 1 }}>
           <SvgColor
             src="/assets/icons/persona/view.svg"
-            sx={{ height: 20, width: 20 }}
+            sx={{ height: 18, width: 18 }}
           />
         </ListItemIcon>
         <ListItemText
           primary="View"
-          primaryTypographyProps={{ fontSize: 12, fontWeight: 400 }}
+          primaryTypographyProps={{ fontSize: 11, fontWeight: 400 }}
         />
       </MenuItem>
 
@@ -104,12 +104,12 @@ const PersonaCardMenu = ({
           <ListItemIcon sx={{ minWidth: "unset", mr: 1 }}>
             <SvgColor
               src="/assets/icons/ic_delete.svg"
-              sx={{ height: 20, width: 20, color: "inherit" }}
+              sx={{ height: 18, width: 18, color: "inherit" }}
             />
           </ListItemIcon>
           <ListItemText
             primary="Delete"
-            primaryTypographyProps={{ fontSize: 12, fontWeight: 400 }}
+            primaryTypographyProps={{ fontSize: 11, fontWeight: 400 }}
           />
           {isDeleting && (
             <Box sx={{ ml: "auto" }}>

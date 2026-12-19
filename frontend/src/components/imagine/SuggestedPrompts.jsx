@@ -41,7 +41,7 @@ export default function SuggestedPrompts({ onSelect, prompts }) {
             border: "1px solid",
             borderColor: "divider",
             bgcolor: "background.paper",
-            fontSize: 12,
+            fontSize: 11,
             fontWeight: 400,
             color: "text.secondary",
             whiteSpace: "nowrap",
@@ -53,7 +53,7 @@ export default function SuggestedPrompts({ onSelect, prompts }) {
             },
           }}
         >
-          <Iconify icon={p.icon} width={14} />
+          <Iconify icon={p.icon} width={13} />
           <span>{p.label}</span>
         </ButtonBase>
       ))}

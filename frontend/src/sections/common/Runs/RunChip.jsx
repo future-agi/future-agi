@@ -119,7 +119,7 @@ function CopyRunId({ runId, label, placement = "top" }) {
       >
         <Iconify
           icon={copied ? "solar:check-linear" : "solar:copy-linear"}
-          width={11}
+          width={10}
         />
       </Box>
     </CustomTooltip>
@@ -198,7 +198,7 @@ function StateBadge({ run }) {
         <Stack direction="row" alignItems="center" gap={0.25}>
           <Iconify
             icon="solar:hourglass-linear"
-            width={12}
+            width={11}
             sx={{ color: "amber.700" }}
           />
           <Typography typography="s3" color="amber.700" noWrap>
@@ -410,7 +410,7 @@ const RunChip = ({
               color: "text.primary",
               typography: "s3",
               fontWeight: 500,
-              lineHeight: "16px",
+              lineHeight: "14px",
             }}
           >
             {roleText ?? "Baseline"}
@@ -433,7 +433,7 @@ const RunChip = ({
                 flexShrink: 0,
               }}
             >
-              <Iconify icon="solar:flag-linear" width={12} />
+              <Iconify icon="solar:flag-linear" width={11} />
             </Box>
           </CustomTooltip>
         )}
@@ -451,7 +451,7 @@ const RunChip = ({
               "&:hover": { color: "text.primary" },
             }}
           >
-            <Iconify icon="solar:alt-arrow-down-linear" width={16} />
+            <Iconify icon="solar:alt-arrow-down-linear" width={14} />
           </Box>
         )}
       </Stack>
@@ -533,7 +533,7 @@ const RunChip = ({
                     color: item.danger ? "error.main" : "inherit",
                   }}
                 >
-                  <Iconify icon={item.icon} width={16} />
+                  <Iconify icon={item.icon} width={14} />
                 </ListItemIcon>
               )}
               <ListItemText

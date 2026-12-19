@@ -56,7 +56,7 @@ const DevelopAnnotationRightSection = ({
             size="small"
             // style={{
             //   backgroundColor: primary.main,
-            //   fontSize: "12px",
+            //   fontSize: "11px",
             //   color: "common.white",
             //   cursor: "pointer",
             // }}

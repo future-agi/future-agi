@@ -78,7 +78,7 @@ export default function DraftImports({ envId, onResume }) {
         >
           <Iconify
             icon="solar:inbox-in-linear"
-            width={15}
+            width={14}
             sx={{ color: "text.secondary", flexShrink: 0 }}
           />
           <Typography

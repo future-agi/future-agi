@@ -81,7 +81,7 @@ export default function PreviewCreatedModal({
           alignItems={"center"}
           sx={{ padding: "10px 20px" }}
         >
-          <Typography fontWeight={600} fontSize={16} color="text.primary">
+          <Typography fontWeight={600} fontSize={14} color="text.primary">
             Preview
           </Typography>
           <IconButton onClick={onClose}>
@@ -150,7 +150,7 @@ export default function PreviewCreatedModal({
                     mb: 1,
                     cursor: "pointer",
                   }}
-                  fontSize={12}
+                  fontSize={11}
                   fontWeight={600}
                 >
                   Annotations

@@ -44,7 +44,7 @@ const RecordingFailure = ({ variant, onRetry }) => {
     >
       <Iconify
         icon="solar:danger-triangle-linear"
-        width={20}
+        width={18}
         sx={{ color: "warning.main", mb: 0.25 }}
       />
       <Typography variant="m3" fontWeight={500}>

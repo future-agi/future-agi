@@ -232,7 +232,7 @@ const MessageEditor = ({
                   variant="standard"
                   disableUnderline
                   sx={{
-                    fontSize: "12px",
+                    fontSize: "11px",
                     fontWeight: 600,
                     "& .MuiSelect-select": { py: 0, pr: "28px !important" },
                     "& .MuiSelect-icon": { right: 0 },
@@ -253,7 +253,7 @@ const MessageEditor = ({
                       disabled={disabled}
                       sx={{ opacity: 0.5, "&:hover": { opacity: 1 } }}
                     >
-                      <Iconify icon="solar:close-linear" width={14} />
+                      <Iconify icon="solar:close-linear" width={13} />
                     </IconButton>
                   )}
                 </Box>
@@ -327,7 +327,7 @@ const MessageEditor = ({
               >
                 <SvgColor
                   src="/assets/icons/navbar/ic_falcon_ai.svg"
-                  sx={{ width: 20, height: 20, color: "primary.main" }}
+                  sx={{ width: 18, height: 18, color: "primary.main" }}
                 />
               </IconButton>
             </Tooltip>
@@ -340,7 +340,7 @@ const MessageEditor = ({
         <Button
           size="small"
           variant="outlined"
-          startIcon={<Iconify icon="solar:add-linear" width={14} />}
+          startIcon={<Iconify icon="solar:add-linear" width={13} />}
           onClick={handleAddMessage}
           disabled={disabled}
           sx={{

@@ -149,8 +149,8 @@ const OptimizationTrialRuns = ({ optimization }) => {
             margin={{ top: 8, right: 16, bottom: 0, left: 0 }}
           >
             <CartesianGrid strokeDasharray="3 3" />
-            <XAxis dataKey="name" tick={{ fontSize: 11 }} />
-            <YAxis unit="%" domain={["auto", "auto"]} tick={{ fontSize: 11 }} />
+            <XAxis dataKey="name" tick={{ fontSize: 10 }} />
+            <YAxis unit="%" domain={["auto", "auto"]} tick={{ fontSize: 10 }} />
             <Tooltip />
             <Legend />
             <Line

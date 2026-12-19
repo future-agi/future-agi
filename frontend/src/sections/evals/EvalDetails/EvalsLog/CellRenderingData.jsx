@@ -561,7 +561,7 @@ export const CustomDevelopDetailColumn = (props) => {
       return (
         <SvgColor
           src="/assets/icons/navbar/ic_new_text.svg"
-          sx={{ width: "16px", height: "16px" }}
+          sx={{ width: "14px", height: "14px" }}
         />
       );
     } else if (col.data_type === "array") {
@@ -582,7 +582,7 @@ export const CustomDevelopDetailColumn = (props) => {
       return (
         <SvgColor
           src="/assets/icons/navbar/ic_new_text.svg"
-          sx={{ width: "16px", height: "16px" }}
+          sx={{ width: "14px", height: "14px" }}
         />
       );
     }
@@ -619,7 +619,7 @@ export const CustomDevelopDetailColumn = (props) => {
     >
       <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
         {renderIcon()}
-        <Typography fontWeight={500} fontSize="11px" color={"text.secondary"}>
+        <Typography fontWeight={500} fontSize="10px" color={"text.secondary"}>
           {displayName}
         </Typography>
         <CustomHeaderAgGridSort

@@ -66,8 +66,8 @@ function HoverChipList({ items, label, emptyText, getLabel, getTooltip }) {
   const itemStyles = {
     color: "text.primary",
     fontWeight: 400,
-    fontSize: "12px",
-    lineHeight: "18px",
+    fontSize: "11px",
+    lineHeight: "16px",
     overflow: "hidden",
     textOverflow: "ellipsis",
     whiteSpace: "nowrap",
@@ -94,7 +94,7 @@ function HoverChipList({ items, label, emptyText, getLabel, getTooltip }) {
             variant="caption"
             sx={{
               color: "text.subtitle",
-              fontSize: "11px",
+              fontSize: "10px",
               pl: 0.5,
               // The first name gives way; the count stays whole.
               flexShrink: 0,
@@ -228,7 +228,7 @@ function RunTestActionMenu({ test, onView, onDelete }) {
           <ListItemIcon sx={{ minWidth: "unset", mr: 1 }}>
             <SvgColor
               src="/assets/icons/ic_hide.svg"
-              sx={{ width: 16, height: 16 }}
+              sx={{ width: 14, height: 14 }}
             />
           </ListItemIcon>
           <ListItemText
@@ -247,7 +247,7 @@ function RunTestActionMenu({ test, onView, onDelete }) {
           <ListItemIcon sx={{ minWidth: "unset", mr: 1 }}>
             <SvgColor
               src="/assets/icons/ic_delete.svg"
-              sx={{ height: 20, width: 20 }}
+              sx={{ height: 18, width: 18 }}
             />
           </ListItemIcon>
           <ListItemText
@@ -459,7 +459,7 @@ const RunTestsContent = ({
               <Typography
                 variant="body2"
                 noWrap
-                sx={{ fontSize: 12, color: "text.primary" }}
+                sx={{ fontSize: 11, color: "text.primary" }}
               >
                 {agent.agent_name}
               </Typography>
@@ -539,7 +539,7 @@ const RunTestsContent = ({
               variant="body2"
               color="text.secondary"
               noWrap
-              sx={{ fontSize: 12 }}
+              sx={{ fontSize: 11 }}
             >
               {v ? formatDistanceToNow(new Date(v), { addSuffix: true }) : "-"}
             </Typography>

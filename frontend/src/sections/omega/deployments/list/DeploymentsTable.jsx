@@ -44,7 +44,7 @@ const COLUMNS = [
   { label: "", width: "8%" },
 ];
 const EMPTY = "—";
-const mono = { fontFamily: "monospace", fontSize: 12 };
+const mono = { fontFamily: "monospace", fontSize: 11 };
 const stop = (event) => event.stopPropagation();
 
 function liveText(deployment) {

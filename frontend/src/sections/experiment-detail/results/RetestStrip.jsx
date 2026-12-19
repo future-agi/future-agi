@@ -46,7 +46,7 @@ export default function RetestStrip({ summary, runLabel, onShowStill }) {
               ? "solar:danger-circle-bold"
               : "solar:check-circle-bold"
         }
-        width={16}
+        width={14}
         sx={{ color: tone, flexShrink: 0 }}
       />
       <Typography

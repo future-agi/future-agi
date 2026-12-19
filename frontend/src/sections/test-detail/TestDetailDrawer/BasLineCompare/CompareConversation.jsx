@@ -233,8 +233,8 @@ const CompareConversation = ({
               <SvgColor
                 src={"/icons/datasets/diff_pencil.svg"}
                 sx={{
-                  height: "16px",
-                  width: "16px",
+                  height: "14px",
+                  width: "14px",
                   bgcolor: "status.danger.solid",
                 }}
               />
@@ -250,8 +250,8 @@ const CompareConversation = ({
               <SvgColor
                 src={"/icons/datasets/diff_pencil.svg"}
                 sx={{
-                  height: "16px",
-                  width: "16px",
+                  height: "14px",
+                  width: "14px",
                   bgcolor: "status.success.solid",
                 }}
               />
@@ -302,7 +302,7 @@ const CompareConversation = ({
               arrow
             >
               <SvgColor
-                sx={{ height: "16px", width: "16px", color: "text.primary" }}
+                sx={{ height: "14px", width: "14px", color: "text.primary" }}
                 src={"/assets/icons/ic_info.svg"}
               />
             </CustomTooltip>

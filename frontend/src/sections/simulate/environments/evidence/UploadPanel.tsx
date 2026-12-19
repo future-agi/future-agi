@@ -286,7 +286,7 @@ function TranscriptMode({
               >
                 <Iconify
                   icon="solar:document-text-linear"
-                  width={16}
+                  width={14}
                   sx={{ color: "text.secondary", flexShrink: 0 }}
                 />
                 <Typography
@@ -305,7 +305,7 @@ function TranscriptMode({
                   aria-label={EVIDENCE_COPY.removeFile(one.name)}
                   onClick={() => removeFile(index)}
                 >
-                  <Iconify icon="solar:close-circle-linear" width={16} />
+                  <Iconify icon="solar:close-circle-linear" width={14} />
                 </IconButton>
               </Stack>
             ))}
@@ -368,7 +368,7 @@ function TranscriptMode({
             uploadIcon={
               <Iconify
                 icon="solar:upload-minimalistic-linear"
-                width={24}
+                width={22}
                 sx={{ color: "primary.main" }}
               />
             }
@@ -489,7 +489,7 @@ function FileMode({ onDataset }: { onDataset: (datasetId: string) => void }) {
         uploadIcon={
           <Iconify
             icon="solar:upload-minimalistic-linear"
-            width={24}
+            width={22}
             sx={{ color: "primary.main" }}
           />
         }

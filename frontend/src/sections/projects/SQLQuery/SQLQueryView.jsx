@@ -360,7 +360,7 @@ export default function SQLQueryView() {
           >
             <Iconify
               icon="solar:info-circle-linear"
-              width={16}
+              width={14}
               sx={{ color: "text.secondary", mt: "1px", flexShrink: 0 }}
             />
             <Typography sx={{ typography: "s2", color: "text.secondary" }}>
@@ -723,7 +723,7 @@ export default function SQLQueryView() {
               >
                 <Iconify
                   icon="solar:code-linear"
-                  width={16}
+                  width={14}
                   sx={{ color: "text.secondary", flexShrink: 0 }}
                 />
                 <Typography
@@ -742,7 +742,7 @@ export default function SQLQueryView() {
                     spacing={0.5}
                     sx={{ color: warningText }}
                   >
-                    <Iconify icon="solar:pen-linear" width={12} />
+                    <Iconify icon="solar:pen-linear" width={11} />
                     <Typography
                       component="span"
                       sx={{
@@ -791,7 +791,7 @@ export default function SQLQueryView() {
                   startAdornment: (
                     <Iconify
                       icon="solar:calendar-linear"
-                      width={16}
+                      width={14}
                       sx={{ color: "text.secondary", mr: 1, flexShrink: 0 }}
                     />
                   ),
@@ -858,7 +858,7 @@ export default function SQLQueryView() {
               onMount={mountEditor}
               options={{
                 minimap: { enabled: false },
-                fontSize: 14,
+                fontSize: 13,
                 lineHeight: SQL_EDITOR_LINE_HEIGHT,
                 padding: {
                   top: SQL_EDITOR_PADDING,
@@ -899,7 +899,7 @@ export default function SQLQueryView() {
               >
                 <Iconify
                   icon="solar:keyboard-linear"
-                  width={14}
+                  width={13}
                   sx={{ color: "text.disabled" }}
                 />
                 <Typography sx={{ typography: "s3", color: "text.secondary" }}>
@@ -1045,7 +1045,7 @@ export default function SQLQueryView() {
                     >
                       <Iconify
                         icon={icon}
-                        width={16}
+                        width={14}
                         sx={{ color: "text.secondary", flexShrink: 0 }}
                       />
                       <Box>

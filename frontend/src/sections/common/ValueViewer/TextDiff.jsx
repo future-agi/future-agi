@@ -30,7 +30,7 @@ export const TextDiffLegend = ({ variant = "text" }) => (
       <Stack key={label} direction="row" alignItems="center" gap={0.5}>
         <SvgColor
           src="/icons/datasets/diff_pencil.svg"
-          sx={{ height: "16px", width: "16px", color }}
+          sx={{ height: "14px", width: "14px", color }}
         />
         <Typography
           variant="s3"

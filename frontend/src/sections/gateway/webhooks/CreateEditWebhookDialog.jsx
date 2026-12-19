@@ -413,7 +413,7 @@ const CreateEditWebhookDialog = ({
                   <SvgColor
                     src="/assets/icons/ic_delete.svg"
                     aria-hidden
-                    sx={{ width: 16, height: 16 }}
+                    sx={{ width: 14, height: 14 }}
                   />
                 </IconButton>
               </Stack>

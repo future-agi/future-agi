@@ -315,7 +315,7 @@ const CodeEvalEditor = ({
             onChange={handleLanguageChange}
             disabled={disabled}
             sx={{
-              fontSize: "12px",
+              fontSize: "11px",
               height: 28,
               ...(disabled && { cursor: "not-allowed" }),
             }}
@@ -354,7 +354,7 @@ const CodeEvalEditor = ({
                 <Typography
                   variant="body2"
                   color="text.secondary"
-                  sx={{ fontSize: "12px" }}
+                  sx={{ fontSize: "11px" }}
                 >
                   Generating...
                 </Typography>
@@ -379,14 +379,14 @@ const CodeEvalEditor = ({
                   }
                   if (e.key === "Escape") handleClose();
                 }}
-                sx={{ fontSize: "12px", flex: 1 }}
+                sx={{ fontSize: "11px", flex: 1 }}
               />
             ) : (
               <Typography
                 variant="body2"
                 sx={{
                   flex: 1,
-                  fontSize: "12px",
+                  fontSize: "11px",
                   color: "text.secondary",
                   fontStyle: "italic",
                 }}
@@ -430,8 +430,8 @@ const CodeEvalEditor = ({
                   <SvgColor
                     src="/assets/icons/navbar/ic_falcon_ai.svg"
                     sx={{
-                      width: 16,
-                      height: 16,
+                      width: 14,
+                      height: 14,
                       color: aiPrompt.trim() ? "primary.main" : "text.disabled",
                     }}
                   />
@@ -440,7 +440,7 @@ const CodeEvalEditor = ({
               <IconButton size="small" onClick={handleClose}>
                 <Iconify
                   icon="solar:close-linear"
-                  width={16}
+                  width={14}
                   sx={{ color: "text.disabled" }}
                 />
               </IconButton>
@@ -465,7 +465,7 @@ const CodeEvalEditor = ({
                   if (e.key === "Escape") handleClose();
                 }}
                 sx={{
-                  fontSize: "12px",
+                  fontSize: "11px",
                   borderTop: "1px solid",
                   borderColor: "divider",
                   pt: 0.75,
@@ -511,7 +511,7 @@ const CodeEvalEditor = ({
             >
               <SvgColor
                 src="/assets/icons/navbar/ic_falcon_ai.svg"
-                sx={{ width: 18, height: 18, color: "primary.main" }}
+                sx={{ width: 16, height: 16, color: "primary.main" }}
               />
             </IconButton>
           </Tooltip>

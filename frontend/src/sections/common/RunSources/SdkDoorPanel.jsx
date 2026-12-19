@@ -230,7 +230,7 @@ export default function SdkDoorPanel({ door, context, onRunInApp }) {
               )
             }
             startIcon={
-              <Iconify icon="solar:download-minimalistic-linear" width={16} />
+              <Iconify icon="solar:download-minimalistic-linear" width={14} />
             }
             data-testid="download-sample-rows"
           >

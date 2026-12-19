@@ -94,8 +94,8 @@ const ImageOutputRenderer = ({ src, alt = "Generated image" }) => {
       >
         <Iconify
           icon="solar:gallery-linear"
-          width={48}
-          height={48}
+          width={43}
+          height={43}
           sx={{ color: "text.disabled" }}
         />
         <Typography variant="body2" color="text.disabled">
@@ -168,7 +168,7 @@ const ImageOutputRenderer = ({ src, alt = "Generated image" }) => {
               }}
               sx={{ color: "common.white" }}
             >
-              <Iconify icon="solar:full-screen-linear" width={20} height={20} />
+              <Iconify icon="solar:full-screen-linear" width={18} height={18} />
             </IconButton>
           </CustomTooltip>
 
@@ -183,8 +183,8 @@ const ImageOutputRenderer = ({ src, alt = "Generated image" }) => {
             >
               <Iconify
                 icon="solar:download-minimalistic-linear"
-                width={20}
-                height={20}
+                width={18}
+                height={18}
               />
             </IconButton>
           </CustomTooltip>
@@ -198,7 +198,7 @@ const ImageOutputRenderer = ({ src, alt = "Generated image" }) => {
               }}
               sx={{ color: "common.white" }}
             >
-              <Iconify icon="solar:copy-linear" width={20} height={20} />
+              <Iconify icon="solar:copy-linear" width={18} height={18} />
             </IconButton>
           </CustomTooltip>
         </Box>
@@ -248,7 +248,7 @@ const ImageOutputRenderer = ({ src, alt = "Generated image" }) => {
               },
             }}
           >
-            <Iconify icon="solar:close-linear" width={24} height={24} />
+            <Iconify icon="solar:close-linear" width={22} height={22} />
           </IconButton>
 
           {/* Action buttons in fullscreen */}
@@ -273,8 +273,8 @@ const ImageOutputRenderer = ({ src, alt = "Generated image" }) => {
               >
                 <Iconify
                   icon="solar:download-minimalistic-linear"
-                  width={20}
-                  height={20}
+                  width={18}
+                  height={18}
                 />
               </IconButton>
             </CustomTooltip>
@@ -285,7 +285,7 @@ const ImageOutputRenderer = ({ src, alt = "Generated image" }) => {
                 onClick={handleCopyUrl}
                 sx={{ color: "common.white" }}
               >
-                <Iconify icon="solar:copy-linear" width={20} height={20} />
+                <Iconify icon="solar:copy-linear" width={18} height={18} />
               </IconButton>
             </CustomTooltip>
           </Box>

@@ -277,13 +277,13 @@ const ConfigHistoryDrawer = ({ open, onClose, onActivated }) => {
                     alignItems="center"
                   >
                     <Stack direction="row" spacing={1} alignItems="center">
-                      <Typography sx={{ fontSize: 12, fontWeight: 500 }}>
+                      <Typography sx={{ fontSize: 11, fontWeight: 500 }}>
                         v{cfg.version}
                       </Typography>
                       {cfg.is_active && (
                         <Typography
                           component="span"
-                          sx={{ fontSize: 12, color: "status.success.fg" }}
+                          sx={{ fontSize: 11, color: "status.success.fg" }}
                         >
                           Active
                         </Typography>

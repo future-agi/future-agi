@@ -106,7 +106,7 @@ const ExperimentListView = React.forwardRef(
           size: 160,
           enableSorting: false,
           cell: ({ getValue }) => (
-            <Typography variant="body2" noWrap sx={{ fontSize: "12px" }}>
+            <Typography variant="body2" noWrap sx={{ fontSize: "11px" }}>
               {formatNumberWithCommas(getValue())}
             </Typography>
           ),
@@ -118,7 +118,7 @@ const ExperimentListView = React.forwardRef(
           size: 160,
           enableSorting: false,
           cell: ({ getValue }) => (
-            <Typography variant="body2" noWrap sx={{ fontSize: "12px" }}>
+            <Typography variant="body2" noWrap sx={{ fontSize: "11px" }}>
               {formatNumberWithCommas(getValue() ?? 0)}
             </Typography>
           ),
@@ -133,7 +133,7 @@ const ExperimentListView = React.forwardRef(
             if (!val) return null;
             try {
               return (
-                <Typography variant="body2" noWrap sx={{ fontSize: "12px" }}>
+                <Typography variant="body2" noWrap sx={{ fontSize: "11px" }}>
                   {formatDistanceToNow(new Date(val), { addSuffix: true })}
                 </Typography>
               );
@@ -152,7 +152,7 @@ const ExperimentListView = React.forwardRef(
             if (!val) return null;
             try {
               return (
-                <Typography variant="body2" noWrap sx={{ fontSize: "12px" }}>
+                <Typography variant="body2" noWrap sx={{ fontSize: "11px" }}>
                   {formatDistanceToNow(new Date(val), { addSuffix: true })}
                 </Typography>
               );

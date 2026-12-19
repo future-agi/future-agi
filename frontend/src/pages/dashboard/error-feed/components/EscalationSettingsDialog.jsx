@@ -481,8 +481,8 @@ export default function EscalationSettingsDialog({
                     </Typography>
                     <Typography
                       sx={{
-                        fontSize: 11,
-                        lineHeight: "16px",
+                        fontSize: 10,
+                        lineHeight: "14px",
                         color:
                           active === preset.key ? "inherit" : "text.secondary",
                       }}
@@ -506,8 +506,8 @@ export default function EscalationSettingsDialog({
                   </Typography>
                   <Typography
                     sx={{
-                      fontSize: 11,
-                      lineHeight: "16px",
+                      fontSize: 10,
+                      lineHeight: "14px",
                       color: active === "custom" ? "inherit" : "text.secondary",
                     }}
                   >

@@ -36,7 +36,7 @@ export const RecordingGroup = ({ tracks }) => (
         <Typography
           variant="caption"
           color="text.secondary"
-          sx={{ fontSize: "12px", fontFamily: "monospace" }}
+          sx={{ fontSize: "11px", fontFamily: "monospace" }}
         >
           {label}
         </Typography>

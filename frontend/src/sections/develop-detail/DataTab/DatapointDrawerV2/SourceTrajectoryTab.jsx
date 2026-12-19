@@ -62,7 +62,7 @@ const Note = ({ children, tone = "neutral" }) => (
   >
     <Iconify
       icon={tone === "amber" ? "solar:history-linear" : "solar:info-circle-linear"}
-      width={16}
+      width={14}
       sx={{
         color: tone === "amber" ? "amber.700" : "text.secondary",
         flexShrink: 0,
@@ -163,7 +163,7 @@ const SourceTrajectoryTab = ({ datasetId, row }) => {
               size="small"
               variant="outlined"
               disabled={gone || !traceId}
-              endIcon={<Iconify icon="solar:arrow-right-up-linear" width={14} />}
+              endIcon={<Iconify icon="solar:arrow-right-up-linear" width={13} />}
               onClick={() => setFullOpen(true)}
               sx={{ typography: "s2", whiteSpace: "nowrap" }}
               data-testid="open-original"
@@ -230,7 +230,7 @@ const SourceTrajectoryTab = ({ datasetId, row }) => {
                       {err && (
                         <Iconify
                           icon="solar:close-circle-linear"
-                          width={13}
+                          width={12}
                           aria-label="error"
                           sx={{ ml: 0.5, color: "status.danger.fg" }}
                         />

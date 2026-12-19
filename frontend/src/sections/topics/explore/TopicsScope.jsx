@@ -40,7 +40,7 @@ export function Choice({ label, value, options, onSelect, icon }) {
         onClick={(event) => setAnchor(event.currentTarget)}
       >
         {icon ? (
-          <Iconify icon={icon} width={15} />
+          <Iconify icon={icon} width={14} />
         ) : (
           <Box
             component="span"
@@ -60,7 +60,7 @@ export function Choice({ label, value, options, onSelect, icon }) {
         </Typography>
         <Iconify
           icon="solar:alt-arrow-down-linear"
-          width={12}
+          width={11}
           sx={{ color: "text.secondary", flexShrink: 0 }}
         />
       </ButtonBase>
@@ -125,7 +125,7 @@ export function ScopeFilter({ projectId, rows, onApply, unit = "sessions" }) {
         onClick={(event) => setAnchor(event.currentTarget)}
         aria-expanded={Boolean(anchor)}
       >
-        <Iconify icon="solar:filter-linear" width={16} /> Filter
+        <Iconify icon="solar:filter-linear" width={14} /> Filter
         {rows.length ? ` · ${rows.length}` : ""}
       </ButtonBase>
       {rows.length > 0 && (
@@ -134,7 +134,7 @@ export function ScopeFilter({ projectId, rows, onApply, unit = "sessions" }) {
           onClick={() => onApply([])}
           sx={{ p: 0.5 }}
         >
-          <Iconify icon="solar:close-linear" width={14} />
+          <Iconify icon="solar:close-linear" width={13} />
         </ButtonBase>
       )}
       {anchor && (

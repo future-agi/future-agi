@@ -220,7 +220,7 @@ function Group({ group, value, onChange }) {
               bgcolor: "primary.main",
               color: "primary.contrastText",
               typography: "caption",
-              lineHeight: "18px",
+              lineHeight: "16px",
               textAlign: "center",
               fontVariantNumeric: "tabular-nums",
             }}

@@ -89,13 +89,13 @@ const CustomStepIcon = ({ step, isFailedStep }) => {
         />
       ) : config.iconType === "svg" ? (
         <SvgColor
-          sx={{ height: "14px", width: "14px", bgcolor: config.iconColor }}
+          sx={{ height: "13px", width: "13px", bgcolor: config.iconColor }}
           src={config.src}
         />
       ) : (
         <Iconify
           icon={config.icon}
-          width={14}
+          width={13}
           sx={{ color: config.iconColor }}
         />
       )}
@@ -156,8 +156,8 @@ const DatasetOptimizingSteps = ({ status, optimizationId }) => {
         expandIcon={
           <Iconify
             icon="solar:alt-arrow-up-linear"
-            width={20}
-            height={20}
+            width={18}
+            height={18}
             color="text.primary"
           />
         }
@@ -179,10 +179,10 @@ const DatasetOptimizingSteps = ({ status, optimizationId }) => {
       >
         <Box display="flex" alignItems="center" gap={1}>
           <SvgColor
-            sx={{ width: 16 }}
+            sx={{ width: 14 }}
             src="/assets/icons/navbar/ic_optimize.svg"
           />
-          <Typography variant="body1" fontWeight={500} fontSize="12px">
+          <Typography variant="body1" fontWeight={500} fontSize="11px">
             Optimization Steps
           </Typography>
         </Box>
@@ -292,7 +292,7 @@ const DatasetOptimizingSteps = ({ status, optimizationId }) => {
                       <Typography
                         variant="body2"
                         color="text.secondary"
-                        fontSize="12px"
+                        fontSize="11px"
                       >
                         {step.description}
                       </Typography>
@@ -311,7 +311,7 @@ const DatasetOptimizingSteps = ({ status, optimizationId }) => {
                       <Typography
                         variant="caption"
                         color="text.secondary"
-                        fontSize="12px"
+                        fontSize="11px"
                       >
                         {step.updated_at && isValid(new Date(step.updated_at))
                           ? format(

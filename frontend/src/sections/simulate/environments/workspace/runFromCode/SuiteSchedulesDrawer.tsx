@@ -140,7 +140,7 @@ function ScheduleRow({
               disabled={remove.isPending}
               onClick={() => remove.mutate({ scheduleId: schedule.id })}
             >
-              <Iconify icon="solar:trash-bin-trash-linear" width={16} />
+              <Iconify icon="solar:trash-bin-trash-linear" width={14} />
             </IconButton>
           </span>
         </Tooltip>
@@ -360,7 +360,7 @@ export default function SuiteSchedulesDrawer({
                   size="small"
                   variant="outlined"
                   startIcon={
-                    <Iconify icon="solar:add-circle-linear" width={16} />
+                    <Iconify icon="solar:add-circle-linear" width={14} />
                   }
                   onClick={() => setCreating(true)}
                 >

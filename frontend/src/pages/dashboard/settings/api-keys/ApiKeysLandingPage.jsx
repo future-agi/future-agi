@@ -204,7 +204,7 @@ const ApiKeysLandingPage = () => {
 
     const width = keyNameColumnWidth(rows, {
       minWidth: MIN_KEY_NAME_WIDTH,
-      fontSize: 11,
+      fontSize: 10,
     });
     if (width !== column.getActualWidth()) {
       api.setColumnWidths([{ key: column, newWidth: width }]);
@@ -272,7 +272,7 @@ const ApiKeysLandingPage = () => {
             color="primary"
             startIcon={
               <Iconify
-                width={16}
+                width={14}
                 icon="solar:add-linear"
                 color="background.paper"
               />

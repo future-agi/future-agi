@@ -27,7 +27,7 @@ import './skillIcons';
 function AssistantButton() {
   const open = useOpenFalconAI();
   return <CustomTooltip title="Falcon AI (⌘K)" show placement="bottom" arrow>
-    <IconButton size="medium" aria-label="Ask Falcon AI" onClick={open} sx={{ flexShrink: 0, color: 'text.secondary' }}><FalconIcon sx={{ fontSize: 20 }} /></IconButton>
+    <IconButton size="medium" aria-label="Ask Falcon AI" onClick={open} sx={{ flexShrink: 0, color: 'text.secondary' }}><FalconIcon sx={{ fontSize: 18 }} /></IconButton>
   </CustomTooltip>;
 }
 
@@ -131,7 +131,7 @@ function SkillsNavigation() {
           >
             {/* 16px icon + 12px gap (MenuItem's own icon rule outranks an sx on ListItemIcon). */}
             {more.map(([path, label, icon]) => <MenuItem key={path} component={NavLink} to={path} selected={selected === path} onClick={closeMenu} sx={{ '& .MuiListItemIcon-root': { minWidth: 28, mr: 0 } }}>
-              <ListItemIcon><Iconify icon={icon} width={16} /></ListItemIcon>{label}
+              <ListItemIcon><Iconify icon={icon} width={14} /></ListItemIcon>{label}
             </MenuItem>)}
           </Menu>
         </>}

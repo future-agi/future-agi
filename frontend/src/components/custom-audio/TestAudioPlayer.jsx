@@ -483,7 +483,7 @@ const TestAudioPlayer = ({
       onMouseDown={(event) => event.stopPropagation()}
     >
       {showFileName && (
-        <Typography sx={{ fontSize: "12px", ml: "5px", color: "text.primary" }}>
+        <Typography sx={{ fontSize: "11px", ml: "5px", color: "text.primary" }}>
           {audioData?.fileName}
         </Typography>
       )}
@@ -513,8 +513,8 @@ const TestAudioPlayer = ({
             <Iconify
               icon="solar:danger-circle-linear"
               sx={{
-                width: 16,
-                height: 16,
+                width: 14,
+                height: 14,
                 color: "error.main",
                 flexShrink: 0,
               }}
@@ -553,8 +553,8 @@ const TestAudioPlayer = ({
             <Iconify
               icon="solar:restart-bold"
               sx={{
-                width: 14,
-                height: 14,
+                width: 13,
+                height: 13,
                 color: "error.main",
               }}
             />
@@ -579,8 +579,8 @@ const TestAudioPlayer = ({
           >
             <Icon
               icon={isPlaying ? "solar:pause-linear" : "solar:play-linear"}
-              width={20}
-              height={20}
+              width={18}
+              height={18}
               style={{ pointerEvents: "none" }}
             />
           </IconButton>
@@ -618,7 +618,7 @@ const TestAudioPlayer = ({
               variant="body2"
               sx={{
                 textAlign: "center",
-                fontSize: "12px",
+                fontSize: "11px",
                 ml: "5px",
                 display: isLoading ? "none" : "block",
               }}
@@ -629,7 +629,7 @@ const TestAudioPlayer = ({
                   sx={{
                     color: theme.palette.text.disabled,
                     textAlign: "center",
-                    fontSize: "12px",
+                    fontSize: "11px",
                     mr: "5px",
                   }}
                 >
@@ -673,8 +673,8 @@ const TestAudioPlayer = ({
                     ? "solar:volume-cross-linear"
                     : "solar:volume-loud-linear"
                 }
-                width={22}
-                height={22}
+                width={20}
+                height={20}
                 style={{ pointerEvents: "none" }}
               />
             </IconButton>

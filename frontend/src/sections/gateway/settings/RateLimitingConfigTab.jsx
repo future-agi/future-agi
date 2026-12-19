@@ -76,7 +76,7 @@ const RateLimitingConfigTab = ({ rateLimiting, onChange }) => {
   return (
     <Box>
       <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 2 }}>
-        <Icon icon="solar:speedometer-middle-linear" width={24} />
+        <Icon icon="solar:speedometer-middle-linear" width={22} />
         <Typography variant="h6">Rate limiting</Typography>
       </Stack>
 

@@ -242,7 +242,7 @@ const AddDatasetDrawer = ({ open, onClose, refreshGrid, startWith }) => {
                       }}
                     >
                       Read the datasets guide
-                      <Iconify icon="solar:arrow-right-up-linear" width={14} />
+                      <Iconify icon="solar:arrow-right-up-linear" width={13} />
                     </Link>
                   </Box>
                   <Typography typography="s2" color="text.secondary">

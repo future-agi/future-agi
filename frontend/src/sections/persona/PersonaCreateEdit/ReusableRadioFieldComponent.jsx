@@ -44,7 +44,7 @@ const ReusableRadioFieldComponent = ({
         })}
         labelTxtsx={{
           fontWeight: 400,
-          fontSize: "12px",
+          fontSize: "11px",
         }}
       />
     </Box>

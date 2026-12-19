@@ -117,7 +117,7 @@ const RowCollabPills = ({ datasetId, rowId, canEdit }) => {
             sx={pillSx}
             data-testid="row-open-comments"
           >
-            <Iconify icon="solar:chat-round-line-linear" width={14} />
+            <Iconify icon="solar:chat-round-line-linear" width={13} />
             {openCommentsText(open)}
           </ButtonBase>
         </CustomTooltip>
@@ -152,7 +152,7 @@ const RowCollabPills = ({ datasetId, rowId, canEdit }) => {
               "&:hover": { borderColor: "primary.main", color: "primary.main" },
             }}
           >
-            <Iconify icon="solar:add-linear" width={12} />
+            <Iconify icon="solar:add-linear" width={11} />
             <Typography component="span" typography="s3" fontWeight={500}>
               Assign
             </Typography>

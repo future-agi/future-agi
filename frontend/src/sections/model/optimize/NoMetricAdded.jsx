@@ -36,7 +36,7 @@ const NoMetricAdded = () => {
       <Typography
         sx={{ width: "30ch" }}
         textAlign="center"
-        fontSize="12px"
+        fontSize="11px"
         fontWeight={600}
         id="optimize-no-metric"
       >

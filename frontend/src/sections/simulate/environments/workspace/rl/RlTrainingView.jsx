@@ -161,7 +161,7 @@ export default function RlTrainingView({ env, actionsSlot = null }) {
               variant="outlined"
               color="inherit"
               size="small"
-              startIcon={<Iconify icon="solar:refresh-linear" width={16} />}
+              startIcon={<Iconify icon="solar:refresh-linear" width={14} />}
               onClick={() =>
                 [...failed, ...(locks.isError ? [locks] : [])].forEach((read) =>
                   read.refetch(),
@@ -213,7 +213,7 @@ export default function RlTrainingView({ env, actionsSlot = null }) {
             size="small"
             variant="outlined"
             onClick={openSetup}
-            startIcon={<Iconify icon="solar:cpu-bolt-linear" width={14} />}
+            startIcon={<Iconify icon="solar:cpu-bolt-linear" width={13} />}
             sx={{
               color: "text.primary",
               borderColor: "divider",
@@ -356,7 +356,7 @@ export default function RlTrainingView({ env, actionsSlot = null }) {
                   onClick={() => setSelected([])}
                   sx={{ color: "text.tertiary" }}
                 >
-                  <Iconify icon="solar:close-linear" width={16} />
+                  <Iconify icon="solar:close-linear" width={14} />
                 </IconButton>
               </Tooltip>
             )}

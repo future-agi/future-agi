@@ -219,7 +219,7 @@ function WorkspaceMetricDetail({ scope, metricId, canWrite }) {
           size="small"
           variant="outlined"
           title={projectLabel}
-          icon={<Iconify icon="solar:folder-linear" width={14} />}
+          icon={<Iconify icon="solar:folder-linear" width={13} />}
           label={
             <>
               <Box component="span" sx={visuallyHidden}>
@@ -310,7 +310,7 @@ function WorkspaceMetricDetail({ scope, metricId, canWrite }) {
                   variant="outlined"
                   color="inherit"
                   size="small"
-                  startIcon={<Iconify icon="solar:pen-linear" width={16} />}
+                  startIcon={<Iconify icon="solar:pen-linear" width={14} />}
                   disabled={!canWrite || !identity}
                   onClick={() =>
                     router.push(paths.dashboard.metrics.edit(metricId))
@@ -336,7 +336,7 @@ function WorkspaceMetricDetail({ scope, metricId, canWrite }) {
                   variant="outlined"
                   color="inherit"
                   size="small"
-                  startIcon={<Iconify icon="solar:play-linear" width={16} />}
+                  startIcon={<Iconify icon="solar:play-linear" width={14} />}
                   disabled={
                     !canWrite || !identity || userMetric || refresh.isPending
                   }
@@ -358,7 +358,7 @@ function WorkspaceMetricDetail({ scope, metricId, canWrite }) {
               onClick={(event) => setMenu(event.currentTarget)}
               sx={{ minWidth: 0, px: 0.75 }}
             >
-              <Iconify icon="solar:menu-dots-bold" width={16} />
+              <Iconify icon="solar:menu-dots-bold" width={14} />
             </Button>
             <Menu
               id="metric-more-menu"
@@ -385,7 +385,7 @@ function WorkspaceMetricDetail({ scope, metricId, canWrite }) {
               ].map(([action, icon]) => (
                 <MenuItem key={action} disabled>
                   <ListItemIcon>
-                    <Iconify icon={icon} width={16} />
+                    <Iconify icon={icon} width={14} />
                   </ListItemIcon>
                   {action}
                 </MenuItem>
@@ -426,7 +426,7 @@ function WorkspaceMetricDetail({ scope, metricId, canWrite }) {
                   aria-label="Close"
                   onClick={() => refresh.reset()}
                 >
-                  <Iconify icon="solar:close-linear" width={16} />
+                  <Iconify icon="solar:close-linear" width={14} />
                 </IconButton>
               </Stack>
             }
@@ -546,7 +546,7 @@ function WorkspaceMetricDetail({ scope, metricId, canWrite }) {
                   color="inherit"
                   size="small"
                   aria-label="Refresh values"
-                  startIcon={<Iconify icon="solar:refresh-linear" width={16} />}
+                  startIcon={<Iconify icon="solar:refresh-linear" width={14} />}
                   onClick={refreshValues}
                 >
                   Refresh

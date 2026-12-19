@@ -96,7 +96,7 @@ export function MatchStepper({ at, count, onStep }) {
         disabled={count < 2}
         onClick={() => onStep(-1)}
       >
-        <Iconify icon="solar:alt-arrow-up-linear" width={16} />
+        <Iconify icon="solar:alt-arrow-up-linear" width={14} />
       </IconButton>
       <IconButton
         size="small"
@@ -104,7 +104,7 @@ export function MatchStepper({ at, count, onStep }) {
         disabled={count < 2}
         onClick={() => onStep(1)}
       >
-        <Iconify icon="solar:alt-arrow-down-linear" width={16} />
+        <Iconify icon="solar:alt-arrow-down-linear" width={14} />
       </IconButton>
     </Stack>
   );

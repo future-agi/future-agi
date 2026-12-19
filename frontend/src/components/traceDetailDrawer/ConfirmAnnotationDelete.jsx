@@ -26,7 +26,7 @@ const ConfirmAnnotationDelete = ({ open, onClose, onConfirm, loading }) => {
       >
         Delete Label
         <IconButton onClick={onClose}>
-          <Iconify icon="solar:close-linear" width={20} />
+          <Iconify icon="solar:close-linear" width={18} />
         </IconButton>
       </DialogTitle>
       <DialogContent sx={{ px: 2 }}>

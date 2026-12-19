@@ -135,7 +135,7 @@ export function SubGoalVerdicts({ goals, sx }) {
                     icon={
                       goal.passed ? "solar:check-linear" : "solar:close-linear"
                     }
-                    width={16}
+                    width={14}
                     aria-hidden="true"
                   />
                 </Box>
@@ -254,7 +254,7 @@ function CallDetailsBody({ task: t, durationAdornment }) {
             <Box sx={{ display: "flex", flexShrink: 0 }}>
               <Iconify
                 icon="solar:danger-triangle-bold"
-                width={12}
+                width={11}
                 sx={{ color: "status.danger.solid" }}
               />
             </Box>
@@ -324,7 +324,7 @@ function CallDetailsBody({ task: t, durationAdornment }) {
           >
             <Iconify
               icon="solar:danger-circle-linear"
-              width={12}
+              width={11}
               sx={{ color: "status.warning.fg", flexShrink: 0 }}
             />
             <Typography

@@ -160,7 +160,7 @@ export default function RunPlanDrawer({
         >
           <Iconify
             icon="solar:alt-arrow-right-linear"
-            width={16}
+            width={14}
             sx={{
               color: "text.tertiary",
               transform: folded ? "rotate(180deg)" : "rotate(0deg)",
@@ -235,7 +235,7 @@ export default function RunPlanDrawer({
                 "&:hover": { color: "text.primary" },
               }}
             >
-              <Iconify icon="solar:close-linear" width={16} />
+              <Iconify icon="solar:close-linear" width={14} />
             </IconButton>
           </CustomTooltip>
         </Stack>

@@ -78,7 +78,7 @@ export default function AgentMoreMenu({ agent }) {
         onClick={(e) => setAnchor(e.currentTarget)}
         sx={{ color: "text.secondary" }}
       >
-        <Iconify icon="solar:menu-dots-bold" width={20} />
+        <Iconify icon="solar:menu-dots-bold" width={18} />
       </IconButton>
       <Menu
         anchorEl={anchor}
@@ -121,7 +121,7 @@ export default function AgentMoreMenu({ agent }) {
             }}
           >
             <ListItemIcon>
-              <Iconify icon="solar:trash-bin-minimalistic-linear" width={16} />
+              <Iconify icon="solar:trash-bin-minimalistic-linear" width={14} />
             </ListItemIcon>
             <ListItemText
               primary="Delete"

@@ -174,7 +174,7 @@ export default function ConnectTab({ gatewayId }) {
           readOnly: true,
           sx: {
             fontFamily: GATEWAY_MONO,
-            fontSize: 12,
+            fontSize: 11,
             alignItems: "flex-start",
             bgcolor: "background.neutral",
           },

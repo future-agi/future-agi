@@ -70,7 +70,7 @@ export default function GithubPicker({
         >
           <Iconify
             icon="mdi:github"
-            width={28}
+            width={25}
             sx={{ color: "text.primary", flexShrink: 0 }}
           />
           <Box flex={1} minWidth={0}>

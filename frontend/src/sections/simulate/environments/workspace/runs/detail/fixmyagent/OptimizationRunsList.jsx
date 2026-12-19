@@ -104,7 +104,7 @@ export default function OptimizationRunsList({ runs = [], isLoading, onOpen }) {
               </Box>
               <Iconify
                 icon="solar:alt-arrow-right-linear"
-                width={15}
+                width={14}
                 sx={{ color: "text.disabled", flexShrink: 0 }}
               />
             </Stack>

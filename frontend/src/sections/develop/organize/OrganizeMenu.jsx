@@ -36,8 +36,8 @@ export default function OrganizeMenu({ onPick, canEdit, buttonSx, metadataCapabi
             size="small"
             color="inherit"
             disabled={!canEdit}
-            startIcon={<Iconify icon="solar:folder-with-files-linear" width={16} />}
-            endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={16} />}
+            startIcon={<Iconify icon="solar:folder-with-files-linear" width={14} />}
+            endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
             onClick={(e) => setAnchor(e.currentTarget)}
             aria-haspopup="menu"
             aria-expanded={Boolean(anchor)}
@@ -67,7 +67,7 @@ export default function OrganizeMenu({ onPick, canEdit, buttonSx, metadataCapabi
                 sx={OFF_ITEM_SX}
               >
                 <ListItemIcon sx={{ mt: 0.25, opacity: 0.6 }}>
-                  <Iconify icon={item.icon} width={16} />
+                  <Iconify icon={item.icon} width={14} />
                 </ListItemIcon>
                 <ListItemText
                   sx={{ my: 0 }}
@@ -96,7 +96,7 @@ export default function OrganizeMenu({ onPick, canEdit, buttonSx, metadataCapabi
               sx={{ typography: "s2" }}
             >
               <ListItemIcon>
-                <Iconify icon={item.icon} width={16} />
+                <Iconify icon={item.icon} width={14} />
               </ListItemIcon>
               {item.label}
             </MenuItem>

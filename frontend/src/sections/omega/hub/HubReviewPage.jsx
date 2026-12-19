@@ -653,7 +653,7 @@ export default function HubReviewPage() {
               border: "1px solid",
               borderColor: "divider",
               bgcolor: "background.neutral",
-              fontSize: 12,
+              fontSize: 11,
               whiteSpace: "pre-wrap",
             }}
           >
@@ -672,7 +672,7 @@ export default function HubReviewPage() {
               border: "1px solid",
               borderColor: "divider",
               bgcolor: "background.neutral",
-              fontSize: 12,
+              fontSize: 11,
             }}
           >
             {JSON.stringify(row.manifest, null, 2)}

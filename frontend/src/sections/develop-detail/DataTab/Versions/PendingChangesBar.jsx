@@ -304,7 +304,7 @@ const PendingChangesBarInner = () => {
             >
               <Iconify
                 icon="solar:check-circle-bold"
-                width={16}
+                width={14}
                 sx={{ color: "success.main", flexShrink: 0 }}
               />
               <Typography typography="s2" color="text.primary">

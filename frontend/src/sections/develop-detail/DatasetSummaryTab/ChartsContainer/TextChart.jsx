@@ -41,7 +41,7 @@ const TextChart = ({ data = [], graphLabels, height = 250 }) => {
         padding: 6px 12px;
         box-sizing: border-box;
         font-family: inherit;
-        font-size: 14px;
+        font-size: 13px;
         font-weight: 600;
         white-space: nowrap;
       `;
@@ -66,7 +66,7 @@ const TextChart = ({ data = [], graphLabels, height = 250 }) => {
         padding: 6px 12px;
         box-sizing: border-box;
         font-family: inherit;
-        font-size: 14px;
+        font-size: 13px;
         font-weight: 600;
         white-space: nowrap;
       `;

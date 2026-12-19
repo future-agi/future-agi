@@ -210,7 +210,7 @@ const ImagesCellRenderer = ({
                     cursor: "pointer",
                     typography: "s3",
                     fontWeight: 500,
-                    lineHeight: "20px",
+                    lineHeight: "18px",
                     bgcolor: "action.hover",
                     color: "text.secondary",
                   }}
@@ -297,8 +297,8 @@ const ImagesCellRenderer = ({
                 <SvgColor
                   src={`/assets/icons/ic_edit.svg`}
                   sx={{
-                    width: 16,
-                    height: 16,
+                    width: 14,
+                    height: 14,
                     color: theme.palette.text.primary,
                     pointerEvents: "none",
                   }}
@@ -317,8 +317,8 @@ const ImagesCellRenderer = ({
                 <SvgColor
                   src={"/assets/icons/components/ic_delete.svg"}
                   sx={{
-                    width: 16,
-                    height: 16,
+                    width: 14,
+                    height: 14,
                     color: theme.palette.text.primary,
                     pointerEvents: "none",
                   }}

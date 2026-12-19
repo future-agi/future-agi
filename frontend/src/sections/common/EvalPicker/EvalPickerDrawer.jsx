@@ -179,7 +179,7 @@ const EvalPickerContent = ({
             mb: 2,
           }}
         >
-          <Typography variant="h6" fontWeight={600} sx={{ fontSize: "16px" }}>
+          <Typography variant="h6" fontWeight={600} sx={{ fontSize: "14px" }}>
             {STEP_TITLES[step]}
           </Typography>
           <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
@@ -187,13 +187,13 @@ const EvalPickerContent = ({
             <Button
               variant="outlined"
               size="small"
-              startIcon={<Iconify icon="solar:add-linear" width={16} />}
+              startIcon={<Iconify icon="solar:add-linear" width={14} />}
               onClick={() => setStep("create")}
             >
               Create New Eval
             </Button>
             <IconButton onClick={onClose} size="small" sx={{ p: 0.5 }}>
-              <Iconify icon="solar:close-linear" width={20} />
+              <Iconify icon="solar:close-linear" width={18} />
             </IconButton>
           </Box>
         </Box>
@@ -216,7 +216,7 @@ const EvalPickerContent = ({
             >
               <Iconify
                 icon="solar:danger-circle-linear"
-                width={40}
+                width={36}
                 sx={{ color: "error.main" }}
               />
               <Typography

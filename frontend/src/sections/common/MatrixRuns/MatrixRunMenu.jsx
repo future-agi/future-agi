@@ -159,7 +159,7 @@ export default function useMatrixRunActions({
           }}
         >
           <ListItemIcon>
-            <Iconify icon={icon} width={18} />
+            <Iconify icon={icon} width={16} />
           </ListItemIcon>
           <ListItemText
             primary={it.label}

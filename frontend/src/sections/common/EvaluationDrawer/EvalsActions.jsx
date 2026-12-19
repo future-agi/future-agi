@@ -93,8 +93,8 @@ const EvalsActions = ({ evalItem, eval_category, tags }) => {
           startIcon={
             <SvgColor
               sx={{
-                width: "16px",
-                height: "16px",
+                width: "14px",
+                height: "14px",
                 color: "text.disabled",
               }}
               src="/assets/icons/navbar/ic_get_started.svg"
@@ -119,7 +119,7 @@ const EvalsActions = ({ evalItem, eval_category, tags }) => {
             }}
             startIcon={
               <SvgColor
-                sx={{ width: "16px", height: "16px" }}
+                sx={{ width: "14px", height: "14px" }}
                 src="/assets/icons/ic_edit_pencil.svg"
               />
             }
@@ -134,7 +134,7 @@ const EvalsActions = ({ evalItem, eval_category, tags }) => {
             }}
             startIcon={
               <SvgColor
-                sx={{ width: "16px", height: "16px" }}
+                sx={{ width: "14px", height: "14px" }}
                 src="/assets/icons/custom/duplicate.svg"
               />
             }
@@ -149,7 +149,7 @@ const EvalsActions = ({ evalItem, eval_category, tags }) => {
             }}
             startIcon={
               <SvgColor
-                sx={{ width: "16px", height: "16px" }}
+                sx={{ width: "14px", height: "14px" }}
                 src="/assets/icons/custom/delete.svg"
               />
             }

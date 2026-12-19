@@ -193,7 +193,7 @@ export default function ConnectedAccountPlayground({
             {groups.flatMap((g) => [
               <ListSubheader
                 key={`h-${g.provider}`}
-                sx={{ typography: "s3", lineHeight: "28px" }}
+                sx={{ typography: "s3", lineHeight: "25px" }}
               >
                 {g.providerLabel}
               </ListSubheader>,

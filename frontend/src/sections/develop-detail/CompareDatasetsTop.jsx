@@ -254,7 +254,7 @@ const CompareDatasetsTop = ({
                   <Typography
                     sx={{
                       color: versionColors.tagForeground,
-                      fontSize: "12px",
+                      fontSize: "11px",
                       fontWeight: 500,
                     }}
                   >
@@ -301,8 +301,8 @@ const CompareDatasetsTop = ({
                     >
                       <Iconify
                         icon="solar:close-linear"
-                        width={14}
-                        height={14}
+                        width={13}
+                        height={13}
                       />
                     </IconButton>
                   </Box>
@@ -362,8 +362,8 @@ const CompareDatasetsTop = ({
               <Iconify
                 sx={{ color: "text.secondary" }}
                 icon="solar:alt-arrow-down-linear"
-                width={14}
-                height={14}
+                width={13}
+                height={13}
               />
             </Button>
           </>

@@ -83,7 +83,7 @@ const MentionPicker = ({
               sx={{ minWidth: 0, width: 1 }}
             >
               <Avatar
-                sx={{ width: 22, height: 22, fontSize: 11, fontWeight: 600 }}
+                sx={{ width: 22, height: 22, fontSize: 10, fontWeight: 600 }}
               >
                 {initial(m.name)}
               </Avatar>

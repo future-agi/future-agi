@@ -69,7 +69,7 @@ function TraceHead({ traceId, color }) {
               sx={(t) => ({
                 px: 0.75,
                 height: 20,
-                lineHeight: "20px",
+                lineHeight: "18px",
                 borderRadius: 0.5,
                 typography: "s3",
                 fontWeight: 500,
@@ -109,7 +109,7 @@ function TraceHead({ traceId, color }) {
               }}
               sx={{ p: 0.25, color: "text.secondary" }}
             >
-              <Iconify icon="solar:copy-linear" width={13} />
+              <Iconify icon="solar:copy-linear" width={12} />
             </IconButton>
           </CustomTooltip>
         </Stack>
@@ -173,7 +173,7 @@ const TraceCompareDrawer = ({ open, onClose, leftTraceId, rightTraceId }) => {
       >
         <Iconify
           icon="solar:transfer-horizontal-linear"
-          width={20}
+          width={18}
           sx={{ color: "text.secondary" }}
         />
         <Typography
@@ -192,7 +192,7 @@ const TraceCompareDrawer = ({ open, onClose, leftTraceId, rightTraceId }) => {
           title="Close (Esc)"
         >
           <IconButton aria-label="Close" onClick={onClose} size="small">
-            <Iconify icon="solar:close-linear" width={20} />
+            <Iconify icon="solar:close-linear" width={18} />
           </IconButton>
         </CustomTooltip>
       </Stack>
@@ -227,7 +227,7 @@ const TraceCompareDrawer = ({ open, onClose, leftTraceId, rightTraceId }) => {
         <Button
           variant="contained"
           size="small"
-          startIcon={<Iconify icon="solar:folder-with-files-linear" width={16} />}
+          startIcon={<Iconify icon="solar:folder-with-files-linear" width={14} />}
           onClick={() =>
             openAddData({
               source: {
@@ -244,7 +244,7 @@ const TraceCompareDrawer = ({ open, onClose, leftTraceId, rightTraceId }) => {
         <Button
           variant="outlined"
           size="small"
-          startIcon={<Iconify icon="solar:link-linear" width={16} />}
+          startIcon={<Iconify icon="solar:link-linear" width={14} />}
           onClick={() => {
             copyToClipboard(window.location.href);
             enqueueSnackbar("Link copied", { variant: "success" });

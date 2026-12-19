@@ -78,7 +78,7 @@ export const GatewayValue = React.memo(function GatewayValue({
             noWrap
             sx={{
               fontFamily: "inherit",
-              ...(name && time && { lineHeight: "14px" }),
+              ...(name && time && { lineHeight: "13px" }),
               "&:focus-visible": {
                 outline: (theme) => `2px solid ${theme.palette.border.focus}`,
                 outlineOffset: 2,

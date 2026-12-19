@@ -95,8 +95,8 @@ export default function MetricStrip({ items, wrap = false, sx }) {
               noWrap={wrap}
               sx={{
                 ...dsTypography.caption,
-                fontSize: 12,
-                lineHeight: "16px",
+                fontSize: 11,
+                lineHeight: "14px",
                 color: "text.tertiary",
               }}
             >
@@ -108,8 +108,8 @@ export default function MetricStrip({ items, wrap = false, sx }) {
             noWrap={wrap}
             sx={{
               ...dsTypography.metric_lg,
-              fontSize: 20,
-              lineHeight: "28px",
+              fontSize: 18,
+              lineHeight: "25px",
               fontWeight: 600,
               m: 0,
               mt: 0.5,
@@ -124,7 +124,7 @@ export default function MetricStrip({ items, wrap = false, sx }) {
             <Typography
               sx={{
                 ...dsTypography.caption,
-                fontSize: 12,
+                fontSize: 11,
                 fontWeight: 500,
                 color: DELTA[item.trend] || "text.tertiary",
               }}
@@ -138,8 +138,8 @@ export default function MetricStrip({ items, wrap = false, sx }) {
               noWrap={wrap}
               sx={{
                 ...dsTypography.caption,
-                fontSize: 12,
-                lineHeight: "16px",
+                fontSize: 11,
+                lineHeight: "14px",
                 color: item.hintRole
                   ? `status.${item.hintRole}.fg`
                   : "text.tertiary",

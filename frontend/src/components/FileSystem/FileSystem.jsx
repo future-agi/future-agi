@@ -244,7 +244,7 @@ export default function FileSystem({
           }}
           startIcon={
             <SvgColor
-              width={16}
+              width={14}
               sx={{ color: "primary.main" }}
               src="/assets/icons/ic_add.svg"
             />

@@ -124,7 +124,7 @@ function StageStatusIcon({ status }) {
     return (
       <Iconify
         icon="solar:check-circle-bold"
-        width={15}
+        width={14}
         sx={{ color: BUILD_TONES.green, flexShrink: 0 }}
       />
     );
@@ -142,7 +142,7 @@ function StageStatusIcon({ status }) {
     return (
       <Iconify
         icon="solar:close-circle-bold"
-        width={15}
+        width={14}
         sx={{ color: "error.main", flexShrink: 0 }}
       />
     );
@@ -313,7 +313,7 @@ export function InspectionRefusalPanel({
         <Stack direction="row" alignItems="flex-start" spacing={1}>
           <Iconify
             icon="solar:danger-triangle-bold"
-            width={16}
+            width={14}
             sx={{ color: "error.main", mt: 0.2, flexShrink: 0 }}
           />
           <Box flex={1} minWidth={0}>
@@ -534,7 +534,7 @@ export function WhatWeDidntReadCard({ items }) {
           >
             <Iconify
               icon="solar:eye-closed-linear"
-              width={15}
+              width={14}
               sx={{ color: "text.secondary", mt: 0.25, flexShrink: 0 }}
             />
             <Box flex={1} minWidth={0}>
@@ -603,7 +603,7 @@ export const PublishedWorldBanner = forwardRef(function PublishedWorldBanner(
           <Stack direction="row" alignItems="flex-start" spacing={1.25}>
             <Iconify
               icon="solar:check-circle-bold"
-              width={18}
+              width={16}
               sx={{ color: BUILD_TONES.green, mt: 0.125, flexShrink: 0 }}
             />
             <Box minWidth={0}>

@@ -262,7 +262,7 @@ export default function DashboardLayout({ children }) {
             }}
           >
             <Typography
-              fontSize={12}
+              fontSize={11}
               fontWeight="fontWeightSemiBold"
               color="status.warning.onSolid"
             >

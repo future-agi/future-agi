@@ -436,14 +436,14 @@ export function RunCompare({ env, envState }) {
           startIcon={
             <Iconify
               icon="mage:filter"
-              width={15}
+              width={14}
               sx={{ color: filterCount ? "text.primary" : "text.subtitle" }}
             />
           }
           endIcon={
             <Iconify
               icon="solar:alt-arrow-down-linear"
-              width={12}
+              width={11}
               sx={{ color: "text.subtitle" }}
             />
           }
@@ -565,7 +565,7 @@ export function RunCompare({ env, envState }) {
             variant="outlined"
             onClick={back}
             startIcon={
-              <Iconify icon="solar:alt-arrow-left-linear" width={15} />
+              <Iconify icon="solar:alt-arrow-left-linear" width={14} />
             }
           >
             {COMPARE_COPY.back}

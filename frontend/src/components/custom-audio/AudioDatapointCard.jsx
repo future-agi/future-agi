@@ -43,8 +43,8 @@ const AudioDatapointCard = ({ value, column }) => {
           <SvgColor
             src={`/assets/icons/action_buttons/ic_audio.svg`}
             sx={{
-              width: 20,
-              height: 20,
+              width: 18,
+              height: 18,
               color: "text.secondary",
               flexShrink: 0,
             }}

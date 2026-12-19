@@ -22,7 +22,7 @@ const SidebarOption = ({ title, onAddClick, children }) => {
           justifyContent: "space-between",
         }}
       >
-        <Typography color="text.disabled" fontWeight={600} fontSize="16px">
+        <Typography color="text.disabled" fontWeight={600} fontSize="14px">
           {title}
         </Typography>
         <IconButton color="primary" onClick={() => onAddClick()}>

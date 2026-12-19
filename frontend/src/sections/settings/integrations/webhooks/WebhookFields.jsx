@@ -285,7 +285,7 @@ export default function WebhookFields({
                   component="li"
                   variant="body2"
                   key={keptLine(sub)}
-                  sx={{ fontFamily: "monospace", fontSize: 12 }}
+                  sx={{ fontFamily: "monospace", fontSize: 11 }}
                 >
                   {keptLine(sub)}
                 </Typography>

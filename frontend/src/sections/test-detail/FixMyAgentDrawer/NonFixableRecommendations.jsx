@@ -38,8 +38,8 @@ const NonFixableRecommendations = ({
           expandIcon={
             <Iconify
               icon="solar:alt-arrow-down-linear"
-              width={24}
-              height={24}
+              width={22}
+              height={22}
             />
           }
         >
@@ -51,9 +51,9 @@ const NonFixableRecommendations = ({
           >
             <SvgColor
               src="/assets/icons/bulb_start.svg"
-              sx={{ width: 16, height: 16, color: "status.warning.fg" }}
+              sx={{ width: 14, height: 14, color: "status.warning.fg" }}
             />
-            <Typography fontSize={12} fontWeight="fontWeightSemiBold">
+            <Typography fontSize={11} fontWeight="fontWeightSemiBold">
               Infra based suggestions (
               {notFixableActionableRecommendations?.length ?? 0})
             </Typography>
@@ -136,7 +136,7 @@ const NonFixableRecommendations = ({
               >
                 <SvgColor
                   src="/assets/icons/ic_info.svg"
-                  sx={{ color: "status.info.fg", width: 16, height: 16 }}
+                  sx={{ color: "status.info.fg", width: 14, height: 14 }}
                 />
                 <Typography variant="s2">
                   Click on multiple suggestions to view its associated calls
