@@ -882,8 +882,8 @@ def test_chdb_env_release_read_whitespace_and_date_typed_resource_values():
             "",
             {},
             {
-                "environment": "2025-05-01T12:30:00Z",
-                "release": "2025-05-02T08:15:00Z",
+                "environment": "2025-05-01 12:30:00",
+                "release": "2025-05-02 08:15:00",
             },
         ),
         (
