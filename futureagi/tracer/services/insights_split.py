@@ -80,8 +80,13 @@ def classify(project_id, unit, unit_ids, found, start, end, run=None) -> dict:
     from tracer.services.why import events
 
     read = run or events.connected_rows
+    # A session's id reads back as its UUID does, dashed and lower-case; a
+    # trace's as it was sent.
+    keyed = {(_as_uuid(i) if unit == "sessions" else i): i for i in ids}
     try:
-        rows = read(*insights_split.ran_query(project_id, unit, ids, start, end))
+        rows = read(
+            *insights_split.ran_query(project_id, unit, list(keyed), start, end)
+        )
     except events.NotConnected as exc:
         raise SplitUnavailable() from exc
     except Exception as exc:
@@ -91,10 +96,18 @@ def classify(project_id, unit, unit_ids, found, start, end, run=None) -> dict:
         raise
     groups = {}
     for row in rows:
+        unit_id = keyed.get(str(row["unit_id"]))
         group = side(found, row.get("prompts"), row.get("models"))
-        if group is not None:
-            groups[str(row["unit_id"])] = group
+        if unit_id is not None and group is not None:
+            groups[unit_id] = group
     return groups
+
+
+def _as_uuid(value: str) -> str:
+    try:
+        return str(uuid.UUID(value))
+    except ValueError:
+        return value
 
 
 def hash_order(unit_ids) -> list[str]:

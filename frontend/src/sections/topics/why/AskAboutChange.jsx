@@ -69,9 +69,12 @@ function AskRow({ explanation, projectId, unit = "sessions" }) {
     active.current = controller;
     setBusy(true);
     try {
-      // A before/after report reads as many units from either side of the
-      // change, so neither group is crowded out by the other's newest.
-      const windows = seed.compare
+      // A report comparing the days before and after the change reads as
+      // many units from either side, so neither group is crowded out by the
+      // other's newest. One split by version reads the whole window: the
+      // server puts each unit in its group by what it ran.
+      const byDays = seed.compare?.a?.window && seed.compare?.b?.window;
+      const windows = byDays
         ? [seed.compare.a.window, seed.compare.b.window]
         : [seed.window ?? []];
       const limit = Math.floor(REPORT_UNITS / windows.length);

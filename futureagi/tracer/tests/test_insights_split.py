@@ -100,6 +100,25 @@ def test_classify_reads_the_units_spans_once_bounded_by_the_units_given():
     assert len(asked) == 1
 
 
+def test_a_sessions_id_is_read_as_its_uuid_and_kept_as_handed_over():
+    from datetime import UTC, datetime
+
+    handed = "0000000000004000800000000000ABCD"
+    canonical = str(uuid.UUID(handed))
+    asked = []
+
+    def read(sql, params):
+        asked.append(params["ids"])
+        return [{"unit_id": canonical, "prompts": [VERSION], "models": []}]
+
+    start, end = datetime(2026, 12, 2, tzinfo=UTC), datetime(2026, 12, 3, tzinfo=UTC)
+    groups = insights_split.classify(
+        "p1", "sessions", [handed], FOUND, start, end, run=read
+    )
+    assert asked == [(canonical,)]
+    assert groups == {handed: "a"}
+
+
 def test_a_trace_is_split_by_its_own_spans():
     from datetime import UTC, datetime
 

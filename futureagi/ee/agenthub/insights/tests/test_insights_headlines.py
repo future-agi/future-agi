@@ -22,10 +22,10 @@ RESULT = {
                 "sessions": 24,
                 "turns": 70,
                 "share": 24 / 70,
-                "failure_rate": 13 / 24,
+                "failure_rate": 9 / 24,
                 "unresolved_rate": 13 / 24,
                 "error_rate": 0.0,
-                "outcomes": {"unresolved": 13, "resolved": 11},
+                "outcomes": {"unresolved": 10, "abandoned": 3, "resolved": 11},
             },
             "notable": [],
         }
@@ -57,6 +57,10 @@ def test_the_model_is_asked_for_number_first_headlines(monkeypatch):
     assert len(asked) == 1
     assert summary.HEADLINE_RULE in asked[0]
     assert "'13 of 24 (54%) · ignored the request'" in summary.HEADLINE_RULE
+    # The counts such a headline leads with are given beside the rates.
+    assert (
+        "Of them: 13 unresolved or abandoned, 9 with an agent failure." in asked[0]
+    )
 
 
 def test_a_number_first_headline_from_a_categorys_counts_is_kept(monkeypatch):
@@ -64,11 +68,18 @@ def test_a_number_first_headline_from_a_categorys_counts_is_kept(monkeypatch):
         monkeypatch,
         {
             "findings": [
+                # Unresolved and abandoned together: no one outcome's count.
                 {
                     "headline": "13 of 24 (54%) · refund left unresolved",
                     "detail": "The agent says the refund is done.",
                     "action": "Check the refund tool's reply first.",
                     "severity": "high",
+                    "category_ids": ["refund"],
+                },
+                # The units with an agent failure.
+                {
+                    "headline": "9 of 24 (38%) · claimed a refund it never made",
+                    "detail": "",
                     "category_ids": ["refund"],
                 },
                 # A count no category holds is still refused.
@@ -81,6 +92,7 @@ def test_a_number_first_headline_from_a_categorys_counts_is_kept(monkeypatch):
         },
     )
     assert [f["headline"] for f in out["findings"]] == [
-        "13 of 24 (54%) · refund left unresolved"
+        "13 of 24 (54%) · refund left unresolved",
+        "9 of 24 (38%) · claimed a refund it never made",
     ]
     assert out["dropped_points"] == 1

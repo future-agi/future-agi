@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { palette } from "src/theme/palette";
 
 const state = vi.hoisted(() => ({ query: null }));
+const topicUnits = vi.hoisted(() => vi.fn());
 
 vi.mock("react-apexcharts", () => ({ default: () => null }));
 vi.mock("src/utils/Mixpanel", async (importOriginal) => ({
@@ -20,6 +21,10 @@ vi.mock("src/hooks/useDeploymentMode", () => ({
 vi.mock("../whyApi", async (importOriginal) => ({
   ...(await importOriginal()),
   useWhyExplanation: () => state.query,
+}));
+vi.mock("src/sections/topics/explore/api/topicApi", async (importOriginal) => ({
+  ...(await importOriginal()),
+  fetchTopicUnits: topicUnits,
 }));
 
 import { readHandoff } from "src/sections/projects/observeHandoff";
@@ -1524,6 +1529,60 @@ describe("Ask about this change", () => {
         from: "From the explanation: Why did Refund status drop? · split by prompt version",
       },
     });
+  });
+
+  it("reports on a topic's sessions over the whole window when the groups are a version split", async () => {
+    const base = explanation();
+    const topic = {
+      type: "topic_measure",
+      id: "resolution_rate",
+      topic_id: "refund-status",
+      lens: "want",
+      name: "Refund status",
+    };
+    const topicExplanation = explanation({
+      metric: topic,
+      request: { ...base.request, metric: topic },
+    });
+    topicUnits.mockReset();
+    topicUnits.mockResolvedValue({ unit: "sessions", unit_ids: ["s1", "s2"] });
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <ThemeProvider theme={theme}>
+          <MemoryRouter initialEntries={["/"]}>
+            <Routes>
+              <Route
+                path="/"
+                element={
+                  <AskAboutChange
+                    explanation={topicExplanation}
+                    projectId="p1"
+                  />
+                }
+              />
+              <Route path="*" element={<Landed />} />
+            </Routes>
+          </MemoryRouter>
+        </ThemeProvider>
+      </QueryClientProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Report" }));
+    await screen.findByTestId("landed");
+    const { path, seed } = landing();
+    expect(path).toBe("/dashboard/insights/p1/reports");
+    // One read of the topic's sessions over the days both groups span: the
+    // server puts each in its group by the prompt version it ran.
+    expect(topicUnits).toHaveBeenCalledTimes(1);
+    const [projectId, topicId, read] = topicUnits.mock.calls[0];
+    expect([projectId, topicId]).toEqual(["p1", "refund-status"]);
+    expect([read.start, read.end]).toEqual(seed.compare.split.window);
+    expect(read.limit).toBe(1000);
+    expect(seed.compare).toMatchObject({
+      a: { label: "Prompt v2.4" },
+      b: { label: "earlier versions" },
+      split: { lane: "prompt" },
+    });
+    expect(seed.population.map((row) => row.id)).toEqual(["s1", "s2"]);
   });
 
   it("asks nothing and opens no report without a project", () => {
