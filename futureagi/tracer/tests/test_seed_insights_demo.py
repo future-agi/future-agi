@@ -149,6 +149,22 @@ def test_full_scale_volumes_match_the_design():
     assert min(login[11:]) > 2 * max(login[seed.WEEK : 11])
 
 
+def test_no_session_of_the_week_before_reaches_into_this_week(
+    organization, workspace
+):
+    """A session of the week before ends before this week's window starts,
+    so a view of the last seven days that reads any of a session's spans
+    (Ask's sampler) reads exactly the sessions Topics counts this week."""
+    end = _end()
+    _run(organization, workspace, scale=STORY_SCALE, end=end)
+    week_start = seed.Timeline(end).this_week()[0]
+    facts = TopicSessionFact.no_workspace_objects.filter(
+        project=_project(organization, workspace), started_at__lt=week_start
+    )
+    assert facts.exists()
+    assert not facts.filter(last_seen_at__gte=week_start).exists()
+
+
 def test_login_share_steps_where_no_story_reads(organization, workspace):
     """The traffic lane reads Login and password's share stepping on day 11,
     away from the days the Why stories read (the release, the new request,

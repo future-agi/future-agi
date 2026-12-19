@@ -3066,6 +3066,12 @@ class ProjectSeed:
         if spec.unit == "traces":
             metrics["steps"] = steps
         last_seen = min(started + timedelta(milliseconds=duration), timeline.end)
+        if k == WEEK - 1:
+            # The week before ends where this week's window starts: a session
+            # of its last day ends before then too, so no view of the last
+            # seven days (Observe, Ask, the filters) reads it in this week.
+            week_start = timeline.this_week()[0]
+            last_seen = min(last_seen, week_start - timedelta(microseconds=1))
         read_at = min(last_seen + READ_DELAY, timeline.end)
 
         short = None
