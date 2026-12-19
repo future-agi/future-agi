@@ -292,6 +292,33 @@ def _stored(attributes):
 
 
 @pytest.mark.parametrize("as_text", [False, True])
+def test_backfill_dead_letters_hold_no_file_read_evidence(as_text):
+    from tracer.services.clickhouse.v2.backfill import _dead_letter_payload
+
+    old = {
+        "fi.skill.files_read.sha256": PATHS[0],
+        ORDINAL_KEY: [1],
+        UNMANAGED_COUNT_KEY: 2,
+    }
+    expected = {ORDINAL_KEY: [1], UNMANAGED_COUNT_KEY: 2}
+    source = json.dumps(old) if as_text else old
+    row = {
+        "id": "dead-letter-row",
+        "span_attributes": source,
+        "eval_attributes": source,
+        "resource_attributes": source,
+        "span_events": [{"attributes": source}],
+    }
+    assert json.loads(_dead_letter_payload(row)) == {
+        "id": "dead-letter-row",
+        "span_attributes": expected,
+        "eval_attributes": expected,
+        "resource_attributes": {},
+        "span_events": [{"attributes": {}}],
+    }
+
+
+@pytest.mark.parametrize("as_text", [False, True])
 def test_historical_attributes_are_scrubbed_before_copy_and_display(as_text):
     old = {
         "fi.skill.files_read.sha256": PATHS[0],
