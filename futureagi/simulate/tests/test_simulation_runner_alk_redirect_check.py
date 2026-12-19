@@ -176,7 +176,7 @@ def test_vapi_endpoint_check_accepts_valid_source() -> None:
             VALID_VAPI_SOURCE.replace(
                 "self._client.stream(\n"
                 '            "GET", "https://api.example.invalid",'
-                ' follow_redirects=False\n        )',
+                " follow_redirects=False\n        )",
                 'self._client.stream("GET", "https://api.example.invalid")',
             ),
             "vapi _client calls must set follow_redirects=False",
