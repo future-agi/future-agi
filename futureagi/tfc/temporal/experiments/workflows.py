@@ -275,6 +275,16 @@ def _extract_plan_native_runs(native_runs: dict | None) -> dict[str, dict]:
     }
 
 
+def _active_plan_native_runs(native_runs: dict | None) -> dict[str, dict]:
+    """Return plan-bound native contexts only when the admission patch is active."""
+    plan_native_runs = _extract_plan_native_runs(native_runs)
+    if not plan_native_runs:
+        return {}
+    if workflow.in_workflow() and not workflow.patched(_NATIVE_ADMISSION_ACK_PATCH):
+        return {}
+    return plan_native_runs
+
+
 def _safe_workflow_id() -> str | None:
     """Return current Temporal workflow_id when available, else None outside runtime."""
     try:
@@ -303,6 +313,12 @@ _ROW_BATCHING_PATCH = "experiment-row-batching-v1"
 # failed, before its final status check, where a history recorded before has the
 # status check. The marker is recorded only with the cleanup it gates.
 _CHILD_FAILURE_CLEANUP_PATCH = "experiment-child-failure-cleanup-v1"
+# Plan-bound native runs (RunExperimentV2Workflow and RerunCellsV2Workflow)
+# now wait for a committed admission acknowledgement before cleanup/setup and
+# take the plan-bound eval-only/target-check/output-filter path. Pre-patch
+# histories can already carry plan_id in input.native_runs, so replaying
+# them without this marker preserves their recorded command sequence.
+_NATIVE_ADMISSION_ACK_PATCH = "native-admission-ack-v1"
 
 
 def _should_continue_as_new(batches: int, threshold: int | None) -> bool:
@@ -1899,7 +1915,7 @@ class RunExperimentV2Workflow:
             http_enabled = False
             http_admission_id = ""
         native_runs = input.native_runs or {}
-        plan_native_runs = _extract_plan_native_runs(native_runs)
+        plan_native_runs = _active_plan_native_runs(native_runs)
         total_rows_processed = 0
         total_failed_rows = 0
 
@@ -2562,7 +2578,7 @@ class RerunCellsV2Workflow:
     @workflow.run
     async def run(self, input: RerunCellsV2WorkflowInput) -> RerunCellsV2WorkflowOutput:
         native_runs = input.native_runs or {}
-        plan_native_runs = _extract_plan_native_runs(native_runs)
+        plan_native_runs = _active_plan_native_runs(native_runs)
         total_rows_processed = 0
         total_failed_rows = 0
 

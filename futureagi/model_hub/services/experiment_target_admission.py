@@ -102,7 +102,7 @@ def _live_agent_configs(experiment_ids):
     )
 
 
-def update_entries_admitted(experiment, entries, *, graph_versions, user=None):
+def update_entries_admitted(experiment, entries, *, graph_versions):
     """Validate before any update write; removals require no agent execution."""
     stored_ids = {
         str(x)
@@ -116,7 +116,7 @@ def update_entries_admitted(experiment, entries, *, graph_versions, user=None):
         entries,
         graph_versions=graph_versions,
         dataset=experiment.dataset,
-        user=experiment.user or user,
+        user=experiment.user,
     )
 
 
@@ -199,13 +199,7 @@ def _experiment_context(experiment_id, *, request=None, dataset_id=_NO_DATASET):
         raise AgentTargetNotQualified()
     # API preflight must enforce the same current stored owner as dispatch,
     # in addition to (never instead of) the requesting operator's scope.
-    owner = (
-        experiment.user
-        or (request.user if request is not None else None)
-        or source.user
-        or getattr(source.workspace, "created_by", None)
-    )
-    return experiment, _execution_context(source, owner)
+    return experiment, _execution_context(source, experiment.user)
 
 
 def _graph_versions(context):

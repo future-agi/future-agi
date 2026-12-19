@@ -5929,7 +5929,6 @@ class ExperimentsTableV2View(APIView):
                     experiment,
                     data.get("prompt_config"),
                     graph_versions=_scoped_graph_versions(request),
-                    user=request.user,
                 )
 
             # --- Update column_id with change detection ---
