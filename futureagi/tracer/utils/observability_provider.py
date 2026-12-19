@@ -333,7 +333,7 @@ def fetch_logs_for_provider(
         )
         return None
     except VapiConfigurationError as exc:
-        if scheduled:
+        if scheduled and "refused:" not in str(exc):
             _record_provider_sync_error(provider, "configuration_error")
         logger.error(
             "vapi_configuration_error",

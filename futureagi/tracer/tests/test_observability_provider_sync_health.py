@@ -307,6 +307,22 @@ def test_fetch_logs_records_sync_errors_for_vapi_auth_config_and_missing_key(
     )
     assert recorded_errors == ["auth_failed", "configuration_error"]
 
+    # 2b. Credential-binding refusal before listing must not mutate poll_state
+    monkeypatch.setattr(
+        provider_utils,
+        "_poll_other_provider",
+        lambda p, **kw: (_ for _ in ()).throw(
+            VapiConfigurationError("Vapi import refused: credential_owner_mismatch")
+        ),
+    )
+    assert (
+        provider_utils.fetch_logs_for_provider(
+            provider_id, scheduled=True, start_time=None, end_time=None
+        )
+        is None
+    )
+    assert recorded_errors == ["auth_failed", "configuration_error"]
+
     # 3. Missing API key flagged on provider -> missing_api_key (no success recorded)
     def _missing_key_poll(p, **kw):
         p._last_key_validation_error = "missing_api_key"
