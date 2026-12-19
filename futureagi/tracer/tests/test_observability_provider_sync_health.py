@@ -213,10 +213,16 @@ def test_fetch_logs_skips_scheduled_poll_in_backoff_but_allows_manual_run(monkey
     monkeypatch.setattr(provider_utils.timezone, "now", lambda: now)
 
     polled = []
+    recorded_successes = []
     monkeypatch.setattr(
         provider_utils,
         "_poll_other_provider",
         lambda p, **kw: polled.append(p.id) or "OK",
+    )
+    monkeypatch.setattr(
+        provider_utils,
+        "_record_provider_sync_success",
+        lambda p, **kw: recorded_successes.append(p.id) or {},
     )
 
     # Scheduled poll skips while in backoff
@@ -442,3 +448,117 @@ def test_serializer_exposes_sync_health_and_clears_backoff_on_update(
     updated.refresh_from_db()
     assert updated.poll_state["sync_health"]["next_retry_at"] is None
     assert updated.poll_state["sync_health"]["consecutive_failures"] == 0
+
+
+def test_record_sync_error_reads_fresh_db_state_inside_cas_loop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A stale in-memory provider row must not overwrite a concurrent DB backoff reset."""
+    provider_id = "prov-cas-fresh"
+    store = {
+        provider_id: {
+            "sync_health": {
+                "status": "error",
+                "consecutive_failures": 0,
+                "next_retry_at": None,
+                "last_success_at": None,
+            }
+        }
+    }
+    monkeypatch.setattr(
+        provider_utils.ObservabilityProvider.all_objects,
+        "using",
+        lambda _alias: _FakeRows(store),
+    )
+    stale_provider = SimpleNamespace(
+        id=provider_id,
+        poll_state={"sync_health": {"consecutive_failures": 5}},
+    )
+    now = datetime(2026, 12, 19, 12, 0, tzinfo=UTC)
+    updated = provider_utils._record_provider_sync_error(
+        stale_provider, "auth_failed", now=now
+    )
+    assert updated["consecutive_failures"] == 1
+    assert store[provider_id]["sync_health"]["consecutive_failures"] == 1
+
+
+def test_fetch_logs_does_not_record_success_on_none_outcome_and_clears_on_manual_success(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    provider_id = uuid.uuid4()
+    provider = SimpleNamespace(
+        id=provider_id,
+        provider=ProviderChoices.RETELL,
+        poll_state={},
+        _last_key_validation_error=None,
+    )
+    monkeypatch.setattr(
+        "tracer.services.collector_ingest.collector_grants_enabled",
+        lambda: True,
+    )
+    monkeypatch.setattr(
+        provider_utils,
+        "ObservabilityProvider",
+        SimpleNamespace(
+            objects=SimpleNamespace(get=lambda id: provider),
+            DoesNotExist=ObservabilityProvider.DoesNotExist,
+        ),
+    )
+    recorded_successes: list[str] = []
+    monkeypatch.setattr(
+        provider_utils,
+        "_record_provider_sync_success",
+        lambda p, **kw: recorded_successes.append("ok") or {},
+    )
+
+    monkeypatch.setattr(provider_utils, "_poll_retell_provider", lambda p, **kw: None)
+    assert (
+        provider_utils.fetch_logs_for_provider(
+            provider_id, scheduled=True, start_time=None, end_time=None
+        )
+        is None
+    )
+    assert recorded_successes == []
+
+    monkeypatch.setattr(provider_utils, "_manual_retell_run", lambda p, **kw: "SYNCED")
+    assert (
+        provider_utils.fetch_logs_for_provider(
+            provider_id, scheduled=False, start_time=None, end_time=None
+        )
+        == "SYNCED"
+    )
+    assert recorded_successes == ["ok"]
+
+
+def test_set_enabled_clears_sync_backoff_and_serializer_keeps_fields_read_only() -> (
+    None
+):
+    row = ObservabilityProvider(
+        provider=ProviderChoices.VAPI,
+        enabled=False,
+        poll_state={
+            "sync_health": {
+                "status": "error",
+                "consecutive_failures": 4,
+                "next_retry_at": "2026-12-19T18:00:00+00:00",
+            }
+        },
+    )
+    fields = row.set_enabled(True)
+    assert "poll_state" in fields
+    assert row.poll_state["sync_health"]["consecutive_failures"] == 0
+    assert row.poll_state["sync_health"]["next_retry_at"] is None
+
+    assert "sync_health" in ObservabilityProviderSerializer.Meta.read_only_fields
+    assert "last_fetched_at" in ObservabilityProviderSerializer.Meta.read_only_fields
+    ser = ObservabilityProviderSerializer(
+        data={
+            "provider": ProviderChoices.VAPI,
+            "sync_health": {"status": "ok", "consecutive_failures": 0},
+            "last_fetched_at": "2026-12-19T00:00:00Z",
+        },
+        partial=True,
+    )
+    assert ser.is_valid(), ser.errors
+    assert "sync_health" not in ser.validated_data
+    assert "last_fetched_at" not in ser.validated_data

@@ -77,13 +77,7 @@ class ObservabilityProviderSerializer(serializers.ModelSerializer):
             is_polling_retell = row.enabled and row.provider == ProviderChoices.RETELL
             if is_polling_retell and not was_polling_retell:
                 row.mark_poll_start()
-            if isinstance(row.poll_state, dict) and isinstance(
-                row.poll_state.get("sync_health"), dict
-            ):
-                health = dict(row.poll_state["sync_health"])
-                health["next_retry_at"] = None
-                health["consecutive_failures"] = 0
-                row.poll_state = {**row.poll_state, "sync_health": health}
+            row.clear_sync_backoff()
             return super().update(row, validated_data)
 
 

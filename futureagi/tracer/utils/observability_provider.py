@@ -293,8 +293,10 @@ def fetch_logs_for_provider(
             key_error = getattr(provider, "_last_key_validation_error", None)
             if isinstance(key_error, str) and key_error:
                 _record_provider_sync_error(provider, key_error)
-            else:
+            elif outcome is not None:
                 _record_provider_sync_success(provider)
+        elif outcome is not None:
+            _record_provider_sync_success(provider)
         return outcome
     except requests.HTTPError as exc:
         status = getattr(getattr(exc, "response", None), "status_code", None)
@@ -397,27 +399,30 @@ def _read_sync_health(provider) -> dict[str, Any]:
     return copy.deepcopy(health) if isinstance(health, dict) else {}
 
 
-def _write_sync_health(provider_id, sync_health: dict[str, Any]) -> bool:
+def _update_sync_health(provider_id, build_health) -> dict[str, Any] | None:
     rows = ObservabilityProvider.all_objects.using("default").filter(id=provider_id)
-    for attempt in range(RETELL_CHECKPOINT_WRITE_ATTEMPTS):
+    for _attempt in range(RETELL_CHECKPOINT_WRITE_ATTEMPTS):
         row = rows.values_list("poll_state").first()
         if row is None:
             logger.error(
                 "provider_sync_health_write_skipped", provider_id=str(provider_id)
             )
-            return False
+            return None
         (observed,) = row
         root = observed if isinstance(observed, dict) else {}
-        if attempt == 0:
-            original_health = root.get("sync_health")
-        elif root.get("sync_health") != original_health:
-            break
-        merged = {**root, "sync_health": sync_health}
+        existing = root.get("sync_health")
+        current_health = copy.deepcopy(existing) if isinstance(existing, dict) else {}
+        updated = build_health(current_health)
+        merged = {**root, "sync_health": updated}
         if rows.filter(poll_state=observed).update(poll_state=merged):
-            return True
+            return updated
 
     logger.warning("provider_sync_health_write_conflict", provider_id=str(provider_id))
-    return False
+    return None
+
+
+def _write_sync_health(provider_id, sync_health: dict[str, Any]) -> bool:
+    return _update_sync_health(provider_id, lambda _current: sync_health) is not None
 
 
 def _is_sync_health_in_backoff(provider, *, now: datetime | None = None) -> bool:
@@ -439,29 +444,40 @@ def _record_provider_sync_error(
     provider, error_code: str, *, now: datetime | None = None
 ) -> dict[str, Any]:
     current = now if now is not None else timezone.now()
-    health = _read_sync_health(provider)
-    previous_failures = health.get("consecutive_failures")
-    consecutive = (previous_failures if isinstance(previous_failures, int) else 0) + 1
-    next_retry_at: str | None = None
-    if consecutive >= PROVIDER_ERROR_BACKOFF_THRESHOLD:
-        exponent = min(
-            consecutive - PROVIDER_ERROR_BACKOFF_THRESHOLD,
-            RETELL_MAX_BACKOFF_EXPONENT,
-        )
-        delay = min(
-            PROVIDER_ERROR_BACKOFF_BASE * (2**exponent),
-            PROVIDER_ERROR_BACKOFF_MAX,
-        )
-        next_retry_at = (current + delay).isoformat()
-    updated: dict[str, Any] = {
-        "status": "error",
-        "last_error_code": error_code,
-        "last_error_at": current.isoformat(),
-        "last_success_at": health.get("last_success_at"),
-        "consecutive_failures": consecutive,
-        "next_retry_at": next_retry_at,
-    }
-    _write_sync_health(provider.id, updated)
+
+    def _build_error(health: dict[str, Any]) -> dict[str, Any]:
+        previous_failures = health.get("consecutive_failures")
+        consecutive = (
+            previous_failures if isinstance(previous_failures, int) else 0
+        ) + 1
+        next_retry_at: str | None = None
+        if consecutive >= PROVIDER_ERROR_BACKOFF_THRESHOLD:
+            exponent = min(
+                consecutive - PROVIDER_ERROR_BACKOFF_THRESHOLD,
+                RETELL_MAX_BACKOFF_EXPONENT,
+            )
+            delay = min(
+                PROVIDER_ERROR_BACKOFF_BASE * (2**exponent),
+                PROVIDER_ERROR_BACKOFF_MAX,
+            )
+            next_retry_at = (current + delay).isoformat()
+        return {
+            "status": "error",
+            "last_error_code": error_code,
+            "last_error_at": current.isoformat(),
+            "last_success_at": health.get("last_success_at"),
+            "consecutive_failures": consecutive,
+            "next_retry_at": next_retry_at,
+        }
+
+    persisted = _update_sync_health(provider.id, _build_error)
+    updated = (
+        persisted
+        if persisted is not None
+        else _build_error(_read_sync_health(provider))
+    )
+    raw = provider.poll_state if isinstance(provider.poll_state, dict) else {}
+    provider.poll_state = {**raw, "sync_health": updated}
     return updated
 
 
@@ -469,15 +485,21 @@ def _record_provider_sync_success(
     provider, *, now: datetime | None = None
 ) -> dict[str, Any]:
     current = now if now is not None else timezone.now()
-    updated: dict[str, Any] = {
-        "status": "ok",
-        "last_error_code": None,
-        "last_error_at": None,
-        "last_success_at": current.isoformat(),
-        "consecutive_failures": 0,
-        "next_retry_at": None,
-    }
-    _write_sync_health(provider.id, updated)
+
+    def _build_success(_health: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "status": "ok",
+            "last_error_code": None,
+            "last_error_at": None,
+            "last_success_at": current.isoformat(),
+            "consecutive_failures": 0,
+            "next_retry_at": None,
+        }
+
+    persisted = _update_sync_health(provider.id, _build_success)
+    updated = persisted if persisted is not None else _build_success({})
+    raw = provider.poll_state if isinstance(provider.poll_state, dict) else {}
+    provider.poll_state = {**raw, "sync_health": updated}
     return updated
 
 
