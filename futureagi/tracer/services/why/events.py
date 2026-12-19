@@ -164,7 +164,10 @@ def fold_releases(
     that close. A release left on its own whose label another lane's change
     has too reads "<label> (release)". Only events read from the release
     markers are releases: a manual note the agent lane shows is neither
-    folded nor relabelled. The order is kept."""
+    folded nor relabelled. A prompt version folded with its release is named
+    as the release names it ("Prompt v2.4", not "support-agent system prompt
+    v2.4"), as the chart's marker and Compare name that one change; the
+    version's own name is kept as ``prompt_label``. The order is kept."""
     releases = [
         event
         for event in found
@@ -204,6 +207,9 @@ def fold_releases(
         if release_in is not None:
             folded = {key: release_in[key] for key in ("kind", "id", "label", "at")}
             event = {**event, explain.FOLDED: folded}
+            shipped = " ".join(str(release_in.get("label") or "").split())
+            if event["kind"] == "prompt" and shipped and shipped != event["label"]:
+                event = {**event, "label": shipped, "prompt_label": event["label"]}
         elif event["id"] in released and _words(event["label"]) in taken:
             event = {**event, "label": f"{event['label']} ({RELEASE_WORD})"}
         kept.append(event)
