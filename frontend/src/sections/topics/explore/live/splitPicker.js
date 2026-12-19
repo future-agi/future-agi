@@ -101,6 +101,34 @@ export function splitPickerProperties(catalog) {
   };
 }
 
+const PICKER_TYPES = { number: "number", bool: "boolean" };
+
+/**
+ * The attributes the topics' own units hold (E15's `attributes`) as picker
+ * properties, for the keys the catalog doesn't list: the picker's
+ * Attributes lists them even where the property catalog holds none, and a
+ * search finds them as it finds the catalog's.
+ */
+export function topicAttributeProperties(result, catalog = []) {
+  const listed = new Set(
+    (catalog ?? []).map((property) => String(property.id ?? property.key)),
+  );
+  return (result?.attributes ?? [])
+    .filter((item) => item?.key && !listed.has(String(item.key)))
+    .map((item) => ({
+      id: String(item.key),
+      registryId: `custom_attribute:${item.key}`,
+      name: String(item.key),
+      category: "attribute",
+      rawCategory: "custom_attribute",
+      type: PICKER_TYPES[item.value_type] ?? "string",
+      apiColType: "SPAN_ATTRIBUTE",
+      // Kept beside a category's catalog page, as the picker's own
+      // fields are.
+      catalogSearchFallback: true,
+    }));
+}
+
 /**
  * A suggestion (E15) as the split it starts. Attribute keys read raw on the
  * trigger and the view's title, as the picker lists them; System fields by

@@ -20,6 +20,7 @@ deterministic.
 from __future__ import annotations
 
 import functools
+import hashlib
 import json
 import math
 import re
@@ -31,6 +32,7 @@ from datetime import timedelta
 from typing import Any
 
 import structlog
+from django.core.cache import cache
 from django.core.exceptions import ValidationError
 from django.utils import timezone
 
@@ -53,6 +55,11 @@ SUGGEST_MAX_KEYS = 40
 # read for Suggested: it folds into Other.
 SUGGEST_MAX_DISTINCT = 1_000
 SUGGEST_LIMIT = 3
+# The attribute keys a picker lists from the topics' own units, at most, and
+# how long one read of a scope's keys is kept for the picker's other read.
+ATTRIBUTE_KEYS_MAX = 100
+KEYS_KEPT_S = 60
+KEYS_PREFIX = "topics-split-keys:v1"
 FACT_CHUNK = 5_000
 UNIT_DATA_CHUNK = 500
 UNIT_VALUES_DAYS = 30
@@ -2031,6 +2038,77 @@ def _key_coverage(
     return coverage, observed, distinct
 
 
+def _kept_coverage(
+    project, *, lens: str, unit: str, window, unit_ids, topic_ids, fresh=False
+) -> tuple[Counter, dict, Counter]:
+    """``_key_coverage``, kept KEYS_KEPT_S for the same scope, so the
+    suggestions and the attribute list of one picker read the keys once.
+    ``fresh`` reads them again (the suggestions do), and keeps that."""
+    body = {
+        "project": str(project.id),
+        "lens": lens,
+        "unit": unit,
+        "window": [str(window[0]), str(window[1])],
+        "units": (
+            None
+            if unit_ids is None
+            else hashlib.sha1(
+                "\n".join(sorted(str(u) for u in unit_ids)).encode(),
+                usedforsecurity=False,
+            ).hexdigest()
+        ),
+        "topics": sorted(str(t) for t in topic_ids or []),
+    }
+    digest = hashlib.sha1(
+        json.dumps(body, sort_keys=True).encode(), usedforsecurity=False
+    ).hexdigest()
+    key = f"{KEYS_PREFIX}:{digest}"
+    kept = None if fresh else cache.get(key)
+    if isinstance(kept, tuple) and len(kept) == 3:
+        return kept
+    found = _key_coverage(
+        project,
+        lens=lens,
+        unit=unit,
+        window=window,
+        unit_ids=unit_ids,
+        topic_ids=topic_ids,
+    )
+    cache.set(key, found, KEYS_KEPT_S)
+    return found
+
+
+def attribute_keys(project, *, lens: str, window, unit_ids, topic_id=None) -> list:
+    """The attribute keys the scope's newest units hold, most held first (at
+    most ATTRIBUTE_KEYS_MAX): ``[{key, value_type, distinct, units}]``, so a
+    picker lists the attributes Topics can split by even where the property
+    catalog lists none. The keys suggestions read (``_key_coverage``), with
+    the server's own split keys and annotations left out."""
+    coverage, observed, distinct = _kept_coverage(
+        project,
+        lens=lens,
+        unit=_config_unit(project),
+        window=window,
+        unit_ids=unit_ids,
+        topic_ids=[str(topic_id)] if topic_id else None,
+    )
+    found: list[dict] = []
+    for key, units in sorted(coverage.items(), key=lambda item: (-item[1], item[0])):
+        if key.startswith("annotation.") or key in NOT_GROUPS or key in SYSTEM_DIMS:
+            continue
+        found.append(
+            {
+                "key": key,
+                "value_type": _observed_type(observed[key]),
+                "distinct": int(distinct[key]),
+                "units": int(units),
+            }
+        )
+        if len(found) >= ATTRIBUTE_KEYS_MAX:
+            break
+    return found
+
+
 def _suggest_live(
     project, *, lens, measure: _Measure, window, unit_ids, topic_ids, exclude: set
 ) -> list[dict]:
@@ -2039,13 +2117,14 @@ def _suggest_live(
     suggestion's gap is the one Split view shows. Counted in the database:
     the keys in one grouped read, then every key's values in another."""
     unit = _config_unit(project)
-    coverage, observed, distinct = _key_coverage(
+    coverage, observed, distinct = _kept_coverage(
         project,
         lens=lens,
         unit=unit,
         window=window,
         unit_ids=unit_ids,
         topic_ids=topic_ids,
+        fresh=True,
     )
     # A key holding more than SUGGEST_MAX_DISTINCT values among the newest
     # units folds into Other however they trim (a number never does).

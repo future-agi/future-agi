@@ -1182,6 +1182,34 @@ def test_a_live_suggestion_reads_the_gap_split_view_shows(observe_project, monke
     assert row_of(live_split(observe_project, "language"), str(refunds.id))["quiet"]
 
 
+def test_the_picker_lists_every_attribute_the_units_hold(observe_project):
+    """The keys the scope's newest units hold, most held first, typed, with
+    the server's own split keys left out: the picker's Attributes lists them
+    whatever the property catalog holds."""
+    refunds = topic(observe_project, "Refund status")
+    for i in range(6):
+        live_fact(
+            observe_project,
+            refunds,
+            attrs={
+                "language": "hi" if i % 2 else "en",
+                "turns": i,
+                **({"vip": True} if i < 2 else {}),
+                "prompt_version": "v2.4",
+            },
+        )
+
+    keys = split_service.attribute_keys(
+        observe_project, lens="want", window=WINDOW, unit_ids=None
+    )
+
+    assert keys == [
+        {"key": "language", "value_type": "string", "distinct": 2, "units": 6},
+        {"key": "turns", "value_type": "number", "distinct": 6, "units": 6},
+        {"key": "vip", "value_type": "bool", "distinct": 1, "units": 2},
+    ]
+
+
 def test_counted_readings_average_as_the_readings_one_by_one():
     measure = split_service._measure("cost_per_session", "live")
     readings = [0.1, 0.2, 0.3, None, None, 2, 2, 2, 0.30000000000000004]

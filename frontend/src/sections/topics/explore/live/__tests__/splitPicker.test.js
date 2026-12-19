@@ -4,6 +4,7 @@ import {
   splitSuggestionOption,
   splitTriggerTip,
   suggestionProperty,
+  topicAttributeProperties,
 } from "../splitPicker";
 
 // Split by lists the filter's catalog: what a split can use, and what it
@@ -101,6 +102,42 @@ describe("splitPickerProperties", () => {
       // A whole message: long text, as the design names it.
       input: "Free text: can’t be split",
       user: "Per-user ID: can’t be split",
+    });
+  });
+});
+
+// A project whose property catalog lists no attributes still lists the ones
+// its topics' units hold, under Attributes, typed and splittable.
+describe("the topics' own attributes", () => {
+  const READ = {
+    attributes: [
+      { key: "language", value_type: "string", distinct: 4, units: 900 },
+      { key: "metadata.plan_tier", value_type: "string", distinct: 3 },
+      { key: "turns", value_type: "number", distinct: 12, units: 400 },
+      { key: "vip", value_type: "bool", distinct: 2, units: 50 },
+    ],
+  };
+
+  it("lists the keys the catalog doesn't, as attributes", () => {
+    const found = topicAttributeProperties(READ, CATALOG);
+    expect(found.map((p) => [p.id, p.category, p.type])).toEqual([
+      ["language", "attribute", "string"],
+      ["turns", "attribute", "number"],
+      ["vip", "attribute", "boolean"],
+    ]);
+    expect(found.every((p) => p.catalogSearchFallback)).toBe(true);
+    expect(topicAttributeProperties(undefined, CATALOG)).toEqual([]);
+  });
+
+  it("can split by them", () => {
+    const merged = [...CATALOG, ...topicAttributeProperties(READ, CATALOG)];
+    const { usable, toSplit } = splitPickerProperties(merged);
+    const language = usable.find((p) => p.id === "language");
+    expect(toSplit(language)).toEqual({
+      key: "language",
+      type: "attribute",
+      value_type: "string",
+      label: "language",
     });
   });
 });

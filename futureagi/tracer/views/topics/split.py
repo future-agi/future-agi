@@ -174,6 +174,26 @@ def _minute(value: datetime) -> str:
     return value.astimezone(UTC).replace(second=0, microsecond=0).isoformat()
 
 
+def _attributes(scope: _Scope, topic_id) -> list[dict]:
+    """The attribute keys the scope's units hold, for the picker's
+    Attributes, which lists them even where the property catalog has none
+    (``split.attribute_keys``); none for a report run, or when they can't be
+    read."""
+    if scope.source != split_service.LIVE:
+        return []
+    try:
+        return split_service.attribute_keys(
+            scope.project,
+            lens=scope.lens,
+            window=scope.window,
+            unit_ids=scope.unit_ids,
+            topic_id=topic_id,
+        )
+    except Exception:  # noqa: BLE001 - the picker lists the catalog's alone
+        logger.warning("topics_attribute_keys_unread", exc_info=True)
+        return []
+
+
 def _groupings(scope: _Scope) -> list[dict]:
     """New grouping's picks found in live Topics' own data, with how many
     groups each makes (``setup_preview.found_groupings``); none for a report
@@ -278,7 +298,11 @@ class TopicSplitSuggestView(TopicsLicenseRequired, APIView):
         cached = cache.get(key)
         if cached is not None:
             return self._gm.success_response(
-                {"suggested": cached, "groupings": _groupings(scope)}
+                {
+                    "suggested": cached,
+                    "groupings": _groupings(scope),
+                    "attributes": cache.get(f"{key}:attributes") or [],
+                }
             )
         refused = _narrow(self._gm, request, scope)
         if refused is not None:
@@ -293,7 +317,13 @@ class TopicSplitSuggestView(TopicsLicenseRequired, APIView):
             run_id=str(scope.run.id) if scope.run is not None else None,
             topic_id=topic_id,
         )
+        attributes = _attributes(scope, topic_id)
         cache.set(key, suggested, timeout=SUGGEST_CACHE_S)
+        cache.set(f"{key}:attributes", attributes, timeout=SUGGEST_CACHE_S)
         return self._gm.success_response(
-            {"suggested": suggested, "groupings": _groupings(scope)}
+            {
+                "suggested": suggested,
+                "groupings": _groupings(scope),
+                "attributes": attributes,
+            }
         )

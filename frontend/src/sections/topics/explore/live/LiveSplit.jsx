@@ -13,6 +13,7 @@ import {
   splitSuggestionOption,
   splitTriggerTip,
   suggestionProperty,
+  topicAttributeProperties,
 } from "./splitPicker";
 
 // Long dotted keys keep both ends: "gen_ai…time_to_first_token".
@@ -55,9 +56,13 @@ export default function LiveSplit({
     close();
     onSelect(next);
   };
-  const { usable, unavailable, eligible, toSplit } = splitPickerProperties(
-    fields.data,
-  );
+  // The catalog's properties, and the attributes the topics' own units hold
+  // that it doesn't list (a project whose catalog has none still lists its
+  // attributes).
+  const { usable, unavailable, eligible, toSplit } = splitPickerProperties([
+    ...(fields.data ?? []),
+    ...topicAttributeProperties(suggestions.data, fields.data),
+  ]);
   const suggested = suggestions.isError
     ? []
     : (suggestions.data?.suggested ?? []).slice(0, 3);

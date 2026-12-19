@@ -179,6 +179,14 @@ class TopicGroupingPickSerializer(serializers.Serializer):
     source = serializers.ChoiceField(choices=("readings", "preview"))
 
 
+class TopicAttributeKeySerializer(serializers.Serializer):
+    key = serializers.CharField()
+    value_type = serializers.ChoiceField(choices=("string", "number", "bool"))
+    # Distinct stored values and units holding one, among the newest units.
+    distinct = serializers.IntegerField()
+    units = serializers.IntegerField()
+
+
 class TopicSplitSuggestResultSerializer(serializers.Serializer):
     class Meta:
         ref_name = "SplitTopicSplitSuggestResult"
@@ -186,6 +194,9 @@ class TopicSplitSuggestResultSerializer(serializers.Serializer):
     suggested = TopicSplitSuggestionSerializer(many=True)
     # New grouping's picks found in live Topics' own data.
     groupings = TopicGroupingPickSerializer(many=True, required=False)
+    # The attribute keys the scope's units hold, most held first, for the
+    # picker's Attributes.
+    attributes = TopicAttributeKeySerializer(many=True, required=False)
 
 
 class TopicSplitSuggestResponseSerializer(serializers.Serializer):
