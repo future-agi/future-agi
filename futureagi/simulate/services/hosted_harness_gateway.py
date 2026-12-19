@@ -11580,6 +11580,7 @@ class HostedHarnessGateway:
             environment = _json(
                 "/work/authoring/environment-bundle/environment-plan.json"
             )
+        world_saved = isinstance(_json(_WORLD_SAVED_PATH), dict)
         authored_bundle = _json("/work/authoring/environment-bundle/manifest.json")
         sub_goals = _json("/work/authoring/sub_goals.json")
         call_actors = all_actors(_json("/work/authoring/actors.json"))
@@ -11781,7 +11782,7 @@ class HostedHarnessGateway:
         stage = "understanding_agent"
         if isinstance(contract, dict):
             stage = "generating_environment"
-        if isinstance(environment, dict):
+        if isinstance(environment, dict) or world_saved:
             stage = "generating_scenarios"
         if isinstance(scenarios, list):
             written = len(scenarios) >= (
