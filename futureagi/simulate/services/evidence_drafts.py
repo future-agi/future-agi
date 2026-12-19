@@ -983,10 +983,21 @@ def start_next_batch(
             read_batch(locked, cases, evidence, reads=repeat_reads)
             ready = [c for c in cases if c.status == EvidenceImportCase.Status.QUEUED]
             if locked.starting_data == EvidenceImport.StartingData.BLOCKED:
-                # Only block cases already read in this batch so unread batches still run
-                # through read_batch for unavailable/duplicate classification.
-                if ready:
-                    _block(ready, NO_STARTING_STATE)
+                # Block current-batch ready cases and any other already-read queued cases
+                # (read_batch is a no-op once parts is populated), while leaving unread
+                # (parts is None) cases queued so later batches still run through
+                # read_batch for unavailable/duplicate classification.
+                extra_read = list(
+                    locked.cases.select_for_update(of=("self",))
+                    .filter(
+                        status=EvidenceImportCase.Status.QUEUED,
+                        parts__isnull=False,
+                    )
+                    .exclude(id__in=[case.id for case in cases])
+                )
+                to_block = ready + extra_read
+                if to_block:
+                    _block(to_block, NO_STARTING_STATE)
                 ready = []
             batches_attempted += 1
             if not ready:

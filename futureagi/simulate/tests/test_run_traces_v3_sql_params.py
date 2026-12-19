@@ -54,6 +54,11 @@ def test_run_traces_params_and_run_usage_bind_call_mark_and_reported_cost_keys()
     execution = SimpleNamespace(id=uuid.uuid4())
     with (
         patch.object(run_traces_v3, "run_traces_source", return_value=source),
+        patch.object(
+            run_traces_v3,
+            "_run_usage_timeout_ms",
+            return_value=run_traces_v3.READ_TIMEOUT_MS,
+        ),
         patch.object(run_traces_v3, "call_resets", return_value={}),
         patch.object(run_traces_v3, "get_clickhouse_client", return_value=fake_client),
     ):

@@ -27,6 +27,7 @@ def test_start_next_batch_stops_after_one_batch_when_max_batches_is_one() -> Non
     cases_qs.select_for_update.return_value.filter.return_value.order_by.return_value = [
         case_1
     ]
+    cases_qs.select_for_update.return_value.filter.return_value.exclude.return_value = []
     cases_qs.filter.return_value.exists.return_value = True
 
     imp = SimpleNamespace(
@@ -189,6 +190,7 @@ def test_blocked_starting_data_only_blocks_current_batch_and_schedules_continuat
     cases_qs.select_for_update.return_value.filter.return_value.order_by.return_value = [
         case_1
     ]
+    cases_qs.select_for_update.return_value.filter.return_value.exclude.return_value = []
     cases_qs.filter.return_value.exists.return_value = True
 
     imp = SimpleNamespace(
