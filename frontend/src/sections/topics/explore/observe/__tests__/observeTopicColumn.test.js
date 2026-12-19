@@ -78,6 +78,16 @@ describe("which topic a row shows", () => {
     expect(topicUnitIdOf(trace, { list: "traces", unit: "traces" })).toBe("t1");
     expect(topicUnitIdOf(null, { list: "traces", unit: "traces" })).toBeNull();
   });
+
+  // Trace's rows (list_traces_of_session) carry the dotted span attribute,
+  // so every row showed "—" and no lookup was sent.
+  it("reads a Trace row's session from its dotted session.id", () => {
+    const row = { trace_id: "t1", "session.id": "s1" };
+    expect(topicUnitIdOf(row, { list: "traces", unit: "sessions" })).toBe(
+      "s1",
+    );
+    expect(topicUnitIdOf(row, { list: "traces", unit: "traces" })).toBe("t1");
+  });
 });
 
 describe("the lookup", () => {
