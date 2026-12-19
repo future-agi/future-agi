@@ -7205,14 +7205,54 @@
       "inputSchema": {
         "type": "object",
         "properties": {
+          "record": {
+            "title": "Record",
+            "type": "boolean"
+          },
+          "start_from_experiment_id": {
+            "anyOf": [
+              {
+                "title": "Start from experiment id",
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "carry_over_from_experiment_id": {
+            "anyOf": [
+              {
+                "title": "Carry over from experiment id",
+                "description": "An earlier experiment on this dataset to carry results over from. Rows with the same text, run with the same prompt settings and the same evaluator versions, keep that experiment's result instead of running again; every other row runs. Leave it out (or null) to run every row. When start_from_experiment_id is also sent, both must name the same experiment.",
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "name": {
             "title": "Name",
             "type": "string",
             "maxLength": 255,
             "minLength": 1
           },
+          "description": {
+            "title": "Description",
+            "type": "string",
+            "maxLength": 4000
+          },
           "dataset_id": {
             "title": "Dataset id",
+            "type": "string",
+            "format": "uuid"
+          },
+          "dataset_version_id": {
+            "title": "Dataset version id",
+            "description": "An earlier version of this dataset to run on, from GET /model-hub/datasets/{dataset_id}/versions/. The experiment copies that version's rows instead of the dataset's current rows and its runs use that version. Leave it out to run on the current rows. It cannot be combined with row_ids, split_ids or sample. A version of another dataset answers 404; a version whose rows or columns were deleted from the dataset after it was saved is refused (HTTP 400).",
             "type": "string",
             "format": "uuid"
           },
@@ -7250,6 +7290,62 @@
             "items": {
               "$ref": "#/definitions/EvalMetricEntry"
             }
+          },
+          "row_ids": {
+            "description": "Experiment run settings are on by default. When a server turns them off, a create request that sends this field is refused (HTTP 400).",
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "maxItems": 100000
+          },
+          "split_ids": {
+            "description": "Union of live dataset splits, intersected with row_ids before sampling.",
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "maxItems": 100
+          },
+          "sample": {
+            "$ref": "#/definitions/ExperimentSample"
+          },
+          "metadata": {
+            "title": "Metadata",
+            "description": "Experiment run settings are on by default. When a server turns them off, only {} is accepted for this field, as a no-op; any other value is refused (HTTP 400).",
+            "type": "object",
+            "additionalProperties": {
+              "type": "string",
+              "maxLength": 1000
+            }
+          },
+          "error_policy": {
+            "title": "Error policy",
+            "description": "How a row whose model call failed is scored. Omitted, the row gets no score and stays out of averages; \"zero\" scores it 0; \"exclude\" marks it left out of scores. Experiment run settings are on by default. When a server turns them off, a create request that sends this field is refused (HTTP 400).",
+            "type": "string",
+            "enum": [
+              "zero",
+              "exclude"
+            ]
+          },
+          "limits": {
+            "$ref": "#/definitions/ExperimentLimits"
+          },
+          "trials": {
+            "title": "Trials",
+            "description": "Number of attempts to run per row (1 to 10). Omitted, each row runs once.",
+            "type": "integer",
+            "maximum": 10,
+            "minimum": 1
+          },
+          "max_concurrency": {
+            "title": "Max concurrency",
+            "description": "Maximum number of rows to run at once (1 to 50). Omitted, up to 10 rows run at once.",
+            "type": "integer",
+            "maximum": 50,
+            "minimum": 1
           }
         },
         "additionalProperties": false,
@@ -7260,6 +7356,79 @@
           "user_eval_metrics"
         ],
         "definitions": {
+          "A2aExperimentSettings": {
+            "required": [
+              "card",
+              "text_column"
+            ],
+            "type": "object",
+            "properties": {
+              "card_url": {
+                "title": "Card url",
+                "type": "string",
+                "maxLength": 4096
+              },
+              "card": {
+                "title": "Card",
+                "description": "The agent card the form discovered. Its JSON-RPC URL is where each row's message goes.",
+                "type": "object",
+                "additionalProperties": {
+                  "description": "Any valid JSON value."
+                }
+              },
+              "skill_id": {
+                "anyOf": [
+                  {
+                    "title": "Skill id",
+                    "type": "string",
+                    "maxLength": 255
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "text_column": {
+                "title": "Text column",
+                "type": "string",
+                "format": "uuid"
+              },
+              "data_columns": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "maxItems": 64
+              },
+              "context_column": {
+                "anyOf": [
+                  {
+                    "title": "Context column",
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "auth": {
+                "anyOf": [
+                  {
+                    "title": "Auth",
+                    "type": "object",
+                    "additionalProperties": {
+                      "description": "Any valid JSON value."
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          },
           "EvalMetricEntry": {
             "required": [
               "template_id",
@@ -7328,6 +7497,427 @@
                     "type": "null"
                   }
                 ]
+              },
+              "pinned_version_id": {
+                "anyOf": [
+                  {
+                    "title": "Pinned version id",
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          },
+          "ExperimentLimits": {
+            "description": "Per-row limits. tokens caps each model call's reply to the tokens the row has left; messages counts the messages sent on each model call plus its reply, summed over the row; cost_usd caps each reply to the price figure the row has left, from the model's per-token price. A call that would go over a limit is not sent, and a row whose reported usage goes over one stops with an error naming it. Token and price limits need a model with a known per-token price (cost_usd) and a provider that reports usage. timeout_s is checked before and after each model call, not during one. Experiment run settings are on by default. When a server turns them off, a create request that sends this field is refused (HTTP 400) and experiment detail responses leave it out.",
+            "type": "object",
+            "properties": {
+              "tokens": {
+                "title": "Tokens",
+                "type": "integer",
+                "maximum": 10000000,
+                "minimum": 1
+              },
+              "messages": {
+                "title": "Messages",
+                "type": "integer",
+                "maximum": 100000,
+                "minimum": 1
+              },
+              "cost_usd": {
+                "title": "Cost usd",
+                "type": "number",
+                "maximum": 100000,
+                "minimum": 1e-06
+              },
+              "max_cost_usd": {
+                "title": "Max cost usd",
+                "description": "Run-level spend cap in USD. When cumulative spend reaches this cap, the run stops with typed reason spend_cap_reached.",
+                "type": "number",
+                "maximum": 100000,
+                "minimum": 1e-06
+              },
+              "timeout_s": {
+                "title": "Timeout s",
+                "type": "integer",
+                "maximum": 43200,
+                "minimum": 1
+              }
+            }
+          },
+          "ExperimentSample": {
+            "description": "Experiment run settings are on by default. When a server turns them off, a create request that sends this field is refused (HTTP 400) and experiment detail responses leave it out.",
+            "required": [
+              "size",
+              "seed"
+            ],
+            "type": "object",
+            "properties": {
+              "size": {
+                "title": "Size",
+                "type": "integer",
+                "maximum": 100000,
+                "minimum": 1
+              },
+              "seed": {
+                "title": "Seed",
+                "type": "integer",
+                "maximum": 2147483647,
+                "minimum": 0
+              }
+            }
+          },
+          "HarnessConfig": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "title": "Name",
+                "type": "string",
+                "maxLength": 200
+              },
+              "model": {
+                "title": "Model",
+                "type": "string",
+                "maxLength": 200
+              },
+              "sandbox": {
+                "anyOf": [
+                  {
+                    "title": "Sandbox",
+                    "type": "object",
+                    "additionalProperties": {
+                      "description": "Any valid JSON value."
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "mcp_servers": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "description": "Any valid JSON value."
+                  }
+                },
+                "maxItems": 64
+              },
+              "user_sim": {
+                "anyOf": [
+                  {
+                    "title": "User sim",
+                    "type": "object",
+                    "additionalProperties": {
+                      "description": "Any valid JSON value."
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "limits": {
+                "$ref": "#/definitions/HarnessLimits"
+              },
+              "instructions": {
+                "title": "Instructions",
+                "type": "string",
+                "maxLength": 200000
+              },
+              "secrets": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "description": "Any valid JSON value."
+                  }
+                },
+                "maxItems": 64
+              }
+            }
+          },
+          "HarnessLimits": {
+            "type": "object",
+            "properties": {
+              "max_turns": {
+                "title": "Max turns",
+                "type": "integer",
+                "maximum": 10000,
+                "minimum": 1
+              },
+              "timeout_s": {
+                "title": "Timeout s",
+                "type": "integer",
+                "maximum": 86400,
+                "minimum": 1
+              },
+              "max_cost_usd": {
+                "title": "Max cost usd",
+                "type": "number",
+                "maximum": 100000,
+                "minimum": 0
+              }
+            }
+          },
+          "HttpExperimentHeader": {
+            "required": [
+              "name"
+            ],
+            "type": "object",
+            "properties": {
+              "name": {
+                "title": "Name",
+                "type": "string",
+                "pattern": "^[!#$%&'*+.^_`|~0-9A-Za-z-]+$",
+                "maxLength": 255,
+                "minLength": 1
+              },
+              "value": {
+                "title": "Value",
+                "type": "string",
+                "maxLength": 16384
+              },
+              "secret": {
+                "title": "Secret",
+                "type": "string",
+                "maxLength": 255
+              },
+              "secret_ref": {
+                "title": "Secret ref",
+                "type": "string",
+                "maxLength": 255
+              },
+              "scheme": {
+                "title": "Scheme",
+                "description": "bearer sends the secret's value as 'Bearer <value>'. Needs a secret reference.",
+                "type": "string",
+                "enum": [
+                  "bearer"
+                ]
+              }
+            }
+          },
+          "HttpExperimentSettings": {
+            "type": "object",
+            "properties": {
+              "url": {
+                "title": "Url",
+                "type": "string",
+                "maxLength": 4096,
+                "minLength": 1
+              },
+              "method": {
+                "title": "Method",
+                "type": "string",
+                "enum": [
+                  "GET",
+                  "POST",
+                  "PUT",
+                  "PATCH",
+                  "DELETE",
+                  "HEAD",
+                  "OPTIONS"
+                ],
+                "default": "POST"
+              },
+              "headers": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/definitions/HttpExperimentHeader"
+                },
+                "default": []
+              },
+              "body_template": {
+                "title": "Body template",
+                "type": "string",
+                "default": "",
+                "maxLength": 2097152
+              },
+              "output_path": {
+                "title": "Output path",
+                "type": "string",
+                "default": "$.reply"
+              },
+              "streaming": {
+                "title": "Streaming",
+                "type": "boolean",
+                "default": false
+              },
+              "audio": {
+                "title": "Audio",
+                "type": "string",
+                "enum": [
+                  "text"
+                ],
+                "default": "text"
+              },
+              "timeout_seconds": {
+                "title": "Timeout seconds",
+                "type": "integer",
+                "maximum": 30,
+                "minimum": 1
+              },
+              "protocol": {
+                "title": "Protocol",
+                "description": "a2a: each row sends one A2A JSON-RPC message/send; the reply's text is the output. mcp_tool: each row sends one MCP JSON-RPC tools/call; the tool result is the output. voice: each row starts one simulated call to the voice agent; the transcript is the output.",
+                "type": "string",
+                "enum": [
+                  "a2a",
+                  "voice",
+                  "mcp_tool"
+                ]
+              },
+              "mcp_tool": {
+                "title": "Mcp tool",
+                "description": "mcp_tool only: tool name and argument bindings for MCP tools/call.",
+                "type": "object",
+                "additionalProperties": {
+                  "description": "Any valid JSON value."
+                }
+              },
+              "agent_definition_id": {
+                "title": "Agent definition id",
+                "description": "voice only: the voice agent definition each row's call goes to.",
+                "type": "string",
+                "format": "uuid"
+              },
+              "scenario_id": {
+                "title": "Scenario id",
+                "description": "voice only: the scenario the simulated caller follows.",
+                "type": "string",
+                "format": "uuid"
+              }
+            }
+          },
+          "McpToolExperimentSettings": {
+            "required": [
+              "server",
+              "tool"
+            ],
+            "type": "object",
+            "properties": {
+              "server": {
+                "$ref": "#/definitions/McpToolServer"
+              },
+              "tool": {
+                "title": "Tool",
+                "type": "string",
+                "maxLength": 255
+              },
+              "arguments": {
+                "title": "Arguments",
+                "type": "object",
+                "additionalProperties": {
+                  "description": "Any valid JSON value."
+                },
+                "default": {}
+              },
+              "side_effects": {
+                "title": "Side effects",
+                "type": "string",
+                "enum": [
+                  "real",
+                  "stubs",
+                  "dry_run"
+                ]
+              },
+              "auth": {
+                "anyOf": [
+                  {
+                    "title": "Auth",
+                    "type": "object",
+                    "additionalProperties": {
+                      "description": "Any valid JSON value."
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "headers": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/definitions/HttpExperimentHeader"
+                },
+                "default": []
+              }
+            }
+          },
+          "McpToolServer": {
+            "type": "object",
+            "properties": {
+              "transport": {
+                "title": "Transport",
+                "type": "string",
+                "enum": [
+                  "http",
+                  "stdio"
+                ],
+                "default": "http"
+              },
+              "url": {
+                "title": "Url",
+                "type": "string",
+                "default": "",
+                "maxLength": 4096
+              },
+              "command": {
+                "title": "Command",
+                "type": "string",
+                "default": "",
+                "maxLength": 4096
+              },
+              "name": {
+                "anyOf": [
+                  {
+                    "title": "Name",
+                    "type": "string",
+                    "maxLength": 255
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "known": {
+                "anyOf": [
+                  {
+                    "title": "Known",
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "env_secret": {
+                "anyOf": [
+                  {
+                    "title": "Env secret",
+                    "type": "string",
+                    "maxLength": 255
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "env": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "description": "Any valid JSON value."
+                  }
+                },
+                "maxItems": 64
               }
             }
           },
@@ -7396,6 +7986,37 @@
                 "title": "Name",
                 "type": "string"
               },
+              "target_type": {
+                "title": "Target type",
+                "type": "string",
+                "enum": [
+                  "prompt",
+                  "agent",
+                  "http",
+                  "a2a",
+                  "mcp_tool",
+                  "harness"
+                ]
+              },
+              "harness_config": {
+                "$ref": "#/definitions/HarnessConfig"
+              },
+              "http": {
+                "$ref": "#/definitions/HttpExperimentSettings"
+              },
+              "variable_mapping": {
+                "title": "Variable mapping",
+                "type": "object",
+                "additionalProperties": {
+                  "description": "Any valid JSON value."
+                }
+              },
+              "a2a": {
+                "$ref": "#/definitions/A2aExperimentSettings"
+              },
+              "mcp_tool": {
+                "$ref": "#/definitions/McpToolExperimentSettings"
+              },
               "prompt_id": {
                 "anyOf": [
                   {
@@ -7419,6 +8040,9 @@
                     "type": "null"
                   }
                 ]
+              },
+              "copy_of": {
+                "$ref": "#/definitions/PromptCopyOf"
               },
               "agent_id": {
                 "anyOf": [
@@ -7525,6 +8149,25 @@
             "default": {},
             "additionalProperties": true
           },
+          "PromptCopyOf": {
+            "required": [
+              "experiment_id",
+              "prompt_index"
+            ],
+            "type": "object",
+            "properties": {
+              "experiment_id": {
+                "title": "Experiment id",
+                "type": "string",
+                "format": "uuid"
+              },
+              "prompt_index": {
+                "title": "Prompt index",
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          },
           "PromptModelParams": {
             "type": "object",
             "properties": {
@@ -7579,12 +8222,25 @@
           "path": [],
           "query": [],
           "body": [
+            "record",
+            "start_from_experiment_id",
+            "carry_over_from_experiment_id",
             "name",
+            "description",
             "dataset_id",
+            "dataset_version_id",
             "column_id",
             "experiment_type",
             "prompt_config",
-            "user_eval_metrics"
+            "user_eval_metrics",
+            "row_ids",
+            "split_ids",
+            "sample",
+            "metadata",
+            "error_policy",
+            "limits",
+            "trials",
+            "max_concurrency"
           ]
         }
       },

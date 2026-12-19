@@ -7,6 +7,12 @@ import structlog
 logger = structlog.get_logger(__name__)
 
 
+OLDER_CREATE_REFUSAL = (
+    "Use the v2 experiment creation endpoint (/model-hub/experiments/v2/) "
+    "to create experiments with a dataset snapshot."
+)
+
+
 @dataclass
 class ServiceError:
     message: str
