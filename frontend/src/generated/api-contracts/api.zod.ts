@@ -12543,9 +12543,6 @@ export const AgentccOrgConfigsListResponse = zod.object({
       audit: zod.looseObject({}).optional(),
       model_database: zod.looseObject({}).optional(),
       model_map: zod.looseObject({}).optional(),
-      managed_models: zod.looseObject({}).optional(),
-      tools: zod.looseObject({}).optional(),
-      identity: zod.looseObject({}).optional(),
       is_active: zod.boolean().optional(),
       created_by: zod.guid().optional(),
       change_description: zod.string().optional(),
@@ -12574,9 +12571,6 @@ export const AgentccOrgConfigsCreateBody = zod.object({
   audit: zod.looseObject({}).optional(),
   model_database: zod.looseObject({}).optional(),
   model_map: zod.looseObject({}).optional(),
-  managed_models: zod.looseObject({}).optional(),
-  tools: zod.looseObject({}).optional(),
-  identity: zod.looseObject({}).optional(),
   change_description: zod.string().optional(),
 });
 
@@ -12618,9 +12612,6 @@ export const AgentccOrgConfigsActiveResponse = zod.object({
       audit: zod.looseObject({}).optional(),
       model_database: zod.looseObject({}).optional(),
       model_map: zod.looseObject({}).optional(),
-      managed_models: zod.looseObject({}).optional(),
-      tools: zod.looseObject({}).optional(),
-      identity: zod.looseObject({}).optional(),
       is_active: zod.boolean().optional(),
       created_by: zod.guid().optional(),
       change_description: zod.string().optional(),
@@ -12695,9 +12686,6 @@ export const AgentccOrgConfigsReadResponse = zod.object({
   audit: zod.looseObject({}).optional(),
   model_database: zod.looseObject({}).optional(),
   model_map: zod.looseObject({}).optional(),
-  managed_models: zod.looseObject({}).optional(),
-  tools: zod.looseObject({}).optional(),
-  identity: zod.looseObject({}).optional(),
   is_active: zod.boolean().optional(),
   created_by: zod.guid().optional(),
   change_description: zod.string().optional(),
@@ -12728,9 +12716,6 @@ export const AgentccOrgConfigsUpdateBody = zod.object({
   audit: zod.looseObject({}).optional(),
   model_database: zod.looseObject({}).optional(),
   model_map: zod.looseObject({}).optional(),
-  managed_models: zod.looseObject({}).optional(),
-  tools: zod.looseObject({}).optional(),
-  identity: zod.looseObject({}).optional(),
   change_description: zod.string().optional(),
 });
 
@@ -12753,9 +12738,6 @@ export const AgentccOrgConfigsUpdateResponse = zod.object({
   audit: zod.looseObject({}).optional(),
   model_database: zod.looseObject({}).optional(),
   model_map: zod.looseObject({}).optional(),
-  managed_models: zod.looseObject({}).optional(),
-  tools: zod.looseObject({}).optional(),
-  identity: zod.looseObject({}).optional(),
   is_active: zod.boolean().optional(),
   created_by: zod.guid().optional(),
   change_description: zod.string().optional(),
@@ -12786,9 +12768,6 @@ export const AgentccOrgConfigsPartialUpdateBody = zod.object({
   audit: zod.looseObject({}).optional(),
   model_database: zod.looseObject({}).optional(),
   model_map: zod.looseObject({}).optional(),
-  managed_models: zod.looseObject({}).optional(),
-  tools: zod.looseObject({}).optional(),
-  identity: zod.looseObject({}).optional(),
   change_description: zod.string().optional(),
 });
 
@@ -12811,9 +12790,6 @@ export const AgentccOrgConfigsPartialUpdateResponse = zod.object({
   audit: zod.looseObject({}).optional(),
   model_database: zod.looseObject({}).optional(),
   model_map: zod.looseObject({}).optional(),
-  managed_models: zod.looseObject({}).optional(),
-  tools: zod.looseObject({}).optional(),
-  identity: zod.looseObject({}).optional(),
   is_active: zod.boolean().optional(),
   created_by: zod.guid().optional(),
   change_description: zod.string().optional(),
@@ -12851,9 +12827,6 @@ export const AgentccOrgConfigsActivateBody = zod.object({
   audit: zod.looseObject({}).optional(),
   model_database: zod.looseObject({}).optional(),
   model_map: zod.looseObject({}).optional(),
-  managed_models: zod.looseObject({}).optional(),
-  tools: zod.looseObject({}).optional(),
-  identity: zod.looseObject({}).optional(),
   change_description: zod.string().optional(),
 });
 
@@ -12883,9 +12856,6 @@ export const AgentccOrgConfigsDiffResponse = zod.object({
   audit: zod.looseObject({}).optional(),
   model_database: zod.looseObject({}).optional(),
   model_map: zod.looseObject({}).optional(),
-  managed_models: zod.looseObject({}).optional(),
-  tools: zod.looseObject({}).optional(),
-  identity: zod.looseObject({}).optional(),
   is_active: zod.boolean().optional(),
   created_by: zod.guid().optional(),
   change_description: zod.string().optional(),
@@ -30417,72 +30387,6 @@ export const DatasetExperimentRunsListResponse = zod.object({
 });
 
 /**
- * Promote a local dataset preview evaluation into a persisted, leaderboard-rankable ExperimentRun on the dataset. Snapshots or reuses a DatasetVersion, pins the evaluator template version, runs server-side evaluation across dataset rows (never copying local preview scores), and finalizes the run so GET /model-hub/leaderboards/ ranks it.
- */
-export const DatasetPreviewPromoteExperimentRunParams = zod.object({
-  dataset_id: zod.string(),
-});
-
-export const datasetPreviewPromoteExperimentRunBodyNameDefault = ``;
-export const datasetPreviewPromoteExperimentRunBodyNameMax = 255;
-
-export const datasetPreviewPromoteExperimentRunBodyColumnMappingMaxOne = 255;
-
-export const datasetPreviewPromoteExperimentRunBodyColumnMappingDefault = {};
-export const datasetPreviewPromoteExperimentRunBodyRowIdsMax = 500;
-
-export const DatasetPreviewPromoteExperimentRunBody = zod.object({
-  name: zod
-    .string()
-    .max(datasetPreviewPromoteExperimentRunBodyNameMax)
-    .default(datasetPreviewPromoteExperimentRunBodyNameDefault),
-  eval_template_id: zod.guid().optional(),
-  custom_eval_config_id: zod.guid().optional(),
-  dataset_version_id: zod.guid().optional(),
-  column_mapping: zod
-    .record(
-      zod.string(),
-      zod
-        .string()
-        .min(1)
-        .max(datasetPreviewPromoteExperimentRunBodyColumnMappingMaxOne),
-    )
-    .default(datasetPreviewPromoteExperimentRunBodyColumnMappingDefault),
-  row_ids: zod
-    .array(zod.guid())
-    .max(datasetPreviewPromoteExperimentRunBodyRowIdsMax)
-    .optional(),
-  run_id: zod.guid().optional(),
-});
-
-export const DatasetPreviewPromoteExperimentRunResponse = zod.object({
-  status: zod.boolean(),
-  result: zod.object({
-    id: zod.guid(),
-    run_id: zod.guid(),
-    ordinal: zod.number(),
-    label: zod.string().min(1),
-    name: zod.string().min(1),
-    status: zod.string().min(1),
-    dataset_id: zod.guid(),
-    dataset_version_id: zod.guid(),
-    evaluator_metric_id: zod.guid(),
-    evaluator_version_id: zod.guid(),
-    metric_key: zod.string(),
-    app_url: zod.string().min(1),
-    persisted_score: zod.number(),
-    progress: zod.object({
-      status: zod.string().min(1),
-      total_rows: zod.number(),
-      scored_rows: zod.number(),
-      failed_rows: zod.number(),
-      pending_rows: zod.number(),
-      percent_complete: zod.number(),
-    }),
-  }),
-});
-
-/**
  * Each evaluator's score across a dataset's finished runs, from the stored run summaries: the mean for a numeric evaluator, the pass rate for a pass/fail one, one point per finished run, oldest first. Covers at most the newest 200 runs (truncated says whether older ones were left out). Quick tests and runs the lists hide are excluded; the baseline run is marked. A dataset outside the caller's organization or workspace, or deleted, is a 404. Nothing is re-scored; no writes.
  */
 export const DatasetExperimentTrendParams = zod.object({
@@ -35476,14 +35380,14 @@ export const ModelHubDevelopsDatasetCreationProgressReadResponse = zod.object({
     is_processing: zod.boolean(),
     is_completed: zod.boolean(),
     is_failed: zod.boolean(),
-    original_filename: zod.union([zod.string(), zod.null()]).optional(),
-    estimated_rows: zod.union([zod.number(), zod.null()]).optional(),
-    estimated_columns: zod.union([zod.number(), zod.null()]).optional(),
-    queued_at: zod.union([zod.string(), zod.null()]).optional(),
-    started_at: zod.union([zod.string(), zod.null()]).optional(),
-    completed_at: zod.union([zod.string(), zod.null()]).optional(),
-    failed_at: zod.union([zod.string(), zod.null()]).optional(),
-    error_message: zod.union([zod.string(), zod.null()]).optional(),
+    original_filename: zod.string().optional(),
+    estimated_rows: zod.number().optional(),
+    estimated_columns: zod.number().optional(),
+    queued_at: zod.string().optional(),
+    started_at: zod.string().optional(),
+    completed_at: zod.string().optional(),
+    failed_at: zod.string().optional(),
+    error_message: zod.string().optional(),
   }),
 });
 
@@ -36836,15 +36740,15 @@ export const ModelHubDevelopsGetDatasetTableListResponse = zod.object({
       zod.object({
         id: zod.string().min(1),
         name: zod.string(),
-        data_type: zod.union([zod.string().min(1), zod.null()]),
+        data_type: zod.string().min(1),
         is_visible: zod.boolean(),
-        is_frozen: zod.union([zod.boolean(), zod.null()]),
+        is_frozen: zod.boolean(),
         source_type: zod.string().min(1),
-        origin_type: zod.union([zod.string().min(1), zod.null()]),
-        source_id: zod.union([zod.string().min(1), zod.null()]),
+        origin_type: zod.string().min(1),
+        source_id: zod.string().min(1),
         order_index: zod.number(),
-        status: zod.union([zod.string().min(1), zod.null()]),
-        average_score: zod.union([zod.number(), zod.null()]),
+        status: zod.string().min(1),
+        average_score: zod.number(),
         reason_column: zod.boolean(),
         is_numeric_eval: zod.boolean(),
         is_numeric_eval_percentage: zod.boolean(),
@@ -37371,15 +37275,15 @@ export const ModelHubDevelopsGetExperimentDatasetTableListResponse = zod.object(
         zod.object({
           id: zod.string().min(1),
           name: zod.string(),
-          data_type: zod.union([zod.string().min(1), zod.null()]),
+          data_type: zod.string().min(1),
           is_visible: zod.boolean(),
-          is_frozen: zod.union([zod.boolean(), zod.null()]),
+          is_frozen: zod.boolean(),
           source_type: zod.string().min(1),
-          origin_type: zod.union([zod.string().min(1), zod.null()]),
-          source_id: zod.union([zod.string().min(1), zod.null()]),
+          origin_type: zod.string().min(1),
+          source_id: zod.string().min(1),
           order_index: zod.number(),
-          status: zod.union([zod.string().min(1), zod.null()]),
-          average_score: zod.union([zod.number(), zod.null()]),
+          status: zod.string().min(1),
+          average_score: zod.number(),
           reason_column: zod.boolean(),
           is_numeric_eval: zod.boolean(),
           is_numeric_eval_percentage: zod.boolean(),
@@ -43132,25 +43036,6 @@ export const ModelHubExperimentsV2ReadParams = zod.object({
   experiment_id: zod.string(),
 });
 
-export const modelHubExperimentsV2ReadQueryLimitMax = 500;
-
-export const modelHubExperimentsV2ReadQueryOffsetDefault = 0;
-export const modelHubExperimentsV2ReadQueryOffsetMin = 0;
-export const modelHubExperimentsV2ReadQueryOffsetMax = 1000000;
-
-export const ModelHubExperimentsV2ReadQueryParams = zod.object({
-  limit: zod
-    .number()
-    .min(1)
-    .max(modelHubExperimentsV2ReadQueryLimitMax)
-    .optional(),
-  offset: zod
-    .number()
-    .min(modelHubExperimentsV2ReadQueryOffsetMin)
-    .max(modelHubExperimentsV2ReadQueryOffsetMax)
-    .default(modelHubExperimentsV2ReadQueryOffsetDefault),
-});
-
 export const modelHubExperimentsV2ReadResponseResultNameMax = 255;
 
 export const ModelHubExperimentsV2ReadResponse = zod.object({
@@ -43195,67 +43080,6 @@ export const ModelHubExperimentsV2ReadResponse = zod.object({
     agent_configs: zod.string().optional(),
     user_eval_metrics: zod.string().optional(),
     created_at: zod.iso.datetime({ offset: true }).optional(),
-    runs: zod
-      .array(
-        zod.object({
-          run_id: zod.guid(),
-          dataset_id: zod.guid(),
-          experiment_id: zod.guid(),
-          experiment_name: zod.string(),
-          experiment_description: zod.string(),
-          dataset_version_id: zod.guid(),
-          comparison_group: zod.string().min(1).optional(),
-          dataset_version: zod.looseObject({}),
-          task_kind: zod.string().min(1),
-          ordinal: zod.number(),
-          label: zod.string().min(1),
-          name: zod.string(),
-          status: zod.string().min(1),
-          final: zod.boolean(),
-          listed: zod.boolean(),
-          recorded: zod.boolean(),
-          expires_at: zod.iso.datetime({ offset: true }),
-          start_from_experiment_id: zod.guid(),
-          kind: zod.string().min(1),
-          trials: zod.number(),
-          concurrency: zod.number(),
-          trial_reducer: zod.looseObject({}),
-          error_policy: zod.looseObject({}),
-          requested_settings: zod.looseObject({}),
-          effective_settings: zod.looseObject({}),
-          availability: zod.looseObject({}),
-          counts: zod.looseObject({}),
-          progress: zod.looseObject({}),
-          first_error: zod.string().optional(),
-          success_rate: zod.looseObject({}).optional(),
-          latency_p50_ms: zod.number().optional(),
-          metrics: zod.looseObject({}),
-          eval_versions: zod.array(zod.record(zod.string(), zod.string())),
-          config: zod.looseObject({}).optional(),
-          source: zod.looseObject({}).optional(),
-          output_column_id: zod.guid().optional(),
-          prompt_config_id: zod.guid().optional(),
-          agent_config_id: zod.guid().optional(),
-          splits: zod.looseObject({}).optional(),
-          sample: zod.looseObject({}).optional(),
-          parent_run_id: zod.guid().optional(),
-          iteration: zod.looseObject({}).optional(),
-          started_at: zod.iso.datetime({ offset: true }),
-          completed_at: zod.iso.datetime({ offset: true }),
-          created_at: zod.iso.datetime({ offset: true }),
-        }),
-      )
-      .optional(),
-    runs_total: zod.number().optional(),
-    runs_has_more: zod.boolean().optional(),
-    runs_next: zod.number().optional(),
-    runs_availability: zod
-      .object({
-        available: zod.boolean(),
-        status: zod.number(),
-        reason: zod.string(),
-      })
-      .optional(),
   }),
 });
 
@@ -43439,67 +43263,6 @@ export const ModelHubExperimentsV2UpdateResponse = zod.object({
     agent_configs: zod.string().optional(),
     user_eval_metrics: zod.string().optional(),
     created_at: zod.iso.datetime({ offset: true }).optional(),
-    runs: zod
-      .array(
-        zod.object({
-          run_id: zod.guid(),
-          dataset_id: zod.guid(),
-          experiment_id: zod.guid(),
-          experiment_name: zod.string(),
-          experiment_description: zod.string(),
-          dataset_version_id: zod.guid(),
-          comparison_group: zod.string().min(1).optional(),
-          dataset_version: zod.looseObject({}),
-          task_kind: zod.string().min(1),
-          ordinal: zod.number(),
-          label: zod.string().min(1),
-          name: zod.string(),
-          status: zod.string().min(1),
-          final: zod.boolean(),
-          listed: zod.boolean(),
-          recorded: zod.boolean(),
-          expires_at: zod.iso.datetime({ offset: true }),
-          start_from_experiment_id: zod.guid(),
-          kind: zod.string().min(1),
-          trials: zod.number(),
-          concurrency: zod.number(),
-          trial_reducer: zod.looseObject({}),
-          error_policy: zod.looseObject({}),
-          requested_settings: zod.looseObject({}),
-          effective_settings: zod.looseObject({}),
-          availability: zod.looseObject({}),
-          counts: zod.looseObject({}),
-          progress: zod.looseObject({}),
-          first_error: zod.string().optional(),
-          success_rate: zod.looseObject({}).optional(),
-          latency_p50_ms: zod.number().optional(),
-          metrics: zod.looseObject({}),
-          eval_versions: zod.array(zod.record(zod.string(), zod.string())),
-          config: zod.looseObject({}).optional(),
-          source: zod.looseObject({}).optional(),
-          output_column_id: zod.guid().optional(),
-          prompt_config_id: zod.guid().optional(),
-          agent_config_id: zod.guid().optional(),
-          splits: zod.looseObject({}).optional(),
-          sample: zod.looseObject({}).optional(),
-          parent_run_id: zod.guid().optional(),
-          iteration: zod.looseObject({}).optional(),
-          started_at: zod.iso.datetime({ offset: true }),
-          completed_at: zod.iso.datetime({ offset: true }),
-          created_at: zod.iso.datetime({ offset: true }),
-        }),
-      )
-      .optional(),
-    runs_total: zod.number().optional(),
-    runs_has_more: zod.boolean().optional(),
-    runs_next: zod.number().optional(),
-    runs_availability: zod
-      .object({
-        available: zod.boolean(),
-        status: zod.number(),
-        reason: zod.string(),
-      })
-      .optional(),
   }),
 });
 
