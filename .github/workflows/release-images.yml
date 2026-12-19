@@ -1016,7 +1016,6 @@ jobs:
     needs: [guard, approve, backend_tests, build, backend, code-executor, update-manifest]
     if: ${{ !cancelled() && !failure() && needs.approve.result == 'success' && needs.backend_tests.result == 'success' && contains(needs.guard.outputs.components, '"docs"') }}
     runs-on: ubuntu-latest
-    continue-on-error: true
     steps:
       - name: Checkout promotion gate verifier
         uses: actions/checkout@v4
@@ -1370,8 +1369,16 @@ jobs:
       needs.backend_tests.result == 'success' &&
       needs.release-worker.result == 'success' &&
       (
+        needs.update-manifest.result == 'success' ||
+        (
+          github.event_name == 'workflow_dispatch' &&
+          !contains(needs.guard.outputs.components, '"update-manifest"') &&
+          needs.update-manifest.result == 'skipped'
+        )
+      ) &&
+      (
         github.event_name == 'workflow_dispatch' ||
-        (needs.dispatch-ee.result == 'success' && needs.simulation-runner.result == 'success' && needs.update-manifest.result == 'success')
+        (needs.dispatch-ee.result == 'success' && needs.simulation-runner.result == 'success')
       )
     runs-on: ubuntu-latest
     env:
