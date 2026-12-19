@@ -43,6 +43,7 @@ from django.http.request import RawPostDataException
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 from drf_yasg import openapi
+from drf_yasg.utils import swagger_auto_schema
 from rest_framework import serializers, status
 from rest_framework.decorators import action
 from rest_framework.exceptions import APIException
@@ -2128,6 +2129,12 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             {"observation_span": observation_span, "evals_metrics": evals_metrics}
         )
 
+    @swagger_auto_schema(
+        responses={
+            400: ApiErrorResponseSerializer,
+            404: ApiErrorResponseSerializer,
+        },
+    )
     @action(detail=False, methods=["get"])
     def retrieve_loading(self, request, *args, **kwargs):
         # CH25-TODO: this endpoint serves "still computing" placeholders
@@ -2148,10 +2155,11 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     project__organization=_get_request_organization(request),
                 )
             except ObservationSpan.DoesNotExist:
-                logger.exception(
-                    f"Observation span with id {observation_span_id} does not exist for this organization."
+                logger.info(
+                    "Observation span with id %s does not exist for this organization.",
+                    observation_span_id,
                 )
-                return self._gm.bad_request(
+                return self._gm.not_found(
                     get_error_message("OBSERVATION_SPAN_NOT_FOUND")
                 )
 

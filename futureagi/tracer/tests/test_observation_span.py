@@ -215,7 +215,7 @@ class TestObservationSpanWorkspaceScopeAPI:
             {"observation_span_id": other_span.id},
         )
 
-        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.status_code == status.HTTP_404_NOT_FOUND
 
     def test_eval_detail_rejects_same_org_other_workspace_config_before_ch(
         self,
@@ -1769,9 +1769,23 @@ class TestObservationSpanRetrieveLoadingAPI:
         assert response.status_code in AUTH_REQUIRED_STATUS_CODES
 
     def test_retrieve_loading_missing_span_id(self, auth_client):
-        """Retrieve loading fails without span ID."""
+        """Retrieve loading fails with 400 without observation_span_id."""
         response = auth_client.get("/tracer/observation-span/retrieve_loading/")
         assert response.status_code == status.HTTP_400_BAD_REQUEST
+
+    def test_retrieve_loading_missing_span_returns_404_without_exception_log(
+        self, auth_client
+    ):
+        """Retrieve loading answers 404 without a stack trace for a missing span."""
+        from unittest.mock import patch
+
+        with patch("tracer.views.observation_span.logger.exception") as exc_log:
+            response = auth_client.get(
+                "/tracer/observation-span/retrieve_loading/",
+                {"observation_span_id": str(uuid.uuid4())},
+            )
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+        exc_log.assert_not_called()
 
     def test_retrieve_loading_success(self, auth_client, observation_span):
         """Retrieve loading state for a span."""
