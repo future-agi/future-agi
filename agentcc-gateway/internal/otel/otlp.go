@@ -529,6 +529,8 @@ func encodeSpan(s *Span) *tracepb.Span {
 		if msg, ok := s.Attributes["error.message"].(string); ok {
 			pb.Status.Message = msg
 		}
+	} else if s.Status == StatusUnset.String() {
+		pb.Status = &tracepb.Status{Code: tracepb.Status_STATUS_CODE_UNSET}
 	} else {
 		pb.Status = &tracepb.Status{Code: tracepb.Status_STATUS_CODE_OK}
 	}

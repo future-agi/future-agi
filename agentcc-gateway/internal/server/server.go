@@ -1192,6 +1192,9 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	s.keyScopes = newKeyScopeState(cfg)
 	handler = s.trustedAccountPoolAdminMiddleware(handler)
 	handler = middleware.KeyAuthScoped(authKeyStore, authEnabled, keyGateIPACL(cfg, tenantStore), s.keyScopes.gate(), keyGatedRoots...)(handler)
+	// Requests the key gate refuses never reach the pipeline; the tracing
+	// plugin, when there is one, still exports a span for each.
+	handler = middleware.ObserveGateRefusals(gateRefusalObserver(engine))(handler)
 	// The gate counts neither the /-/ control plane nor the session streams'
 	// GETs (session_streams.go).
 	handler = middleware.MaxInFlight(cfg.Server.MaxInFlight, newSessionStreamRoutes(cfg).match)(handler)
@@ -2535,4 +2538,16 @@ func logMCPConnectError(serverID string, err error, secrets ...string) {
 		"server", serverID,
 		"error", models.RedactSecrets(err.Error(), secrets...),
 	)
+}
+
+// gateRefusalObserver is the pipeline plugin that traces key-gate refusals
+// (the otel plugin), or nil when the engine has none.
+func gateRefusalObserver(engine *pipeline.Engine) middleware.GateRefusalObserver {
+	if engine == nil {
+		return nil
+	}
+	if observer, ok := engine.Plugin("otel").(middleware.GateRefusalObserver); ok {
+		return observer
+	}
+	return nil
 }
