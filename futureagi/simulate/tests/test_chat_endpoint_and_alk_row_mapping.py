@@ -107,7 +107,7 @@ class TestHttpChatEndpointConnections:
         assert agent["mode"] == "connect_only"
         assert agent["config"]["url"] == "https://agent.acme.test/v1/chat/completions"
         assert agent["config"]["model"] == "gpt-4o-mini"
-        assert secrets == {"ALK_RUNNER_TARGET_API_KEY": "sk-test-token"}
+        assert secrets == {"API_KEY": "sk-test-token"}
 
         # check_agent_connection accepts matching URL and refuses mismatched URL.
         check_agent_connection(version, agent)
@@ -983,7 +983,7 @@ class TestHttpChatEndpointReadyWorldIntegration:
                 "target_system_prompt": "Help customers politely.",
             },
         }
-        assert secrets == {"ALK_RUNNER_TARGET_API_KEY": "sk-orm-chat-secret"}
+        assert secrets == {"API_KEY": "sk-orm-chat-secret"}
 
         # A stamped voice-bound Vapi row must NEVER be exposed as a chat endpoint credential.
         voice_def = AgentDefinition.no_workspace_objects.create(

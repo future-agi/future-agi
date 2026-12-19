@@ -97,6 +97,7 @@ HOSTED_AGENT = "hosted_agent"
 MCP_CLIENT = "mcp_client"
 CODE_AGENT = "code_agent"
 HTTP_CHAT_CONNECTORS = frozenset({"http", "chat_endpoint"})
+ADAPTATION_TARGET_KEY_ENV = "API_KEY"
 COMPOSABLE = {
     ("retell_chat", "provider_import"),
     ("retell", "provider_import"),
@@ -2013,7 +2014,7 @@ def connected_agent_connection(
         if not api_key:
             api_key = str(getattr(definition, "api_key", "") or "").strip()
         if api_key:
-            secret_values[TARGET_API_KEY_ENV] = api_key
+            secret_values[ADAPTATION_TARGET_KEY_ENV] = api_key
         return (
             {"connector": "http", "mode": "connect_only", "config": config},
             secret_values,

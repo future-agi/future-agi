@@ -1055,9 +1055,9 @@ def test_editing_a_connected_chat_endpoint_makes_a_version_that_reaches_it(
         definition.organization, version
     )
     assert old_agent["config"]["url"] == CHAT_FIELDS["websocket_url"]
-    assert old_secrets == {"ALK_RUNNER_TARGET_API_KEY": "sk-chat-test"}
+    assert old_secrets == {"API_KEY": "sk-chat-test"}
     assert new_agent["config"]["url"] == new_url
-    assert new_secrets == {"ALK_RUNNER_TARGET_API_KEY": "sk-chat-new"}
+    assert new_secrets == {"API_KEY": "sk-chat-new"}
 
     with patch(NUDGE):
         _preflight(version)
@@ -1119,7 +1119,7 @@ def test_a_chat_endpoint_version_installs_at_its_pinned_url_after_the_agent_move
     )
 
     assert agent == {"connector": "http", "mode": "connect_only", "config": pinned}
-    assert secrets == {"ALK_RUNNER_TARGET_API_KEY": "sk-chat-test"}
+    assert secrets == {"API_KEY": "sk-chat-test"}
     assert installed.status_code == status.HTTP_202_ACCEPTED, installed.content
     job = HostedHarnessJob.no_workspace_objects.get(
         organization=definition.organization,

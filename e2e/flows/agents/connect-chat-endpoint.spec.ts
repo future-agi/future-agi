@@ -40,11 +40,11 @@ interface RuntimeRow {
 }
 
 test(
-  'AGENT-E2E-021: connecting a chat endpoint from the Agents page saves the agent with a version a build can use',
+  'AGENT-E2E-023: connecting a chat endpoint from the Agents page saves the agent with a version a build can use',
   {
     tag: ['@flow'],
     annotation: flowAnnotation({
-      id: 'AGENT-E2E-021',
+      id: 'AGENT-E2E-023',
       area: 'agents',
       userGoal:
         'A developer connects an OpenAI-compatible chat endpoint from the Agents page, and the agent is saved with a first version a build can use',
@@ -65,7 +65,7 @@ test(
   },
   async ({ page, actor, probe }, testInfo) => {
     test.setTimeout(6 * UI_READY);
-    const minted = `e2e-agent21-${testInfo.workerIndex}-${Date.now().toString(36)}`;
+    const minted = `e2e-agent23-${testInfo.workerIndex}-${Date.now().toString(36)}`;
     const agentName = minted;
     const endpointUrl = `https://e2e-chat-endpoint.example.com/${minted}/v1/chat/completions`;
     const model = `${minted}-model`;
