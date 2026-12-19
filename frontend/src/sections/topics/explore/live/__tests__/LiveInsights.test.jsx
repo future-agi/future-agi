@@ -1566,25 +1566,29 @@ describe("Evals vs users, drawn", () => {
     expect(within(tile).queryByText(/· Eval \d/)).toBeNull();
   });
 
-  it("reads out the day under the pointer on the lead chart", () => {
+  it("reads out the day under the pointer on the lead chart", async () => {
     drawn([topic("refund", "Refund status", "eval_missed", dropped)]);
     const chart = screen.getByTestId("eval-lines-chart");
     chart.getBoundingClientRect = () => ({ left: 0, top: 0, width: 130 });
     expect(screen.queryByTestId("eval-day-readout")).toBeNull();
     // 13 gaps over 130 px: x 70 is the 8th day, after users dropped.
     fireEvent.mouseMove(chart, { clientX: 70 });
-    const readout = screen.getByTestId("eval-day-readout");
+    const readout = await screen.findByTestId("eval-day-readout");
     expect(readout).toHaveTextContent("Dec 8");
     expect(readout).toHaveTextContent("Resolved 60%");
     expect(readout).toHaveTextContent("Task completion 90%");
     expect(screen.getByTestId("eval-day-guide")).toBeInTheDocument();
     fireEvent.mouseMove(chart, { clientX: 0 });
-    expect(screen.getByTestId("eval-day-readout")).toHaveTextContent(
-      "Resolved 90%",
+    await waitFor(() =>
+      expect(screen.getByTestId("eval-day-readout")).toHaveTextContent(
+        "Resolved 90%",
+      ),
     );
     fireEvent.mouseLeave(chart);
-    expect(screen.queryByTestId("eval-day-readout")).toBeNull();
     expect(screen.queryByTestId("eval-day-guide")).toBeNull();
+    await waitFor(() =>
+      expect(screen.queryByTestId("eval-day-readout")).toBeNull(),
+    );
   });
 
   it("draws a dot for a day with a reading but no neighbour", () => {

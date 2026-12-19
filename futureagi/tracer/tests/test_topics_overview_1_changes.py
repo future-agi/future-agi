@@ -719,6 +719,20 @@ def test_no_cards_without_topics(observe_project):
     assert cards(observe_project) == {"hero_id": None, "cards": []}
 
 
+def test_filters_that_keep_no_unit_read_no_cards(observe_project, monkeypatch):
+    # An attribute no session carries narrows to no unit, in every window:
+    # the change cards read empty instead of failing.
+    live(observe_project)
+    refunds = topic(observe_project, "Refund status")
+    many(observe_project, refunds, 100, 61, user_id="u1")
+    many(observe_project, refunds, 100, 92, started_at=LAST_WEEK, user_id="u2")
+    fake_scope(monkeypatch, lambda window: set())
+
+    result = cards(observe_project, unit_ids=set(), filters=FILTER)
+
+    assert result == {"hero_id": None, "cards": []}
+
+
 # ── Which units carry a prompt release ──────────────────────────────────────
 def test_a_prompt_release_names_its_prompt_version():
     version = release_attribution.prompt_version

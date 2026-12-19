@@ -2850,8 +2850,9 @@ function EvalLines({
   const dayMarks = days.length
     ? [days[0], days[Math.floor((days.length - 1) / 2)], days.at(-1)]
     : [];
-  // The hover read-out (explore.js:1411-1420): the day, its releases, and
-  // users' and the eval's numbers, beside a guide line at the day.
+  // The hover read-out (explore.js:1411-1420), in the theme's tooltip at
+  // the pointer: the day, its releases, and users' and the eval's numbers,
+  // with a guide line at the day.
   const onMove = (event) => {
     const box = event.currentTarget.getBoundingClientRect();
     if (!box.width) return;
@@ -2859,7 +2860,22 @@ function EvalLines({
     setHover(Math.max(0, Math.min(series.length - 1, at)));
   };
   const day = hover !== null ? series[hover] : null;
-  const past = hover !== null && hover / span > 0.6;
+  const readout = day ? (
+    <Box data-testid="eval-day-readout">
+      <Box sx={{ fontWeight: 500 }}>{shortDay(day.date)}</Box>
+      {marksOnDay(marks, hover).map((name) => <Box key={name}>{name}</Box>)}
+      <Stack direction="row" alignItems="center" gap={0.75}>
+        <Swatch color={users} variant="line" />
+        {`Resolved ${formatPercent(day.outcome)}`}
+      </Stack>
+      <Stack direction="row" alignItems="center" gap={0.75}>
+        <Swatch color="currentColor" variant="dashed" />
+        {`${label ?? "Eval"} ${formatPercent(day.eval)}`}
+      </Stack>
+    </Box>
+  ) : (
+    ""
+  );
   return (
     <Box sx={{ display: "flex", gap: 1, pt: `${labelRoom}px` }}>
       <Box
@@ -2890,85 +2906,56 @@ function EvalLines({
           </Box>
         ))}
       </Box>
-      <Box
-        data-testid="eval-lines-chart"
-        onMouseMove={onMove}
-        onMouseLeave={() => setHover(null)}
-        sx={{ flex: 1, minWidth: 0, position: "relative" }}
+      <Tooltip
+        open={Boolean(day)}
+        title={readout}
+        followCursor
+        disableInteractive
+        describeChild
+        placement="top"
       >
-        {day && (
-          <Box
-            data-testid="eval-day-readout"
-            aria-hidden="true"
-            sx={{
-              position: "absolute",
-              top: 0,
-              zIndex: 1,
-              ...(past
-                ? { right: `calc(${(1 - hover / span) * 100}% + 12px)` }
-                : { left: `calc(${(hover / span) * 100}% + 12px)` }),
-              px: 1,
-              py: 0.75,
-              bgcolor: "background.paper",
-              border: "1px solid",
-              borderColor: "divider",
-              borderRadius: "6px",
-              typography: "s2",
-              whiteSpace: "nowrap",
-              pointerEvents: "none",
-            }}
-          >
-            <Box sx={{ fontWeight: 600 }}>{shortDay(day.date)}</Box>
-            {marksOnDay(marks, hover).map((name) => (
-              <Box key={name} sx={{ color: "text.secondary" }}>
-                {name}
-              </Box>
-            ))}
-            <Stack direction="row" alignItems="center" gap={0.75}>
-              <Swatch color={users} variant="line" />
-              {`Resolved ${formatPercent(day.outcome)}`}
-            </Stack>
-            <Stack direction="row" alignItems="center" gap={0.75}>
-              <Swatch color="text.secondary" variant="dashed" />
-              {`${label ?? "Eval"} ${formatPercent(day.eval)}`}
-            </Stack>
-          </Box>
-        )}
-        {labels.map(({ mark, left, row }) => (
-          <Box
-            key={mark.key}
-            component="span"
-            data-testid="eval-mark-label"
-            aria-hidden="true"
-            sx={{
-              position: "absolute",
-              top: -labelRoom + row * LABEL_ROW,
-              // A label past the middle ends at its line instead.
-              ...(left > 0.5
-                ? { right: `calc(${(1 - left) * 100}% + 4px)` }
-                : { left: `calc(${left * 100}% + 4px)` }),
-              typography: "s3",
-              lineHeight: `${LABEL_ROW}px`,
-              whiteSpace: "nowrap",
-              color: mark.kind === "eval" ? "text.primary" : "text.tertiary",
-              fontWeight: mark.kind === "eval" ? 500 : 400,
-            }}
-          >
-            {markLabel(mark)}
-          </Box>
-        ))}
-        {svg}
-        <Stack
-          direction="row"
-          justifyContent="space-between"
-          aria-hidden="true"
-          sx={{ mt: 0.5, typography: "s3", color: "text.secondary" }}
+        <Box
+          data-testid="eval-lines-chart"
+          onMouseMove={onMove}
+          onMouseLeave={() => setHover(null)}
+          sx={{ flex: 1, minWidth: 0, position: "relative" }}
         >
-          {dayMarks.map((date, i) => (
-            <span key={`${date}-${i}`}>{shortDay(date)}</span>
+          {labels.map(({ mark, left, row }) => (
+            <Box
+              key={mark.key}
+              component="span"
+              data-testid="eval-mark-label"
+              aria-hidden="true"
+              sx={{
+                position: "absolute",
+                top: -labelRoom + row * LABEL_ROW,
+                // A label past the middle ends at its line instead.
+                ...(left > 0.5
+                  ? { right: `calc(${(1 - left) * 100}% + 4px)` }
+                  : { left: `calc(${left * 100}% + 4px)` }),
+                typography: "s3",
+                lineHeight: `${LABEL_ROW}px`,
+                whiteSpace: "nowrap",
+                color: mark.kind === "eval" ? "text.primary" : "text.tertiary",
+                fontWeight: mark.kind === "eval" ? 500 : 400,
+              }}
+            >
+              {markLabel(mark)}
+            </Box>
           ))}
-        </Stack>
-      </Box>
+          {svg}
+          <Stack
+            direction="row"
+            justifyContent="space-between"
+            aria-hidden="true"
+            sx={{ mt: 0.5, typography: "s3", color: "text.secondary" }}
+          >
+            {dayMarks.map((date, i) => (
+              <span key={`${date}-${i}`}>{shortDay(date)}</span>
+            ))}
+          </Stack>
+        </Box>
+      </Tooltip>
     </Box>
   );
 }
