@@ -557,7 +557,9 @@ def _nameable(step: dict) -> bool:
     return not (step.get("hidden") or step.get("is_other") or step.get("sorting"))
 
 
-def fold(steps: list[dict], delta: float, *, pct: bool, cap: int = CAP, every=False):
+def fold(
+    steps: list[dict], delta: float, *, pct: bool, cap: int = CAP, every: bool = False
+):
     """Splits steps into (named, listed, unlisted) (explore.js:526-536).
 
     Named: the biggest steps by |d|, at least the threshold (half a point for
