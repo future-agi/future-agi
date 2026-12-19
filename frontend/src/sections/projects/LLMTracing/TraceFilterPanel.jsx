@@ -2456,12 +2456,15 @@ export function mergeRetainedAttributeProperties(
   const retainedIds = new Set(
     retainedAttributes.map((property) => property.id),
   );
-  const catalogAttributeFallback = canonical
-    ? []
-    : catalog.filter(
-        (property) =>
-          property.category === "attribute" && !retainedIds.has(property.id),
-      );
+  // Canonical pages replace the catalog's attribute sample, never the
+  // caller's own attributes (`catalogSearchFallback`): Split by's keys the
+  // topics' units hold, which a voice project's span keys don't list.
+  const catalogAttributeFallback = catalog.filter(
+    (property) =>
+      property.category === "attribute" &&
+      !retainedIds.has(property.id) &&
+      (!canonical || property.catalogSearchFallback),
+  );
   return [...nonAttributes, ...retainedAttributes, ...catalogAttributeFallback];
 }
 
