@@ -197,6 +197,9 @@ class TopicSplitSuggestResultSerializer(serializers.Serializer):
         ref_name = "ToolsTopicSplitSuggestResult"
 
     suggestions = TopicSplitSuggestionSerializer(many=True)
+    # The topic's sessions over the last 30 days: what each share is of.
+    # Absent from a suggestion kept from before it was added.
+    total = serializers.IntegerField(required=False)
 
 
 class TopicSplitSuggestResponseSerializer(serializers.Serializer):

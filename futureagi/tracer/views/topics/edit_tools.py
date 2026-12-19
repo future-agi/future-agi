@@ -126,8 +126,7 @@ def _topic_total(project, topic) -> int:
     return max(int(total), 1)
 
 
-def _suggestions(project, topic, parts) -> list[dict]:
-    total = _topic_total(project, topic)
+def _suggestions(project, topic, parts, total: int) -> list[dict]:
     shown = []
     for part in parts:
         unit_ids = [str(unit_id) for unit_id in part.get("unit_ids") or []]
@@ -211,7 +210,13 @@ class TopicSplitSuggestView(TopicsLicenseRequired, APIView):
                 code="model_unavailable",
             )
         charge(organization, spend, BILLING_SOURCE, topic.id)
-        result = {"suggestions": _suggestions(project, topic, parts)}
+        # The shares are over the topic's last 30 days; the drawer heads
+        # them with that count, not the page's window.
+        total = _topic_total(project, topic)
+        result = {
+            "suggestions": _suggestions(project, topic, parts, total),
+            "total": total,
+        }
         cache.set(key, result, timeout=SPLIT_CACHE_SECONDS)
         return self._gm.success_response(result)
 
