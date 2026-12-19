@@ -46,9 +46,11 @@ Returns:
 import contextlib
 import ctypes
 import hmac
+import importlib.util
 import json
 import logging
 import os
+import re
 import secrets
 import selectors
 import shutil
@@ -1418,12 +1420,48 @@ class ExecuteResource:
         resp.media = payload
 
 
+_EXTRA_MODULE_NAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)*$")
+
+
+def _check_extra_modules_importable() -> list[str]:
+    """Return any modules from CODE_EVAL_EXTRA_MODULES that cannot be imported."""
+    raw = os.environ.get("CODE_EVAL_EXTRA_MODULES", "").strip()
+    if not raw:
+        return []
+
+    missing: list[str] = []
+    for token in raw.split(","):
+        name = token.strip()
+        if not name:
+            continue
+        if not _EXTRA_MODULE_NAME_RE.match(name):
+            missing.append(name)
+            continue
+        try:
+            spec = importlib.util.find_spec(name)
+        except (ImportError, ValueError):
+            spec = None
+        if spec is None:
+            missing.append(name)
+    return missing
+
+
+_MISSING_EXTRA_MODULES = _check_extra_modules_importable()
+
+
 class HealthResource:
     def on_get(self, req, resp):
         refusal = _prepare_network()
         if refusal is not None:
             resp.status = getattr(falcon, "HTTP_503", "503 Service Unavailable")
             resp.media = refusal
+            return
+        if _MISSING_EXTRA_MODULES:
+            resp.status = getattr(falcon, "HTTP_503", "503 Service Unavailable")
+            resp.media = {
+                "status": "error",
+                "missing_extra_modules": _MISSING_EXTRA_MODULES,
+            }
             return
         resp.media = {
             "status": "ok",

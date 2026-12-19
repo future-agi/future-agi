@@ -14,6 +14,7 @@ import functools
 import http.client
 import json
 import os
+import re
 import signal
 import socket
 import subprocess
@@ -25,6 +26,8 @@ import urllib.request
 from typing import Any
 
 import structlog
+
+from tfc.ee_loader import is_cloud_env
 
 logger = structlog.get_logger(__name__)
 
@@ -254,6 +257,140 @@ SAFE_MODULES = [
     "sklearn.metrics",  # ML metrics
     "jinja2",  # Template rendering
 ]
+
+_EXTRA_MODULE_NAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)*$")
+
+_DENIED_EXTRA_MODULE_ROOTS = frozenset(
+    {
+        # Process / OS
+        "os",
+        "posix",
+        "nt",
+        "sys",
+        "subprocess",
+        "shutil",
+        "signal",
+        "pty",
+        "fcntl",
+        "resource",
+        "ctypes",
+        "multiprocessing",
+        "threading",
+        "concurrent",
+        # Import machinery & introspection
+        "importlib",
+        "zipimport",
+        "pdb",
+        "faulthandler",
+        "builtins",
+        "inspect",
+        "pkgutil",
+        "runpy",
+        "code",
+        "codeop",
+        "compileall",
+        "ast",
+        "dis",
+        "gc",
+        "sysconfig",
+        # Serialization
+        "pickle",
+        "cPickle",
+        "marshal",
+        "shelve",
+        "dill",
+        "cloudpickle",
+        # Filesystem
+        "pathlib",
+        "glob",
+        "tempfile",
+        "io",
+        "fileinput",
+        "linecache",
+        "mmap",
+        # Networking
+        "socket",
+        "socketserver",
+        "select",
+        "ssl",
+        "http",
+        "urllib",
+        "requests",
+        "httpx",
+        "aiohttp",
+        "ftplib",
+        "smtplib",
+        "poplib",
+        "imaplib",
+        "telnetlib",
+        "xmlrpc",
+        "asyncio",
+        # Cloud / database clients
+        "boto3",
+        "botocore",
+        "google",
+        "azure",
+        "psycopg2",
+        "psycopg",
+        "pymysql",
+        "sqlite3",
+        "pymongo",
+        "redis",
+        "sqlalchemy",
+        "celery",
+        # Packaging tools
+        "pip",
+        "setuptools",
+        "pkg_resources",
+        "distutils",
+        "ensurepip",
+        "venv",
+        # Django & app packages
+        "django",
+        "futureagi",
+        "agentic_eval",
+        "eval_engine",
+    }
+)
+
+
+def parse_extra_safe_modules(raw: str | None) -> tuple[str, ...]:
+    """Parse and validate ``CODE_EVAL_EXTRA_MODULES`` for the code-executor sandbox."""
+    if not raw or not raw.strip():
+        return ()
+
+    if is_cloud_env():
+        raise ValueError(
+            "CODE_EVAL_EXTRA_MODULES is only supported in self-hosted deployments."
+        )
+
+    modules: list[str] = []
+    for token in raw.split(","):
+        name = token.strip()
+        if not name:
+            continue
+        if not _EXTRA_MODULE_NAME_RE.match(name):
+            raise ValueError(
+                f"Invalid module name in CODE_EVAL_EXTRA_MODULES: {name!r}"
+            )
+        root = name.split(".", 1)[0]
+        if root in _DENIED_EXTRA_MODULE_ROOTS:
+            raise ValueError(
+                f"Module {name!r} is on the CODE_EVAL_EXTRA_MODULES deny-list."
+            )
+        if name not in modules:
+            modules.append(name)
+
+    if modules:
+        logger.warning("code_eval_extra_modules_enabled", modules=modules)
+    return tuple(modules)
+
+
+CODE_EVAL_EXTRA_MODULES = parse_extra_safe_modules(
+    os.environ.get("CODE_EVAL_EXTRA_MODULES")
+)
+if CODE_EVAL_EXTRA_MODULES:
+    SAFE_MODULES = [*SAFE_MODULES, *CODE_EVAL_EXTRA_MODULES]
 
 
 # os module with dangerous functions removed
