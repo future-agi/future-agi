@@ -3,7 +3,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("simulate", "0196_sandboxslot_released_owner_index"),
+        ("simulate", "0197_agent_definition_org_updated_idx"),
     ]
 
     operations = [

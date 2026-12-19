@@ -1085,7 +1085,7 @@ def test_mapped_harness_managed_column_excluded_from_runnable_selected_and_requi
     assert set_eval_requirement(harness_run, harness_mapped.id, required=True) is None
 
 
-# --- Ingestion self-heal and 0198 backfill migration ------------------------
+# --- Ingestion self-heal and 0199 backfill migration ------------------------
 
 
 @pytest.mark.django_db
@@ -1118,7 +1118,7 @@ def test_ingestion_sets_and_self_heals_harness_managed(run_test, suite_template)
 
 
 @pytest.mark.django_db
-def test_backfill_migration_0198_classification_and_idempotency(
+def test_backfill_migration_0199_classification_and_idempotency(
     harness_run,
     organization,
     workspace,
@@ -1132,7 +1132,7 @@ def test_backfill_migration_0198_classification_and_idempotency(
     from simulate.models import RunTest
 
     migration = importlib.import_module(
-        "simulate.migrations.0198_backfill_simulateevalconfig_harness_managed"
+        "simulate.migrations.0199_backfill_simulateevalconfig_harness_managed"
     )
 
     sdk_run = RunTest.objects.create(

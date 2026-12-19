@@ -165,7 +165,7 @@ class Migration(migrations.Migration):
     atomic = False
 
     dependencies = [
-        ("simulate", "0197_simulateevalconfig_harness_managed"),
+        ("simulate", "0198_simulateevalconfig_harness_managed"),
     ]
 
     operations = [
