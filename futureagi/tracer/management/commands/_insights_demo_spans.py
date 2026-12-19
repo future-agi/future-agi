@@ -58,6 +58,7 @@ from __future__ import annotations
 import functools
 import heapq
 import json
+import os
 import time
 import uuid
 from collections import Counter, defaultdict
@@ -1023,10 +1024,12 @@ class Budget:
     bury: int
     memory: int
     pause: float
+    # Processes building and writing the units' rows at once (1: this one).
+    workers: int = 1
 
 
 # A small ClickHouse (the e2e stack gives it 3 GiB): small statements, with a
-# breath between inserts for the merges.
+# breath between inserts for the merges, from this process alone.
 SMALL_BUDGET = Budget(
     insert=EVERY_INSERT, bury=BURY_ROWS, memory=SEED_MEMORY, pause=EVERY_PAUSE
 )
@@ -1040,6 +1043,10 @@ ROOMY_INSERT = 20_000
 ROOMY_BURY = 200_000
 STATEMENT_SHARE = 8
 STATEMENT_MEMORY = 4 * 2**30
+# Building a span costs this process more than ClickHouse takes to write
+# it, so on such a server ROOMY_WORKERS processes (at most one a CPU) build
+# and write the units' rows at once, each statement still capped as above.
+ROOMY_WORKERS = 6
 SERVER_MEMORY = (
     "SELECT value FROM system.server_settings "
     "WHERE name = 'max_server_memory_usage'"
@@ -1058,7 +1065,14 @@ def budget_for(client) -> Budget:
     if limit < ROOMY_MEMORY:
         return SMALL_BUDGET
     memory = min(limit // STATEMENT_SHARE, STATEMENT_MEMORY)
-    return Budget(insert=ROOMY_INSERT, bury=ROOMY_BURY, memory=memory, pause=0.0)
+    workers = max(1, min(ROOMY_WORKERS, os.cpu_count() or 1))
+    return Budget(
+        insert=ROOMY_INSERT,
+        bury=ROOMY_BURY,
+        memory=memory,
+        pause=0.0,
+        workers=workers,
+    )
 
 
 def _bury_sql(table: str, columns: tuple[str, ...]) -> str:
@@ -1220,13 +1234,17 @@ class Every:
         self.budget = budget_for(client)
         self.buried = bury_project(client, str(self.project.id), self.budget)
         self.version = time.time_ns()
+        self.types = _span_types(client)
         end = self.timeline.end
-        for entry in self.entries:
-            unit = SpanUnit(entry, self.project, self.spec)
-            build(self.plan, unit, self.prompt, end)
-            if len(self.plan.spans) >= EVERY_BATCH:
-                self.flush()
-        self.flush()
+        if self.budget.workers > 1:
+            self._write_at_once(end)
+        else:
+            for entry in self.entries:
+                unit = SpanUnit(entry, self.project, self.spec)
+                build(self.plan, unit, self.prompt, end)
+                if len(self.plan.spans) >= EVERY_BATCH:
+                    self.flush()
+            self.flush()
         self._end_users()
         record_runs(self.project, [end], every=True)
         until = self.last + timedelta(microseconds=1) if self.last else None
@@ -1243,61 +1261,49 @@ class Every:
         )
 
     def flush(self) -> None:
-        from tracer.services.clickhouse.v2.adapter import (
-            CH_INSERT_COLUMNS,
-            adapt,
-            row_to_tuple,
-        )
-        from tracer.services.clickhouse.v2.curated_writer import (
-            _TRACE_SESSION_COLUMNS,
-            trace_session_to_row,
-        )
-        from tracer.services.clickhouse.v2.trace_writer import (
-            _TRACE_COLUMNS,
-            _trace_to_row,
-        )
+        plan, budget = self.plan, self.budget
+        self._took(_write_plan(self.client, plan, budget, self.version, self.types))
 
-        plan, client, budget = self.plan, self.client, self.budget
-        if plan.spans:
-            starts = [span["start_time"] for span in plan.spans]
-            low, high = min(starts), max(starts)
+    def _took(self, done: dict) -> None:
+        """Adds what one write put in to the run's counts and time span."""
+        for key in ("spans", "traces", "sessions"):
+            self.counts[key] += done[key]
+        low, high = done["first"], done["last"]
+        if low is not None:
             self.first = low if self.first is None else min(self.first, low)
             self.last = high if self.last is None else max(self.last, high)
-            rows = [(span, row_to_tuple(adapt(span))) for span in plan.spans]
-            if self.types is None:
-                self.types = _span_types(client)
-            _insert_spans(
-                client,
-                rows,
-                CH_INSERT_COLUMNS,
-                self.version,
-                types=self.types,
-                batch=budget.insert,
-                settings={**EVERY_INSERT_SETTINGS, "max_memory_usage": budget.memory},
-                pause=budget.pause,
-            )
-            self.counts["spans"] += len(rows)
-        settings = {"async_insert": 0, "max_memory_usage": budget.memory}
-        for start in range(0, len(plan.traces), budget.insert):
-            client.insert(
-                "traces",
-                [
-                    _trace_to_row(trace)
-                    for trace in plan.traces[start : start + budget.insert]
-                ],
-                column_names=list(_TRACE_COLUMNS),
-                settings=settings,
-            )
-        self.counts["traces"] += len(plan.traces)
-        if plan.sessions:
-            client.insert(
-                "trace_sessions",
-                [trace_session_to_row(session) for session in plan.sessions],
-                column_names=list(_TRACE_SESSION_COLUMNS),
-                settings=settings,
-            )
-            self.counts["sessions"] += len(plan.sessions)
-        plan.spans, plan.traces, plan.sessions = [], [], []
+
+    def _write_at_once(self, end) -> None:
+        """Builds and writes the units' rows in ``budget.workers`` processes
+        at once, ``WORKER_UNITS`` units a job, each process with its own
+        ClickHouse client and the same version; their end users come back
+        to this one, which writes them once (``_end_users``). The processes
+        are started fresh (spawn), so none shares this one's database
+        connections; they read and write ClickHouse only."""
+        import multiprocessing
+
+        job = {
+            "project": self.project,
+            "spec": self.spec.key,
+            "prompt": self.prompt,
+            "end": end,
+            "version": self.version,
+            "types": self.types,
+            "budget": self.budget,
+        }
+        chunks = [
+            self.entries[start : start + WORKER_UNITS]
+            for start in range(0, len(self.entries), WORKER_UNITS)
+        ]
+        context = multiprocessing.get_context("spawn")
+        with context.Pool(self.budget.workers, initializer=_worker_ready) as pool:
+            jobs = [(job, chunk) for chunk in chunks]
+            for done in pool.imap_unordered(_write_units, jobs):
+                self._took(done)
+                for user in done["end_users"]:
+                    kept = self.plan.end_users.get(user.user_id)
+                    if kept is None or user.created_at < kept.created_at:
+                        self.plan.end_users[user.user_id] = user
 
     def _end_users(self) -> None:
         from tracer.services.clickhouse.v2.curated_writer import (
@@ -1315,6 +1321,102 @@ class Every:
                 settings={"async_insert": 0, "max_memory_usage": self.budget.memory},
             )
         self.counts["end_users"] = len(users)
+
+
+# Units a worker process builds and writes in one job (``_write_units``).
+WORKER_UNITS = 5_000
+
+
+def _write_plan(client, plan: Plan, budget: Budget, version: int, types) -> dict:
+    """Writes a plan's built spans, traces and sessions with ``client`` and
+    empties them. Returns how many of each went in, and the first and last
+    span's start (None when there were no spans)."""
+    from tracer.services.clickhouse.v2.adapter import (
+        CH_INSERT_COLUMNS,
+        adapt,
+        row_to_tuple,
+    )
+    from tracer.services.clickhouse.v2.curated_writer import (
+        _TRACE_SESSION_COLUMNS,
+        trace_session_to_row,
+    )
+    from tracer.services.clickhouse.v2.trace_writer import (
+        _TRACE_COLUMNS,
+        _trace_to_row,
+    )
+
+    done = {
+        "spans": len(plan.spans),
+        "traces": len(plan.traces),
+        "sessions": len(plan.sessions),
+        "first": None,
+        "last": None,
+    }
+    if plan.spans:
+        starts = [span["start_time"] for span in plan.spans]
+        done["first"], done["last"] = min(starts), max(starts)
+        rows = [(span, row_to_tuple(adapt(span))) for span in plan.spans]
+        _insert_spans(
+            client,
+            rows,
+            CH_INSERT_COLUMNS,
+            version,
+            types=types,
+            batch=budget.insert,
+            settings={**EVERY_INSERT_SETTINGS, "max_memory_usage": budget.memory},
+            pause=budget.pause,
+        )
+    settings = {"async_insert": 0, "max_memory_usage": budget.memory}
+    for start in range(0, len(plan.traces), budget.insert):
+        chunk = plan.traces[start : start + budget.insert]
+        client.insert(
+            "traces",
+            [_trace_to_row(trace) for trace in chunk],
+            column_names=list(_TRACE_COLUMNS),
+            settings=settings,
+        )
+    if plan.sessions:
+        client.insert(
+            "trace_sessions",
+            [trace_session_to_row(session) for session in plan.sessions],
+            column_names=list(_TRACE_SESSION_COLUMNS),
+            settings=settings,
+        )
+    plan.spans, plan.traces, plan.sessions = [], [], []
+    return done
+
+
+def _worker_ready() -> None:
+    """Sets Django up in a fresh worker process (``Every._write_at_once``)."""
+    import django
+
+    django.setup()
+
+
+def _write_units(args) -> dict:
+    """A worker's job: builds one share of a project's units, as
+    ``Every.write`` does, writes their rows with its own client, and returns
+    what went in with the end users it met."""
+    job, entries = args
+    spec = next(s for s in seed.PROJECTS if s.key == job["spec"])
+    project, budget = job["project"], job["budget"]
+    plan = Plan(project, spec, [], every=True)
+    totals = {"spans": 0, "traces": 0, "sessions": 0, "first": None, "last": None}
+
+    def took(done: dict) -> None:
+        for key in ("spans", "traces", "sessions"):
+            totals[key] += done[key]
+        if done["first"] is not None:
+            totals["first"] = min(filter(None, (totals["first"], done["first"])))
+            totals["last"] = max(filter(None, (totals["last"], done["last"])))
+
+    with _client() as client:
+        for entry in entries:
+            build(plan, SpanUnit(entry, project, spec), job["prompt"], job["end"])
+            if len(plan.spans) >= EVERY_BATCH:
+                took(_write_plan(client, plan, budget, job["version"], job["types"]))
+        took(_write_plan(client, plan, budget, job["version"], job["types"]))
+    return {**totals, "end_users": list(plan.end_users.values())}
 
 
 def every_for(project_seed: seed.ProjectSeed, prompt: dict) -> Every | None:
