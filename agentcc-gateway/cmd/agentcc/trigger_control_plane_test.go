@@ -2,14 +2,17 @@ package main
 
 import (
 	"context"
+	"crypto/hkdf"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"sync"
@@ -524,4 +527,249 @@ func TestProductionConnectorTriggerControlPlaneEndToEndRedis(t *testing.T) {
 	if !foundRejected {
 		t.Fatalf("revoked queued job did not record rejected/binding_unavailable receipt: %+v", receipts)
 	}
+}
+
+func TestProductionWiringPerUserGmailPollTargetToInternalDelivery(t *testing.T) {
+	redisClient, prefix := testRedisClientForTriggers(t)
+	tenants := tenant.NewStore()
+	enabled := true
+	if err := tenants.Set("org-gmail", &tenant.OrgConfig{
+		MCP: &tenant.MCPOrgConfig{
+			Enabled: true,
+			Servers: map[string]*tenant.MCPServerOrgConfig{
+				"gmail-personal": {
+					URL:        "https://gmail.googleapis.com/mcp",
+					CatalogRef: "gmail/futureagi-rest@2.0.0",
+					Enabled:    &enabled,
+					Credential: &tenant.MCPServerCredential{
+						Mode:  "per_user",
+						State: "active",
+					},
+				},
+			},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	const (
+		adminToken    = "synthetic-admin-token-per-user-gmail-0123456789"
+		stateKey      = "synthetic-persistent-state-key-per-user-gmail-32b"
+		channelSecret = "synthetic-django-channel-secret-per-user-gmail-32"
+	)
+
+	// Mock Django internal endpoints: poll-targets + upstream-token.
+	var pollTargetsCalls atomic.Int32
+	var tokenCalls atomic.Int32
+	djangoSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Agentcc-MCP-Internal") != channelSecret {
+			http.Error(w, `{"error":"unauthorized"}`, http.StatusUnauthorized)
+			return
+		}
+		switch r.URL.Path {
+		case ct.PollTargetsPath:
+			pollTargetsCalls.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"targets":[{"org_id":"org-gmail","account":"user:77","connector_id":"gmail-personal","provider_id":"gmail","endpoint_id":"poll-gmail-user:77","key_epoch":"user-77","event":"new_email","delivery":"poll","cursor_key":"poll-gmail-501","poll_interval_seconds":10,"metadata":{"server_id":"gmail-personal","scope":"user","user_id":"77"}}]}`))
+		case ct.UpstreamTokenPath:
+			tokenCalls.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"access_token":"synthetic-gmail-oauth-access","token_type":"Bearer","expires_at":"2030-01-01T00:00:00Z","credential_version":1}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer djangoSrv.Close()
+
+	// Mock Gmail API: getProfile (seed) + history.list (messageAdded).
+	gmailSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer synthetic-gmail-oauth-access" {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/gmail/v1/users/me/profile":
+			_, _ = w.Write([]byte(`{"emailAddress":"user77@example.test","historyId":"2000"}`))
+		case "/gmail/v1/users/me/history":
+			_, _ = w.Write([]byte(`{"historyId":"2001","history":[{"id":"2001","messagesAdded":[{"message":{"id":"msg-7701","threadId":"thr-7701","labelIds":["INBOX"]}}]}]}`))
+		case "/gmail/v1/users/me/messages/msg-7701":
+			_, _ = w.Write([]byte(`{"id":"msg-7701","threadId":"thr-7701","historyId":"2001","labelIds":["INBOX"],"snippet":"Hello personal inbox","internalDate":"1797710400000","payload":{"headers":[{"name":"From","value":"sender@example.test"},{"name":"Subject","value":"Per-user Gmail trigger"}]}}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer gmailSrv.Close()
+
+	cfg := config.DefaultConfig()
+	cfg.MCP.Enabled = true
+	cfg.MCP.StateKeys = []string{stateKey}
+	cfg.MCP.Django.BaseURL = djangoSrv.URL
+	cfg.MCP.Django.InternalTokenSecret = channelSecret
+	cfg.ControlPlane.URL = "https://control-plane.example.com"
+	port := freePort(t)
+	cfg.Server.Host = "127.0.0.1"
+	cfg.Server.Port = port
+	cfg.Admin.Token = adminToken
+	cfg.Redis.Prefix = prefix
+
+	registry, err := providers.NewRegistry(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine := pipeline.NewEngine()
+	var mdb atomic.Pointer[modeldb.ModelDB]
+	srv := server.New(cfg, "", registry, engine, nil, nil, nil, nil, &mdb, tenants, nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	deps := &wiringDeps{
+		cfg:         cfg,
+		registry:    registry,
+		redis:       redisClient,
+		stateRedis:  redisClient,
+		tenantStore: tenants,
+	}
+	if err := runWiring(deps, []wiringStep{
+		{"connectors", initConnectors},
+		{"connector_triggers", initConnectorTriggers},
+	}); err != nil {
+		t.Fatalf("runWiring failed: %v", err)
+	}
+	if err := configureConnectorTriggerControlPlane(deps); err != nil {
+		t.Fatalf("configureConnectorTriggerControlPlane failed: %v", err)
+	}
+	cp, ok := deps.triggerControlPlane.(*ct.ControlPlane)
+	if !ok || cp == nil {
+		t.Fatalf("triggerControlPlane = %T, want *ct.ControlPlane", deps.triggerControlPlane)
+	}
+
+	deps.engine, deps.server, deps.handlers, deps.ctx = engine, srv, srv.Handlers(), ctx
+	if err := deps.startServerWiring(); err != nil {
+		t.Fatalf("startServerWiring failed: %v", err)
+	}
+	// Cancel background worker/poller immediately so explicit PollOnce + Worker.Step drive deterministic assertions.
+	cancel()
+
+	served := make(chan error, 1)
+	go func() { served <- srv.Start() }()
+	t.Cleanup(func() {
+		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer shutdownCancel()
+		_ = srv.Shutdown(shutdownCtx)
+		<-served
+	})
+	baseURL := fmt.Sprintf("http://127.0.0.1:%d", port)
+	waitServerReady(t, baseURL)
+	svc := srv.ConnectorTriggers()
+	if svc == nil || svc.Codec == nil || svc.Resolver == nil {
+		t.Fatalf("server connector trigger service incomplete: %+v", svc)
+	}
+	testCtx := context.Background()
+
+	// 1. Create per-user Gmail trigger subscription via real admin HTTP endpoint with signed actor token.
+	actorTok, err := cp.MintActorToken("org-gmail", "agent-mail", "77", time.Now().UTC().Add(time.Hour))
+	if err != nil {
+		t.Fatalf("MintActorToken failed: %v", err)
+	}
+	code, body := doHTTPRequest(t, http.MethodPost, baseURL+"/-/orgs/org-gmail/agents/agent-mail/triggers", `{"connectorId":"gmail-personal","event":"new_email"}`, map[string]string{
+		"Authorization":            "Bearer " + adminToken,
+		ct.TriggerActorTokenHeader: actorTok,
+	})
+	if code != http.StatusCreated {
+		t.Fatalf("POST per-user gmail trigger = %d %s, want 201", code, body)
+	}
+	var created ct.Subscription
+	if err := json.Unmarshal([]byte(body), &created); err != nil {
+		t.Fatal(err)
+	}
+
+	// 2. Fetch poll targets through real HTTPPollControlPlane -> Poller -> GmailPollAdapter -> Service.Accept.
+	pollCP, err := ct.NewHTTPPollControlPlane(ct.HTTPPollControlPlaneOptions{
+		BaseURL:     djangoSrv.URL,
+		Secret:      channelSecret,
+		AdminTokens: []string{adminToken},
+	})
+	if err != nil {
+		t.Fatalf("NewHTTPPollControlPlane failed: %v", err)
+	}
+	targets, err := pollCP.PollTargets(testCtx)
+	if err != nil || len(targets) != 1 {
+		t.Fatalf("PollTargets = (%d, %v), want 1 target", len(targets), err)
+	}
+
+	gmailAdapter := ct.NewGmailPollAdapter(pollCP)
+	gmailAdapter.BaseURL = gmailSrv.URL
+	gmailAdapter.Client = gmailSrv.Client()
+	now := time.Now().UTC()
+	poller := &ct.Poller{
+		Service: svc,
+		Targets: pollCP,
+		Adapters: map[string]ct.PollAdapter{
+			"gmail/new_email": gmailAdapter,
+		},
+		Now: func() time.Time { return now },
+	}
+	seedRes, err := poller.PollOnce(testCtx, targets[0])
+	if err != nil || seedRes.SkippedUnbound || !seedRes.Seeded {
+		t.Fatalf("seed PollOnce = (%+v, %v), want seeded and bound", seedRes, err)
+	}
+	poller.Now = func() time.Time { return now.Add(30 * time.Second) }
+	pollRes, err := poller.PollOnce(testCtx, targets[0])
+	if err != nil || pollRes.SkippedUnbound || pollRes.Accepted != 1 {
+		t.Fatalf("event PollOnce = (%+v, %v), want Accepted=1 and bound", pollRes, err)
+	}
+
+	// 3. Worker delivers using ControlPlane.SigningKey derived from channelSecret; verify exact receiver HKDF+HMAC!
+	var deliveredDest, deliveredSub, deliveredID string
+	var deliveredBody []byte
+	verifyingSender := deliverySenderFunc(func(_ context.Context, dest, subID, delivID string, payload, key []byte, ts time.Time) ct.AttemptResult {
+		deliveredDest, deliveredSub, deliveredID = dest, subID, delivID
+		deliveredBody = append([]byte(nil), payload...)
+		if dest != "https://control-plane.example.com/agentcc/internal/connector-triggers/deliveries/org-gmail/agent-mail" {
+			return ct.AttemptResult{Code: "wrong_destination"}
+		}
+		// Independently derive key from channelSecret matching Django connector_trigger_deliveries.py.
+		master, err := hkdf.Key(sha256.New, []byte(channelSecret), []byte("agentcc-connector-trigger-delivery-key"), "agentcc-connector-trigger-delivery-key/v1", 32)
+		if err != nil {
+			return ct.AttemptResult{Code: "hkdf_err"}
+		}
+		var info []byte
+		for _, p := range []string{"org-gmail", "agent-mail", "trig-" + subID} {
+			info = binary.BigEndian.AppendUint32(info, uint32(len(p)))
+			info = append(info, p...)
+		}
+		wantKey, err := hkdf.Key(sha256.New, master, []byte("agentcc-connector-trigger-delivery-key"), string(info), 32)
+		if err != nil || !hmac.Equal(key, wantKey) {
+			return ct.AttemptResult{Code: "key_mismatch"}
+		}
+		return ct.AttemptResult{Delivered: true, RunID: "trig-prod-wiring-7701"}
+	})
+
+	worker := &ct.Worker{Service: svc, Keys: cp, Sender: verifyingSender}
+	progressed, err := worker.Step(testCtx, "org-gmail")
+	if err != nil || !progressed {
+		t.Fatalf("worker.Step = (%v, %v), want (true, nil)", progressed, err)
+	}
+	if deliveredSub != created.ID || deliveredID == "" || !strings.Contains(string(deliveredBody), `"msg-7701"`) {
+		t.Fatalf("unexpected delivery: dest=%q sub=%q id=%q body=%s", deliveredDest, deliveredSub, deliveredID, deliveredBody)
+	}
+
+	// 4. Delivery receipt endpoint reports delivered with runId from receiver.
+	code, body = doHTTPRequest(t, http.MethodGet, baseURL+"/-/orgs/org-gmail/agents/agent-mail/triggers/"+created.ID+"/deliveries", "", map[string]string{
+		"Authorization":            "Bearer " + adminToken,
+		ct.TriggerActorTokenHeader: actorTok,
+	})
+	if code != http.StatusOK || !strings.Contains(body, `"delivered"`) || !strings.Contains(body, `"trig-prod-wiring-7701"`) {
+		t.Fatalf("GET deliveries = %d %s, want 200 with delivered receipt & runId", code, body)
+	}
+	if pollTargetsCalls.Load() != 1 || tokenCalls.Load() < 2 {
+		t.Fatalf("unexpected internal control plane calls: pollTargets=%d token=%d", pollTargetsCalls.Load(), tokenCalls.Load())
+	}
+}
+
+type deliverySenderFunc func(context.Context, string, string, string, []byte, []byte, time.Time) ct.AttemptResult
+
+func (f deliverySenderFunc) Send(ctx context.Context, dest, sub, deliv string, body, key []byte, now time.Time) ct.AttemptResult {
+	return f(ctx, dest, sub, deliv, body, key, now)
 }

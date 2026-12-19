@@ -328,10 +328,18 @@ def test_poll_targets_per_user_and_end_user_and_tenancy_exclusions():
     assert len(targets) == 2
 
     by_account = {t["account"]: t for t in targets}
-    assert set(by_account.keys()) == {str(cred_member.pk), str(cred_end_user.pk)}
+    expected_member_account = f"user:{active_member.pk}"
+    expected_end_user_account = "user:customer-a-1"
+    assert set(by_account.keys()) == {
+        expected_member_account,
+        expected_end_user_account,
+    }
 
-    member_target = by_account[str(cred_member.pk)]
+    member_target = by_account[expected_member_account]
     assert member_target["org_id"] == str(org_a.pk)
+    assert member_target["endpoint_id"] == f"poll-gmail-user:{active_member.pk}"
+    assert member_target["key_epoch"] == f"user-{active_member.pk}"
+    assert member_target["cursor_key"] == f"poll-gmail-{cred_member.pk}"
     assert member_target["poll_interval_seconds"] == 10
     assert member_target["metadata"] == {
         "server_id": "gmail-personal",
@@ -339,8 +347,11 @@ def test_poll_targets_per_user_and_end_user_and_tenancy_exclusions():
         "user_id": str(active_member.pk),
     }
 
-    end_user_target = by_account[str(cred_end_user.pk)]
+    end_user_target = by_account[expected_end_user_account]
     assert end_user_target["org_id"] == str(org_a.pk)
+    assert end_user_target["endpoint_id"] == "poll-gmail-user:customer-a-1"
+    assert end_user_target["key_epoch"] == "user-customer-a-1"
+    assert end_user_target["cursor_key"] == f"poll-gmail-{cred_end_user.pk}"
     assert end_user_target["metadata"] == {
         "server_id": "gmail-personal",
         "scope": "end_user",
@@ -440,7 +451,10 @@ def test_poll_targets_key_epoch_stable_across_oauth_refresh_and_changes_on_recon
     shared_before = before_by_server["gmail"]
     user_before = before_by_server["gmail-personal"]
     assert shared_before["key_epoch"] == f"cred-{shared_cred.pk}"
-    assert user_before["key_epoch"] == f"cred-{user_cred.pk}"
+    assert user_before["account"] == f"user:{active_member.pk}"
+    assert user_before["endpoint_id"] == f"poll-gmail-user:{active_member.pk}"
+    assert user_before["key_epoch"] == f"user-{active_member.pk}"
+    assert user_before["cursor_key"] == f"poll-gmail-{user_cred.pk}"
 
     # Simulate OAuth access-token refresh via mcp_upstream_tokens._refreshed
     # (bumping credential.version and rotated_at on both shared and user rows).
@@ -479,7 +493,7 @@ def test_poll_targets_key_epoch_stable_across_oauth_refresh_and_changes_on_recon
     assert after_by_server["gmail"] == shared_before
     assert after_by_server["gmail"]["key_epoch"] == f"cred-{shared_cred.pk}"
     assert after_by_server["gmail-personal"] == user_before
-    assert after_by_server["gmail-personal"]["key_epoch"] == f"cred-{user_cred.pk}"
+    assert after_by_server["gmail-personal"]["key_epoch"] == f"user-{active_member.pk}"
 
     # Revoking the shared credential drops it from the poll-targets feed.
     shared_cred.status = AgentccMCPCredential.Status.REVOKED
@@ -515,3 +529,36 @@ def test_poll_targets_key_epoch_stable_across_oauth_refresh_and_changes_on_recon
     }
     assert reconnected_by_server["gmail"]["key_epoch"] == f"cred-{reconnected_cred.pk}"
     assert reconnected_by_server["gmail"]["key_epoch"] != shared_before["key_epoch"]
+
+
+def test_poll_targets_per_user_revision_matches_gateway_key_epoch():
+    org = Organization.objects.create(name="Gmail Revision Org")
+    ws = Workspace.objects.create(organization=org, name="Rev WS")
+    active_member, _ = member(org, ws)
+
+    cred = _make_oauth_credential(
+        org=org,
+        server_id="gmail-personal",
+        scope=AgentccMCPCredential.Scope.USER,
+        user=active_member,
+    )
+    _make_org_config(
+        org,
+        {
+            "gmail-personal": {
+                "url": GMAIL_URL,
+                "catalog_ref": GMAIL_CATALOG_REF,
+                "credential": {"mode": "per_user", "revision": 3},
+            }
+        },
+    )
+
+    client = Client()
+    resp = client.get(POLL_TARGETS_URL, HTTP_X_AGENTCC_MCP_INTERNAL=INTERNAL_SECRET)
+    assert resp.status_code == 200
+    targets = resp.json()["targets"]
+    assert len(targets) == 1
+    assert targets[0]["account"] == f"user:{active_member.pk}"
+    assert targets[0]["endpoint_id"] == f"poll-gmail-user:{active_member.pk}"
+    assert targets[0]["key_epoch"] == f"user-{active_member.pk}-r3"
+    assert targets[0]["cursor_key"] == f"poll-gmail-{cred.pk}"

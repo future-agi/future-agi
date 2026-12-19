@@ -1,0 +1,454 @@
+"""Tests for POST /agentcc/internal/connector-triggers/deliveries/<org>/<agent>."""
+
+from __future__ import annotations
+
+import json
+import time
+from datetime import timedelta
+
+import pytest
+from django.core.cache import cache
+from django.test import Client
+from django.utils import timezone
+
+from accounts.models import Organization
+from accounts.models.workspace import Workspace
+from agentcc.models.mcp_credential import AgentccMCPCredential
+from agentcc.models.org_config import AgentccOrgConfig
+from agentcc.services import connector_trigger_deliveries as deliveries
+from agentcc.services import gateway_client
+from agentcc.services import mcp_upstream_oauth as connect
+from agentcc.services.credential_manager import encrypt_token
+from agentcc.services.mcp_credentials import origin_of
+from agentcc.tests.mcp_upstream_oauth_helpers import (
+    ADMIN_TOKEN,
+    CALLBACK,
+    CONSOLE,
+    INTERNAL_SECRET,
+    member,
+)
+
+pytestmark = pytest.mark.django_db
+
+POLL_TARGETS_URL = "/agentcc/internal/mcp/connector-triggers/poll-targets/"
+GMAIL_URL = "https://gmail.googleapis.com/mcp"
+GMAIL_ORIGIN = origin_of(GMAIL_URL)
+GMAIL_CATALOG_REF = "gmail/futureagi-rest@2.0.0"
+
+# Cross-language HKDF+HMAC vector shared with Go connectortriggers tests.
+GOLDEN_SECRET = "synthetic-connector-trigger-channel-secret-32b"
+GOLDEN_KEY_HEX = "357f167725b3fd433d74e0fc2e901a93a541363d1d4581e950e9eba7e7004ef5"
+GOLDEN_SIG_HEX = "22431a5aec071bd06e0995fd9a50ae58b8a867e80d7bf0e44063d166a2fd7375"
+GOLDEN_BODY = (
+    b'{"connectorId":"gmail-personal","data":{"id":"msg-1"},'
+    b'"event":"new_email","occurredAt":"2026-12-19T20:00:00Z"}'
+)
+
+
+@pytest.fixture(autouse=True)
+def _settings(settings, monkeypatch):
+    cache.clear()
+    settings.AGENTCC_MCP_CONNECT_CALLBACK_URL = CALLBACK
+    settings.AGENTCC_MCP_CONNECT_CONSOLE_URL = CONSOLE
+    settings.AGENTCC_MCP_CATALOG_ENABLED = True
+    monkeypatch.setenv("AGENTCC_MCP_UPSTREAM_OAUTH_ENABLED", "true")
+    monkeypatch.setenv("AGENTCC_MCP_K2_APPS_ENABLED", "true")
+    monkeypatch.setenv(connect.INTERNAL_SECRET_ENV, INTERNAL_SECRET)
+    monkeypatch.setattr(gateway_client, "AGENTCC_ADMIN_TOKEN", ADMIN_TOKEN)
+    yield
+    cache.clear()
+
+
+def _signed_headers(
+    *,
+    secret: str = INTERNAL_SECRET,
+    org_id: str,
+    agent_id: str,
+    subscription_id: str = "sub-1",
+    delivery_id: str = "deliv-1",
+    raw_body: bytes,
+    timestamp: int | None = None,
+) -> dict[str, str]:
+    ts_str = str(int(time.time()) if timestamp is None else timestamp)
+    key = deliveries.derive_delivery_signing_key(
+        secret,
+        org_id=org_id,
+        agent_id=agent_id,
+        subscription_id=subscription_id,
+    )
+    sig = deliveries.compute_delivery_signature(
+        signing_key=key,
+        timestamp=ts_str,
+        subscription_id=subscription_id,
+        delivery_id=delivery_id,
+        raw_body=raw_body,
+    )
+    return {
+        "HTTP_X_OMEGA_TRIGGER_VERSION": deliveries.PROTOCOL,
+        "HTTP_X_OMEGA_TRIGGER_TIMESTAMP": ts_str,
+        "HTTP_X_OMEGA_TRIGGER_SUBSCRIPTION": subscription_id,
+        "HTTP_X_OMEGA_TRIGGER_DELIVERY": delivery_id,
+        "HTTP_X_OMEGA_TRIGGER_SIGNATURE": sig,
+        "HTTP_X_OMEGA_TIMESTAMP": ts_str,
+        "HTTP_X_OMEGA_EVENT_ID": delivery_id,
+        "HTTP_X_OMEGA_SIGNATURE": sig,
+    }
+
+
+def _make_org_with_gmail(
+    name: str,
+    *,
+    server_id: str = "gmail-personal",
+    mode: str = "per_user",
+    enabled: bool = True,
+    server_enabled: bool = True,
+) -> Organization:
+    org = Organization.objects.create(name=name)
+    AgentccOrgConfig.no_workspace_objects.create(
+        organization=org,
+        version=1,
+        mcp={
+            "enabled": enabled,
+            "servers": {
+                server_id: {
+                    "url": GMAIL_URL,
+                    "catalog_ref": GMAIL_CATALOG_REF,
+                    "enabled": server_enabled,
+                    "credential": {"mode": mode},
+                }
+            },
+        },
+        is_active=True,
+        deleted=False,
+    )
+    return org
+
+
+def test_cross_language_hkdf_hmac_golden_vector():
+    key = deliveries.derive_delivery_signing_key(
+        GOLDEN_SECRET,
+        org_id="org-vec",
+        agent_id="agent-vec",
+        subscription_id="sub-vec",
+    )
+    assert key.hex() == GOLDEN_KEY_HEX
+    sig = deliveries.compute_delivery_signature(
+        signing_key=key,
+        timestamp="1797710400",
+        subscription_id="sub-vec",
+        delivery_id="deliv-vec",
+        raw_body=GOLDEN_BODY,
+    )
+    assert sig == GOLDEN_SIG_HEX
+
+
+def test_delivery_receiver_accepts_persists_signals_and_deduplicates():
+    org = _make_org_with_gmail("Trigger Receiver Org")
+    org_id = str(org.pk)
+    agent_id = "agent-inbox"
+    url = f"/agentcc/internal/connector-triggers/deliveries/{org_id}/{agent_id}"
+    payload = json.dumps(
+        {
+            "event": "new_email",
+            "connectorId": "gmail-personal",
+            "occurredAt": "2026-12-19T20:00:00Z",
+            "data": {"id": "msg-42", "subject": "Hello"},
+        }
+    ).encode("utf-8")
+    headers = _signed_headers(
+        org_id=org_id,
+        agent_id=agent_id,
+        subscription_id="sub-gmail-1",
+        delivery_id="deliv-gmail-42",
+        raw_body=payload,
+    )
+
+    received_signals: list[deliveries.ConnectorTriggerDelivery] = []
+
+    def _on_delivery(sender, delivery, **_kwargs):
+        received_signals.append(delivery)
+
+    deliveries.connector_trigger_delivered.connect(_on_delivery)
+    try:
+        client = Client()
+        resp = client.post(
+            url,
+            data=payload,
+            content_type="application/json",
+            **headers,
+        )
+        assert resp.status_code == 202
+        assert resp["Cache-Control"] == "no-store"
+        assert resp["Pragma"] == "no-cache"
+        body = resp.json()
+        assert body["status"] == "accepted"
+        assert body["duplicate"] is False
+        assert body["deliveryId"] == "deliv-gmail-42"
+        assert body["subscriptionId"] == "sub-gmail-1"
+        assert body["orgId"] == org_id
+        assert body["agentId"] == agent_id
+        assert body["runId"].startswith("trig-")
+
+        # Persisted in delivery store and agent index.
+        stored = deliveries.get_delivery(org_id, agent_id, "deliv-gmail-42")
+        assert stored is not None
+        assert stored["runId"] == body["runId"]
+        assert stored["connectorId"] == "gmail-personal"
+        assert stored["event"] == "new_email"
+        assert stored["data"] == {"id": "msg-42", "subject": "Hello"}
+
+        listed = deliveries.list_agent_deliveries(org_id, agent_id)
+        assert len(listed) == 1
+        assert listed[0]["runId"] == body["runId"]
+        assert len(received_signals) == 1
+        assert received_signals[0].run_id == body["runId"]
+
+        # Duplicate replay returns identical runId without re-firing signal.
+        replay = client.post(
+            url,
+            data=payload,
+            content_type="application/json",
+            **headers,
+        )
+        assert replay.status_code == 202
+        replay_body = replay.json()
+        assert replay_body["runId"] == body["runId"]
+        assert replay_body["duplicate"] is True
+        assert len(received_signals) == 1
+    finally:
+        deliveries.connector_trigger_delivered.disconnect(_on_delivery)
+
+
+def test_delivery_receiver_security_auth_and_tenancy_boundaries(monkeypatch):
+    org = _make_org_with_gmail("Security Boundary Org")
+    org_id = str(org.pk)
+    agent_id = "agent-sec"
+    url = f"/agentcc/internal/connector-triggers/deliveries/{org_id}/{agent_id}"
+    payload = json.dumps(
+        {
+            "event": "new_email",
+            "connectorId": "gmail-personal",
+            "occurredAt": "2026-12-19T20:00:00Z",
+            "data": {"id": "msg-sec"},
+        }
+    ).encode("utf-8")
+    headers = _signed_headers(
+        org_id=org_id,
+        agent_id=agent_id,
+        subscription_id="sub-sec",
+        delivery_id="deliv-sec",
+        raw_body=payload,
+    )
+    client = Client()
+
+    # Non-POST rejected -> 405
+    assert client.get(url).status_code == 405
+
+    # Missing/unconfigured secret -> 401
+    monkeypatch.delenv(connect.INTERNAL_SECRET_ENV, raising=False)
+    resp = client.post(url, data=payload, content_type="application/json", **headers)
+    assert resp.status_code == 401
+    monkeypatch.setenv(connect.INTERNAL_SECRET_ENV, INTERNAL_SECRET)
+
+    # Admin token reused as internal secret -> 401
+    monkeypatch.setenv(connect.INTERNAL_SECRET_ENV, ADMIN_TOKEN)
+    admin_headers = _signed_headers(
+        secret=ADMIN_TOKEN,
+        org_id=org_id,
+        agent_id=agent_id,
+        subscription_id="sub-sec",
+        delivery_id="deliv-sec",
+        raw_body=payload,
+    )
+    resp = client.post(
+        url, data=payload, content_type="application/json", **admin_headers
+    )
+    assert resp.status_code == 401
+    monkeypatch.setenv(connect.INTERNAL_SECRET_ENV, INTERNAL_SECRET)
+
+    # Bad signature -> 401
+    bad_sig_headers = {
+        **headers,
+        "HTTP_X_OMEGA_TRIGGER_SIGNATURE": "0" * 64,
+        "HTTP_X_OMEGA_SIGNATURE": "0" * 64,
+    }
+    resp = client.post(
+        url, data=payload, content_type="application/json", **bad_sig_headers
+    )
+    assert resp.status_code == 401
+
+    # Tampered body with original signature -> 401
+    tampered = payload.replace(b"msg-sec", b"msg-evil")
+    resp = client.post(url, data=tampered, content_type="application/json", **headers)
+    assert resp.status_code == 401
+
+    # Cross-agent signature reuse -> 401
+    other_agent_url = (
+        f"/agentcc/internal/connector-triggers/deliveries/{org_id}/agent-other"
+    )
+    resp = client.post(
+        other_agent_url, data=payload, content_type="application/json", **headers
+    )
+    assert resp.status_code == 401
+
+    # Stale timestamp (>300s old) -> 401
+    stale_headers = _signed_headers(
+        org_id=org_id,
+        agent_id=agent_id,
+        subscription_id="sub-sec",
+        delivery_id="deliv-stale",
+        raw_body=payload,
+        timestamp=int(time.time()) - 600,
+    )
+    resp = client.post(
+        url, data=payload, content_type="application/json", **stale_headers
+    )
+    assert resp.status_code == 401
+
+    # Mismatched compat header -> 400
+    mismatch_headers = {**headers, "HTTP_X_OMEGA_EVENT_ID": "different-id"}
+    resp = client.post(
+        url, data=payload, content_type="application/json", **mismatch_headers
+    )
+    assert resp.status_code == 400
+
+    # Oversized body -> 413
+    oversized = b"{" + b"a" * (deliveries.MAX_BODY_BYTES + 16) + b"}"
+    resp = client.post(url, data=oversized, content_type="application/json", **headers)
+    assert resp.status_code == 413
+
+    # Unknown org (valid signature for unknown org) -> 404
+    unknown_org = "00000000-0000-0000-0000-000000000099"
+    unknown_url = (
+        f"/agentcc/internal/connector-triggers/deliveries/{unknown_org}/{agent_id}"
+    )
+    unknown_headers = _signed_headers(
+        org_id=unknown_org,
+        agent_id=agent_id,
+        subscription_id="sub-sec",
+        delivery_id="deliv-unknown-org",
+        raw_body=payload,
+    )
+    resp = client.post(
+        unknown_url, data=payload, content_type="application/json", **unknown_headers
+    )
+    assert resp.status_code == 404
+
+    # Disabled connector -> 404
+    disabled_org = _make_org_with_gmail("Disabled Server Org", server_enabled=False)
+    disabled_url = (
+        f"/agentcc/internal/connector-triggers/deliveries/{disabled_org.pk}/{agent_id}"
+    )
+    disabled_headers = _signed_headers(
+        org_id=str(disabled_org.pk),
+        agent_id=agent_id,
+        subscription_id="sub-sec",
+        delivery_id="deliv-disabled",
+        raw_body=payload,
+    )
+    resp = client.post(
+        disabled_url, data=payload, content_type="application/json", **disabled_headers
+    )
+    assert resp.status_code == 404
+
+    # Hidden server (K2 flag off) -> 404
+    monkeypatch.setenv("AGENTCC_MCP_K2_APPS_ENABLED", "false")
+    resp = client.post(url, data=payload, content_type="application/json", **headers)
+    assert resp.status_code == 404
+
+
+def test_per_user_gmail_poll_target_to_delivery_receiver_production_wiring():
+    """Combined production-URLconf wiring test: per-user poll-targets -> delivery receiver."""
+    org = _make_org_with_gmail("Per-User Gmail E2E Org")
+    ws = Workspace.objects.create(organization=org, name="E2E WS")
+    active_member, _ = member(org, ws)
+
+    cred = AgentccMCPCredential.objects.create(
+        organization=org,
+        server_id="gmail-personal",
+        scope=AgentccMCPCredential.Scope.USER,
+        user=active_member,
+        kind=AgentccMCPCredential.Kind.OAUTH,
+        origin=GMAIL_ORIGIN,
+        encrypted_secret=encrypt_token("synthetic-per-user-gmail-access"),
+        encrypted_refresh=encrypt_token("synthetic-per-user-gmail-refresh"),
+        token_expires_at=timezone.now() + timedelta(hours=1),
+        oauth_issuer="https://accounts.google.com",
+        oauth_client_id="google-client-id",
+        status=AgentccMCPCredential.Status.ACTIVE,
+        version=1,
+        gateway_purge_pending=False,
+    )
+
+    client = Client()
+
+    # 1. Production poll-targets feed emits gateway ControlPlane.Resolve-compatible
+    #    per-user identity (account, endpoint_id, key_epoch) while keeping cursor_key
+    #    bound to cred.pk.
+    poll_resp = client.get(
+        POLL_TARGETS_URL, HTTP_X_AGENTCC_MCP_INTERNAL=INTERNAL_SECRET
+    )
+    assert poll_resp.status_code == 200
+    targets = poll_resp.json()["targets"]
+    assert len(targets) == 1
+    target = targets[0]
+    assert target["org_id"] == str(org.pk)
+    assert target["account"] == f"user:{active_member.pk}"
+    assert target["connector_id"] == "gmail-personal"
+    assert target["provider_id"] == "gmail"
+    assert target["endpoint_id"] == f"poll-gmail-user:{active_member.pk}"
+    assert target["key_epoch"] == f"user-{active_member.pk}"
+    assert target["cursor_key"] == f"poll-gmail-{cred.pk}"
+    assert target["event"] == "new_email"
+    assert target["metadata"] == {
+        "server_id": "gmail-personal",
+        "scope": "user",
+        "user_id": str(active_member.pk),
+    }
+
+    # 2. Deliver the signed Gmail new_email envelope to the exact gateway
+    #    Destination path (no trailing slash) and assert 202 + persisted state.
+    agent_id = "agent-gmail-personal"
+    envelope = json.dumps(
+        {
+            "event": target["event"],
+            "connectorId": target["connector_id"],
+            "occurredAt": "2026-12-19T20:05:00Z",
+            "data": {
+                "id": "gmail-msg-9001",
+                "type": "new_email",
+                "threadId": "thread-9001",
+                "historyId": "5001",
+            },
+        }
+    ).encode("utf-8")
+    headers = _signed_headers(
+        org_id=target["org_id"],
+        agent_id=agent_id,
+        subscription_id="sub-personal-gmail-1",
+        delivery_id="deliv-personal-gmail-9001",
+        raw_body=envelope,
+    )
+    delivery_url = (
+        f"/agentcc/internal/connector-triggers/deliveries/{target['org_id']}/{agent_id}"
+    )
+    deliv_resp = client.post(
+        delivery_url,
+        data=envelope,
+        content_type="application/json",
+        **headers,
+    )
+    assert deliv_resp.status_code == 202
+    deliv_body = deliv_resp.json()
+    assert deliv_body["status"] == "accepted"
+    assert deliv_body["duplicate"] is False
+    assert deliv_body["runId"].startswith("trig-")
+
+    persisted = deliveries.get_delivery(
+        target["org_id"], agent_id, "deliv-personal-gmail-9001"
+    )
+    assert persisted is not None
+    assert persisted["runId"] == deliv_body["runId"]
+    assert persisted["connectorId"] == "gmail-personal"
+    assert persisted["event"] == "new_email"
+    assert persisted["data"]["id"] == "gmail-msg-9001"

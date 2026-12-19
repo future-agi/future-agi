@@ -8,8 +8,9 @@ GET /agentcc/mcp/connect/{server_id}/tools/. Included ahead of the router in
 agentcc/urls.py. The fixed paths come before the ones that take a server id.
 """
 
-from django.urls import path
+from django.urls import path, re_path
 
+from agentcc.views.connector_trigger_deliveries import connector_trigger_delivery
 from agentcc.views.mcp_connect import (
     MCPAccountToolsView,
     MCPConnectStartView,
@@ -22,6 +23,11 @@ from agentcc.views.mcp_internal_tokens import poll_targets, upstream_token
 from agentcc.views.mcp_personal_keys import MCPPersonalKeyView
 
 urlpatterns = [
+    re_path(
+        r"^internal/connector-triggers/deliveries/(?P<org_id>[^/]+)/(?P<agent_id>[^/]+)/?$",
+        connector_trigger_delivery,
+        name="agentcc-internal-connector-trigger-delivery",
+    ),
     path(
         "internal/mcp/connector-triggers/poll-targets/",
         poll_targets,
