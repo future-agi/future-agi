@@ -1088,6 +1088,75 @@ def test_with_no_suggestion_the_top_attribute_still_shows(
     assert [c["prop"]["key"] for c in calls.split] == ["prompt_version"]
 
 
+def test_a_lone_card_gets_the_next_attribute_beside_it(
+    observe_project, config, monkeypatch
+):
+    """Which groups never leaves half its row empty (topic.js concentrated):
+    with one card, the next system attribute with two values or more is
+    drawn beside it, then the attributes the units hold most."""
+    refunds = make_topic(observe_project, "Refund status")
+    add_facts(
+        observe_project,
+        refunds,
+        3,
+        attrs={"prompt_version": "v2.4", "service_version": "agent-1"},
+    )
+    add_facts(
+        observe_project,
+        refunds,
+        3,
+        attrs={"prompt_version": "v2.3", "service_version": "agent-2"},
+    )
+    module, calls = fake_split(str(refunds.id))
+    monkeypatch.setattr(
+        topic_detail, "_optional", lambda name: module if name == "split" else None
+    )
+
+    cards = read(observe_project, refunds)["concentration"]
+
+    assert [c["property"]["key"] for c in cards] == [
+        "prompt_version",
+        "service_version",
+    ]
+    assert [c["prop"]["key"] for c in calls.split] == [
+        "prompt_version",
+        "service_version",
+    ]
+
+
+def test_a_lone_card_takes_an_attribute_the_units_hold(
+    observe_project, config, monkeypatch
+):
+    """Without another system attribute, the lone card gets the attribute
+    the topic's units hold most that has a few values: never the user's,
+    nor one with a value per unit."""
+    refunds = make_topic(observe_project, "Refund status")
+    add_facts(observe_project, refunds, 3, attrs={"prompt_version": "v2.4"})
+    add_facts(observe_project, refunds, 3, attrs={"prompt_version": "v2.3"})
+    module, calls = fake_split(str(refunds.id))
+    held = []
+
+    def attribute_keys(project, **kwargs):
+        held.append(kwargs)
+        return [
+            {"key": "user.id", "value_type": "string", "distinct": 6, "units": 6},
+            {"key": "request_id", "value_type": "string", "distinct": 900},
+            {"key": "language", "value_type": "string", "distinct": 4, "units": 6},
+            {"key": "country", "value_type": "string", "distinct": 5, "units": 5},
+        ]
+
+    module.attribute_keys = attribute_keys
+    monkeypatch.setattr(
+        topic_detail, "_optional", lambda name: module if name == "split" else None
+    )
+
+    cards = read(observe_project, refunds)["concentration"]
+
+    assert [c["property"]["key"] for c in cards] == ["prompt_version", "language"]
+    assert held and held[0]["topic_id"] == str(refunds.id)
+    assert [c["prop"]["key"] for c in calls.split] == ["prompt_version", "language"]
+
+
 def test_a_falls_short_topic_falls_back_when_its_suggestions_give_no_card(
     observe_project, config, monkeypatch
 ):

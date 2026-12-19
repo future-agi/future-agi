@@ -146,6 +146,43 @@ def test_no_miss_reads_no_blind_spots():
     assert out["answer"]["tone"] == "good"
 
 
+def test_a_topic_page_answers_for_its_one_topic_in_the_designs_words():
+    """The topic page's chart (explore.js t2Card): the two numbers when the
+    eval missed, else that it tracks outcomes, or a faded hand-off."""
+    missed = _shape(
+        {"t1": _row(400, 0.61, 0.89)},
+        {"t1": {"name": "Refund status"}},
+        topic_scoped=True,
+    )
+    assert missed["answer"]["text"] == "Resolved 61% · eval 89%"
+    assert missed["answer"]["tone"] == "bad"
+    assert [p["text"] for p in missed["answer"]["parts"] if p.get("strong")] == [
+        "61%",
+        "89%",
+    ]
+
+    tracks = _shape(
+        {"t1": _row(400, 0.76, 0.85)}, {"t1": {"name": "Track"}}, topic_scoped=True
+    )
+    assert tracks["answer"]["text"] == "No gap · eval tracks outcomes"
+    assert tracks["answer"]["tone"] == "good"
+
+    both_low = _shape(
+        {"t1": _row(400, 0.12, 0.37)},
+        {"t1": {"name": "Cancel subscription"}},
+        topic_scoped=True,
+    )
+    assert both_low["items"][0]["chip"] == "both_low"
+    assert both_low["answer"]["text"] == "No gap · eval tracks outcomes"
+
+    handoff = _shape(
+        {"t1": _row(400, 0.2, 0.9)},
+        {"t1": {"name": "Speak to a nurse", "expected_handoff": True}},
+        topic_scoped=True,
+    )
+    assert handoff["answer"]["text"] == "Hand-off expected · eval drawn faded"
+
+
 def test_no_eval_options_cannot_draw():
     out = _shape({}, {}, options=[], eval_id=None)
     assert out["state"] == "cannot_draw"
@@ -383,3 +420,8 @@ def test_live_pass_rates_scores_and_topic_narrowing(observe_project, monkeypatch
     assert [i["name"] for i in scored["items"]] == ["Refund status"]
     assert scored["items"][0]["eval_rate"] == pytest.approx(0.9)
     assert scored["extra"]["eval_id"] == sc
+    # The topic's own rows and days are read, and it answers for itself;
+    # its chip is still judged against the whole project.
+    assert scored["answer"]["text"] == "Resolved 50% · eval 90%"
+    assert scored["extra"]["project"]["outcome_rate"] == pytest.approx(56 / 80)
+    assert any(day["outcome"] is not None for day in scored["items"][0]["series"])

@@ -58,7 +58,9 @@ export default function LiveSplit({
   };
   // The catalog's properties, and the attributes the topics' own units hold
   // that it doesn't list (a project whose catalog has none still lists its
-  // attributes).
+  // attributes). The picker is the hub's (`designed`): each System field is
+  // listed once, though the catalog and the server's split keys both name
+  // it.
   const { usable, unavailable, eligible, toSplit } = splitPickerProperties([
     ...(fields.data ?? []),
     ...topicAttributeProperties(suggestions.data, fields.data),
@@ -146,6 +148,7 @@ export default function LiveSplit({
           catalogCategoryCounts={fields.categoryCounts}
           catalogCategoryCountsExact={fields.categoryCountsExact}
           propertyFilter={eligible}
+          designed
           splitMode={{
             caption,
             selectedId: value?.key ?? null,

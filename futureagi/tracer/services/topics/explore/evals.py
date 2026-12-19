@@ -139,6 +139,27 @@ def sort_key(item: dict):
     )
 
 
+def topic_answer(item: dict) -> dict:
+    """A topic page's answer for its one topic, as the design words it: an
+    expected hand-off, the two numbers when the eval missed what users got,
+    else that the eval tracks outcomes. The page adds the release users
+    stepped down on, which it reads with the chart's markers."""
+    if item.get("chip") == CHIP_HANDOFF:
+        return answer(["Hand-off expected · eval drawn faded"])
+    if item.get("chip") == CHIP_MISSED:
+        return answer(
+            [
+                "Resolved ",
+                strong(pct(item.get("outcome_rate"))),
+                " · eval ",
+                strong(pct(item.get("eval_rate"))),
+            ],
+            value=item.get("gap"),
+            tone="bad",
+        )
+    return answer(["No gap · eval tracks outcomes"], tone="good")
+
+
 def shape_evals(
     *,
     per_topic: dict[str, dict],
@@ -153,10 +174,12 @@ def shape_evals(
     lens_label: str,
     eval_changed: dict | None = None,
     total: int | None = None,
+    topic_scoped: bool = False,
 ) -> dict:
     """The evals result. ``per_topic`` and ``project_totals`` hold {n,
     resolved, scored, eval_rate}; ``eval_rate`` is the pass rate or the mean
-    score (0–1). Pure."""
+    score (0–1). ``topic_scoped`` (a topic page's chart) answers for that
+    one topic in the design's words. Pure."""
     day_list = [iso(d) for d in days]
     extra = {
         "evals": [
@@ -233,7 +256,10 @@ def shape_evals(
     missed = [i for i in items if i["chip"] == CHIP_MISSED]
     extra["more_tracking"] = sum(1 for i in items[1:] if i["chip"] != CHIP_MISSED)
 
-    if missed:
+    if topic_scoped and items:
+        answer_ = topic_answer(items[0])
+        state = "ok"
+    elif missed:
         lead = missed[0]
         parts = [
             strong(lead["name"]),
@@ -369,7 +395,7 @@ def eval_changed_for(project, start, end, eval_id) -> dict | None:
 
 
 def _live_series(
-    store, project, rl, days, end, unit_ids, index, option
+    store, project, rl, days, end, unit_ids, index, option, topic_ids=None
 ) -> dict[str, list[dict]]:
     from django.db.models.functions import TruncDate
 
@@ -378,6 +404,7 @@ def _live_series(
             project,
             rl,
             window=(day_start(days[0]), end),
+            topic_ids=topic_ids,
             unit_ids=unit_ids,
             include_other=False,
         )
@@ -441,9 +468,19 @@ def _live(project, rl, lens_label, window, unit_ids, topic_id, params) -> dict:
             row_lens_id=rl,
             lens_label=lens_label,
         )
+    only = live_id(index, topic_id) if topic_id else None
+    # A topic page reads its own topic's rows and days only (with every
+    # topic merged into it); the project's totals stay whole, as its chip
+    # is judged against them.
+    narrowed = [only or str(topic_id)] if topic_id else None
     rows = (
         store.assignments(
-            project, rl, window=window, unit_ids=unit_ids, include_other=False
+            project,
+            rl,
+            window=window,
+            topic_ids=narrowed,
+            unit_ids=unit_ids,
+            include_other=False,
         )
         .order_by()
         .values("topic_id")
@@ -459,12 +496,13 @@ def _live(project, rl, lens_label, window, unit_ids, topic_id, params) -> dict:
     )
     totals = {k: totals.get(k) or 0 for k in FIELDS}
     totals["eval_rate"] = _rate_of(totals, option)
-    only = live_id(index, topic_id) if topic_id else None
     if topic_id:
         per_topic = {
             tid: row for tid, row in per_topic.items() if tid == (only or str(topic_id))
         }
-    series = _live_series(store, project, rl, days, end, unit_ids, index, option)
+    series = _live_series(
+        store, project, rl, days, end, unit_ids, index, option, topic_ids=narrowed
+    )
     changed = eval_changed_for(project, day_start(days[0]), end, eval_id)
     return shape_evals(
         per_topic=per_topic,
@@ -479,6 +517,7 @@ def _live(project, rl, lens_label, window, unit_ids, topic_id, params) -> dict:
         lens_label=lens_label,
         eval_changed=changed,
         total=totals["n"],
+        topic_scoped=bool(topic_id),
     )
 
 
@@ -603,6 +642,7 @@ def _bridge(project, rl, lens_label, unit_ids, topic_id, params) -> dict:
         row_lens_id=rl,
         lens_label=lens_label,
         total=totals["n"],
+        topic_scoped=bool(topic_id),
     )
     out["extra"]["sample"] = {"n": len(facts), "run_id": str(run.id)}
     return out

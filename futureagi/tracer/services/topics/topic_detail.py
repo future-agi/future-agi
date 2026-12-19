@@ -134,6 +134,9 @@ SILENT_POINTS = 0.10
 SILENT_MAX_ERRORS = 0.02
 # Which groups.
 MAX_CARDS = 3
+# The attributes a lone Which groups card may get beside it, read in the
+# cards' one batch.
+SPARE_ATTRIBUTES = 2
 TOP_VALUES = 10
 HIGH_CARDINALITY = 50
 NUMBER_SAMPLE = 50_000
@@ -2407,6 +2410,52 @@ def _fallback_props(ctx) -> list[dict]:
     return props
 
 
+def _spare_attributes(ctx, taken: set) -> list[dict]:
+    """The attributes the topic's units hold most, each with a few values
+    (two up to HIGH_CARDINALITY), never the user's, the model's or one
+    ``taken``: what a lone Which groups card can get beside it. A read that
+    fails gives none, and leaves the page whole."""
+    split = _optional("split")
+    keys = getattr(split, "attribute_keys", None) if split is not None else None
+    if keys is None:
+        return []
+    try:
+        held = keys(
+            ctx.project,
+            lens=ctx.lens,
+            window=ctx.window,
+            unit_ids=ctx.unit_ids,
+            topic_id=ctx.tid,
+        )
+    except Exception:  # noqa: BLE001 - a spare card is optional
+        logger.info("topic_detail_spare_attributes_unavailable", exc_info=True)
+        return []
+    props = []
+    for item in held or []:
+        key = str(item.get("key") or "")
+        distinct = int(item.get("distinct") or 0)
+        if (
+            not key
+            or key in taken
+            or key in USER_KEYS
+            or key in AUTO_SKIP
+            or reserved_value_key(key)
+            or not 2 <= distinct <= HIGH_CARDINALITY
+        ):
+            continue
+        props.append(
+            {
+                "key": key,
+                "type": "attribute",
+                "value_type": item.get("value_type") or "string",
+                "label": key,
+            }
+        )
+        if len(props) >= SPARE_ATTRIBUTES:
+            break
+    return props
+
+
 def _strip(card: dict) -> dict:
     card.pop("_ratio", None)
     return card
@@ -2470,8 +2519,28 @@ def _auto_concentration(ctx) -> list[dict]:
             cards.append(_strip(incidence[0]))
     lead_key = cards[0]["property"]["key"] if cards else None
     others = [prop for prop in suggested if prop["key"] != lead_key]
+    # The attributes a lone card gets beside it: the system keys with two
+    # values or more the suggestions left out and, when the suggestions
+    # can give one card at most, the attributes the topic's units hold most.
+    taken = {lead_key, *(prop["key"] for prop in others)}
+    spare = [prop for prop in fallback_props if prop["key"] not in taken]
+    if len(cards) + len(others) < 2:
+        spare += _spare_attributes(ctx, taken | {prop["key"] for prop in spare})
     # One read of the topic's units for every card, not one per card.
-    batch = _safe("concentration_batch", None, _card_batch, ctx, others)
+    batch = _safe("concentration_batch", None, _card_batch, ctx, others + spare)
+
+    def first_cards(props, want: int) -> list[dict]:
+        found = []
+        for prop in props:
+            card = _safe(
+                "concentration_measure", None, _measure_card, ctx, prop, batch=batch
+            )
+            if card and card["values"]:
+                found.append(card)
+                if len(found) >= want:
+                    break
+        return found
+
     measure_cards = [
         card
         for card in (
@@ -2485,15 +2554,16 @@ def _auto_concentration(ctx) -> list[dict]:
     if not cards:
         # No group stands out: the top-ranked attribute still shows, saying
         # "No clear gap", so a topic can always be broken down by group (the
-        # design's concentrated() keeps its first candidate).
-        batch = _safe("concentration_batch", None, _card_batch, ctx, fallback_props)
-        for prop in fallback_props:
-            card = _safe(
-                "concentration_measure", None, _measure_card, ctx, prop, batch=batch
-            )
-            if card and card["values"]:
-                cards.append(card)
-                break
+        # design's concentrated() keeps its first candidate). The batch above
+        # read every system key with two values or more.
+        cards.extend(first_cards(fallback_props, 1))
+    if len(cards) == 1:
+        # Never half a row (topic.js concentrated): a lone card gets the next
+        # attribute beside it, saying "No clear gap" when nothing stands out.
+        shown = {card["property"]["key"] for card in cards}
+        cards.extend(
+            first_cards([prop for prop in spare if prop["key"] not in shown], 1)
+        )
     return cards[:MAX_CARDS]
 
 

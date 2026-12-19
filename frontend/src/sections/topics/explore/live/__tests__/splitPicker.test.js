@@ -106,6 +106,48 @@ describe("splitPickerProperties", () => {
   });
 });
 
+describe("a server key the catalog names under another key", () => {
+  it("is listed once: the server's when the catalog's can't split", () => {
+    const { usable, unavailable } = splitPickerProperties([
+      {
+        id: "environment_name",
+        name: "Environment",
+        category: "system",
+        type: "string",
+      },
+      { id: "llm.provider", name: "Provider", category: "system" },
+    ]);
+    const named = (name) =>
+      [...usable, ...unavailable.map(({ property }) => property)].filter(
+        (property) => property.name === name,
+      );
+    expect(named("Environment").map((p) => p.id)).toEqual(["environment"]);
+    expect(named("Provider").map((p) => p.id)).toEqual(["provider"]);
+    expect(usable.map((p) => p.id)).toEqual([
+      "model",
+      "provider",
+      "prompt_version",
+      "service_version",
+      "environment",
+      "tool_name",
+    ]);
+  });
+
+  it("is the catalog's when a split can use it", () => {
+    const { usable } = splitPickerProperties([
+      {
+        id: "llm.prompt_template.version",
+        name: "Prompt Version",
+        category: "system",
+        type: "string",
+      },
+    ]);
+    expect(
+      usable.filter((p) => p.name === "Prompt Version").map((p) => p.id),
+    ).toEqual(["llm.prompt_template.version"]);
+  });
+});
+
 // A project whose property catalog lists no attributes still lists the ones
 // its topics' units hold, under Attributes, typed and splittable.
 describe("the topics' own attributes", () => {
