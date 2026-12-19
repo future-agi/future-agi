@@ -1178,6 +1178,42 @@ uninstalls. Seed the seven application keys in the store once.
 Deployment for Stakater Reloader, which restarts them when a Secret they use
 changes.
 
+### API key pepper (`FI_API_SECRET_PEPPER`)
+
+`FI_API_SECRET_PEPPER` keys the stored hash of every API key, so it must stay
+the same for the life of the install: a new pepper makes every existing API key
+return 401. Where it comes from, in order:
+
+1. `secrets.apiSecretPepper` (or `secrets.extra.FI_API_SECRET_PEPPER`), stored
+   in `<release>-secrets`;
+2. the Secret named by `secrets.existingSecret` (key `FI_API_SECRET_PEPPER`);
+3. otherwise the chart generates one on the first install, or on the first
+   upgrade to a chart that has it, and reads it back from `<release>-secrets`
+   with `lookup` on every later upgrade.
+
+The third way only works when Helm can read the cluster. `helm template`, which
+Argo CD runs on every sync, and `helm install --dry-run=client` cannot, so
+the chart refuses to render with neither of the first two set instead of
+generating a new pepper on every render:
+
+```text
+secrets.apiSecretPepper or secrets.existingSecret is required when the chart is rendered without cluster access ...
+```
+
+For Argo CD and other `helm template` pipelines, put `FI_API_SECRET_PEPPER`
+in the Secret named by `secrets.existingSecret` with the other application keys.
+If the install already runs, copy the value out of `<release>-secrets` first
+(never generate a new one):
+
+```sh
+kubectl -n futureagi get secret futureagi-secrets -o jsonpath='{.data.FI_API_SECRET_PEPPER}' | base64 -d
+```
+
+To only look at the rendered output, render against the cluster with
+`--dry-run=server`, or pass a throwaway `--set secrets.apiSecretPepper=...`
+that you never apply. To rotate the pepper, move the old value into
+`FI_API_SECRET_PEPPERS_RETIRED` in the same change.
+
 ## Upgrading
 
 Chart and platform versions move together: chart `X.Y.Z` runs images
@@ -1427,7 +1463,8 @@ These controller resources are applied by the platform operator, not by the char
   `targetRevision`. Verify the exact release-tag cosign identity before approving
   the digest in Git: Argo does not perform that signature check itself. Use
   existing Secrets, because `helm template` cannot preserve generated keys via
-  `lookup`. Bootstrap is PreSync for external stores, or Sync wave -1 after
+  `lookup`: without `secrets.existingSecret` (or `secrets.apiSecretPepper`) the
+  chart refuses to render (see [API key pepper](#api-key-pepper-fi_api_secret_pepper)). Bootstrap is PreSync for external stores, or Sync wave -1 after
   bundled datastores in wave -2. Existing old pods are not quiesced by this ordering.
   Automatic pruning, self-heal and failed-sync retries are off in the example;
   never use selective sync to bypass bootstrap hooks.
@@ -1649,7 +1686,7 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `secrets.mailgunApiKey` | `""` | [MAILGUN_API_KEY] turns email on, with `config.email`. `config.email.existingSecret` wins. |
 | `secrets.agentccWebhookSecret` | `""` | [AGENTCC_WEBHOOK_SECRET] shared secret the gateway sends its request logs to the backend with. Empty: read from `existingSecret` when that is set, else generated. |
 | `secrets.gatewayPoolMasterKey` | `""` | [GATEWAY_POOL_MASTER_KEY] encryption key for the gateway's Connected Accounts vault (32 random bytes, URL-safe base64). Empty: read from `existingSecret` when that is set, else generated. |
-| `secrets.apiSecretPepper` | `""` | [FI_API_SECRET_PEPPER] server-side HMAC-SHA256 pepper (at least 32 characters) shared by Django and `fi-collector` to hash and verify `OrgApiKey` secrets. Empty: read from `existingSecret` (optional on upgrade) when that is set, else generated. |
+| `secrets.apiSecretPepper` | `""` | [FI_API_SECRET_PEPPER] server-side HMAC-SHA256 pepper (at least 32 characters) shared by Django and `fi-collector` to hash and verify `OrgApiKey` secrets; once API keys exist it must never change. Empty: read from `existingSecret` (optional on upgrade) when that is set, else generated once and read back with `lookup` on every upgrade. A render without cluster access (`helm template`, Argo CD, `--dry-run=client`) cannot read it back, so it refuses to render with neither this nor `existingSecret` set instead of generating a new pepper every time. |
 | `secrets.apiSecretPeppersRetired` | `""` | [FI_API_SECRET_PEPPERS_RETIRED] comma-separated retired `FI_API_SECRET_PEPPER` values still accepted while rotating peppers. Empty: read from `existingSecret` (optional) when that is set, else empty. |
 | `secrets.omegaEeInternalToken` | `""` | [OMEGA_EE_INTERNAL_TOKEN] shared service token authenticating internal ownership verification requests with Omega EE. Empty leaves service authentication unconfigured. |
 | `secrets.extra` | `{}` | Any other secret environment variables for the backend, workers and bootstrap job, as `NAME: value` (e.g. SENTRY_DSN, DAYTONA_API_KEY). Stored in <fullname>-secrets. |

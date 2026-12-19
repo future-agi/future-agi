@@ -57,6 +57,11 @@ SKIP_DIRS = {
 }
 
 
+# helm template cannot read a generated FI_API_SECRET_PEPPER back, so the
+# chart refuses to render without one ("API key pepper" in the chart README).
+RENDER_ONLY_PEPPER = ["--set-string", "secrets.apiSecretPepper=render-only-test-pepper-never-applied-00"]
+
+
 def _sources(root: Path, suffix: str, *, skip_test_files: bool):
     for path in root.rglob(f"*{suffix}"):
         if SKIP_DIRS & set(path.relative_to(root).parts):
@@ -177,6 +182,7 @@ def _helm_template(*args: str) -> subprocess.CompletedProcess:
             str(CHART),
             "-f",
             str(CHART / "examples" / "bundled.yaml"),
+            *RENDER_ONLY_PEPPER,
             *args,
         ],
         capture_output=True,

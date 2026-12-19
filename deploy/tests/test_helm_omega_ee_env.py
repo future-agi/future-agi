@@ -13,6 +13,11 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 CHART = REPO_ROOT / "deploy" / "helm" / "futureagi"
 
 
+# helm template cannot read a generated FI_API_SECRET_PEPPER back, so the
+# chart refuses to render without one ("API key pepper" in the chart README).
+RENDER_ONLY_PEPPER = ["--set-string", "secrets.apiSecretPepper=render-only-test-pepper-never-applied-00"]
+
+
 class TestOmegaEeInternalEnvWiring(unittest.TestCase):
     def test_compose_files_forward_omega_ee_internal_vars(self) -> None:
         standalone = yaml.safe_load((REPO_ROOT / "docker-compose.yml").read_text())
@@ -43,6 +48,7 @@ class TestOmegaEeInternalEnvWiring(unittest.TestCase):
                 str(CHART),
                 "-f",
                 str(CHART / "examples" / "bundled.yaml"),
+                *RENDER_ONLY_PEPPER,
             ],
             check=True,
             capture_output=True,
@@ -59,6 +65,7 @@ class TestOmegaEeInternalEnvWiring(unittest.TestCase):
                 str(CHART),
                 "-f",
                 str(CHART / "examples" / "bundled.yaml"),
+                *RENDER_ONLY_PEPPER,
                 "--set",
                 "config.omegaEeInternalUrl=https://omega-ee.internal:8443",
                 "--set",

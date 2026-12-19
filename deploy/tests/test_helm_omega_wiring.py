@@ -24,9 +24,14 @@ if str(HACK_DIR) not in sys.path:
 import rendered_omega_checks as roc
 
 
+# helm template cannot read a generated FI_API_SECRET_PEPPER back, so the
+# chart refuses to render without one ("API key pepper" in the chart README).
+RENDER_ONLY_PEPPER = ["--set-string", "secrets.apiSecretPepper=render-only-test-pepper-never-applied-00"]
+
+
 def _helm_template(*args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        ["helm", "template", "futureagi", str(CHART), "-n", "futureagi", *args],
+        ["helm", "template", "futureagi", str(CHART), "-n", "futureagi", *RENDER_ONLY_PEPPER, *args],
         check=check,
         capture_output=True,
         text=True,
