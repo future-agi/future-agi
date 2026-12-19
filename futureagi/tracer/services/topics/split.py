@@ -2022,25 +2022,32 @@ def _blank_chars() -> str:
     return "".join(c for c in map(chr, range(0x3001)) if c.isspace())
 
 
-def reserved_key_sql(column: str) -> tuple[str, list]:
+def reserved_key_sql(column: str, bind=None) -> tuple[str, list]:
     """SQL that is true where ``column``, a stored attribute key, is one
     ``reserved_value_key`` refuses: the skill file-read evidence namespace
     as whole segments, and the ``fi`` and ``fi.skill`` containers. A jsonb
-    key holds no NUL character, so none is removed first."""
+    key holds no NUL character, so none is removed first.
+
+    Each value is a ``%s`` placeholder, the values returned in order; or,
+    given ``bind``, the placeholder ``bind(value)`` returns (a named one),
+    and no values are returned."""
+    values: list = []
+
+    def placeholder(value) -> str:
+        if bind is not None:
+            return str(bind(value))
+        values.append(value)
+        return "%s"
+
     namespace = PREFIX[:-1]
     sql = (
-        f"({column} = ANY(%s) OR left({column}, %s) = %s "
-        f"OR strpos({column}, %s) > 0 OR right({column}, %s) = %s)"
+        f"({column} = ANY({placeholder([namespace, *CONTAINER_KEYS])}) "
+        f"OR left({column}, {placeholder(len(PREFIX))}) = {placeholder(PREFIX)} "
+        f"OR strpos({column}, {placeholder(f'.{PREFIX}')}) > 0 "
+        f"OR right({column}, {placeholder(len(namespace) + 1)}) "
+        f"= {placeholder(f'.{namespace}')})"
     )
-    params = [
-        [namespace, *CONTAINER_KEYS],
-        len(PREFIX),
-        PREFIX,
-        f".{PREFIX}",
-        len(namespace) + 1,
-        f".{namespace}",
-    ]
-    return sql, params
+    return sql, values
 
 
 # Text holding this may hold skill file-read evidence (or a backslash escape
