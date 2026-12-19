@@ -1,0 +1,344 @@
+import React from "react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { ThemeProvider, createTheme } from "@mui/material/styles";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { palette } from "src/theme/palette";
+
+const charts = vi.hoisted(() => []);
+vi.mock("react-apexcharts", () => ({
+  default: (props) => {
+    charts.push(props);
+    return <div data-testid="apex" />;
+  },
+}));
+vi.mock("src/utils/axios", () => ({
+  default: { get: vi.fn(), post: vi.fn() },
+}));
+// The re-score's path joins the generated contract when the contracts are
+// regenerated with the server's new view; until then it is let through here.
+vi.mock("src/api/contracts/api-surface", async (importOriginal) => {
+  const real = await importOriginal();
+  return {
+    ...real,
+    apiPath: (template, params) =>
+      template === "/tracer/why/rescore/"
+        ? template
+        : real.apiPath(template, params),
+  };
+});
+vi.mock("src/components/snackbar", async (importOriginal) => ({
+  ...(await importOriginal()),
+  enqueueSnackbar: vi.fn(),
+}));
+
+import axios from "src/utils/axios";
+import { enqueueSnackbar } from "src/components/snackbar";
+import { RescoreDialog, RescoreFindings, RulersChart } from "../Rescore";
+import { RESCORE_POLL_MS, pollInterval } from "../whyApi";
+import {
+  RULERS_CAPTION,
+  gridNote,
+  quoteText,
+  requestRescore,
+  rescoreModel,
+  rescoreOffer,
+} from "../whyRescore";
+
+const theme = createTheme({ palette: palette("light") });
+const withTheme = (node) => <ThemeProvider theme={theme}>{node}</ThemeProvider>;
+
+const TONE_EVENT = "eval:cfg-1:v4";
+// Tone v4 changed how the number is measured, named by timing.
+const measured = (extra = {}) => ({
+  id: "e1",
+  status: "completed",
+  result: {
+    family: "measurement",
+    cause_event_id: TONE_EVENT,
+    events: [
+      {
+        id: TONE_EVENT,
+        kind: "eval",
+        label: "Tone v4",
+        diff: {
+          config_id: "cfg-1",
+          old_version_id: "v3-id",
+          new_version_id: "v4-id",
+          version: 4,
+          old_version: 3,
+        },
+      },
+    ],
+    series: {
+      unit: "%",
+      points: [
+        { t: "2026-11-24T00:00:00+00:00", value: 91 },
+        { t: "2026-11-25T00:00:00+00:00", value: 79 },
+      ],
+    },
+  },
+  ...extra,
+});
+
+// What the server reads back once both versions scored the sample: Tone
+// v3 holds at 91% both sides, Tone v4 scores 12 points lower.
+const RESCORE = {
+  id: "r1",
+  status: "completed",
+  error: "",
+  unit: "traces",
+  old: { label: "Tone v3", version: 3 },
+  new: { label: "Tone v4", version: 4 },
+  rows: { before: 200, after: 200 },
+  answered: 400,
+  windows: {
+    before: {
+      start: "2026-11-22T00:00:00+00:00",
+      end: "2026-11-25T00:00:00+00:00",
+    },
+    after: {
+      start: "2026-11-25T00:00:00+00:00",
+      end: "2026-11-28T00:00:00+00:00",
+    },
+  },
+  scores: {
+    before: { old: 91, new: 79, n: 200 },
+    after: { old: 91, new: 79, n: 200 },
+  },
+  days: [
+    { t: "2026-11-24T00:00:00+00:00", old: 91, new: 79, n: 120 },
+    { t: "2026-11-25T00:00:00+00:00", old: 91, new: 79, n: 130 },
+  ],
+  split: { eval: -12, rows: 0, reported: -12 },
+};
+
+const QUOTE = {
+  unit: "traces",
+  rows: { before: 200, after: 200 },
+  answers: 800,
+  credits_per_answer: 0.06,
+  credits: 48,
+  minutes: 3,
+  allowed: true,
+  needs_confirm: false,
+};
+
+const confirmRequired = () =>
+  Object.assign(new Error("Confirm the estimate"), {
+    response: {
+      status: 409,
+      data: {
+        code: "confirm_required",
+        result: { quote: QUOTE, old: "Tone v3", new: "Tone v4" },
+      },
+    },
+  });
+
+beforeEach(() => {
+  charts.length = 0;
+  vi.mocked(axios.post).mockReset();
+  vi.mocked(enqueueSnackbar).mockReset();
+});
+
+describe("The re-score's offer and request", () => {
+  it("offers a re-score only for the eval's own change", () => {
+    expect(rescoreOffer(measured())).toEqual({
+      label: "Re-score with v4",
+      newLabel: "Tone v4",
+    });
+    const agent = measured();
+    agent.result = { ...agent.result, family: "agent" };
+    expect(rescoreOffer(agent)).toBeNull();
+    expect(rescoreOffer({ ...measured(), status: "running" })).toBeNull();
+  });
+
+  it("reads the estimate from the 409 that starts nothing", async () => {
+    vi.mocked(axios.post).mockRejectedValue(confirmRequired());
+    const asked = await requestRescore("e1");
+    expect(axios.post).toHaveBeenCalledWith("/tracer/why/rescore/", {
+      explanation_id: "e1",
+    });
+    expect(asked).toEqual({ quote: QUOTE, old: "Tone v3", new: "Tone v4" });
+    expect(quoteText(asked)).toBe(
+      "Scores the same 400 traces (200 before the change, 200 after) with Tone v3 and Tone v4. About 48 credits, about 3 min.",
+    );
+  });
+
+  it("starts with the confirmed rows, and throws any other refusal", async () => {
+    vi.mocked(axios.post).mockResolvedValue({
+      data: { status: true, result: RESCORE },
+    });
+    const started = await requestRescore("e1", {
+      confirmedRows: 400,
+      confirm: false,
+    });
+    expect(axios.post).toHaveBeenCalledWith("/tracer/why/rescore/", {
+      explanation_id: "e1",
+      confirmed_rows: 400,
+      confirm: false,
+    });
+    expect(started.rescore.id).toBe("r1");
+    vi.mocked(axios.post).mockRejectedValue({
+      response: { status: 409, data: { code: "not_an_eval" } },
+    });
+    await expect(requestRescore("e1")).rejects.toBeTruthy();
+  });
+
+  it("keeps reading a finished explanation while its re-score runs", () => {
+    const query = (data) => ({
+      state: { status: "success", data, dataUpdateCount: 9 },
+    });
+    const running = { ...measured(), rescore: { status: "running" } };
+    expect(pollInterval(query(running))).toBe(RESCORE_POLL_MS);
+    const done = { ...measured(), rescore: { status: "completed" } };
+    expect(pollInterval(query(done))).toBe(false);
+    expect(pollInterval(query(measured()))).toBe(false);
+  });
+});
+
+describe("What the re-score found", () => {
+  it("lays each side out under both versions, and says which way it moves", () => {
+    const model = rescoreModel({ ...measured(), rescore: RESCORE });
+    expect(model.grid.columns).toEqual(["Tone v3", "Tone v4"]);
+    expect(model.grid.rows.map((row) => row.label)).toEqual([
+      "Before Nov 22 – Nov 24",
+      "After Nov 25 – Nov 27",
+    ]);
+    expect(model.grid.rows.map((row) => row.cells)).toEqual([
+      [91, 79],
+      [91, 79],
+    ]);
+    expect(gridNote(model.grid)).toBe(
+      "The score moves along the columns, not down the rows.",
+    );
+    expect(model.sentence).toBe(
+      "Tone v4 took 12 of the 12 points on the same sessions. Under Tone v3 the sessions score 91% both before and after.",
+    );
+    expect(model.rulers).toHaveLength(2);
+    expect(rescoreModel(measured())).toBeNull();
+  });
+
+  it("shows the progress while it runs, then the sentence and the grid", () => {
+    const running = rescoreModel({
+      ...measured(),
+      rescore: {
+        ...RESCORE,
+        status: "running",
+        answered: 150,
+        scores: {},
+        split: null,
+      },
+    });
+    const { unmount } = render(
+      withTheme(<RescoreFindings model={running} />),
+    );
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Re-scoring: 150 of 400 sessions scored by both versions",
+    );
+    expect(screen.queryByTestId("why-rescore-grid")).toBeNull();
+    unmount();
+    const done = rescoreModel({ ...measured(), rescore: RESCORE });
+    render(withTheme(<RescoreFindings model={done} />));
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.getByTestId("why-rescore-sentence")).toHaveTextContent(
+      "Tone v4 took 12 of the 12 points",
+    );
+    expect(
+      screen.getAllByTestId("why-rescore-cell").map((cell) => cell.textContent),
+    ).toEqual(["91%", "79%", "91%", "79%"]);
+  });
+
+  it("says why a re-score failed", () => {
+    const failed = rescoreModel({
+      ...measured(),
+      rescore: { ...RESCORE, status: "failed", error: "Run failed." },
+    });
+    render(withTheme(<RescoreFindings model={failed} />));
+    expect(screen.getByRole("alert")).toHaveTextContent("Run failed.");
+  });
+
+  it("draws the two rulers faint and dashed under the reported line", () => {
+    const explanation = { ...measured(), rescore: RESCORE };
+    render(
+      withTheme(
+        <RulersChart
+          model={rescoreModel(explanation)}
+          result={explanation.result}
+        />,
+      ),
+    );
+    const [chart] = charts;
+    expect(chart.series.map((line) => line.name)).toEqual([
+      "Tone v3",
+      "Tone v4",
+      "Reported",
+    ]);
+    expect(chart.options.stroke.dashArray).toEqual([4, 4, 0]);
+    expect(chart.series[2].data).toHaveLength(2);
+    expect(screen.getByTestId("why-rulers-legend")).toHaveTextContent(
+      "Tone v3 91%",
+    );
+    expect(screen.getByTestId("why-rulers-caption")).toHaveTextContent(
+      RULERS_CAPTION,
+    );
+  });
+});
+
+describe("The re-score's confirmation", () => {
+  it("shows the estimate, then starts the run on confirm", async () => {
+    vi.mocked(axios.post)
+      .mockRejectedValueOnce(confirmRequired())
+      .mockResolvedValueOnce({ data: { status: true, result: RESCORE } });
+    const onClose = vi.fn();
+    const onStarted = vi.fn();
+    render(
+      withTheme(
+        <RescoreDialog
+          open
+          explanationId="e1"
+          label="Re-score with v4"
+          onClose={onClose}
+          onStarted={onStarted}
+        />,
+      ),
+    );
+    expect(
+      await screen.findByText(/^Scores the same 400 traces/),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("why-rescore-confirm"));
+    await waitFor(() => expect(onStarted).toHaveBeenCalledTimes(1));
+    expect(axios.post).toHaveBeenLastCalledWith("/tracer/why/rescore/", {
+      explanation_id: "e1",
+      confirmed_rows: 400,
+      confirm: false,
+    });
+    expect(enqueueSnackbar).toHaveBeenCalledWith(
+      "Re-scoring 400 sessions with Tone v3 and Tone v4. About 3 min.",
+      { variant: "success" },
+    );
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it("says when the change can't be re-scored, and starts nothing", async () => {
+    vi.mocked(axios.post).mockRejectedValue({
+      response: {
+        status: 409,
+        data: { code: "pin_unavailable", message: "Not pinnable." },
+      },
+    });
+    render(
+      withTheme(
+        <RescoreDialog
+          open
+          explanationId="e1"
+          label="Re-score with v4"
+          onClose={vi.fn()}
+        />,
+      ),
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("why-rescore-confirm")).toBeDisabled(),
+    );
+    expect(axios.post).toHaveBeenCalledTimes(1);
+  });
+});

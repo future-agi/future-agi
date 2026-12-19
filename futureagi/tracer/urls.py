@@ -155,6 +155,7 @@ from tracer.views.why import (
 from tracer.views.why_actions import WhyGuardView, WhyRevertEvalView
 from tracer.views.why_entry import WhyChangesSummaryView, WhyLookupView
 from tracer.views.why_replay import WhyReplayView
+from tracer.views.why_rescore import WhyRescoreView
 
 router = DefaultRouter()
 
@@ -198,6 +199,7 @@ urlpatterns = [
         name="why-changes-summary",
     ),
     path("why/replay/", WhyReplayView.as_view(), name="why-replay"),
+    path("why/rescore/", WhyRescoreView.as_view(), name="why-rescore"),
     path(
         "why/actions/revert-eval/",
         WhyRevertEvalView.as_view(),

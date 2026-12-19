@@ -71,17 +71,22 @@ export function isAccessRefusal(error) {
   return code !== EVAL_GONE;
 }
 
+/** How often a finished explanation is read while its re-score runs. */
+export const RESCORE_POLL_MS = 15000;
+
 /**
  * The read's refetchInterval while the run is still working: every
  * FIRST_POLL_MS for its first FIRST_POLLS reads, then every POLL_MS; not at
- * all once the read has failed (the page then offers a retry instead).
+ * all once the read has failed (the page then offers a retry instead). A
+ * finished explanation whose re-score still runs is read every
+ * RESCORE_POLL_MS until the re-score is done.
  */
 export const pollInterval = (query) => {
-  if (
-    query?.state?.status === "error" ||
-    !OPEN_STATUSES.includes(query?.state?.data?.status)
-  ) {
-    return false;
+  if (query?.state?.status === "error") return false;
+  if (!OPEN_STATUSES.includes(query?.state?.data?.status)) {
+    return query?.state?.data?.rescore?.status === "running"
+      ? RESCORE_POLL_MS
+      : false;
   }
   const reads = query.state.dataUpdateCount;
   return Number.isFinite(reads) && reads <= FIRST_POLLS

@@ -22,7 +22,7 @@ from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.eval_task import EvalTask, EvalTaskStatus, RowType, RunType
-from tracer.models.instant_eval import InstantEvalRun
+from tracer.models.instant_eval import InstantEvalAnswer, InstantEvalRow, InstantEvalRun
 from tracer.models.project import Project
 from tracer.models.why import (
     COMPLETED,
@@ -34,7 +34,7 @@ from tracer.models.why import (
 )
 from tracer.services.clickhouse.v2.query_builders import why_events as sql
 from tracer.services.instant_eval_rows import RUN_MARKER
-from tracer.services.why import events, explanations, rescore
+from tracer.services.why import events, explanations, rescore, rescore_results
 from tracer.services.why.collectors import eval as eval_lane
 from tracer.views import instant_eval_scale
 
@@ -1212,3 +1212,238 @@ def test_the_migration_creates_one_new_table_only():
     assert ("tracer", "0152_changemarker") in migration.dependencies
     marker = importlib.import_module("tracer.migrations.0152_changemarker").Migration
     assert ("tracer", "0151_whyexplanation") in marker.dependencies
+
+
+# ─── What a re-score found ───────────────────────────────────────────────────
+def answer_rows(made, scored):
+    """The run's rows and each version's answers: ``scored`` maps a row id to
+    ``(time, old label, new label)``; a label of None is not answered yet."""
+    for rank, (row_id, (at, old, new)) in enumerate(scored.items()):
+        row = InstantEvalRow.objects.create(
+            task_id=made.eval_task_id,
+            row_id=row_id,
+            unit="traces",
+            sample_rank=rank,
+            time=at,
+        )
+        for config_id, label in ((made.old_config_id, old), (made.new_config_id, new)):
+            if label is not None:
+                InstantEvalAnswer.objects.create(
+                    task_id=made.eval_task_id,
+                    row=row,
+                    config_id=config_id,
+                    label=label,
+                    time=at,
+                )
+
+
+@pytest.fixture
+def rescored(tone, billed, started, user):
+    """A re-score of four rows a side: Tone v3 passes 3 of 4 on both sides,
+    Tone v4 passes 1 of 4 after the onset; one row after is not answered
+    by v4 yet."""
+    before, after = row_ids(4), row_ids(4, "a")
+    made = rescore.start(
+        tone.explanation,
+        tone.v3,
+        tone.v4,
+        confirmed_rows=8,
+        user=user,
+        run=reads(before, after),
+    )
+    day_before, day_after = ONSET - DAY + timedelta(hours=3), ONSET + timedelta(hours=3)
+    scored = {
+        "b0000": (day_before, "Passed", "Passed"),
+        "b0001": (day_before, "Passed", "Passed"),
+        "b0002": (day_before, "Passed", "Failed"),
+        "b0003": (day_before, "Failed", "Failed"),
+        "a0000": (day_after, "Passed", "Passed"),
+        "a0001": (day_after, "Passed", "Failed"),
+        "a0002": (day_after, "Failed", "Failed"),
+        "a0003": (day_after, "Passed", None),
+    }
+    answer_rows(made, scored)
+    return made
+
+
+@pytest.mark.django_db
+def test_answers_land_as_scores_per_side_and_day_and_a_split(tone, rescored):
+    found = rescore_results.read(rescored, "PASS_FAIL")
+    assert found["status"] == RUNNING
+    assert found["old"] == {"label": "Tone v3", "version": 3}
+    assert found["new"] == {"label": "Tone v4", "version": 4}
+    assert found["rows"] == {"before": 4, "after": 4}
+    # A row counts once both versions answered it.
+    assert found["answered"] == 7
+    before, after = found["scores"]["before"], found["scores"]["after"]
+    assert (before["old"], before["new"], before["n"]) == (75.0, 50.0, 4)
+    assert after["n"] == 3
+    assert after["old"] == pytest.approx(200 / 3)
+    assert after["new"] == pytest.approx(100 / 3)
+    # The eval's own part on the same rows, and the rows' part under the old
+    # version, add up to the reported change.
+    split = found["split"]
+    assert split["eval"] == pytest.approx(-100 / 3)
+    assert split["rows"] == pytest.approx(200 / 3 - 75)
+    assert split["reported"] == pytest.approx(split["eval"] + split["rows"])
+    # One ruler point per UTC day of the rows, both versions on each.
+    assert [day["t"] for day in found["days"]] == [
+        (ONSET - DAY).isoformat(),
+        ONSET.isoformat(),
+    ]
+    assert [day["n"] for day in found["days"]] == [4, 3]
+    assert found["days"][0]["new"] == 50.0
+
+
+@pytest.mark.django_db
+def test_a_rescore_is_done_when_its_run_is_or_every_row_is_answered(rescored):
+    InstantEvalAnswer.objects.create(
+        task_id=rescored.eval_task_id,
+        row=InstantEvalRow.objects.get(task_id=rescored.eval_task_id, row_id="a0003"),
+        config_id=rescored.new_config_id,
+        label="Failed",
+    )
+    assert rescore_results.read(rescored, "PASS_FAIL")["status"] == COMPLETED
+    InstantEvalAnswer.objects.filter(row__row_id="a0003").delete()
+    EvalTask.no_workspace_objects.filter(id=rescored.eval_task_id).update(
+        status=EvalTaskStatus.COMPLETED
+    )
+    rescored.refresh_from_db()
+    assert rescore_results.read(rescored, "PASS_FAIL")["status"] == COMPLETED
+    WhyRescore.no_workspace_objects.filter(id=rescored.id).update(
+        status=FAILED, error="The re-score couldn't start. Try again."
+    )
+    rescored.refresh_from_db()
+    failed = rescore_results.read(rescored, "PASS_FAIL")
+    assert failed["status"] == FAILED
+    assert failed["error"] == "The re-score couldn't start. Try again."
+
+
+@pytest.mark.parametrize(
+    "label, output, value",
+    [
+        ("Passed", "PASS_FAIL", 100.0),
+        ("fail", "PASS_FAIL", 0.0),
+        ("maybe", "PASS_FAIL", None),
+        ("__error__", "PASS_FAIL", None),
+        ("0.8", "SCORE", 80.0),
+        ("nan", "SCORE", None),
+        ("", "SCORE", None),
+    ],
+)
+def test_an_answer_reads_as_the_series_reads_the_eval(label, output, value):
+    assert rescore_results.value_of(label, output) == value
+
+
+@pytest.mark.django_db
+def test_the_versions_are_the_changes_own_or_the_one_before_it(tone):
+    def caused(diff):
+        event = {"id": "eval:1", "kind": "eval", "diff": diff}
+        explanation = SimpleNamespace(
+            result={"cause_event_id": "eval:1", "events": [event]}
+        )
+        return rescore.versions_for(explanation)
+
+    named = {"old_version_id": str(tone.v3.id), "new_version_id": str(tone.v4.id)}
+    assert caused(named) == (str(tone.v3.id), str(tone.v4.id))
+    # Several versions before it: the one made just before.
+    v5 = version(tone.template, 5)
+    assert caused({"new_version_id": str(v5.id)}) == (str(tone.v4.id), str(v5.id))
+    with pytest.raises(rescore.Refused):
+        caused({"new_version_id": None})
+    first = version(tone.template, 1)
+    with pytest.raises(rescore.Refused):
+        caused({"new_version_id": str(first.id)})
+
+
+@pytest.fixture
+def why_editor(organization, workspace, monkeypatch, settings):
+    """A signed-in editor with the explainer on, as the Why routes need."""
+    from tfc.capabilities import service
+    from tfc.capabilities.service import CapabilityDecision
+    from tracer.services.why import gate
+    from tracer.tests.test_why_markers import EDITOR, _member, _session
+
+    settings.TOPICS_TAB = settings.TOPICS_LIVE = True
+    monkeypatch.setattr(service, "_configured", True)
+    monkeypatch.setattr(
+        service,
+        "check",
+        lambda feature_id, **_: CapabilityDecision(allowed=True, feature_id=feature_id),
+    )
+    monkeypatch.setattr(gate, "why_enabled", lambda request: True)
+    return _session(_member(organization, workspace, **EDITOR), organization, workspace)
+
+
+def measured(tone):
+    """The Tone explanation, its verdict the eval's own change to v4."""
+    event = {
+        "id": "eval:tone4",
+        "kind": "eval",
+        "label": "Tone v4",
+        "at": ONSET.isoformat(),
+        "diff": {
+            "config_id": str(tone.config.id),
+            "old_version_id": str(tone.v3.id),
+            "new_version_id": str(tone.v4.id),
+            "version": 4,
+            "old_version": 3,
+        },
+    }
+    WhyExplanation.no_workspace_objects.filter(id=tone.explanation.id).update(
+        result={
+            **tone.explanation.result,
+            "family": "measurement",
+            "cause_event_id": "eval:tone4",
+            "events": [event],
+        }
+    )
+    tone.explanation.refresh_from_db()
+    return tone.explanation
+
+
+@pytest.mark.django_db
+def test_the_api_quotes_first_then_starts_once_the_rows_are_confirmed(
+    tone, billed, started, why_editor, monkeypatch
+):
+    explanation = measured(tone)
+    monkeypatch.setattr(events, "connected_rows", reads(row_ids(30), row_ids(20, "a")))
+    asked = why_editor.post(
+        "/tracer/why/rescore/", {"explanation_id": str(explanation.id)}, format="json"
+    )
+    # The first ask starts nothing: the estimate comes back to confirm.
+    assert asked.status_code == 409, asked.content
+    body = asked.json()
+    assert body["code"] == "confirm_required"
+    assert body["result"]["quote"]["rows"] == {"before": 30, "after": 20}
+    assert body["result"]["quote"]["answers"] == 100
+    assert (body["result"]["old"], body["result"]["new"]) == ("Tone v3", "Tone v4")
+    assert WhyRescore.no_workspace_objects.count() == 0
+    made = why_editor.post(
+        "/tracer/why/rescore/",
+        {"explanation_id": str(explanation.id), "confirmed_rows": 50},
+        format="json",
+    )
+    assert made.status_code == 201, made.content
+    result = made.json()["result"]
+    assert result["status"] == RUNNING
+    assert result["rows"] == {"before": 30, "after": 20}
+    assert WhyRescore.no_workspace_objects.count() == 1
+    # The explanation's detail reads it back.
+    detail = why_editor.get(f"/tracer/why/explanations/{explanation.id}/")
+    assert detail.status_code == 200, detail.content
+    assert detail.json()["result"]["rescore"]["id"] == result["id"]
+
+
+@pytest.mark.django_db
+def test_the_api_refuses_an_explanation_that_is_not_an_eval_change(
+    tone, billed, started, why_editor
+):
+    asked = why_editor.post(
+        "/tracer/why/rescore/",
+        {"explanation_id": str(tone.explanation.id)},
+        format="json",
+    )
+    assert asked.status_code == 409, asked.content
+    assert asked.json()["code"] == rescore.NOT_AN_EVAL
+    assert WhyRescore.no_workspace_objects.count() == 0
