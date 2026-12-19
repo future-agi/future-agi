@@ -13,6 +13,12 @@ const access = vi.hoisted(() => ({ write: false }));
 vi.mock("src/sections/projects/runPermission", () => ({
   useCanStartRuns: () => access.write,
 }));
+// Over time reads the changes marked as expected; none here (the grid's
+// own tests cover them).
+vi.mock("src/sections/topics/why/releaseMarkers", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useExpectedMarks: () => [],
+}));
 afterEach(() => {
   access.write = false;
 });
