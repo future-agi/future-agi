@@ -791,6 +791,7 @@ describe("alsoMovedOf", () => {
         label: "Error rate",
         withoutText: "1.2%",
         withText: "4.3%",
+        deltaText: "+3.1 points",
         same: false,
       },
       {
@@ -798,8 +799,34 @@ describe("alsoMovedOf", () => {
         label: "Cost per trace",
         withoutText: "$0.042",
         withText: "$0.042",
+        deltaText: "no change",
         same: true,
       },
+    ]);
+  });
+
+  it("says how far each measure moved in one number", () => {
+    const rows = [
+      // A rate moves in points, with one decimal however its sides read.
+      { metric: "a", label: "A", with: 3.3, without: 2, unit: "%" },
+      { metric: "b", label: "B", with: 41, without: 42, unit: "%" },
+      { metric: "c", label: "C", with: 1.24, without: 1.21, unit: "%" },
+      // Any other unit moves by its share of the value without the change.
+      { metric: "d", label: "D", with: 0.0004, without: 0.0001, unit: "USD" },
+      { metric: "e", label: "E", with: 0.051, without: 0.06, unit: "USD" },
+      { metric: "f", label: "F", with: 1150, without: 1000, unit: "ms" },
+      // From nothing, it moves by its amount.
+      { metric: "g", label: "G", with: 0.004, without: 0, unit: "USD" },
+    ];
+    const moved = alsoMovedOf(withMeasures(rows), PROMPT_EVENT);
+    expect(moved.map((item) => item.deltaText)).toEqual([
+      "+1.3 points",
+      "−1 point",
+      "+0.03 points",
+      "+300%",
+      "−15%",
+      "+15%",
+      "+$0.004",
     ]);
   });
 

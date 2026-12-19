@@ -2,12 +2,18 @@ import React from "react";
 import PropTypes from "prop-types";
 import { Box, Chip, Stack, Tooltip, Typography } from "@mui/material";
 
-// Other numbers the same change moved: one quiet chip per measure, the
-// sessions without the change → those with it, on the same days. A measure
-// that reads the same on both sides says "no change". Nothing shows when the
-// run compared no other measure.
+// Other numbers the same change moved: one quiet chip per measure with how
+// far it moved ("+3.1 points", "+12%"), and the sessions without the change
+// → those with it, on the same days, in its tooltip. A measure that reads
+// the same on both sides says "no change". Nothing shows when the run
+// compared no other measure.
 
 const TIP = "Without this change → with it, same days";
+
+const chipTip = (item) =>
+  item.same
+    ? `${item.withoutText} with and without this change, same days`
+    : `Without this change ${item.withoutText} → with it ${item.withText}`;
 
 // The design system's focus ring.
 const focusRing = {
@@ -40,19 +46,21 @@ export default function AlsoMoved({ items }) {
       </Tooltip>
       <Stack direction="row" flexWrap="wrap" gap={0.75} role="list">
         {items.map((item) => (
-          <Chip
-            key={item.key}
-            role="listitem"
-            size="small"
-            variant="outlined"
-            data-testid="why-also-moved-chip"
-            label={
-              item.same
-                ? `${item.label} · no change`
-                : `${item.label} ${item.withoutText} → ${item.withText}`
-            }
-            sx={{ fontVariantNumeric: "tabular-nums" }}
-          />
+          <Tooltip key={item.key} title={chipTip(item)} describeChild arrow>
+            <Chip
+              role="listitem"
+              tabIndex={0}
+              size="small"
+              variant="outlined"
+              data-testid="why-also-moved-chip"
+              label={
+                item.same
+                  ? `${item.label} · no change`
+                  : `${item.label} ${item.deltaText}`
+              }
+              sx={{ fontVariantNumeric: "tabular-nums", ...focusRing }}
+            />
+          </Tooltip>
         ))}
       </Stack>
     </Box>
@@ -67,6 +75,7 @@ AlsoMoved.propTypes = {
       label: PropTypes.string.isRequired,
       withoutText: PropTypes.string.isRequired,
       withText: PropTypes.string.isRequired,
+      deltaText: PropTypes.string,
       same: PropTypes.bool,
     }),
   ),

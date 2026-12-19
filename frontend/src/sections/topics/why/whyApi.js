@@ -1969,10 +1969,28 @@ export function promptDiffTitle(event, restore = null) {
   return versions ? `${names} (${versions})` : names;
 }
 
+// How far a measure moved with a change, in one number: points for a rate
+// ("+3.1 points"), else the share it moved by ("+12%", "−4%"), each with
+// the decimals its first digit needs. A measure that read 0 without the
+// change moved by its amount ("+$0.004").
+function movedText(without, withValue, unit) {
+  const gap = withValue - without;
+  const sign = gap < 0 ? "−" : "+";
+  const write = (size) =>
+    trim(size, Math.max(size < 10 ? 1 : 0, leadDigits(size)));
+  if (unit === "%") {
+    const text = write(Math.abs(gap));
+    return `${sign}${text} ${text === "1" ? "point" : "points"}`;
+  }
+  if (without === 0) return `${sign}${formatAmount(gap, unit)}`;
+  return `${sign}${write(Math.abs(gap / without) * 100)}%`;
+}
+
 /**
  * The other measures the run compared for a change on the same days:
- * `{ key, label, withoutText, withText, same }`, each side in its own
- * unit. `same` is from the numbers: two different values are written with
+ * `{ key, label, withoutText, withText, deltaText, same }`, each side in
+ * its own unit and the change between them ("no change" when `same`).
+ * `same` is from the numbers: two different values are written with
  * enough decimals to tell them apart. A measure with a side missing is
  * left out.
  */
@@ -1997,6 +2015,7 @@ export function alsoMovedOf(result, eventId) {
         label: row.label.trim(),
         withoutText,
         withText,
+        deltaText: same ? "no change" : movedText(row.without, row.with, unit),
         same,
       };
     });

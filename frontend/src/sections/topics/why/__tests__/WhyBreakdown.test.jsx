@@ -798,26 +798,33 @@ describe("The cause rows", () => {
     });
   };
 
-  it("shows the other numbers the change moved once opened", () => {
+  it("shows the other numbers the change moved once opened", async () => {
     state.query = loaded(withMeasures(ALSO_MOVED));
     renderPage();
     expect(screen.queryByTestId("why-also-moved")).toBeNull();
     fireEvent.click(toggle());
     const moved = screen.getByTestId("why-also-moved");
     const chips = within(moved).getAllByTestId("why-also-moved-chip");
+    // The chip says how far the measure moved; its tooltip, from what to
+    // what.
     expect(chips.map((chip) => chip.textContent)).toEqual([
-      "Error rate 1.2% → 4.3%",
+      "Error rate +3.1 points",
       "Cost per trace · no change",
     ]);
+    fireEvent.mouseOver(chips[0]);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Without this change 1.2% → with it 4.3%",
+    );
   });
 
   it.each([
-    [0.0001, 0.0004, "Cost per trace $0.0001 → $0.0004"],
+    [0.0001, 0.0004, "+300%", "$0.0001 → with it $0.0004"],
     // Both read "$0" at three decimals, and at four, where they first read
     // apart, one of them is still "$0".
-    [0.000049, 0.000051, "Cost per trace $0.000049 → $0.000051"],
-    [1e-7, 4e-7, "Cost per trace $0.0000001 → $0.0000004"],
-  ])("writes costs of %s and %s apart, never as no change", (was, is, text) => {
+    [0.000049, 0.000051, "+4.1%", "$0.000049 → with it $0.000051"],
+    [1e-7, 4e-7, "+300%", "$0.0000001 → with it $0.0000004"],
+    // Never "no change": the chip and its tooltip read the costs apart.
+  ])("writes costs %s and %s apart", async (was, is, moved, levels) => {
     state.query = loaded(
       withMeasures([
         {
@@ -834,8 +841,14 @@ describe("The cause rows", () => {
     const chips = within(screen.getByTestId("why-also-moved")).getAllByTestId(
       "why-also-moved-chip",
     );
-    expect(chips.map((chip) => chip.textContent)).toEqual([text]);
+    expect(chips.map((chip) => chip.textContent)).toEqual([
+      `Cost per trace ${moved}`,
+    ]);
     expect(wordsIn(chips[0])).toBeLessThanOrEqual(6);
+    fireEvent.mouseOver(chips[0]);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      `Without this change ${levels}`,
+    );
   });
 
   it("says what the chips compare in the heading's tooltip", async () => {
