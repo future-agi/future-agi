@@ -372,7 +372,6 @@ def check_i11(org: Any, gateway_state: dict[str, Any] | None) -> InvariantResult
         )
         lag_ms = _outbox_lag_ms(gateway_state)
         spent = _gateway_int(gateway_state, "spent_micros")
-        s_in_flight = _sums(org)
         outbox_failures: list[str] = []
         if lag_ms is not None and lag_ms > max_lag_ms:
             outbox_failures.append(
@@ -382,11 +381,13 @@ def check_i11(org: Any, gateway_state: dict[str, Any] | None) -> InvariantResult
             outbox_failures.append(
                 f"gateway outbox backlog exceeded: pending={pending} > {max_pending}"
             )
-        if spent is not None and (spent - s_in_flight["S"]) > max_delta:
-            outbox_failures.append(
-                f"unsettled spend delta {spent - s_in_flight['S']} exceeds tolerance"
-                f" {max_delta} (pending={pending})"
-            )
+        if spent is not None:
+            s_in_flight = _sums(org)
+            if (spent - s_in_flight["S"]) > max_delta:
+                outbox_failures.append(
+                    f"unsettled spend delta {spent - s_in_flight['S']} exceeds tolerance"
+                    f" {max_delta} (pending={pending})"
+                )
         if outbox_failures:
             logger.error(
                 "reconcile_outbox_stuck",

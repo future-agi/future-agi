@@ -64,6 +64,7 @@ import re
 import time
 import uuid
 from dataclasses import asdict, dataclass
+from urllib.parse import urlsplit
 
 import redis
 import structlog
@@ -272,17 +273,37 @@ class BillingRedisEvictableError(BillingRedisConfigError):
     """Raised when the billing Redis uses an evicting maxmemory-policy."""
 
 
+def _normalized_redis_target(url: str) -> tuple[str, str, int, str]:
+    """Normalize a Redis URL to (scheme, host, port, db) for equivalence checks."""
+    parsed = urlsplit(url.strip())
+    scheme = parsed.scheme.lower()
+    if scheme == "unix":
+        return (scheme, "", 0, parsed.path)
+    host = (parsed.hostname or "").lower()
+    port = parsed.port or (6379 if scheme in ("redis", "rediss") else 0)
+    db = parsed.path.strip("/") or "0"
+    return (scheme, host, port, db)
+
+
 def billing_redis_url() -> str:
-    """Return the dedicated billing Redis URL or refuse to start."""
+    """Return the dedicated billing Redis URL, or fall back during rollout."""
     url = (getattr(settings, "AGENTCC_BILLING_REDIS_URL", "") or "").strip()
-    if not url:
-        logger.error("managed_settlement_billing_redis_unconfigured")
-        raise BillingRedisConfigError(
-            "AGENTCC_BILLING_REDIS_URL must be configured for managed settlement."
-        )
     shared = (getattr(settings, "REDIS_URL", "") or "").strip()
+    required = bool(getattr(settings, "AGENTCC_BILLING_REDIS_REQUIRED", False))
+    if not url:
+        if required or not shared:
+            logger.error("managed_settlement_billing_redis_unconfigured")
+            raise BillingRedisConfigError(
+                "AGENTCC_BILLING_REDIS_URL must be configured for managed settlement."
+            )
+        logger.error("managed_settlement_billing_redis_unconfigured_fallback")
+        return shared
     allow_shared = bool(getattr(settings, "AGENTCC_BILLING_REDIS_ALLOW_SHARED", False))
-    if shared and url == shared and not allow_shared:
+    if (
+        shared
+        and _normalized_redis_target(url) == _normalized_redis_target(shared)
+        and not allow_shared
+    ):
         logger.error("managed_settlement_billing_redis_shared")
         raise BillingRedisConfigError(
             "AGENTCC_BILLING_REDIS_URL must not point to Django's shared REDIS_URL."

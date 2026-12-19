@@ -17,6 +17,7 @@ from ee.usage.services import reconcile
 @pytest.mark.unit
 @override_settings(
     AGENTCC_BILLING_REDIS_URL="",
+    AGENTCC_BILLING_REDIS_REQUIRED=True,
     REDIS_URL="redis://localhost:6379/0",
 )
 def test_billing_redis_url_refuses_when_unset() -> None:
@@ -185,3 +186,74 @@ def test_check_i11_allows_small_fresh_in_flight_outbox_without_false_alarm() -> 
 
     assert res.ok is True
     assert res.failures == ()
+
+
+@pytest.mark.unit
+@override_settings(
+    AGENTCC_BILLING_REDIS_URL="",
+    AGENTCC_BILLING_REDIS_REQUIRED=False,
+    REDIS_URL="redis://localhost:6379/0",
+)
+def test_billing_redis_url_falls_back_with_error_log_during_rollout() -> None:
+    with capture_logs() as logs:
+        url = ms.billing_redis_url()
+
+    assert url == "redis://localhost:6379/0"
+    assert any(
+        r["event"] == "managed_settlement_billing_redis_unconfigured_fallback"
+        and r["log_level"] == "error"
+        for r in logs
+    )
+
+
+@pytest.mark.unit
+@override_settings(
+    AGENTCC_BILLING_REDIS_URL="redis://localhost:6379",
+    REDIS_URL="redis://localhost:6379/0",
+    AGENTCC_BILLING_REDIS_ALLOW_SHARED=False,
+)
+def test_billing_redis_url_refuses_equivalent_shared_url_variants() -> None:
+    with (
+        capture_logs() as logs,
+        pytest.raises(ms.BillingRedisConfigError, match="REDIS_URL"),
+    ):
+        ms.billing_redis_url()
+
+    assert any(
+        r["event"] == "managed_settlement_billing_redis_shared"
+        and r["log_level"] == "error"
+        for r in logs
+    )
+
+
+@pytest.mark.unit
+@override_settings(
+    AGENTCC_BILLING_REDIS_URL="redis://localhost:6379/0",
+    REDIS_URL="redis://localhost:6379/0",
+    AGENTCC_BILLING_REDIS_ALLOW_SHARED=True,
+)
+def test_billing_redis_url_allows_shared_when_explicitly_opted_in() -> None:
+    assert ms.billing_redis_url() == "redis://localhost:6379/0"
+
+
+@pytest.mark.unit
+def test_check_i11_alarms_when_outbox_pending_exceeds_backlog_limit() -> None:
+    org, account = _fake_org_and_account()
+    gateway_state = {
+        "outbox_pending": 150,
+        "outbox_oldest_age_ms": 1_000,
+    }
+    with (
+        patch("ee.usage.services.reconcile._account", return_value=account),
+        patch("ee.usage.services.reconcile._sums") as mock_sums,
+        capture_logs() as logs,
+    ):
+        res = reconcile.check_i11(org, gateway_state)
+
+    mock_sums.assert_not_called()
+    assert res.ok is False
+    assert any("backlog exceeded: pending=150 > 100" in f for f in res.failures)
+    assert any(
+        r["event"] == "reconcile_outbox_stuck" and r["log_level"] == "error"
+        for r in logs
+    )
