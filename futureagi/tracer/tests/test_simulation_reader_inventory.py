@@ -1946,9 +1946,10 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             NO_SPAN_TABLE,
             why=(
                 "rewrites a statement's large id lists to read a one-column table "
-                "sent with that statement; it reads no table of its own"
+                "sent with that statement (named from TABLE_PREFIX); it reads no "
+                "table of its own"
             ),
-            table="the statement's external id table (_ext_ids_<name>)",
+            table="_ext_ids_",
         ),
     },
     "tracer.services.clickhouse.v2.query_builders.columns": {

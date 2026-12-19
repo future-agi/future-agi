@@ -713,12 +713,12 @@ def test_a_release_splits_traces_by_the_release_their_spans_name(ch_runs):
 
 def test_the_speech_read_takes_voice_spans_by_their_keys_alone(ch_runs):
     project = uuid.UUID(int=705)
-    # Wide spans with no voice attribute: their values alone total 32 MiB.
+    # Wide spans with no voice attribute: their values alone total 8 MiB.
     ch_runs.execute(
         "INSERT INTO spans (project_id, observation_type, start_time, trace_id, id, "
         "attrs_string) "
         "SELECT toUUID(%(project)s), 'llm', %(at)s, toString(number), 'a', "
-        "map('description', repeat('x', 2048)) FROM numbers(16384)",
+        "map('description', repeat('x', 2048)) FROM numbers(4096)",
         {"project": str(project), "at": H0},
     )
     voice = []
@@ -735,6 +735,6 @@ def test_the_speech_read_takes_voice_spans_by_their_keys_alone(ch_runs):
     )
     query, params = why_events.speech_ramp_query(project, *WINDOW)
     # The keys find the calls first: the wide values are never read.
-    rows = run(ch_runs, (query, {**params, "read_bytes": 8 * 1024**2}))
+    rows = run(ch_runs, (query, {**params, "read_bytes": 2 * 1024**2}))
     found = sorted((row["stt"], row["stt_provider"], row["n"]) for row in rows)
     assert found == [("nova-3", "deepgram", 3), ("nova-3-medical", "deepgram", 2)]

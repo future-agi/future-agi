@@ -1241,8 +1241,8 @@ def decide(explanation_id: str) -> None:
     scoped = bool(scope_filters(explanation.request))
     scoped = scoped or explanation.request["metric"].get("type") == topic_series.TYPE
     found = _explained(explanation, result)
-    if found["verdict"]["kind"] == explain.MIX:
-        _link_topic_steps(explanation, found["waterfall"])
+    if (found.get("verdict") or {}).get("kind") == explain.MIX:
+        _link_topic_steps(explanation, found.get("waterfall") or [])
     compare = explanation.request.get("compare")
     if compare:
         change = result.get("change") or {}
