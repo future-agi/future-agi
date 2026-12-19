@@ -2523,6 +2523,7 @@ import type {
   TopicSetupPreviewRequestApi,
   TopicSetupPreviewStartedResponseApi,
   TopicSetupPreviewV2ResponseApi,
+  TopicSimulationsResponseApi,
   TopicSplitRequestApi,
   TopicSplitResponseApi,
   TopicTrackV2RequestApi,
@@ -2701,6 +2702,7 @@ import type {
   TracerTopicsReadParams,
   TracerTopicsReviewListParams,
   TracerTopicsSessionsListParams,
+  TracerTopicsSimulationsListParams,
   TracerTopicsTrackListParams,
   TracerTopicsTranscriptListParams,
   TracerTopicsUnitsListParams,
@@ -152642,6 +152644,99 @@ export const tracerTopicsSetupPreviewRead = async (
 ): Promise<tracerTopicsSetupPreviewReadResponse> => {
   return apiMutator<tracerTopicsSetupPreviewReadResponse>(
     getTracerTopicsSetupPreviewReadUrl(previewId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type tracerTopicsSimulationsListResponse200 = {
+  data: TopicSimulationsResponseApi;
+  status: 200;
+};
+
+export type tracerTopicsSimulationsListResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type tracerTopicsSimulationsListResponse402 = {
+  data: ApiErrorResponseApi;
+  status: 402;
+};
+
+export type tracerTopicsSimulationsListResponse403 = {
+  data: ApiErrorResponseApi;
+  status: 403;
+};
+
+export type tracerTopicsSimulationsListResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type tracerTopicsSimulationsListResponse409 = {
+  data: ApiErrorResponseApi;
+  status: 409;
+};
+
+export type tracerTopicsSimulationsListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 402 | 403 | 404 | 409>;
+};
+
+export type tracerTopicsSimulationsListResponseSuccess =
+  tracerTopicsSimulationsListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type tracerTopicsSimulationsListResponseError = (
+  | tracerTopicsSimulationsListResponse400
+  | tracerTopicsSimulationsListResponse402
+  | tracerTopicsSimulationsListResponse403
+  | tracerTopicsSimulationsListResponse404
+  | tracerTopicsSimulationsListResponse409
+  | tracerTopicsSimulationsListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type tracerTopicsSimulationsListResponse =
+  | tracerTopicsSimulationsListResponseSuccess
+  | tracerTopicsSimulationsListResponseError;
+
+export const getTracerTopicsSimulationsListUrl = (
+  params: TracerTopicsSimulationsListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/tracer/topics/simulations/?${stringifiedParams}`
+    : `/tracer/topics/simulations/`;
+};
+
+/**
+ * Each topic's newest Simulate run with a winning change: its cases'
+pass rate with the fix and before it.
+ */
+export const tracerTopicsSimulationsList = async (
+  params: TracerTopicsSimulationsListParams,
+  options?: RequestInit,
+): Promise<tracerTopicsSimulationsListResponse> => {
+  return apiMutator<tracerTopicsSimulationsListResponse>(
+    getTracerTopicsSimulationsListUrl(params),
     {
       ...options,
       method: "GET",

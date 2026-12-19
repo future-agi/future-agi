@@ -137513,6 +137513,80 @@
                 }
             ]
         },
+        "/tracer/topics/simulations/": {
+            "get": {
+                "operationId": "tracer_topics_simulations_list",
+                "description": "Each topic's newest Simulate run with a winning change: its cases'\npass rate with the fix and before it.",
+                "parameters": [
+                    {
+                        "name": "project_id",
+                        "in": "query",
+                        "required": true,
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    {
+                        "name": "lens",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "default": "want",
+                        "maxLength": 64,
+                        "minLength": 1
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/TopicSimulationsResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "tracer"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
         "/tracer/topics/split-suggest/": {
             "post": {
                 "operationId": "tracer_topics_split-suggest_create",
@@ -332187,8 +332261,7 @@
         },
         "InsightCompareGroup": {
             "required": [
-                "label",
-                "window"
+                "label"
             ],
             "type": "object",
             "properties": {
@@ -332196,6 +332269,39 @@
                     "title": "Label",
                     "type": "string",
                     "maxLength": 80,
+                    "minLength": 1
+                },
+                "window": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "maxLength": 64,
+                        "minLength": 1
+                    },
+                    "maxItems": 2,
+                    "minItems": 2
+                }
+            }
+        },
+        "InsightCompareSplit": {
+            "required": [
+                "lane",
+                "value"
+            ],
+            "type": "object",
+            "properties": {
+                "lane": {
+                    "title": "Lane",
+                    "type": "string",
+                    "enum": [
+                        "prompt",
+                        "model"
+                    ]
+                },
+                "value": {
+                    "title": "Value",
+                    "type": "string",
+                    "maxLength": 255,
                     "minLength": 1
                 },
                 "window": {
@@ -332222,6 +332328,9 @@
                 },
                 "b": {
                     "$ref": "#/definitions/InsightCompareGroup"
+                },
+                "split": {
+                    "$ref": "#/definitions/InsightCompareSplit"
                 }
             }
         },
@@ -350326,6 +350435,30 @@
                 }
             }
         },
+        "OverviewTopicSilent": {
+            "required": [
+                "signal",
+                "rate",
+                "project_rate"
+            ],
+            "type": "object",
+            "properties": {
+                "signal": {
+                    "title": "Signal",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "rate": {
+                    "title": "Rate",
+                    "type": "number"
+                },
+                "project_rate": {
+                    "title": "Project rate",
+                    "type": "number"
+                }
+            },
+            "x-nullable": true
+        },
         "OverviewTopicSorting": {
             "required": [
                 "done",
@@ -350442,6 +350575,9 @@
                         "minLength": 1
                     },
                     "maxItems": 2
+                },
+                "silent": {
+                    "$ref": "#/definitions/OverviewTopicSilent"
                 },
                 "has_children": {
                     "title": "Has children",
@@ -351485,6 +351621,93 @@
                 },
                 "result": {
                     "$ref": "#/definitions/TopicSetupPreviewV2"
+                }
+            }
+        },
+        "TopicSimulation": {
+            "required": [
+                "topic_id",
+                "with_fix",
+                "was",
+                "cases",
+                "finished_at",
+                "fix_run_id",
+                "environment_id"
+            ],
+            "type": "object",
+            "properties": {
+                "topic_id": {
+                    "title": "Topic id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "with_fix": {
+                    "title": "With fix",
+                    "type": "number",
+                    "maximum": 1,
+                    "minimum": 0
+                },
+                "was": {
+                    "title": "Was",
+                    "type": "number",
+                    "maximum": 1,
+                    "minimum": 0
+                },
+                "cases": {
+                    "title": "Cases",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "finished_at": {
+                    "title": "Finished at",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "fix_run_id": {
+                    "title": "Fix run id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "environment_id": {
+                    "title": "Environment id",
+                    "type": "string",
+                    "format": "uuid"
+                }
+            }
+        },
+        "TopicSimulations": {
+            "required": [
+                "lens",
+                "results"
+            ],
+            "type": "object",
+            "properties": {
+                "lens": {
+                    "title": "Lens",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "results": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/TopicSimulation"
+                    }
+                }
+            }
+        },
+        "TopicSimulationsResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/TopicSimulations"
                 }
             }
         },

@@ -66809,12 +66809,35 @@ export interface InsightCompareGroupApi {
    * @minItems 2
    * @maxItems 2
    */
-  window: string[];
+  window?: string[];
+}
+
+export type InsightCompareSplitApiLane =
+  (typeof InsightCompareSplitApiLane)[keyof typeof InsightCompareSplitApiLane];
+
+export const InsightCompareSplitApiLane = {
+  prompt: "prompt",
+  model: "model",
+} as const;
+
+export interface InsightCompareSplitApi {
+  lane: InsightCompareSplitApiLane;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  value: string;
+  /**
+   * @minItems 2
+   * @maxItems 2
+   */
+  window?: string[];
 }
 
 export interface InsightCompareApi {
   a: InsightCompareGroupApi;
   b: InsightCompareGroupApi;
+  split?: InsightCompareSplitApi;
 }
 
 export type InsightScopeApiFiltersItem = { [key: string]: unknown };
@@ -74423,6 +74446,13 @@ export interface TopicSparkPointApi {
   value: number;
 }
 
+export interface OverviewTopicSilentApi {
+  /** @minLength 1 */
+  signal: string;
+  rate: number;
+  project_rate: number;
+}
+
 export interface OverviewTopicSortingApi {
   done: number;
   total: number;
@@ -74452,6 +74482,7 @@ export interface TopicRowApi {
   sparkline: TopicSparkPointApi[];
   /** @maxItems 2 */
   chips: string[];
+  silent?: OverviewTopicSilentApi;
   has_children: boolean;
   position: number;
   sorting: OverviewTopicSortingApi;
@@ -74816,6 +74847,35 @@ export interface TopicSetupPreviewV2Api {
 export interface TopicSetupPreviewV2ResponseApi {
   status?: boolean;
   result: TopicSetupPreviewV2Api;
+}
+
+export interface TopicSimulationApi {
+  topic_id: string;
+  /**
+   * @minimum 0
+   * @maximum 1
+   */
+  with_fix: number;
+  /**
+   * @minimum 0
+   * @maximum 1
+   */
+  was: number;
+  cases: number;
+  finished_at: string;
+  fix_run_id: string;
+  environment_id: string;
+}
+
+export interface TopicSimulationsApi {
+  /** @minLength 1 */
+  lens: string;
+  results: TopicSimulationApi[];
+}
+
+export interface TopicSimulationsResponseApi {
+  status?: boolean;
+  result: TopicSimulationsApi;
 }
 
 export interface ToolsTopicSplitSuggestRequestApi {
@@ -93514,6 +93574,15 @@ export type TracerTopicsRateListParams = {
 };
 
 export type TracerTopicsReviewListParams = {
+  project_id: string;
+  /**
+   * @minLength 1
+   * @maxLength 64
+   */
+  lens?: string;
+};
+
+export type TracerTopicsSimulationsListParams = {
   project_id: string;
   /**
    * @minLength 1
