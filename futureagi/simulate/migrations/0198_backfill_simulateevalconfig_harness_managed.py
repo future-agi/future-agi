@@ -17,12 +17,6 @@ rows match). Uses frozen constants and historical models only:
 
 Reverse is a no-op so rolling back this backfill does not clear live writes from
 running pods.
-
-Note: Add the ``UPDATE_SAFETY`` declaration (``schema_version: 1``,
-``risk_classes: ["data_migration"]``, tables ``postgres:simulate_call_execution``,
-``postgres:simulate_eval_config``, ``postgres:simulate_hosted_harness_job``,
-``postgres:simulate_test_execution``, ``large_volume_rehearsal: True``, reviewer
-login, and PR review comment URL) after the draft PR review comment exists.
 """
 
 import uuid
@@ -112,6 +106,7 @@ def backfill_harness_managed_eval_configs(apps, schema_editor) -> None:
                     run_test_id__in={row.run_test_id for row in unmapped_candidates}
                 )
                 .values_list("run_test_id", flat=True)
+                .distinct()
             )
             fallback_candidates.extend(
                 row
@@ -139,6 +134,31 @@ def backfill_harness_managed_eval_configs(apps, schema_editor) -> None:
         "backfill_simulateevalconfig_harness_managed_completed",
         updated=updated_total,
     )
+
+
+UPDATE_SAFETY = {
+    "schema_version": 1,
+    "risk_classes": ["data_migration"],
+    "tables": [
+        "postgres:simulate_call_execution",
+        "postgres:simulate_eval_config",
+        "postgres:simulate_hosted_harness_job",
+        "postgres:simulate_test_execution",
+    ],
+    "mitigation": (
+        "Non-atomic migration (atomic=False) walking SimulateEvalConfig rows "
+        "with harness_managed=False via indexed id__gt keyset pagination in "
+        "500-row batches; opens a short per-batch transaction.atomic() only "
+        "when matched_ids is non-empty, uses an index-bounded EXISTS check on "
+        "CallExecution.eval_outputs for fallback candidates, is strictly "
+        "idempotent on re-run, and uses a no-op reverse to preserve live writes."
+    ),
+    "reviewer": "khushalsonawat",
+    "review": (
+        "https://github.com/future-agi/future-agi/pull/12406#discussion_r4986738564"
+    ),
+    "large_volume_rehearsal": True,
+}
 
 
 class Migration(migrations.Migration):
