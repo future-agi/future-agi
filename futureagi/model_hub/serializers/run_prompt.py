@@ -1,6 +1,7 @@
 import re
 
 import structlog
+from django.db import DatabaseError
 from rest_framework import serializers
 
 from model_hub.constants import (
@@ -547,7 +548,14 @@ class PromptConfigSerializer(serializers.Serializer):
                         is not None
                     ):
                         return True
-                except Exception:
+                except (
+                    AttributeError,
+                    DatabaseError,
+                    ImportError,
+                    LookupError,
+                    TypeError,
+                    ValueError,
+                ):
                     logger.debug(
                         "custom_model_audio_precheck_lookup_skipped",
                         model_name=model_name,
