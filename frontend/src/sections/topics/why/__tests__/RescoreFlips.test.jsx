@@ -89,8 +89,7 @@ describe("The re-score's sign test", () => {
       bucket: "< 1 in 10,000",
       range: 3.677,
       method: "sign",
-      tip:
-        "Sign test: 36 re-scored sessions got worse under Tone v4, 0 better.",
+      tip: "Sign test: 36 re-scored sessions got worse under Tone v4, 0 better.",
     });
     expect(signOdds({ ...RESCORE, odds: null }, "Tone v4")).toBeNull();
     expect(signOdds({ ...RESCORE, flips: null }, "Tone v4")).toBeNull();
