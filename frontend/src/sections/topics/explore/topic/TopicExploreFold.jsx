@@ -2,8 +2,17 @@ import React, { Suspense, lazy, useEffect, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import { Box, Button, Skeleton, Stack } from "@mui/material";
 import Iconify from "src/components/iconify";
+import AddToDashboardButton from "src/sections/insights-hub/AddToDashboardButton";
+import { useLiveRead } from "../live/liveApi";
 import { followIntoView } from "./followIntoView";
+import { pairAxes } from "./topicPageModel";
 import TopicPairGrid from "./TopicPairGrid";
+
+// The views' names, as Dashboards titles them.
+const VIEW_TITLES = {
+  moved: "What moved this week",
+  evals: "Did your evals notice?",
+};
 
 // "› Explore this topic": the Explore views for this topic only, folded to
 // one line under the page. Open, it shows what moved this topic (one step
@@ -41,15 +50,45 @@ export default function TopicExploreFold({
     };
   }, [open, focus]);
   const topicScope = { ...scope, topic_id: topicId };
+  // The grid crosses the Which groups cards' attributes; with fewer than
+  // two, the attributes Split by suggests for this topic fill in.
+  const suggested = useLiveRead(
+    "suggestions",
+    {
+      project_id: scope.project_id,
+      lens: scope.lens,
+      measure: measure.id,
+      start: scope.start,
+      end: scope.end,
+      topic_id: topicId,
+    },
+    open && axes.length < 2,
+  );
+  const gridAxes = pairAxes(axes, suggested.data?.suggested);
   const view = (name) => (
-    <Suspense fallback={<Skeleton variant="rounded" height={200} />}>
-      <LiveInsights
-        scope={topicScope}
-        measure={measure}
-        view={name}
-        onOpen={onOpenTopic}
-      />
-    </Suspense>
+    <Stack gap={0.5}>
+      {/* explore.js:393-394: each view can be added to a dashboard. */}
+      <Stack direction="row" justifyContent="flex-end">
+        <AddToDashboardButton
+          view={`explore:${name}`}
+          projectId={scope.project_id}
+          params={{
+            lens: scope.lens,
+            measure: measure.id,
+            topic_id: topicId,
+          }}
+          title={VIEW_TITLES[name]}
+        />
+      </Stack>
+      <Suspense fallback={<Skeleton variant="rounded" height={200} />}>
+        <LiveInsights
+          scope={topicScope}
+          measure={measure}
+          view={name}
+          onOpen={onOpenTopic}
+        />
+      </Suspense>
+    </Stack>
   );
   return (
     <Stack gap={2} component="section" aria-label="Explore this topic">
@@ -77,11 +116,11 @@ export default function TopicExploreFold({
       {open && (
         <>
           {view("moved")}
-          {axes.length >= 2 && (
+          {gridAxes.length >= 2 && (
             <TopicPairGrid
               scope={scope}
               topicId={topicId}
-              axes={axes.slice(0, 2)}
+              axes={gridAxes}
               units={units}
             />
           )}

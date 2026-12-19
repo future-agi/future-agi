@@ -191,3 +191,21 @@ export const shortId = (id) => {
   const text = String(id ?? "");
   return text.length > 12 ? `${text.slice(0, 8)}…` : text;
 };
+
+/**
+ * The two attributes "One group, or two together?" crosses: the Which
+ * groups cards' first, then the ones Split by suggests for the topic, each
+ * key once. Fewer than two draws no grid.
+ */
+export function pairAxes(axes, suggested) {
+  const out = [];
+  const seen = new Set();
+  for (const item of [...(axes ?? []), ...(suggested ?? [])]) {
+    const key = item?.key;
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    out.push(item);
+    if (out.length === 2) break;
+  }
+  return out;
+}
