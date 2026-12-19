@@ -39,6 +39,8 @@ const state: {
   canEdit: boolean;
   versionsError: boolean;
   lockError: boolean;
+  versionsFetching: boolean;
+  lockFetching: boolean;
   refetchVersions: ReturnType<typeof vi.fn>;
   refetchLock: ReturnType<typeof vi.fn>;
   lockPending: boolean;
@@ -49,6 +51,8 @@ const state: {
   canEdit: true,
   versionsError: false,
   lockError: false,
+  versionsFetching: false,
+  lockFetching: false,
   refetchVersions: vi.fn(),
   refetchLock: vi.fn(),
   lockPending: false,
@@ -79,6 +83,7 @@ vi.mock("src/api/simulate-environments/versions", async () => {
       return {
         data: body ? actual.toVersions(body) : undefined,
         isError: state.versionsError,
+        isFetching: state.versionsFetching,
         refetch: state.refetchVersions,
       };
     }),
@@ -88,6 +93,7 @@ vi.mock("src/api/simulate-environments/versions", async () => {
       return {
         data: body ? actual.lockFromApi(body) : undefined,
         isError: state.lockError,
+        isFetching: state.lockFetching,
         refetch: state.refetchLock,
       };
     }),
@@ -194,6 +200,8 @@ beforeEach(() => {
   state.canEdit = true;
   state.versionsError = false;
   state.lockError = false;
+  state.versionsFetching = false;
+  state.lockFetching = false;
   state.refetchVersions = vi.fn();
   state.refetchLock = vi.fn();
   state.lockPending = false;
@@ -606,13 +614,48 @@ it("shows partial Test coverage without claiming comparable scores, including ol
 });
 
 describe("LockedVersionCard read errors, pending states, and viewer hint", () => {
-  it("shows an error state with Retry when the versions or preview read fails", async () => {
+  it("shows an error state with Retry when the initial versions or preview read fails without data", async () => {
+    state.server = { versions: undefined, preview: undefined };
     state.versionsError = true;
     const user = userEvent.setup();
     render(<LockedVersionCard envId="env-err" />);
 
     expect(screen.getByTestId("locked-version-error")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(state.refetchVersions).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a loading state visible instead of vanishing while retrying after a failed initial load", async () => {
+    state.server = { versions: undefined, preview: undefined };
+    state.versionsError = true;
+    const user = userEvent.setup();
+    const { rerender } = render(<LockedVersionCard envId="env-retry" />);
+
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(state.refetchVersions).toHaveBeenCalledTimes(1);
+
+    state.versionsError = false;
+    state.versionsFetching = true;
+    rerender(<LockedVersionCard envId="env-retry" />);
+
+    const loading = screen.getByTestId("locked-version-loading");
+    expect(loading).toBeInTheDocument();
+    expect(within(loading).getByRole("progressbar")).toBeInTheDocument();
+  });
+
+  it("keeps cached card data and Unlock action visible with an inline refresh-error notice on background refetch failure", async () => {
+    state.server = answer({ lockedVersions: [LOCKED_VERSION] });
+    state.versionsError = true;
+    const user = userEvent.setup();
+    render(<LockedVersionCard envId="env-bg-err" />);
+
+    expect(screen.queryByTestId("locked-version-error")).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /^unlock$/i }),
+    ).toBeInTheDocument();
+    const banner = screen.getByTestId("locked-version-refresh-error");
+    expect(banner).toHaveTextContent(/could not refresh/i);
+    await user.click(within(banner).getByRole("button", { name: "Retry" }));
     expect(state.refetchVersions).toHaveBeenCalledTimes(1);
   });
 

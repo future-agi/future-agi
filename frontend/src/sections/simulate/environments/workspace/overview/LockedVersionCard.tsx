@@ -1,6 +1,13 @@
 import { useState, type ComponentType } from "react";
 import { LoadingButton } from "@mui/lab";
-import { Box, Button, Stack, Tooltip, Typography } from "@mui/material";
+import {
+  Box,
+  Button,
+  CircularProgress,
+  Stack,
+  Tooltip,
+  Typography,
+} from "@mui/material";
 import { enqueueSnackbar } from "notistack";
 import IconifyJs from "src/components/iconify";
 import StatusBadgeJs from "src/components/status-badge";
@@ -105,6 +112,7 @@ interface LockMutation<Variables> {
 const useLockPreview = useLockPreviewJs as unknown as (envId: string) => {
   data?: LockPreview;
   isError?: boolean;
+  isFetching?: boolean;
   refetch?: () => void;
 };
 const useLockVersion = useLockVersionJs as unknown as (
@@ -146,24 +154,35 @@ export default function LockedVersionCard({
   const {
     data,
     isError: versionsError,
+    isFetching: versionsFetching,
     refetch: refetchVersions,
   } = useEnvironmentVersions(envId);
   const {
     data: lock,
     isError: lockError,
+    isFetching: lockFetching,
     refetch: refetchLock,
   } = useLockPreview(envId);
   const { canEdit, canUnlockVersion } = useSimulationAccess();
   const lockVersion = useLockVersion(envId);
   const unlockVersion = useUnlockVersion(envId);
   const [confirm, setConfirm] = useState<Confirm>(null);
+  const [retryingInitialLoad, setRetryingInitialLoad] = useState(false);
   const actionPending = lockVersion.isPending || unlockVersion.isPending;
+  const isRefetching = Boolean(versionsFetching || lockFetching);
+  const handleRetry = () => {
+    if (!data || !lock) setRetryingInitialLoad(true);
+    if (versionsError) refetchVersions?.();
+    if (lockError) refetchLock?.();
+  };
 
   // Public benchmark releases are rendered by BenchmarkReleaseCard instead.
   if (data?.benchmarkRelease?.isLocked) return null;
 
-  // Surface a failed versions or lock-preview read with Retry instead of hiding the card.
-  if (versionsError || lockError) {
+  // Replace the card only when a required initial read failed without cached data.
+  const hasFatalReadError =
+    (Boolean(versionsError) && !data) || (Boolean(lockError) && !lock);
+  if (hasFatalReadError) {
     return (
       <SectionCard
         title="Release lock"
@@ -181,16 +200,38 @@ export default function LockedVersionCard({
           <Typography sx={{ typography: "s2", color: "status.danger.fg" }}>
             Failed to load release versions. Try again to check lock status.
           </Typography>
-          <Button
+          <LoadingButton
             size="small"
             variant="outlined"
-            onClick={() => {
-              if (versionsError) refetchVersions?.();
-              if (lockError) refetchLock?.();
-            }}
+            loading={isRefetching}
+            onClick={handleRetry}
           >
             Retry
-          </Button>
+          </LoadingButton>
+        </Stack>
+      </SectionCard>
+    );
+  }
+
+  // Keep a loading state visible while retrying after a failed first load.
+  if ((!data || !lock) && retryingInitialLoad && isRefetching) {
+    return (
+      <SectionCard
+        title="Release lock"
+        subtitle="Loading version lock status."
+        sx={{ mb: 3 }}
+      >
+        <Stack
+          direction="row"
+          alignItems="center"
+          spacing={1}
+          data-testid="locked-version-loading"
+          sx={{ px: 1.5, py: 1.25 }}
+        >
+          <CircularProgress size={16} />
+          <Typography sx={{ typography: "s2", color: "text.secondary" }}>
+            Loading release versions...
+          </Typography>
         </Stack>
       </SectionCard>
     );
@@ -198,6 +239,8 @@ export default function LockedVersionCard({
 
   // Shown once both reads answer, so no state stands in for the other's.
   if (!data || !lock) return null;
+
+  const hasRefreshError = Boolean(versionsError || lockError);
 
   const lockedVersions: LockedVersion[] = data.lockedVersions;
   const { defaults } = data;
@@ -308,6 +351,34 @@ export default function LockedVersionCard({
       >
         {versionLine(defaults)}
       </Typography>
+      {hasRefreshError && (
+        <Stack
+          direction="row"
+          alignItems="center"
+          justifyContent="space-between"
+          spacing={1.5}
+          data-testid="locked-version-refresh-error"
+          sx={{
+            px: 1.5,
+            py: 0.75,
+            borderBottom: "1px solid",
+            borderColor: "divider",
+            bgcolor: "status.danger.bg",
+          }}
+        >
+          <Typography sx={{ typography: "s3", color: "status.danger.fg" }}>
+            Could not refresh release lock status.
+          </Typography>
+          <LoadingButton
+            size="small"
+            variant="outlined"
+            loading={isRefetching}
+            onClick={handleRetry}
+          >
+            Retry
+          </LoadingButton>
+        </Stack>
+      )}
       {comparison && (
         <Stack
           direction="row"
