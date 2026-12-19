@@ -109,6 +109,7 @@ import {
   CANONICAL_RUN_CATALOG_UNAVAILABLE_MESSAGE,
   fetchExperimentDetail,
   isDatasetRunsCatalogFallback,
+  isEmptyInlineRunCatalog,
   readEnvelope,
 } from "src/api/develop/runs";
 import ExperimentDataView from "src/sections/experiment-detail/ExperimentData/ExperimentDataView";
@@ -308,6 +309,38 @@ describe("fetchExperimentDetail run-catalog fallback for dev V2 responses", () =
       }
       throw new Error(`Unexpected GET ${url}`);
     });
+
+    renderWithQuery(<ExperimentDataView />);
+
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("classic-experiment-data-view"),
+      ).toBeInTheDocument();
+    });
+    expect(
+      screen.getByRole("button", { name: /^Add evaluations$/i }),
+    ).toBeVisible();
+    expect(
+      screen.queryByTestId("dsx-run-results-view"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("ExperimentDataView falls back to ClassicExperimentDataView when experiments/v2/<id>/ returns an empty inline catalog", async () => {
+    axiosGet.mockImplementation(async (url) => {
+      if (url === `/model-hub/experiments/v2/${EXP_ID}/`) {
+        return devExperimentDetailResponse({
+          runs: [],
+          runs_total: 0,
+          runs_has_more: false,
+          runs_next: null,
+        });
+      }
+      throw new Error(`Unexpected GET ${url}`);
+    });
+
+    const result = readEnvelope(await fetchExperimentDetail(EXP_ID));
+    expect(isDatasetRunsCatalogFallback(result)).toBe(false);
+    expect(isEmptyInlineRunCatalog(result)).toBe(true);
 
     renderWithQuery(<ExperimentDataView />);
 

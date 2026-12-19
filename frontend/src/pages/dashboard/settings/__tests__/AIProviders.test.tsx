@@ -333,14 +333,15 @@ describe("AI Providers rejected key banner", () => {
   });
 });
 
-describe("AI Providers says where calls on these keys go", () => {
-  it("tells the user gateway logs, budgets and guardrails do not cover them", async () => {
+describe("AI Providers routes platform calls through the AI Gateway", () => {
+  it("does not show the retired direct-call bypass disclosure", async () => {
     renderAt("/providers");
+    await screen.findByText("OpenAI");
     expect(
-      await screen.findByText(
+      screen.queryByText(
         /call the provider directly with these keys, so AI Gateway logs, budgets and guardrails do not apply/,
       ),
-    ).toBeInTheDocument();
+    ).toBeNull();
   });
 });
 

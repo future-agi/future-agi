@@ -1701,6 +1701,17 @@ def failure_diagnostics(exc, executor=None, *, completed_rows=0):
         result['command'] = dict(executable=exc.command_name, exit_code=exc.returncode,
                                  **{key: value for key, value in (('phase', exc.phase), ('location', exc.location))
                                     if value})
+    milestone_outcome = getattr(executor, 'milestone_outcome', None)
+    if type(milestone_outcome) is dict:
+        result['milestone_outcome'] = milestone_outcome
+        nested = milestone_outcome.get('failure')
+        if type(nested) is dict:
+            nested_code = nested.get('refusal_code')
+            if code == reason and isinstance(nested_code, str) and re.fullmatch(r'[a-z_]{1,80}', nested_code):
+                result['refusal_code'] = nested_code
+            nested_stage = nested.get('stage')
+            if isinstance(nested_stage, str) and nested_stage:
+                result['stage'] = nested_stage[:128]
     if reason == 'shipping_executor_unavailable':
         # A fixed integration checklist, not external success data or waivers.
         result['missing_executor_requirements'] = list(EXECUTOR_REQUIREMENTS)
@@ -1904,6 +1915,7 @@ class QualificationSession:
         self.milestone_sha256 = sha(read_bytes(ROOT / 'scripts/update_rehearsal_milestone.py', MAX_EVIDENCE_BYTES))
         self.harness_sha256 = sha(read_bytes(ROOT / 'deploy/tests/update_e2e/real_automatic.py', MAX_EVIDENCE_BYTES))
         self.executor = self.binding = self.scope = self.reference = None
+        self.milestone_outcome = None
         self.shipping_executor_available = False
         if not output_exists:
             output.mkdir(mode=0o700)
@@ -1957,6 +1969,9 @@ class QualificationSession:
         result = dict(shipping_executor_available=self.shipping_executor_available,
                       stage_sink_connected=self.executor is not None,
                       measurements_captured=self.binding is not None)
+        milestone_outcome = getattr(self, 'milestone_outcome', None)
+        if milestone_outcome is not None:
+            result['milestone_outcome'] = milestone_outcome
         if self.executor is not None and callable(getattr(self.executor, 'diagnostics', None)):
             result['product'] = self.executor.diagnostics()
         return result
@@ -2022,8 +2037,10 @@ def produce_product(target, rows, workspace, output, *, run_id, docker_context, 
         args.registry, args.budgets, args.deadline = registry, budgets, deadline
         code = module.run_milestone(selected, args)
         need(type(code) is int, 'invalid milestone exit status')
+        milestone = _milestone_outcome(args.out)
+        session.milestone_outcome = milestone
         if code != 0:
-            raise ManualRelease('suite_failed')
+            raise ManualRelease(_milestone_failure_reason(milestone))
         session.validate_finished()
         sessions.append(session)
         progress['completed_rows'] = len(sessions)
@@ -2209,6 +2226,17 @@ def _milestone_outcome(directory):
     return result
 
 
+def _milestone_failure_reason(outcome):
+    """Preserve a closed MANUAL_REASONS refusal reported by the dispatched milestone."""
+    if type(outcome) is dict:
+        failure = outcome.get('failure')
+        if type(failure) is dict:
+            reason = failure.get('reason')
+            if reason in MANUAL_REASONS:
+                return reason
+    return 'suite_failed'
+
+
 def qualify(argv):
     """Single native pair, with a nonzero failure exit even for notify-only rows."""
     module = importlib.import_module('scripts.update_rehearsal_milestone')
@@ -2312,8 +2340,9 @@ def qualify(argv):
         code = module.run_milestone(selected, milestone_args)
         need(type(code) is int, 'invalid milestone exit status')
         milestone = _milestone_outcome(milestone_args.out)
+        session.milestone_outcome = milestone
         if code != 0:
-            raise ManualRelease('suite_failed')
+            raise ManualRelease(_milestone_failure_reason(milestone))
         session.finish()
         envelope = decode_document(read_bytes(output / 'evidence.json', MAX_EVIDENCE_BYTES), MAX_EVIDENCE_BYTES)
         equal(len(envelope['rows']), 1, 'single-pair row count differs')

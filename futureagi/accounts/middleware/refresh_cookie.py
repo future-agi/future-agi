@@ -283,7 +283,8 @@ def _set_refresh_cookie(
     )
 
 
-def _clear_refresh_cookie(request: HttpRequest, response: HttpResponse) -> None:
+def clear_refresh_cookie(request: HttpRequest, response: HttpResponse) -> None:
+    """Delete ``fi_refresh`` with the options it was set with."""
     samesite, domain, path = _cookie_options(request)
     response.delete_cookie(
         REFRESH_COOKIE_NAME, path=path, domain=domain, samesite=samesite
@@ -340,7 +341,7 @@ class RefreshTokenCookieMiddleware:
         response = self.get_response(request)
 
         if path == LOGOUT_PATH:
-            _clear_refresh_cookie(request, response)
+            clear_refresh_cookie(request, response)
             return response
         if not 200 <= response.status_code < 300:
             return response

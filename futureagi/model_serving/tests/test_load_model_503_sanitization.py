@@ -30,6 +30,7 @@ def _load_serving_modules():
         config_pkg = types.ModuleType("app.config")
         settings_mod = types.ModuleType("app.config.settings")
         settings_mod.SUPPORTED_MODELS = ["text_embedding"]
+        settings_mod.APPROVED_HUGGINGFACE_MODELS = frozenset({"all-mpnet-base-v2"})
         settings_mod.MODEL_NAME_TO_CLASS_MAPPING = {"text_embedding": object}
 
         servable_pkg = types.ModuleType("app.servable_models")
@@ -123,3 +124,36 @@ def test_infer_endpoint_returns_sanitized_503_without_internal_details():
     assert internal_detail not in str(caught.value.detail)
     assert "topsecret" not in str(caught.value.detail)
     assert "/srv/models" not in str(caught.value.detail)
+
+
+@pytest.mark.parametrize(
+    ("endpoint_name", "req_kwargs"),
+    [
+        ("embed_text", {"text": "hello"}),
+        ("embed_image", {"image": "https://example.com/a.png"}),
+        ("embed_audio", {"audio": "https://example.com/a.wav"}),
+        ("embed_image_text", {"text": "hello"}),
+        ("embed_syn_data", {"text": "hello"}),
+    ],
+)
+def test_embedding_endpoints_return_generic_500_with_request_id(
+    endpoint_name, req_kwargs
+):
+    import asyncio
+
+    _, endpoints_mod, models_mod = _load_serving_modules()
+    secret_boom = "upstream crash with bearer sk-internal-embed-secret-999"
+    req = models_mod.InferModelRequest(**req_kwargs)
+    handler = getattr(endpoints_mod, endpoint_name)
+
+    async def _boom(*_args, **_kwargs):
+        raise ZeroDivisionError(secret_boom)
+
+    with mock.patch.object(endpoints_mod, "infer", side_effect=_boom):
+        with pytest.raises(HTTPException) as caught:
+            asyncio.run(handler(req))
+
+    assert caught.value.status_code == 500
+    assert "request_id=" in str(caught.value.detail)
+    assert secret_boom not in str(caught.value.detail)
+    assert "sk-internal-embed-secret-999" not in str(caught.value.detail)

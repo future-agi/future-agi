@@ -1,5 +1,6 @@
 import json
 import re
+from collections.abc import Mapping
 from http import HTTPStatus
 from typing import Any
 from urllib.parse import unquote, urlsplit, urlunsplit
@@ -526,7 +527,26 @@ class AgentccProviderCredentialViewSet(
             throttles = [*throttles, ProviderTestOrgThrottle()]
         return throttles
 
+    @staticmethod
+    def _request_saved_models_only(request) -> bool:
+        if request is None:
+            return False
+        try:
+            data = request.data
+        except Exception:  # noqa: BLE001 - malformed body is handled in the action
+            return False
+        return isinstance(data, Mapping) and data.get("saved_models_only") is True
+
+    def _is_saved_models_only_fetch(self) -> bool:
+        if self.action != "fetch_models":
+            return False
+        return self._request_saved_models_only(getattr(self, "request", None))
+
     def get_permissions(self):
+        # Reading stored models (saved_models_only=True) makes no outbound call
+        # and writes nothing; it follows the same read scope as list/retrieve.
+        if self._is_saved_models_only_fetch():
+            return [IsAuthenticated()]
         # Every change needs the organization role
         # GatewaySettingsWritePermissionMixin asks for, checked first; these
         # writes also need an organization Owner or Admin. Support sessions
@@ -899,6 +919,7 @@ class AgentccProviderCredentialViewSet(
         api_path_prefix = None
         cred = None
         saved_models = []
+        organization = None
 
         if provider_name:
             organization = getattr(request, "organization", None)
@@ -910,31 +931,9 @@ class AgentccProviderCredentialViewSet(
             # none were saved.
             cred = self.get_queryset().filter(provider_name=provider_name).first()
             if cred:
-                try:
-                    decrypted = CredentialManager.decrypt(cred.encrypted_credentials)
-                except (TypeError, ValueError) as e:
-                    # What decrypt raises for a missing or wrong key, a token
-                    # it cannot read, or text that is not JSON.
-                    logger.warning(
-                        "provider_credential_decrypt_failed",
-                        provider_name=provider_name,
-                        organization_id=str(organization.id),
-                        **error_log_fields(e),
-                    )
-                    return self._gm.bad_request(
-                        "Saved provider credential could not be decrypted. "
-                        "Rotate the credential or check the encryption configuration."
-                    )
-                # A row an older save left its key in extra_config for is
-                # listed with the key the config push sends for it.
-                fallback = extra_config_secret_fallback(cred.extra_config, decrypted)
-                api_key = decrypted.get("api_key") or fallback.get("api_key", "")
-                base_url = cred.base_url.rstrip("/") if cred.base_url else ""
-                api_format = cred.api_format
-                api_path_prefix = stated_api_path_prefix(cred.extra_config)
                 saved_models = list(cred.models_list or [])
 
-        if request.data.get("saved_models_only"):
+        if self._request_saved_models_only(request):
             if cred is None:
                 msg = (
                     f"No saved credential found for provider '{provider_name}'."
@@ -943,6 +942,32 @@ class AgentccProviderCredentialViewSet(
                 )
                 return self._gm.bad_request(msg)
             return self._gm.success_response({"models": saved_models})
+
+        if cred:
+            try:
+                decrypted = CredentialManager.decrypt(cred.encrypted_credentials)
+            except (TypeError, ValueError) as e:
+                # What decrypt raises for a missing or wrong key, a token
+                # it cannot read, or text that is not JSON.
+                logger.warning(
+                    "provider_credential_decrypt_failed",
+                    provider_name=provider_name,
+                    organization_id=str(organization.id)
+                    if organization is not None
+                    else "",
+                    **error_log_fields(e),
+                )
+                return self._gm.bad_request(
+                    "Saved provider credential could not be decrypted. "
+                    "Rotate the credential or check the encryption configuration."
+                )
+            # A row an older save left its key in extra_config for is
+            # listed with the key the config push sends for it.
+            fallback = extra_config_secret_fallback(cred.extra_config, decrypted)
+            api_key = decrypted.get("api_key") or fallback.get("api_key", "")
+            base_url = cred.base_url.rstrip("/") if cred.base_url else ""
+            api_format = cred.api_format
+            api_path_prefix = stated_api_path_prefix(cred.extra_config)
 
         requested_base_url = (request.data.get("base_url") or "").rstrip("/")
         requested_format = request.data.get("api_format")

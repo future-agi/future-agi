@@ -12,7 +12,9 @@ import hashlib
 import hmac
 import json
 import time
+from collections.abc import Mapping
 from dataclasses import dataclass
+from typing import Any
 
 import requests
 import structlog
@@ -58,7 +60,7 @@ class TelemetryResponse:
     data: dict | None = None
 
 
-def _encode(payload: dict) -> bytes:
+def _encode(payload: Mapping[str, Any]) -> bytes:
     return json.dumps(
         payload,
         separators=(",", ":"),
@@ -79,7 +81,7 @@ class TelemetryClient:
         self._timeout = timeout or get_telemetry_timeout_seconds()
         self._secret = secret or ""
 
-    def post(self, path: str, payload: dict) -> TelemetryResponse:
+    def post(self, path: str, payload: Mapping[str, Any]) -> TelemetryResponse:
         """POST a payload. Signs the body when a secret is configured.
 
         Returns ``TelemetryResponse(ok=...)``; ``data`` is the parsed JSON

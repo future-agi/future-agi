@@ -627,6 +627,8 @@ import type {
   DatasetOptimizationApi,
   DatasetOptimizationCreateApi,
   DatasetOptimizationDetailApiResponseApi,
+  DatasetPreviewPromoteRequestApi,
+  DatasetPreviewPromoteResponseApi,
   DatasetQueryResponseApi,
   DatasetResultColumnValuesParams,
   DatasetResultsAnalysisParams,
@@ -1542,6 +1544,7 @@ import type {
   ModelHubExperimentsV2PairwiseSummaryCreateBody,
   ModelHubExperimentsV2PairwiseSummaryList200,
   ModelHubExperimentsV2PairwiseSummaryListParams,
+  ModelHubExperimentsV2ReadParams,
   ModelHubExperimentsV2RowsListParams,
   ModelHubExperimentsV2RowsReadParams,
   ModelHubFeedbackGetFeedbackDetailsParams,
@@ -48840,6 +48843,83 @@ export const datasetExperimentRunsList = async (
   );
 };
 
+export type datasetPreviewPromoteExperimentRunResponse200 = {
+  data: DatasetPreviewPromoteResponseApi;
+  status: 200;
+};
+
+export type datasetPreviewPromoteExperimentRunResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type datasetPreviewPromoteExperimentRunResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type datasetPreviewPromoteExperimentRunResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type datasetPreviewPromoteExperimentRunResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type datasetPreviewPromoteExperimentRunResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type datasetPreviewPromoteExperimentRunResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type datasetPreviewPromoteExperimentRunResponseSuccess =
+  datasetPreviewPromoteExperimentRunResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type datasetPreviewPromoteExperimentRunResponseError = (
+  | datasetPreviewPromoteExperimentRunResponse400
+  | datasetPreviewPromoteExperimentRunResponse403
+  | datasetPreviewPromoteExperimentRunResponse404
+  | datasetPreviewPromoteExperimentRunResponse409
+  | datasetPreviewPromoteExperimentRunResponse500
+  | datasetPreviewPromoteExperimentRunResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type datasetPreviewPromoteExperimentRunResponse =
+  | datasetPreviewPromoteExperimentRunResponseSuccess
+  | datasetPreviewPromoteExperimentRunResponseError;
+
+export const getDatasetPreviewPromoteExperimentRunUrl = (datasetId: string) => {
+  return `/model-hub/datasets/${datasetId}/experiment-runs/promote-preview/`;
+};
+
+/**
+ * Promote a local dataset preview evaluation into a persisted, leaderboard-rankable ExperimentRun on the dataset. Snapshots or reuses a DatasetVersion, pins the evaluator template version, runs server-side evaluation across dataset rows (never copying local preview scores), and finalizes the run so GET /model-hub/leaderboards/ ranks it.
+ */
+export const datasetPreviewPromoteExperimentRun = async (
+  datasetId: string,
+  datasetPreviewPromoteRequestApi: DatasetPreviewPromoteRequestApi,
+  options?: RequestInit,
+): Promise<datasetPreviewPromoteExperimentRunResponse> => {
+  return apiMutator<datasetPreviewPromoteExperimentRunResponse>(
+    getDatasetPreviewPromoteExperimentRunUrl(datasetId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(datasetPreviewPromoteRequestApi),
+    },
+  );
+};
+
 export type datasetExperimentTrendResponse200 = {
   data: ExperimentTrendResponseApi;
   status: 200;
@@ -63953,16 +64033,36 @@ export type modelHubExperimentsV2ReadResponse =
   | modelHubExperimentsV2ReadResponseSuccess
   | modelHubExperimentsV2ReadResponseError;
 
-export const getModelHubExperimentsV2ReadUrl = (experimentId: string) => {
-  return `/model-hub/experiments/v2/${experimentId}/`;
+export const getModelHubExperimentsV2ReadUrl = (
+  experimentId: string,
+  params?: ModelHubExperimentsV2ReadParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/model-hub/experiments/v2/${experimentId}/?${stringifiedParams}`
+    : `/model-hub/experiments/v2/${experimentId}/`;
 };
 
 export const modelHubExperimentsV2Read = async (
   experimentId: string,
+  params?: ModelHubExperimentsV2ReadParams,
   options?: RequestInit,
 ): Promise<modelHubExperimentsV2ReadResponse> => {
   return apiMutator<modelHubExperimentsV2ReadResponse>(
-    getModelHubExperimentsV2ReadUrl(experimentId),
+    getModelHubExperimentsV2ReadUrl(experimentId, params),
     {
       ...options,
       method: "GET",
