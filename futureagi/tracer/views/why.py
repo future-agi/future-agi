@@ -114,7 +114,7 @@ from tracer.services.why import (
     series,
     topic_series,
 )
-from tracer.services.why.explain import MEASUREMENT
+from tracer.services.why.explain import MEASUREMENT, NOISE
 from tracer.services.why.lanes import LANES, STATES, utc
 from tracer.utils.attribute_suggestion_contract import ATTRIBUTE_KEY_MAX_UTF8_BYTES
 from tracer.utils.helper import eval_output_type_for_config
@@ -1315,10 +1315,34 @@ def _start(explanation: WhyExplanation) -> None:
         explanation.refresh_from_db(fields=["status", "stage", "error"])
 
 
+def _read_result(explanation: WhyExplanation) -> dict:
+    """A completed snapshot as it reads now. A run saved before a window with
+    nothing measured was told apart from a steady number said the number
+    stayed within its normal ups and downs; it reads as a run answers it now,
+    "No data in this window" (``explanations._no_data``), on the page and in
+    the list alike. Only the whole project's number with no point saved at
+    all, and not one counted as zero when nothing arrives (cost, span
+    count), reads so, as the run decides it. Nothing is written back."""
+    result = explanation.result or {}
+    asked = explanation.request or {}
+    metric = asked.get("metric") or {}
+    kept = result.get("series")
+    if (
+        result.get("family") != NOISE
+        or not isinstance(kept, dict)
+        or kept.get("points") != []
+        or metric.get("type") == topic_series.TYPE
+        or metric.get("id") in series.ZERO_WHEN_EMPTY
+        or explanations.scope_filters(asked)
+    ):
+        return result
+    return {**result, **explanations._no_data(result)}
+
+
 def _summary(explanation: WhyExplanation) -> dict:
     """What a list row shows; the snapshot's numbers only once completed."""
     asked = explanation.request or {}
-    result = (explanation.result or {}) if explanation.status == COMPLETED else {}
+    result = _read_result(explanation) if explanation.status == COMPLETED else {}
     verdict = result.get("verdict") or {}
     return {
         "id": explanation.id,
@@ -1374,7 +1398,7 @@ def _detail(explanation: WhyExplanation) -> dict:
         **_summary(explanation),
         "progress": progress,
         "request": asked,
-        "result": _served(explanation.result or {}) if done else {},
+        "result": _served(_read_result(explanation)) if done else {},
         "error": explanation.error,
         "error_code": code,
     }

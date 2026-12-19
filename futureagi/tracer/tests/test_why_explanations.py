@@ -1456,6 +1456,81 @@ def test_the_list_and_detail_show_the_snapshot_only_once_saved(
 
 
 @pytest.mark.django_db
+def test_a_snapshot_saved_as_normal_with_nothing_measured_reads_as_no_data(
+    auth_client, observe_project, licensed
+):
+    """A run saved before a window with nothing measured was told apart said
+    normal ups and downs; the list and the page read it as a run answers it
+    now. A number counted as zero when nothing arrives, or one with points,
+    keeps its verdict, and nothing is written back."""
+    legacy = {
+        "family": "noise",
+        "confidence": "likely",
+        "confidence_capped_by": ["kb"],
+        "odds": {"p": 0.5, "lo": -4.0, "hi": 5.0},
+        "series": {"unit": "%", "points": []},
+        "verdict": {
+            "kind": "noise",
+            "headline": "Not a real change",
+            "sentence": "Inside its normal range, -4 to 5.",
+        },
+        "checks": [{"id": "band", "state": "pass", "text": "Inside its range."}],
+    }
+    measured_points = [{"t": T0.isoformat(), "value": 1.0, "n": 10}]
+    empty = _explanation(
+        observe_project,
+        status=COMPLETED,
+        result=legacy,
+        snapshot_at=END,
+        truth_status=STILL_TRUE,
+    )
+    measured = _explanation(
+        observe_project,
+        status=COMPLETED,
+        result={**legacy, "series": {"unit": "%", "points": measured_points}},
+        snapshot_at=END,
+        truth_status=STILL_TRUE,
+    )
+    counted = _explanation(
+        observe_project,
+        status=COMPLETED,
+        result={**legacy, "series": {"unit": "spans", "points": []}},
+        snapshot_at=END,
+        truth_status=STILL_TRUE,
+    )
+    counted.request = {
+        **counted.request,
+        "metric": {"type": "system_metric", "id": "span_count"},
+    }
+    counted.save(update_fields=["request"])
+
+    listed = auth_client.get(EXPLANATIONS, {"project_id": str(observe_project.id)})
+    assert listed.status_code == status.HTTP_200_OK, listed.content
+    rows = {row["id"]: row for row in listed.json()["result"]["explanations"]}
+    row = rows[str(empty.id)]
+    assert row["headline"] == explanations.NO_DATA_HEADLINE
+    assert row["family"] is None and row["confidence"] is None
+    for kept in (measured, counted):
+        assert rows[str(kept.id)]["headline"] == "Not a real change"
+        assert rows[str(kept.id)]["family"] == "noise"
+
+    read = auth_client.get(f"{EXPLANATIONS}{empty.id}/").json()["result"]
+    assert read["family"] is None
+    result = read["result"]
+    assert result["verdict"]["headline"] == explanations.NO_DATA_HEADLINE
+    assert result["verdict"]["kind"] == "noise"
+    assert "Nothing was measured" in result["verdict"]["sentence"]
+    assert result["family"] is None and result["odds"] is None
+    assert result["confidence"] is None and result["confidence_capped_by"] == []
+    assert result["checks"][0]["state"] == explain.NOT_APPLICABLE
+    kept = auth_client.get(f"{EXPLANATIONS}{measured.id}/").json()["result"]
+    assert kept["result"]["verdict"]["headline"] == "Not a real change"
+
+    empty.refresh_from_db()
+    assert empty.result == legacy
+
+
+@pytest.mark.django_db
 def test_the_list_and_detail_say_when_an_explanation_was_saved(
     auth_client, observe_project, licensed
 ):
