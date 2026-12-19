@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import hashlib
 import io
 import json
 import uuid
@@ -17,6 +19,9 @@ from simulate.services.hosted_harness_ingestion import (
     DEFAULT_INGESTION_BUSY_RETRY_AFTER_SECONDS,
     DEFAULT_INGESTION_LOCK_TIMEOUT_MS,
     DEFAULT_INGESTION_STATEMENT_TIMEOUT_MS,
+    _attach_late_media_artifact,
+    _prefetch_receipt_artifact_bytes,
+    _select_and_read_hosted_tool_trace,
     ingest_artifact,
     ingest_event_batch,
     ingest_manifest,
@@ -1048,3 +1053,293 @@ def test_locked_receipt_path_performs_zero_storage_reads_inside_lock() -> None:
     assert storage_calls_in_lock == []
     assert len(tool_calls_observed) == 1
     assert tool_calls_observed[0][0]["name"] == "lookup_order"
+
+
+def test_prefetch_resolves_manifest_tool_trace_digest_without_storage_io_in_lock():
+    """Manifest-pinned tool_trace digests are prefetched before the DB lock."""
+    job_id = uuid.uuid4()
+    attempt_id = uuid.uuid4()
+    manifest_digest = "a" * 64
+    manifest_key = f"harness/{job_id}/manifest_trace.json"
+    trace_payload = json.dumps(
+        [{"call_execution_id": "call-1", "name": "lookup_policy", "args": {}}]
+    ).encode("utf-8")
+
+    manifest_artifact = SimpleNamespace(
+        sha256=manifest_digest,
+        object_key=manifest_key,
+        kind="tool_trace",
+        scenario_key="other-shared-key",
+    )
+    manifest_row = SimpleNamespace(
+        body={
+            "entries": [
+                {
+                    "kind": "tool_trace",
+                    "scenario_key": "s1",
+                    "artifact_id": f"sha256:{manifest_digest}",
+                }
+            ]
+        }
+    )
+
+    in_lock = False
+    storage_calls_in_lock: list[str] = []
+
+    class _FakeResp:
+        def __init__(self, data: bytes):
+            self._data = data
+
+        def read(self) -> bytes:
+            return self._data
+
+        def close(self) -> None:
+            pass
+
+        def release_conn(self) -> None:
+            pass
+
+    storage_client = MagicMock()
+
+    def _get_object(*, bucket_name, object_name):
+        if in_lock:
+            storage_calls_in_lock.append(object_name)
+        assert object_name == manifest_key
+        return _FakeResp(trace_payload)
+
+    storage_client.get_object.side_effect = _get_object
+
+    class _FakeArtifactQS:
+        def __init__(self, filters=None):
+            self._filters = dict(filters or {})
+
+        def filter(self, **kwargs):
+            return _FakeArtifactQS({**self._filters, **kwargs})
+
+        def order_by(self, *args):
+            return self
+
+        def values_list(self, *fields, flat=False):
+            return []
+
+        def first(self):
+            if self._filters.get("sha256") == manifest_digest:
+                return manifest_artifact
+            return None
+
+    manifest_qs = MagicMock()
+    manifest_qs.filter.return_value = manifest_qs
+    manifest_qs.order_by.return_value = manifest_qs
+    manifest_qs.values_list.return_value.first.return_value = manifest_row.body
+
+    job = SimpleNamespace(id=job_id)
+    attempt = SimpleNamespace(id=attempt_id, job_id=job_id, job=job)
+    body = {
+        "scenario_key": "s1",
+        "attempt_id": str(attempt_id),
+        "call": {},
+    }
+
+    with (
+        patch(
+            "simulate.services.hosted_harness_ingestion.get_storage_client",
+            return_value=storage_client,
+        ),
+        patch(
+            "simulate.services.hosted_harness_ingestion.HostedHarnessArtifact",
+            SimpleNamespace(no_workspace_objects=_FakeArtifactQS()),
+        ),
+        patch(
+            "simulate.services.hosted_harness_ingestion.HostedHarnessArtifactManifest",
+            SimpleNamespace(no_workspace_objects=manifest_qs),
+        ),
+        patch(
+            "simulate.services.hosted_harness_ingestion._rerun_started_at",
+            return_value=None,
+        ),
+    ):
+        prefetched = _prefetch_receipt_artifact_bytes(attempt, body)
+        assert manifest_key in prefetched
+
+        in_lock = True
+        try:
+            selected_art, calls = _select_and_read_hosted_tool_trace(
+                job,
+                "s1",
+                base_time=0.0,
+                call_execution_id="call-1",
+                attempt_id=str(attempt_id),
+                prefetched_bytes=prefetched,
+            )
+        finally:
+            in_lock = False
+
+    assert storage_calls_in_lock == []
+    assert selected_art is manifest_artifact
+    assert calls is not None and calls[0]["name"] == "lookup_policy"
+
+
+def test_same_digest_modality_repair_prefetches_before_lock():
+    """Same-digest redelivery needing modality repair prefetches before acquiring locks."""
+    job_id = uuid.uuid4()
+    attempt_id = uuid.uuid4()
+    body = {
+        "scenario_key": "s1",
+        "scenario_id": str(uuid.uuid4()),
+        "attempt_id": str(attempt_id),
+        "call": {
+            "started_at": "2026-12-19T00:00:00Z",
+            "ended_at": "2026-12-19T00:00:05Z",
+        },
+    }
+    raw_digest = hashlib.sha256(
+        json.dumps(body, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+    job = SimpleNamespace(id=job_id, payload={})
+    attempt = SimpleNamespace(id=attempt_id, job_id=job_id, job=job, attempt_number=1)
+    call_exec = SimpleNamespace(simulation_call_type="chat", call_metadata={})
+    allocation = SimpleNamespace(
+        job=job,
+        execution_key="s1",
+        source_scenario=SimpleNamespace(scenario_id=body["scenario_id"]),
+        call_execution=call_exec,
+    )
+    existing_receipt = SimpleNamespace(digest=raw_digest, attempt_number=1)
+
+    events: list[str] = []
+    seen_prefetched: list[dict[str, bytes]] = []
+
+    @contextlib.contextmanager
+    def _tracking_atomic(*args, **kwargs):
+        events.append("lock_enter")
+        try:
+            yield
+        finally:
+            events.append("lock_exit")
+
+    @contextlib.contextmanager
+    def _fake_local_limits(*args, **kwargs):
+        yield
+
+    def _fake_prefetch(*args, **kwargs):
+        events.append("prefetch")
+        return {"harness/key.json": b"{}"}
+
+    def _fake_apply(alloc, b, *, recovered_artifact_ids=None, prefetched_bytes=None):
+        events.append("apply")
+        seen_prefetched.append(dict(prefetched_bytes or {}))
+
+    attempt_qs = MagicMock()
+    attempt_qs.select_for_update.return_value.select_related.return_value.get.return_value = attempt
+    exec_qs = MagicMock()
+    exec_qs.select_related.return_value.filter.return_value.first.return_value = (
+        allocation
+    )
+    exec_qs.select_related.return_value.select_for_update.return_value.filter.return_value.first.return_value = allocation
+    receipt_qs = MagicMock()
+    receipt_qs.filter.return_value.exists.return_value = True
+    receipt_qs.select_for_update.return_value.filter.return_value.first.return_value = (
+        existing_receipt
+    )
+
+    with (
+        patch(
+            "simulate.services.hosted_harness_ingestion.transaction.atomic",
+            _tracking_atomic,
+        ),
+        patch(
+            "simulate.services.hosted_harness_ingestion.local_limits",
+            _fake_local_limits,
+        ),
+        patch(
+            "simulate.services.hosted_harness_ingestion.HostedHarnessAttempt",
+            SimpleNamespace(no_workspace_objects=attempt_qs),
+        ),
+        patch(
+            "simulate.services.hosted_harness_ingestion.HostedHarnessExecution",
+            SimpleNamespace(no_workspace_objects=exec_qs),
+        ),
+        patch(
+            "simulate.services.hosted_harness_ingestion.HostedHarnessReceipt",
+            SimpleNamespace(no_workspace_objects=receipt_qs),
+        ),
+        patch("simulate.services.hosted_harness_ingestion._assert_body_binding"),
+        patch("simulate.services.hosted_harness_ingestion._assert_current_attempt"),
+        patch("simulate.services.hosted_harness_ingestion._assert_receipt_artifacts"),
+        patch(
+            "simulate.services.hosted_harness_ingestion._receipt_needs_modality_repair",
+            return_value=True,
+        ),
+        patch(
+            "simulate.services.hosted_harness_ingestion._prefetch_receipt_artifact_bytes",
+            side_effect=_fake_prefetch,
+        ),
+        patch(
+            "simulate.services.hosted_harness_ingestion._apply_receipt_to_call",
+            side_effect=_fake_apply,
+        ),
+        patch("simulate.services.hosted_harness_ingestion.update_execution_counts"),
+        patch("simulate.services.hosted_harness_ingestion.transaction.on_commit"),
+    ):
+        receipt_out, created = ingest_result_receipt(
+            attempt, body, repair_existing=False, supplied_digest=raw_digest
+        )
+
+    assert created is False
+    assert receipt_out is existing_receipt
+    assert events.index("prefetch") < events.index("lock_enter")
+    assert seen_prefetched == [{"harness/key.json": b"{}"}]
+
+
+def test_attach_late_media_artifact_forwards_prefetched_bytes_to_apply():
+    """Late media attachment passes prefetched bytes into _apply_receipt_to_call."""
+    job = SimpleNamespace(id=uuid.uuid4())
+    attempt = SimpleNamespace(id=uuid.uuid4(), job_id=job.id, job=job)
+    artifact = SimpleNamespace(
+        kind="transcript",
+        scenario_key="s1",
+        sha256="b" * 64,
+        object_key="harness/late_transcript.json",
+    )
+    allocation = SimpleNamespace(
+        job=job,
+        execution_key="s1",
+        call_execution=SimpleNamespace(call_metadata={}),
+    )
+    receipt = SimpleNamespace(body={"scenario_key": "s1", "call": {}})
+    prefetched = {"harness/late_transcript.json": b'[{"role": "user", "text": "hi"}]'}
+
+    exec_qs = MagicMock()
+    exec_qs.select_related.return_value.filter.return_value.first.return_value = (
+        allocation
+    )
+    receipt_qs = MagicMock()
+    receipt_qs.filter.return_value.first.return_value = receipt
+
+    captured: list[dict[str, bytes] | None] = []
+
+    def _capture_apply(
+        alloc, body, *, recovered_artifact_ids=None, prefetched_bytes=None
+    ):
+        captured.append(
+            dict(prefetched_bytes) if prefetched_bytes is not None else None
+        )
+
+    with (
+        patch(
+            "simulate.services.hosted_harness_ingestion.HostedHarnessExecution",
+            SimpleNamespace(no_workspace_objects=exec_qs),
+        ),
+        patch(
+            "simulate.services.hosted_harness_ingestion.HostedHarnessReceipt",
+            SimpleNamespace(no_workspace_objects=receipt_qs),
+        ),
+        patch(
+            "simulate.services.hosted_harness_ingestion._apply_receipt_to_call",
+            side_effect=_capture_apply,
+        ),
+        patch("simulate.services.hosted_harness_ingestion.update_execution_counts"),
+    ):
+        _attach_late_media_artifact(attempt, job, artifact, prefetched_bytes=prefetched)
+
+    assert captured == [prefetched]

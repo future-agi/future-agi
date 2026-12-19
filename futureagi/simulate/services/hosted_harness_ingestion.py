@@ -611,11 +611,16 @@ def _prefetch_receipt_artifact_bytes(
         )
     if scenario_key:
         job_ref = getattr(attempt, "job", None)
+        attempt_id_val = body.get("attempt_id")
         rerun_start = (
-            _rerun_started_at(job_ref, body.get("attempt_id"))
-            if job_ref is not None
-            else None
+            _rerun_started_at(job_ref, attempt_id_val) if job_ref is not None else None
         )
+        if job_ref is not None and attempt_id_val is not None:
+            manifest_artifact, _ = manifest_tool_trace_artifact(
+                job_ref, scenario_key, attempt_id=attempt_id_val
+            )
+            if manifest_artifact is not None and manifest_artifact.object_key:
+                rows.append((manifest_artifact.object_key, "tool_trace"))
         for kind in _PREFETCH_SCENARIO_ARTIFACT_KINDS:
             qs = HostedHarnessArtifact.no_workspace_objects.filter(
                 job_id=job_id,
@@ -631,6 +636,17 @@ def _prefetch_receipt_artifact_bytes(
             )
             if newest_key:
                 rows.append((newest_key, kind))
+        sibling_qs = HostedHarnessArtifact.no_workspace_objects.filter(
+            job_id=job_id,
+            kind="tool_trace",
+        )
+        if rerun_start is not None:
+            sibling_qs = sibling_qs.filter(created_at__gte=rerun_start)
+        for sibling_key in sibling_qs.order_by("-created_at", "-id").values_list(
+            "object_key", flat=True
+        )[:MAX_DEDUP_SIBLING_TOOL_TRACE_SCANS]:
+            if sibling_key:
+                rows.append((sibling_key, "tool_trace"))
 
     prefetched: dict[str, bytes] = {}
     for object_key, kind in rows:
@@ -729,6 +745,33 @@ def _receipt_needs_modality_repair(allocation: Any, body: dict[str, Any]) -> boo
     )
 
 
+def _unlocked_receipt_needs_modality_repair(
+    attempt: HostedHarnessAttempt, body: dict[str, Any]
+) -> bool:
+    """Check before locking whether a same-digest redelivery needs modality repair."""
+    scenario_key = str(body.get("scenario_key") or "")
+    if not scenario_key or getattr(attempt, "job", None) is None:
+        return False
+    allocation = (
+        HostedHarnessExecution.no_workspace_objects.select_related(
+            "call_execution", "job"
+        )
+        .filter(job_id=attempt.job_id, execution_key=scenario_key)
+        .first()
+    )
+    if allocation is None:
+        allocation = (
+            HostedHarnessScenario.no_workspace_objects.select_related(
+                "call_execution", "job"
+            )
+            .filter(job_id=attempt.job_id, scenario_key=scenario_key)
+            .first()
+        )
+    if allocation is None:
+        return False
+    return _receipt_needs_modality_repair(allocation, body)
+
+
 def _receipt_needs_recovered_media(
     allocation: Any, recovered_artifact_ids: list[str] | None
 ) -> bool:
@@ -782,6 +825,7 @@ def ingest_result_receipt(
         and HostedHarnessReceipt.no_workspace_objects.filter(
             job_id=attempt.job_id, digest=supplied_digest
         ).exists()
+        and not _unlocked_receipt_needs_modality_repair(attempt, body)
     )
     prefetched_bytes = (
         {}
@@ -1119,6 +1163,22 @@ def ingest_artifact(
         )
         staged = True
 
+        late_media_prefetched: dict[str, bytes] = {}
+        if kind in _LATE_MEDIA_ARTIFACT_KINDS and scenario_key:
+            uploaded_bytes: bytes | None = None
+            if kind in _PREFETCH_READ_ARTIFACT_KINDS:
+                temporary.seek(0)
+                uploaded_bytes = temporary.read()
+                temporary.seek(0)
+            late_media_prefetched = _prefetch_late_media_artifact_bytes(
+                attempt,
+                kind=kind,
+                scenario_key=scenario_key,
+                digest=digest,
+                object_key=object_key,
+                uploaded_bytes=uploaded_bytes,
+            )
+
         # Keep the DB transaction strictly free of storage network I/O and
         # acquire row locks in canonical HostedHarnessJob -> HostedHarnessAttempt order.
         with _bounded_ingestion_transaction(
@@ -1153,7 +1213,9 @@ def ingest_artifact(
                 artifact = HostedHarnessArtifact.no_workspace_objects.get(
                     job=job, sha256=digest
                 )
-                _attach_late_media_artifact(locked, job, artifact)
+                _attach_late_media_artifact(
+                    locked, job, artifact, prefetched_bytes=late_media_prefetched
+                )
                 return artifact, False
             # The first budget check is only an early rejection. Other scenario uploads can finish
             # while this artifact is being streamed to object storage, so repeat the decision while
@@ -1165,7 +1227,9 @@ def ingest_artifact(
             locked.save(update_fields=["uploaded_artifact_bytes", "updated_at"])
             job.uploaded_artifact_bytes += size
             job.save(update_fields=["uploaded_artifact_bytes", "updated_at"])
-            _attach_late_media_artifact(locked, job, artifact)
+            _attach_late_media_artifact(
+                locked, job, artifact, prefetched_bytes=late_media_prefetched
+            )
 
         # Promote outside the DB transaction so no row locks are held across
         # object-storage network I/O. Compensate the DB row/counters if the
@@ -1750,10 +1814,59 @@ _LATE_MEDIA_ARTIFACT_KINDS = frozenset(
 )
 
 
+def _prefetch_late_media_artifact_bytes(
+    attempt: HostedHarnessAttempt,
+    *,
+    kind: str,
+    scenario_key: str,
+    digest: str,
+    object_key: str,
+    uploaded_bytes: bytes | None = None,
+) -> dict[str, bytes]:
+    """Prefetch receipt-linked object bytes before locking for a late media upload."""
+    if kind not in _LATE_MEDIA_ARTIFACT_KINDS or not scenario_key:
+        return {}
+    execution = (
+        HostedHarnessExecution.no_workspace_objects.select_related("call_execution")
+        .filter(job_id=attempt.job_id, execution_key=scenario_key)
+        .first()
+    )
+    if execution is not None:
+        receipt = HostedHarnessReceipt.no_workspace_objects.filter(
+            job_id=attempt.job_id, execution=execution, attempt=attempt
+        ).first()
+    else:
+        registration = (
+            HostedHarnessScenario.no_workspace_objects.select_related("call_execution")
+            .filter(job_id=attempt.job_id, scenario_key=scenario_key)
+            .first()
+        )
+        if registration is None:
+            return {}
+        receipt = HostedHarnessReceipt.no_workspace_objects.filter(
+            job_id=attempt.job_id,
+            scenario=registration,
+            execution__isnull=True,
+            attempt=attempt,
+        ).first()
+    if receipt is None:
+        return {}
+    prefetched = _prefetch_receipt_artifact_bytes(
+        attempt,
+        receipt.body,
+        recovered_artifact_ids=[f"sha256:{digest}"],
+    )
+    if uploaded_bytes is not None and kind in _PREFETCH_READ_ARTIFACT_KINDS:
+        prefetched[object_key] = uploaded_bytes
+    return prefetched
+
+
 def _attach_late_media_artifact(
     attempt: HostedHarnessAttempt,
     job: HostedHarnessJob,
     artifact: HostedHarnessArtifact,
+    *,
+    prefetched_bytes: Mapping[str, bytes] | None = None,
 ) -> None:
     """Attach a media artifact acknowledged after its scenario's receipt was projected."""
     if artifact.kind not in _LATE_MEDIA_ARTIFACT_KINDS or not artifact.scenario_key:
@@ -1799,7 +1912,10 @@ def _attach_late_media_artifact(
     )
     if _receipt_needs_recovered_media(allocation, merged_ids):
         _apply_receipt_to_call(
-            allocation, receipt.body, recovered_artifact_ids=merged_ids
+            allocation,
+            receipt.body,
+            recovered_artifact_ids=merged_ids,
+            prefetched_bytes=prefetched_bytes,
         )
         if artifact.kind == "transcript":
             update_execution_counts(job)
