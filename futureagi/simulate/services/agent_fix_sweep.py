@@ -91,8 +91,10 @@ def sweep_lost_fix_runs() -> dict[str, int]:
     except Exception:
         logger.exception("agent_fix_variation_rows_sweep_failed")
     try:
-        counts["workspace_outdates_retried"] = sweep_pending_workspace_outdates()
-    except Exception:
+        retried = sweep_pending_workspace_outdates()
+        if retried:
+            logger.info("agent_fix_workspace_outdates_retried", retried=retried)
+    except Exception:  # noqa: BLE001 - outdate recovery must not fail the sweep
         logger.exception("agent_fix_workspace_outdates_sweep_failed")
     try:
         promote_queued_fix_runs()
