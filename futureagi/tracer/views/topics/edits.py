@@ -125,14 +125,18 @@ class _Refused(Exception):
 @dataclass
 class _Done:
     """What a change did: its edit's payload, the topics it made or acted
-    on, the topics to sort again (none when nothing needs sorting), and the
-    topics shown again, whose alerts a hide or merge muted."""
+    on, the topics to sort again (none when nothing needs sorting), the
+    topics shown again, whose alerts a hide or merge muted, and the topics a
+    hide or merge takes off the list, whose alerts stop watching now (with
+    the reason) rather than reading Healthy until the next sweep."""
 
     payload: dict
     topic_ids: list[str]
     version: int
     resort_ids: list[str] = field(default_factory=list)
     restore: list[str] = field(default_factory=list)
+    mute: list[str] = field(default_factory=list)
+    mute_reason: str = ""
 
 
 def _conflict(gm, message: str, code: str):
@@ -420,7 +424,14 @@ class _Change:
             if str(topic.id) in removed:
                 topic.origin_ref = {**_ref(topic), "removed": True}
             self._save(topic, "status", "origin_ref")
-        return _Done(payload, payload["topic_ids"], self.next_version(), removed)
+        return _Done(
+            payload,
+            payload["topic_ids"],
+            self.next_version(),
+            removed,
+            mute=list(payload["topic_ids"]),
+            mute_reason="topic_hidden",
+        )
 
     def unhide(self) -> _Done:
         topics = self.lock(self.data["topic_ids"])
@@ -466,7 +477,13 @@ class _Change:
             topic.merged_into = target
             self._save(topic, "status", "merged_into")
         affected = [*payload["topic_ids"], str(target.id)]
-        return _Done(payload, affected, self.next_version())
+        return _Done(
+            payload,
+            affected,
+            self.next_version(),
+            mute=list(payload["topic_ids"]),
+            mute_reason="topic_merged",
+        )
 
     def _status_before_merge(self, topic_id: str) -> str:
         merge = (
@@ -991,6 +1008,12 @@ class TopicEditsView(TopicsLicenseRequired, APIView):
                     # Only mutes the sweep made for a hidden or merged topic
                     # are lifted; a mute a person chose stays.
                     topic_alerts.restore_for_topics(project, done.restore)
+                if done.mute:
+                    # A hidden or merged topic's alerts stop watching now,
+                    # and Show it or Unmerge turns them back on.
+                    topic_alerts.disable_for_topics(
+                        project, done.mute, done.mute_reason, skip_muted=True
+                    )
                 edit = TopicEdit.objects.create(
                     project=project,
                     lens=change.lens,

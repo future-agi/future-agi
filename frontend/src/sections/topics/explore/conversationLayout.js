@@ -307,6 +307,9 @@ function clusterFacts(cluster) {
     outcomeMix: cluster.outcome_mix ?? null,
     flags: cluster.flags ?? {},
     since: cluster.since ?? null,
+    // The halo's radius in the map's own units, as its failing parts'
+    // radii are given.
+    worldRadius: Number.isFinite(cluster.radius) ? cluster.radius : null,
     lobes: cluster.lobes ?? [],
     parts: cluster.parts ?? [],
     region: cluster.region ?? null,

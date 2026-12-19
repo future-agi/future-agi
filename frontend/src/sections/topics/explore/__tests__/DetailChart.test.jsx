@@ -90,10 +90,9 @@ describe("DetailChart", () => {
   it("reads a day's change against the day before at the cursor", () => {
     draw();
     const slider = screen.getByRole("slider");
-    // The last day: 61%, as the day before.
-    expect(slider.getAttribute("aria-valuetext")).toMatch(
-      / · 61% resolved · ±0 pts vs the day before$/,
-    );
+    // The last day: 61%, as the day before. Under half a point says
+    // nothing, as the design's chart tip does.
+    expect(slider.getAttribute("aria-valuetext")).toMatch(/ · 61% resolved$/);
     // Back to the first day of the fall: 30 points down.
     for (let i = 0; i < 6; i += 1)
       fireEvent.keyDown(slider, { key: "ArrowLeft" });

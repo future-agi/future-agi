@@ -532,6 +532,31 @@ def muted(monitor: UserAlertMonitor) -> bool:
     return bool(monitor.is_mute)
 
 
+def test_hiding_or_merging_stops_the_alert_at_once(auth_client, observe_project):
+    """The alert stops watching with the edit, not at the next sweep, so
+    Alerts never reads Healthy for a topic that is off the list."""
+    refunds = topic(observe_project, "Refunds")
+    orders = topic(observe_project, "Orders")
+    hidden = alert_on(observe_project, refunds)
+    merged = alert_on(observe_project, orders)
+    ok(edit(auth_client, observe_project, "hide", topic_ids=ids(refunds)))
+    assert muted(hidden)
+    assert hidden.logs[-1]["event"] == "topic_hidden"
+
+    target = topic(observe_project, "Account")
+    ok(
+        edit(
+            auth_client,
+            observe_project,
+            "merge",
+            topic_ids=ids(orders),
+            into=str(target.id),
+        )
+    )
+    assert muted(merged)
+    assert merged.logs[-1]["event"] == "topic_merged"
+
+
 def test_unhiding_turns_the_topics_alert_back_on(auth_client, observe_project):
     refunds = topic(observe_project, "Refunds")
     monitor = alert_on(observe_project, refunds)

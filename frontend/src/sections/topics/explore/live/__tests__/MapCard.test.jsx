@@ -134,7 +134,9 @@ describe("the map's Explore card", () => {
     expect(
       screen.getByRole("group", { name: payload.meta.answer.text }),
     ).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Open as full view" }));
+    // The card leaves Compare to the full map, as the design's card does.
+    expect(screen.queryByRole("checkbox", { name: /Compare/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Open full view" }));
     expect(onOpenFull).toHaveBeenCalled();
     // A grouping the map can't draw reads What users want, as the full
     // map's read does.

@@ -44,6 +44,15 @@ import {
 
 const title = { typography: "m3", fontWeight: 600 };
 
+// "183,123 sessions this week · 171,557 last week", in the project's unit.
+function weekTip(row) {
+  if (row.sessions == null) return "";
+  const many = row.unit_label?.many ?? "sessions";
+  const now = `${formatCount(row.sessions)} ${many} this week`;
+  if (row.previous_sessions == null) return now;
+  return `${now} · ${formatCount(row.previous_sessions)} last week`;
+}
+
 // A change of a point or more; one the data can't tell from noise is drawn
 // muted rather than hidden.
 function DeltaChip({ delta, good, label, muted = false }) {
@@ -125,6 +134,10 @@ export default function OrgOverview({
     .flatMap((shared) => shared.per_project ?? [])
     .map((part) => outcomeTopic(part.name, part.outcomes))
     .filter(Boolean);
+  // Success is each project's own main measure: the header says which.
+  const measures = projects
+    .filter((row) => row.measure?.label)
+    .map((row) => `${row.name} · ${row.measure.label}`);
   const open = (projectId, name, to) => {
     rememberProject(currentWorkspaceId, projectId);
     navigate(to ?? hubPath(projectId, HUB_TABS.TOPICS));
@@ -179,7 +192,21 @@ export default function OrgOverview({
                 <TableCell>Project</TableCell>
                 <TableCell>This week</TableCell>
                 <TableCell>How it ended</TableCell>
-                <TableCell>Success</TableCell>
+                <TableCell>
+                  {measures.length > 0 ? (
+                    <Tooltip
+                      arrow
+                      describeChild
+                      title={`Each project's main measure: ${measures.join("; ")}`}
+                    >
+                      <Box component="span" tabIndex={0}>
+                        Success
+                      </Box>
+                    </Tooltip>
+                  ) : (
+                    "Success"
+                  )}
+                </TableCell>
                 <TableCell>Worth a look</TableCell>
                 <TableCell align="right">New topics</TableCell>
               </TableRow>
@@ -220,15 +247,17 @@ export default function OrgOverview({
                     <TableCell>
                       <Stack direction="row" alignItems="center" gap={1.25}>
                         <Box>
-                          <Typography
-                            variant="m3"
-                            component="div"
-                            sx={{ fontWeight: 600 }}
-                          >
-                            {row.sessions == null
-                              ? "–"
-                              : compactCount(row.sessions)}
-                          </Typography>
+                          <Tooltip arrow describeChild title={weekTip(row)}>
+                            <Typography
+                              variant="m3"
+                              component="div"
+                              sx={{ fontWeight: 600 }}
+                            >
+                              {row.sessions == null
+                                ? "–"
+                                : compactCount(row.sessions)}
+                            </Typography>
+                          </Tooltip>
                           <Typography
                             variant="s3"
                             component="div"
@@ -372,9 +401,23 @@ export default function OrgOverview({
                           "&:hover": { bgcolor: "action.hover" },
                         }}
                       >
-                        <Typography variant="s1" noWrap title={part.name}>
-                          {part.project_name}
-                        </Typography>
+                        <Box sx={{ minWidth: 0 }}>
+                          <Typography variant="s1" noWrap title={part.name}>
+                            {part.project_name}
+                          </Typography>
+                          {/* The topic's own name, where it differs from
+                              the group's ("Cancel appointment"). */}
+                          {part.name !== shared.name && (
+                            <Typography
+                              variant="s3"
+                              color="text.tertiary"
+                              noWrap
+                              component="div"
+                            >
+                              {part.name}
+                            </Typography>
+                          )}
+                        </Box>
                         {topic ? (
                           <OutcomeBar
                             topic={topic}
@@ -404,8 +447,11 @@ export default function OrgOverview({
 
       {(data?.movers ?? []).length > 0 && (
         <Box component="section" aria-labelledby="org-movers">
+          {/* describeChild: the heading keeps its own name, Biggest
+              movers; the sentence describes it. */}
           <Tooltip
             arrow
+            describeChild
             placement="top-start"
             title="Across all agents, ranked by how much each topic moved, giving more weight to big topics. Hand-offs to a person are expected, so they are not ranked."
           >

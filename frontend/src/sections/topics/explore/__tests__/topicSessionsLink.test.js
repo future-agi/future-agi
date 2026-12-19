@@ -6,6 +6,7 @@ import {
   topicParam,
   topicSessionsLink,
   topicSliceParam,
+  valueSlice,
   withTopicSlice,
   withoutTopicFilter,
 } from "../topicSessionsLink";
@@ -133,5 +134,19 @@ describe("a slice of the topic", () => {
       attrs: { prompt_version: "v2.4" },
     });
     expect(new URLSearchParams(next).get("tab")).toBe("sessions");
+  });
+
+  it("makes a slice of one text value of an attribute or System field only", () => {
+    expect(valueSlice("prompt_version", "v2.4", "system")).toEqual({
+      attrs: { prompt_version: "v2.4" },
+    });
+    expect(valueSlice("plan", "free", "attribute")).toEqual({
+      attrs: { plan: "free" },
+    });
+    expect(valueSlice("eval:x", "Passed", "eval")).toBeNull();
+    expect(valueSlice("plan", "__other__", "attribute")).toBeNull();
+    expect(valueSlice("plan", "true", "attribute")).toBeNull();
+    expect(valueSlice("plan", 3, "attribute")).toBeNull();
+    expect(valueSlice(TID, "x", "attribute")).toBeNull();
   });
 });

@@ -60,6 +60,24 @@ def test_max_points_raises_the_step():
     assert unbounded == sessions_per_point(sum(this.values()))
 
 
+def test_a_small_read_caps_its_dots_past_the_last_step():
+    """A tile asks for 100 dots of a map whose groups' floors alone add up
+    to more: no more than 100 are drawn, every group keeps a dot this week,
+    a bigger group keeps more, and last week's dots go first."""
+    from tracer.services.topics.map_read import _cap_quotas
+
+    q_this = {f"g{i}": MIN_DOTS for i in range(30)}
+    q_this["big"] = 400
+    q_last = {f"g{i}": MIN_DOTS_LAST for i in range(30)}
+    this, last = _cap_quotas(q_this, q_last, 100)
+    assert sum(this.values()) + sum(last.values()) <= 100
+    assert all(n >= 1 for n in this.values())
+    assert this["big"] > this["g0"]
+    assert sum(last.values()) < sum(q_last.values())
+    # Within the room, the quotas stay as they are.
+    assert _cap_quotas({"a": 5}, {"a": 2}, 100) == ({"a": 5}, {"a": 2})
+
+
 def test_short_names_cut_at_a_word():
     assert short_name("Refund status") == "Refund status"
     cut = short_name("Asked about the refund status of an order placed abroad")
@@ -819,6 +837,27 @@ def test_an_outcome_short_of_mapped_units_leaves_its_dots_to_the_rest(live_proje
 
     assert len(rows) == 6
     assert {row["fact__outcome"] for row in rows} == {"resolved"}
+
+
+@pytest.mark.parametrize(
+    "hour, first, last",
+    [
+        # A window ending at 20:00: each day runs 20:00 to 20:00 and is
+        # mostly the next date, so it is named by it (the newest day is
+        # Dec 18, not Dec 17).
+        (20, "2026-12-05", "2026-12-18"),
+        # Ending at 10:00, a day is mostly its own date.
+        (10, "2026-12-04", "2026-12-17"),
+        # Half and half keeps the date it starts on.
+        (12, "2026-12-04", "2026-12-17"),
+    ],
+)
+def test_the_maps_days_are_named_by_the_date_that_holds_most_of_them(hour, first, last):
+    end = datetime(2026, 12, 18, hour, tzinfo=UTC)
+    days = map_read.day_names(end - timedelta(days=14))
+    assert len(days) == 14
+    assert (days[0], days[-1]) == (first, last)
+    assert len(set(days)) == 14
 
 
 def test_since_is_named_as_the_maps_days_are():

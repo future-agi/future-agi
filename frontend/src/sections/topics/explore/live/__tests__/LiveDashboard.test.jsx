@@ -682,6 +682,45 @@ describe("the status line", () => {
     );
   });
 
+  it("counts the map's matching sessions on the map", async () => {
+    const liveCohorts = createLiveCohorts("one", "ws");
+    const cohort = liveCohorts.save([
+      {
+        field: "duration",
+        fieldType: "number",
+        apiColType: "SYSTEM_METRIC",
+        operator: "greater_than",
+        value: "60",
+      },
+    ]);
+    serve({
+      map: () =>
+        ok({
+          meta: { state: "ok", total: 55300, matched: 758 },
+          points: [],
+          clusters: [],
+        }),
+    });
+    setup({
+      entry: `/?view=map&cohort=${cohort}`,
+      liveCohorts,
+      config: {
+        coverage: { sessions_sorted: 55300 },
+        lenses: [
+          { id: "want", name: "What users want" },
+          { id: "did", name: "What the AI did", map_only: true },
+        ],
+      },
+    });
+    await waitFor(
+      () => expect(status()).toHaveTextContent(/^758 of 55\.3k sessions$/),
+      { timeout: 8000 },
+    );
+    expect(status()).toHaveAccessibleDescription(
+      /758 of 55,300 sessions in Past 7D match the filters/,
+    );
+  });
+
   it("spells the filters out and says how a session matches", async () => {
     const liveCohorts = createLiveCohorts("one", "ws");
     const cohort = liveCohorts.save([

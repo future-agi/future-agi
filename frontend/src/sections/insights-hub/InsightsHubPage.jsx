@@ -25,6 +25,7 @@ import {
 } from "../topics/explore/live/liveCohort";
 import { forgetProject, rememberProject } from "./hubContext";
 import { useTopicsTabFlag } from "src/sections/topics/topicsTabFlag";
+import { useEarlyTopicRead } from "src/sections/topics/explore/topic/earlyTopicRead";
 import {
   HUB_TABS,
   defaultHubTab,
@@ -66,6 +67,11 @@ export default function InsightsHubPage() {
     .split("/");
   const subPage = isHubTab(segment) && below.length > 0;
   const preview = subPage ? null : searchParams.get("state");
+  // A topic page (topics/<lens>/<id>) starts its read now, beside the
+  // project's details, not once they and the page's code have loaded.
+  const topicId =
+    segment === HUB_TABS.TOPICS && below.length === 2 ? below[1] : null;
+  useEarlyTopicRead(observeId, topicId, searchParams);
   const { currentWorkspaceId } = useWorkspace();
   const { user } = useSafeAuthContext();
   // What the page showed last render: a switch to another project carries

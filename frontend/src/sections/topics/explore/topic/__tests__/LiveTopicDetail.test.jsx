@@ -1061,6 +1061,76 @@ describe("live topic facts", () => {
     expect(within(view).queryByText(/Ended badly/)).toBeNull();
   });
 
+  it("reads an alert's resolution rate over the page's window, as its editor does", () => {
+    h.detail.mockReturnValue({
+      data: detail({
+        topic: {
+          chips: ["got_worse"],
+          lens: "short",
+          sessions: 84,
+          outcomes: { resolved: 28, unresolved: 56 },
+        },
+        alert: { id: "a1", status: "on" },
+      }),
+    });
+    h.alerts.mockReturnValue({
+      data: {
+        alerts: [
+          {
+            id: "a1",
+            kind: "measure_below",
+            measure: "resolution_rate",
+            threshold: 0.95,
+            status: "on",
+            frequency_min: 60,
+            last_value: 0.45,
+            send_to: { slack: false, emails: ["ops@example.com"] },
+          },
+        ],
+      },
+    });
+    mount({ lens: "short" });
+    fireEvent.click(screen.getByText("Alert on"));
+    const view = screen.getByRole("dialog", { name: "Alert: Refund status" });
+    expect(within(view).getByTestId("alert-bullet")).toHaveTextContent(
+      "Resolution rate now33% · alert at 95%",
+    );
+  });
+
+  it("opens a Which groups bar's sessions of the topic, narrowed to its group", () => {
+    const TOPIC = "8f3a51c2-0000-4000-8000-000000000001";
+    const concentration = [
+      {
+        property: { key: "plan", label: "Plan", type: "attribute" },
+        kind: "measure",
+        values: [
+          { label: "free", v: "free", sessions: 40, value: 0.5, worse: true },
+        ],
+      },
+    ];
+    h.detail.mockReturnValue({
+      data: detail({ topic: { id: TOPIC }, concentration }),
+    });
+    mount({ topicId: TOPIC });
+    fireEvent.click(screen.getByRole("button", { name: /^free/ }));
+    expect(pathname()).toBe("/dashboard/observe/p1/sessions");
+    expect(search().get("topic")).toBe(`want:${TOPIC};attr.plan=free`);
+  });
+
+  it("says an empty time range in the project's own unit", () => {
+    h.detail.mockReturnValue({
+      data: detail({
+        topic: { sessions: 0 },
+        unit: "traces",
+        unit_label: { one: "run", many: "runs" },
+      }),
+    });
+    mount();
+    expect(
+      screen.getByText("No sorted runs in this time range."),
+    ).toBeInTheDocument();
+  });
+
   it("keeps the ⋯ menu on a topic with no sessions in the time range", () => {
     h.detail.mockReturnValue({ data: detail({ topic: { sessions: 0 } }) });
     mount();
@@ -1512,6 +1582,34 @@ describe("live topic chart", () => {
         },
       ],
     });
+  });
+
+  it("opens the explanation saved for a release from its label, not a new one", () => {
+    h.detail.mockReturnValue({
+      data: detail({
+        topic: {
+          why: {
+            explanation_id: "e1",
+            clickable: true,
+            cause: "Prompt v2.4 says done while pending",
+          },
+        },
+        markers: [
+          {
+            id: "8a6d1a4e-5b0c-4f7e-9d2a-1c3b5e7f9a0b",
+            name: "Prompt v2.4",
+            at: "2026-11-24T10:00:00+00:00",
+            kind: "release",
+            attributed: true,
+            rule: "rate_gap",
+          },
+        ],
+      }),
+    });
+    mount();
+    const { marker } = h.chart.mock.calls.at(-1)[0];
+    act(() => marker.cohorts[1].onOpen());
+    expect(pathname()).toBe("/dashboard/insights/p1/reports/why/e1");
   });
 
   it("heads the chart with the period's figures, not its first and last days", () => {

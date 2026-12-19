@@ -843,6 +843,9 @@ function ReadyDashboard({
   const [mapLead, setMapLead] = useState(null);
   const [mapEnd, setMapEnd] = useState(null);
   const mapSlots = mapLead && mapEnd ? { lead: mapLead, end: mapEnd } : null;
+  // What the map counts ({all, matched}): the status reads them there, as
+  // the map has no overview read of its own.
+  const [mapCounts, setMapCounts] = useState(null);
   const volumeView = view === "time" || view === "matrix";
   // The map and the volume views draw two weeks at most.
   const { options: periodsAvailable, chosen: periods } = periodChoices(
@@ -1431,6 +1434,7 @@ function ReadyDashboard({
             // Compare set to a release: the map's rings are the week
             // before it.
             baseline={compare.id}
+            onCounts={setMapCounts}
           />
         </Suspense>
         {explore}
@@ -1613,13 +1617,16 @@ function ReadyDashboard({
     source?.totals,
     counted,
   );
+  // On the map the status counts the map's own week, as its read does
+  // whatever the period ("758 of 55.3k sessions" under filters): the map
+  // always reads the 7 days before its end as this week.
   const statusView = {
-    days: periods.id,
-    label: periods.label,
+    days: map ? "7" : periods.id,
+    label: map ? "Past 7D" : periods.label,
     filtered: filters.length > 0,
-    all: source?.totals?.sessions,
-    matched: source?.totals?.matched_sessions,
-    note: source?.filters_note || undefined,
+    all: map ? mapCounts?.all : source?.totals?.sessions,
+    matched: map ? mapCounts?.matched : source?.totals?.matched_sessions,
+    note: (!map && source?.filters_note) || undefined,
   };
   // One toolbar row of selects, then a quiet row with the status, Sort and
   // Find. The ⋯ goes to the hub's tab row where there is one.

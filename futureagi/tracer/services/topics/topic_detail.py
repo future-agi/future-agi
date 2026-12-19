@@ -2264,30 +2264,34 @@ def _auto_concentration(ctx) -> list[dict]:
         return []
     suggested = first["suggested"]
     fallback_props = first["fallback"]
+
+    def incidence_cards() -> list[dict]:
+        # The suggested keys first; when none of them gives a card with
+        # values, the fallback keys, so Which groups always has one.
+        tried: set = set()
+        for candidates in (suggested, fallback_props):
+            props = [prop for prop in candidates if prop["key"] not in tried]
+            tried.update(prop["key"] for prop in props)
+            found = [
+                card
+                for card in (
+                    _safe("concentration_incidence", None, _incidence_card, ctx, prop)
+                    for prop in props
+                )
+                if card and card["values"]
+            ]
+            if found:
+                return found
+        return []
+
     if incidence_only:
-        candidates = suggested or fallback_props
-        cards = [
-            card
-            for card in (
-                _safe("concentration_incidence", None, _incidence_card, ctx, prop)
-                for prop in candidates
-            )
-            if card and card["values"]
-        ]
+        cards = incidence_cards()
         cards.sort(key=lambda card: -card.get("_ratio", 0.0))
         return [_strip(card) for card in cards[:MAX_CARDS]]
 
     cards = []
     if short:
-        inc_candidates = suggested or fallback_props
-        incidence = [
-            card
-            for card in (
-                _safe("concentration_incidence", None, _incidence_card, ctx, prop)
-                for prop in inc_candidates
-            )
-            if card and card["values"]
-        ]
+        incidence = incidence_cards()
         if incidence:
             incidence.sort(key=lambda card: -card.get("_ratio", 0.0))
             cards.append(_strip(incidence[0]))

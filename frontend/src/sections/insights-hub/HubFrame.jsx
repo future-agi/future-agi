@@ -5,6 +5,7 @@ import React, {
   useLayoutEffect,
   useMemo,
   useRef,
+  useState,
 } from "react";
 import PropTypes from "prop-types";
 import { Helmet } from "react-helmet-async";
@@ -595,11 +596,20 @@ function ProjectPicker({ projectId, activeTab, onChange }) {
   // A project the list does not hold (still loading, or a bad link) shows
   // the placeholder instead of an out-of-range value.
   const value = options.find((o) => o.value === (projectId ?? null)) ?? null;
+  // What was typed to narrow the list; closing the menu (Escape, a pick or
+  // leaving the field) puts the picked project's name back, so the menu
+  // opens again on every project.
+  const [typed, setTyped] = useState(null);
   return (
     <Autocomplete
       size="small"
       options={options}
       value={value}
+      inputValue={typed ?? value?.label ?? ""}
+      onInputChange={(_event, text, reason) => {
+        if (reason === "input") setTyped(text);
+      }}
+      onClose={() => setTyped(null)}
       disableClearable
       autoHighlight
       disabled={projects.isLoading}

@@ -64,11 +64,16 @@ import { Choice, NoMatches, ScopeChips, ScopeFilter } from "../TopicsScope";
 import TopicTimeline from "../TopicTimeline";
 import { DetailChart } from "../TopicDetailSummary";
 import OutcomeBar, { OutcomeLegend } from "../OutcomeBars";
-import { topicListName, topicSessionsLink } from "../topicSessionsLink";
+import {
+  topicListName,
+  topicSessionsLink,
+  valueSlice,
+} from "../topicSessionsLink";
 import LiveCloseLoop from "./loop/LiveCloseLoop";
 import { CLOSE_LOOP_ID } from "./CloseLoop";
 import TopicConversations from "./TopicConversations";
 import TopicFacts, { alertOn, headerChips, isSorting } from "./TopicFacts";
+import { withFoundBy } from "./topicChips";
 import TopicSortingCard from "./TopicSortingCard";
 import TopicMenu from "./TopicMenu";
 import TopicMap from "./TopicMap";
@@ -210,6 +215,18 @@ function whyLabel(lens, metrics) {
 // A recorded release's id, which a comparison around it can name.
 const MARKER_ID =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+// Whether the topic's saved explanation is about this release: its cause
+// names the release, or it is the only release the chart draws.
+function savedIsAbout(saved, item, markers) {
+  if (!saved?.explanation_id || !item) return false;
+  const label = item.name ?? "";
+  const name = String(label).trim().toLowerCase();
+  const cause = String(saved.cause ?? "").toLowerCase();
+  if (name && cause.includes(name)) return true;
+  const drawn = (markers ?? []).filter((marker) => marker?.attributed);
+  return drawn.length === 1 && drawn[0].id === item.id;
+}
 
 const dayKey = (value) => {
   const at = Date.parse(value);
@@ -769,6 +786,27 @@ function ScopedTopic({
         tip: `Open all ${formatCount(topic.sessions)} in ${listName}`,
       }
     : null;
+  // A Which groups bar opens its group's sessions of this topic ("Prompt
+  // version is v2.4"); a group the list can't narrow to (a number range,
+  // a yes/no, filters on) opens the topic's.
+  const sliceLink = (slice) =>
+    topicSessionsLink({
+      projectId,
+      unit: data.unit,
+      lens,
+      topicId: topic.id,
+      name: topic.name,
+      back: path(topicId),
+      slice,
+    });
+  const openValue = (property, item) => {
+    const slice =
+      cohort || item?.cut
+        ? null
+        : valueSlice(property?.key, item?.v, property?.type);
+    const link = (slice ? sliceLink(slice) : null) || allSessions;
+    if (link) navigate(link);
+  };
   // One change to this lens's topics, applied at once with an Undo.
   const edit = (body, options = {}) =>
     runTopicEdit({ client, projectId, lens, body, ...options });
@@ -908,6 +946,10 @@ function ScopedTopic({
   // topic's move, when there is one.
   const openRelease = (item) => {
     if (!why.on || cohort) return null;
+    // The explanation already saved for this release opens as it is: a
+    // second one would only repeat it.
+    if (whyHref && savedIsAbout(topic.why, item, data.markers))
+      return () => navigate(whyHref, { state: whyState });
     const body = MARKER_ID.test(String(item?.id ?? ""))
       ? releaseCompareRequest({
           projectId,
@@ -1135,9 +1177,11 @@ function ScopedTopic({
     explains && topic.why?.explanation_id && topic.why.clickable !== false
       ? paths.dashboard.insightsHub.why(projectId, topic.why.explanation_id)
       : null;
-  const chips = headerChips(topic, data.alert, {
-    silentTip: silentTip(data.signals, units),
-  });
+  const chips = withFoundBy(
+    headerChips(topic, data.alert, {
+      silentTip: silentTip(data.signals, units),
+    }),
+  );
   // The explainer opened from here leads back to this topic, under Topics.
   const whyState = {
     from: "topics",
@@ -1406,6 +1450,7 @@ function ScopedTopic({
         }
         projectId={projectId}
         topicId={topicId}
+        onOpenValue={openValue}
         onOpenTopic={(item) =>
           navigate(liveTopicPath(scope, { id: item.topic_id, lens: item.lens }))
         }
@@ -1592,7 +1637,9 @@ function ScopedTopic({
           onRemove={canRun ? removeTopic : undefined}
         />
       ) : !topic.sessions ? (
-        <Alert severity="info">No sorted sessions in this time range.</Alert>
+        <Alert severity="info">
+          {`No sorted ${units} in this time range.`}
+        </Alert>
       ) : (
         <>
           {strip.length > 0 && (

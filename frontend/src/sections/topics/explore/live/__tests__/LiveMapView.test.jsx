@@ -422,7 +422,7 @@ describe("live conversation map", () => {
     );
   });
 
-  it("opens Review new topics on the suggestion from its panel", () => {
+  it("offers the three decisions, with Review under More actions", () => {
     const onOpenTopic = vi.fn();
     view({ onOpenTopic });
     fireEvent.click(
@@ -431,9 +431,15 @@ describe("live conversation map", () => {
     const panel = screen.getByRole("complementary", {
       name: "Suggested group",
     });
+    for (const name of ["Add as topic", "Merge into", "Ignore"])
+      expect(within(panel).getByRole("button", { name })).toBeVisible();
+    expect(
+      within(panel).queryByRole("button", { name: "Open in Review" }),
+    ).toBeNull();
     fireEvent.click(
-      within(panel).getByRole("button", { name: "Open in Review" }),
+      within(panel).getByRole("button", { name: "More actions" }),
     );
+    fireEvent.click(screen.getByRole("menuitem", { name: "Open in Review" }));
     // LiveMap opens Review focused on an emerging topic's review item.
     expect(onOpenTopic).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -1259,9 +1265,11 @@ describe("the map's days", () => {
       </ThemeProvider>,
     );
     expect(filtered.faded.get("Promo code")).toHaveLength(10);
-    // Promo code keeps its place, faded, with no label of its own.
+    // Promo code keeps its place, faded, and its label, dimmed: the labels
+    // do not change with the filters (the design dims low-match labels).
     expect(filtered.groups.map((g) => g.topic.id)).toContain("Promo code");
-    expect(screen.queryByRole("button", { name: /^Promo code/ })).toBeNull();
+    const promo = screen.getByRole("button", { name: /^Promo code/ });
+    expect(promo).toHaveStyle({ opacity: "0.4" });
     expect(container.querySelector('path[opacity="0.12"]')).not.toBeNull();
   });
 

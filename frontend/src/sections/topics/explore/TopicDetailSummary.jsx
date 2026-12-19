@@ -179,11 +179,14 @@ TopicNumbers.propTypes = {
   run: PropTypes.object.isRequired,
 };
 
-// "+3 pts", "−1 pt", "±0 pts": a day's resolution against the day before.
+// "+3 pts", "−1 pt": a day's resolution against the day before. A move of
+// under half a point says nothing, as the design's chart tip does.
 function dayChange(point, before) {
   if (point?.resolution == null || before?.resolution == null) return null;
-  const points = Math.round((point.resolution - before.resolution) * 100);
-  const sign = points > 0 ? "+" : points < 0 ? "−" : "±";
+  const diff = (point.resolution - before.resolution) * 100;
+  if (Math.abs(diff) < 0.5) return null;
+  const points = Math.round(diff);
+  const sign = points > 0 ? "+" : "−";
   const unit = Math.abs(points) === 1 ? "pt" : "pts";
   return `${sign}${Math.abs(points)} ${unit} vs the day before`;
 }

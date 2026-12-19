@@ -328,6 +328,12 @@ export default function ConversationPlot({
   }, [spatial, extras, world, visible, project]);
   const { drawn: projected, motion } = useRegrouping(target, grouping);
   view.current = { camera, width, height, projected };
+  // A filter that leaves none of a group's dots keeps its label, dimmed, so
+  // the labels do not change with the filters.
+  const labelled = useMemo(
+    () => [...projected, ...loose.map((g) => ({ ...g, match: 0 }))],
+    [projected, loose],
+  );
   const showLobes = spatial && scale?.kind !== "ramp" && !isolated;
   const groupColor = (group) =>
     scale?.groupColor?.(group) ?? seriesColor(theme, group.index);
@@ -350,7 +356,7 @@ export default function ConversationPlot({
     if (compact) return projected.slice(0, 24).map((group) => ({ group }));
     if (!spatial) return labelLocations(projected, width, height, selected);
     const obstacles = [];
-    for (const g of projected) {
+    for (const g of labelled) {
       if (g.topic.kind !== "other")
         obstacles.push({ id: g.topic.id, x: g.x, y: g.y, r: g.radius });
       for (const ring of g.rings ?? []) {
@@ -366,7 +372,7 @@ export default function ConversationPlot({
     }
     const plain = !selected && !isolated;
     const candidates = labelCandidates({
-      projected,
+      projected: labelled,
       mode: size,
       focusTopic,
       zoom: camera.zoom,
@@ -404,6 +410,7 @@ export default function ConversationPlot({
     compact,
     spatial,
     projected,
+    labelled,
     width,
     height,
     selected,
@@ -451,7 +458,9 @@ export default function ConversationPlot({
     if (!focus?.id || !now) return;
     const group = now.projected.find((g) => g.topic.id === focus.id);
     if (!group) return;
-    const ring = group.rings?.find((r) => r.lobe.id === focus.lobeId);
+    const found = group.rings?.find((r) => r.lobe.id === focus.lobeId);
+    // A part spread through its group is seen with the whole group.
+    const ring = found?.scattered ? null : found;
     const spot = ring ? { x: ring.x, y: ring.y, radius: ring.r } : group;
     const share = ring ? 0.3 : 0.42;
     flight.current(focusCamera(now.camera, spot, now.width, now.height, share));
@@ -605,7 +614,7 @@ export default function ConversationPlot({
   };
   // A group most of whose dots a filter leaves out keeps a dim label.
   const lowMatch = new Set(
-    projected.filter((g) => g.match < 0.5).map((g) => g.topic.id),
+    labelled.filter((g) => g.match < 0.5).map((g) => g.topic.id),
   );
   const dimmed = (label) =>
     (Boolean(selected) && label.owner !== selected) ||
@@ -836,17 +845,35 @@ export default function ConversationPlot({
                 />
               )}
               {showRings &&
-                (group.rings ?? []).map((ring) => (
-                  <circle
-                    key={ring.lobe.id}
-                    cx={ring.x}
-                    cy={ring.y}
-                    r={ring.r}
-                    fill="none"
-                    stroke={palette.failing}
-                    strokeWidth={focusLobe === ring.lobe.id ? 1.75 : 1.25}
-                  />
-                ))}
+                (group.rings ?? []).map((ring) =>
+                  ring.scattered ? (
+                    // A part spread through its group: each of its dots
+                    // ringed where it sits, never the group's outline.
+                    <g key={ring.lobe.id} data-testid="lobe-dots">
+                      {ring.members.map((p) => (
+                        <circle
+                          key={p.id}
+                          cx={p.x}
+                          cy={p.y}
+                          r={dotSize(group) / 2 + 1.5}
+                          fill="none"
+                          stroke={palette.failing}
+                          strokeWidth={focusLobe === ring.lobe.id ? 1.25 : 1}
+                        />
+                      ))}
+                    </g>
+                  ) : (
+                    <circle
+                      key={ring.lobe.id}
+                      cx={ring.x}
+                      cy={ring.y}
+                      r={ring.r}
+                      fill="none"
+                      stroke={palette.failing}
+                      strokeWidth={focusLobe === ring.lobe.id ? 1.75 : 1.25}
+                    />
+                  ),
+                )}
               <MapDots
                 points={group.points}
                 colorOf={(p) => dotColor(p, group, color)}

@@ -421,6 +421,13 @@ def test_a_part_spread_across_its_group_is_scattered():
     assert lobe["scattered"] is True
 
 
+def test_a_catch_all_value_never_names_a_part():
+    """An attribute whose value is itself "Other" says nothing a part could
+    be named by: it is never a candidate."""
+    point = {"attrs": {"clinic": "Other", "language": "Spanish", "plan": " other "}}
+    assert list(map_lobes._attr_values(point, set())) == [("language", "Spanish")]
+
+
 def test_other_and_suggestions_are_never_given_parts():
     clusters = {"other": base_cluster("other"), "sug:x": base_cluster("sug:x")}
 

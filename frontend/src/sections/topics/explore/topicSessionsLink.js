@@ -83,6 +83,26 @@ export function topicSliceParam(lens, topicId, slice) {
   }, param);
 }
 
+// The kinds of field a reading keeps among its attributes, which a list can
+// narrow a topic's sessions by.
+const SLICED_TYPES = new Set(["system", "attribute"]);
+const ID_KEY =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * One group of a topic as a slice of its sessions ("Prompt version is
+ * v2.4"): a text value of a reading's attribute or System field. A number
+ * range, a yes/no, an eval, an annotation, Other or no value is no slice.
+ */
+export function valueSlice(key, value, type) {
+  if (typeof key !== "string" || !key || ID_KEY.test(key)) return null;
+  if (type !== undefined && !SLICED_TYPES.has(type)) return null;
+  if (typeof value !== "string" || !value || value.startsWith("__"))
+    return null;
+  if (value === "true" || value === "false") return null;
+  return { attrs: { [key]: value } };
+}
+
 /** `{outcome, signal, attrs}` of a topic parameter's slice; null with none. */
 export function readTopicSlice(raw) {
   const [, ...parts] = String(raw ?? "").split(SLICE_SEPARATOR);

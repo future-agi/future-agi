@@ -287,6 +287,59 @@ describe("labels and marks", () => {
     expect(labelCandidates(base).find((c) => c.key === "0").count).toBe(1000);
   });
 
+  it("never drops a capped group's label: it moves out past the crowd", () => {
+    const groups = Array.from({ length: 20 }, (_, i) =>
+      group(String(i), 40 * i, 200, { size: 1000 - i }),
+    );
+    const candidates = labelCandidates({
+      projected: groups,
+      width: 900,
+      height: 400,
+      exact: true,
+    });
+    const kept = candidates.filter((c) => c.keep).map((c) => c.key);
+    expect(kept).toHaveLength(18);
+    expect(kept).not.toContain("18");
+    // Every clean spot sits on another group's dots.
+    const crowd = [{ id: "z", x: 300, y: 200, r: 250 }];
+    const label = (keep) => ({
+      key: "a",
+      owner: "a",
+      x: 300,
+      y: 200,
+      r: 30,
+      w: 80,
+      h: 18,
+      priority: 50,
+      keep,
+    });
+    const dropped = placeLabels([label(false)], crowd, 600, 400, new Map());
+    expect(dropped).toEqual([]);
+    const [moved] = placeLabels([label(true)], crowd, 600, 400, new Map());
+    expect(moved).toBeDefined();
+    // Over the crowd, a leader says whose label it is.
+    expect(moved.lead).toHaveLength(4);
+    expect(moved.left).toBeGreaterThanOrEqual(4);
+    expect(moved.left + moved.w).toBeLessThanOrEqual(596);
+  });
+
+  it("keeps the Explore card to its six biggest groups and its callouts", () => {
+    const groups = Array.from({ length: 12 }, (_, i) =>
+      group(String(i), 40 * i, 200, { size: 1000 - i }),
+    );
+    groups.push(group("n", 300, 100, { size: 5, flags: { new: true } }));
+    groups.push(group("s", 100, 100, { kind: "emerging", size: 5 }));
+    const keys = labelCandidates({
+      projected: groups,
+      mode: "card",
+      width: 600,
+      height: 420,
+      exact: true,
+      highlights: new Set(["9"]),
+    }).map((c) => c.key);
+    expect(keys).toEqual(["0", "1", "2", "3", "4", "5", "s"]);
+  });
+
   it("names a feeling's biggest requests once zoomed in", () => {
     const feeling = {
       ...group("f", 300, 200, {
@@ -342,6 +395,43 @@ describe("labels and marks", () => {
     expect(again.map((l) => [l.left, l.top])).toEqual(
       placed.map((l) => [l.left, l.top]),
     );
+  });
+
+  it("rings a part spread through its group dot by dot, not as a circle", () => {
+    // Ten dots of the part strewn across a group of radius 50.
+    const points = Array.from({ length: 10 }, (_, i) => ({
+      id: String(i),
+      x: 100 + 45 * Math.cos(i),
+      y: 100 + 45 * Math.sin(i),
+      lobeId: "spread",
+    }));
+    const group = {
+      topic: { id: "t", lobes: [{ id: "spread", name: "Spread" }] },
+      points,
+      radius: 50,
+    };
+    const [ring] = lobeRings(group);
+    expect(ring.scattered).toBe(true);
+    expect(ring.members).toHaveLength(10);
+    // Small, so its label sits at the dots' middle and blocks no other.
+    expect(ring.r).toBe(8);
+    // Bunched in one corner, the same part is one ring.
+    const bunched = points.map((p, i) => ({ ...p, x: 130 + i, y: 130 }));
+    const [one] = lobeRings({ ...group, points: bunched });
+    expect(one.scattered).toBeUndefined();
+    expect(one.r).toBeLessThan(35);
+    // With the map's own radii, they decide, whatever the camera draws: a
+    // part 0.66 of its group keeps one ring, one 0.84 is ringed dot by dot.
+    const sized = (radius) => ({
+      ...group,
+      topic: {
+        id: "t",
+        worldRadius: 0.61,
+        lobes: [{ id: "spread", name: "Spread", radius }],
+      },
+    });
+    expect(lobeRings(sized(0.4))[0].scattered).toBeUndefined();
+    expect(lobeRings(sized(0.51))[0].scattered).toBe(true);
   });
 
   it("rings a failing part on its dots and counts exact sizes", () => {

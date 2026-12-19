@@ -21,14 +21,13 @@ import json
 import math
 import time as time_module
 from collections.abc import Callable
-from datetime import UTC, datetime, time, timedelta
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 
 import structlog
 from django.core.cache import cache
-from django.db.models import Count
-from django.db.models.functions import TruncDate
+from django.db.models import Count, Q
 
 from tracer.services.topics import scope
 
@@ -174,19 +173,23 @@ def _row_outcomes(row: dict) -> dict:
 
 
 def _daily(facts, end: datetime) -> list[int]:
-    """Units per UTC day over the 7 days ending on ``end``'s day, zero-filled."""
-    last = end.astimezone(UTC).date()
-    days = [last - timedelta(days=DAYS - 1 - index) for index in range(DAYS)]
-    since = datetime.combine(days[0], time.min, tzinfo=UTC)
-    rows = (
-        facts.filter(started_at__gte=since)
-        .order_by()
-        .annotate(day=TruncDate("started_at", tzinfo=UTC))
-        .values("day")
-        .annotate(n=Count("pk"))
+    """Units in each of the 7 whole 24-hour spans ending at ``end``,
+    zero-filled: the same rolling week the count reads, so the bars add up
+    to it and the last bar is a full day, not the few hours of today."""
+    start = end - timedelta(days=DAYS)
+    spans = [
+        (start + timedelta(days=index), start + timedelta(days=index + 1))
+        for index in range(DAYS)
+    ]
+    rows = facts.filter(started_at__gte=start, started_at__lt=end).aggregate(
+        **{
+            f"d{index}": Count(
+                "pk", filter=Q(started_at__gte=since, started_at__lt=until)
+            )
+            for index, (since, until) in enumerate(spans)
+        }
     )
-    by_day = {row["day"]: int(row["n"]) for row in rows}
-    return [by_day.get(day, 0) for day in days]
+    return [int(rows.get(f"d{index}") or 0) for index in range(DAYS)]
 
 
 def _shifted(window, compare):
@@ -585,12 +588,15 @@ def _live_row(
     delta = value - before if value is not None and before is not None else None
     significant = False
     if mods is not None and delta is not None:
+        # A whole project's week is large: a point's move can be real, so
+        # the floor is one point, and the test decides.
         significant = bool(
             mods.stats.significant_rate_change(
                 outcomes["resolved"],
                 sessions,
                 previous_outcomes["resolved"],
                 previous_sessions,
+                min_points=0.01,
             )
         )
     suggested = TopicReviewItem._base_manager.filter(

@@ -83,6 +83,23 @@ export function useTopicDetail(projectId, topicId, opts = {}) {
   });
 }
 
+/**
+ * Starts the topic page's read (E10) before the page mounts, on the key
+ * useTopicDetail reads, so the page finds it under way instead of waiting
+ * for the project's Topics settings first. `opts` as useTopicDetail's.
+ */
+export function prefetchTopicDetail(client, projectId, topicId, opts = {}) {
+  if (!client || !projectId || !topicId) return undefined;
+  const params = scopeOf(opts);
+  return client.prefetchQuery({
+    queryKey: topicsKeys.topic(projectId, topicId, cohortCacheParams(params)),
+    queryFn: ({ signal }) =>
+      fetchTopicDetail(projectId, topicId, params, signal),
+    retry: topicRetry,
+    meta: { errorHandled: true },
+  });
+}
+
 /** E10b: one card; `property` travels as JSON. */
 export async function fetchTopicConcentration(
   projectId,

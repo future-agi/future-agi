@@ -1385,29 +1385,32 @@ export function MapView({
       />
       {dimToggle}
       {!focusId && selectButton}
-      <Tooltip
-        title={
-          release
-            ? `Compare with the week before ${release.name}: it shows as faint rings`
-            : "Compare with last week: last week shows as faint rings"
-        }
-        describeChild
-        arrow
-      >
-        <FormControlLabel
-          label={release ? `Before ${release.name}` : "Compare"}
-          labelPlacement="start"
-          slotProps={{ typography: { variant: "s1" } }}
-          sx={{ ml: 0.5, mr: 0, gap: 0.5 }}
-          control={
-            <Switch
-              size="small"
-              checked={compare}
-              onChange={(event) => setCompare(event.target.checked)}
-            />
+      {/* The Explore card leaves Compare to the full map. */}
+      {size !== "card" && (
+        <Tooltip
+          title={
+            release
+              ? `Compare with the week before ${release.name}: it shows as faint rings`
+              : "Compare with last week: last week shows as faint rings"
           }
-        />
-      </Tooltip>
+          describeChild
+          arrow
+        >
+          <FormControlLabel
+            label={release ? `Before ${release.name}` : "Compare"}
+            labelPlacement="start"
+            slotProps={{ typography: { variant: "s1" } }}
+            sx={{ ml: 0.5, mr: 0, gap: 0.5 }}
+            control={
+              <Switch
+                size="small"
+                checked={compare}
+                onChange={(event) => setCompare(event.target.checked)}
+              />
+            }
+          />
+        </Tooltip>
+      )}
       <Tooltip title="Fit the view (F)" arrow>
         <Button color="inherit" size="small" onClick={fit}>
           Fit

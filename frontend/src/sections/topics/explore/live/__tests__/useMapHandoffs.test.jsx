@@ -101,14 +101,17 @@ describe("Open in Sessions from the map", () => {
     ]);
   });
 
-  it("opens a few dots of a mixed selection by id, within the list's limit", () => {
+  // The design opens a selection only as its topic; a list of a few ids
+  // opened empty where the map's units have no rows of their own.
+  it("says a small mixed selection spans groups too, as the design does", () => {
     const { open, onNavigate } = handoffs();
     const picked = [...dots(REFUNDS, 32), ...dots(PROMO, 32)];
     expect(picked).toHaveLength(MAP_ID_LINK_MAX);
     open(picked, null, true);
-    const url = landed(onNavigate);
-    const filter = JSON.parse(url.searchParams.get("observeLinkFilter"));
-    expect(filter[0].filter_config.filter_value).toHaveLength(64);
+    expect(onNavigate).not.toHaveBeenCalled();
+    expect(toasts()).toEqual([
+      "This selection spans 2 groups; open one from its panel",
+    ]);
   });
 
   it("keeps a group with no topic page to its few dots", () => {

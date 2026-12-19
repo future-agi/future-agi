@@ -249,7 +249,8 @@ def _attr_values(point: dict, banned: set[str]):
         if isinstance(value, bool):
             if value:
                 yield key, True
-        elif isinstance(value, str) and value != "":
+        # A value that is itself a catch-all ("Other") names no part.
+        elif isinstance(value, str) and value.strip().lower() not in ("", OTHER):
             yield key, value
 
 

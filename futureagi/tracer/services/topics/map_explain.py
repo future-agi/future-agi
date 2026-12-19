@@ -29,6 +29,9 @@ from typing import Any, cast
 from django.utils import timezone
 
 OTHER = "other"
+# The groupings: a failing part named after a group of one is not an
+# attribute.
+LENS_KEYS = frozenset({"want", "short", "feel", "did"})
 OUTCOMES = ("resolved", "partial", "escalated", "unresolved", "unclear")
 BAD = frozenset({"unresolved", "escalated"})
 BAD_LABEL = "Unresolved or Escalated"
@@ -806,6 +809,15 @@ def _row(ctx: _Context, point: dict) -> dict:
     }
 
 
+def _seen_as(point: dict, why: str | None = None) -> tuple:
+    """What a member's row shows: its summary, its outcome's dot and, for an
+    edge case, its reason (the day is only in its tooltip). Two dots that
+    agree on these would read as the same row twice."""
+    outcome = point.get("outcome") if point.get("outcome") in OUTCOMES else "unclear"
+    summary = str(point.get("summary") or "")[:SUMMARY_KEY_CHARS]
+    return summary, outcome, why
+
+
 def _quote_rows(ctx: _Context, quotes) -> list[dict]:
     last = len(ctx.days) - 1 if ctx.days else DAYS - 1
     rows = []
@@ -895,6 +907,17 @@ def _examples(
         if len(typical) >= TYPICAL_N:
             break
         take(point)
+    # Summaries written from one template repeat word for word: then the
+    # next nearest dots that still read differently (another outcome) fill
+    # the rows, rather than leaving one.
+    shown = {_seen_as(p) for p in typical}
+    for _, _, point in core:
+        if len(typical) >= TYPICAL_N:
+            break
+        if any(point is p for p in typical) or _seen_as(point) in shown:
+            continue
+        shown.add(_seen_as(point))
+        typical.append(point)
     typical = typical[:TYPICAL_N]
 
     # Reasons an edge dot is odd, most telling first (API-v9.md:600-605).
@@ -966,20 +989,40 @@ def _examples(
         )
     candidates.sort(key=lambda item: item[:4])
     edge = []
+    taken: set[int] = set()
+
+    def add_edge(index, point, closer, why):
+        taken.add(index)
+        row = _row(ctx, point)
+        row["closer_to"] = closer
+        row["reason"] = why
+        edge.append(row)
+
     # An edge case reads as another conversation: never one a typical row
     # (or an earlier edge case) already says word for word.
     told = {str(p.get("summary") or "")[:SUMMARY_KEY_CHARS] for p in typical}
-    for _, _, _, _, point, closer, why in candidates:
+    for index, (_, _, _, _, point, closer, why) in enumerate(candidates):
         if len(edge) >= EDGE_N:
             break
         said = str(point.get("summary") or "")[:SUMMARY_KEY_CHARS]
         if said in told:
             continue
         told.add(said)
-        row = _row(ctx, point)
-        row["closer_to"] = closer
-        row["reason"] = why
-        edge.append(row)
+        add_edge(index, point, closer, why)
+    # When the summaries repeat, the next odd dots that still read
+    # differently fill the rows: another reason first, then another outcome.
+    shown = {_seen_as(p) for p in typical}
+    shown.update(_seen_as(candidates[i][4], candidates[i][6]) for i in taken)
+    for new_reason in (True, False):
+        for index, (_, _, _, _, point, closer, why) in enumerate(candidates):
+            if len(edge) >= EDGE_N:
+                break
+            if index in taken or _seen_as(point, why) in shown:
+                continue
+            if new_reason and any(row["reason"] == why for row in edge):
+                continue
+            shown.add(_seen_as(point, why))
+            add_edge(index, point, closer, why)
 
     rows = [_row(ctx, p) for p in typical]
     if quotes:
@@ -1332,6 +1375,56 @@ def _lobe_ref(lobe: dict, in_pts: list[dict]) -> dict:
     }
 
 
+def _lobe_standing(lobe: dict, rows: list[dict]) -> list[dict]:
+    """What stands out in a failing part: the values its map row found on
+    more of it than the rest of its group ("Prompt v2.4" on all of it), with
+    the dots' own rows, failures first. A paired grouping's group (a part
+    named after one) is not an attribute and is left out. The map row keeps
+    a value on nearly all of the part even when it is common in the rest of
+    the group too (Prompt v2.4 on all of the part, 85% overall), which the
+    lift rule alone drops. At most one row per key."""
+    dots = {(r["key"], r["v"]): r for r in rows}
+    own = []
+    for row in lobe.get("top_attrs") or []:
+        if not isinstance(row, dict):
+            continue
+        key, value = row.get("key"), row.get("v")
+        if key is None or value is None or key in LENS_KEYS:
+            continue
+        # The dots' own row when they found it too; a map row with no share
+        # says nothing to compare.
+        if (str(key), value_key(value)) in dots:
+            own.append(dots[(str(key), value_key(value))])
+            continue
+        if not _num(row.get("share")):
+            continue
+        own.append(
+            {
+                "key": str(key),
+                "label": str(row.get("label") or attr_label(str(key))),
+                "v": value_key(value),
+                "v_label": str(row.get("v_label") or value_label(value)),
+                "share": round(_num(row.get("share")), 4),
+                "rest": round(_num(row.get("rest")), 4),
+                "lift": round(_num(row.get("lift")), 4),
+                "bad_here": None,
+                "bad_rest": None,
+                "kind": "more",
+            }
+        )
+    fails = [r for r in rows if r.get("kind") == "fails"]
+    more = [r for r in rows if r.get("kind") != "fails"]
+    found, seen = [], set()
+    for row in [*fails, *own, *more]:
+        if row["key"] in seen:
+            continue
+        seen.add(row["key"])
+        found.append(row)
+        if len(found) >= STANDS_OUT_MAX:
+            break
+    return found
+
+
 def _non_whole(ctx: _Context, cluster: dict, lobes: list[dict]) -> dict[str, dict]:
     host_dots = int(_num(cluster.get("dots"))) or len(
         ctx.by_cluster.get(str(cluster["id"]), [])
@@ -1497,8 +1590,11 @@ def _explain_lobe(ctx: _Context, lobe_id: str) -> dict:
         dots=len(in_pts),
         change=None,
         keywords=ctx.keywords(in_pts, rest, [host_name, name]),
-        stands_out=stands_out(
-            in_pts, rest, ctx.attr_keys, story_key=ctx.story_key, story_first=True
+        stands_out=_lobe_standing(
+            lobe,
+            stands_out(
+                in_pts, rest, ctx.attr_keys, story_key=ctx.story_key, story_first=True
+            ),
         ),
         outcome_mix=mix,
         when=_when(ctx, in_pts),
@@ -1551,9 +1647,10 @@ def _explain_selection(ctx: _Context, unit_ids: list[str]) -> dict:
     top = rows[0]
     top_share = by_cluster[top["cluster_id"]] / total if total else 0.0
     standing = stands_out(in_pts, rest, ctx.attr_keys, selection=True)
-    # What the dots have in common, apart from the name of the group most of
-    # them are in.
-    named = [row["name"] for row in rows[:1] if row["name"]]
+    # What the dots have in common, apart from the names of the groups they
+    # are in (a selection across Login and Refund status has nothing in
+    # common in "refund status").
+    named = [row["name"] for row in rows if row["name"]]
     words = ctx.keywords(in_pts, rest, named)
 
     if top_share >= MOSTLY and top["cluster_id"] != OTHER:
@@ -1597,7 +1694,10 @@ def _explain_selection(ctx: _Context, unit_ids: list[str]) -> dict:
         definition = f"Mostly Other · {pct(bad)} failed"
         scope = "mostly Other"
     else:
-        suggested = _phrase_name(words) or f"Across {len(rows)} groups"
+        # Across groups, only a phrase names it ("Price match"); one word
+        # ("Item") says less than where it lies.
+        phrases = [w for w in words if " " in str(w.get("term") or "").strip()]
+        suggested = _phrase_name(phrases) or f"Across {len(rows)} groups"
         definition = f"Across {len(rows)} groups · {pct(bad)} failed"
         scope = f"across {len(rows)} groups"
 

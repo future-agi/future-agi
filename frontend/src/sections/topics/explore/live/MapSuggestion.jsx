@@ -186,6 +186,7 @@ export default function SuggestionPanel({
   const decision = useReviewDecision();
   const review = useTopicReview(projectId, "want");
   const [merge, setMerge] = useState(null);
+  const [more, setMore] = useState(null);
   const { emerging } = topic;
   const unit = meta.unit_label?.many ?? "sessions";
   const grouping = meta.lens_label ?? "What users want";
@@ -346,47 +347,79 @@ export default function SuggestionPanel({
           Sits next to {next.name}
         </Typography>
       )}
-      {/* Review new topics opens scrolled to this suggestion, marked. */}
-      {emerging?.review_id && (
-        <Box>
-          <Button
-            size="small"
-            color="inherit"
-            endIcon={<Iconify icon="solar:arrow-right-linear" width={14} />}
-            onClick={() => onOpenTopic(topic)}
-          >
-            Open in Review
-          </Button>
-        </Box>
-      )}
-      {canWrite && (
-        <Stack direction="row" flexWrap="wrap" gap={1} sx={{ pt: 0.5 }}>
-          <Button
-            size="small"
-            variant="outlined"
-            disabled={decision.isPending}
-            onClick={add}
-          >
-            Add as topic
-          </Button>
-          <Button
-            size="small"
-            variant="outlined"
-            color="inherit"
-            disabled={decision.isPending}
-            endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
-            onClick={(event) => setMerge(event.currentTarget)}
-          >
-            Merge into
-          </Button>
-          <Button
-            size="small"
-            color="inherit"
-            disabled={decision.isPending}
-            onClick={ignore}
-          >
-            Ignore
-          </Button>
+      {/* The design's three decisions; anything else (Review new topics,
+          opened on this card) waits under ⋯, as the panel footers do. */}
+      {(canWrite || emerging?.review_id) && (
+        <Stack
+          direction="row"
+          flexWrap="wrap"
+          alignItems="center"
+          gap={1}
+          sx={{ pt: 0.5 }}
+        >
+          {canWrite && (
+            <>
+              <Button
+                size="small"
+                variant="outlined"
+                disabled={decision.isPending}
+                onClick={add}
+              >
+                Add as topic
+              </Button>
+              <Button
+                size="small"
+                variant="outlined"
+                color="inherit"
+                disabled={decision.isPending}
+                endIcon={
+                  <Iconify icon="solar:alt-arrow-down-linear" width={14} />
+                }
+                onClick={(event) => setMerge(event.currentTarget)}
+              >
+                Merge into
+              </Button>
+              <Button
+                size="small"
+                color="inherit"
+                disabled={decision.isPending}
+                onClick={ignore}
+              >
+                Ignore
+              </Button>
+            </>
+          )}
+          {emerging?.review_id && (
+            <>
+              <Box sx={{ flex: 1 }} />
+              <Tooltip title="More actions" arrow>
+                <IconButton
+                  size="small"
+                  aria-label="More actions"
+                  aria-haspopup="menu"
+                  onClick={(event) => setMore(event.currentTarget)}
+                >
+                  <Iconify icon="solar:menu-dots-bold" width={16} />
+                </IconButton>
+              </Tooltip>
+              <Menu
+                anchorEl={more}
+                open={Boolean(more)}
+                onClose={() => setMore(null)}
+                anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
+                transformOrigin={{ vertical: "top", horizontal: "right" }}
+              >
+                <MenuItem
+                  onClick={() => {
+                    setMore(null);
+                    onOpenTopic(topic);
+                  }}
+                >
+                  Open in Review
+                </MenuItem>
+              </Menu>
+            </>
+          )}
         </Stack>
       )}
       <MergeMenu

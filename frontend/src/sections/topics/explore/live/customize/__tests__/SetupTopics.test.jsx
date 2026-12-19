@@ -67,11 +67,11 @@ const PREVIEW = {
   estimate: { credits_per_week: 12.3, credits_30_days: 49.5 },
 };
 
-function setup(canWrite = true) {
+function setup(canWrite = true, config = CONFIG) {
   render(
     <MemoryRouter>
       <ThemeProvider theme={theme}>
-        <SetupTopics projectId="p1" config={CONFIG} canWrite={canWrite} />
+        <SetupTopics projectId="p1" config={config} canWrite={canWrite} />
       </ThemeProvider>
     </MemoryRouter>,
   );
@@ -197,6 +197,14 @@ describe("Setting Topics up", () => {
       await screen.findByText("No credits on this deployment"),
     ).toBeVisible();
     expect(screen.queryByText(/credits a week/)).toBeNull();
+  });
+
+  it("says no credits are billed though the sample preview failed", async () => {
+    h.preview = { data: { status: "failed" } };
+    setup(true, { ...CONFIG, credits: { billed: false } });
+    expect(
+      await screen.findByText("No credits on this deployment"),
+    ).toBeVisible();
   });
 
   it("reads nothing for a viewer", () => {

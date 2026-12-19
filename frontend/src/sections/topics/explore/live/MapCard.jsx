@@ -165,7 +165,7 @@ export default function MapCard({
           endIcon={<Iconify icon="solar:arrow-right-linear" width={14} />}
           onClick={onOpenFull}
         >
-          Open as full view
+          Open full view
         </Button>
       </Stack>
     </Box>

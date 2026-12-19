@@ -955,6 +955,173 @@ def test_a_failing_part_against_the_rest_of_its_group(world, explain):
     assert result["lobe"]["lobe_id"] == world["lobe"]
 
 
+def test_a_failing_part_keeps_the_value_on_all_of_it(observe_project, explain):
+    """Prompt v2.4 is on all of the part and on most of the rest of its
+    group: the dots' lift rule drops it, the part's own map row keeps it.
+    The paired grouping's group that names the part is not an attribute."""
+    project = observe_project
+    refund = topic(project, "Refund status")
+    said = topic(project, "Said done while pending", lens="did")
+    R, D = str(refund.id), str(said.id)
+    lobe_id = f"{R}:fail"
+    pts = [
+        dot(
+            f"p{k}",
+            R,
+            1.5 + 0.01 * k,
+            0.5,
+            outcome="unresolved",
+            summary="Said the refund was done while it was pending",
+            attrs={"prompt_version": "v2.4"},
+            lobe_id=lobe_id,
+            links={"did": D},
+            topic_id=R,
+        )
+        for k in range(20)
+    ]
+    pts += [
+        dot(
+            f"r{k}",
+            R,
+            0.1 * k,
+            0.0,
+            summary=f"Asked when the refund lands {k % 4}",
+            attrs={"prompt_version": "v2.4" if k % 5 else "v2.3"},
+            topic_id=R,
+        )
+        for k in range(40)
+    ]
+    lobe = {
+        "id": lobe_id,
+        "name": "Said done while pending",
+        "centroid": [1.6, 0.5, 0.0],
+        "radius": 0.5,
+        "size": 200,
+        "dots": 20,
+        "outcome_mix": mix(unresolved=200),
+        "top_attrs": [
+            {
+                "key": "did",
+                "label": "What the AI did",
+                "v": D,
+                "v_label": "Said done while pending",
+                "share": 1.0,
+                "rest": 0.0,
+                "lift": 50.0,
+            },
+            {
+                "key": "prompt_version",
+                "label": "Prompt version",
+                "v": "v2.4",
+                "v_label": "Prompt v2.4",
+                "share": 1.0,
+                "rest": 0.8,
+                "lift": 1.25,
+            },
+        ],
+        "since_day": 7,
+        "why": "Prompt v2.4 100% here vs 87% overall · 100% failed",
+    }
+    clusters = [
+        cluster(
+            R,
+            "Refund status",
+            topic_id=R,
+            centroid=(0.8, 0.2, 0.0),
+            size=600,
+            prev=500,
+            dots=60,
+            outcome_mix=mix(resolved=400, unresolved=200),
+            lobes=[lobe],
+        )
+    ]
+    model = model_of(pts, clusters, total=600)
+    # The dots alone find nothing: 100% here against 80% in the rest.
+    in_pts = [p for p in pts if p["lobe_id"] == lobe_id]
+    rest = [p for p in pts if p["lobe_id"] != lobe_id]
+    assert stands_out(in_pts, rest, ["prompt_version", "model"]) == []
+
+    result = explain({"model": model, "project": project}, {"lobe_id": lobe_id})
+    rows = result["stands_out"]
+    assert [(r["key"], r["v"]) for r in rows] == [("prompt_version", "v2.4")]
+    assert rows[0]["share"] == 1.0
+    assert rows[0]["rest"] == 0.8
+    assert rows[0]["v_label"] == "Prompt v2.4"
+    assert rows[0]["kind"] == "more"
+
+
+def test_repeated_summaries_still_fill_typical_and_edge_rows(observe_project, explain):
+    """Summaries from one template read the same: the next dots that read
+    differently (another outcome's dot, another reason) fill three typical
+    rows and two edge cases, and no two rows read alike."""
+    project = observe_project
+    refund = topic(project, "Refund status")
+    billing = topic(project, "Billing")
+    R, B = str(refund.id), str(billing.id)
+    said = "Asked when the refund lands"
+    endings = ["resolved", "unresolved", "escalated"]
+    pts = [
+        dot(
+            f"t{k}",
+            R,
+            0.1 * k,
+            0.0,
+            day=7 + k % 7,
+            outcome=endings[k % 3],
+            summary=said,
+            topic_id=R,
+        )
+        for k in range(30)
+    ]
+    pts += [
+        dot(f"e{k}", R, 3.0 + k, 3.0, day=7 + k, summary=said, edge=True, topic_id=R)
+        for k in range(3)
+    ]
+    pts += [
+        dot(f"b{k}", B, 8.0, 0.0, summary="Invoice charged twice", topic_id=B)
+        for k in range(10)
+    ]
+    clusters = [
+        cluster(
+            R,
+            "Refund status",
+            topic_id=R,
+            centroid=(1.5, 0.0, 0.0),
+            size=330,
+            prev=330,
+            dots=33,
+            outcome_mix=mix(resolved=110, unresolved=110, escalated=110),
+            neighbors=[B],
+        ),
+        cluster(
+            B,
+            "Billing",
+            topic_id=B,
+            centroid=(8.0, 0.0, 0.0),
+            size=100,
+            prev=100,
+            dots=10,
+            outcome_mix=mix(resolved=100),
+            neighbors=[R],
+        ),
+    ]
+    model = model_of(pts, clusters, total=430, story_key=None)
+    result = explain({"model": model, "project": project}, {"cluster_id": R})
+    typical, edges = result["typical"], result["edge_cases"]
+    assert [row["unit_id"] for row in typical] == ["t15", "t14", "t16"]
+    assert {row["outcome"] for row in typical} == {
+        "resolved",
+        "escalated",
+        "unresolved",
+    }
+    assert len(edges) == 2
+    assert all(e["unit_id"].startswith("e") for e in edges)
+    assert {e["reason"] for e in edges} == {
+        "Sits nearer Billing",
+        "Far from the centre",
+    }
+
+
 # ─── A selection ─────────────────────────────────────────────────────────────
 def test_a_selection_mostly_in_one_failing_part(world, explain):
     ids = [f"rl{k}" for k in range(6)] + ["b0", "b1", "b2"]
@@ -1001,6 +1168,17 @@ def test_a_selection_across_groups(world, explain):
     assert result["suggested_name"] == "Across 3 groups"
     assert result["definition"] == "Across 3 groups · 0% failed"
     assert result["text"] == "30 sessions · across 3 groups · 0% failed"
+
+
+def test_a_selection_across_groups_says_none_of_their_names(world, explain):
+    """In common never lists the names of the groups the dots are in, and
+    one word alone does not name a selection across groups."""
+    result = explain(world, {"unit_ids": ["ra0", "ra1", "b0", "b1", "s0", "s1"]})
+    terms = " ".join(k["term"] for k in result["keywords"])
+    for name in ("refund", "status", "billing", "shipping"):
+        assert name not in terms
+    name = result["suggested_name"]
+    assert " " in name or name.startswith("Across")
 
 
 # ─── Windows ─────────────────────────────────────────────────────────────────
