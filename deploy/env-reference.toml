@@ -1349,6 +1349,13 @@ sends and when (nothing when it is off), and how to see what your install sent:
     tag = "telemetry"
 
     [[part.section.row]]
+    keys = ["FUTURE_AGI_TELEMETRY_SHARE_ADMIN_EMAILS"]
+    default = "`false`"
+    setups = ["S", "D", "H"]
+    text = "Opt-in (`1`, `true`, `yes`, `on`): includes `users[]` (`email` and `domain` of active owner, admin, staff, and superuser accounts) in the registration payload when telemetry is enabled. Off by default: registration carries no email or domain. Changing it re-registers once to update or drop stored emails. Helm: `config.telemetryShareAdminEmails`."
+    tag = "telemetry"
+
+    [[part.section.row]]
     keys = ["FUTURE_AGI_TELEMETRY_URL"]
     default = "`https://api.futureagi.com`"
     setups = ["S", "D", "H"]

@@ -26,8 +26,10 @@ NODE_UNAVAILABLE = "NODE_UNAVAILABLE"
 # Each sandbox sentence and its code. Read in order: the first sentence found
 # in a text names it.
 _CAUSES = (
+    (sandbox.EXECUTOR_TOKEN_UNCONFIGURED_MESSAGE, API_TOKEN_UNSET),
     (sandbox.EXECUTOR_TOKEN_UNSET_MESSAGE, API_TOKEN_UNSET),
     (sandbox.EXECUTOR_TOKEN_SHORT_MESSAGE, API_TOKEN_SHORT),
+    (sandbox.EXECUTOR_TOKEN_INVALID_MESSAGE, API_TOKEN_REFUSED),
     (sandbox.EXECUTOR_TOKEN_REFUSED, API_TOKEN_REFUSED),
     (sandbox.EXECUTOR_SANDBOX_REMAP_MESSAGE, SANDBOX_UNAVAILABLE),
     (sandbox.EXECUTOR_SANDBOX_RESTRICT_MESSAGE, SANDBOX_UNAVAILABLE),
@@ -77,7 +79,8 @@ def _wrapped_errors(exc: BaseException):
         yield current
         if current.args and isinstance(current.args[0], BaseException):
             pending.append(current.args[0])
-        pending.append(current.__cause__)
+        if current.__cause__ is not None:
+            pending.append(current.__cause__)
 
 
 def code_sandbox_cause(exc: BaseException) -> dict | None:

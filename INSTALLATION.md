@@ -488,11 +488,11 @@ FI_INGEST_BATCH_SIZE=5000
 FI_INGEST_MAX_WAIT=5s
 ```
 
-To inspect busy refusals on Standalone, scrape the collector's loopback admin endpoint inside the container:
+To inspect busy refusals on Standalone, scrape the collector's loopback admin endpoint inside the `app` container using Python (the Standalone image intentionally omits `curl` and `wget`). `/metrics` requires the collector admin bearer token (`FI_COLLECTOR_ADMIN_TOKEN`, generated into `.env` by `./bin/install` and passed into the `app` container; unauthenticated `/metrics` requests fail closed with HTTP `401`, while unauthenticated `/healthz` returns minimal status only):
 
 ```bash
-docker compose exec app curl -sf http://127.0.0.1:9464/metrics | grep -E 'fi_collector_(busy_refusals|ingest_rejected)_total'
-docker compose exec app curl -sf http://127.0.0.1:9464/healthz
+docker compose exec app python -c "import os, urllib.request as u; o = u.build_opener(u.ProxyHandler({})); req = u.Request('http://127.0.0.1:9464/metrics', headers={'Authorization': 'Bearer ' + os.environ['FI_COLLECTOR_ADMIN_TOKEN']}); print(o.open(req, timeout=5).read().decode())" | grep -E 'fi_collector_(busy_refusals|ingest_rejected)_total'
+docker compose exec app python -c "import os, urllib.request as u; o = u.build_opener(u.ProxyHandler({})); req = u.Request('http://127.0.0.1:9464/healthz', headers={'Authorization': 'Bearer ' + os.environ['FI_COLLECTOR_ADMIN_TOKEN']}); print(o.open(req, timeout=5).read().decode())"
 ```
 
 ### Distributed (at scale)

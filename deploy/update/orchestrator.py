@@ -311,6 +311,9 @@ class ScheduledGuard:
             pepper_found = getattr(engine, '_pending_pepper_found', None)
             if pepper_found:
                 overlay.update(pepper_found)
+            executor_token_found = getattr(engine, '_pending_executor_token_found', None)
+            if executor_token_found:
+                overlay.update(executor_token_found)
             fresh.overlay_env(overlay)
         config, profile, deployment = fingerprints(fresh)
         require((config, profile, deployment) == (self.prepared.config_fingerprint,

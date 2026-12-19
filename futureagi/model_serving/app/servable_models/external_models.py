@@ -47,7 +47,11 @@ class OpenAIEmbeddingModel(ModelServing):
             self.client = openai.OpenAI(api_key=self.api_key)
             logger.info(f"Initialized OpenAI client for model: {model}")
         except Exception as e:
-            logger.error(f"Failed to initialize OpenAI client: {e}")
+            logger.error(
+                "openai_client_init_failed",
+                error_type=type(e).__name__,
+                status_code=getattr(e, "status_code", None),
+            )
             raise
 
     def preprocess(self, data: list[str]) -> list[str]:
@@ -65,7 +69,11 @@ class OpenAIEmbeddingModel(ModelServing):
             embeddings = [item.embedding for item in response.data]
             return embeddings
         except Exception as e:
-            logger.error(f"Error during OpenAI inference: {e}")
+            logger.error(
+                "openai_inference_failed",
+                error_type=type(e).__name__,
+                status_code=getattr(e, "status_code", None),
+            )
             raise
 
     def postprocess(self, output: Any) -> Any:
