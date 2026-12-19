@@ -100,10 +100,41 @@ def test_undoing_a_rename_restores_the_name(auth_client, observe_project):
     refunds.refresh_from_db()
     assert refunds.name == "Refunds"
     assert refunds.description == "Money back"
-    assert body["taxonomy_version"] == 2
+    # Undoing the newest change keeps its version: the list is back as it
+    # was, so a change and its undo count as one version, not two.
+    assert body["taxonomy_version"] == 1
     recorded = TopicEdit.objects.get(op="undo")
     assert recorded.payload["edit_id"] == change["edit_id"]
     assert recorded.payload["op"] == "rename"
+
+
+def test_undoing_an_older_change_makes_a_new_version(auth_client, observe_project):
+    refunds = topic(observe_project, "Refunds")
+    orders = topic(observe_project, "Orders")
+    first = done(
+        auth_client, observe_project, "rename", topic_ids=ids(refunds), name="A"
+    )
+    done(auth_client, observe_project, "rename", topic_ids=ids(orders), name="B")
+
+    body = undone(auth_client, observe_project, first)
+
+    # The list is not back to any version it had, so the undo is a new one.
+    assert body["taxonomy_version"] == 3
+
+
+def test_undoing_while_a_topic_still_sorts_makes_a_new_version(
+    auth_client, observe_project
+):
+    refunds = topic(observe_project, "Refunds")
+    topic(observe_project, "New", sort_progress={"started_at": "2026-12-01"})
+    change = done(
+        auth_client, observe_project, "rename", topic_ids=ids(refunds), name="A"
+    )
+
+    body = undone(auth_client, observe_project, change)
+
+    # A re-sort stops when the version moves under it, so it must move.
+    assert body["taxonomy_version"] == 2
 
 
 def test_undoing_a_hide_restores_the_status(auth_client, observe_project):
@@ -148,7 +179,8 @@ def test_undoing_a_merge_and_an_unmerge(auth_client, observe_project):
         topic_ids=ids(refunds),
         into=str(money.id),
     )
-    assert merged_again["taxonomy_version"] == 3
+    # The first merge and its undo made one version between them.
+    assert merged_again["taxonomy_version"] == 2
     unmerge = done(auth_client, observe_project, "unmerge", topic_ids=ids(refunds))
     undone(auth_client, observe_project, unmerge)
     refunds.refresh_from_db()
