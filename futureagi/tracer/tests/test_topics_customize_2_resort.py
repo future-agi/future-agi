@@ -487,6 +487,52 @@ def test_a_split_moves_only_its_own_sessions_and_hides_the_source_when_done(
     assert source.sort_progress["finished_at"]
 
 
+def test_a_splits_progress_counts_the_split_topics_units_only(
+    observe_project, world, monkeypatch
+):
+    """A split moves only the units its topic holds, so its parts' progress
+    counts those (3 here), not every unit of the lens the pass reads (5)."""
+    from tracer.services.topics import add_preview
+
+    monkeypatch.setattr(
+        add_preview,
+        "lens_sample",
+        lambda *args, **kwargs: add_preview.Sample(embed_model="hash-v1"),
+    )
+    every = world.assignments
+
+    def held_by(project, lens, *, topic_ids=None, **kwargs):
+        rows = every(project, lens, **kwargs)
+        if topic_ids is None:
+            return rows
+        return [row for row in rows if row.topic_id in set(topic_ids)]
+
+    monkeypatch.setattr(store, "assignments", held_by)
+    orders = topic(observe_project, "Orders")
+    source = topic(observe_project, "Refunds", sort_progress=SORTING)
+    late = topic(
+        observe_project,
+        "Late",
+        status=TopicStatus.CANDIDATE,
+        origin="user",
+        origin_ref={"split_from": str(source.id), "seed": {"unit_ids": ["r1"]}},
+        sort_progress=SORTING,
+    )
+    source.origin_ref = {"split_into": [str(late.id)]}
+    source.save(update_fields=["origin_ref"])
+    world.fact("o1", X, topic_id=orders.id)
+    world.fact("o2", Y, topic_id=orders.id)
+    world.fact("r1", Y, topic_id=source.id)
+    world.fact("r2", Z, topic_id=source.id)
+    world.fact("r3", X, topic_id=source.id)
+
+    run(observe_project, [late.id, source.id])
+
+    late.refresh_from_db()
+    assert late.sort_progress["finished_at"]
+    assert (late.sort_progress["done"], late.sort_progress["total"]) == (3, 3)
+
+
 def test_a_source_stays_shown_when_a_part_could_not_sort(
     observe_project, world, monkeypatch
 ):
