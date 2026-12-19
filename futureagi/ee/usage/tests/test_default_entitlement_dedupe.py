@@ -61,6 +61,17 @@ def _entitlement(feature, plan, value, *, age_days, organization=None, deleted=F
     return row.pk
 
 
+def _add_unique_defaults(constraint):
+    # Fire the inserts' deferred foreign-key checks first: PostgreSQL refuses
+    # CREATE INDEX on a table with pending trigger events. (A real upgrade
+    # runs 0043 in its own transaction, after the dedupe's UPDATE, which
+    # queues none.)
+    with connection.cursor() as cursor:
+        cursor.execute("SET CONSTRAINTS ALL IMMEDIATE")
+    with connection.schema_editor() as editor:
+        editor.add_constraint(PlanEntitlement, constraint)
+
+
 def _state(*pks):
     rows = PlanEntitlement._base_manager.filter(pk__in=pks)
     return {row.pk: (row.deleted, row.deleted_at is not None) for row in rows}
@@ -93,8 +104,7 @@ def test_keeps_the_newest_live_default_and_soft_deletes_the_rest(without_unique_
     # Idempotent: a rerun finds nothing.
     assert preconditions.dedupe_default_entitlements(connection) == 0
     # And 0043's index can now be built.
-    with connection.schema_editor() as editor:
-        editor.add_constraint(PlanEntitlement, without_unique_defaults)
+    _add_unique_defaults(without_unique_defaults)
 
 
 @pytest.mark.django_db
@@ -103,8 +113,8 @@ def test_without_the_dedupe_the_unique_index_cannot_be_built(without_unique_defa
     _entitlement(FEATURE, "free", 20, age_days=1)
 
     with pytest.raises(IntegrityError):
-        with transaction.atomic(), connection.schema_editor() as editor:
-            editor.add_constraint(PlanEntitlement, without_unique_defaults)
+        with transaction.atomic():
+            _add_unique_defaults(without_unique_defaults)
 
 
 @pytest.mark.django_db
