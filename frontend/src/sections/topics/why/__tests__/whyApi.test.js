@@ -1203,17 +1203,28 @@ describe("howChecks", () => {
 
 describe("checkedFooter", () => {
   it("counts the lanes read, the changes in the window and those near the start", () => {
-    // The window starts Nov 18, but the chart draws from its first point,
-    // Nov 23, to Dec 2: the days the chart shows.
+    // The window runs Nov 18 – Dec 1, but the chart draws its points, Nov
+    // 23 to Nov 26: the four days the chart shows.
     expect(checkedFooter(explanation())).toMatch(
-      /^\d+ sources? checked · 2 changes in 9 days · 1 near when it started\.$/,
+      /^\d+ sources? checked · 2 changes in 4 days · 1 near when it started\.$/,
     );
     const whole = explanation({
       result: {
-        series: { unit: "%", points: [{ t: "2026-11-18T00:00:00+00:00" }] },
+        series: {
+          unit: "%",
+          points: [
+            { t: "2026-11-18T00:00:00+00:00" },
+            { t: "2026-12-01T23:00:00+00:00" },
+          ],
+        },
       },
     });
     expect(checkedFooter(whole)).toMatch(/· 2 changes in 14 days · /);
+    // With no point drawn, the window's days.
+    const empty = explanation({
+      result: { series: { unit: "%", points: [] } },
+    });
+    expect(checkedFooter(empty)).toMatch(/· 2 changes in 14 days/);
   });
 
   it("leaves out the start for normal ups and downs, and says nothing without lanes", () => {
@@ -1226,7 +1237,7 @@ describe("checkedFooter", () => {
         change: { ...base.result.change, is_noise: true },
       },
     };
-    expect(checkedFooter(noise)).toMatch(/· 2 changes in 9 days\.$/);
+    expect(checkedFooter(noise)).toMatch(/· 2 changes in 4 days\.$/);
     expect(checkedFooter({ result: {} })).toBe("");
   });
 });

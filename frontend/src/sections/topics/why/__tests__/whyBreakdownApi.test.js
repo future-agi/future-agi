@@ -297,20 +297,27 @@ describe("waterfallModel", () => {
     expect(model.columns.map((c) => c.shown)).toEqual([92, -30.2, -0.8, 61]);
   });
 
-  it("gives no rollout without a cause, or to a cause with no ramp", () => {
+  it("gives no rollout without a cause, or to a cause with neither ramp nor share", () => {
     const noCause = waterfallModel(resultWith({ cause_event_id: null }));
     expect(noCause.columns.some((c) => typeof c.rollout === "number")).toBe(
       false,
     );
     const base = explanation().result;
-    const noRamp = waterfallModel(
+    const events = base.events.map((e) =>
+      e.id === PROMPT_EVENT ? { ...e, ramp: null } : e,
+    );
+    // A live prompt version keeps no ramp: the share of the compared
+    // sessions that had it says how far it had rolled out.
+    const noRamp = waterfallModel(resultWith({ events }));
+    expect(noRamp.columns[1].rollout).toBe(0.84);
+    const { share: _share, ...unshared } = base.comparisons[PROMPT_EVENT];
+    const neither = waterfallModel(
       resultWith({
-        events: base.events.map((e) =>
-          e.id === PROMPT_EVENT ? { ...e, ramp: null } : e,
-        ),
+        events,
+        comparisons: { ...base.comparisons, [PROMPT_EVENT]: unshared },
       }),
     );
-    expect(noRamp.columns[1].rollout).toBeNull();
+    expect(neither.columns[1].rollout).toBeNull();
   });
 
   it("keeps the cause at the headline's points where a shared rounding would not", () => {

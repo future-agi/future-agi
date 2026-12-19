@@ -428,20 +428,22 @@ export function checkedFooter(explanation) {
   const read = stripSources(result).filter(isRead).length;
   const events = Array.isArray(result?.events) ? result.events.length : 0;
   const range = explanation?.request?.window ?? {};
-  // The days the chart draws: from its first point (a window can start
-  // before the number has any) to the window's end.
-  const first = listOf(result?.series?.points)
+  // The days the chart draws: the UTC days from its first point to its
+  // last, both counted (a window can start before the number has any, and
+  // end on a day still filling). With no point, the window's days.
+  const times = listOf(result?.series?.points)
     .map((point) => timeOf(point?.t))
     .filter((t) => t !== null)
-    .sort((a, b) => a - b)[0];
-  const asked = timeOf(range.start);
-  const start =
-    first !== undefined && asked !== null ? Math.max(first, asked) : asked;
+    .sort((a, b) => a - b);
+  const dayMs = 24 * HOUR_MS;
+  const start = timeOf(range.start);
   const end = timeOf(range.end);
-  const days =
-    start !== null && end !== null && end > start
-      ? Math.round((end - start) / (24 * HOUR_MS))
-      : null;
+  let days = null;
+  if (times.length) {
+    days = Math.floor(times.at(-1) / dayMs) - Math.floor(times[0] / dayMs) + 1;
+  } else if (start !== null && end !== null && end > start) {
+    days = Math.round((end - start) / dayMs);
+  }
   const plural = (n) => (n === 1 ? "" : "s");
   const span = days ? ` in ${days} day${plural(days)}` : "";
   const parts = [
@@ -753,6 +755,19 @@ export function rolloutFor(result, eventId, until = Infinity) {
 
 /** "84% rolled out". */
 export const rolloutText = (share) => `${Math.round(share * 100)}% rolled out`;
+
+/**
+ * How far a change had rolled out over the compared days, for the
+ * waterfall's note: its rollout's peak share, or, for a change whose lane
+ * kept no rollout (a prompt version read from live spans), the share of
+ * the compared sessions that had it. Null with neither, or under MIN_SHARE.
+ */
+export function rolloutShare(result, eventId) {
+  const ramp = rolloutFor(result, eventId)?.share;
+  if (isNumber(ramp)) return ramp;
+  const share = eventId ? result?.comparisons?.[eventId]?.share : null;
+  return isNumber(share) && share >= MIN_SHARE && share <= 1 ? share : null;
+}
 
 const DAY_MS = 24 * HOUR_MS;
 // The dose chart needs this many days of the rollout, each at a different
@@ -1755,8 +1770,7 @@ export function waterfallModel(result) {
       lanes: lanesOf(together ? step.sources : [step.source]),
       cause: i === causeIndex,
       head: false,
-      rollout:
-        i === causeIndex ? rolloutFor(result, causeId)?.share ?? null : null,
+      rollout: i === causeIndex ? rolloutShare(result, causeId) : null,
     };
   });
   const head =

@@ -559,10 +559,10 @@ describe("The verdict", () => {
     // Replay is not available, so it is not listed.
     expect(tip).not.toHaveTextContent("Replay");
     // How much the run read: the changes over the days the chart draws
-    // (its first point, Nov 23, to the window's end), and those near when
+    // (its first point, Nov 23, to its last, Nov 26), and those near when
     // it started.
     expect(within(tip).getByTestId("why-checked-footer")).toHaveTextContent(
-      /sources? checked · 2 changes in 9 days · 1 near when it started\.$/,
+      /sources? checked · 2 changes in 4 days · 1 near when it started\.$/,
     );
   });
 
