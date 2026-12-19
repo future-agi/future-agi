@@ -858,11 +858,11 @@ def _stop_for_production_disabled(evidence_import_id) -> None:
 
 
 def _schedule_next_batch_continuation(evidence_import_id: str) -> None:
-    """Schedule the background sweep to pick up remaining queued batches."""
-    from simulate.tasks.evidence_drafts import sweep_stale_evidence_drafts
+    """Schedule a deduplicated per-import continuation for remaining queued batches."""
+    from simulate.tasks.evidence_drafts import schedule_next_batch
 
     try:
-        sweep_stale_evidence_drafts.delay()
+        schedule_next_batch(evidence_import_id)
     except Exception:  # noqa: BLE001 - periodic sweep recovers stalled imports
         logger.exception(
             "evidence_next_batch_schedule_failed",
@@ -983,14 +983,11 @@ def start_next_batch(
             read_batch(locked, cases, evidence, reads=repeat_reads)
             ready = [c for c in cases if c.status == EvidenceImportCase.Status.QUEUED]
             if locked.starting_data == EvidenceImport.StartingData.BLOCKED:
-                # No source records its starting state yet, so every queued case is held.
-                remaining = list(
-                    locked.cases.select_for_update(of=("self",))
-                    .filter(status=EvidenceImportCase.Status.QUEUED)
-                    .order_by("position", "variant")
-                )
-                _block(remaining, NO_STARTING_STATE)
-                return None
+                # Only block cases already read in this batch so unread batches still run
+                # through read_batch for unavailable/duplicate classification.
+                if ready:
+                    _block(ready, NO_STARTING_STATE)
+                ready = []
             batches_attempted += 1
             if not ready:
                 if max_batches is not None and batches_attempted >= max_batches:

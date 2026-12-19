@@ -170,3 +170,89 @@ def test_start_drafting_passes_max_batches_one_to_start_next_batch() -> None:
 
     mock_next.assert_called_once()
     assert mock_next.call_args.kwargs.get("max_batches") == 1
+
+
+@pytest.mark.unit
+def test_blocked_starting_data_only_blocks_current_batch_and_schedules_continuation() -> (
+    None
+):
+    import_id = uuid.uuid4()
+    env_id = uuid.uuid4()
+    case_1 = SimpleNamespace(
+        id=uuid.uuid4(), status="queued", parts=[], variant=0, source_id="s1"
+    )
+
+    cases_qs = MagicMock()
+    cases_qs.filter.return_value.order_by.return_value.__getitem__.return_value = [
+        case_1
+    ]
+    cases_qs.select_for_update.return_value.filter.return_value.order_by.return_value = [
+        case_1
+    ]
+    cases_qs.filter.return_value.exists.return_value = True
+
+    imp = SimpleNamespace(
+        id=import_id,
+        environment_id=env_id,
+        drafting_job_id=None,
+        drafting_stopped_at=None,
+        starting_data="blocked",
+        cases=cases_qs,
+    )
+    imp_qs = MagicMock()
+    imp_qs.filter.return_value.select_related.return_value.first.return_value = imp
+    imp_qs.select_for_update.return_value.select_related.return_value.get.return_value = imp
+
+    @contextmanager
+    def _fake_atomic():
+        yield
+
+    on_commit_callbacks: list = []
+    scheduled_continuations: list[str] = []
+
+    with (
+        patch.object(evidence_drafts.transaction, "atomic", _fake_atomic),
+        patch.object(
+            evidence_drafts.transaction,
+            "on_commit",
+            side_effect=lambda fn: on_commit_callbacks.append(fn),
+        ),
+        patch(
+            "simulate.services.evidence_drafts.EvidenceImport",
+            SimpleNamespace(
+                no_workspace_objects=imp_qs,
+                StartingData=SimpleNamespace(BLOCKED="blocked"),
+            ),
+        ),
+        patch(
+            "simulate.services.evidence_drafts.EvidenceImportCase",
+            SimpleNamespace(Status=SimpleNamespace(QUEUED="queued")),
+        ),
+        patch.object(evidence_drafts, "read_batch_evidence", return_value={}),
+        patch.object(evidence_drafts, "_block") as mock_block,
+        patch.object(
+            evidence_drafts,
+            "_schedule_next_batch_continuation",
+            side_effect=lambda iid: scheduled_continuations.append(iid),
+        ),
+        patch(
+            "simulate.services.evidence_import.require_import_production_scenarios_allowed"
+        ),
+        patch("simulate.services.evidence_import.lock_import_environment"),
+        patch("simulate.services.evidence_import.read_batch"),
+    ):
+        result = evidence_drafts.start_next_batch(str(import_id), max_batches=1)
+        assert len(on_commit_callbacks) == 1
+        on_commit_callbacks[0]()
+
+    assert result is None
+    mock_block.assert_called_once_with([case_1], evidence_drafts.NO_STARTING_STATE)
+    assert scheduled_continuations == [str(import_id)]
+
+
+@pytest.mark.unit
+def test_schedule_next_batch_continuation_uses_deduped_per_import_task() -> None:
+    import_id = str(uuid.uuid4())
+    with patch("simulate.tasks.evidence_drafts.schedule_next_batch") as mock_schedule:
+        evidence_drafts._schedule_next_batch_continuation(import_id)
+    mock_schedule.assert_called_once_with(import_id)
