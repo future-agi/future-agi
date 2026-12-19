@@ -162,7 +162,7 @@ export default function BulkTagMenu({
             <Box sx={{ flex: 1, minWidth: 0 }}>
               <TagChip tag={tag} />
             </Box>
-            <Button
+            <Button variant="outlined"
               size="small"
               disabled={change.isPending}
               onClick={() => apply({ add: [tag] })}
@@ -170,7 +170,7 @@ export default function BulkTagMenu({
             >
               {C.add}
             </Button>
-            <Button
+            <Button variant="outlined"
               size="small"
               disabled={change.isPending}
               onClick={() => apply({ remove: [tag] })}

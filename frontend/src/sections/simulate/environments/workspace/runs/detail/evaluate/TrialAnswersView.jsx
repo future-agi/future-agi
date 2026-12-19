@@ -686,6 +686,7 @@ export default function TrialAnswersView({
             </Table>
             {rows.length > rowsShown && (
               <Button
+                variant="outlined"
                 size="small"
                 onClick={() => setRowsShown((n) => n + ROWS_STEP)}
                 sx={{ mt: 1 }}

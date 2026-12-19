@@ -1630,7 +1630,7 @@ export default function ScenariosStep({
                 severity="error"
                 sx={{ mb: 2, flexShrink: 0 }}
                 action={
-                  <Button color="inherit" size="small" onClick={retryLoad}>
+                  <Button variant="outlined" color="inherit" size="small" onClick={retryLoad}>
                     Retry
                   </Button>
                 }

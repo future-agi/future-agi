@@ -382,7 +382,7 @@ const CreateEditWebhookDialog = ({
                   your endpoint expects.
                 </Typography>
               </Box>
-              <Button
+              <Button variant="outlined"
                 startIcon={<Glyph name="add" />}
                 sx={{ flexShrink: 0, whiteSpace: "nowrap" }}
                 onClick={() =>

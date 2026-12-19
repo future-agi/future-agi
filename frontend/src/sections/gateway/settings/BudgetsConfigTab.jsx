@@ -162,7 +162,7 @@ const PerModelBudgets = ({ perModel, onUpdate }) => {
         />
         <Button
           size="small"
-          variant="text"
+          variant="outlined"
           onClick={handleAdd}
           disabled={!newModelName.trim()}
         >

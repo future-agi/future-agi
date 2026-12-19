@@ -446,7 +446,7 @@ export default function ReviewChangesDrawer({
               {canEdit && sourceFiles.length > 0 && (
                 <Stack direction="row" spacing={1} sx={{ px: 1.5, pb: 1 }}>
                   {["accepted", "rejected"].map((decision) => (
-                    <Button
+                    <Button variant="outlined"
                       key={decision}
                       size="small"
                       disabled={
@@ -540,7 +540,7 @@ export default function ReviewChangesDrawer({
       >
         {showDecideError ? decideErrorText(decide.error) : COPY.refreshError}
       </Typography>
-      <Button
+      <Button variant="outlined"
         size="small"
         color="inherit"
         disabled={deciding}
