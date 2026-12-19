@@ -11,9 +11,17 @@ import pytest
 from django.utils import timezone
 from rest_framework import status
 
+from tracer.models.topics import Topic, TopicConfig
 from tracer.models.why import COMPLETED, ChangeMarker, WhyExplanation
 from tracer.services.clickhouse.v2.query_builders import why_compare
-from tracer.services.why import events, explain, explanations, gate, lanes
+from tracer.services.why import (
+    events,
+    explain,
+    explanations,
+    gate,
+    lanes,
+    topic_series,
+)
 from tracer.services.why.collectors import agent, model
 from tracer.tests.test_why_markers import EDITOR, _member, _session
 
@@ -176,6 +184,104 @@ def test_a_snapshot_built_before_its_spans_takes_the_lanes_they_connect(
 
 
 @pytest.mark.django_db
+def test_a_snapshot_built_by_hand_keeps_its_cause_and_reads_the_model(
+    observe_project, monkeypatch
+):
+    # A topic's drop saved as the demo seed builds its flagship: by hand,
+    # with no events window, no as_of and no compare stage's reason, and the
+    # model lane not read because the spans were not written yet.
+    TopicConfig.no_workspace_objects.create(
+        project=observe_project, status="live", enabled=True
+    )
+    topic = Topic.no_workspace_objects.create(
+        project=observe_project, lens="want", name="Refund status"
+    )
+    asked = {
+        "type": topic_series.TYPE,
+        "id": "resolution_rate",
+        "topic_id": str(topic.pk),
+        "lens": "want",
+    }
+    metric = topic_series.resolve(observe_project, asked)
+    start, onset, end = _times()
+    prompt = lanes.event(
+        "prompt",
+        VERSION,
+        onset - 2 * HOUR,
+        "Prompt v2.4",
+        "from Prompts",
+        VERSION,
+        ramp=[{"t": onset, "share": 0.6}],
+    )
+    change = {
+        **_change(start, onset, end),
+        "onset": {"t": onset, "direction": "down", "delta": -30.0, "p": 1e-6},
+    }
+    held = ("prompt", "agent", "tool", "eval", "traffic")
+    sources = lanes.source_states(dict.fromkeys(held, "from fixtures"))
+    comparisons = {prompt["id"]: _compared(-30.0, 1e-6)}
+    answer = explain.explain(
+        change, sources, [prompt], comparisons, bucket="day", unit="%"
+    )
+    saved = WhyExplanation.no_workspace_objects.create(
+        project=observe_project,
+        organization_id=observe_project.organization_id,
+        workspace_id=observe_project.workspace_id,
+        status=COMPLETED,
+        request=explanations.request_for(metric, "Refund status", start, end, "day"),
+        result=explanations.plain(
+            {
+                **answer,
+                "series": {"points": [{"t": start, "value": 92.0, "n": 50}]},
+                "change": change,
+                "events": [prompt],
+                "lanes": sources,
+                "comparisons": comparisons,
+            }
+        ),
+    )
+    before = WhyExplanation.no_workspace_objects.get(pk=saved.pk).result
+    served = lanes.event(
+        "model",
+        "anthropic/claude-haiku",
+        onset - timedelta(days=1),
+        "anthropic/claude-haiku",
+        model.FROM_SPANS,
+        "anthropic/claude-haiku",
+        ramp=[{"t": onset - timedelta(days=1), "share": 0.4}],
+    )
+    # Every lane but the knowledge base and the gateway answers now.
+    claimed = {
+        lane: "from spans" for lane in lanes.LANES if lane not in ("kb", "gateway")
+    }
+    monkeypatch.setattr(
+        events,
+        "collect",
+        lambda *args, **kwargs: {
+            "sources": lanes.source_states(claimed),
+            "events": [served],
+        },
+    )
+    monkeypatch.setattr(events, "recorded", lambda *args: {"sources": [], "events": []})
+    # The model's sessions on the same days hold none of the drop.
+    monkeypatch.setattr(
+        explanations,
+        "_topic_reads",
+        lambda *args: ({event["id"]: _compared(0.5, 0.7) for event in args[2]}, {}),
+    )
+
+    assert explanations.relane(str(saved.pk))
+    after = WhyExplanation.no_workspace_objects.get(pk=saved.pk).result
+    assert after["cause_event_id"] == before["cause_event_id"] == prompt["id"]
+    assert after["verdict"] == before["verdict"]
+    rows = {row["source"]: row["state"] for row in after["sources"]}
+    assert rows["model"] == explain.NOT_IT
+    assert rows["prompt"] == explain.CAUSE
+    assert after["confidence"] == explain.LIKELY
+    assert after["confidence_capped_by"] == ["kb", "gateway"]
+
+
+@pytest.mark.django_db
 def test_a_change_recorded_in_the_window_is_read_by_saved_explanations(
     observe_project, monkeypatch
 ):
@@ -205,6 +311,62 @@ def test_a_change_recorded_in_the_window_is_read_by_saved_explanations(
     states = {row["source"]: row["state"] for row in after["lanes"]}
     assert states["agent"] == lanes.NOT_CONNECTED
     assert [event["label"] for event in after["events"]] == ["Prompt v2.4"]
+
+
+@pytest.mark.django_db
+def test_a_recorded_release_keeps_the_rollout_its_snapshot_holds(
+    observe_project, monkeypatch
+):
+    monkeypatch.setattr(gate, "enabled_for", lambda organization, user=None: True)
+    start, _, _ = _times()
+    first = ChangeMarker.no_workspace_objects.create(
+        project=observe_project,
+        organization_id=observe_project.organization_id,
+        workspace_id=observe_project.workspace_id,
+        name="Agent 4.1",
+        at=start + HOUR,
+    )
+    saved = _saved(observe_project, {"prompt": "from Prompts"})
+    # The release as the run read it: its marker, with the spans' rollout.
+    rolled = lanes.event(
+        "agent",
+        f"Agent 4.1:{str(first.id)[:8]}",
+        first.at,
+        "Agent 4.1",
+        agent.FROM_MARKERS,
+        str(first.id),
+        ramp=[{"t": first.at, "share": 0.5}],
+    )
+    result = dict(saved.result)
+    result["events"] = explanations.plain([rolled, *result["events"]])
+    WhyExplanation._base_manager.filter(pk=saved.pk).update(result=result)
+    second = ChangeMarker.no_workspace_objects.create(
+        project=observe_project,
+        organization_id=observe_project.organization_id,
+        workspace_id=observe_project.workspace_id,
+        name="Agent 4.2",
+        at=start + 3 * HOUR,
+    )
+    assert explanations.recheck_recorded(observe_project, second.at) == 1
+    after = WhyExplanation.no_workspace_objects.get(pk=saved.pk).result
+    by_label = {event["label"]: event for event in after["events"]}
+    assert set(by_label) == {"Agent 4.1", "Agent 4.2", "Prompt v2.4"}
+    assert by_label["Agent 4.1"]["ramp"] == [{"t": first.at.isoformat(), "share": 0.5}]
+
+
+@pytest.mark.django_db
+def test_more_recorded_changes_than_one_read_carries_change_nothing(
+    observe_project, monkeypatch
+):
+    saved = _saved(observe_project, {"prompt": "from Prompts"})
+    over = {
+        "sources": lanes.source_states({}, unavailable={"agent"}),
+        "events": [],
+    }
+    monkeypatch.setattr(events, "recorded", lambda *args: over)
+    assert not explanations.relane(str(saved.pk), spans=False)
+    after = WhyExplanation.no_workspace_objects.get(pk=saved.pk).result
+    assert explanations.LANES_READ_AT not in after
 
 
 @pytest.mark.django_db

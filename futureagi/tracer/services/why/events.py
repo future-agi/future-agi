@@ -253,6 +253,7 @@ def recorded(project, start, end) -> dict:
     "No change", and the change stays on the explanation's charts."""
     start, end = whole_hours(start, end)
     claimed: dict[str, str] = {}
+    unavailable: set[str] = set()
     found: list[dict] = []
     if not isinstance(project, Project) or start >= end:
         return {"sources": lanes.source_states(claimed), "events": found}
@@ -267,6 +268,8 @@ def recorded(project, start, end) -> dict:
         except Exception as exc:
             if not is_clickhouse_api_read_unavailable_error(exc):
                 raise
+            # More markers or new topics than one answer carries.
+            unavailable.add(lane)
             continue
         if origin:
             claimed[lane] = origin
@@ -275,7 +278,8 @@ def recorded(project, start, end) -> dict:
         found.append(marker)
         claimed.setdefault(marker["kind"], marker["origin"])
     found.sort(key=lambda event: event["at"])
-    return {"sources": lanes.source_states(claimed), "events": found}
+    sources = lanes.source_states(claimed, unavailable=unavailable)
+    return {"sources": sources, "events": found}
 
 
 def collect(project, start, end, kinds=None, run=None, *, settings_since=None) -> dict:

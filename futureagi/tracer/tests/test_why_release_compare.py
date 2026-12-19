@@ -29,12 +29,17 @@ def from_spans(name="agent-1.9", ramp=RAMP):
 
 def marked(name="Agent 1.9", ramp=RAMP, origin=agent.FROM_MARKERS):
     at = ONSET - timedelta(hours=3)
-    return lanes.event("agent", f"{name}:abcd1234", at, name, origin, "a-uuid", ramp)
+    found = lanes.event("agent", f"{name}:abcd1234", at, name, origin, "a-uuid", ramp)
+    if ramp:
+        # The spans' own name, as the agent lane keeps it with their ramp.
+        found[agent.SPAN_NAME] = "agent 1.9"
+    return found
 
 
 def test_a_release_the_spans_name_is_split_by_that_name():
     assert explanations.span_release(from_spans()) == "agent-1.9"
-    assert explanations.span_release(marked()) == "Agent 1.9"
+    # A marked release, by the name its spans give it, not the marker's.
+    assert explanations.span_release(marked()) == "agent 1.9"
     # A release no span named, and a note marked by hand, are not.
     assert explanations.span_release(marked(ramp=None)) is None
     assert explanations.span_release(marked(origin="from marked changes")) is None

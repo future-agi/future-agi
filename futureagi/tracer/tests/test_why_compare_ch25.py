@@ -22,7 +22,11 @@ import pytest
 
 from conftest import _ch_test_native_client, _ch_test_owned_database
 from tracer.services.clickhouse.query_builders.eval_metrics import PASS_FAIL, SCORE
-from tracer.services.clickhouse.v2.query_builders import why_compare, why_series
+from tracer.services.clickhouse.v2.query_builders import (
+    why_compare,
+    why_events,
+    why_series,
+)
 from tracer.tests.test_why_series_ch25 import (
     CONFIG,
     EVAL_DDL,
@@ -705,3 +709,32 @@ def test_a_release_splits_traces_by_the_release_their_spans_name(ch_runs):
     # Balanced on the model the traces' LLM spans ran.
     models = {row["model_set"] for row in rows if row["member"] and row["had"]}
     assert models == {"openai/gpt-5", "openai/gpt-4o"}
+
+
+def test_the_speech_read_takes_voice_spans_by_their_keys_alone(ch_runs):
+    project = uuid.UUID(int=705)
+    # Wide spans with no voice attribute: their values alone total 32 MiB.
+    ch_runs.execute(
+        "INSERT INTO spans (project_id, observation_type, start_time, trace_id, id, "
+        "attrs_string) "
+        "SELECT toUUID(%(project)s), 'llm', %(at)s, toString(number), 'a', "
+        "map('description', repeat('x', 2048)) FROM numbers(16384)",
+        {"project": str(project), "at": H0},
+    )
+    voice = []
+    for n, name in enumerate(["nova-3"] * 3 + ["nova-3-medical"] * 2):
+        attrs = {why_events.STT_MODEL: name, why_events.STT_PROVIDER: "deepgram"}
+        voice.append((project, "conversation", H0, f"v{n}", "c", attrs, 0))
+    # A deleted call counts for nothing.
+    gone = {why_events.STT_MODEL: "nova-2", why_events.STT_PROVIDER: "deepgram"}
+    voice.append((project, "conversation", H0, "gone", "c", gone, 1))
+    ch_runs.execute(
+        "INSERT INTO spans (project_id, observation_type, start_time, trace_id,"
+        " id, attrs_string, is_deleted) VALUES",
+        voice,
+    )
+    query, params = why_events.speech_ramp_query(project, *WINDOW)
+    # The keys find the calls first: the wide values are never read.
+    rows = run(ch_runs, (query, {**params, "read_bytes": 8 * 1024**2}))
+    found = sorted((row["stt"], row["stt_provider"], row["n"]) for row in rows)
+    assert found == [("nova-3", "deepgram", 3), ("nova-3-medical", "deepgram", 2)]

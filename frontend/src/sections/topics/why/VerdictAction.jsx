@@ -4,8 +4,13 @@ import { Link as RouterLink } from "react-router-dom";
 import { Box, Button, Tooltip } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { paths } from "src/routes/paths";
+import { useQuery } from "@tanstack/react-query";
 import { liveTopicHref } from "../explore/live/liveModel";
-import { topicErrorStatus, useTopicDetail } from "../explore/api/topicApi";
+import {
+  fetchTopicDetail,
+  topicErrorStatus,
+  topicRetry,
+} from "../explore/api/topicApi";
 import { ACTION, templateIdOf, usePromptVersion } from "./whyApi";
 
 // The page's one primary button, from primaryAction(): what fits the
@@ -19,6 +24,9 @@ const buttonProps = (action) => ({
   "data-testid": "why-verdict-action",
   "data-action": action.id,
 });
+
+// How long a topic read for "Open <topic>" stands before it is read again.
+const TOPIC_FRESH_MS = 5 * 60 * 1000;
 
 function withTip(action, button) {
   if (!action.tip) return button;
@@ -98,13 +106,19 @@ RestoreButton.propTypes = {
   onRestore: PropTypes.func,
 };
 
-// The topic is read as its own page reads it, on the same key: the page
-// then opens from what was read here, and a topic that is gone (merged away
-// or removed since the explanation was saved) shows no button rather than
-// one that lands on "Not found".
+// A topic that is gone (merged away or removed since the explanation was
+// saved) shows no button rather than one that lands on "Not found": the
+// topic is read once, as its page reads it, and never polled.
 function TopicLink({ action, projectId, onClicked }) {
   const { lens, topicId } = action.topic;
-  const topic = useTopicDetail(projectId, topicId);
+  const topic = useQuery({
+    queryKey: ["why", "openTopic", projectId, topicId],
+    queryFn: ({ signal }) => fetchTopicDetail(projectId, topicId, {}, signal),
+    retry: topicRetry,
+    staleTime: TOPIC_FRESH_MS,
+    refetchOnWindowFocus: false,
+    meta: { errorHandled: true },
+  });
   if (topicErrorStatus(topic.error) === 404) return null;
   return withTip(
     action,

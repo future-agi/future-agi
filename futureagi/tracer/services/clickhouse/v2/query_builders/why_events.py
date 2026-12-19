@@ -124,9 +124,10 @@ def speech_ramp_query(project_id, start, end) -> tuple[str, dict]:
     the call's attributes name them (``gen_ai.voice.stt.model`` and
     ``gen_ai.voice.tts.model``, each with its provider), over whole hours.
 
-    Only spans that carry either model attribute count, found by the map's
-    keys; every attribute name is a parameter. A project with no voice spans
-    returns no row.
+    Only spans that carry either model attribute count. They are found in
+    PREWHERE by the map's keys alone, so the map's values are read only for
+    those spans; every attribute name is a parameter. A project with no voice
+    spans returns no row.
     """
     sql = f"""
     SELECT toStartOfHour(start_time) AS hour,
@@ -139,9 +140,9 @@ def speech_ramp_query(project_id, start, end) -> tuple[str, dict]:
     PREWHERE project_id = %(project_id)s
       AND toStartOfHour(start_time) >= %(start)s
       AND toStartOfHour(start_time) < %(end)s
-    WHERE is_deleted = 0
       AND (has(attrs_string.keys, %(stt_model)s)
         OR has(attrs_string.keys, %(tts_model)s))
+    WHERE is_deleted = 0
     GROUP BY hour, stt, stt_provider, tts, tts_provider
     ORDER BY hour{STATEMENT_BOUNDS}"""
     params = bounded_params(project_id, start, end)

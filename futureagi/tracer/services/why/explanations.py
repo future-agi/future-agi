@@ -743,7 +743,8 @@ def span_release(event: dict) -> str | None:
     if event.get("origin") == agent_lane.FROM_SPANS:
         name = str(event.get("ref") or "").strip()
     elif event.get("origin") == agent_lane.FROM_MARKERS:
-        name = str(event.get("label") or "").strip()
+        # The spans' own name, as the agent lane kept it with the ramp.
+        name = str(event.get(agent_lane.SPAN_NAME) or "").strip()
     else:
         return None
     return name or None
@@ -1935,11 +1936,20 @@ def _gained_lanes(rows, saved, live) -> tuple[list[dict], list[dict], list[dict]
 
 def _recorded_lanes(rows, saved, live) -> tuple[list[dict], list[dict], list[dict]]:
     """``(rows, events, [])``: the snapshot's recorded changes (release
-    markers, changes marked by hand) replaced by the live read's, and each
-    lane only they connected following them. Recorded changes have no
-    rollout to compare."""
-    kept_events = [e for e in saved if e.get("origin") not in RECORDED_ORIGINS]
-    fresh_events = [e for e in live["events"] if e.get("origin") in RECORDED_ORIGINS]
+    markers, changes marked by hand) brought up to the live read's: each one
+    still recorded kept as the snapshot holds it (a release keeps the
+    rollout the spans showed), each one added since joining, each one
+    removed since leaving; and each lane only they connected following them.
+    Recorded changes have no rollout to compare."""
+    recorded = [e for e in live["events"] if e.get("origin") in RECORDED_ORIGINS]
+    live_ids = {event["id"] for event in recorded}
+    held = {event["id"] for event in saved}
+    kept_events = [
+        event
+        for event in saved
+        if event.get("origin") not in RECORDED_ORIGINS or event["id"] in live_ids
+    ]
+    fresh_events = [event for event in recorded if event["id"] not in held]
     fresh = {row["source"]: row for row in live["sources"]}
     kept = []
     for row in rows:
@@ -2001,11 +2011,13 @@ def relane(explanation_id: str, *, spans: bool = True, now=None) -> bool:
     The verdict is decided again from the same change and comparisons, with
     these lanes. When it names the same kind and cause, its words, checks
     and waterfall stay as saved and only the lane rows, the confidence and
-    what caps it change; otherwise they are replaced, unless the snapshot's
-    verdict was set by the question itself (around a release, or an Ask
-    answer). ``lanes_read_at`` records when. Only a completed explanation is
-    read again, written through the base manager as the seed's own reads do;
-    an open run reads its lanes itself."""
+    what caps it change; otherwise they are replaced. A verdict the question
+    itself set (around a release, or an Ask answer's share) keeps its words
+    and confidence, and only its lane rows change. With more recorded
+    changes than one read carries, nothing changes. ``lanes_read_at``
+    records when. Only a completed explanation is read again, written
+    through the base manager as the seed's own reads do (a completed
+    snapshot is otherwise final); an open run reads its lanes itself."""
     found = (
         WhyExplanation._base_manager.filter(pk=explanation_id, status=COMPLETED)
         .select_related("project")
@@ -2035,6 +2047,9 @@ def relane(explanation_id: str, *, spans: bool = True, now=None) -> bool:
         rows, merged, added = _gained_lanes(rows, saved, live)
     else:
         live = events.recorded(found.project, start, end)
+        # More recorded changes than one answer carries: nothing to go on.
+        if any(row["state"] == lanes.UNAVAILABLE for row in live["sources"]):
+            return False
         rows, merged, added = _recorded_lanes(rows, saved, live)
         merged = events.fold_releases(merged, events._marker_metadata(found.project))
     comparisons = {**(result.get("comparisons") or {})}
@@ -2049,8 +2064,12 @@ def relane(explanation_id: str, *, spans: bool = True, now=None) -> bool:
     told = result.get("verdict") or {}
     said = (told.get("kind"), result.get("cause_event_id"))
     same = (answer["verdict"]["kind"], answer["cause_event_id"]) == said
+    # A verdict the question itself set (around a release, or an Ask
+    # answer's share) keeps its words and confidence: only its lanes change.
     asked = found.request.get("compare") or metric.get("type") == series.ASK_ANSWER
-    parts = LANE_PARTS if same or asked else LANE_PARTS + VERDICT_PARTS
+    parts: tuple[str, ...] = ()
+    if not asked:
+        parts = LANE_PARTS if same else LANE_PARTS + VERDICT_PARTS
     for part in parts:
         fresh[part] = answer[part]
     # The rows the saved strip added past the eight lanes (a baseline) stay.
