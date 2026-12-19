@@ -9,7 +9,7 @@ rows match). Uses frozen constants and historical models only:
 2. Secondary fallback: for candidate rows that did not match (1) — either a UUID5
    primary key outside the selected-eval namespace (catching renamed hosted/SDK
    harness columns, including mapped ones) or an unmapped config on a hosted harness
-   run — verify concrete harness verdict evidence via an index-bounded ``EXISTS``
+   run — verify concrete harness verdict evidence via a run-test-scoped ``EXISTS``
    query on ``CallExecution.eval_outputs`` (``source == "harness"`` or
    ``held.source == "harness"``). A UUID5 shape alone never flips the flag without
    stored harness output evidence.
@@ -149,7 +149,7 @@ UPDATE_SAFETY = {
         "Non-atomic migration (atomic=False) walking SimulateEvalConfig rows "
         "with harness_managed=False via indexed id__gt keyset pagination in "
         "500-row batches; opens a short per-batch transaction.atomic() only "
-        "when matched_ids is non-empty, uses an index-bounded EXISTS check on "
+        "when matched_ids is non-empty, uses a run-test-scoped EXISTS check on "
         "CallExecution.eval_outputs for fallback candidates, is strictly "
         "idempotent on re-run, and uses a no-op reverse to preserve live writes."
     ),

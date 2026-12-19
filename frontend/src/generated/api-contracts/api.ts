@@ -133371,6 +133371,11 @@ export type simulateRunTestsPartialUpdateResponse404 = {
   status: 404;
 };
 
+export type simulateRunTestsPartialUpdateResponse409 = {
+  data: RunTestErrorResponseApi;
+  status: 409;
+};
+
 export type simulateRunTestsPartialUpdateResponse500 = {
   data: RunTestErrorResponseApi;
   status: 500;
@@ -133378,7 +133383,7 @@ export type simulateRunTestsPartialUpdateResponse500 = {
 
 export type simulateRunTestsPartialUpdateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400 | 404 | 500>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 404 | 409 | 500>;
 };
 
 export type simulateRunTestsPartialUpdateResponseSuccess =
@@ -133388,6 +133393,7 @@ export type simulateRunTestsPartialUpdateResponseSuccess =
 export type simulateRunTestsPartialUpdateResponseError = (
   | simulateRunTestsPartialUpdateResponse400
   | simulateRunTestsPartialUpdateResponse404
+  | simulateRunTestsPartialUpdateResponse409
   | simulateRunTestsPartialUpdateResponse500
   | simulateRunTestsPartialUpdateResponseDefault
 ) & {

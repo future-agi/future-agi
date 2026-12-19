@@ -443,6 +443,51 @@ class TestRegrade:
         config.refresh_from_db()
         assert config.model == "turing_large"
 
+    @pytest.mark.parametrize(
+        ("harness_managed", "use_harness_uuid5"),
+        [
+            pytest.param(True, False, id="stored-flag"),
+            pytest.param(False, True, id="uuid5-belt"),
+        ],
+    )
+    def test_regrade_refuses_editing_a_harness_managed_column(
+        self, auth_client, finished_run, harness_managed, use_harness_uuid5
+    ):
+        from simulate.services.eval_config_edit import _HARNESS_EVAL_NAMESPACE
+
+        execution, config = finished_run
+        if use_harness_uuid5:
+            harness_id = uuid.uuid5(
+                _HARNESS_EVAL_NAMESPACE,
+                f"{execution.run_test_id}:{config.eval_template_id}:Harness Judge",
+            )
+            config = SimulateEvalConfig.objects.create(
+                id=harness_id,
+                name="Harness Judge",
+                eval_template=config.eval_template,
+                run_test=execution.run_test,
+                mapping={"conversation": "transcript"},
+                config={},
+                harness_managed=False,
+            )
+        else:
+            config.harness_managed = harness_managed
+            config.save(update_fields=["harness_managed"])
+        original_model = config.model
+        call = _add_call(execution, config, passed=True)
+        _set(auth_client, execution, call, config, "pass")
+        with patch.object(run_calibration, "_grade_call") as grade:
+            response = auth_client.post(
+                _regrade_url(execution),
+                {"grader_key": str(config.id), "model": "turing_large"},
+                format="json",
+            )
+        assert response.status_code == status.HTTP_409_CONFLICT, response.content
+        assert response.json()["code"] == "harness_result_column"
+        grade.assert_not_called()
+        config.refresh_from_db()
+        assert config.model == original_model
+
     def test_regrade_without_labels_is_refused(self, auth_client, finished_run):
         execution, config = finished_run
         _add_call(execution, config, passed=True)

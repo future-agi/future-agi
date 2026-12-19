@@ -1098,6 +1098,7 @@ class RunTestDetailView(APIView):
             200: RunTestResponseSerializer,
             400: RunTestErrorResponseSerializer,
             404: RunTestErrorResponseSerializer,
+            409: RunTestErrorResponseSerializer,
             500: RunTestErrorResponseSerializer,
         },
         reject_unknown_fields=True,
@@ -1147,11 +1148,22 @@ class RunTestDetailView(APIView):
                     run_test.dataset_row_ids = validated_data["dataset_row_ids"]
 
                 if "eval_config_ids" in validated_data:
-                    eval_configs = SimulateEvalConfig.objects.filter(
-                        run_test_workspace_filter(request, "run_test"),
-                        id__in=validated_data["eval_config_ids"],
-                        run_test__organization=user_organization,
+                    eval_configs = list(
+                        SimulateEvalConfig.objects.filter(
+                            run_test_workspace_filter(request, "run_test"),
+                            id__in=validated_data["eval_config_ids"],
+                            run_test__organization=user_organization,
+                        )
                     )
+                    for eval_config in eval_configs:
+                        if eval_config.run_test_id != run_test.id:
+                            refusal = harness_column_refusal(eval_config)
+                            if refusal is not None:
+                                return self.gm.custom_error_response(
+                                    status.HTTP_409_CONFLICT,
+                                    refusal,
+                                    code=HARNESS_RESULT_COLUMN,
+                                )
                     # Update the run_test field for existing eval configs
                     for eval_config in eval_configs:
                         eval_config.run_test = run_test

@@ -6,6 +6,7 @@ config. The rerun clears only the platform's rows, and no platform writer puts a
 pending row over a harness result: only a sealed platform verdict replaces one.
 """
 
+import uuid
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -485,6 +486,51 @@ def test_test_detail_refuses_rerunning_a_harness_owned_eval(
     task.apply_async.assert_not_called()
     call.refresh_from_db()
     assert call.eval_outputs[str(column.id)] == HARNESS
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+def test_test_detail_refuses_editing_and_rerunning_unflagged_uuid5_harness_eval(
+    organization, workspace, auth_client
+):
+    from simulate.services.eval_config_edit import _HARNESS_EVAL_NAMESPACE
+
+    call, column = _call(organization, workspace)
+    execution = call.test_execution
+    run_test = execution.run_test
+    unflagged = SimulateEvalConfig.objects.create(
+        id=uuid.uuid5(
+            _HARNESS_EVAL_NAMESPACE,
+            f"{run_test.id}:{column.eval_template_id}:Harness Judge",
+        ),
+        name="Harness Judge",
+        eval_template=column.eval_template,
+        run_test=run_test,
+        mapping={},
+        harness_managed=False,
+    )
+    call.eval_outputs = {str(unflagged.id): dict(HARNESS)}
+    call.save(update_fields=["eval_outputs"])
+    url = f"/simulate/run-tests/{run_test.id}/eval-configs/{unflagged.id}/update/"
+
+    with (
+        patch("simulate.views.run_test.is_harness_run_test", return_value=True),
+        patch("simulate.views.run_test.run_new_evals_on_call_executions_task") as task,
+    ):
+        edit_resp = auth_client.post(url, {"name": "Changed by user"}, format="json")
+        rerun_resp = auth_client.post(
+            url,
+            {"run": True, "test_execution_id": str(execution.id)},
+            format="json",
+        )
+
+    assert edit_resp.status_code == 409, edit_resp.content
+    assert edit_resp.json()["code"] == "harness_result_column"
+    assert rerun_resp.status_code == 409, rerun_resp.content
+    assert rerun_resp.json()["code"] == "harness_result_column"
+    task.apply_async.assert_not_called()
+    unflagged.refresh_from_db()
+    assert unflagged.name == "Harness Judge"
 
 
 @pytest.mark.integration

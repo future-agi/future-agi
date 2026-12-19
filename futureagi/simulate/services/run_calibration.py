@@ -45,10 +45,13 @@ REVISION_FIELDS = ("template_id", "config", "mapping", "model")
 class CalibrationRefused(Exception):
     """The calibration request cannot be applied; nothing was changed."""
 
-    def __init__(self, message: str, status_code: int = 400):
+    def __init__(
+        self, message: str, status_code: int = 400, *, code: str | None = None
+    ):
         super().__init__(message)
         self.message = message
         self.status_code = status_code
+        self.code = code
 
 
 def require_finished(test_execution: TestExecution) -> None:
@@ -316,7 +319,9 @@ def regrade_labelled_calls(
     config endpoint applies. Every verdict replaced is kept, as other re-grades keep them.
     """
     from simulate.services.eval_config_edit import (
+        HARNESS_RESULT_COLUMN,
         EvalConfigEditRefused,
+        harness_column_refusal,
         update_eval_config,
     )
     from simulate.services.eval_result_store import question_definition
@@ -346,6 +351,9 @@ def regrade_labelled_calls(
     requested = revision or {}
     edits = {key: requested[key] for key in REVISION_FIELDS if key in requested}
     if edits:
+        refusal = harness_column_refusal(config)
+        if refusal is not None:
+            raise CalibrationRefused(refusal, 409, code=HARNESS_RESULT_COLUMN)
         artifact_level = harness_artifact_level(test_execution.run_test_id)
 
         def keeps_what_it_reads(edited):

@@ -1267,3 +1267,91 @@ def test_backfill_migration_0199_classification_and_idempotency(
         ).count()
         == 3
     )
+
+
+@pytest.mark.django_db
+def test_backfill_migration_0199_skips_selected_eval_namespace_even_with_harness_output(
+    harness_run,
+    user_template,
+):
+    """A mapped row under _SELECTED_EVAL_NAMESPACE stays False even when harness output exists under its key."""
+    migration = importlib.import_module(
+        "simulate.migrations.0199_backfill_simulateevalconfig_harness_managed"
+    )
+    selected_eval = SimulateEvalConfig.objects.create(
+        id=uuid.uuid5(_SELECTED_EVAL_NAMESPACE, f"{harness_run.id}:{user_template.id}"),
+        name="Selected Eval With Harness Verdict",
+        eval_template=user_template,
+        run_test=harness_run,
+        mapping={"conversation": "transcript"},
+        harness_managed=False,
+    )
+    execution = scoring._run(harness_run, TestExecution.ExecutionStatus.COMPLETED)
+    scoring._call(
+        execution,
+        eval_outputs={str(selected_eval.id): dict(HARNESS_VERDICT)},
+    )
+
+    migration.backfill_harness_managed_eval_configs(
+        django_apps, SimpleNamespace(connection=connection)
+    )
+    selected_eval.refresh_from_db()
+    assert selected_eval.harness_managed is False
+
+
+@pytest.mark.django_db
+def test_patch_run_test_refuses_moving_harness_managed_eval_config_to_another_run_test(
+    auth_client,
+    harness_run,
+    organization,
+    workspace,
+    agent_definition,
+    simulator_agent,
+    scenario,
+    suite_template,
+    user_template,
+):
+    """PATCH /simulate/run-tests/{id}/ refuses re-attaching a harness-managed column to a different RunTest."""
+    from simulate.models import RunTest
+
+    other_run_test = RunTest.objects.create(
+        name="Other Run Test",
+        description="Target run test",
+        agent_definition=agent_definition,
+        simulator_agent=simulator_agent,
+        organization=organization,
+        workspace=workspace,
+    )
+    other_run_test.scenarios.add(scenario)
+    harness_cfg = SimulateEvalConfig.objects.create(
+        name="Harness Judge",
+        eval_template=suite_template,
+        run_test=harness_run,
+        mapping={},
+        harness_managed=True,
+    )
+    user_cfg = SimulateEvalConfig.objects.create(
+        name="User Eval",
+        eval_template=user_template,
+        run_test=harness_run,
+        mapping={"conversation": "transcript"},
+        harness_managed=False,
+    )
+
+    response = auth_client.patch(
+        f"/simulate/run-tests/{other_run_test.id}/",
+        {
+            "name": "Should Not Save",
+            "eval_config_ids": [str(user_cfg.id), str(harness_cfg.id)],
+        },
+        format="json",
+    )
+
+    assert response.status_code == 409, response.content
+    assert response.json()["code"] == "harness_result_column"
+    harness_cfg.refresh_from_db()
+    user_cfg.refresh_from_db()
+    other_run_test.refresh_from_db()
+    assert harness_cfg.run_test_id == harness_run.id
+    assert user_cfg.run_test_id == harness_run.id
+    assert other_run_test.name == "Other Run Test"
