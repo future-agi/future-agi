@@ -938,6 +938,20 @@ describe("a card whose fix Simulate has tried", () => {
     ).toBeEnabled();
   });
 
+  // "fix 88%" beside "1,257 sessions a day · goal < 650" read as a count.
+  it("words a counting lead's result as the rate it is", () => {
+    const counting = {
+      ...refund,
+      countValue: { unit: "count", now: 1257, before: 657 },
+      countGoal: 650,
+      simulation: { ...tried, topic_id: "refund" },
+    };
+    renderCards({ topics: [counting, cancel], ranked: [counting, cancel] });
+    expect(screen.getByTestId("hero-simulation")).toHaveTextContent(
+      "88% of its cases pass with the fix",
+    );
+  });
+
   it("says the lead's result beside its goal and leads to its fix plan", () => {
     const onFixPlan = vi.fn();
     const lead = { ...refund, simulation: { ...tried, topic_id: "refund" } };

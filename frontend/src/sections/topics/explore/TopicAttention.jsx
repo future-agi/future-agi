@@ -1784,7 +1784,11 @@ export default function TopicAttention({
                   whiteSpace: "nowrap",
                 }}
               >
-                {`fix ${metric(tried.with_fix, "pct")}`}
+                {/* A hero that counts a day says what the rate is, so it
+                    never reads as a count. */}
+                {perDay
+                  ? `${metric(tried.with_fix, "pct")} of its cases pass with the fix`
+                  : `fix ${metric(tried.with_fix, "pct")}`}
               </Box>
             )}
           </Stack>
