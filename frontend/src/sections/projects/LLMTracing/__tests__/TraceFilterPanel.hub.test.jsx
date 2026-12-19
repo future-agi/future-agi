@@ -9,6 +9,7 @@ import {
   within,
 } from "src/utils/test-utils";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { setSkillTracesOverride } from "src/sections/skills/runtime/skillTracesFlag";
 import TraceFilterPanel, {
   aiSchemaAccepts,
   buildQueryPropertyEntries,
@@ -155,6 +156,44 @@ describe("Clear all with a number that does not read", () => {
       ],
     });
     expect(screen.queryByRole("button", { name: "Clear all" })).toBeNull();
+  });
+});
+
+describe("the Skills fields", () => {
+  beforeEach(() => setSkillTracesOverride(true));
+  afterEach(() => setSkillTracesOverride(null));
+
+  it("count in All, as All lists them", () => {
+    const quality = {
+      name: "quality",
+      property_id: "eval_metric:quality",
+      category: "eval_metric",
+      source: "traces",
+      type: "string",
+    };
+    propertyCatalogMock.mockImplementation(({ category = "" }) => ({
+      ...idle,
+      metrics: category === "system_metric" ? [] : [quality],
+      categoryCounts: {
+        all: 1,
+        system_metric: 0,
+        eval_metric: 1,
+        annotation_metric: 0,
+        custom_attribute: 0,
+        custom_column: 0,
+      },
+      categoryCountsExact: true,
+      queryProvenance: "current_property_catalog",
+    }));
+    panel({ properties: undefined, tab: "trace", source: "traces" });
+    fireEvent.click(screen.getByRole("button", { name: "Property" }));
+    const count = (label) =>
+      Number(screen.getByLabelText(`${label} property count`).textContent);
+    const listed = ["System", "Evals", "Annotations", "Attributes", "Skills"];
+    expect(count("Skills")).toBeGreaterThan(0);
+    expect(count("All")).toBe(
+      listed.reduce((sum, label) => sum + count(label), 0),
+    );
   });
 });
 

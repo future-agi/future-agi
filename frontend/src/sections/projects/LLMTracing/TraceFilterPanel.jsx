@@ -3272,10 +3272,19 @@ export function PropertyPicker({
           c.annotation = null;
           c.attribute = null;
         }
+        // The Skills fields are the panel's own, listed under All too: All
+        // counts the ones the search keeps, as the list shows them.
+        const skills = filterPropertiesForPicker({
+          properties: properties.filter(
+            (property) => property.category === "skills",
+          ),
+          search,
+        }).length;
+        if (c.skills !== undefined) c.skills = skills;
         c.all = [c.system, c.eval, c.annotation, c.attribute].every(
           Number.isSafeInteger,
         )
-          ? c.system + c.eval + c.annotation + c.attribute
+          ? c.system + c.eval + c.annotation + c.attribute + skills
           : null;
       }
       return withLegacyAttributes(c);
