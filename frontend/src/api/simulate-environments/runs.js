@@ -214,6 +214,7 @@ export const RUN_INDEX_PAGE_SIZE = 500;
 export const ACTIVE_RUN_POLL_MIN_MS = 2000;
 export const ACTIVE_RUN_POLL_MAX_MS = 10000;
 export const ACTIVE_INDEX_POLL_MS = 10000;
+export const RUN_INDEX_FULL_RESYNC_POLLS = 10;
 
 export function nextActivePollInterval(unchangedPolls) {
   const step = Math.max(0, Number(unchangedPolls) || 0);
@@ -224,9 +225,17 @@ export function nextActivePollInterval(unchangedPolls) {
 // mapped through executionToRun so filter facets read the table's own labels.
 // When a previous index already exists, poll only page 1 plus any older active
 // run ids so polling cost stays flat as an environment accumulates runs.
-export async function listRunFilterIndex(runTestId, previous = null) {
+export async function listRunFilterIndex(
+  runTestId,
+  previous = null,
+  { forceFull = false } = {},
+) {
   const prevRuns = Array.isArray(previous?.runs) ? previous.runs : null;
   const prevCount = typeof previous?.count === "number" ? previous.count : null;
+  const prevIncrementalPolls =
+    typeof previous?.incrementalPolls === "number"
+      ? previous.incrementalPolls
+      : 0;
 
   const first = await listRunTestExecutions(runTestId, {
     page: 1,
@@ -237,7 +246,15 @@ export async function listRunFilterIndex(runTestId, previous = null) {
   const count = first?.count ?? firstRuns.length;
   const pages = first?.total_pages ?? 1;
 
+  // When everything fits on page 1, return the server's exact list directly
+  // without merging prior runs (prevents deleted runs lingering as ghosts).
+  if (pages <= 1) {
+    return { runs: firstRuns, count, incrementalPolls: 0 };
+  }
+
   const canIncrementalMerge =
+    !forceFull &&
+    prevIncrementalPolls < RUN_INDEX_FULL_RESYNC_POLLS &&
     prevRuns !== null &&
     prevRuns.length > 0 &&
     prevCount !== null &&
@@ -257,10 +274,10 @@ export async function listRunFilterIndex(runTestId, previous = null) {
       .filter(Boolean);
 
     if (olderActiveIds.length > 0) {
+      // Omit summary=true so the backend honors the targeted ids filter.
       const activePayload = await listRunTestExecutions(runTestId, {
         page: 1,
         limit: olderActiveIds.length,
-        summary: true,
         ids: olderActiveIds,
       });
       for (const raw of activePayload?.results ?? []) {
@@ -275,7 +292,15 @@ export async function listRunFilterIndex(runTestId, previous = null) {
         .filter((run) => !firstIds.has(run.id))
         .map((run) => updatedById.get(run.id) ?? run),
     ];
-    return { runs: merged, count };
+    // If deletions + insertions caused merged length to diverge from count,
+    // fall through to a full multi-page refresh instead of returning ghost runs.
+    if (merged.length === count) {
+      return {
+        runs: merged,
+        count,
+        incrementalPolls: prevIncrementalPolls + 1,
+      };
+    }
   }
 
   const rest = await Promise.all(
@@ -291,6 +316,7 @@ export async function listRunFilterIndex(runTestId, previous = null) {
   return {
     runs: results.map(executionToRun),
     count: first?.count ?? results.length,
+    incrementalPolls: 0,
   };
 }
 
@@ -405,7 +431,7 @@ export function useEnvironmentRuns(
         .filter((run) => ACTIVE_EXECUTION_STATUSES.has(run.executionStatus))
         .map(
           (run) =>
-            `${run.executionId}:${run.executionStatus}:${run.completed ?? ""}`,
+            `${run.executionId}:${run.executionStatus}:${run.runState ?? ""}:${run.passed ?? 0}:${run.failed ?? 0}:${run.errored ?? 0}:${run.skipped ?? 0}:${run.trialsEvaluated ?? ""}:${run.passMeasured ?? ""}:${run.scored ?? ""}`,
         )
         .join("|");
       if (activeSig && activeSig === lastActiveSigRef.current && !settled) {
