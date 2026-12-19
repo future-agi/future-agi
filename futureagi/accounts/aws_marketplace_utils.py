@@ -18,7 +18,11 @@ from accounts.services.aws_marketplace import (
     AWSMarketplaceNotConfigured,
     AWSMarketplaceService,
 )
-from accounts.utils import process_post_registration
+from accounts.utils import (
+    is_disposable_email_domain,
+    process_post_registration,
+)
+from tfc.constants.email import normalize_email_domain
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tfc.middleware.workspace_context import restored_workspace_context
@@ -61,6 +65,7 @@ class AWSMarketplaceUserError(ValueError):
 ONBOARDING_TOKEN_INVALID = "Invalid or expired onboarding token"
 ACCOUNT_EMAIL_EXISTS = "An account with this email already exists"
 CUSTOMER_HAS_ACCOUNT = "This AWS Marketplace customer already has an account"
+DISPOSABLE_EMAIL_NOT_ACCEPTED = "Disposable email addresses are not accepted"
 LAUNCH_TOKEN_INVALID = "Invalid or expired AWS Marketplace token"
 LAUNCH_PROCESSING_FAILED = "Could not process the marketplace launch."
 
@@ -128,7 +133,7 @@ def create_organization_for_aws_customer(aws_customer, customer_aws_account_id):
     )
 
     aws_customer.organization = organization
-    aws_customer.save()
+    aws_customer.save(update_fields=["organization", "updated_at"])
 
     create_organization_subscription_if_not_exists(organization)
 
@@ -203,7 +208,15 @@ def onboard_aws_customer(
     )
 
     if not aws_customer.organization:
-        create_organization_for_aws_customer(aws_customer, customer_aws_account_id)
+        with transaction.atomic():
+            locked = (
+                AWSMarketplaceCustomer.objects.using("default")
+                .select_for_update()
+                .get(pk=aws_customer.pk)
+            )
+            if not locked.organization:
+                create_organization_for_aws_customer(locked, customer_aws_account_id)
+            aws_customer = locked
 
     onboarding_token = create_onboarding_token(
         aws_customer, customer_identifier, product_code
@@ -235,6 +248,12 @@ def get_onboarding_session(onboarding_token):
 
 def _normalize_email(email):
     return (email or "").strip().lower()
+
+
+def _reject_disposable_email(email):
+    domain = normalize_email_domain(email.rsplit("@", 1)[-1])
+    if is_disposable_email_domain(domain):
+        raise AWSMarketplaceUserError(DISPOSABLE_EMAIL_NOT_ACCEPTED)
 
 
 def check_if_user_exists(email):
@@ -281,18 +300,27 @@ def process_aws_signup(email, full_name, customer_identifier):
     Process the AWS signup process
     """
     email = _normalize_email(email)
-    aws_customer = AWSMarketplaceCustomer.objects.get(
-        customer_identifier=customer_identifier
-    )
+    _reject_disposable_email(email)
 
-    if (
-        aws_customer
-        and aws_customer.organization
-        and aws_customer.organization.members.exists()
-    ):
-        raise AWSMarketplaceUserError(CUSTOMER_HAS_ACCOUNT)
+    with transaction.atomic():
+        aws_customer = (
+            AWSMarketplaceCustomer.objects.using("default")
+            .select_for_update()
+            .get(customer_identifier=customer_identifier)
+        )
+        if aws_customer.organization_id is not None:
+            Organization.objects.using("default").select_for_update().filter(
+                pk=aws_customer.organization_id
+            ).first()
 
-    user = _create_user_account(email, full_name, aws_customer)
+        if aws_customer.organization is not None and (
+            aws_customer.organization.members.exists()
+            or has_user_in_organization(aws_customer)
+        ):
+            raise AWSMarketplaceUserError(CUSTOMER_HAS_ACCOUNT)
+
+        check_if_user_exists(email)
+        user = _create_user_account(email, full_name, aws_customer)
 
     process_post_registration(user.id)
 
@@ -855,11 +883,11 @@ def process_aws_onboarding(onboarding_token, email, full_name):
     """
     email = _normalize_email(email)
     customer_identifier, product_code = get_onboarding_session(onboarding_token)
+    _reject_disposable_email(email)
     check_if_user_exists(email)
     entitlements = _fetch_entitlements(customer_identifier, product_code)
 
     with transaction.atomic():
-        check_if_user_exists(email)
         aws_customer, user_email = process_aws_signup(
             email, full_name, customer_identifier
         )

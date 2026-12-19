@@ -1,26 +1,27 @@
-"""Strict public contracts for copying or moving a dataset between workspaces."""
+"""Strict public contracts for copying a dataset into another workspace.
+
+Moving a dataset in place is not supported because cross-workspace re-homing
+cannot preserve concurrent workspace-scoped dependencies safely; only ``copy``
+is advertised and accepted.
+"""
 
 from rest_framework import serializers
 
 from model_hub.serializers.develop_dataset_contracts import _StrictSerializer
 
-TRANSFER_MODES = ("copy", "move")
+TRANSFER_MODES = ("copy",)
 
 
 class DatasetTransferRequestSerializer(_StrictSerializer):
     to_workspace_id = serializers.UUIDField()
-    mode = serializers.ChoiceField(choices=TRANSFER_MODES)
+    mode = serializers.ChoiceField(
+        choices=TRANSFER_MODES,
+        help_text="Transfer mode. Only 'copy' is supported; in-place move is not supported.",
+    )
     new_dataset_name = serializers.CharField(
         required=False, max_length=2000, trim_whitespace=True
     )
     dry_run = serializers.BooleanField(required=False, default=False)
-
-    def validate(self, attrs):
-        if attrs["mode"] == "move" and "new_dataset_name" in attrs:
-            raise serializers.ValidationError(
-                {"new_dataset_name": "A move keeps the dataset name."}
-            )
-        return attrs
 
 
 class DatasetTransferWorkspaceSerializer(serializers.Serializer):
@@ -33,6 +34,19 @@ class DatasetTransferPlanSerializer(serializers.Serializer):
     columns = serializers.IntegerField()
     columns_left_out = serializers.IntegerField()
     leaves_folder = serializers.BooleanField()
+    versions_left_out = serializers.IntegerField(
+        help_text="Number of immutable dataset versions kept on the source dataset and not migrated by copy."
+    )
+    experiments_left_out = serializers.IntegerField(
+        help_text="Number of classic experiments kept on the source dataset and not migrated by copy."
+    )
+    runs_left_out = serializers.IntegerField(
+        help_text="Number of experiment runs kept on the source dataset and not migrated by copy."
+    )
+    not_migrated = serializers.ListField(
+        child=serializers.CharField(),
+        help_text="Dataset history and run dependency categories that remain on the source dataset and are not migrated by copy.",
+    )
 
 
 class DatasetTransferResultSerializer(serializers.Serializer):

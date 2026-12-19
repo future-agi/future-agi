@@ -29,14 +29,21 @@ type Sink interface {
 // KafkaConfig describes the topic and group. Retention is the topic's
 // retention.ms as a duration and RetentionBytes is retention.bytes, used only
 // to express consumer lag as a share of retention; zero means unknown.
+const (
+	OffsetResetEarliest = "earliest"
+	OffsetResetLatest   = "latest"
+	OffsetResetNone     = "none"
+)
+
 type KafkaConfig struct {
-	Brokers        []string
-	Topic          string
-	Group          string
-	ClientID       string
-	Timeout        time.Duration
-	Retention      time.Duration
-	RetentionBytes int64
+	Brokers           []string
+	Topic             string
+	Group             string
+	ClientID          string
+	Timeout           time.Duration
+	Retention         time.Duration
+	RetentionBytes    int64
+	OffsetResetPolicy string `yaml:"offset_reset_policy"`
 }
 
 func (c KafkaConfig) normalized() (KafkaConfig, error) {
@@ -68,6 +75,15 @@ func (c KafkaConfig) normalized() (KafkaConfig, error) {
 	}
 	if c.Retention < 0 || c.RetentionBytes < 0 {
 		return c, errors.New("observedcatalog: invalid Kafka retention")
+	}
+	c.OffsetResetPolicy = strings.ToLower(strings.TrimSpace(c.OffsetResetPolicy))
+	if c.OffsetResetPolicy == "" {
+		c.OffsetResetPolicy = OffsetResetEarliest
+	}
+	switch c.OffsetResetPolicy {
+	case OffsetResetEarliest, OffsetResetLatest, OffsetResetNone:
+	default:
+		return KafkaConfig{}, fmt.Errorf("observedcatalog: invalid offset_reset_policy %q: must be one of earliest, latest, none", c.OffsetResetPolicy)
 	}
 	return c, nil
 }
@@ -233,7 +249,7 @@ func newRecordSource(cfg KafkaConfig, onJoined func()) (RecordSource, error) {
 	// Writes in a poll share a 60-second deadline. The final commit has its
 	// own 30-second budget, leaving headroom for the rebalance.
 	// Assignment callbacks also run for an empty assignment.
-	client, err := kgo.NewClient(kgo.SeedBrokers(cfg.Brokers...), kgo.ClientID(cfg.ClientID), kgo.ConsumeTopics(cfg.Topic), kgo.ConsumerGroup(cfg.Group), kgo.DisableAutoCommit(), kgo.BlockRebalanceOnPoll(), kgo.ConsumeStartOffset(kgo.NewOffset().AtStart()), kgo.ConsumeResetOffset(kgo.NoResetOffset()), kgo.FetchMaxBytes(4*MaxRecordBytes), kgo.FetchMaxPartitionBytes(MaxRecordBytes+1024), kgo.MaxConcurrentFetches(1), kgo.BrokerMaxReadBytes(8*MaxRecordBytes), kgo.RebalanceTimeout(2*time.Minute),
+	client, err := kgo.NewClient(kgo.SeedBrokers(cfg.Brokers...), kgo.ClientID(cfg.ClientID), kgo.ConsumeTopics(cfg.Topic), kgo.ConsumerGroup(cfg.Group), kgo.DisableAutoCommit(), kgo.BlockRebalanceOnPoll(), kgo.ConsumeStartOffset(kgo.NewOffset().AtStart()), kgo.ConsumeResetOffset(consumeResetOffset(cfg.OffsetResetPolicy)), kgo.WithLogger(kgoWarnLogger{}), kgo.FetchMaxBytes(4*MaxRecordBytes), kgo.FetchMaxPartitionBytes(MaxRecordBytes+1024), kgo.MaxConcurrentFetches(1), kgo.BrokerMaxReadBytes(8*MaxRecordBytes), kgo.RebalanceTimeout(2*time.Minute),
 		kgo.OnPartitionsAssigned(func(context.Context, *kgo.Client, map[string][]int32) { onJoined() }))
 	if err != nil {
 		return nil, err
@@ -699,5 +715,31 @@ func (c *Consumer) Run(ctx context.Context) error {
 func (c *Consumer) Close() {
 	if c != nil && c.source != nil {
 		c.source.CloseAllowingRebalance()
+	}
+}
+
+func consumeResetOffset(policy string) kgo.Offset {
+	switch strings.ToLower(strings.TrimSpace(policy)) {
+	case OffsetResetLatest:
+		return kgo.NewOffset().AtEnd()
+	case OffsetResetNone:
+		return kgo.NoResetOffset()
+	default:
+		return kgo.NewOffset().AtStart()
+	}
+}
+
+type kgoWarnLogger struct{}
+
+func (kgoWarnLogger) Level() kgo.LogLevel {
+	return kgo.LogLevelWarn
+}
+
+func (kgoWarnLogger) Log(level kgo.LogLevel, msg string, keyvals ...any) {
+	switch level {
+	case kgo.LogLevelError:
+		slog.Default().Error("observedcatalog kafka: "+msg, keyvals...)
+	case kgo.LogLevelWarn:
+		slog.Default().Warn("observedcatalog kafka: "+msg, keyvals...)
 	}
 }

@@ -1306,6 +1306,14 @@ type KeyResponse struct {
 	LastUsedAt       *string           `json:"last_used_at,omitempty"`
 	CreditBalance    *float64          `json:"credit_balance,omitempty"`
 	ExpiresAt        *string           `json:"expires_at,omitempty"`
+	Budget           *KeyBudgetReport  `json:"budget,omitempty"`
+}
+
+type KeyBudgetReport struct {
+	LimitUSD *float64 `json:"limit_usd,omitempty"`
+	Period   string   `json:"period"`
+	SpentUSD *float64 `json:"spent_usd,omitempty"`
+	State    string   `json:"state"`
 }
 
 type KeyListResponse struct {

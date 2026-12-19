@@ -44,6 +44,7 @@ import LeaderboardTable from "./LeaderboardTable";
 import { BestLegend, EditDatasetsButton } from "./BoardParts";
 import { useHiddenDatasetNames } from "./seenDatasets";
 import LeaderboardRunDrawer from "./LeaderboardRunDrawer";
+import LeaderboardProvenance from "./LeaderboardProvenance";
 import { shareLinkOf } from "src/sections/experiment-detail/results/shareLink";
 import { metricTitle } from "./metricDisplay";
 import {
@@ -537,6 +538,7 @@ export default function LeaderboardBoard({ id }) {
       >
         {countsText}
       </Typography>
+      <LeaderboardProvenance variant="board" sortColumn={sortCol ?? null} />
       <LeaderboardTable
         board={board}
         tagsByName={tagsByName}

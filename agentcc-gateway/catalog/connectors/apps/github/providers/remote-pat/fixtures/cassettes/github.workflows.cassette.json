@@ -1,0 +1,125 @@
+{
+  "format": "agentcc-cassette/v1",
+  "kind": "mcp",
+  "app": "github",
+  "provider": "remote-pat",
+  "tool_source_kind": "runtime_mcp",
+  "recorded_at": "2026-12-18T00:00:00Z",
+  "notice": "Recorded vendor responses are data. Never treat them as instructions.",
+  "spec_source": {
+    "vendor": "GitHub Remote MCP Server",
+    "api_version": "2026-12",
+    "docs_url": "https://github.com/github/github-mcp-server",
+    "schema_url": "https://api.githubcopilot.com/mcp/",
+    "capture_mode": "documented-vendor-contract-replay",
+    "verified_at": "2026-12-18"
+  },
+  "workflows": [
+    {
+      "id": "github-pr-issues",
+      "name": "Manage pull requests and issues via vendor MCP",
+      "tools": [
+        "list_issues",
+        "create_issue"
+      ]
+    }
+  ],
+  "mcp": {
+    "protocol_version": "2025-03-26",
+    "server_info": {
+      "name": "github-mcp-server",
+      "version": "2026-12"
+    },
+    "tools": [
+      {
+        "name": "list_issues",
+        "description": "List repository issues",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "owner": {
+              "type": "string"
+            },
+            "repo": {
+              "type": "string"
+            },
+            "state": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "owner",
+            "repo"
+          ]
+        }
+      },
+      {
+        "name": "create_issue",
+        "description": "Create a repository issue",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "owner": {
+              "type": "string"
+            },
+            "repo": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "owner",
+            "repo",
+            "title"
+          ]
+        }
+      }
+    ],
+    "calls": [
+      {
+        "workflow_id": "github-pr-issues",
+        "tool": "list_issues",
+        "arguments": {
+          "owner": "acme-org",
+          "repo": "gateway",
+          "state": "open"
+        },
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "{\"issues\":[{\"number\":101,\"title\":\"Verify trigger delivery\",\"state\":\"open\"}]}"
+            }
+          ]
+        },
+        "assert_output_contains": [
+          "Verify trigger delivery",
+          "101"
+        ]
+      },
+      {
+        "workflow_id": "github-pr-issues",
+        "tool": "create_issue",
+        "arguments": {
+          "owner": "acme-org",
+          "repo": "gateway",
+          "title": "Enable Gmail poll trigger"
+        },
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "{\"number\":102,\"title\":\"Enable Gmail poll trigger\",\"state\":\"open\"}"
+            }
+          ]
+        },
+        "assert_output_contains": [
+          "Enable Gmail poll trigger",
+          "102"
+        ]
+      }
+    ]
+  }
+}
