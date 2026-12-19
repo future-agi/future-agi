@@ -182,6 +182,16 @@ def test_a_topic_page_answers_for_its_one_topic_in_the_designs_words():
     )
     assert handoff["answer"]["text"] == "Hand-off expected · eval drawn faded"
 
+    # A topic the eval scores nothing of says so, not "no blind spots".
+    unscored = _shape(
+        {"t1": _row(400, 0.61, None, scored=0)},
+        {"t1": {"name": "Refund status"}},
+        topic_scoped=True,
+    )
+    assert unscored["items"] == []
+    assert unscored["answer"]["text"] == "Task completion · no results for this topic"
+    assert unscored["state"] == "weak"
+
 
 def test_no_eval_options_cannot_draw():
     out = _shape({}, {}, options=[], eval_id=None)

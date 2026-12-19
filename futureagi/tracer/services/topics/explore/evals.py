@@ -262,9 +262,13 @@ def shape_evals(
     missed = [i for i in items if i["chip"] == CHIP_MISSED]
     extra["more_tracking"] = sum(1 for i in items[1:] if i["chip"] != CHIP_MISSED)
 
-    if topic_scoped and items:
-        answer_ = topic_answer(items[0])
-        state = "ok"
+    if topic_scoped:
+        answer_ = (
+            topic_answer(items[0])
+            if items
+            else answer([strong(label), " · no results for this topic"])
+        )
+        state = "ok" if items else "weak"
     elif missed:
         lead = missed[0]
         parts = [
