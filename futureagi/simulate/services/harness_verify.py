@@ -9,6 +9,7 @@ from uuid import UUID, uuid4
 
 import structlog
 from django.db import transaction
+from django.utils import timezone
 
 from simulate.authentication import CodingAgentNeedsSuiteVersion
 from simulate.models import HarnessSuiteMember, HostedHarnessJob
@@ -19,6 +20,7 @@ from simulate.selectors.held_back import (
     VERIFY_READ_LEFT_OUT_KEY,
     HeldBack,
     held_back,
+    verify_is_undecided,
     version_verify,
 )
 from simulate.services.harness_agent_versions import advisory_xact_lock
@@ -282,20 +284,47 @@ def no_held_back() -> HostedHarnessError:
     )
 
 
+def _can_retry_undecided_verify(
+    existing: HostedHarnessJob,
+    chosen: HeldBack | None,
+    cases: list[str],
+) -> bool:
+    """Whether an undecided completed verify can be retried on the same frozen manifest.
+
+    If the held-back cases were dropped from the suite, the manifest changed, or
+    the environment moved onto a different locked version, preserve the original
+    completed verify rather than failing or silently resampling on a new set.
+    """
+    if chosen is None or not cases:
+        return False
+    existing_meta = (getattr(existing, "payload", None) or {}).get("metadata") or {}
+    existing_locked_id = existing_meta.get(VERIFY_LOCKED_VERSION_KEY)
+    chosen_locked_id = (
+        str(chosen.locked_version_id) if chosen.locked_version_id is not None else None
+    )
+    if existing_locked_id != chosen_locked_id:
+        return False
+    existing_cases = existing_meta.get("selected_scenario_keys")
+    return existing_cases is None or sorted(existing_cases) == cases
+
+
 def start_verify(
     environment: HostedHarnessJob, *, agent_version_id: UUID, trials: int
 ) -> HostedHarnessJob:
     """Run ``agent_version_id`` on the held-back cases of the default suite, pinned to
-    that suite. A live or completed verify is final: asking again returns it, whatever
-    its trials, so the held-back cases cannot be sampled twice. After one that failed
-    or was canceled, asking again starts a new one.
+    that suite. A live verify or a completed verify with at least one conclusive trial
+    (passed + failed >= 1) is final: asking again returns it, whatever its trials, so
+    the held-back cases cannot be sampled twice. After a verify that failed, was
+    canceled, or completed with zero conclusive trials (passed + failed == 0), asking
+    again starts a new verify against the same frozen held-back cases.
 
     The advisory lock and ``version_verify`` keep a repeated request to one verify;
     the idempotency key is unique per verify, so no run a caller names can stand in
     for one."""
-    chosen = ensure_held_back(environment)
-    if (existing := version_verify(environment, agent_version_id)) is not None:
+    existing = version_verify(environment, agent_version_id)
+    if existing is not None and not verify_is_undecided(existing):
         return existing
+    chosen = ensure_held_back(environment)
     # A case its suite dropped stays held back but can no longer run. Without a suite
     # version nothing was held back, so there is nothing to run either.
     cases = (
@@ -305,6 +334,10 @@ def start_verify(
         if chosen is not None
         else []
     )
+    if existing is not None and not _can_retry_undecided_verify(
+        existing, chosen, cases
+    ):
+        return existing
     if chosen is None or not cases:
         raise HostedHarnessError(
             "held_back_empty",
@@ -321,7 +354,16 @@ def start_verify(
         # Same-version verifies take turns, so a concurrent one finds the first.
         advisory_xact_lock(f"harness-verify:{environment.id}:{agent_version_id}")
         if (existing := version_verify(environment, agent_version_id)) is not None:
-            return existing
+            if not verify_is_undecided(existing) or not _can_retry_undecided_verify(
+                existing, chosen, cases
+            ):
+                return existing
+            # Transition the undecided completed verify to FAILED atomically so
+            # uniq_harness_verify_agent_version permits the replacement verify.
+            HostedHarnessJob.no_workspace_objects.filter(id=existing.id).update(
+                state=HostedHarnessJob.State.FAILED,
+                updated_at=timezone.now(),
+            )
         run, created = create_selected_harness_run(
             environment,
             scenario_keys=cases,

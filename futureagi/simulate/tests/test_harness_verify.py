@@ -625,6 +625,12 @@ class TestVerify:
     def test_a_completed_verify_is_final(self, environment):
         candidate = _second_agent(environment)
         first = _verify(environment, candidate)
+        execution = _executions(first).first()
+        _receipt(
+            execution.call_execution,
+            execution.source_scenario.scenario_key,
+            {"refunded": True},
+        )
         HostedHarnessJob.no_workspace_objects.filter(id=first.id).update(
             state=HostedHarnessJob.State.COMPLETED
         )
