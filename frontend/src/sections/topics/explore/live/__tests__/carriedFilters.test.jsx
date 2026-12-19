@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { renderHook } from "@testing-library/react";
+import { renderHook, waitFor } from "@testing-library/react";
+import axios from "src/utils/axios";
 import { carriedFrom, createLiveCohorts } from "../liveCohort";
 import {
   removedNote,
@@ -202,6 +203,89 @@ describe("useCarriedFilters", () => {
       { variant: "info" },
     );
     catalog.searched = null;
+  });
+
+  // A System field's values the project never sees go too: Model =
+  // gpt-5.1-mini carried to coding-agent (its models are gpt-5.1-codex and
+  // claude-sonnet) would match no run.
+  const MODEL_ROW = { ...MODEL, registryId: "system_attribute:traces:model" };
+  const codingModels = (values, hasMore = false) => ({
+    data: {
+      result: { values: values.map((value) => ({ value })), has_more: hasMore },
+    },
+  });
+
+  it("removes a Model value the project never sees", async () => {
+    toast.mockReset();
+    catalog.current = {
+      data: [{ id: "model", name: "Model", category: "system" }],
+      isLoading: false,
+      hasNextPage: false,
+    };
+    const read = vi
+      .spyOn(axios, "get")
+      .mockResolvedValue(codingModels(["gpt-5.1-codex"]));
+    const store = createLiveCohorts("coding", "ws", "u1", {
+      rows: [MODEL_ROW],
+      from: "support",
+    });
+    const onApply = vi.fn();
+    renderHook(() =>
+      useCarriedFilters({
+        store,
+        projectId: "coding",
+        unit: "traces",
+        projectName: "coding-agent",
+        onApply,
+      }),
+    );
+    await waitFor(() =>
+      expect(toast).toHaveBeenCalledWith(
+        "Filters that coding-agent does not have were removed.",
+        { variant: "info" },
+      ),
+    );
+    expect(onApply).not.toHaveBeenCalled();
+    expect(read).toHaveBeenCalledWith(
+      expect.stringContaining("filter_values"),
+      {
+        params: expect.objectContaining({
+          property_id: "system_attribute:traces:model",
+          metric_name: "model",
+          project_ids: "coding",
+          source: "traces",
+          search: "gpt-5.1-mini",
+        }),
+      },
+    );
+    read.mockRestore();
+  });
+
+  it("keeps a Model value the project sees, or can't rule out", async () => {
+    for (const page of [
+      codingModels(["gpt-5.1-mini"]),
+      codingModels([], true),
+    ]) {
+      toast.mockReset();
+      const read = vi.spyOn(axios, "get").mockResolvedValue(page);
+      const store = createLiveCohorts("coding", "ws", "u1", {
+        rows: [MODEL_ROW],
+        from: "support",
+      });
+      const onApply = vi.fn();
+      renderHook(() =>
+        useCarriedFilters({
+          store,
+          projectId: "coding",
+          unit: "traces",
+          projectName: "coding-agent",
+          onApply,
+        }),
+      );
+      await waitFor(() => expect(onApply).toHaveBeenCalledWith([MODEL_ROW]));
+      expect(toast).not.toHaveBeenCalled();
+      read.mockRestore();
+    }
   });
 
   it("does nothing without carried filters", () => {

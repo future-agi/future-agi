@@ -1,5 +1,6 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { enqueueSnackbar } from "notistack";
+import axios, { endpoints } from "src/utils/axios";
 import {
   mergeTraceFilterProperties,
   useTraceFilterProperties,
@@ -7,7 +8,84 @@ import {
 import { hubFilterConfig } from "../TopicsScope";
 
 // A switch to another project in the hub carries its Topics filters along.
-// The new project keeps the ones it has and says that it removed the rest.
+// The new project keeps the ones it has and says that it removed the rest:
+// a property it lacks, or a System field's values it never sees.
+
+const VALUE_CHECK_PAGE = 20;
+
+/** The first carried System row that picks listed values, or null. */
+export function valueListRow(rows) {
+  return (
+    (rows ?? []).find(
+      (row) =>
+        row.fieldCategory === "system" &&
+        row.operator === "in" &&
+        Array.isArray(row.value) &&
+        row.value.length > 0 &&
+        String(row.registryId ?? "").startsWith("system_attribute:"),
+    ) ?? null
+  );
+}
+
+/**
+ * Whether a project sees any of a row's values, from one read per value
+ * (the filter's own value search): true when one is listed, false only
+ * when every read came back whole without them, null when it can't tell.
+ */
+export function valuesSeen(values, pages) {
+  const listed = pages.some((page, index) =>
+    (page?.values ?? []).some(
+      (option) => String(option?.value) === String(values[index]),
+    ),
+  );
+  if (listed) return true;
+  return pages.every((page) => page && page.has_more === false) ? false : null;
+}
+
+// Whether the project sees the carried row's values: `{pending, seen}`.
+function useCarriedValuesSeen(projectId, row) {
+  const key =
+    projectId && row
+      ? JSON.stringify([projectId, row.registryId, row.value])
+      : null;
+  const [read, setRead] = useState({ key: null, seen: null });
+  useEffect(() => {
+    if (!key) return undefined;
+    let live = true;
+    const [project, registryId, values] = JSON.parse(key);
+    const [, source, ...name] = String(registryId).split(":");
+    Promise.all(
+      values.map((value) =>
+        axios
+          .get(endpoints.dashboard.filterValues, {
+            params: {
+              property_id: registryId,
+              metric_name: name.join(":"),
+              metric_type: "system_metric",
+              project_ids: project,
+              source,
+              search: String(value),
+              page_size: VALUE_CHECK_PAGE,
+            },
+          })
+          .then((res) => res.data?.result ?? null),
+      ),
+    )
+      .then((pages) => valuesSeen(values, pages))
+      // A read that fails proves nothing: the row stays.
+      .catch(() => null)
+      .then((seen) => {
+        if (live) setRead({ key, seen });
+      });
+    return () => {
+      live = false;
+    };
+  }, [key]);
+  return {
+    pending: Boolean(key) && read.key !== key,
+    seen: read.key === key ? read.seen : null,
+  };
+}
 
 /**
  * Which carried panel rows a project has: `{kept, dropped}`. A row stays
@@ -71,10 +149,15 @@ export function useCarriedFilters({
     isSimulator: voice,
     search: attributeKey,
   });
+  // A System field's values: Model = gpt-5.1-mini carried to a project
+  // that never sees that model would match nothing.
+  const valueRow = valueListRow(carried?.rows);
+  const values = useCarriedValuesSeen(carried ? projectId : null, valueRow);
   const ready =
     Boolean(carried) &&
     !catalog.isLoading &&
-    !(attributeKey && searched.isLoading);
+    !(attributeKey && searched.isLoading) &&
+    !values.pending;
   useEffect(() => {
     if (!ready) return;
     const taken = store.takeCarried();
@@ -102,7 +185,14 @@ export function useCarriedFilters({
             row.fieldCategory === "system" ||
             row.field === attributeKey,
         ));
-    const { kept, dropped } = supportedRows(taken.rows, properties, complete);
+    const supported = supportedRows(taken.rows, properties, complete);
+    // A value row whose values this project never sees goes too.
+    const unseen = (row) =>
+      values.seen === false &&
+      row.field === valueRow?.field &&
+      row.registryId === valueRow?.registryId;
+    const kept = supported.kept.filter((row) => !unseen(row));
+    const dropped = [...supported.dropped, ...supported.kept.filter(unseen)];
     if (kept.length) onApply(kept);
     if (dropped.length)
       enqueueSnackbar(removedNote(projectName), { variant: "info" });
@@ -120,6 +210,8 @@ export function useCarriedFilters({
     searched.data,
     searched.hasNextPage,
     searched.isError,
+    valueRow,
+    values.seen,
     onApply,
     projectName,
   ]);
