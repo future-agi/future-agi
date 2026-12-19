@@ -53,6 +53,7 @@ function mount(url = link) {
 
 afterEach(() => {
   act(() => setTopicFilterMeta("sessions", null));
+  act(() => setTopicFilterMeta("traces", null));
   window.history.pushState({}, "", "/");
   vi.clearAllMocks();
 });
@@ -195,5 +196,43 @@ describe("the topic filter over Sessions", () => {
     expect(screen.getByTestId("topic-filter-count")).toHaveTextContent(
       "72 sessions · <1% · showing 3",
     );
+  });
+
+  it("says how many traces Trace shows, and words its cap as sessions", async () => {
+    act(() =>
+      setTopicFilterMeta("traces", {
+        total_rows: 26,
+        total_rows_is_lower_bound: true,
+        topic_filter: {
+          topic_id: TID,
+          lens: "want",
+          name: "Refund status",
+          matched: 12480,
+          share: 0.0677,
+          total_sorted: 184230,
+          truncated: true,
+          sorting: false,
+          unit_label: { one: "session", many: "sessions" },
+        },
+      }),
+    );
+    window.history.pushState({}, "", link);
+    render(
+      <ThemeProvider theme={theme}>
+        <MemoryRouter initialEntries={[link]}>
+          <TopicFilterBar list="traces" />
+        </MemoryRouter>
+      </ThemeProvider>,
+    );
+    const count = screen.getByTestId("topic-filter-count");
+    expect(count).toHaveTextContent(
+      "12,480 sessions · 7% · showing 26+ traces",
+    );
+    fireEvent.mouseOver(count);
+    const tip = await screen.findByRole("tooltip");
+    expect(tip).toHaveTextContent(
+      "The list holds the traces of its newest 10,000 sessions. 26+ traces are shown.",
+    );
+    expect(tip).not.toHaveTextContent("The newest 10,000 are listed");
   });
 });

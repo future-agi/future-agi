@@ -41,6 +41,14 @@ const LIVE_MEANING = {
   unresolved: "They left without it",
   rest: "Not enough to tell",
 };
+// How users feel: its rows are the four feelings, worded as the design's
+// key words them.
+const FEELINGS = [
+  ["Satisfied", "Thanked the agent or left happy"],
+  ["Neutral", "No clear feeling either way"],
+  ["Confused", "Asked what the agent meant, or repeated themselves"],
+  ["Frustrated", "Complained, swore, or gave up angry"],
+];
 
 // Live Topics draws Resolved and Partly in lighter greens, so Escalated and
 // Unresolved stand out. On a calm row (one that did not get worse) those two
@@ -97,9 +105,16 @@ export function OutcomeLegend({
   soft = false,
   live = false,
   labels = null,
+  feel = false,
+  feelings = null,
 }) {
   const theme = useTheme();
   const popover = usePopover();
+  // How users feel: the read's count of each feeling, for its share.
+  const feelingsTotal = Object.values(feelings ?? {})
+    .map(Number)
+    .filter(Number.isFinite)
+    .reduce((sum, n) => sum + n, 0);
   const keyId = useId();
   const total = { sessions: 0, outcomes: {} };
   topics.forEach((topic) => {
@@ -221,6 +236,46 @@ export function OutcomeLegend({
                 </Typography>
               </Stack>
             ))}
+          {/* How users feel: what each feeling (each row) means, with its
+              share of every session where the rows carry it. */}
+          {feel && (
+            <Stack
+              spacing={0.75}
+              data-testid="feelings-meaning"
+              sx={{ pt: 1, borderTop: "1px solid", borderColor: "divider" }}
+            >
+              <Typography variant="s1" sx={{ fontWeight: 500 }}>
+                The feelings
+              </Typography>
+              {FEELINGS.map(([name, line]) => {
+                const count = Number(feelings?.[name.toLowerCase()]);
+                const share =
+                  feelingsTotal > 0 && Number.isFinite(count)
+                    ? count / feelingsTotal
+                    : null;
+                return (
+                  <Stack
+                    key={name}
+                    direction="row"
+                    spacing={1}
+                    alignItems="flex-start"
+                  >
+                    <Typography variant="s1" sx={{ fontWeight: 500 }}>
+                      {name}
+                    </Typography>
+                    {share !== null && (
+                      <Typography variant="s1" color="text.secondary">
+                        {formatPercent(share)}
+                      </Typography>
+                    )}
+                    <Typography variant="s1" color="text.secondary">
+                      {line}
+                    </Typography>
+                  </Stack>
+                );
+              })}
+            </Stack>
+          )}
           {live && (
             <Typography
               variant="s1"
@@ -249,6 +304,10 @@ OutcomeLegend.propTypes = {
   live: PropTypes.bool,
   // {resolved, partial, escalated, unresolved, unclear}: the project's words.
   labels: PropTypes.object,
+  // How users feel: also say what each feeling (each row) means.
+  feel: PropTypes.bool,
+  // {satisfied, neutral, confused, frustrated}: the read's counts.
+  feelings: PropTypes.object,
 };
 
 // A click that opens a new tab or window is left to the row's link.
@@ -277,8 +336,12 @@ export default function OutcomeBar({
   muted = false,
   labels = null,
   units = null,
+  dense = false,
 }) {
   const theme = useTheme();
+  // A small bar (the Table's) keeps each segment to its share: a 1px floor
+  // and gap, so a small topic that is mostly red reads mostly red.
+  const floor = dense ? 1 : 4;
   // A plain bar has one segment, so the topic name is its label.
   const plain = !topic.outcomes;
   const words = labels ?? topic.outcomeLabels;
@@ -296,10 +359,10 @@ export default function OutcomeBar({
       data-tone={muted ? "calm" : undefined}
       sx={{
         width: `${(100 * topic.sessions) / max}%`,
-        minWidth: 8,
+        minWidth: dense ? 2 : 8,
         display: "flex",
-        gap: "2px",
-        height: 10,
+        gap: dense ? "1px" : "2px",
+        height: dense ? 8 : 10,
       }}
     >
       {visible.map((part) => (
@@ -322,7 +385,7 @@ export default function OutcomeBar({
             sx={{
               flexGrow: part.share,
               flexBasis: 0,
-              minWidth: 4,
+              minWidth: floor,
               bgcolor: part.color,
               borderRadius: "3px",
               cursor: onOpen ? "pointer" : "default",
@@ -345,4 +408,6 @@ OutcomeBar.propTypes = {
   labels: PropTypes.object,
   // {one, many}: what the project counts.
   units: PropTypes.object,
+  // The Table's small bar: segments keep to their shares.
+  dense: PropTypes.bool,
 };

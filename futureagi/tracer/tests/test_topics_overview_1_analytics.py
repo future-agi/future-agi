@@ -157,9 +157,12 @@ def test_compare_previous_30_days_is_the_30_days_before(observe_project, window_
 def test_grew_is_read_per_day_against_a_longer_compare(observe_project):
     live(observe_project)
     owner = topic(observe_project, "Refunds", first_seen_at=NOW - timedelta(days=60))
-    # 40 this week; 120 over the 30 days before: 28 a week, so +43%: grew.
+    # 40 this week; 121 over the 30 days before: 28 a week, so +42%: grew.
     many(observe_project, owner, 40, 40)
     many(observe_project, owner, 120, 120, started_at=NOW - timedelta(days=20))
+    # The 30 days hold data from their first day: a full baseline, scaled by
+    # its 30 days (one that held fewer days is scaled by those instead).
+    fact(observe_project, owner, started_at=NOW - timedelta(days=36, hours=12))
     rows = rows_by_id(observe_project, compare="prev30")
     assert "grew" in rows[str(owner.id)]["chips"]
     # Set against the 30 days' raw count it would have read as fewer.
@@ -623,6 +626,87 @@ def test_no_problem_share_on_short(observe_project):
     result = overview(observe_project, lens="short", measure_id="ended_badly")
     assert result["no_problem"] == {"sessions": 3, "share": pytest.approx(0.75)}
     assert result["measure"]["higher_is_better"] is False
+
+
+def test_a_30_day_baseline_holding_one_week_is_no_growth(observe_project):
+    """Previous 30 days set against a week, on a project whose data starts
+    a week before the window: the baseline's counts are scaled by the days
+    it holds, so the same volume reads as no change, not as Grew."""
+    live(observe_project)
+    refunds = topic(observe_project, "Refunds")
+    many(observe_project, refunds, 42, 30)
+    for day in range(8, 15):
+        many(
+            observe_project,
+            refunds,
+            6,
+            4,
+            started_at=NOW - timedelta(days=day, hours=1),
+        )
+    row = rows_by_id(observe_project, compare="prev30")[str(refunds.id)]
+    assert "grew" not in row["chips"]
+    assert "fewer" not in row["chips"]
+    # The overview says how many of the 30 days hold data (7 days and an
+    # hour: 8 days).
+    result = overview(observe_project, compare="prev30")
+    assert result["compare"]["days_with_data"] == 8
+    # A full baseline says nothing more.
+    full = overview(observe_project, compare="prev7")
+    assert "days_with_data" not in full["compare"]
+
+
+def test_a_silent_failure_on_short_is_read_against_every_session(observe_project):
+    """Falls short's topics hold only sessions that fell short, so a topic
+    users keep re-asking on with no errors logged is flagged against the
+    rate over every session of the window, not the lens's own."""
+    live(observe_project)
+    quiet = topic(observe_project, "Repeated the same answer", lens="short")
+    loud = topic(observe_project, "Said done, tool failed", lens="short")
+    reading = {"short": {"answer": "broke", "label": "broke"}}
+    many(
+        observe_project,
+        quiet,
+        40,
+        10,
+        lens="short",
+        lens_readings=reading,
+        signals={"reasked": 1},
+        metrics={"error_count": 0},
+    )
+    many(
+        observe_project,
+        loud,
+        40,
+        10,
+        lens="short",
+        lens_readings=reading,
+        signals={"reasked": 1},
+        metrics={"error_count": 1},
+    )
+    # The sessions that went fine: on the window, not in the lens.
+    many(
+        observe_project,
+        None,
+        320,
+        320,
+        lens_readings={"short": {"answer": "", "label": ""}},
+        signals={"reasked": 0},
+    )
+    result = overview(
+        observe_project, lens="short", measure_id="ended_badly", compare="none"
+    )
+    rows = {row["id"]: row for row in result["topics"]}
+    assert "silent_failure" in rows[str(quiet.id)]["chips"]
+    silent = rows[str(quiet.id)]["silent"]
+    assert silent["signal"] == "reasked"
+    assert silent["project_rate"] == pytest.approx(80 / 400)
+    # Errors were logged on the other: no chip.
+    assert rows[str(loud.id)]["silent"] is None
+    # The lens's own rate (every topic re-asked) would have flagged none.
+    lens_only = rows_by_id(
+        observe_project, lens="short", measure_id="ended_badly", compare="none"
+    )
+    assert lens_only[str(quiet.id)]["silent"] is None
 
 
 def test_feelings_on_feel(observe_project):

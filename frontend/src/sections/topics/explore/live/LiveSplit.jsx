@@ -152,8 +152,11 @@ export default function LiveSplit({
             // The topic page's group cards always show an attribute.
             onNone: allowNone ? () => pick(null) : undefined,
             suggestions: suggested.map((item, index) =>
-              splitSuggestionOption(item, index, () =>
-                pick(suggestionProperty(item, usable)),
+              splitSuggestionOption(
+                item,
+                index,
+                () => pick(suggestionProperty(item, usable)),
+                usable,
               ),
             ),
             suggestionsTip: `Biggest ${word} gap when split by this`,

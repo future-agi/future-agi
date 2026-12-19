@@ -41,6 +41,13 @@ export function topicFilterMeta(metadata) {
       metadata?.total_rows_is_lower_bound !== true
         ? metadata.total_rows
         : null,
+    // Where the list knows only a lower bound (Trace's "≥26 rows"): at
+    // least this many rows.
+    listedAtLeast:
+      isNumber(metadata?.total_rows) &&
+      metadata?.total_rows_is_lower_bound === true
+        ? metadata.total_rows
+        : null,
   };
 }
 

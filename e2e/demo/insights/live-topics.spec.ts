@@ -151,15 +151,16 @@ test('Discover live topics from raw conversations and classify a later batch', a
     await info.attach(`discovery-${n}`,{body:JSON.stringify(row),contentType:'application/json'});
   };
   const button=(name:string)=>page.getByRole('button',{name,exact:true});
-  // Refresh, New topics and Settings sit in the page's ⋯ menu, at the right
-  // end of the hub's tab row.
+  // New topics and Settings sit in the page's ⋯ menu, at the right end of
+  // the hub's tab row. The design's menu has no Refresh, so a fresh read is
+  // a reload of the page.
   const more=button('More topic actions');
   const fromMenu=async (item:string|RegExp) => {
     await more.click();
     await page.getByRole('menuitem',{name:item}).click();
     await expect(page.getByRole('menu')).toBeHidden();
   };
-  const refresh=()=>fromMenu('Refresh');
+  const refresh=()=>page.reload();
   const statusLine=page.getByTestId('topics-status');
   const choose=async (label:string,next:string|RegExp) => {
     await page.getByRole('button',{name:new RegExp(`^${label}: `)}).click();

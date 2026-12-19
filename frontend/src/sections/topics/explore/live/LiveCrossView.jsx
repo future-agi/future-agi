@@ -305,6 +305,14 @@ export default function LiveCrossView({
       share: cell.share_of_row,
     });
   const quiet = Number(data?.no_standout_rows) || 0;
+  // The footer's tooltip names the quiet requests where the read lists them.
+  const quietNames = (data?.rows ?? [])
+    .filter((row) => row.topic_id && !standsOut(row))
+    .map((row) => row.name)
+    .filter(Boolean);
+  const quietTip = quietNames.length
+    ? `No single failure stands out in ${quietNames.join(", ")}: each one is under ${Math.round(MIN_SHARE * 100)}% of the request.`
+    : `No single failure reaches ${Math.round(MIN_SHARE * 100)}% of these requests.`;
   if (query.isError)
     return (
       <Alert
@@ -412,30 +420,46 @@ export default function LiveCrossView({
                 <Typography component="div" variant="s1" noWrap title={name}>
                   {name}
                 </Typography>
-                <Stack direction="row" alignItems="center" gap={1}>
-                  <Box
-                    aria-hidden="true"
-                    sx={{
-                      flex: 1,
-                      height: 6,
-                      borderRadius: "3px",
-                      bgcolor: "action.hover",
-                      overflow: "hidden",
-                    }}
+                {/* The share names its request ("33% of Refund status"). */}
+                <Tooltip
+                  title={`${formatPercent(cell.share_of_row)} of ${rowOf.get(cell.row)?.name ?? "the request"}`}
+                  arrow
+                  describeChild
+                >
+                  <Stack
+                    direction="row"
+                    alignItems="center"
+                    gap={1}
+                    data-testid="cross-tile-share"
                   >
                     <Box
-                      data-testid="cross-tile-bar"
+                      aria-hidden="true"
                       sx={{
-                        width: `${Math.round(share * 1000) / 10}%`,
-                        height: "100%",
-                        bgcolor: "error.main",
+                        flex: 1,
+                        height: 6,
+                        borderRadius: "3px",
+                        bgcolor: "action.hover",
+                        overflow: "hidden",
                       }}
-                    />
-                  </Box>
-                  <Typography component="span" variant="s3" color="error.main">
-                    {formatPercent(cell.share_of_row)}
-                  </Typography>
-                </Stack>
+                    >
+                      <Box
+                        data-testid="cross-tile-bar"
+                        sx={{
+                          width: `${Math.round(share * 1000) / 10}%`,
+                          height: "100%",
+                          bgcolor: "error.main",
+                        }}
+                      />
+                    </Box>
+                    <Typography
+                      component="span"
+                      variant="s3"
+                      color="error.main"
+                    >
+                      {formatPercent(cell.share_of_row)}
+                    </Typography>
+                  </Stack>
+                </Tooltip>
               </ButtonBase>
             );
           })}
@@ -539,9 +563,16 @@ export default function LiveCrossView({
         </Box>
       </Box>
       {quiet > 0 && (
-        <Typography variant="s1" color="text.secondary">
-          {quiet} {quiet === 1 ? "request" : "requests"}: no standout
-        </Typography>
+        <Tooltip title={quietTip} arrow describeChild placement="top-start">
+          <Typography
+            variant="s1"
+            color="text.secondary"
+            data-testid="cross-quiet"
+            sx={{ alignSelf: "flex-start" }}
+          >
+            {quiet} {quiet === 1 ? "request" : "requests"}: no standout
+          </Typography>
+        </Tooltip>
       )}
       {pair?.row && pair?.col && (
         <PairDrawer

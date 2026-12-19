@@ -126,6 +126,10 @@ const splitFromKey = (item) => {
     : property;
 };
 
+// The measures each read by itself, which a switch waits on unless read
+// ahead.
+const SLOW_MEASURES = ["cost_per_session", "latency_p95"];
+
 const LiveMap = lazy(() => import("./LiveMap"));
 const MapCard = lazy(() => import("./MapCard"));
 const LiveSplit = lazy(() => import("./LiveSplit"));
@@ -211,6 +215,43 @@ function useHeld(query, key, cached) {
     if (data !== undefined) held.current = { key, data };
   }
   return held.current?.key === key ? held.current.data : undefined;
+}
+
+// Hide takes a topic's row off the page's lists at once, and Undo puts it
+// back where it was, before the server answers; the reads that follow
+// confirm either. Passed to `runTopicEdit` as its `optimistic`.
+function hideInLists(client, projectId, topicId) {
+  const placed = [];
+  const lists = () =>
+    client.getQueryCache().findAll({
+      queryKey: [...topicsKeys.all, projectId, "overview"],
+    });
+  return {
+    apply: () => {
+      placed.length = 0;
+      for (const query of lists()) {
+        const data = query.state.data;
+        const rows = Array.isArray(data?.topics) ? data.topics : [];
+        const index = rows.findIndex((row) => row?.id === topicId);
+        if (index < 0) continue;
+        placed.push({ key: query.queryKey, index, row: rows[index] });
+        client.setQueryData(query.queryKey, {
+          ...data,
+          topics: rows.filter((row) => row?.id !== topicId),
+        });
+      }
+    },
+    revert: () => {
+      for (const { key, index, row } of placed) {
+        const data = client.getQueryData(key);
+        if (!Array.isArray(data?.topics)) continue;
+        if (data.topics.some((item) => item?.id === topicId)) continue;
+        const topics = [...data.topics];
+        topics.splice(Math.min(index, topics.length), 0, row);
+        client.setQueryData(key, { ...data, topics });
+      }
+    },
+  };
 }
 
 // Whether the page shows the default scope: Past 7D and no filters.
@@ -515,7 +556,8 @@ StatusNotices.propTypes = {
 // The page's ⋯, at the right end of the hub's tab row (in place on narrow
 // screens). New topics opens the review of suggested topics; it waits while
 // sorting runs or is paused. Export CSV stays listed and greys out when
-// there is nothing to export.
+// there is nothing to export. There is no Refresh, as in the design: the
+// counts are read again on their own (Auto refresh).
 function liveMenuItems({
   config,
   canWrite,
@@ -523,7 +565,6 @@ function liveMenuItems({
   onEdit,
   onSettings,
   onAlerts,
-  onRefresh,
   onExport,
   onCopyApi,
 }) {
@@ -561,13 +602,6 @@ function liveMenuItems({
       onClick: onAlerts,
     },
     {
-      id: "refresh",
-      label: "Refresh",
-      icon: "solar:refresh-linear",
-      detail: "Read the latest counts now",
-      onClick: onRefresh,
-    },
-    {
       id: "export",
       label: "Export CSV",
       icon: "solar:download-linear",
@@ -602,7 +636,6 @@ PageMenu.propTypes = {
   onEdit: PropTypes.func,
   onAlerts: PropTypes.func,
   onSettings: PropTypes.func.isRequired,
-  onRefresh: PropTypes.func.isRequired,
   onExport: PropTypes.func,
   onCopyApi: PropTypes.func,
 };
@@ -610,7 +643,7 @@ PageMenu.propTypes = {
 // A backfill has no readable overview yet. The config query polls while
 // sorting, so only mount the data queries after the worker has committed.
 export default function LiveDashboard(props) {
-  const { config, canWrite, onSettings, onRefresh } = props;
+  const { config, canWrite, onSettings } = props;
   const [params, setParams] = useSearchParams();
   const cohort = params.get("cohort");
   const selection = useLiveCohort(props.projectId, cohort);
@@ -645,16 +678,27 @@ export default function LiveDashboard(props) {
     );
   if (config.status !== "backfilling")
     return <ReadyDashboard {...props} cohort={cohort} selection={selection} />;
+  // Group by stays reachable while the first sort runs, as in the design.
+  const firstLenses = liveLenses(config);
+  const firstLens = selected(firstLenses, params.get("lens"));
   return (
     <Stack gap={2} sx={{ px: { xs: 1.5, sm: 3 }, pt: 2, pb: 4, minWidth: 0 }}>
       <Stack {...row}>
+        {firstLens && (
+          <Choice
+            label="Group by"
+            options={lensOptions(firstLenses, config)}
+            value={firstLens.id}
+            onSelect={(id) => {
+              const next = new URLSearchParams(params);
+              next.set("lens", id);
+              setParams(next, { replace: true });
+            }}
+            caption={`Which way to group the ${unitWords(config).many}. Each one is a list of topics found by itself.`}
+          />
+        )}
         <StatusItem config={config} />
-        <PageMenu
-          config={config}
-          canWrite={canWrite}
-          onSettings={onSettings}
-          onRefresh={onRefresh}
-        />
+        <PageMenu config={config} canWrite={canWrite} onSettings={onSettings} />
       </Stack>
       <StatusNotices
         config={config}
@@ -688,7 +732,6 @@ function ReadyDashboard({
   config,
   canWrite,
   onSettings,
-  onRefresh,
   addGrouping = false,
   onAddGroupingClosed,
 }) {
@@ -711,6 +754,8 @@ function ReadyDashboard({
   const [finding, setFinding] = useState(false);
   const [query, setQuery] = useState("");
   const [split, setSplit] = useState(null);
+  // The Table's header sort, which its Sort button names.
+  const [tableSort, setTableSort] = useState(null);
   // The attention card under the pointer: the list marks its topic's row.
   const [hovered, setHovered] = useState(null);
   // Where the filter panel shows: the Filter pill, a chip, the chips' "+"
@@ -909,6 +954,18 @@ function ReadyDashboard({
     ...(dailyMeasure && { daily_measure: 1 }),
   };
   const overview = useLiveRead("overview", overviewParams, enabled && grid);
+  // Opening Measure starts the slower measures' reads (cost and latency are
+  // read by themselves, not from the rates' counts), so a switch to one is
+  // served from what was read while the menu was open.
+  const warmMeasures = () => {
+    if (!enabled || !grid) return;
+    for (const id of SLOW_MEASURES)
+      if (id !== measure && measures.some((m) => m.id === id))
+        prefetchLiveRead(client, "overview", {
+          ...overviewParams,
+          measure: id,
+        });
+  };
   // The project's releases in the window, on the Over time chart; read
   // only while that view shows.
   const releases = useReleaseMarkers(
@@ -1109,7 +1166,12 @@ function ReadyDashboard({
   );
   const placed = topics.some((t) => Number.isFinite(t?.position));
   const sortUsed = sort ?? (placed ? POSITION_SORT : DEFAULT_SORT);
-  const sortShown = sorts.find((s) => s.id === sortUsed.id) ?? sorts[0];
+  // A Table header sort is the sort in use there, and the Sort button names
+  // it ("Users, highest first"); a pick from the button replaces it.
+  const tableSorted = view === "table" && Boolean(tableSort?.key);
+  const sortShown = tableSorted
+    ? { id: "table", label: tableSort.label }
+    : sorts.find((s) => s.id === sortUsed.id) ?? sorts[0];
   // The Explore views a control leaves as they are, named in its menu as
   // the View menu names them ("Where call time goes" on a voice project).
   const viewTitles = new Map(views.map((v) => [v.id, v.label]));
@@ -1125,8 +1187,16 @@ function ReadyDashboard({
     "Splits the outcome bars and Who is hit hardest by one property.",
     untouched(["moved", "trends", "fixfirst", "silent", "evals", "spend"]),
   ];
+  // Previous 30 days holding data on fewer of its days (a project sorted for
+  // a week) says so: its counts are set against those days.
+  const heldDays = source?.compare?.days_with_data;
+  const partialBaseline =
+    compare.id !== "none" && Number.isFinite(heldDays)
+      ? `Only ${heldDays} of the 30 days before have data, so counts are set against those ${heldDays} days.`
+      : null;
   const compareCaption = [
     "The period every change is measured against.",
+    partialBaseline,
     view !== "moved" &&
       untouched(["trends", "hurt", "fixfirst", "silent", "evals", "spend"]),
   ].filter(Boolean);
@@ -1166,6 +1236,7 @@ function ReadyDashboard({
       return;
     }
     setSplit(null);
+    setTableSort(null);
     change({ lens: id, measure: null, map: null });
   };
   // A view, with any other page params it sets (Fix first's Others row opens
@@ -1365,6 +1436,8 @@ function ReadyDashboard({
             lens: lensId,
             body: { op: "hide", topic_ids: [topic.id] },
             message: `Hid "${topic.name}". Its ${counted.many} still count under Other.`,
+            // The row goes at once, and comes back at once on Undo.
+            optimistic: hideInLists(client, projectId, topic.id),
           })
       : undefined,
   };
@@ -1382,7 +1455,7 @@ function ReadyDashboard({
       lensId,
       lens?.name,
     );
-    saveCsv(liveCsv(model, shown, scope), fileName);
+    saveCsv(liveCsv(model, shown), fileName);
     enqueueSnackbar(
       `Exported ${formatCount(shown.length)} topics to ${fileName} in your downloads.`,
       { variant: "success" },
@@ -1700,6 +1773,8 @@ function ReadyDashboard({
             noProblem={!query && lensId === "short" ? source?.no_problem : null}
             crossScope={crossable ? crossScope : null}
             projectId={projectId}
+            tableSort={tableSort}
+            onTableSort={setTableSort}
           />
         )}
         {topicQuery(query) && (
@@ -1790,9 +1865,14 @@ function ReadyDashboard({
               label="Measure"
               value={measure}
               options={measureEntries.length ? measureEntries : measures}
-              onSelect={(id) => change({ measure: id })}
+              onSelect={(id) => {
+                // A Table header sort named the measure it sorted by.
+                setTableSort(null);
+                change({ measure: id });
+              }}
               search="Search measures"
               caption={measureCaption}
+              onOpen={warmMeasures}
             />
           )}
           {/* Split by on the pictures, where a split draws on the outcome
@@ -1824,6 +1904,7 @@ function ReadyDashboard({
               value={compare.id}
               onSelect={(id) => change({ compare: id })}
               caption={compareCaption}
+              title={partialBaseline ?? undefined}
               onOpen={() => setComparing(true)}
             />
           )}
@@ -1836,7 +1917,8 @@ function ReadyDashboard({
           )}
           {/* The row's end: the live status and its changes, Sort and Find,
               as the design's one toolbar row ends; they wrap as one group
-              (the design's .ov-tb-end), never apart. */}
+              (the design's .ov-tb-end, which takes the status in before
+              Sort so it never wraps onto its own row), never apart. */}
           {!map && (
             <Stack
               direction="row"
@@ -1851,7 +1933,10 @@ function ReadyDashboard({
                 <SortButton
                   sort={sortShown}
                   options={sorts}
-                  onSort={(id) => change({ sort: id })}
+                  onSort={(id) => {
+                    setTableSort(null);
+                    change({ sort: id });
+                  }}
                   locked={
                     view === "time"
                       ? {
@@ -1905,10 +1990,6 @@ function ReadyDashboard({
             config={config}
             canWrite={canWrite}
             onSettings={onSettings}
-            onRefresh={() => {
-              setStamp(Date.now());
-              onRefresh();
-            }}
             onReview={() => setReview(true)}
             onEdit={lens && !editing ? startEditing : undefined}
             onAlerts={showAlerts}

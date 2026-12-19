@@ -26,7 +26,7 @@ from datetime import UTC, date, datetime, timedelta
 
 import structlog
 from django.core.cache import cache
-from django.db.models import Count, F, Max, Q, Sum
+from django.db.models import Count, F, Max, Min, Q, Sum
 from django.db.models.functions import TruncDate
 
 from tracer.services.topics import measures, pg_memory, stats
@@ -452,6 +452,33 @@ def _previous(window, compare: str) -> dict:
         "end": end - days,
         "marker": None,
         "scale": 1.0,
+    }
+
+
+def _held_scale(project, config, compared: dict, window) -> dict:
+    """``prev30`` set against a shorter window scales the 30 days' counts by
+    the window's share of them. A baseline that holds data on fewer days (a
+    project sorted for a week or two) is scaled by the days it holds
+    instead, from its first unit to its end, so its volume never reads as
+    growth on every topic, and ``days_with_data`` says how many days it
+    holds. The compare as it was when the baseline is full or empty."""
+    days = timedelta(days=1)
+    facts = _store().facts(
+        project, unit=_unit(config), window=(compared["start"], compared["end"])
+    )
+    first = facts.aggregate(first=Min("started_at"))["first"]
+    if first is None:
+        return compared
+    span = compared["end"] - compared["start"]
+    held = compared["end"] - max(compared["start"], first)
+    held_days = max(1, -((-held) // days))
+    if held_days * days >= span:
+        return compared
+    length = window[1] - window[0]
+    return {
+        **compared,
+        "scale": length / (held_days * days),
+        "days_with_data": int(held_days),
     }
 
 
@@ -1145,6 +1172,9 @@ def topic_rows(
     compared = compare_window(project, window, compare)
     prior = None
     prior_ids = None
+    if compared["start"] is not None and count_scale(compared) < 1.0:
+        # Grew and Fewer set the window against the days the 30 hold.
+        compared = _held_scale(project, config, compared, window)
     if compared["start"] is not None:
         prior = (compared["start"], compared["end"])
         prior_ids = prev_unit_ids
@@ -1219,7 +1249,9 @@ def topic_rows(
         matched = matched_of()
     if matched is None:
         matched = _matched_total(project, config, window, unit_ids)
-    lens_rates = project_rates(now)
+    # The baseline a silent failure is read against: the caller's window-wide
+    # rates where it has them (Where AI falls short), else the lens's own.
+    lens_rates = (_context or {}).get("base_rates") or project_rates(now)
     spend = sum(float(g.get("cost_sum") or 0) for g in now.values())
     top_cost = max(
         ((float(now.get(i, {}).get("cost_sum") or 0), i) for i in ids),
@@ -1521,6 +1553,11 @@ def _fact_totals(facts, agg_measure: str | None, lens: str) -> dict:
         annotations.update(measures.aggregates(agg_measure, ""))
     if lens == "short":
         annotations["_clean"] = count_if(Q(lens_readings__short__answer=""))
+        # Falls short's topics hold only units that fell short, so their
+        # own rates are no baseline: a silent failure is read against
+        # every unit of the window.
+        for signal in SIGNAL_KEYS:
+            annotations[f"_sig_{signal}"] = count_if(measures.signal_q("", signal))
     if lens == "feel":
         for feeling in FEELING_KEYS:
             annotations[f"_feel_{feeling}"] = count_if(Q(feeling=feeling))
@@ -1531,6 +1568,12 @@ def _fact_totals(facts, agg_measure: str | None, lens: str) -> dict:
         "measure": measures.from_aggregates(agg_measure, row) if agg_measure else None,
         "clean": int(row.get("_clean") or 0),
         "feelings": {f: int(row.get(f"_feel_{f}") or 0) for f in FEELING_KEYS},
+        # Each signal over every unit of the window (lens short only).
+        "signals": (
+            {s: int(row.get(f"_sig_{s}") or 0) for s in SIGNAL_KEYS}
+            if lens == "short"
+            else None
+        ),
         # The counts a derivable rate is read off, so a copy serves them all.
         "counts": {
             key: int(row.get(key) or 0)
@@ -1538,6 +1581,19 @@ def _fact_totals(facts, agg_measure: str | None, lens: str) -> dict:
             if derived_parts(agg_measure)
         },
     }
+
+
+def window_signal_rates(totals: dict, lens: str) -> dict | None:
+    """Each signal's rate over every unit of the window, from
+    ``_fact_totals``: the silent-failure baseline on Where AI falls short,
+    whose topics hold only the units that fell short (the list's rows and
+    the change cards both read it). None on other lenses, or for a kept
+    copy read before the totals carried the signals."""
+    signals = totals.get("signals") if lens == "short" else None
+    units = int(totals.get("matched") or 0)
+    if not signals or not units:
+        return None
+    return {s: _ratio(int(signals.get(s) or 0), units) or 0.0 for s in SIGNAL_KEYS}
 
 
 def _totals_measure(totals: dict, agg_measure: str) -> float | None:
@@ -1780,6 +1836,7 @@ def _overview_body(
         "matched": matched,
         "daily_measure": bool(daily_measure),
         "stamp": stamp,
+        "base_rates": window_signal_rates(totals, lens),
     }
     rows = topic_rows(
         project,
@@ -1859,6 +1916,12 @@ def _overview_body(
                 {**compared["marker"], "at": _iso(compared["marker"]["at"])}
                 if compared["marker"]
                 else None
+            ),
+            # A Previous 30 days holding fewer days of data says how many.
+            **(
+                {"days_with_data": compared["days_with_data"]}
+                if compared.get("days_with_data")
+                else {}
             ),
         },
         "topics": rows,

@@ -158,6 +158,47 @@ describe("runTopicEdit", () => {
     expect(onUndone).toHaveBeenCalled();
   });
 
+  it("draws the change at once, and takes it back on Undo or a failure", async () => {
+    const steps = [];
+    const optimistic = {
+      apply: vi.fn(() => steps.push("apply")),
+      revert: vi.fn(() => steps.push("revert")),
+    };
+    let answer;
+    h.post.mockReturnValue(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    const running = runTopicEdit({
+      projectId: "p1",
+      lens: "want",
+      body: { op: "hide", topic_ids: ["t1"] },
+      message: "Hid it",
+      optimistic,
+    });
+    // Before the server answers, the row is already gone.
+    expect(steps).toEqual(["apply"]);
+    answer(RESULT);
+    await running;
+    clickUndo();
+    // Undo puts it back before the undo is sent.
+    expect(steps).toEqual(["apply", "revert"]);
+    await waitFor(() => expect(h.undo).toHaveBeenCalled());
+
+    // A change the server refuses is taken back.
+    steps.length = 0;
+    h.post.mockRejectedValue({ statusCode: 409, message: "Still sorting." });
+    await runTopicEdit({
+      projectId: "p1",
+      lens: "want",
+      body: { op: "hide", topic_ids: ["t1"] },
+      message: "Hid it",
+      optimistic,
+    });
+    expect(steps).toEqual(["apply", "revert"]);
+  });
+
   it("offers no Undo when the change can't be undone", async () => {
     h.post.mockResolvedValue({ ...RESULT, undo: null });
     await runTopicEdit({

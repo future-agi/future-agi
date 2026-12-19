@@ -157,13 +157,15 @@ export function suggestionProperty(item, catalog = []) {
 
 /**
  * A suggestion as a picker row: its name, its biggest gap as a chip (the
- * first one tinted, it explains most) and the sentence behind it.
+ * first one tinted, it explains most) and the sentence behind it. Named as
+ * the list below names the same property (`catalog`): the catalog's name,
+ * else the raw attribute key, never a title-cased key ("Ide").
  */
-export function splitSuggestionOption(item, index, onSelect) {
+export function splitSuggestionOption(item, index, onSelect, catalog = []) {
   const top = item.top ?? index === 0;
   return {
     id: String(item.key),
-    label: String(item.label || item.key),
+    label: suggestionProperty(item, catalog).label,
     chip: item.gap_label || null,
     chipLabel: item.gap_label ? `Biggest gap ${item.gap_label}` : undefined,
     top,
