@@ -678,8 +678,7 @@ def _write_span_rows_and_cells(
     needs_metrics = needs_eval_metrics or needs_annotation_metrics
 
     mapped_span_fields = _mapped_span_fields(column_span_mapping_data)
-    if needs_metrics:
-        mapped_span_fields.add("trace_id")
+    mapped_span_fields.update({"trace_id", "trace_session_id"})
     with get_reader() as reader:
         by_id = {}
         for start in range(0, len(span_ids), CH_EXPORT_READ_BATCH_SIZE):
@@ -771,17 +770,26 @@ def _write_span_rows_and_cells(
         )
 
     column_types = _column_data_types(column_span_mapping_data)
-    row_metadata = (
+    base_metadata: dict[str, Any] = (
         {"source_context": dict(source_context)}
         if isinstance(source_context, dict)
         else {}
     )
-    for i, _observation_span in enumerate(observation_spans):
+    for i, observation_span in enumerate(observation_spans):
+        metadata = dict(base_metadata)
+        source_trace_id = observation_span.get("trace_id")
+        if source_trace_id not in (None, ""):
+            metadata["source_trace_id"] = str(source_trace_id)
+        source_session_id = observation_span.get(
+            "trace_session_id"
+        ) or observation_span.get("session_id")
+        if source_session_id not in (None, ""):
+            metadata["source_session_id"] = str(source_session_id)
         row = Row(
             id=uuid.uuid4(),
             dataset_id=dataset_id,
             order=rows_count + i,
-            metadata=dict(row_metadata),
+            metadata=metadata,
         )
         rows_to_create.append(row)
 
