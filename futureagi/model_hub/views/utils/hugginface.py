@@ -352,6 +352,8 @@ def process_huggingface_dataset(
 ):
     columns = None
     any_chunk_flushed = False
+    submitted_row_indices: set[int] = set()
+    final_column_status = StatusType.COMPLETED.value
     try:
         hug_dataset = load_hf_dataset_with_retries(
             huggingface_dataset_name,
@@ -376,42 +378,46 @@ def process_huggingface_dataset(
             chunk_rows = 0
 
         with ThreadPoolExecutor(max_workers=10) as executor:
-            for i, item in enumerate(hug_dataset):
-                try:
+            try:
+                for i, item in enumerate(hug_dataset):
                     if i >= num_rows:
                         gc.collect()
                         break
-                    row_data = _normalize_huggingface_row(item)
-                    for column in columns:
-                        future = executor.submit(
-                            _build_huggingface_cell_safe,
-                            row_data,
-                            dataset,
-                            column,
-                            rows,
-                            i,
+                    try:
+                        row_data = _normalize_huggingface_row(item)
+                        for column in columns:
+                            future = executor.submit(
+                                _build_huggingface_cell_safe,
+                                row_data,
+                                dataset,
+                                column,
+                                rows,
+                                i,
+                            )
+                            futures.append(future)
+                        submitted_row_indices.add(i)
+                        chunk_rows += 1
+                        if chunk_rows >= HUGGINGFACE_ROW_CHUNK_SIZE:
+                            _flush_pending_chunk()
+                    except Exception as e:
+                        logger.exception(
+                            "huggingface_add_row_failed",
+                            row_index=i,
+                            error=str(e),
                         )
-                        futures.append(future)
-                    chunk_rows += 1
-                    if chunk_rows >= HUGGINGFACE_ROW_CHUNK_SIZE:
-                        _flush_pending_chunk()
-                except Exception as e:
-                    logger.exception(
-                        "huggingface_add_row_failed",
-                        row_index=i,
-                        error=str(e),
-                    )
+            except Exception:
+                _flush_pending_chunk()
+                raise
 
             _flush_pending_chunk()
         gc.collect()
 
     except Exception as e:
-        if any_chunk_flushed:
-            logger.exception(
-                "huggingface_dataset_processing_failed_after_partial_write",
-                error=str(e),
-            )
-            return
+        final_column_status = (
+            StatusType.PARTIAL_COMPLETED.value
+            if any_chunk_flushed
+            else StatusType.FAILED.value
+        )
         cell_value_infos = {
             "reason": get_error_message("FAILED_TO_GET_DATA_FROM_HUGGINGFACE")
         }
@@ -420,6 +426,8 @@ def process_huggingface_dataset(
             columns = list(Column.objects.filter(id__in=column_order))
         error_cells = []
         for i in range(num_rows):
+            if i in submitted_row_indices:
+                continue
             row_id = rows.get(i) or rows.get(str(i))
             for column in columns:
                 error_cells.append(
@@ -434,16 +442,14 @@ def process_huggingface_dataset(
                     )
                 )
         if error_cells:
-            Cell.objects.bulk_create(
-                error_cells, batch_size=HUGGINGFACE_CELL_BULK_BATCH_SIZE
-            )
+            _flush_huggingface_cells(error_cells)
         logger.exception(
-            f"huggingface: Error in processing huggingface dataset: {str(e)}"
+            "huggingface_dataset_processing_failed",
+            partial_write=any_chunk_flushed,
+            error=str(e),
         )
 
     finally:
-        Column.objects.filter(id__in=column_order).update(
-            status=StatusType.COMPLETED.value
-        )
+        Column.objects.filter(id__in=column_order).update(status=final_column_status)
         gc.collect()
         # insert_embeddings_task.delay(dataset_id=dataset_id, column_ids=column_order)
