@@ -4,7 +4,7 @@ import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { describe, expect, it, vi } from "vitest";
 import { palette } from "src/theme/palette";
 import CheckedStrip from "../CheckedStrip";
-import { chipName, stripSources } from "../whyApi";
+import { chipName, originText, stripSources } from "../whyApi";
 
 const theme = createTheme({ palette: palette("light") });
 
@@ -76,6 +76,22 @@ describe("The Checked strip's not-connected chips", () => {
     expect(chipOf("agent")).toHaveAccessibleName(
       "Agent versions, Not connected",
     );
+  });
+
+  it("says a release CI sent was sent from CI, and one marked by hand so", () => {
+    const release = (sent) => ({
+      kind: "agent",
+      origin: "from release markers",
+      ...(sent ? { sent } : {}),
+    });
+    expect(originText(release("api"))).toBe("sent from CI");
+    expect(originText(release("ui"))).toBe("from marked changes");
+    // A snapshot saved before it said how keeps its words.
+    expect(originText(release())).toBe("from release markers");
+    expect(originText({ kind: "prompt", origin: "from Prompts" })).toBe(
+      "from Prompts",
+    );
+    expect(originText(null)).toBe("");
   });
 
   it("names chips the same way outside a voice project", () => {

@@ -90,7 +90,9 @@ def collect(project, start, end, run) -> tuple[str, list[dict]]:
         rows = list(
             markers.filter(at__gte=start, at__lt=end)
             .order_by("at", "id")
-            .values("id", "name", "at", "metadata")[: lanes.MAX_NEW_KEYS + 1]
+            .values("id", "name", "at", "metadata", "source")[
+                : lanes.MAX_NEW_KEYS + 1
+            ]
         )
     if len(rows) > lanes.MAX_NEW_KEYS:
         raise lanes.TooManyKeys(f"more than {lanes.MAX_NEW_KEYS} release markers")
@@ -99,7 +101,8 @@ def collect(project, start, end, run) -> tuple[str, list[dict]]:
         return "", []
     # Each release keeps what CI sent with its marker (at most ten short text
     # values, checked when it was recorded): its notes, link and tool lists,
-    # which the page shows on the release's row and chip.
+    # which the page shows on the release's row and chip. ``sent`` says how
+    # it was recorded: "api" from CI, "ui" by hand in Mark a change.
     events = [
         {
             **lanes.event(
@@ -112,6 +115,7 @@ def collect(project, start, end, run) -> tuple[str, list[dict]]:
                 ramp=None,
             ),
             "metadata": _notes(row.get("metadata")),
+            "sent": str(row.get("source") or ""),
         }
         for row in rows
     ]

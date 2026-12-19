@@ -240,6 +240,25 @@ export const STATE_WORD = {
 const isText = (value) => typeof value === "string" && value.trim() !== "";
 const isNumber = (value) => typeof value === "number" && Number.isFinite(value);
 
+// A release marker's origin as the server saves it.
+const MARKED_RELEASE = "from release markers";
+// How a release marker was recorded, as the agent lane saves it.
+const SENT_WORDS = { api: "sent from CI", ui: "from marked changes" };
+
+/**
+ * Where a change came from, as the page writes it: a release CI sent reads
+ * "sent from CI" and one marked by hand "from marked changes", as the
+ * design names them; every other origin as saved ("from Prompts", "from
+ * span attribute model"). "" without one.
+ */
+export function originText(event) {
+  const origin = isText(event?.origin) ? event.origin : "";
+  if (event?.kind === "agent" && origin === MARKED_RELEASE) {
+    return SENT_WORDS[event.sent] ?? origin;
+  }
+  return origin;
+}
+
 /**
  * A chip's accessible name: the word it shows first (so a voice command
  * that says it matches), the lane's full name when that is not the same

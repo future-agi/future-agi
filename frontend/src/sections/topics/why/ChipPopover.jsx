@@ -34,6 +34,7 @@ import {
   interactionGridOf,
   laneLabelFor,
   lowerIsWorse,
+  originText,
   partDigits,
   releaseNotes,
   releaseTools,
@@ -644,7 +645,7 @@ export default function ChipPopover({
     : source
       ? `${laneLabelFor(source.lane, voice)} · ${STATE_WORD[source.state]}`
       : "";
-  const origin = event?.origin || source?.origin || "";
+  const origin = originText(event) || source?.origin || "";
   const released = releasedAs(event);
   return (
     <Popover
