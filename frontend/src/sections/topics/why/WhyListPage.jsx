@@ -1220,8 +1220,13 @@ export default function WhyListPage() {
   const weekChanges = recent.events
     ? unnamedChanges(recent.events, roles, week.start)
     : [];
+  // With no explanation at all, every change of the week is one none
+  // explains: the page lists them under the count line, as the design does,
+  // rather than only saying nothing is saved. A run still working may yet
+  // name one, so then none is listed.
+  const nothingSaved = cached && query.data.length === 0;
   const unnamed =
-    complete && snapshots.list.length > 0
+    complete && (snapshots.list.length > 0 || nothingSaved)
       ? weekChanges.map((event) => changeRow(event, roles, true))
       : [];
   // The week's changes the explanations checked and ruled out.
