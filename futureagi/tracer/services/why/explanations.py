@@ -101,8 +101,10 @@ NOT_FOUND = "not_found"
 SESSIONS_ONLY = "sessions_only"
 UNAVAILABLE = "unavailable"
 TOO_MANY_SEGMENTS = "too_many_segments"
-# A topic's behaviour part reads every topic's runs, and says so.
+# A topic's behaviour part reads every topic's runs, and says so; its
+# matched pairs are the topic's own sessions.
 PROJECT_RUNS = "project"
+TOPIC_SESSIONS = "topic"
 # A split with no value of its key in the windows, or one value only.
 NO_SEGMENTS = "no_segments"
 ONE_SEGMENT = "one_segment"
@@ -1320,14 +1322,19 @@ def summarise_behaviour(explanation_id: str) -> None:
                     raise
                 reason = UNAVAILABLE
     across = is_topic and summary is not None
+    in_topic = False
     if is_topic and event is not None and onset is not None and reason is None:
         matched = _topic_pairs(explanation, metric, event, onset, (start, end))
         # A release is not on the spans' version reads, so its part holds
         # the topic's pairs alone, named by the release.
         summary = {**(summary or _pairs_only(event)), **matched}
+        in_topic = True
     part: dict = {"event_id": lead, "summary": summary, "reason": reason}
     if across:
         part["across"] = PROJECT_RUNS
+    if in_topic:
+        # The flips and the example are the topic's own sessions, and say so.
+        part["pairs_across"] = TOPIC_SESSIONS
     _keep_behaviour(explanation, part, generation)
 
 

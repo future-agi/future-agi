@@ -65,8 +65,8 @@ MAX_PROBE_BATCH = 500
 MAX_TRIES = 5
 # Rows read for the pairing: every day, other-lane value and side holds at
 # most MAX_PAIRS ranked sessions, and the read stops here whatever the
-# window.
-MAX_ROWS = 20 * MAX_PAIRS
+# window, keeping the lowest ranks.
+MAX_ROWS = 50 * MAX_PAIRS
 MATCHED_ON = {
     topic_compare.PROMPT: "same day, topic and model",
     topic_compare.MODEL: "same day, topic and prompt version",
@@ -144,6 +144,9 @@ def _ranked(project, metric, start, end, kind, got, other) -> list[dict]:
             )
         )
         .filter(slot__lte=MAX_PAIRS)
+        # Lowest ranks first, so a read cut at MAX_ROWS keeps whole ranks of
+        # every day and cell, never the cells the database met first.
+        .order_by("slot", "day", "peer", "side", "unit_id")
         .values(
             "unit_id",
             "day",
@@ -193,21 +196,57 @@ def matched(rows: list[dict], good: bool) -> list[dict]:
     return found[:MAX_PAIRS]
 
 
-def failing_units(project, metric, start, end, event, peers, limit: int) -> list[dict]:
-    """The sessions with the change that failed where their matched session
-    without it did not, in the pairs' order, at most ``limit``, each
-    ``{unit_id, broke_turn}``: what a guard saves. Empty when the measure
-    has no failing session."""
+def failing_units(
+    project, metric, start, end, event, peers, limit: int, run=None
+) -> list[dict]:
+    """The topic's sessions with the change that failed, in the pairs' hash
+    order, at most ``limit``, each ``{unit_id, broke_turn}``: what a guard
+    saves. With ``run``, only those whose spans are still there (looked up
+    by id, as the example's are), since a dataset row is a stored run.
+    Empty when the measure has no failing session."""
     good = outcome_of(metric)
     values = lane_values(project, event, peers)
     if good is None or values is None:
         return []
     rows = _ranked(project, metric, start, end, *values)
-    worse = [pair for pair in matched(rows, good) if pair["flip"] == pairs.WORSE]
+    failing = [r for r in rows if int(r["side"]) == 1 and _failed(r, good)]
+    failing.sort(key=_order)
+    if run is not None:
+        unit = str(metric.get("unit") or "sessions")
+        failing = _spanned(project, unit, failing, limit, run)
     return [
-        {"unit_id": str(pair["b"]["unit_id"]), "broke_turn": pair["b"]["broke_turn"]}
-        for pair in worse[:limit]
+        {"unit_id": str(row["unit_id"]), "broke_turn": row["broke_turn"]}
+        for row in failing[:limit]
     ]
+
+
+def _present(project, unit: str, rows: list[dict], run) -> set[str]:
+    """Which of ``rows``' units still have spans, from one read of ids alone
+    over their days and the two after."""
+    if not rows:
+        return set()
+    since = min(utc(row["day"]) for row in rows)
+    until = max(utc(row["day"]) for row in rows) + pairs.TRANSCRIPT_SPAN
+    ids = [str(row["unit_id"]) for row in rows]
+    statement = why_behaviour.units_present_query(
+        project.id, since, until, ids, sessions=unit != "traces"
+    )
+    return {transcript.canonical_unit_id(unit, row["unit"]) for row in run(*statement)}
+
+
+def _spanned(project, unit: str, rows: list[dict], limit: int, run) -> list[dict]:
+    """``rows`` whose units still have spans, in order, at most ``limit``:
+    looked up MAX_PROBE_BATCH at a time and at most MAX_PROBED_IDS,
+    stopping once ``limit`` are found."""
+    kept: list[dict] = []
+    capped = rows[:MAX_PROBED_IDS]
+    for start in range(0, len(capped), MAX_PROBE_BATCH):
+        batch = capped[start : start + MAX_PROBE_BATCH]
+        present = _present(project, unit, batch, run)
+        kept += [row for row in batch if str(row["unit_id"]) in present]
+        if len(kept) >= limit:
+            break
+    return kept[:limit]
 
 
 def _texts(project, unit: str, unit_ids: list[str]) -> dict[str, Any]:
@@ -328,20 +367,11 @@ def _readable_pairs(project, unit: str, rows: list[dict], good: bool, run):
     queue = [row for pair in zip(failing, passing, strict=False) for row in pair]
     queue += failing[len(passing) :] + passing[len(failing) :]
     queue = queue[:MAX_PROBED_IDS]
-    if not queue:
-        return []
-    since = min(utc(r["day"]) for r in queue)
-    until = max(utc(r["day"]) for r in queue) + pairs.TRANSCRIPT_SPAN
     present: set[str] = set()
     found: list[dict] = []
     for start in range(0, len(queue), MAX_PROBE_BATCH):
-        ids = [str(r["unit_id"]) for r in queue[start : start + MAX_PROBE_BATCH]]
-        statement = why_behaviour.units_present_query(
-            project.id, since, until, ids, sessions=unit != "traces"
-        )
-        present |= {
-            transcript.canonical_unit_id(unit, row["unit"]) for row in run(*statement)
-        }
+        batch = queue[start : start + MAX_PROBE_BATCH]
+        present |= _present(project, unit, batch, run)
         found = _pair_up(
             [r for r in failing if str(r["unit_id"]) in present],
             [r for r in passing if str(r["unit_id"]) in present],

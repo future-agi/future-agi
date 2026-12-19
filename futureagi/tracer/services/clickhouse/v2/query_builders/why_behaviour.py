@@ -404,11 +404,13 @@ def units_present_query(
     params = _params(project_id, start, end)
     params["unit_ids"] = tuple(str(unit) for unit in unit_ids)
     column = "trace_session_id" if sessions else "trace_id"
+    # Compared as text, so an id that is not a UUID never fails the read of
+    # a UUID column; it matches nothing there.
     sql = f"""
     SELECT DISTINCT toString({column}) AS unit
     FROM spans
     PREWHERE {_SCAN}
-      AND {column} IN %(unit_ids)s
+      AND toString({column}) IN %(unit_ids)s
     WHERE is_deleted = 0
     ORDER BY unit{_BOUNDS}
     """  # noqa: S608 - fragments built in code; values are bound

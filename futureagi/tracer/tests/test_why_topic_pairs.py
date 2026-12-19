@@ -15,6 +15,7 @@ from model_hub.models.run_prompt import PromptTemplate, PromptVersion
 from tracer.models.topics import Topic, TopicAssignment, TopicConfig, TopicSessionFact
 from tracer.models.why import COMPLETED, WhyExplanation
 from tracer.services.why import (
+    events,
     explanations,
     gate,
     lanes,
@@ -135,6 +136,7 @@ def pairs_story(observe_project, organization, user, workspace):
     )
     return {
         "project": project,
+        "topic": refunds,
         "metric": metric,
         "event": event,
         "peers": [str(old.id)],
@@ -259,6 +261,33 @@ def test_a_change_for_the_better_shows_no_failing_example(pairs_story, monkeypat
     assert found["example_pair"] is None
 
 
+def test_a_read_cut_at_its_cap_keeps_the_lowest_ranks_of_every_cell(
+    pairs_story, monkeypatch
+):
+    # Two more sessions on each version of one model: ranks 2 and 3 there.
+    project = pairs_story["project"]
+    for i in range(2):
+        at = DAY + timedelta(hours=5, minutes=i)
+        for version in ("v2.3", "v2.4"):
+            attrs = {"prompt_version": version, "model": "m0"}
+            _fact(project, pairs_story["topic"], at, "resolved", attrs)
+    kind, got, other = topic_pairs.lane_values(
+        project, pairs_story["event"], pairs_story["peers"]
+    )
+    every = topic_pairs._ranked(
+        project, pairs_story["metric"], DAY, NEXT, kind, got, other
+    )
+    assert len(every) == 2 * MODELS + 4
+    # Cut to the twenty cells' two first ranks: no rank 2 or 3 is kept in
+    # place of one.
+    monkeypatch.setattr(topic_pairs, "MAX_ROWS", 2 * MODELS)
+    cut = topic_pairs._ranked(
+        project, pairs_story["metric"], DAY, NEXT, kind, got, other
+    )
+    assert len(cut) == 2 * MODELS
+    assert {row["slot"] for row in cut} == {1}
+
+
 def test_a_mean_has_no_failing_session_and_few_pairs_say_so(pairs_story):
     cost = {**pairs_story["metric"], "id": "cost_per_session"}
     found = topic_pairs.compare(
@@ -311,6 +340,23 @@ def test_the_failing_sessions_are_what_a_guard_saves(pairs_story):
         limit=5,
     )
     assert len(first) == 5
+    # Only the failing sessions whose spans are still there can be saved.
+    kept = {units[(4, "b")], units[(9, "b")], units[(9, "a")]}
+    run, _ = _loaded(pairs_story, kept)
+    spanned = topic_pairs.failing_units(
+        pairs_story["project"],
+        pairs_story["metric"],
+        DAY,
+        NEXT,
+        pairs_story["event"],
+        pairs_story["peers"],
+        limit=100,
+        run=run,
+    )
+    assert {item["unit_id"] for item in spanned} == {
+        units[(4, "b")],
+        units[(9, "b")],
+    }
 
 
 def _completed(story, **metric_fields):
@@ -347,6 +393,9 @@ def test_a_topic_guard_saves_the_topics_own_failing_sessions(
         asked.append((unit, failing))
         return []
 
+    # Every session still has its spans.
+    run, _ = _loaded(pairs_story, set(pairs_story["units"].values()))
+    monkeypatch.setattr(events, "connected_rows", run)
     monkeypatch.setattr(why_actions, "_unit_root_span_ids", roots)
     response = editor.post(
         "/tracer/why/actions/guard/",

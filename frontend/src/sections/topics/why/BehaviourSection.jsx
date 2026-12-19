@@ -25,6 +25,17 @@ import {
 // when the snapshot holds none of these parts.
 
 const ACROSS_EVERY_TOPIC = "Across every topic's runs, with and without it";
+// The rows read every topic's runs; the pairs, this topic's own sessions.
+const PAIRS_IN_TOPIC = "Rows across every topic's runs; pairs from this topic";
+
+// The section's caption: what its rows and its pairs were read over, when
+// that is not the whole of what the page explains.
+function acrossText(behaviour) {
+  if (behaviour?.across !== "project") return null;
+  return behaviour?.pairs_across === "topic"
+    ? PAIRS_IN_TOPIC
+    : ACROSS_EVERY_TOPIC;
+}
 
 export default function BehaviourSection({
   result,
@@ -79,9 +90,7 @@ export default function BehaviourSection({
       }
       // A topic's change is read over every topic's runs, which keep the
       // version they ran but not their topic: the section says so.
-      description={
-        result?.behaviour?.across === "project" ? ACROSS_EVERY_TOPIC : null
-      }
+      description={acrossText(result?.behaviour)}
       actions={toggle}
       sx={{ mt: 3 }}
     >

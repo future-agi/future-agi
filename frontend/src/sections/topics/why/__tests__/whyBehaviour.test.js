@@ -805,6 +805,17 @@ describe("the example's span trees", () => {
 });
 
 describe("See all", () => {
+  it("is not offered on a topic's pairs, which no trace question counts", () => {
+    const base = explanation();
+    const topic = explanation({
+      request: {
+        ...base.request,
+        metric: { type: "topic_measure", id: "resolution_rate" },
+      },
+    });
+    expect(seeAllSeed(topic)).toBeNull();
+  });
+
   it("asks every trace after the change about the failing behaviour", () => {
     const seed = seeAllSeed(explanation());
     expect(seed.window).toEqual([

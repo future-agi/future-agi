@@ -557,6 +557,8 @@ class WhyGuardView(InsightsLicenseRequired, APIView):
                 return self._refused(conflict, NO_PROMPT, "guard_unavailable")
             until = _closed_until(result, until)
             try:
+                # Only the failing sessions whose spans are still there can
+                # be saved as runs.
                 topic_failing = topic_pairs.failing_units(
                     project,
                     explanations._topic_metric(explanation, metric),
@@ -565,9 +567,15 @@ class WhyGuardView(InsightsLicenseRequired, APIView):
                     lead,
                     peers,
                     data["max_sessions"],
+                    run=events.connected_rows,
                 )
-            except ValueError:
-                # A filtered topic whose sessions could not all be resolved.
+            except (ValueError, events.NotConnected):
+                # A filtered topic whose sessions could not all be resolved,
+                # or no cluster to read the runs from.
+                return self._refused(unavailable, READ_UNAVAILABLE, "read_unavailable")
+            except Exception as exc:
+                if not is_clickhouse_api_read_unavailable_error(exc):
+                    raise
                 return self._refused(unavailable, READ_UNAVAILABLE, "read_unavailable")
             failing = [unit["unit_id"] for unit in topic_failing]
         else:

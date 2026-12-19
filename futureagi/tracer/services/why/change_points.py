@@ -23,7 +23,7 @@ RHYTHM_SHARE = 0.5
 # A break the plain test misses stands with the rhythm set aside only when
 # it moved the points by at least this many of their own spreads around
 # their slots, so the best of many splits of noise is never one.
-RESIDUAL_EFFECT = 1.0
+RESIDUAL_EFFECT = 2.0
 NO_BAND = {"lo": None, "hi": None, "method": "none"}
 
 

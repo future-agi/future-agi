@@ -335,8 +335,10 @@ def test_a_topic_cause_reads_how_the_agent_behaves_across_every_topics_runs(
     assert read == [{"kind": "prompt", "value": str(story["new"].id)}]
     assert part["event_id"] == event["id"]
     assert part["reason"] is None
-    # The runs keep their version, not their topic: the rows say so.
+    # The runs keep their version, not their topic: the rows say so, and
+    # the pairs say they are the topic's own.
     assert part["across"] == explanations.PROJECT_RUNS
+    assert part["pairs_across"] == explanations.TOPIC_SESSIONS
     # The matched pairs are the topic's own sessions, never another topic's:
     # on days 7 to 13 each model pairs its v1 sessions with as many on v2
     # (4 on one model, 6 on the other), 70 pairs in all.

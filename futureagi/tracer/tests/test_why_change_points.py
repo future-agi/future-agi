@@ -205,20 +205,20 @@ def test_a_step_on_top_of_a_weekly_rhythm_is_still_found():
     assert result["onset"]["direction"] == "down"
 
 
-def _jitter(i):
-    """A fixed wiggle within ±0.5, the same for the same day."""
-    x = math.sin((i + 5) * 12.9898) * 43758.5453
+def _jitter(i, seed=5):
+    """A fixed wiggle within ±0.5, the same for the same day and seed."""
+    x = math.sin((i + seed) * 12.9898) * 43758.5453
     return x - math.floor(x) - 0.5
 
 
-def _weekly_step(length, step_at, size):
+def _weekly_step(length, step_at, size, seed=5):
     """Weekdays at 90 and weekends at 70 (T0 is a Monday), every day from
     ``step_at`` on ``size`` lower."""
     values = []
     for i in range(length):
         level = 70 if i % 7 in (5, 6) else 90
         drop = size if i >= step_at else 0
-        values.append(level - drop + _jitter(i))
+        values.append(level - drop + _jitter(i, seed))
     return daily(values)
 
 
@@ -245,10 +245,14 @@ def test_a_late_step_smaller_than_the_weekly_swing_is_found():
     assert result["onset"]["p"] < change_points.ALPHA
 
 
-def test_a_weekly_rhythm_with_a_wiggle_is_still_not_a_change():
-    for min_effect in (0.0, 1.0):
-        result = change_points.detect(_weekly_step(42, 99, 0), min_effect=min_effect)
-        assert result["onset"] is None and result["is_noise"] is True
+@pytest.mark.parametrize("seed", [1, 5, 11, 23, 42, 97])
+@pytest.mark.parametrize("min_effect", [0.0, 1.0])
+def test_a_weekly_rhythm_with_a_wiggle_is_still_not_a_change(seed, min_effect):
+    # Six weeks of weekdays and weekends, each wiggle different: the best of
+    # many splits of the wiggle, rhythm set aside, is never a break.
+    points = _weekly_step(42, 99, 0, seed)
+    result = change_points.detect(points, min_effect=min_effect)
+    assert result["onset"] is None and result["is_noise"] is True
 
 
 def test_a_change_smaller_than_min_effect_is_not_reported():

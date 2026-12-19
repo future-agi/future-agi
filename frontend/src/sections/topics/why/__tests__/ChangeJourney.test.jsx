@@ -142,6 +142,25 @@ describe("Failure and recovery", () => {
     );
   });
 
+  it("says the cause was compared beside one observed version change", () => {
+    const one = { ...loss, changes: [loss.changes[0]] };
+    view([one], {
+      result: {
+        series: { unit: "%" },
+        verdict: { kind: "cause" },
+        checks: [{ id: "same_days", state: "pass" }],
+        change_journey: { transitions: [one] },
+      },
+    });
+    const panel = screen.getByRole("region", { name: "Failure and recovery" });
+    expect(panel).not.toHaveTextContent("cannot establish cause");
+    expect(panel).toHaveTextContent(
+      "compared with the sessions on the same days that did not have it",
+    );
+    // Its own row still shows.
+    expect(panel).toHaveTextContent("Code revision changed");
+  });
+
   it("keeps numeric changes neutral when higher does not mean better", () => {
     view([{ ...loss, kind: "movement" }]);
     expect(screen.getByText("Change history")).toBeVisible();

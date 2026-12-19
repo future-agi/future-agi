@@ -369,9 +369,11 @@ export default function ChangeJourney({
     last && !updated && explanation.truth_status === "still_true";
   const tool = changes.find((c) => c.key === "tool_name");
   const concurrent = changes.find((c) => c.overlap);
-  // The cause was compared on the same days: with no version shift of its
-  // own to show, the journey says that rather than doubt the verdict.
-  const compared = !changes.length && comparedCause(explanation.result);
+  // The cause was compared on the same days: the journey says that rather
+  // than doubt the verdict, and with no version shift of its own to show it
+  // is titled for that comparison.
+  const sameDays = comparedCause(explanation.result);
+  const compared = !changes.length && sameDays;
   const title =
     tool &&
     tool.after.n === tool.after.total &&
@@ -395,7 +397,7 @@ export default function ChangeJourney({
       ? "These changes coincided. Their individual effects are unresolved."
       : concurrent
         ? "Matched on time and other recorded versions. Unmeasured differences may remain."
-        : compared
+        : sameDays
           ? COMPARED_NOTE
           : "Timing and release notes alone cannot establish cause.";
   const firstTone = bad

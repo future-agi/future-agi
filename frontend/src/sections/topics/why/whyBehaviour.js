@@ -780,6 +780,10 @@ export function failingQuestion(explanation) {
  * version. Null without a window to ask about.
  */
 export function seeAllSeed(explanation) {
+  // A topic's pairs are its own sessions, scored by its own measure: every
+  // trace of the project asked about an error flag is not what they count,
+  // so "See all" is not offered there.
+  if (explanation?.request?.metric?.type === "topic_measure") return null;
   const windows = changeWindowsOf(explanation);
   if (!windows) return null;
   const window = windows.after ?? windows.whole;
