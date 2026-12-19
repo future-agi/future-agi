@@ -752,7 +752,7 @@ def _unlocked_receipt_needs_modality_repair(
     scenario_key = str(body.get("scenario_key") or "")
     if not scenario_key or getattr(attempt, "job", None) is None:
         return False
-    allocation = (
+    allocation: HostedHarnessExecution | HostedHarnessScenario | None = (
         HostedHarnessExecution.no_workspace_objects.select_related(
             "call_execution", "job"
         )
