@@ -170,6 +170,11 @@ class WhyRescoreSplitSerializer(serializers.Serializer):
     rows = serializers.FloatField()
     reported = serializers.FloatField()
 
+    class Meta:
+        # Null until both versions scored the rows on both sides; a nested
+        # serializer's reference can't say so itself.
+        swagger_schema_fields = {"x-nullable": True}
+
 
 class WhyRescoreStateSerializer(serializers.Serializer):
     """``rescore_results.read``: the re-score's state and what it found so

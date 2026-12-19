@@ -1563,6 +1563,8 @@ def test_the_rescore_answers_are_typed_in_the_api_schema():
     assert set(started["properties"]) == set(WhyRescoreStateSerializer().fields)
     for key in ("old", "new", "rows", "windows", "scores", "split"):
         assert resolved(started["properties"][key])["properties"], key
+    # Every fresh re-score answers ``split: null``.
+    assert resolved(started["properties"]["split"])["x-nullable"] is True
     assert resolved(started["properties"]["days"]["items"])["properties"]
     confirm = resolved(responses["409"]["schema"])["properties"]["result"]
     assert confirm["x-string-or-object"] is True
