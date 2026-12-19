@@ -5419,17 +5419,33 @@ export function canMarkExpected(result, worse) {
 
 // The metrics a change's same-days check reads from the project's traces.
 const CHECKABLE_METRICS = ["system_metric", "eval_metric"];
+// The lanes a topic's sessions record what they ran on: a prompt version,
+// a model, or a release.
+const TOPIC_CHECK_LANES = ["prompt", "model", "agent"];
 
 /**
- * The body of POST /tracer/why/compare/ that runs the same-days check for
- * one change the run did not settle ("Check it"): a prompt version or a
- * model, on a trace metric of the whole project, over the days the run
- * compares a change on (from 3 days before it landed to a week after the
- * start, inside the window). Null for anything else: a topic's measure, a
- * filtered scope, another lane, or no start.
+ * The body of the request that runs the same-days check for one change the
+ * run did not settle ("Check it"). On a topic's measure, the body of POST
+ * /tracer/why/check/, `{ explanation_id, event_id }`: the server reads the
+ * topic's sessions as the run reads a change, for a prompt version, a model
+ * or a release. On a trace metric of the whole project, the body of POST
+ * /tracer/why/compare/ for a prompt version or a model, over the days the
+ * run compares a change on (from 3 days before it landed to a week after
+ * the start, inside the window). Null for anything else: a saved report's
+ * sample, a filtered scope, another lane, or no start.
  */
 export function checkItRequest(explanation, event) {
   const metric = explanation?.request?.metric ?? explanation?.metric;
+  if (metric?.type === "topic_measure") {
+    const id = explanation?.id;
+    if (id === undefined || id === null || !isText(String(id))) return null;
+    if (metric.run_id || !TOPIC_CHECK_LANES.includes(event?.kind)) {
+      return null;
+    }
+    return isText(event?.id)
+      ? { explanation_id: String(id), event_id: event.id }
+      : null;
+  }
   const projectId = explanation?.project_id;
   if (projectId === undefined || projectId === null || projectId === "") {
     return null;
@@ -5460,25 +5476,32 @@ export function checkItRequest(explanation, event) {
   };
 }
 
-/** Runs one change's same-days check; its comparison, or null. */
+/**
+ * Runs one change's same-days check (checkItRequest's body); its
+ * comparison, or null.
+ */
 export async function checkSameDays(body) {
-  const response = await axios.post(apiPath("/tracer/why/compare/"), body);
+  const path = body?.explanation_id
+    ? "/tracer/why/check/"
+    : "/tracer/why/compare/";
+  const response = await axios.post(apiPath(path), body);
   return response?.data?.result ?? null;
 }
 
 /**
  * A same-days check's answer in words: "With it 55% vs without 91%, same
- * days, 1,200 vs 310 traces." The groups' values in the explanation's unit.
+ * days, 1,200 vs 310 traces." The groups' values in the explanation's unit,
+ * counted in `noun` (a topic counts its sessions).
  */
-export function checkItText(found, unit = "") {
+export function checkItText(found, unit = "", noun = "traces") {
   const got = found?.with;
   const other = found?.without;
   if (!isNumber(got?.value) || !isNumber(other?.value)) {
-    return "No day had traces with and without it.";
+    return `No day had ${noun} with and without it.`;
   }
   const [withoutText, withText] = formatPair(other.value, got.value, unit);
   const count = (n) => (isNumber(n) ? n.toLocaleString("en-US") : "–");
-  return `With it ${withText} vs without ${withoutText}, same days, ${count(got.n)} vs ${count(other.n)} traces.`;
+  return `With it ${withText} vs without ${withoutText}, same days, ${count(got.n)} vs ${count(other.n)} ${noun}.`;
 }
 
 /**

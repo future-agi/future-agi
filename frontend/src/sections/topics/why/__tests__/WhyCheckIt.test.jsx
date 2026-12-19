@@ -36,6 +36,7 @@ import { enqueueSnackbar } from "src/components/snackbar";
 import { setTopicsTabOverride } from "../../topicsTabFlag";
 import { setWhyExplainerOverride } from "../whyExplainerFlag";
 import { checkItRequest, checkItText, eventById } from "../whyApi";
+import ChipPopover from "../ChipPopover";
 import WhyPage from "../WhyPage";
 import {
   MODEL_EVENT,
@@ -185,7 +186,7 @@ describe("checkItRequest", () => {
     );
   });
 
-  it("runs nothing for a topic, a filtered scope or another lane", () => {
+  it("asks the server to read a topic's sessions for the change", () => {
     const base = explanation();
     const topic = {
       ...base,
@@ -194,7 +195,33 @@ describe("checkItRequest", () => {
         metric: { type: "topic_measure", id: "resolution_rate" },
       },
     };
-    expect(checkItRequest(topic, event())).toBeNull();
+    // The explanation and the change: the server reads the topic's
+    // sessions over the days the run compares a change on.
+    expect(checkItRequest(topic, event())).toEqual({
+      explanation_id: "e1",
+      event_id: MODEL_EVENT,
+    });
+    const release = { ...event(), kind: "agent", id: "agent:1" };
+    expect(checkItRequest(topic, release)).toEqual({
+      explanation_id: "e1",
+      event_id: "agent:1",
+    });
+    // A saved report's sample is not the topic's sessions; a lane the
+    // sessions do not record is not split by.
+    const sample = {
+      ...topic,
+      request: {
+        ...topic.request,
+        metric: { ...topic.request.metric, run_id: "r1" },
+      },
+    };
+    expect(checkItRequest(sample, event())).toBeNull();
+    expect(checkItRequest(topic, { ...event(), kind: "kb" })).toBeNull();
+    expect(checkItRequest({ ...topic, id: null }, event())).toBeNull();
+  });
+
+  it("runs nothing for a filtered scope or another lane", () => {
+    const base = explanation();
     const filtered = {
       ...base,
       request: { ...base.request, scope: { filters: [{ key: "x" }] } },
@@ -215,5 +242,85 @@ describe("checkItRequest", () => {
     expect(checkItText({ with: { value: null }, without: {} })).toBe(
       "No day had traces with and without it.",
     );
+    // A topic counts its sessions.
+    expect(checkItText(found, "%", "sessions")).toBe(
+      "With it 55% vs without 91%, same days, 1,200 vs 310 sessions.",
+    );
+  });
+});
+
+describe("Check it on a topic's measure", () => {
+  // The topic's model change nobody checked.
+  const topicUnchecked = () => {
+    const base = unchecked();
+    return {
+      ...base,
+      request: {
+        ...base.request,
+        metric: { type: "topic_measure", id: "resolution_rate" },
+      },
+    };
+  };
+
+  const renderChip = (data) =>
+    render(
+      <QueryClientProvider client={newClient()}>
+        <ThemeProvider theme={theme}>
+          <MemoryRouter>
+            <ChipPopover
+              anchorEl={document.body}
+              source={{
+                lane: "model",
+                state: "not_tested",
+                eventId: MODEL_EVENT,
+                word: "claude-haiku-5-5, Nov 26, not checked",
+              }}
+              explanation={data}
+              onClose={() => {}}
+            />
+          </MemoryRouter>
+        </ThemeProvider>
+      </QueryClientProvider>,
+    );
+
+  it("reads the topic's sessions with and without the change", async () => {
+    post.mockResolvedValue({
+      data: {
+        status: true,
+        result: {
+          with: { value: 56, n: 10608 },
+          without: { value: 92, n: 1872 },
+        },
+      },
+    });
+    renderChip(topicUnchecked());
+    const button = screen.getByRole("button", { name: "Check it" });
+    expect(button).toBeEnabled();
+    fireEvent.click(button);
+    expect(post).toHaveBeenCalledWith(
+      expect.stringContaining("/tracer/why/check/"),
+      { explanation_id: "e1", event_id: MODEL_EVENT },
+    );
+    const answer =
+      "With it 56% vs without 92%, same days, 10,608 vs 1,872 sessions.";
+    const shown = await screen.findByTestId("why-check-it-result");
+    expect(shown).toHaveTextContent(answer);
+    expect(enqueueSnackbar).toHaveBeenCalledWith(
+      `Same-day check done. ${answer}`,
+      { variant: "success" },
+    );
+  });
+
+  it("stays disabled on a saved report's sample, and says why", () => {
+    const base = topicUnchecked();
+    renderChip({
+      ...base,
+      request: {
+        ...base.request,
+        metric: { ...base.request.metric, run_id: "r1" },
+      },
+    });
+    expect(screen.getByRole("button", { name: "Check it" })).toBeDisabled();
+    expect(post).not.toHaveBeenCalled();
   });
 });

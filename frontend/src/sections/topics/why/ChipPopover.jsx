@@ -478,14 +478,16 @@ BalanceNote.propTypes = {
 };
 
 const CHECK_IT_TIP = "A same-day check from here is not available yet.";
-const CHECK_IT_RUN_TIP =
-  "Compares traces with this change and without it on the same days.";
+const checkItRunTip = (noun) =>
+  `Compares ${noun} with this change and without it on the same days.`;
 
-// "Check it" on a change nobody settled: its same-days check, run now for a
-// prompt version or a model on a trace metric of the whole project, its
-// answer shown here and in a toast. Elsewhere (a topic's measure, a filtered
-// scope, another lane) it stays disabled and says why.
-function CheckIt({ explanation, event }) {
+// "Check it" on a change nobody settled: its same-days check, run now, its
+// answer shown here and in a toast. On a topic's measure it reads the
+// topic's sessions for a prompt version, a model or a release; on a trace
+// metric of the whole project, its traces for a prompt version or a model.
+// Elsewhere (a saved report's sample, a filtered scope, another lane) it
+// stays disabled and says why. `noun` is what the number counts.
+function CheckIt({ explanation, event, noun = "traces" }) {
   const body = checkItRequest(explanation, event);
   const [state, setState] = useState({ busy: false, text: "" });
   // False once the popover has closed.
@@ -515,7 +517,7 @@ function CheckIt({ explanation, event }) {
     try {
       const found = await checkSameDays(body);
       if (!mountedRef.current) return;
-      const text = checkItText(found, unitOf(explanation?.result));
+      const text = checkItText(found, unitOf(explanation?.result), noun);
       setState({ busy: false, text });
       enqueueSnackbar(`Same-day check done. ${text}`, { variant: "success" });
     } catch (err) {
@@ -531,7 +533,7 @@ function CheckIt({ explanation, event }) {
   };
   return (
     <Stack gap={0.5} alignItems="flex-start" data-testid="why-check-it">
-      <Tooltip title={CHECK_IT_RUN_TIP} arrow>
+      <Tooltip title={checkItRunTip(noun)} arrow>
         <span>
           <Button
             size="small"
@@ -560,6 +562,8 @@ CheckIt.propTypes = {
   explanation: PropTypes.object,
   /** The change the chip stands for, as the snapshot saved it. */
   event: PropTypes.object,
+  /** What the number counts: "traces", or a topic's "sessions". */
+  noun: PropTypes.string,
 };
 
 const linkSx = { typography: "s1", alignSelf: "flex-start" };
@@ -853,7 +857,7 @@ export default function ChipPopover({
             </Button>
           )}
           {source.state === STATE.NOT_TESTED && (
-            <CheckIt explanation={explanation} event={event} />
+            <CheckIt explanation={explanation} event={event} noun={noun} />
           )}
         </Stack>
       )}
