@@ -55,23 +55,14 @@ const LabelSelectContent = ({
         template_version_id: versionId,
         label_ids: labelIds,
       }),
-    onSuccess: (response) => {
+    onSuccess: () => {
       queryClient.invalidateQueries({
         queryKey: ["prompt-versions", promptId],
       });
       queryClient.invalidateQueries({
         queryKey: ["prompt-latest-version", promptId],
       });
-      const payload = response?.data?.result ?? response?.data;
-      const movedFrom = Array.isArray(payload?.moved_from_versions)
-        ? payload.moved_from_versions.filter(Boolean)
-        : [];
-      enqueueSnackbar(
-        movedFrom.length > 0
-          ? `Labels updated (moved from ${movedFrom.join(", ")})`
-          : "Labels updated successfully!",
-        { variant: movedFrom.length > 0 ? "info" : "success" },
-      );
+      enqueueSnackbar("Labels updated successfully!", { variant: "success" });
       setSelectedLabelsList([]);
       onClose?.();
       onSuccess?.();
