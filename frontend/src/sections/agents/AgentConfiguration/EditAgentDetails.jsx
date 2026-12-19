@@ -250,6 +250,10 @@ const EditAgentDetails = ({
   // "others" provider brings its own endpoint, so outbound has no
   // meaning (nothing to call). Lock the toggle to inbound.
   const outboundLocked = selectedProvider === "others";
+  // The form seeds an empty string, the API gives null, and a blank string is
+  // no provider either.
+  const hasProvider =
+    typeof selectedProvider === "string" && selectedProvider.trim() !== "";
 
   const { data: knowledgeBaseList } = useKnowledgeBaseList("", null);
 
@@ -479,7 +483,7 @@ const EditAgentDetails = ({
                     onChange={(e) => {
                       trigger("assistantId");
                       const value = e.target.value;
-                      if (apiKey && value && selectedProvider) {
+                      if (apiKey && value && hasProvider) {
                         debouncedMutate({
                           api_key: apiKey,
                           assistant_id: value,
@@ -489,27 +493,30 @@ const EditAgentDetails = ({
                       }
                     }}
                   />
-                  <Button
-                    variant="outlined"
-                    color="primary"
-                    disabled={isPending}
-                    sx={{
-                      flexShrink: 0,
-                    }}
-                    startIcon={
-                      <SvgColor
-                        src="/assets/icons/ic_refresh.svg"
-                        sx={{
-                          animation: isPending
-                            ? `${spin} 1s linear infinite`
-                            : "none",
-                        }}
-                      />
-                    }
-                    onClick={handleSyncWithProvider}
-                  >
-                    Sync with provider
-                  </Button>
+                  {/* A repo or upload agent has no provider, so nothing to sync with. */}
+                  <ShowComponent condition={hasProvider}>
+                    <Button
+                      variant="outlined"
+                      color="primary"
+                      disabled={isPending}
+                      sx={{
+                        flexShrink: 0,
+                      }}
+                      startIcon={
+                        <SvgColor
+                          src="/assets/icons/ic_refresh.svg"
+                          sx={{
+                            animation: isPending
+                              ? `${spin} 1s linear infinite`
+                              : "none",
+                          }}
+                        />
+                      }
+                      onClick={handleSyncWithProvider}
+                    >
+                      Sync with provider
+                    </Button>
+                  </ShowComponent>
                 </Stack>
                 <ShowComponent condition={isPending}>
                   <Box
@@ -605,7 +612,7 @@ const EditAgentDetails = ({
                 onChange={(e) => {
                   trigger("apiKey");
                   const value = e.target.value;
-                  if (assistantId && value && selectedProvider) {
+                  if (assistantId && value && hasProvider) {
                     debouncedMutate({
                       api_key: value,
                       assistant_id: assistantId,

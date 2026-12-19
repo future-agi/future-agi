@@ -1126,6 +1126,10 @@ def _soft_delete_trace_session_tree(trace_sessions):
                 .values_list("pk", flat=True)
             )
             spans.filter(pk__in=span_ids).update(deleted=True, deleted_at=now)
+            # CH25: queue ClickHouse tombstones for the sessions' spans on commit.
+            from tracer.services.clickhouse.v2 import span_writer
+
+            span_writer.retire_trace_spans_on_commit(project_id, trace_ids)
 
             config_scope = Q(custom_eval_config__isnull=True) | Q(
                 custom_eval_config__project_id=project_id,
