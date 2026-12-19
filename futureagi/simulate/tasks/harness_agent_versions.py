@@ -134,6 +134,83 @@ _CRASHED_MESSAGE = (
 
 
 _MAX_SAFE_LOG_LABEL_LEN = 80
+_CONTRACT_READ_LOCK_PREFIX = "simulate:agent-contract-read:"
+_CONTRACT_READ_LOCK_TTL_SECONDS = READING_ACTIVITY_TIMEOUT_SECONDS
+_CONTRACT_READ_WAIT_POLL_SECONDS = 2.0
+
+
+def _contract_read_lock_key(version_id: str) -> str:
+    return f"{_CONTRACT_READ_LOCK_PREFIX}{version_id}"
+
+
+def _acquire_contract_read_lease(
+    version_id: str,
+    *,
+    still_wanted: Callable[[], bool] | None = None,
+) -> tuple[str | None, bool]:
+    """Serialize concurrent contract readings for the same agent version.
+
+    Returns ``(owner_token, stopped)``. ``owner_token`` is ``None`` when the
+    cache backend is unavailable or the wait deadline elapsed (fail-open).
+    ``stopped`` is ``True`` when ``still_wanted`` turned ``False`` while
+    waiting for an in-flight reading to finish.
+    """
+    from django.core.cache import cache
+
+    lock_key = _contract_read_lock_key(version_id)
+    owner_token = uuid.uuid4().hex
+    deadline = time.monotonic() + _CONTRACT_READ_LOCK_TTL_SECONDS
+    waited = False
+
+    while True:
+        try:
+            acquired = bool(
+                cache.add(
+                    lock_key,
+                    owner_token,
+                    timeout=_CONTRACT_READ_LOCK_TTL_SECONDS,
+                )
+            )
+        except Exception:  # noqa: BLE001 - cache outage must not block agent readings
+            logger.warning(
+                "agent_contract_read_lock_unavailable",
+                agent_version_id=version_id,
+                exc_info=True,
+            )
+            return None, False
+        if acquired:
+            return owner_token, False
+        if not waited:
+            waited = True
+            logger.info(
+                "agent_contract_read_waiting_for_in_flight",
+                agent_version_id=version_id,
+            )
+        if still_wanted is not None and not still_wanted():
+            return None, True
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return None, False
+        time.sleep(min(_CONTRACT_READ_WAIT_POLL_SECONDS, remaining))
+        if still_wanted is not None and not still_wanted():
+            return None, True
+
+
+def _release_contract_read_lease(version_id: str, owner_token: str | None) -> None:
+    if owner_token is None:
+        return
+    from django.core.cache import cache
+
+    lock_key = _contract_read_lock_key(version_id)
+    try:
+        if cache.get(lock_key) == owner_token:
+            cache.delete(lock_key)
+    except Exception:  # noqa: BLE001 - lease expires automatically on cache errors
+        logger.warning(
+            "agent_contract_read_lock_release_failed",
+            agent_version_id=version_id,
+            exc_info=True,
+        )
 
 
 def _retries_left(info) -> bool:
@@ -188,6 +265,7 @@ def _read_contract(
     version_id: str,
     *,
     still_wanted: Callable[[], bool] | None = None,
+    wait_still_wanted: Callable[[], bool] | None = None,
     **context: str,
 ) -> ReadOutcome:
     from simulate.services.agent_reading_sandbox import (
@@ -201,6 +279,15 @@ def _read_contract(
 
     info = try_activity_info()
     started = time.monotonic()
+    owner_token, stopped = _acquire_contract_read_lease(
+        version_id,
+        still_wanted=wait_still_wanted
+        if wait_still_wanted is not None
+        else still_wanted,
+    )
+    if stopped:
+        logger.info("design_reading_stopped", agent_version_id=version_id, **context)
+        return ReadOutcome("failed", code=READING_STOPPED, retryable=False)
     try:
         outcome = read_version_contract(
             version_id,
@@ -231,6 +318,8 @@ def _read_contract(
             message=str(getattr(exc, "message", "") or _CRASHED_MESSAGE),
             retryable=retryable,
         )
+    finally:
+        _release_contract_read_lease(version_id, owner_token)
     if outcome.status == "failed":
         duration_ms = max(0, int((time.monotonic() - started) * 1000))
         log_fields = _safe_outcome_log_fields(
@@ -261,6 +350,7 @@ def _read_contract(
 def read_agent_for_design_review(job_id: str) -> str:
     from simulate.services.agent_reading_sandbox import capacity_wait_mode
     from simulate.services.harness_design_review import (
+        any_reading_waiting,
         open_review_after_reading,
         reading_version_id,
     )
@@ -279,7 +369,8 @@ def read_agent_for_design_review(job_id: str) -> str:
                 outcome = _read_contract(
                     version_id,
                     environment_id=job_id,
-                    still_wanted=lambda: reading_version_id(job_id) is not None,
+                    still_wanted=lambda: any_reading_waiting(version_id, job_id=job_id),
+                    wait_still_wanted=lambda: reading_version_id(job_id) is not None,
                 )
         except AgentReadingCapacityDeferred:
             return "capacity_deferred"
