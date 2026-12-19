@@ -81,9 +81,9 @@ test('SKILLS-E2E-156: skill file-read evidence stays out of every span read path
       'read the file breakdown of the skill on the Skills usage API',
     ],
     backendChecks: [
-      'ClickHouse spans hold no marker sent under an evidence key or inside the span event container (span events keep only allowlisted scalar keys; the kept event value is stored under one) and no ordinal batch past either bound; the markers sent inside the span and resource fi / fi.skill containers are stored, so every read path has evidence to remove',
+      'ClickHouse spans hold no marker and no ordinal batch past either bound: the collector drops each marker sent under an evidence key or inside the span event container (span events keep only allowlisted scalar keys; the kept event value is stored under one), and takes each marker sent inside a span or resource fi / fi.skill container out before storage, storing the container with only its kept sibling (the load fi.skill map as a map, the root fi and the resource fi.skill as JSON text)',
       'stored spans keep exactly the 32 ordinals with counts 1 and 0 on the load and counts 2 and 1 on the count-only control',
-      'trace detail, span detail, trace list columns, sessions, users and the PostgreSQL dataset export cells serve each span and resource container without its files_read member, beside its kept sibling, and the span event with only its allowlisted kept value, with the exact ordinals and counts; no marker is in any response or cell',
+      'trace detail, span detail, trace list columns, sessions, users and the PostgreSQL dataset export cells serve each container as stored, holding only its kept sibling (the fi.skill map as an object, the fi JSON text as that text), and the span event with only its allowlisted kept value, with the exact ordinals and counts; no marker is in any response or cell (the spans this flow sends hold no evidence once stored, so these reads have nothing to remove; read-side removal is covered by the tracer unit tests)',
       'every value read, column, filter, breakdown, measure and sampling group that names an evidence key or a container is refused with 400 and the reserved-key message (the trace list filter with its filter refusal); the same request on a kept key returns 200',
       'the Skills file breakdown counts each published file once and exactly 3 unmanaged reads, 1 dropped read, 30 unmatched entries and no malformed load',
     ],
@@ -111,14 +111,18 @@ test('SKILLS-E2E-156: skill file-read evidence stays out of every span read path
   const userLabel = `${prefix}-user`;
   const mark = (where: string) => `${prefix}-reported-${where}`;
   // Sent under the evidence keys themselves, or inside the event's fi.skill container (span
-  // events keep only the allowlisted scalar keys): the collector must drop each one.
+  // events keep only the allowlisted scalar keys): the collector drops each one with its key.
   const dropped = { spanKey: mark('span-key'), spanMap: mark('span-map'), resourceKey: mark('resource-key'), eventKey: mark('event-key'),
     eventContainer: mark('event-container') };
-  // Sent inside the span and resource fi / fi.skill containers: stored, and removed by every read path.
+  // Sent inside the span and resource fi / fi.skill containers: the collector takes each one out
+  // before storage and stores the container with only its kept sibling.
   const held = { skill: mark('skill-container'), fi: mark('fi-text'), resource: mark('resource-container') };
   const kept = { text: `${prefix}-kept-text`, skill: `${prefix}-kept-skill`, fi: `${prefix}-kept-fi`,
     resource: `${prefix}-kept-resource`, event: `${prefix}-kept-event` };
   const markers = [...Object.values(dropped), ...Object.values(held)];
+  // The root's fi was sent as JSON text: it is stored as the text written again without its skill
+  // member, and every read serves that text as stored.
+  const storedFi = JSON.stringify({ kept: kept.fi });
   const receipts: { label: string; status: number }[] = [];
 
   // A served body carries every anchor and no marker; a refusal is the exact typed 400.
@@ -197,7 +201,7 @@ test('SKILLS-E2E-156: skill file-read evidence stays out of every span read path
     await sendOtlpExport(request, { collectorUrl: E2E.collectorUrl, apiKey: actor.apiKey, secretKey: actor.secretKey }, fixture);
   });
 
-  const projectId = await test.step('state probe: stored spans hold the bounded evidence and only span and resource container markers', async () => {
+  const projectId = await test.step('state probe: stored spans hold the bounded evidence and the kept siblings, and no marker', async () => {
     const read = () => probe.ch<Stored>(`SELECT id, trace_id, toString(project_id) AS project_id, name,
         toJSONString(attrs_string) AS strings, toJSONString(attrs_number) AS numbers,
         toString(attributes_extra) AS extra, toString(resource_attrs) AS resource,
@@ -208,15 +212,20 @@ test('SKILLS-E2E-156: skill file-read evidence stays out of every span read path
     const rows = await read();
     const holding = (value: string) => rows.filter(row => [row.strings, row.numbers, row.extra, row.resource,
       row.events, row.metadata].some(column => column.includes(value))).map(row => row.id).sort();
-    for (const marker of Object.values(dropped)) expect(holding(marker), `stored ${marker}`).toEqual([]);
-    // The collector keeps span and resource container values: the read paths below are what keeps
-    // them from users. The span event keeps only its allowlisted scalar key, which holds its kept value.
-    expect(holding(held.skill)).toEqual([ids.load]);
-    expect(holding(held.fi)).toEqual([ids.rootA]);
+    for (const marker of markers) expect(holding(marker), `stored ${marker}`).toEqual([]);
+    // No marker reaches storage. Each container is stored with only its kept sibling: the load's
+    // fi.skill map as a map in attributes_extra, the root's fi as JSON text in attrs_string, and the
+    // resource fi.skill map as JSON text on every span of that resource. The span event keeps only
+    // its allowlisted scalar key, which holds its kept value.
+    expect(holding(kept.skill)).toEqual([ids.load]);
+    expect(holding(kept.fi)).toEqual([ids.rootA]);
+    expect(holding(kept.resource)).toEqual([ids.rootA, ids.load, ids.overLimit].sort());
     expect(holding(kept.event)).toEqual([ids.load]);
-    expect(holding(held.resource)).toEqual([ids.rootA, ids.load, ids.overLimit].sort());
+    const spanRow = (id: string) => rows.find(candidate => candidate.id === id)!;
+    expect((JSON.parse(spanRow(ids.rootA).strings) as Attrs).fi).toEqual(storedFi);
+    expect((JSON.parse(spanRow(ids.load).extra || '{}') as Attrs)['fi.skill']).toEqual({ note: kept.skill });
     const evidence = (id: string) => {
-      const row = rows.find(candidate => candidate.id === id)!;
+      const row = spanRow(id);
       const extra = JSON.parse(row.extra || '{}') as Attrs, numbers = JSON.parse(row.numbers) as Attrs;
       return [extra[ORDINAL] ?? null, numbers[UNMANAGED] ?? null, numbers[DROPPED] ?? null];
     };
@@ -230,8 +239,8 @@ test('SKILLS-E2E-156: skill file-read evidence stays out of every span read path
     return projects[0].id;
   });
 
-  // One verified load: the exact cap of ordinals, both counts, the container without its evidence,
-  // and its event with only the allowlisted key.
+  // One verified load: the exact cap of ordinals, both counts, the fi.skill map as stored (its kept
+  // note only), and its event with only the allowlisted key.
   const expectLoad = (label: string, span: SpanView) => {
     const attrs = span.span_attributes;
     expect(evidenceKeys(attrs), label).toEqual([DROPPED, ORDINAL, UNMANAGED]);
@@ -250,7 +259,7 @@ test('SKILLS-E2E-156: skill file-read evidence stays out of every span read path
     expect(spans.map(span => span.id).sort()).toEqual([ids.rootA, ids.load, ids.overLimit].sort());
     const byId = (id: string) => spans.find(span => span.id === id)!;
     expectLoad('trace detail load', byId(ids.load));
-    expect(byId(ids.rootA).span_attributes.fi).toEqual({ kept: kept.fi });
+    expect(byId(ids.rootA).span_attributes.fi).toEqual(storedFi);
     expect(evidenceKeys(byId(ids.rootA).span_attributes)).toEqual([]);
     expect(evidenceKeys(byId(ids.overLimit).span_attributes)).toEqual([]);
     const span = (id: string) => actor.api.request<{ result: { observation_span: SpanView } }>('get', `${SPAN}${id}/`,
@@ -281,7 +290,7 @@ test('SKILLS-E2E-156: skill file-read evidence stays out of every span read path
     const table = columns.body.result.table;
     expect(table.map(row => row.trace_id).sort()).toEqual([dashed(ids.traceA), dashed(ids.traceB)].sort());
     const row = table.find(candidate => candidate.trace_id === dashed(ids.traceA))!;
-    expect([row.fi, row['fi.skill'], row[KEPT]]).toEqual([{ kept: kept.fi }, { note: kept.skill }, kept.text]);
+    expect([row.fi, row['fi.skill'], row[KEPT]]).toEqual([storedFi, { note: kept.skill }, kept.text]);
     refused('trace list evidence column', await list([], { attribute_keys: JSON.stringify([UNMANAGED]) }));
     const filtered = await list([{ ...leaf(KEPT, kept.text), display_name: KEPT }]);
     served('trace list kept filter', filtered.status, filtered.body, []);
@@ -413,7 +422,7 @@ test('SKILLS-E2E-156: skill file-read evidence stays out of every span read path
     expect(evidenceKeys(attrs)).toEqual([DROPPED, ORDINAL, UNMANAGED]);
     expect([attrs[ORDINAL], attrs[UNMANAGED], attrs[DROPPED], attrs['fi.skill']]).toEqual([ORDINALS, 1, 0, { note: kept.skill }]);
     expect(cell(ids.load, 'attributes_extra')['fi.skill']).toEqual({ note: kept.skill });
-    expect(cell(ids.rootA, 'attrs_string').fi).toEqual({ kept: kept.fi });
+    expect(cell(ids.rootA, 'attrs_string').fi).toEqual(storedFi);
   });
 
   await test.step('Skills file breakdown counts', async () => {

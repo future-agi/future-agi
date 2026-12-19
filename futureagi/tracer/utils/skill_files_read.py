@@ -72,20 +72,120 @@ def reserved_keys(keys: Iterable[Any]) -> tuple[str, ...]:
     return tuple(sorted({key for key in keys if reserved(key)}))
 
 
-def _without_file_evidence(attributes, prefix=""):
-    """Remove the reserved subtree, whether keys are dotted or expanded by CH.
+def _nested_value(value, prefix):
+    """Clean evidence in maps, arrays and JSON text below an ordinary
+    attribute key. A list item whose text is dropped becomes None."""
+    if isinstance(value, str):
+        return _nested_text(value, prefix)
+    if isinstance(value, dict):
+        cleaned = _without_file_evidence(value, prefix)
+        return cleaned, cleaned is not value
+    if not isinstance(value, list):
+        return value, False
+
+    cleaned = value
+    for index, item in enumerate(value):
+        nested, changed = _nested_value(item, prefix)
+        if not changed:
+            continue
+        if cleaned is value:
+            cleaned = list(value)
+        cleaned[index] = nested
+    return cleaned, cleaned is not value
+
+
+# The start of JSON text holding an object, a list or a quoted string: "{", a
+# double quote, or "[" and then, after optional whitespace, "{", "[", a double
+# quote, or a scalar followed by optional whitespace and then "," or "]". A
+# scalar is a number as the json module reads one, or one of the words true,
+# false, null, NaN, Infinity and -Infinity. So a number or a word that runs on
+# into other text, as in "[0x1f]", "[nullable]" or "[2026-12-13 05:16:00]",
+# does not count. The collector checks the same (looksLikeJSON and
+# opensJSONValue in fi-collector/pkg/adapter/file_read_holders.go).
+_JSON_VALUE_START = re.compile(
+    r'[{"]|\[\s*(?:[{\["]'
+    r"|(?:-?[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?|true|false|null|NaN|-?Infinity)"
+    r"\s*[,\]])"
+)
+
+
+def _looks_like_json(text):
+    """Whether *text* starts as JSON text holding an object, a list or a quoted
+    string does (``_JSON_VALUE_START``): text cut short, quoted, or encoded more
+    than twice. A log line such as ``[INFO] ...`` does not. NUL characters and
+    leading whitespace are ignored."""
+    return bool(_JSON_VALUE_START.match(text.replace("\x00", "").lstrip()))
+
+
+def _nested_text(text, prefix):
+    """Text below an ordinary attribute key, checked as the collector checks
+    it (ordinaryText in fi-collector/pkg/adapter/file_read_holders.go).
+
+    Text that does not name the namespace is kept as sent and is not decoded.
+    Text that does is read as container text is, two layers at most, as an
+    object or a list, and cleaned. It is written again as JSON text when
+    anything was taken out or the text repeats a key, so no earlier copy of a
+    value stays, and is kept as sent otherwise; an object left with nothing
+    else is dropped (None). Text that reads as neither is dropped when it looks
+    like JSON, since it cannot be shown free of evidence, and is kept as sent
+    when it does not: prose or code that only mentions the namespace. Text
+    that only counts as naming the namespace because its escapes are too long
+    or too deep to resolve (``_mark_unresolved``) is kept as sent too when it
+    reads as neither: a long prompt cut short or written as a Python repr is
+    not evidence. Container text keeps the fail-closed rule."""
+    if not _text_names_namespace(text):
+        return text, False
+    decoded, repeated = _read_text_flagged(text)
+    if decoded is None:
+        if _looks_like_json(text) and not _mark_unresolved(text):
+            return None, True
+        return text, False
+    try:
+        cleaned, changed = _nested_value(decoded, prefix)
+        if not changed and not repeated:
+            return text, False
+        if isinstance(cleaned, dict) and not cleaned:
+            return None, True
+        return _json_text(cleaned), True
+    except RecursionError:
+        # Nested too deeply to walk or write: it cannot be shown free of
+        # evidence.
+        return None, True
+
+
+def _without_file_evidence(attributes, prefix="", *, legacy_eval=False):
+    """Remove reserved names at every decoded map or array depth.
 
     A ``fi`` or ``fi.skill`` value held as JSON text is decoded as a container
     is everywhere else; text that does not decode to an object cannot be shown
     free of evidence and is dropped. Text that repeats a key is written again
-    from what it reads as, so no earlier copy of a value stays."""
+    from what it reads as, so no earlier copy of a value stays. Text under any
+    other key is checked by ``_nested_text``, at any depth. The key's own
+    stored name is checked in addition to its flattened path: an outer dotted
+    key must not hide a reserved evidence name.
+
+    ``legacy_eval`` leaves a top-level ``eval_attributes`` map to the caller's
+    second pass; callers without one clean it here like any other value."""
     result = attributes
     for key, value in attributes.items():
         # As stored: a container key split by NUL characters is still one.
+        stored_key = key.replace("\x00", "") if isinstance(key, str) else key
         path = f"{prefix}{key}".replace("\x00", "")
-        if path in CONTAINER_KEYS and isinstance(value, str):
+        holder = None
+        if stored_key in CONTAINER_KEYS:
+            holder = stored_key
+        elif path in CONTAINER_KEYS:
+            holder = path
+
+        if holder and prefix and isinstance(value, str | list):
+            # Below the top level, a container key holding text or a list is
+            # kept as sent unless it names the namespace, as the collector
+            # keeps it (holderText and holderValue): {"labels": {"fi": "Hei"}}.
+            if not _names_namespace(value):
+                continue
+        if holder and isinstance(value, str):
             decoded, repeated = _read_flagged(value)
-            cleaned = _without_file_evidence(decoded, f"{path}.") if decoded else None
+            cleaned = _without_file_evidence(decoded, f"{holder}.") if decoded else None
             if decoded is not None and cleaned is decoded and not repeated:
                 # No evidence in it: the text stays as it was stored.
                 continue
@@ -94,16 +194,16 @@ def _without_file_evidence(attributes, prefix=""):
                     result = attributes.copy()
                 result[key] = _json_text(cleaned)
                 continue
-        elif path in CONTAINER_KEYS and isinstance(value, dict):
-            cleaned = _without_file_evidence(value, f"{path}.")
+        elif holder and isinstance(value, dict):
+            cleaned = _without_file_evidence(value, f"{holder}.")
             if cleaned is value:
                 continue
-        elif path in CONTAINER_KEYS and isinstance(value, list):
+        elif holder and isinstance(value, list):
             # A list of objects held at a container key: each object is the
             # container's value. Anything else in it cannot be shown free of
             # evidence, so the list is dropped.
             items = [
-                _without_file_evidence(item, f"{path}.")
+                _without_file_evidence(item, f"{holder}.")
                 if isinstance(item, dict)
                 else None
                 for item in value
@@ -111,10 +211,19 @@ def _without_file_evidence(attributes, prefix=""):
             if all(item is old for item, old in zip(items, value, strict=True)):
                 continue
             cleaned = None if any(item is None for item in items) else items
-        elif reserved(path):
+        elif legacy_eval and not prefix and stored_key == "eval_attributes":
+            # file_attributes_as_sent and stored_file_attributes sanitize this
+            # legacy attribute map in a second pass, where its bounded values
+            # are top-level values.
+            continue
+        elif reserved(path) or reserved(key):
+            # A container name holding a scalar is not evidence and is kept;
+            # container values were handled above.
             cleaned = None
         else:
-            continue
+            cleaned, changed = _nested_value(value, f"{path}.")
+            if not changed:
+                continue
         if result is attributes:
             result = attributes.copy()
         if cleaned:
@@ -171,27 +280,6 @@ def _without_nested_file_evidence_list(values, depth=0, outer=""):
             result = list(values)
         result[index] = cleaned
     return result
-
-
-# How JSON text holding an object, a list or a quoted string starts: "{" or a
-# double quote, or "[" and then an object, a list or a quoted string, or a JSON
-# scalar (a number, or one of true, false, null, NaN, Infinity and -Infinity)
-# that a "," or "]" follows. ``\s`` is the whitespace ``str.lstrip`` removes.
-# The collector's ``opensJSONValue`` must apply the same rule.
-_JSON_TEXT_START = re.compile(
-    r'[{"]|\[\s*(?:[{\["]|(?:-?[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?'
-    r"|true|false|null|NaN|-?Infinity)\s*[,\]])"
-)
-
-
-def _looks_like_json(text):
-    """Whether *text* starts as JSON text holding an object, a list or a quoted
-    string does: text cut short, quoted, or encoded more than twice. A list
-    counts when it opens with an object, a list, a quoted string or a scalar
-    followed by "," or "]", so a log line such as ``[INFO] ...`` or
-    ``[2026-12-13 05:16:00] ...`` does not. NUL characters are ignored."""
-    text = text.replace("\x00", "").lstrip()
-    return _JSON_TEXT_START.match(text) is not None
 
 
 def _without_nested_file_evidence_text(text, depth=0, outer=""):
@@ -368,7 +456,7 @@ def stored_attribute_value(value, *, key=None):
 def sanitize_skill_files_read(attributes: dict[str, Any]) -> dict[str, Any]:
     """Drop unknown keys and malformed values without retaining any emitter text."""
 
-    result: dict[str, Any] = _without_file_evidence(attributes)
+    result: dict[str, Any] = _without_file_evidence(attributes, legacy_eval=True)
     if result is attributes:
         return attributes
     ordinals = attributes.get(ORDINAL_KEY)
@@ -430,6 +518,14 @@ def _read_flagged(value):
     """``_read_object``, and whether the text it read repeats a key."""
     value, repeated = _decoded_flagged(value)
     return (value if isinstance(value, dict) else None), repeated
+
+
+def _read_text_flagged(text):
+    """*text* read as ``_read_flagged`` reads container text, two layers of
+    JSON at most, but as an object or a list, and whether the text it read
+    repeats a key. None when it reads as neither."""
+    value, repeated = _decoded_flagged(text)
+    return (value if isinstance(value, dict | list) else None), repeated
 
 
 def _read_object(value):
@@ -516,20 +612,21 @@ def _unescape(match):
     return char if code is None else chr(int(code, 16))
 
 
-def _text_names_namespace(text):
+def _find_mark(text):
     """Whether *text* holds the mark, as written or with its JSON escapes
-    resolved one layer per pass, at every encoding depth. An escaped character
-    other than ``\\uXXXX`` reads as itself, which can only find the mark more
-    often. Text with escapes that is too long to resolve, or that still holds
-    escapes after many passes, counts as one that does. NUL characters, written
-    or escaped, are removed at every depth: COPY drops them from jsonb keys."""
+    resolved one layer per pass, at every encoding depth: True when it is
+    found, False when it is not, and None when the text has escapes that are
+    too long to resolve or still holds escapes after many passes. An escaped
+    character other than ``\\uXXXX`` reads as itself, which can only find the
+    mark more often. NUL characters, written or escaped, are removed at every
+    depth: COPY drops them from jsonb keys."""
     text = text.replace("\x00", "")
     if _NAMESPACE_MARK in text:
         return True
     if "\\" not in text:
         return False
     if len(text) > _MAX_ESCAPED_LENGTH:
-        return True
+        return None
     for _ in range(_MAX_UNESCAPES):
         resolved = _JSON_ESCAPE.sub(_unescape, text).replace("\x00", "")
         if _NAMESPACE_MARK in resolved:
@@ -537,7 +634,21 @@ def _text_names_namespace(text):
         if "\\" not in resolved or resolved == text:
             return False
         text = resolved
-    return True
+    return None
+
+
+def _text_names_namespace(text):
+    """Whether *text* holds the mark (``_find_mark``). Text with escapes that
+    is too long to resolve, or that still holds escapes after many passes,
+    counts as one that does."""
+    return _find_mark(text) is not False
+
+
+def _mark_unresolved(text):
+    """Whether *text* counts as naming the namespace (``_text_names_namespace``)
+    only because its escapes could not be resolved: the mark was not found as
+    written nor at any depth that was resolved."""
+    return _find_mark(text) is None
 
 
 def _names_namespace(value):
