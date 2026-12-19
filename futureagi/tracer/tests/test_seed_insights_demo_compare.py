@@ -83,7 +83,7 @@ def _source(project, user):
             category_id=category,
             facets={
                 "outcome": outcome,
-                "failure_present": outcome == "unresolved",
+                "failure_present": False,
                 "attributes": {"prompt_version": version} if version else {},
             },
             metrics={"turns": 3, "errors": 0},

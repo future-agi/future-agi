@@ -47,9 +47,9 @@ from tracer.models.insights import (
     InsightUnitType,
 )
 from tracer.serializers.filters import SessionFilterListField
+from tracer.services import insights_split
 from tracer.services import instant_eval_rows as rows_service
 from tracer.services import instant_eval_users as users_service
-from tracer.services import insights_split
 from tracer.services.insight_lost_runs import settle_lost_runs
 from tracer.services.insight_runs import ACTIVE_RUN_WINDOW as ACTIVE_RUN_WINDOW
 from tracer.services.insight_runs import active_report_run, reserve_report_run
