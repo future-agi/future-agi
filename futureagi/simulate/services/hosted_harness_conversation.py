@@ -3044,11 +3044,8 @@ def conversation_runs(
             _sanitize_customer_receipt(body) if audience != "staff" else body
         )
         shown_body = raw_shown_body if isinstance(raw_shown_body, dict) else {}
-        if not isinstance(shown_body, dict):
-            shown_body = {}
-        shown_call = (
-            shown_body.get("call") if isinstance(shown_body.get("call"), dict) else {}
-        )
+        raw_shown_call = shown_body.get("call")
+        shown_call = raw_shown_call if isinstance(raw_shown_call, dict) else {}
         calls.append(
             {
                 "number": receipt.scenario.number,
