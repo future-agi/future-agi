@@ -517,6 +517,22 @@ def test_the_cost_card_without_a_cheaper_model_has_no_estimate(observe_project):
     assert card["value"]["before"] is None
 
 
+def test_a_count_story_leads_though_its_rate_fell(observe_project):
+    # Two and a half times as many a day, though fewer of them end badly:
+    # on falls short the count is the story, so it still leads with
+    # Simulate fix (only a count that fell would not).
+    live(observe_project)
+    broke = topic(observe_project, "Said done, tool failed", lens="short")
+    many(observe_project, broke, 100, 50, lens="short")
+    many(observe_project, broke, 40, 4, lens="short", started_at=LAST_WEEK)
+    result = cards(observe_project, lens="short")
+    first = result["cards"][0]
+    assert first["kind"] == "regression"
+    assert first["value"]["unit"] == "count"
+    assert result["hero_id"] == first["id"]
+    assert first["action"]["id"] == "simulate_fix"
+
+
 def test_a_count_drop_on_falls_short(observe_project):
     live(observe_project)
     broke = topic(observe_project, "Said done, tool failed", lens="short")

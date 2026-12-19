@@ -1356,7 +1356,7 @@ def _cards_body(
             and not analytics._is_other(row)
             and share(card["topic_id"], "no_tool") < analytics.NO_TOOL_SHARE
             and bad
-            and not _improved(row, hib)
+            and not _improved(row, hib, fr)
         )
         if eligible and hero_id is None:
             hero_id = card_id
@@ -1379,9 +1379,14 @@ def _cards_body(
     return {"hero_id": hero_id, "cards": out}
 
 
-def _improved(row: dict, hib: bool) -> bool:
-    """Whether the topic's measure clearly moved the right way this period
-    (a significant change, not worse)."""
+def _improved(row: dict, hib: bool, fr: dict | None = None) -> bool:
+    """Whether the topic clearly moved the right way this period. On a frame
+    that counts (Where AI falls short) the count is the story: its units a
+    day fell to two thirds or fewer. Otherwise its measure changed
+    significantly, and not for the worse."""
+    if fr and fr.get("count"):
+        per, prev_per = fr.get("per"), fr.get("prev_per")
+        return bool(prev_per) and per is not None and per * COUNT_RATIO <= prev_per
     measure = row.get("measure") or {}
     delta = measure.get("delta")
     return (
