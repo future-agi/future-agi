@@ -204,13 +204,14 @@ def _job_scope_params(source: RunTracesSource) -> dict[str, Any]:
         "job_id": str(job.id),
         "window_start": job.created_at,
         "window_end": job.terminal_at or timezone.now(),
+        "call_mark_key": CALL_MARK_KEY,
     }
 
 
 # A trace belongs to the call named on its earliest span that names one.
 _CALL_OF_TRACE = (
-    f"argMinIf({cols.ATTRS_STRING}['{CALL_MARK_KEY}'], start_time, "
-    f"mapContains({cols.ATTRS_STRING}, '{CALL_MARK_KEY}')) AS call_execution_id"
+    f"argMinIf({cols.ATTRS_STRING}[%(call_mark_key)s], start_time, "
+    f"mapContains({cols.ATTRS_STRING}, %(call_mark_key)s)) AS call_execution_id"
 )
 
 
@@ -218,10 +219,10 @@ def _span_call_columns() -> str:
     """A span's call, over its copies: whether a copy names one, the greater id when two
     copies name two, and when its marked copies start. An unmarked copy's start is not
     the mark's."""
-    marked = f"mapContains({cols.ATTRS_STRING}, '{CALL_MARK_KEY}')"
+    marked = f"mapContains({cols.ATTRS_STRING}, %(call_mark_key)s)"
     return (
         f"max({marked}) AS names_call, "
-        f"max({cols.ATTRS_STRING}['{CALL_MARK_KEY}']) AS span_call, "
+        f"max({cols.ATTRS_STRING}[%(call_mark_key)s]) AS span_call, "
         f"minIf(start_time, {marked}) AS marked_start"
     )
 
@@ -236,7 +237,7 @@ def run_traces_sql() -> str:
     call_trace_ids = (
         "SELECT DISTINCT trace_id FROM spans "
         f"{_job_scope_sql()}"
-        f"AND {cols.ATTRS_STRING}['{CALL_MARK_KEY}'] = %(call_execution_id)s "
+        f"AND {cols.ATTRS_STRING}[%(call_mark_key)s] = %(call_execution_id)s "
         "AND start_time > %(attempt_since)s"
     )
     return (
@@ -364,12 +365,11 @@ def _cost_values_sql() -> str:
     """The numbers a span row's cost keys hold, as the collector reads them (adapter.go
     firstNumber: a number, or text with its whitespace trimmed)."""
     attrs, numbers = cols.ATTRS_STRING, cols.ATTRS_NUMBER
-    keys = ", ".join(f"'{key}'" for key in REPORTED_COST_KEYS)
     text = f"toFloat64OrNull(trimBoth(value, '{_COST_TEXT_SPACE}'))"
     return (
-        f"arrayConcat(mapValues(mapFilter((key, value) -> key IN ({keys}), {numbers})), "
+        f"arrayConcat(mapValues(mapFilter((key, value) -> has(%(reported_cost_keys)s, key), {numbers})), "
         "arrayMap(value -> assumeNotNull(value), arrayFilter(value -> isNotNull(value), "
-        f"arrayMap(value -> {text}, mapValues(mapFilter((key, value) -> key IN ({keys}), "
+        f"arrayMap(value -> {text}, mapValues(mapFilter((key, value) -> has(%(reported_cost_keys)s, key), "
         f"{attrs}))))))"
     )
 
@@ -510,7 +510,11 @@ def run_usage(execution: TestExecution) -> dict[str, CallUsage] | None:
         }
         read, _columns, _elapsed_ms = get_clickhouse_client().execute_read(
             run_usage_sql(),
-            {**_job_scope_params(source), **_reset_params(chunk)},
+            {
+                **_job_scope_params(source),
+                **_reset_params(chunk),
+                "reported_cost_keys": list(REPORTED_COST_KEYS),
+            },
             timeout_ms=READ_TIMEOUT_MS,
         )
         # A reset call is bound only by the chunk that holds its reset; in another
