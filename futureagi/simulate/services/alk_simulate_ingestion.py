@@ -2671,7 +2671,7 @@ def _extract_persona_name(value: Any) -> str:
 def _is_alk_provisioned_call(call_execution: CallExecution) -> bool:
     execution = getattr(call_execution, "test_execution", None)
     exec_meta = getattr(execution, "execution_metadata", None) or {}
-    if exec_meta.get("harness_executions"):
+    if exec_meta.get("harness_executions") or exec_meta.get("harness_job_id"):
         return True
     scenario = getattr(call_execution, "scenario", None)
     scenario_meta = getattr(scenario, "metadata", None) or {}

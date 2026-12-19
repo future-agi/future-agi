@@ -132,6 +132,7 @@ from simulate.services.hosted_harness import (
     claim_dispatch,
     current_run_receipts,
     design_ignored,
+    execution_manifest_for_job,
     executions_without_result,
     fail_build_request_not_sent,
     fail_ignored_design,
@@ -478,11 +479,15 @@ def is_fast_simulation_poll_job(job: HostedHarnessJob | None) -> bool:
     if job is None:
         return False
     metadata = (job.payload or {}).get("metadata") or {}
-    return bool(
-        metadata.get("simulation_only")
-        and metadata.get("execution_manifest")
-        and not metadata.get("provided_bundle")
-        and not metadata.get("scenario_extend")
+    if (
+        not metadata.get("simulation_only")
+        or metadata.get("provided_bundle")
+        or metadata.get("scenario_extend")
+    ):
+        return False
+    return bool(metadata.get("execution_manifest")) or (
+        getattr(job, "id", None) is not None
+        and HostedHarnessExecution.no_workspace_objects.filter(job_id=job.id).exists()
     )
 
 
@@ -15111,6 +15116,14 @@ def prepare_dispatch_payload(
         }
     )
     metadata.update(url_gym.dispatch_metadata(job if job is not None else payload))
+    if (
+        job is not None
+        and metadata.get("simulation_only")
+        and not metadata.get("execution_manifest")
+    ):
+        manifest = execution_manifest_for_job(job)
+        if manifest:
+            metadata["execution_manifest"] = manifest
     dispatched["metadata"] = metadata
     config = dict(agent.get("config") or {})
     connector = str(agent.get("connector") or "").lower()

@@ -1078,7 +1078,7 @@ def create_selected_harness_run(
         )
 
         refuse_disallowed_destination(child_payload)
-        refuse_excessive_dial_calls(child_payload)
+        refuse_excessive_dial_calls(child_payload, planned_calls=len(manifest))
 
         child, created = create_hosted_job(
             environment.organization,
@@ -3841,6 +3841,38 @@ def _lost_by_platform(attempt: HostedHarnessAttempt) -> bool:
     )
 
 
+def execution_manifest_for_job(job: HostedHarnessJob) -> list[dict[str, Any]]:
+    """Build the per-trial execution manifest from ``HostedHarnessExecution`` rows.
+
+    Falls back to legacy ``payload.metadata.execution_manifest`` when no execution
+    rows exist for the job.
+    """
+    rows = list(
+        HostedHarnessExecution.no_workspace_objects.filter(job_id=job.id)
+        .select_related("source_scenario")
+        .order_by("created_at", "execution_key")
+    )
+    if rows:
+        return [
+            {
+                "execution_key": row.execution_key,
+                "scenario_key": row.source_scenario.scenario_key,
+                "scenario_id": str(row.source_scenario.scenario_id),
+                "dataset_row_id": (
+                    str(row.source_scenario.dataset_row_id)
+                    if row.source_scenario.dataset_row_id
+                    else None
+                ),
+                "trial_index": row.trial_index,
+                "call_execution_id": str(row.call_execution_id),
+            }
+            for row in rows
+        ]
+    metadata = (getattr(job, "payload", None) or {}).get("metadata") or {}
+    manifest = metadata.get("execution_manifest")
+    return list(manifest) if isinstance(manifest, list) else []
+
+
 def scope_dispatch_to_rerun(dispatch_payload: dict[str, Any]) -> dict[str, Any]:
     """Narrow a Run's dispatch document to the executions an in-run re-run chose."""
 
@@ -5731,8 +5763,10 @@ def provision_job_scenarios(
             retryable=True,
         )
     with transaction.atomic():
-        locked = HostedHarnessJob.no_workspace_objects.select_for_update().get(
-            id=job.id
+        locked = (
+            HostedHarnessJob.no_workspace_objects.select_for_update()
+            .defer("payload")
+            .get(id=job.id)
         )
         existing_registrations = list(
             HostedHarnessScenario.no_workspace_objects.select_for_update()
@@ -6458,8 +6492,10 @@ def begin_scenarios(
             retryable=True,
         )
     with transaction.atomic():
-        locked = HostedHarnessJob.no_workspace_objects.select_for_update().get(
-            id=job.id
+        locked = (
+            HostedHarnessJob.no_workspace_objects.select_for_update()
+            .defer("payload")
+            .get(id=job.id)
         )
         if locked.test_execution_id and locked.test_execution_id != test_execution.id:
             raise HostedHarnessError(
