@@ -46,6 +46,7 @@ export default function LiveMap({
   onLens,
   onWhy,
   baseline = null,
+  onBaseline,
   onCounts,
 }) {
   // Map layout is explicitly limited to the most recent two weeks, even
@@ -238,6 +239,7 @@ export default function LiveMap({
         // scrubber.
         releasesOf={{ projectId: project_id, start, end }}
         baseline={baseline}
+        onBaseline={onBaseline}
       />
     </Stack>
   );
@@ -269,4 +271,7 @@ LiveMap.propTypes = {
   // The hub's Compare ("release:<id>": the map compares with the week
   // before that release).
   baseline: PropTypes.string,
+  // Sets the hub's Compare from the map's own ("release:<id>", or
+  // "prev7" for last week).
+  onBaseline: PropTypes.func,
 };

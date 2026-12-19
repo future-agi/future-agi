@@ -1429,8 +1429,10 @@ function ReadyDashboard({
             onLens={chooseGrouping}
             onWhy={whyOn ? (t) => open(t, "why") : undefined}
             // Compare set to a release: the map's rings are the week
-            // before it.
+            // before it. The map's own Compare offers the releases in its
+            // days, as the hub's Compare is not on the map's toolbar.
             baseline={compare.id}
+            onBaseline={(id) => change({ compare: id })}
             onCounts={setMapCounts}
           />
         </Suspense>

@@ -342,6 +342,64 @@ MapOf.propTypes = {
   onChange: PropTypes.func.isRequired,
 };
 
+/**
+ * What the map's Compare draws as its rings: last week, or the week before
+ * one of the releases in the map's days ("Before Prompt v2.4"), which sets
+ * the hub's Compare too.
+ */
+export function CompareWith({ releases, value, onChange }) {
+  const [anchor, setAnchor] = useState(null);
+  const current = releases.find((r) => r.id === value);
+  const options = [
+    {
+      id: null,
+      label: "Last week",
+      detail: "The 7 days before the week shown",
+    },
+    ...releases.map((r) => ({
+      id: r.id,
+      label: `Before ${r.name}`,
+      detail: `The week before ${r.name} was released`,
+    })),
+  ];
+  return (
+    <>
+      <ChoiceButton
+        label="Compare with"
+        value={current ? `Before ${current.name}` : "Last week"}
+        open={Boolean(anchor)}
+        onClick={(event) => setAnchor(event.currentTarget)}
+      />
+      <Menu
+        anchorEl={anchor}
+        open={Boolean(anchor)}
+        onClose={() => setAnchor(null)}
+        MenuListProps={{ "aria-label": "Compare with" }}
+      >
+        {options.map((option) => (
+          <MenuItem
+            key={option.id ?? "week"}
+            selected={(option.id ?? null) === (current?.id ?? null)}
+            onClick={() => {
+              setAnchor(null);
+              onChange(option.id);
+            }}
+          >
+            <MenuRow label={option.label} detail={option.detail} />
+          </MenuItem>
+        ))}
+      </Menu>
+    </>
+  );
+}
+
+CompareWith.propTypes = {
+  // The releases in the map's days: [{id, name, day}].
+  releases: PropTypes.array.isRequired,
+  value: PropTypes.string,
+  onChange: PropTypes.func.isRequired,
+};
+
 /** "1 dot ≈ 90", or "12,480 sessions · 1 dot ≈ 90" off the hub, with what a
  * dot stands for in its tooltip. */
 export function DotScale({ meta, shown, total, hosted }) {

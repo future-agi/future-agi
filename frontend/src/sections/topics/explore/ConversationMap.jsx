@@ -70,6 +70,7 @@ import { usePopover } from "src/components/custom-popover";
 import { isolate, legendMarks, mapScale, storyKeys } from "./live/mapScale";
 import {
   ColourBy,
+  CompareWith,
   DotScale,
   GroupList,
   HowButton,
@@ -790,6 +791,7 @@ export function MapView({
   range = null,
   releasesOf = null,
   baseline = null,
+  onBaseline = null,
   mapOf = null,
 }) {
   const { days } = model;
@@ -941,6 +943,15 @@ export function MapView({
     );
     return found ?? null;
   }, [baseline, meta.releases]);
+  // The releases a week of rings can be drawn before: in the map's days,
+  // with a day before them.
+  const compareReleases = useMemo(
+    () =>
+      (meta.releases ?? []).filter(
+        (r) => r?.id && r.name && Number.isInteger(r.day) && r.day > 0,
+      ),
+    [meta.releases],
+  );
   const ghostDays = useMemo(() => {
     if (!compare) return null;
     if (release && release.day > 0)
@@ -1457,6 +1468,18 @@ export function MapView({
             }
           />
         </Tooltip>
+      )}
+      {/* The hub's Compare is off the map's toolbar: the map's own offers
+          the releases in its days, as the week its rings draw. */}
+      {size === "full" && onBaseline && compareReleases.length > 0 && (
+        <CompareWith
+          releases={compareReleases}
+          value={release?.id ?? null}
+          onChange={(id) => {
+            onBaseline(id ? `release:${id}` : "prev7");
+            setCompare(true);
+          }}
+        />
       )}
       <Tooltip title="Fit the view (F)" arrow>
         <Button color="inherit" size="small" onClick={fit}>
@@ -2029,6 +2052,8 @@ MapView.propTypes = {
   }),
   // The hub's Compare: "release:<id>" compares with the week before it.
   baseline: PropTypes.string,
+  // Sets the hub's Compare from the map's ("release:<id>" or "prev7").
+  onBaseline: PropTypes.func,
   // A map that picks its own grouping (the Explore card): Map of, which
   // calls this with the grouping picked.
   mapOf: PropTypes.func,

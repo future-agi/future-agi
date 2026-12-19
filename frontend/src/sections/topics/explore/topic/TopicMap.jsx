@@ -81,11 +81,7 @@ export default function TopicMap({
         <Alert
           severity="warning"
           action={
-            <Button
-              color="inherit"
-              size="small"
-              onClick={() => read.refetch()}
-            >
+            <Button color="inherit" size="small" onClick={() => read.refetch()}>
               Refresh
             </Button>
           }

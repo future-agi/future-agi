@@ -1355,6 +1355,31 @@ describe("the map's days", () => {
     expect(screen.getByText("Before")).toBeInTheDocument();
   });
 
+  // The hub's Compare is off the map's toolbar: the map's own offers the
+  // releases in its days, and sets the hub's Compare with the switch on.
+  it("picks the week before a release from the map's own Compare", () => {
+    const meta = {
+      ...payload.meta,
+      releases: [{ id: "r1", name: "Prompt v2.4", at: "", day: 9 }],
+    };
+    const released = semanticCloud({ ...payload, meta }, 7);
+    const onBaseline = vi.fn();
+    view({
+      model: released,
+      shown: released.groups.map((g) => g.topic),
+      onBaseline,
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Compare with: Last week" }),
+    );
+    const menu = screen.getByRole("menu", { name: "Compare with" });
+    fireEvent.click(
+      within(menu).getByRole("menuitem", { name: /Before Prompt v2.4/ }),
+    );
+    expect(onBaseline).toHaveBeenCalledWith("release:r1");
+    expect(screen.getByRole("checkbox", { name: "Compare" })).toBeChecked();
+  });
+
   it("fades the dots the hub's filters leave out, where they sit", () => {
     const filtered = semanticCloud(
       {
