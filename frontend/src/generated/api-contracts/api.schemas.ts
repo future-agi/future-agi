@@ -309,6 +309,23 @@ export interface AWSMarketplaceLaunchClaimResponseApi {
   result: AWSMarketplaceLaunchClaimResultApi;
 }
 
+export interface AWSOnboardingExchangeRequestApi {
+  /** @minLength 1 */
+  code: string;
+}
+
+export interface AWSOnboardingExchangeResponseApi {
+  /** @minLength 1 */
+  onboarding_attempt: string;
+}
+
+export interface HandoffRefusedResponseApi {
+  /** @minLength 1 */
+  error: string;
+  /** @minLength 1 */
+  message: string;
+}
+
 export interface AWSMarketplaceSignupRequestApi {
   /** @minLength 1 */
   onboarding_token: string;
@@ -572,13 +589,6 @@ export interface HandoffRedeemResponseApi {
   access: string;
   /** @minLength 1 */
   refresh: string;
-}
-
-export interface HandoffRefusedResponseApi {
-  /** @minLength 1 */
-  error: string;
-  /** @minLength 1 */
-  message: string;
 }
 
 export type WebSocketTicketRequestApiQuery = { [key: string]: string };

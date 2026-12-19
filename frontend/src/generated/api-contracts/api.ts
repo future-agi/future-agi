@@ -28,6 +28,8 @@ import type {
   AWSMarketplaceLaunchClaimResponseApi,
   AWSMarketplaceSignupRequestApi,
   AWSMarketplaceSignupResponseApi,
+  AWSOnboardingExchangeRequestApi,
+  AWSOnboardingExchangeResponseApi,
   AcceptInvitationPreviewResponseApi,
   AcceptInvitationRequestApi,
   AccessChangeApi,
@@ -4484,6 +4486,58 @@ export const accountsAwsMarketplaceLaunchSoftwareCreate = async (
         ...options?.headers,
       },
       body: formUrlEncoded,
+    },
+  );
+};
+
+export type accountsAwsMarketplaceOnboardingExchangeCreateResponse200 = {
+  data: AWSOnboardingExchangeResponseApi;
+  status: 200;
+};
+
+export type accountsAwsMarketplaceOnboardingExchangeCreateResponse400 = {
+  data: HandoffRefusedResponseApi;
+  status: 400;
+};
+
+export type accountsAwsMarketplaceOnboardingExchangeCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400>;
+};
+
+export type accountsAwsMarketplaceOnboardingExchangeCreateResponseSuccess =
+  accountsAwsMarketplaceOnboardingExchangeCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type accountsAwsMarketplaceOnboardingExchangeCreateResponseError = (
+  | accountsAwsMarketplaceOnboardingExchangeCreateResponse400
+  | accountsAwsMarketplaceOnboardingExchangeCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type accountsAwsMarketplaceOnboardingExchangeCreateResponse =
+  | accountsAwsMarketplaceOnboardingExchangeCreateResponseSuccess
+  | accountsAwsMarketplaceOnboardingExchangeCreateResponseError;
+
+export const getAccountsAwsMarketplaceOnboardingExchangeCreateUrl = () => {
+  return `/accounts/aws-marketplace/onboarding-exchange/`;
+};
+
+/**
+ * Exchange a short-lived AWS onboarding redirect code for a body-only form attempt.
+ */
+export const accountsAwsMarketplaceOnboardingExchangeCreate = async (
+  aWSOnboardingExchangeRequestApi: AWSOnboardingExchangeRequestApi,
+  options?: RequestInit,
+): Promise<accountsAwsMarketplaceOnboardingExchangeCreateResponse> => {
+  return apiMutator<accountsAwsMarketplaceOnboardingExchangeCreateResponse>(
+    getAccountsAwsMarketplaceOnboardingExchangeCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(aWSOnboardingExchangeRequestApi),
     },
   );
 };

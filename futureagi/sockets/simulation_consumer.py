@@ -10,6 +10,7 @@ from channels.db import database_sync_to_async
 from channels.generic.websocket import AsyncJsonWebsocketConsumer
 from django.conf import settings
 
+from sockets.member_sockets import MemberSocketMixin
 from sockets.membership import (
     TOKEN_REVOKED_CLOSE_CODE,
     MembershipSocketGuard,
@@ -29,7 +30,7 @@ from tfc.middleware.jwt_auth import AUTH_PROTOCOL
 logger = structlog.get_logger(__name__)
 
 
-class SimulationUpdateConsumer(AsyncJsonWebsocketConsumer):
+class SimulationUpdateConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
     """
     WebSocket consumer for simulation grid updates and Epoch status updates.
 
@@ -137,6 +138,7 @@ class SimulationUpdateConsumer(AsyncJsonWebsocketConsumer):
         if self.scope_mode == "epochs":
             self.epoch_group_name = epoch_updates_group(self.organization_id)
             await self.channel_layer.group_add(self.epoch_group_name, self.channel_name)
+        await self.join_member_group(self.organization_id)
         self._membership.mark_validated(resolved_at)
         await self.accept(subprotocol=self._accepted_subprotocol())
         logger.info(
@@ -266,6 +268,7 @@ class SimulationUpdateConsumer(AsyncJsonWebsocketConsumer):
         )
         try:
             if self.channel_layer is not None:
+                await self.leave_member_group()
                 if self.user_group_name:
                     await self.channel_layer.group_discard(
                         self.user_group_name, self.channel_name

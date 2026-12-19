@@ -1000,6 +1000,49 @@
             },
             "parameters": []
         },
+        "/accounts/aws-marketplace/onboarding-exchange/": {
+            "post": {
+                "operationId": "accounts_aws-marketplace_onboarding-exchange_create",
+                "description": "Exchange a short-lived AWS onboarding redirect code for a body-only form attempt.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/AWSOnboardingExchangeRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AWSOnboardingExchangeResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/HandoffRefusedResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "accounts"
+                ],
+                "security": [],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
         "/accounts/aws-marketplace/signup/": {
             "post": {
                 "operationId": "accounts_aws-marketplace_signup_create",
@@ -171445,6 +171488,32 @@
                 },
                 "result": {
                     "$ref": "#/definitions/AWSMarketplaceLaunchClaimResult"
+                }
+            }
+        },
+        "AWSOnboardingExchangeRequest": {
+            "required": [
+                "code"
+            ],
+            "type": "object",
+            "properties": {
+                "code": {
+                    "title": "Code",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "AWSOnboardingExchangeResponse": {
+            "required": [
+                "onboarding_attempt"
+            ],
+            "type": "object",
+            "properties": {
+                "onboarding_attempt": {
+                    "title": "Onboarding attempt",
+                    "type": "string",
+                    "minLength": 1
                 }
             }
         },

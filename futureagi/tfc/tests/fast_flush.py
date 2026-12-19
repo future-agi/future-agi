@@ -130,7 +130,13 @@ def fast_flush(connection: BaseDatabaseWrapper, baseline: Baseline) -> str | Non
     if not used:
         return None
     try:
-        with transaction.atomic(using=connection.alias), connection.cursor() as cursor:
+        from accounts.services.hard_erase_sql import sql_authority
+
+        with (
+            transaction.atomic(using=connection.alias),
+            sql_authority(connection.alias, "erase"),
+            connection.cursor() as cursor,
+        ):
             # No foreign-key triggers: one DELETE per table, in any order.
             cursor.execute("SET LOCAL session_replication_role = replica")
             # TRUNCATE waited for a writer that was still inside a transaction.
