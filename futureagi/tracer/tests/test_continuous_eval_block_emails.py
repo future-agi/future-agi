@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import uuid
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
 import pytest
@@ -453,6 +453,40 @@ class TestDeliveryAndDigest:
         assert result["emails_sent"] == 0
         assert configured_email == []
 
+    def test_consolidated_digest_includes_total_count_and_first_latest_timestamps(
+        self, configured_email
+    ):
+        now = datetime(2026, 12, 19, 12, 0, tzinfo=UTC)
+        org, ws, _ = _make_org_and_workspace(
+            name="Acme Digest", ws_name="Prod WS", plan=PlanChoices.FREE.value
+        )
+        p1 = _make_project(org, ws, name="Checkout Bot")
+        p2 = _make_project(org, ws, name="Support Bot")
+        t1 = _make_task(p1, name="Toxicity Check")
+        t2 = _make_task(p2, name="Groundedness Check")
+
+        t1_first = now - timedelta(minutes=15)
+        t1_latest = now - timedelta(minutes=5)
+        t2_only = now - timedelta(minutes=10)
+        _make_eval_log(t1, updated_at=t1_first)
+        _make_eval_log(t1, updated_at=t1_latest)
+        _make_eval_log(t2, updated_at=t2_only)
+
+        result = check_and_notify_blocked_continuous_evals(now=now)
+        assert result["emails_sent"] == 1
+        assert len(configured_email) == 1
+
+        html = configured_email[0].alternatives[0][0]
+        assert "(3 blocked evals)" in html
+        assert "Toxicity Check" in html
+        assert "2 blocked" in html
+        assert "Groundedness Check" in html
+        assert "1 blocked" in html
+        assert f"First blocked: {t1_first.strftime('%Y-%m-%d %H:%M UTC')}" in html
+        assert f"Latest: {t1_latest.strftime('%Y-%m-%d %H:%M UTC')}" in html
+        assert f"First blocked: {t2_only.strftime('%Y-%m-%d %H:%M UTC')}" in html
+        assert f"Latest: {t2_only.strftime('%Y-%m-%d %H:%M UTC')}" in html
+
 
 class TestRecipientsAndUnsubscribe:
     def test_recipient_rules_dedupe_inactive_and_unsubscribed(self, configured_email):
@@ -567,6 +601,66 @@ class TestRecipientsAndUnsubscribe:
         assert result["emails_sent"] == 1
         sent_to = sorted(m.to[0] for m in configured_email)
         assert sent_to == ["creator@acme.test", "owner@acme.test", "wsadmin@acme.test"]
+
+    def test_multiple_active_project_creators_receive_same_consolidated_notice(
+        self, configured_email
+    ):
+        now = datetime(2026, 12, 19, 12, 0, tzinfo=UTC)
+        org, ws, _ = _make_org_and_workspace(
+            name="Acme MultiCreator", ws_name="Shared WS", owner_email="owner@acme.test"
+        )
+
+        creators = []
+        for email in ("creator_a@acme.test", "creator_b@acme.test"):
+            user = _make_user(email)
+            org_mem = OrganizationMembership.objects.create(
+                user=user,
+                organization=org,
+                role=OrganizationRoles.MEMBER,
+                level=Level.MEMBER,
+                is_active=True,
+            )
+            WorkspaceMembership.objects.create(
+                workspace=ws,
+                user=user,
+                role=OrganizationRoles.WORKSPACE_MEMBER,
+                level=Level.WORKSPACE_MEMBER,
+                organization_membership=org_mem,
+                is_active=True,
+            )
+            creators.append(user)
+
+        p1 = _make_project(org, ws, name="Project Alpha", creator=creators[0])
+        p2 = _make_project(org, ws, name="Project Beta", creator=creators[1])
+        t1 = _make_task(p1, name="Alpha Task")
+        t2 = _make_task(p2, name="Beta Task")
+
+        t1_first = now - timedelta(minutes=20)
+        t1_latest = now - timedelta(minutes=4)
+        t2_only = now - timedelta(minutes=8)
+        _make_eval_log(t1, updated_at=t1_first)
+        _make_eval_log(t1, updated_at=t1_latest)
+        _make_eval_log(t2, updated_at=t2_only)
+
+        result = check_and_notify_blocked_continuous_evals(now=now)
+        assert result["emails_sent"] == 1
+        sent_to = sorted(m.to[0] for m in configured_email)
+        assert sent_to == [
+            "creator_a@acme.test",
+            "creator_b@acme.test",
+            "owner@acme.test",
+        ]
+        for msg in configured_email:
+            html = msg.alternatives[0][0]
+            assert "(3 blocked evals)" in html
+            assert "Alpha Task" in html
+            assert "Project Alpha" in html
+            assert "2 blocked" in html
+            assert "Beta Task" in html
+            assert "Project Beta" in html
+            assert "1 blocked" in html
+            assert f"First blocked: {t1_first.strftime('%Y-%m-%d %H:%M UTC')}" in html
+            assert f"Latest: {t1_latest.strftime('%Y-%m-%d %H:%M UTC')}" in html
 
 
 class TestDedupeCooldownAndCutoff:
