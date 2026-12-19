@@ -276,6 +276,7 @@ def fetch_logs_for_provider(
         )
         return None
     provider.__dict__["_retell_backoff_skipped"] = False
+    provider.__dict__["_retell_window_restarted"] = False
     provider.__dict__["_last_key_validation_error"] = None
     try:
         if provider.provider == ProviderChoices.RETELL:
@@ -295,7 +296,9 @@ def fetch_logs_for_provider(
         key_error = getattr(provider, "_last_key_validation_error", None)
         if isinstance(key_error, str) and key_error:
             _record_provider_sync_error(provider, key_error)
-        elif getattr(provider, "_retell_backoff_skipped", False):
+        elif getattr(provider, "_retell_backoff_skipped", False) or getattr(
+            provider, "_retell_window_restarted", False
+        ):
             pass
         elif outcome is not None:
             _record_provider_sync_success(provider)
@@ -439,6 +442,19 @@ def _credential_fingerprint(provider) -> str:
         }
     else:
         updated_at = getattr(agent, "updated_at", None)
+        version = None
+        try:
+            version = getattr(agent, "active_version", None) or getattr(
+                agent, "latest_version", None
+            )
+        except Exception:  # noqa: BLE001 - best-effort fingerprint lookup
+            version = None
+        version_updated_at = (
+            getattr(version, "updated_at", None) if version is not None else None
+        )
+        version_secret_ref = (
+            getattr(version, "secret_ref_id", None) if version is not None else None
+        )
         material = {
             "agent_id": str(getattr(agent, "id", "")),
             "api_key": getattr(agent, "api_key", None),
@@ -448,6 +464,21 @@ def _credential_fingerprint(provider) -> str:
                 updated_at.isoformat()
                 if updated_at is not None and hasattr(updated_at, "isoformat")
                 else ""
+            ),
+            "active_version_id": (
+                str(getattr(version, "id", "")) if version is not None else ""
+            ),
+            "active_version_updated_at": (
+                version_updated_at.isoformat()
+                if version_updated_at is not None
+                and hasattr(version_updated_at, "isoformat")
+                else ""
+            ),
+            "active_version_api_key": (
+                getattr(version, "api_key", None) if version is not None else None
+            ),
+            "active_version_secret_ref_id": (
+                str(version_secret_ref) if version_secret_ref is not None else ""
             ),
             "metadata": getattr(provider, "metadata", None),
         }
@@ -827,7 +858,9 @@ def _poll_retell_provider(
                 expected_listing_id=expected,
             )
         except RetellCursorRejected as exc:
-            return _restart_window(provider_id, state, cause=exc.cause)
+            return _restart_window(
+                provider_id, state, cause=exc.cause, provider=provider
+            )
         # Reaching Retell cleanly proves credentials and config are valid again.
         state.pop("last_terminal_error", None)
         if page.listing_id:
@@ -841,7 +874,9 @@ def _poll_retell_provider(
             and page.has_more
             and page.digest is None
         ):
-            return _restart_window(provider_id, state, cause="empty_page")
+            return _restart_window(
+                provider_id, state, cause="empty_page", provider=provider
+            )
         # v1.15 B3: a resumed page that no longer hashes the same is a
         # different page — the fetcher already re-hydrated it from 0, so drop
         # the progress and re-store it (re-emits are idempotent: deterministic
@@ -879,13 +914,17 @@ def _poll_retell_provider(
             )
             _reset_page_progress(window)
         if page.digest is not None and page.digest in window["digests"]:
-            return _restart_window(provider_id, state, cause="page_repeated")
+            return _restart_window(
+                provider_id, state, cause="page_repeated", provider=provider
+            )
         if (
             not bootstrap
             and page.has_more
             and window["pages_stored"] + 1 >= RETELL_MAX_PAGES_PER_WINDOW
         ):  # a window that needs more than 50 pages is not being paged honestly: restart → narrow
-            return _restart_window(provider_id, state, cause="page_cap")
+            return _restart_window(
+                provider_id, state, cause="page_cap", provider=provider
+            )
 
         # v1.15 B5: store call by call so the deadline can be honoured INSIDE a
         # page. `counts` accumulates the page's whole fate in the window across
@@ -1221,7 +1260,9 @@ def _complete_bootstrap(provider_id, state, end: datetime) -> bool:
     return _write_retell_state(provider_id, state)
 
 
-def _restart_window(provider_id, state, *, cause) -> None:
+def _restart_window(provider_id, state, *, cause, provider=None) -> None:
+    if provider is not None:
+        provider.__dict__["_retell_window_restarted"] = True
     window = state["window"]
     window["restarts"] += 1
     logger.warning(

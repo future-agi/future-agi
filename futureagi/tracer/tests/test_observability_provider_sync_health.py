@@ -737,3 +737,133 @@ def test_credential_change_clears_sync_backoff_on_next_poll(monkeypatch) -> None
     assert cleared_updates[0]["next_retry_at"] is None
     assert cleared_updates[0]["consecutive_failures"] == 0
     assert provider.poll_state["sync_health"]["next_retry_at"] is None
+
+
+def test_retell_page_cap_window_restart_does_not_increment_sync_failures(
+    monkeypatch,
+) -> None:
+    provider_id = uuid.uuid4()
+    provider = SimpleNamespace(
+        id=provider_id,
+        provider=ProviderChoices.RETELL,
+        enabled=True,
+        poll_state={},
+        metadata={},
+    )
+    recorded_errors: list[str] = []
+    recorded_successes: list[object] = []
+
+    monkeypatch.setattr(
+        provider_utils.ObservabilityProvider.no_workspace_objects,
+        "filter",
+        lambda **_kw: SimpleNamespace(first=lambda: provider),
+    )
+    monkeypatch.setattr(
+        provider_utils, "_is_sync_health_in_backoff", lambda *_a, **_kw: False
+    )
+    monkeypatch.setattr(provider_utils, "collector_grants_enabled", lambda: False)
+
+    def _fake_poll_retell(prov, **_kw):
+        state = {
+            "window": {
+                "start": "2026-12-19T10:00:00+00:00",
+                "end": "2026-12-19T11:00:00+00:00",
+                "restarts": 0,
+                "pages_stored": 50,
+                "key": None,
+                "skip": None,
+                "progress": 0,
+                "page_digest": None,
+                "digests": [],
+                "page_counts": {},
+            }
+        }
+        monkeypatch.setattr(
+            provider_utils, "_write_retell_state", lambda *_a, **_kw: True
+        )
+        return provider_utils._restart_window(
+            prov.id, state, cause="page_cap", provider=prov
+        )
+
+    monkeypatch.setattr(provider_utils, "_poll_retell_provider", _fake_poll_retell)
+    monkeypatch.setattr(
+        provider_utils,
+        "_record_provider_sync_error",
+        lambda _p, code: recorded_errors.append(code),
+    )
+    monkeypatch.setattr(
+        provider_utils,
+        "_record_provider_sync_success",
+        lambda p: recorded_successes.append(p),
+    )
+
+    result = provider_utils.fetch_logs_for_provider(
+        provider_id, scheduled=True, start_time=None, end_time=None
+    )
+
+    assert result is None
+    assert recorded_errors == []
+    assert recorded_successes == []
+
+
+def test_active_version_switch_clears_sync_backoff_on_next_poll(monkeypatch) -> None:
+    now = datetime(2026, 12, 19, 12, 0, 0, tzinfo=UTC)
+    v1 = SimpleNamespace(
+        id=uuid.uuid4(),
+        api_key="bad-version-key",
+        secret_ref_id=None,
+        updated_at=now,
+    )
+    v2 = SimpleNamespace(
+        id=uuid.uuid4(),
+        api_key="good-version-key",
+        secret_ref_id=None,
+        updated_at=now + timedelta(minutes=5),
+    )
+    agent = SimpleNamespace(
+        id=uuid.uuid4(),
+        api_key="unchanged-agent-key",
+        provider="vapi",
+        deleted=False,
+        updated_at=now,
+        active_version=v1,
+    )
+    provider = SimpleNamespace(
+        id=uuid.uuid4(),
+        provider=ProviderChoices.VAPI,
+        enabled=True,
+        metadata={"assistant_id": "a1"},
+        poll_state={},
+    )
+    monkeypatch.setattr(
+        ObservabilityService,
+        "_get_agent_definition",
+        staticmethod(lambda _p: agent),
+    )
+    old_fp = provider_utils._credential_fingerprint(provider)
+    provider.poll_state = {
+        "sync_health": {
+            "status": "error",
+            "last_error_code": "auth_failed",
+            "consecutive_failures": 4,
+            "next_retry_at": (now + timedelta(hours=2)).isoformat(),
+            "credential_fingerprint": old_fp,
+        }
+    }
+
+    assert provider_utils._is_sync_health_in_backoff(provider, now=now) is True
+
+    agent.active_version = v2
+    cleared_updates: list[dict] = []
+
+    def _fake_update(_pid, build_health):
+        updated = build_health(dict(provider.poll_state["sync_health"]))
+        cleared_updates.append(updated)
+        return updated
+
+    monkeypatch.setattr(provider_utils, "_update_sync_health", _fake_update)
+
+    assert provider_utils._is_sync_health_in_backoff(provider, now=now) is False
+    assert len(cleared_updates) == 1
+    assert cleared_updates[0]["next_retry_at"] is None
+    assert cleared_updates[0]["consecutive_failures"] == 0
