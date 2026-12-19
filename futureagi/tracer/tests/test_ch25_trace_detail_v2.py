@@ -976,8 +976,15 @@ class TestV2TenantGate:
             "ev_leaf_overflow": "throw",
             "ev_timeout_overflow": "throw",
             "ev_timeout_leaf_overflow": "throw",
+            "ev_set_overflow": "throw",
+            "ev_group_by_overflow": "throw",
+            "ev_result_overflow": "throw",
+            "ev_distinct_overflow": "throw",
             "ev_final": 0,
             "ev_table_filters": "{}",
+            "ev_limit": 0,
+            "ev_offset": 0,
+            "ev_result_filter": "",
         }
         analytics = _SequenceAnalytics([[identity, deleted], [span], [], [probe]])
         with ExitStack() as stack:
