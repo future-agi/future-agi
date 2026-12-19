@@ -1,4 +1,5 @@
 import copy
+import hashlib
 import json
 import random
 import re
@@ -25,6 +26,7 @@ from tracer.services.observability_providers import (
     ObservabilityService,
     RetellConfigurationError,
     RetellCursorRejected,
+    VapiConfigurationError,
 )
 from tracer.services.simulation_visibility import (
     RESOURCE_MARK_KEY,
@@ -72,6 +74,9 @@ RETELL_BEHIND_WARN = timedelta(minutes=20)
 RETELL_BEHIND_ERROR = timedelta(hours=6)
 RETELL_BACKOFF_BASE = timedelta(minutes=10)
 RETELL_BACKOFF_MAX = timedelta(hours=6)
+PROVIDER_ERROR_BACKOFF_THRESHOLD = 3
+PROVIDER_ERROR_BACKOFF_BASE = timedelta(minutes=10)
+PROVIDER_ERROR_BACKOFF_MAX = timedelta(hours=6)
 RETELL_MAX_BACKOFF_EXPONENT = 6
 RETELL_MAX_FAILED_RUNS = 3
 RETELL_MAX_WINDOW_RESTARTS = 3
@@ -263,27 +268,52 @@ def fetch_logs_for_provider(
                 reason="not_found",
             )
         return None
+    if scheduled and _is_sync_health_in_backoff(provider, now=timezone.now()):
+        logger.info(
+            "provider_poll_skipped_backoff",
+            provider_id=str(provider_id),
+            provider_type=provider.provider,
+        )
+        return None
+    provider.__dict__["_retell_backoff_skipped"] = False
+    provider.__dict__["_last_key_validation_error"] = None
     try:
         if provider.provider == ProviderChoices.RETELL:
-            return (
+            outcome = (
                 _poll_retell_provider(provider, deadline=deadline)
                 if scheduled
                 else _manual_retell_run(
                     provider, start_time=start_time, end_time=end_time
                 )
             )
-        # F1: the activity deadline only bounds Retell's own page loop; other
-        # providers' single-request polls ignore it.
-        return _poll_other_provider(provider, start_time=start_time, end_time=end_time)
+        else:
+            # F1: the activity deadline only bounds Retell's own page loop; other
+            # providers' single-request polls ignore it.
+            outcome = _poll_other_provider(
+                provider, start_time=start_time, end_time=end_time
+            )
+        key_error = getattr(provider, "_last_key_validation_error", None)
+        if isinstance(key_error, str) and key_error:
+            _record_provider_sync_error(provider, key_error)
+        elif getattr(provider, "_retell_backoff_skipped", False):
+            pass
+        elif outcome is not None:
+            _record_provider_sync_success(provider)
+        elif scheduled and provider.provider == ProviderChoices.RETELL:
+            _record_provider_sync_error(provider, "sync_failed")
+        return outcome
     except requests.HTTPError as exc:
         status = getattr(getattr(exc, "response", None), "status_code", None)
         if provider.provider == ProviderChoices.RETELL and status in (401, 403):
             if scheduled:
                 _record_retell_terminal_error(provider, "auth_failed")
+                _record_provider_sync_error(provider, "auth_failed")
             logger.error(
                 "retell_auth_failed", provider_id=str(provider_id), status_code=status
             )
         elif provider.provider != ProviderChoices.RETELL and status in (401, 403):
+            if scheduled:
+                _record_provider_sync_error(provider, "auth_failed")
             logger.error(
                 "authentication_failed_for_provider",
                 provider_type=provider.provider,
@@ -301,8 +331,18 @@ def fetch_logs_for_provider(
     except RetellConfigurationError as exc:
         if scheduled and provider.provider == ProviderChoices.RETELL:
             _record_retell_terminal_error(provider, "configuration_error")
+            _record_provider_sync_error(provider, "configuration_error")
         logger.error(
             "retell_configuration_error",
+            provider_id=str(provider_id),
+            error_type=type(exc).__name__,
+        )
+        return None
+    except VapiConfigurationError as exc:
+        if scheduled and "refused:" not in str(exc):
+            _record_provider_sync_error(provider, "configuration_error")
+        logger.error(
+            "vapi_configuration_error",
             provider_id=str(provider_id),
             error_type=type(exc).__name__,
         )
@@ -355,6 +395,166 @@ def _record_retell_terminal_error(provider, reason: str) -> None:
         return
     state["last_terminal_error"] = reason
     _write_retell_state(provider.id, state)
+
+
+def _read_sync_health(provider) -> dict[str, Any]:
+    raw = provider.poll_state if isinstance(provider.poll_state, dict) else {}
+    health = raw.get("sync_health")
+    return copy.deepcopy(health) if isinstance(health, dict) else {}
+
+
+def _update_sync_health(provider_id, build_health) -> dict[str, Any] | None:
+    rows = ObservabilityProvider.all_objects.using("default").filter(id=provider_id)
+    for _attempt in range(RETELL_CHECKPOINT_WRITE_ATTEMPTS):
+        row = rows.values_list("poll_state").first()
+        if row is None:
+            logger.error(
+                "provider_sync_health_write_skipped", provider_id=str(provider_id)
+            )
+            return None
+        (observed,) = row
+        root = observed if isinstance(observed, dict) else {}
+        existing = root.get("sync_health")
+        current_health = copy.deepcopy(existing) if isinstance(existing, dict) else {}
+        updated: dict[str, Any] = dict(build_health(current_health))
+        merged = {**root, "sync_health": updated}
+        if rows.filter(poll_state=observed).update(poll_state=merged):
+            return updated
+
+    logger.warning("provider_sync_health_write_conflict", provider_id=str(provider_id))
+    return None
+
+
+def _write_sync_health(provider_id, sync_health: dict[str, Any]) -> bool:
+    return _update_sync_health(provider_id, lambda _current: sync_health) is not None
+
+
+def _credential_fingerprint(provider) -> str:
+    agent = ObservabilityService._get_agent_definition(provider)
+    if agent is None:
+        material = {
+            "agent_id": None,
+            "provider": getattr(provider, "provider", None),
+            "metadata": getattr(provider, "metadata", None),
+        }
+    else:
+        updated_at = getattr(agent, "updated_at", None)
+        material = {
+            "agent_id": str(getattr(agent, "id", "")),
+            "api_key": getattr(agent, "api_key", None),
+            "agent_provider": getattr(agent, "provider", None),
+            "deleted": bool(getattr(agent, "deleted", False)),
+            "updated_at": (
+                updated_at.isoformat()
+                if updated_at is not None and hasattr(updated_at, "isoformat")
+                else ""
+            ),
+            "metadata": getattr(provider, "metadata", None),
+        }
+    encoded = json.dumps(material, sort_keys=True, default=str).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()[:16]
+
+
+def _is_sync_health_in_backoff(provider, *, now: datetime | None = None) -> bool:
+    health = _read_sync_health(provider)
+    next_retry_raw = health.get("next_retry_at")
+    if not isinstance(next_retry_raw, str) or not next_retry_raw:
+        return False
+    try:
+        next_retry = datetime.fromisoformat(next_retry_raw)
+    except ValueError:
+        return False
+    if next_retry.tzinfo is None:
+        next_retry = next_retry.replace(tzinfo=UTC)
+    current = now if now is not None else timezone.now()
+    if current >= next_retry:
+        return False
+    stored_fp = health.get("credential_fingerprint")
+    if isinstance(stored_fp, str) and stored_fp:
+        current_fp = _credential_fingerprint(provider)
+        if current_fp != stored_fp:
+
+            def _clear(existing: dict[str, Any]) -> dict[str, Any]:
+                return {
+                    **existing,
+                    "consecutive_failures": 0,
+                    "next_retry_at": None,
+                    "credential_fingerprint": current_fp,
+                }
+
+            persisted = _update_sync_health(provider.id, _clear)
+            updated = persisted if persisted is not None else _clear(health)
+            raw = provider.poll_state if isinstance(provider.poll_state, dict) else {}
+            provider.poll_state = {**raw, "sync_health": updated}
+            return False
+    return True
+
+
+def _record_provider_sync_error(
+    provider, error_code: str, *, now: datetime | None = None
+) -> dict[str, Any]:
+    current = now if now is not None else timezone.now()
+    fingerprint = _credential_fingerprint(provider)
+
+    def _build_error(health: dict[str, Any]) -> dict[str, Any]:
+        previous_failures = health.get("consecutive_failures")
+        consecutive = (
+            previous_failures if isinstance(previous_failures, int) else 0
+        ) + 1
+        next_retry_at: str | None = None
+        if consecutive >= PROVIDER_ERROR_BACKOFF_THRESHOLD:
+            exponent = min(
+                consecutive - PROVIDER_ERROR_BACKOFF_THRESHOLD,
+                RETELL_MAX_BACKOFF_EXPONENT,
+            )
+            delay = min(
+                PROVIDER_ERROR_BACKOFF_BASE * (2**exponent),
+                PROVIDER_ERROR_BACKOFF_MAX,
+            )
+            next_retry_at = (current + delay).isoformat()
+        return {
+            "status": "error",
+            "last_error_code": error_code,
+            "last_error_at": current.isoformat(),
+            "last_success_at": health.get("last_success_at"),
+            "consecutive_failures": consecutive,
+            "next_retry_at": next_retry_at,
+            "credential_fingerprint": fingerprint,
+        }
+
+    persisted = _update_sync_health(provider.id, _build_error)
+    updated = (
+        persisted
+        if persisted is not None
+        else _build_error(_read_sync_health(provider))
+    )
+    raw = provider.poll_state if isinstance(provider.poll_state, dict) else {}
+    provider.poll_state = {**raw, "sync_health": updated}
+    return updated
+
+
+def _record_provider_sync_success(
+    provider, *, now: datetime | None = None
+) -> dict[str, Any]:
+    current = now if now is not None else timezone.now()
+    fingerprint = _credential_fingerprint(provider)
+
+    def _build_success(_health: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "status": "ok",
+            "last_error_code": None,
+            "last_error_at": None,
+            "last_success_at": current.isoformat(),
+            "consecutive_failures": 0,
+            "next_retry_at": None,
+            "credential_fingerprint": fingerprint,
+        }
+
+    persisted = _update_sync_health(provider.id, _build_success)
+    updated = persisted if persisted is not None else _build_success({})
+    raw = provider.poll_state if isinstance(provider.poll_state, dict) else {}
+    provider.poll_state = {**raw, "sync_health": updated}
+    return updated
 
 
 def _advance_watermark(provider_id, new: datetime) -> int:  # monotonic
@@ -560,6 +760,7 @@ def _poll_retell_provider(
         backoff_until = None
     if backoff_until is not None and backoff_until > now:
         _log_backoff(provider_id, state)
+        provider.__dict__["_retell_backoff_skipped"] = True
         return StoreOutcome(0, 0, 0)
 
     if not state.get(
