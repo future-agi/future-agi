@@ -288,7 +288,7 @@ def _is_unmeasured_completed_verify(run: HostedHarnessJob) -> bool:
     if run.state != HostedHarnessJob.State.COMPLETED:
         return False
     result = verify_result(run)
-    return result["total"] > 0 and (result["passed"] + result["failed"]) == 0
+    return bool(result["total"] > 0 and (result["passed"] + result["failed"]) == 0)
 
 
 def start_verify(
