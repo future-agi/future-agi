@@ -87,11 +87,19 @@ export default function TopicAlertView({
   const label = own
     ? alertMeasureLabel(lead.measure) || measureLabel
     : measureLabel;
-  const nowValue = own
-    ? Number.isFinite(lead?.last_value)
-      ? lead.last_value
-      : undefined
-    : now;
+  // An alert on the resolution rate reads it over the page's own window,
+  // as the alert editor does (resolved of the topic's sessions), not the
+  // monitor's last check, which covers another span.
+  const resolved = topic.outcomes?.resolved;
+  const pageRate =
+    Number.isFinite(resolved) && topic.sessions > 0
+      ? resolved / topic.sessions
+      : undefined;
+  let nowValue = now;
+  if (own && lead.measure === "resolution_rate" && pageRate !== undefined)
+    nowValue = pageRate;
+  else if (own)
+    nowValue = Number.isFinite(lead?.last_value) ? lead.last_value : undefined;
   const when = alerts
     .map((alert) =>
       alertWhen(

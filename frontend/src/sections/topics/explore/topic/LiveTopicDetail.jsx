@@ -206,6 +206,18 @@ function whyLabel(lens, metrics) {
 const MARKER_ID =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+// Whether the topic's saved explanation is about this release: its cause
+// names the release, or it is the only release the chart draws.
+function savedIsAbout(saved, item, markers) {
+  if (!saved?.explanation_id || !item) return false;
+  const label = item.name ?? "";
+  const name = String(label).trim().toLowerCase();
+  const cause = String(saved.cause ?? "").toLowerCase();
+  if (name && cause.includes(name)) return true;
+  const drawn = (markers ?? []).filter((marker) => marker?.attributed);
+  return drawn.length === 1 && drawn[0].id === item.id;
+}
+
 const dayKey = (value) => {
   const at = Date.parse(value);
   return Number.isFinite(at) ? new Date(at).toISOString().slice(0, 10) : null;
@@ -871,6 +883,10 @@ function ScopedTopic({
   // topic's move, when there is one.
   const openRelease = (item) => {
     if (!why.on || cohort) return null;
+    // The explanation already saved for this release opens as it is: a
+    // second one would only repeat it.
+    if (whyHref && savedIsAbout(topic.why, item, data.markers))
+      return () => navigate(whyHref, { state: whyState });
     const body = MARKER_ID.test(String(item?.id ?? ""))
       ? releaseCompareRequest({
           projectId,

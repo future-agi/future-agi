@@ -1037,6 +1037,41 @@ def test_with_no_suggestion_the_top_attribute_still_shows(
     assert [c["prop"]["key"] for c in calls.split] == ["prompt_version"]
 
 
+def test_a_falls_short_topic_falls_back_when_its_suggestions_give_no_card(
+    observe_project, config, monkeypatch
+):
+    """Which groups on a falls-short topic: a suggested attribute with too
+    many values to draw gives no card, so the first system attribute with
+    two values or more is drawn instead, as on every other topic."""
+    failed = make_topic(observe_project, "Hung up early", lens="short")
+    add_facts(
+        observe_project,
+        failed,
+        60,
+        attrs=lambda i: {
+            "caller_id": f"c{i}",
+            "prompt_version": "v2.4" if i % 2 else "v2.3",
+        },
+    )
+    module, _calls = fake_split(str(failed.id))
+    module.suggest = lambda project, **kwargs: [
+        {
+            "key": "caller_id",
+            "label": "Caller",
+            "type": "attribute",
+            "value_type": "string",
+        }
+    ]
+    monkeypatch.setattr(
+        topic_detail, "_optional", lambda name: module if name == "split" else None
+    )
+
+    cards = read(observe_project, failed)["concentration"]
+
+    assert [c["property"]["key"] for c in cards] == ["prompt_version"]
+    assert cards[0]["kind"] == "incidence"
+
+
 def test_the_cards_read_the_topics_units_once_and_say_the_same(
     observe_project, config, monkeypatch
 ):

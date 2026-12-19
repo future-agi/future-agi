@@ -32,7 +32,7 @@ OTHER = "other"
 # The groupings: a failing part named after a group of one is not an
 # attribute.
 LENS_KEYS = frozenset({"want", "short", "feel", "did"})
-OUTCOMES =("resolved", "partial", "escalated", "unresolved", "unclear")
+OUTCOMES = ("resolved", "partial", "escalated", "unresolved", "unclear")
 BAD = frozenset({"unresolved", "escalated"})
 BAD_LABEL = "Unresolved or Escalated"
 OUTCOME_LABEL = {

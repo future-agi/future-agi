@@ -662,7 +662,13 @@ describe("the status line", () => {
     setup({
       entry: `/?view=map&cohort=${cohort}`,
       liveCohorts,
-      config: { coverage: { sessions_sorted: 55300 } },
+      config: {
+        coverage: { sessions_sorted: 55300 },
+        lenses: [
+          { id: "want", name: "What users want" },
+          { id: "did", name: "What the AI did", map_only: true },
+        ],
+      },
     });
     await waitFor(
       () => expect(status()).toHaveTextContent(/^758 of 55\.3k sessions$/),
