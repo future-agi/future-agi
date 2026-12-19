@@ -1348,8 +1348,9 @@ describe("live topic changes", () => {
       op: "hide",
       topic_ids: ["t1"],
     });
+    // topic.js:875-881: where to find it again.
     expect(enqueueSnackbar).toHaveBeenCalledWith(
-      'Hid "Refund status". Its sessions still count in the totals.',
+      'Hid "Refund status". Its sessions still count in the totals. Find it again under Edit topics.',
       expect.objectContaining({ variant: "success" }),
     );
     clickUndo();

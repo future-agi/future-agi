@@ -361,10 +361,17 @@ class TopicEditItemSerializer(serializers.Serializer):
     taxonomy_version = serializers.IntegerField(allow_null=True)
 
 
+class TopicHiddenItemSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    name = serializers.CharField()
+
+
 class TopicEditsSerializer(serializers.Serializer):
     # The lens's newest taxonomy version; 0 before the first.
     version = serializers.IntegerField()
     edits = TopicEditItemSerializer(many=True)
+    # The lens's hidden topics, by name, so Edit topics can show them again.
+    hidden = TopicHiddenItemSerializer(many=True, required=False)
 
 
 class TopicEditsResponseSerializer(serializers.Serializer):

@@ -600,6 +600,7 @@ function ScopedTopic({
     ...range,
     measure,
     compare,
+    lens,
   });
   const data = query.data;
   const topic = data?.topic;
@@ -1109,7 +1110,7 @@ function ScopedTopic({
         });
       case "hide":
         return edit(body, {
-          message: `Hid "${topic.name}". Its ${units} still count in the totals.`,
+          message: `Hid "${topic.name}". Its ${units} still count in the totals. Find it again under Edit topics.`,
           onDone: () => navigate(back),
           onUndone: () => navigate(path(topicId)),
         });

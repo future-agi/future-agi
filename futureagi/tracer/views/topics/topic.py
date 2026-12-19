@@ -73,6 +73,10 @@ class _TopicReadView(TopicsLicenseRequired, APIView):
         topic = Topic.objects.filter(project=project, id=topic_id).first()
         if topic is None:
             raise _Refused(self._gm.not_found("Topic not found"))
+        # A page whose address names another lens: not found, at once.
+        lens = str(data.get("lens") or "").strip()
+        if lens and topic.lens != lens:
+            raise _Refused(self._gm.not_found("Topic not found"))
         return project, config, topic
 
     def _measure(self, project, topic, data) -> str:

@@ -288,6 +288,13 @@ export default function EditTopics({
     unselect([topic.id]);
     edit({ op: "hide", topic_ids: [topic.id] }, hiddenText(topic, units.many));
   };
+  // A hidden topic is found again here (topic.js:875-881).
+  const hiddenTopics = history.data?.hidden ?? [];
+  const showHidden = (hidden) =>
+    edit(
+      { op: "unhide", topic_ids: [hidden.id] },
+      `“${hidden.name}” is back in the Topics list.`,
+    );
   const merge = (sources, target) =>
     edit(
       {
@@ -645,6 +652,43 @@ export default function EditTopics({
             })}
           </Box>
         </Box>
+        {hiddenTopics.length > 0 && (
+          <Box component="section" aria-label="Hidden topics" sx={{ mt: 2 }}>
+            <Typography variant="s1" fontWeight={500} sx={{ mb: 0.5 }}>
+              Hidden
+            </Typography>
+            <Typography variant="s3" color="text.secondary">
+              {`Their ${units.many} still count in the totals, under Other.`}
+            </Typography>
+            <Stack sx={{ mt: 1 }}>
+              {hiddenTopics.map((hidden) => (
+                <Stack
+                  key={hidden.id}
+                  direction="row"
+                  alignItems="center"
+                  gap={1}
+                  sx={{ py: 0.5 }}
+                >
+                  <Typography
+                    variant="s1"
+                    sx={{ flex: 1, minWidth: 0 }}
+                    noWrap
+                  >
+                    {hidden.name}
+                  </Typography>
+                  <Button
+                    size="small"
+                    color="inherit"
+                    aria-label={`Show ${hidden.name}`}
+                    onClick={() => showHidden(hidden)}
+                  >
+                    Show it
+                  </Button>
+                </Stack>
+              ))}
+            </Stack>
+          </Box>
+        )}
       </Box>
       <Menu
         anchorEl={menu?.anchor ?? null}

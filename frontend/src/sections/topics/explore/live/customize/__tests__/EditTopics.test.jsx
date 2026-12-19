@@ -103,6 +103,21 @@ describe("Edit topics", () => {
     expect(screen.queryByRole("checkbox", { name: "Select Other" })).toBeNull();
   });
 
+  // topic.js:875-881: a hidden topic is found again here, with Show it.
+  it("lists the hidden topics and shows one again", () => {
+    h.history.data = {
+      version: 3,
+      edits: [],
+      hidden: [{ id: "h1", name: "Gift cards" }],
+    };
+    setup();
+    const hidden = screen.getByRole("region", { name: "Hidden topics" });
+    expect(hidden).toHaveTextContent("Gift cards");
+    fireEvent.click(screen.getByRole("button", { name: "Show Gift cards" }));
+    expect(lastEdit().body).toEqual({ op: "unhide", topic_ids: ["h1"] });
+    expect(lastEdit().message).toBe("“Gift cards” is back in the Topics list.");
+  });
+
   it("renames in place: Enter saves, Esc cancels", async () => {
     setup();
     fireEvent.click(screen.getByRole("button", { name: "Rename Refunds" }));
