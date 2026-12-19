@@ -665,6 +665,8 @@ class TestGetSecretKeysRowContent:
             "can_switch",
             "expires_at",
             "is_expired",
+            "scope",
+            "retired_at",
         }
 
 

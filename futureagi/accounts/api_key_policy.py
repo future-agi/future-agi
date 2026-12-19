@@ -51,20 +51,35 @@ class APIKeyRetired(AuthenticationFailed):
     create_url = PERSONAL_KEY_CREATE_URL
 
 
-def is_retired_key(row: OrgApiKey) -> bool:
+# Surfaces that never admit legacy organization-level keys even during the
+# upgrade grace window (before ENFORCE_ORG_KEY_RETIREMENT=true).
+_STRICT_RETIREMENT_PATH_PREFIXES = ("/omega-hub/",)
+
+
+def _request_requires_retired_org_key_refusal(request) -> bool:
+    if request is None:
+        return False
+    path = getattr(request, "path", "") or ""
+    return path.startswith(_STRICT_RETIREMENT_PATH_PREFIXES)
+
+
+def is_retired_key(row: OrgApiKey, *, request=None) -> bool:
     """Return True if the key was explicitly retired or falls under enforced retirement."""
     if getattr(row, "retired_at", None) is not None or bool(
         getattr(row, "retired_reason", "")
     ):
         return True
     if row.type in RETIRED_KEY_TYPES:
-        return org_key_retirement_enforced()
+        if org_key_retirement_enforced():
+            return True
+        if row.type != "ingest" and _request_requires_retired_org_key_refusal(request):
+            return True
     return False
 
 
-def reject_if_retired(row: OrgApiKey) -> None:
+def reject_if_retired(row: OrgApiKey, *, request=None) -> None:
     """Raise APIKeyRetired after secret verification when a key is retired."""
-    if is_retired_key(row):
+    if is_retired_key(row, request=request):
         raise APIKeyRetired()
 
 
@@ -114,7 +129,13 @@ def admit_api_key(
     coding_agent_request: object | None = None,
 ):
     """Require a live person, org membership, and when pinned, workspace membership."""
-    if row is None or row.deleted or not row.enabled or is_retired_key(row):
+    if (
+        row is None
+        or row.deleted
+        or not row.enabled
+        or is_retired_key(row)
+        or row.type in RETIRED_KEY_TYPES
+    ):
         raise AuthenticationFailed("Invalid API key or secret key")
     coding_agent = row.type == "coding_agent"
     if coding_agent:
@@ -182,7 +203,9 @@ def authenticate_api_key(
         raise AuthenticationFailed("Invalid API key or secret key") from exc
 
     reject_if_expired(row)
-    reject_if_retired(row)
+    reject_if_retired(row, request=request)
+    if row.type in RETIRED_KEY_TYPES:
+        raise APIKeyRetired()
     user, membership = admit_api_key(
         row,
         workspace_unavailable_on_write=workspace_unavailable_on_write,

@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError, connections, transaction
 from django.test import override_settings
 from rest_framework.test import APIRequestFactory
 
@@ -343,3 +343,43 @@ class TestServiceGrantsAndEnvelopes:
             with pytest.raises(console_run_signer.SignRefused) as exc_info:
                 console_run_signer.sign_console_run(sign_req, now=now)
             assert exc_info.value.status == 401
+
+    def test_durable_nonce_store_prunes_expired_nonces_via_orm(self, monkeypatch):
+        from accounts.models.envelope_nonce import EnvelopeNonce
+        from accounts.services import envelope_store as envelope_store_mod
+
+        store = DurableNonceStore()
+        now = 1_700_000_000
+        expired_id = f"exp-{uuid.uuid4().hex[:10]}"
+        fresh_id = f"fresh-{uuid.uuid4().hex[:10]}"
+        trigger_id = f"trig-{uuid.uuid4().hex[:10]}"
+
+        # Seed one expired (older than now - 300) and one fresh nonce without pruning
+        monkeypatch.setattr(envelope_store_mod.secrets, "randbelow", lambda _n: 1)
+        assert (
+            store.consume("fa-eval", expired_id, now - 1000, now - 500, now - 600)
+            is True
+        )
+        assert store.consume("fa-eval", fresh_id, now, now + 600, now) is True
+
+        # Trigger probabilistic cleanup deterministically via randbelow == 0
+        monkeypatch.setattr(envelope_store_mod.secrets, "randbelow", lambda _n: 0)
+        assert store.consume("fa-eval", trigger_id, now, now + 600, now) is True
+
+        conn = connections["default"].copy(alias="envelope_nonce_verify")
+        try:
+            conn.ensure_connection()
+            conn.set_autocommit(True)
+            with conn.cursor() as cursor:
+                cursor.execute(
+                    "SELECT id FROM accounts_envelope_nonce WHERE aud = %s AND id = ANY(%s)",
+                    ["fa-eval", [expired_id, fresh_id, trigger_id]],
+                )
+                remaining = {row[0] for row in cursor.fetchall()}
+                assert expired_id not in remaining
+                assert fresh_id in remaining
+                assert trigger_id in remaining
+                store._prune_expired(conn, cursor, now + 10_000)
+        finally:
+            conn.close()
+        assert EnvelopeNonce._meta.db_table == "accounts_envelope_nonce"
