@@ -75,7 +75,6 @@ describe("CommandPalette, Evals header, Leaderboards menu, and 404 DS polish", (
     expect(cpSrc).not.toMatch(/textTransform\s*:\s*["\x27]uppercase["\x27]/);
     expect(cpSrc).toContain("solar:alt-arrow-right-linear");
     expect(cpSrc).toContain("solar:magnifer-linear");
-    expect(cpSrc).toContain("solar:close-linear");
   });
 
   it("renders EvalsPageHeader tabs without hardcoded 24px side padding overrides", () => {

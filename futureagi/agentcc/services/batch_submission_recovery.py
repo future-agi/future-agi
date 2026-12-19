@@ -6,10 +6,7 @@ from datetime import timedelta
 from django.db.models import F
 from django.utils import timezone
 
-try:
-    from accounts.models.service_grant import BatchSubmissionIntent
-except ImportError:
-    from agentcc._compat.external import BatchSubmissionIntent
+from accounts.models.service_grant import BatchSubmissionIntent
 from agentcc.models import AgentccBatchJob
 from agentcc.services.gateway_client import GatewayClientError
 from tfc.routers import primary_required
@@ -59,7 +56,12 @@ def recover_submissions(client, *, limit=10, deadline=None):
         ).update(
             attempts=F("attempts") + 1, next_attempt_at=now + timedelta(seconds=30)
         )
-        job = AgentccBatchJob.objects.filter(pk=intent.grant.batch_ref).first()
+        batch_ref = intent.grant.batch_ref
+        job = (
+            AgentccBatchJob.objects.filter(pk=batch_ref).first()
+            if batch_ref is not None
+            else None
+        )
         if job is None:
             continue
         # A concurrent successful submit or recovery may already have linked it.

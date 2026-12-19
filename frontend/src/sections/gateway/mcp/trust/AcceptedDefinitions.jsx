@@ -59,6 +59,7 @@ export default function AcceptedDefinitions({ rows, pins, disabled, onPin }) {
           </Box>
           <Box>
             <Button
+              variant="outlined"
               disabled={
                 disabled ||
                 pins[`${row.server_id}/${row.tool}`] === row.revision ||

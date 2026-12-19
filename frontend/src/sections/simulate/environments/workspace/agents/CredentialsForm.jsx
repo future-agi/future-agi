@@ -232,7 +232,7 @@ export default function CredentialsForm({
       </Stack>
       {extras && (
         <>
-          <Button
+          <Button variant="outlined"
             size="small"
             color="inherit"
             onClick={() => setRows((current) => [...current, newRow()])}
@@ -256,7 +256,7 @@ export default function CredentialsForm({
                 <Typography sx={{ typography: "s3", fontFamily: MONO }}>
                   {file.name}
                 </Typography>
-                <Button
+                <Button variant="outlined"
                   size="small"
                   color="inherit"
                   onClick={() => setFile(null)}

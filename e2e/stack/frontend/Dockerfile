@@ -1,7 +1,7 @@
 # Test-only asset fixture; the product bundle is copied without modification.
 ARG BASE_TAG=e2e-local
 FROM futureagi/frontend:${BASE_TAG} AS product
-FROM node:22-alpine AS assets
+FROM mirror.gcr.io/library/node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400 AS assets
 WORKDIR /fixture
 COPY e2e/stack/frontend/rewrite-index.mjs ./rewrite-index.mjs
 COPY --from=product /usr/share/nginx/html/index.html ./index.html

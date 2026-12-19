@@ -2091,17 +2091,30 @@ class HarnessScenarioListQuerySerializer(serializers.Serializer):
     )
 
     def get_fields(self):
-        """Add each scenario field the list filters on, as FIELD and FIELD_not; repeated values OR."""
-        from simulate.services.harness_scenarios import FIELDS
+        """Add each scenario field the list filters on, as FIELD and FIELD_not, a text field's
+        FIELD__contains, FIELD__not_contains and FIELD__starts_with, and the tag filter;
+        repeated values OR."""
+        from simulate.services.harness_scenario_tags import FILTER_FIELD as TAGS
+        from simulate.services.harness_scenarios import _TEXT_MATCHES, FIELDS
 
         fields = super().get_fields()
+        keys = [(TAGS, "Tag", "is"), (f"{TAGS}_not", "Tag", "is not")]
         for one in FIELDS:
-            for key, verb in ((one["value"], "is"), (f"{one['value']}_not", "is not")):
-                fields[key] = serializers.ListField(
-                    child=serializers.CharField(allow_blank=True),
-                    required=False,
-                    help_text=f"Only scenarios whose {one['label']} {verb} one of these values.",
-                )
+            keys += [
+                (one["value"], one["label"], "is"),
+                (f"{one['value']}_not", one["label"], "is not"),
+            ]
+            if one["type"] == "string":
+                keys += [
+                    (f"{one['value']}__{op}", one["label"], op.replace("_", " "))
+                    for op in _TEXT_MATCHES
+                ]
+        for key, label, verb in keys:
+            fields[key] = serializers.ListField(
+                child=serializers.CharField(allow_blank=True),
+                required=False,
+                help_text=f"Only scenarios whose {label} {verb} one of these values.",
+            )
         return fields
 
 

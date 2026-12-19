@@ -252,7 +252,11 @@ OffNoticeTab.propTypes = {
 };
 
 const MCPManagementSection = () => {
-  const { gatewayId, hosted: gatewayHosted, deploymentModeConfirmed } = useGatewayContext();
+  const {
+    gatewayId,
+    hosted: gatewayHosted,
+    deploymentModeConfirmed,
+  } = useGatewayContext();
   const { currentOrganizationId } = useOrganization();
   // Drafts and answers live only in this mounted session, never in URLs or
   // browser storage. A different organization or gateway starts a new session.
@@ -266,7 +270,11 @@ const MCPManagementSection = () => {
   );
 };
 
-const MCPManagementSession = ({ gatewayId, gatewayHosted, deploymentModeConfirmed }) => {
+const MCPManagementSession = ({
+  gatewayId,
+  gatewayHosted,
+  deploymentModeConfirmed,
+}) => {
   const { tab: pathSlug } = useParams();
   const [searchParams] = useSearchParams();
   const fromConnector = Boolean(

@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -29,6 +30,7 @@ func TestTelemetryDropsHandlerRequiresAdminAuthAndReportsDrops(t *testing.T) {
 		},
 	}
 	s.SetTelemetryDropSources(func() int64 { return 17 })
+	s.SetOTelDropSource(func() int64 { return 29 })
 
 	// Unauthenticated request must be refused.
 	reqNoAuth := httptest.NewRequest(http.MethodGet, "/-/telemetry-drops", nil)
@@ -52,6 +54,54 @@ func TestTelemetryDropsHandlerRequiresAdminAuthAndReportsDrops(t *testing.T) {
 	}
 	if got := body["log_flusher_dropped_records"]; got != 17 {
 		t.Fatalf("log_flusher_dropped_records = %d, want 17", got)
+	}
+	if got := body["otel_spans_dropped"]; got != 29 {
+		t.Fatalf("otel_spans_dropped = %d, want 29", got)
+	}
+}
+
+func TestTelemetryDropsReportsZeroOTelDropsWhenUnwired(t *testing.T) {
+	t.Setenv("AGENTCC_ADMIN_TOKEN", "test-admin-token")
+	s := &Server{
+		cfg: &config.Config{
+			Admin: config.AdminConfig{Token: "test-admin-token"},
+		},
+	}
+	req := httptest.NewRequest(http.MethodGet, "/-/telemetry-drops", nil)
+	req.Header.Set("Authorization", "Bearer test-admin-token")
+	rec := httptest.NewRecorder()
+	s.telemetryDropsHandler(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	var body map[string]int64
+	if err := json.NewDecoder(rec.Body).Decode(&body); err != nil {
+		t.Fatalf("decode body: %v", err)
+	}
+	got, ok := body["otel_spans_dropped"]
+	if !ok || got != 0 {
+		t.Fatalf("otel_spans_dropped = %d (present=%t), want 0 and present", got, ok)
+	}
+}
+
+func TestOTelSpansDroppedCounterRenders(t *testing.T) {
+	r := metrics.NewRegistry()
+	var dropped int64 = 5
+	r.RegisterCounterFunc(
+		"agentcc_otel_spans_dropped_total",
+		"Total OTel trace spans dropped by the gateway exporter",
+		func() int64 { return dropped },
+	)
+	out := r.Render()
+	if !strings.Contains(out, "# TYPE agentcc_otel_spans_dropped_total counter") {
+		t.Fatalf("metric type line missing:\n%s", out)
+	}
+	if !strings.Contains(out, "agentcc_otel_spans_dropped_total 5\n") {
+		t.Fatalf("metric sample missing:\n%s", out)
+	}
+	dropped = 9
+	if out = r.Render(); !strings.Contains(out, "agentcc_otel_spans_dropped_total 9\n") {
+		t.Fatalf("metric is not read at scrape time:\n%s", out)
 	}
 }
 

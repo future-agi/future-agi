@@ -1,3 +1,4 @@
+/* eslint-disable react/prop-types */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "src/utils/test-utils";

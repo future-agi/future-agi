@@ -586,6 +586,11 @@ class ReleasePromotionWorkflowWiringTests(unittest.TestCase):
         self.assertIn("update-manifest", bump_needs)
         bump_if = " ".join(str(bump["if"]).split())
         self.assertIn("needs.update-manifest.result == 'success'", bump_if)
+        self.assertIn(
+            "!contains(needs.guard.outputs.components, '\"update-manifest\"')",
+            bump_if,
+        )
+        self.assertIn("needs.update-manifest.result == 'skipped'", bump_if)
         self.assertNotIn("continue-on-error", bump)
 
         bump_steps = bump["steps"]
@@ -623,7 +628,97 @@ class ReleasePromotionWorkflowWiringTests(unittest.TestCase):
         self.assertIn(
             "verify_release_update_manifest.py", docs_steps[docs_verify_idx]["run"]
         )
+        self.assertNotIn("continue-on-error", docs)
         self.assertNotIn("continue-on-error", docs_steps[docs_verify_idx])
+
+    def test_bump_deployment_if_never_bypasses_failed_update_manifest_on_dispatch(
+        self,
+    ) -> None:
+        doc = load_yaml(WORKFLOWS / "release-images.yml")
+        expr = " ".join(str(doc["jobs"]["bump-deployment"]["if"]).split())
+
+        def eval_bump_if(
+            *,
+            event_name: str,
+            components: str,
+            update_manifest: str,
+            dispatch_ee: str = "success",
+            simulation_runner: str = "success",
+        ) -> bool:
+            python_expr = (
+                expr.replace("always()", "True")
+                .replace("needs.guard.result", "'success'")
+                .replace("needs.backend_tests.result", "'success'")
+                .replace("needs.release-worker.result", "'success'")
+                .replace("needs.update-manifest.result", repr(update_manifest))
+                .replace("needs.dispatch-ee.result", repr(dispatch_ee))
+                .replace("needs.simulation-runner.result", repr(simulation_runner))
+                .replace("github.event_name", repr(event_name))
+                .replace(
+                    "!contains(needs.guard.outputs.components, '\"update-manifest\"')",
+                    repr('"update-manifest"' not in components),
+                )
+                .replace("&&", " and ")
+                .replace("||", " or ")
+            )
+            return bool(eval(python_expr, {"__builtins__": {}}, {}))
+
+        # Tag push requires update-manifest == success.
+        self.assertTrue(
+            eval_bump_if(
+                event_name="push",
+                components='["bump","update-manifest"]',
+                update_manifest="success",
+            )
+        )
+        for bad in ("failure", "cancelled", "skipped"):
+            self.assertFalse(
+                eval_bump_if(
+                    event_name="push",
+                    components='["bump","update-manifest"]',
+                    update_manifest=bad,
+                ),
+                f"push with update-manifest={bad} must be blocked",
+            )
+
+        # workflow_dispatch selecting update-manifest MUST fail closed on failure/cancel/skip.
+        for bad in ("failure", "cancelled", "skipped"):
+            self.assertFalse(
+                eval_bump_if(
+                    event_name="workflow_dispatch",
+                    components='["bump","update-manifest"]',
+                    update_manifest=bad,
+                ),
+                f"workflow_dispatch with update-manifest={bad} must be blocked",
+            )
+        self.assertTrue(
+            eval_bump_if(
+                event_name="workflow_dispatch",
+                components='["bump","update-manifest"]',
+                update_manifest="success",
+            )
+        )
+
+        # Single-component workflow_dispatch (components=bump only, update-manifest skipped)
+        # is allowed into the job where verify_release_update_manifest.py gates promotion.
+        self.assertTrue(
+            eval_bump_if(
+                event_name="workflow_dispatch",
+                components='["bump"]',
+                update_manifest="skipped",
+                dispatch_ee="skipped",
+                simulation_runner="skipped",
+            )
+        )
+        self.assertFalse(
+            eval_bump_if(
+                event_name="workflow_dispatch",
+                components='["bump"]',
+                update_manifest="failure",
+                dispatch_ee="skipped",
+                simulation_runner="skipped",
+            )
+        )
 
     def test_release_update_manifest_verifies_live_assets_after_upload(self) -> None:
         doc = load_yaml(WORKFLOWS / "release-update-manifest.yml")

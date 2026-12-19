@@ -400,7 +400,7 @@ export default function EscalationSettingsDialog({
           {query.isError && (
             <Alert
               severity="error"
-              action={<Button onClick={() => query.refetch()}>Retry</Button>}
+              action={<Button variant="outlined" onClick={() => query.refetch()}>Retry</Button>}
             >
               Could not load escalation settings.
             </Alert>
@@ -423,7 +423,7 @@ export default function EscalationSettingsDialog({
                   sx={{ mb: 1.75 }}
                   action={
                     saveError === "conflict" ? (
-                      <Button
+                      <Button variant="outlined"
                         size="small"
                         onClick={reload}
                         sx={{ whiteSpace: "nowrap" }}
@@ -629,7 +629,7 @@ export default function EscalationSettingsDialog({
           }}
         >
           {ready && scopedData.can_edit && (
-            <Button
+            <Button variant="outlined"
               size="small"
               color="inherit"
               disabled={!editable || atDefaults}

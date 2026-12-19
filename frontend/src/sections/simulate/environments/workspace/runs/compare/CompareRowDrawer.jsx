@@ -123,7 +123,7 @@ function CallColumn({
           </Box>
         )}
         {task && (
-          <Button
+          <Button variant="outlined"
             size="small"
             onClick={() => onOpenCall(task, run)}
             sx={{ ml: run.isBaseline || sideNote ? 0 : "auto", flexShrink: 0 }}

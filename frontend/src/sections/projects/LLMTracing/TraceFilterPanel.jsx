@@ -4383,7 +4383,7 @@ function ValuePicker({
           display: "flex",
           alignItems: "center",
           gap: 0.5,
-          flexWrap: "wrap",
+          flexWrap: "nowrap",
           minHeight: 28,
           minWidth: 0,
           flex: "1 1 180px",
@@ -4480,8 +4480,9 @@ function ValuePicker({
                   }}
                   deleteIcon={<Iconify icon="solar:close-linear" width={12} />}
                   sx={{
-                    maxWidth: 70,
+                    minWidth: 0,
                     "& .MuiChip-label": { px: 0.5 },
+                    "& .MuiChip-deleteIcon": { flexShrink: 0 },
                   }}
                 />
               </OverflowTooltip>
@@ -4489,7 +4490,9 @@ function ValuePicker({
           })
         )}
         {!singleSelect && selectedValues.length > 3 && (
-          <Typography sx={{ fontSize: 12, color: "text.disabled" }}>
+          <Typography
+            sx={{ fontSize: 12, color: "text.disabled", flexShrink: 0 }}
+          >
             +{selectedValues.length - 3}
           </Typography>
         )}
@@ -5451,6 +5454,7 @@ function FilterRow({
         minWidth: 0,
         flexWrap: "wrap",
         mb: rowHasInvalidNumeric || rowHasInvalidMap ? 1.5 : 0,
+        "& .MuiInputBase-sizeSmall": { minHeight: 28 },
       }}
     >
       <Button

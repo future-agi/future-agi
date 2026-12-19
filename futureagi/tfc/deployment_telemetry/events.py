@@ -242,6 +242,19 @@ def _background_flush() -> None:
         for _ in range(10):
             if flush_events() == 0:
                 break
+        close_old_connections()
+        try:
+            from tfc.deployment_telemetry.sender import (
+                maybe_trigger_fallback_heartbeat,
+            )
+
+            maybe_trigger_fallback_heartbeat()
+        except Exception:
+            logger.debug(
+                "deployment_telemetry_heartbeat_fallback_hook_failed", exc_info=True
+            )
+        finally:
+            close_old_connections()
     finally:
         with _flush_thread_lock:
             _flush_thread = None

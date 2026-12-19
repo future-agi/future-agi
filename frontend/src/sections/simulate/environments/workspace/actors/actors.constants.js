@@ -1,5 +1,9 @@
 import { ACTOR_CHANNEL_LABELS } from "src/components/VoiceDetailDrawerV2/constants";
 
+// A name that opens with "The" reads mid-sentence with a lower-case article.
+const midSentence = (name) => name.replace(/^The /, "the ");
+const those = (n) => (n === 1 ? "that scenario" : "those scenarios");
+
 // Every copy string on the Actors tab, so nothing is inlined in the JSX.
 export const ACTORS_COPY = {
   scenarioActions: {
@@ -68,6 +72,14 @@ export const ACTORS_COPY = {
     callerTaskOnly: "Has the scenario's task",
     notSet: "Not set",
     removeTitle: (name) => `Remove ${name}?`,
+    inScenarios: {
+      lead: (name) => `${name} is in `,
+      count: (n) => `${n} scenario${n === 1 ? "" : "s"}`,
+      remove: (name, n) => `Take ${midSentence(name)} out of ${those(n)} first.`,
+      rejoin: (name, n) =>
+        `Take ${midSentence(name)} out of ${those(n)} before changing how they join.`,
+      tipTitle: (name) => `Scenarios with ${midSentence(name)}`,
+    },
     removeBody: "They leave the draft. Saved versions keep them.",
     loading: "Loading the actors…",
     loadFailedTitle: "Couldn't load the actors",

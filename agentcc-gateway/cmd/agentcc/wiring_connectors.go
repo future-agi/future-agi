@@ -25,6 +25,7 @@ func initConnectors(d *wiringDeps) error {
 		return err
 	}
 	d.connectorCatalog = catalogparts.FromManifest(cat.Records)
+	d.connectorManifest = cat.Records
 	slog.Info("connector catalog loaded", "source", cat.Source, "apps", len(cat.Records.Apps))
 	d.afterServer(func() error {
 		if d.server != nil {

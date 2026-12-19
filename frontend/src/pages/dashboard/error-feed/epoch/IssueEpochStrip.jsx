@@ -29,7 +29,7 @@ function StopJob({ jobId }) {
   return (
     <Button
       size="small"
-      variant="text"
+      variant="outlined"
       disabled={stop.isPending}
       onClick={() =>
         stop.mutate(undefined, {

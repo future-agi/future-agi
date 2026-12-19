@@ -1,6 +1,6 @@
 import React from "react";
 import PropTypes from "prop-types";
-import { Typography, Stack, Button, Link } from "@mui/material";
+import { Typography, Stack, Link } from "@mui/material";
 import { useNavigate } from "react-router-dom";
 import Iconify from "src/components/iconify";
 import Section from "src/components/section";
@@ -117,9 +117,10 @@ const GettingStartedCard = ({ completionState, onDismiss }) => {
                 {step.label}
               </Typography>
               {!done && step.cta && (
-                <Button
-                  size="small"
-                  variant="text"
+                <Link
+                  component="button"
+                  type="button"
+                  underline="always"
                   onClick={() => {
                     if (step.href) {
                       window.open(step.href, "_blank", "noopener");
@@ -127,13 +128,19 @@ const GettingStartedCard = ({ completionState, onDismiss }) => {
                       navigate(step.path);
                     }
                   }}
-                  endIcon={
-                    <Iconify icon="solar:arrow-right-linear" width={16} />
-                  }
-                  sx={{ whiteSpace: "nowrap" }}
+                  sx={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 0.5,
+                    fontSize: 12,
+                    whiteSpace: "nowrap",
+                  }}
                 >
                   {step.cta}
-                </Button>
+                  {step.href && (
+                    <Iconify icon="solar:arrow-right-up-linear" width={14} />
+                  )}
+                </Link>
               )}
             </Stack>
           );

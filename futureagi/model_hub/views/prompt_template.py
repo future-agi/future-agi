@@ -165,6 +165,10 @@ from model_hub.utils.function_eval_params import (
     normalize_eval_runtime_config,
     params_with_defaults_for_response,
 )
+from model_hub.utils.prompt_config import (
+    canonical_template_format,
+    resolve_prompt_template_format,
+)
 from model_hub.utils.run_prompt_errors import RunPromptValidationError
 from model_hub.utils.utils import (
     get_model_mode,
@@ -560,7 +564,7 @@ def replace_variables(
     """
     from model_hub.views.run_prompt import TEMPLATE_FORMAT_JINJA2, render_template
 
-    use_jinja = template_format in ("jinja", "jinja2")
+    use_jinja = canonical_template_format(template_format) == TEMPLATE_FORMAT_JINJA2
 
     if use_jinja:
         # Parse JSON strings into native types so Jinja2 can iterate/access them.
@@ -2452,9 +2456,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                         prompt_messages,
                         variable_combination,
                         model_name,
-                        template_format=config.get("configuration", {}).get(
-                            "template_format"
-                        ),
+                        template_format=resolve_prompt_template_format(config),
                     )
                     messages_with_replacement = remove_empty_text_from_messages(
                         messages_with_replacement
@@ -2495,6 +2497,8 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                         ),
                         ws_manager=ws_manager,
                         workspace_id=workspace.id if workspace else None,
+                        run_id=str(execution.id) if execution else None,
+                        source="prompt_playground",
                     )
 
                     # Get the response and value info
@@ -3788,7 +3792,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 config.get("messages"),
                 variable_combination,
                 model_name=config.get("configuration", {}).get("model"),
-                template_format=config.get("configuration", {}).get("template_format"),
+                template_format=resolve_prompt_template_format(config),
             )
             response = (
                 execution.output[i]

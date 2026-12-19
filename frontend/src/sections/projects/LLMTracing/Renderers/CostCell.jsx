@@ -72,6 +72,9 @@ BreakdownTooltip.propTypes = {
   totalCost: PropTypes.number,
 };
 
+const UNKNOWN_PRICE_TITLE =
+  "Price unknown for this model. This usage is unpriced, not free.";
+
 const CostCell = ({ value, data }) => {
   const totalCost = value ?? data?.cost;
   if (data?._captureCoverage?.coverage_unknown) {
@@ -85,6 +88,39 @@ const CostCell = ({ value, data }) => {
   // Token shares do not establish a billed component price. Unknown stays unknown.
   const inputCost = data?.input_cost;
   const outputCost = data?.output_cost;
+
+  // The list API reports price availability apart from the amount. Only that
+  // signal marks a price unknown: a $0 amount is known free usage.
+  const priceUnknown =
+    data?.cost_status === "unknown" || data?.price_known === false;
+
+  if (!isMoneyValue(totalCost) && priceUnknown) {
+    return (
+      <Tooltip
+        enterTouchDelay={0}
+        classes={{ tooltip: "ds-hovercard" }}
+        title={UNKNOWN_PRICE_TITLE}
+        arrow
+        placement="bottom"
+      >
+        <Typography
+          variant="body2"
+          data-testid="cost-cell-unknown-price"
+          sx={{
+            fontSize: 12,
+            color: "text.secondary",
+            fontStyle: "italic",
+            px: 1.5,
+            width: "100%",
+            textAlign: "right",
+            whiteSpace: "nowrap",
+          }}
+        >
+          Unknown
+        </Typography>
+      </Tooltip>
+    );
+  }
 
   if (!isMoneyValue(totalCost)) {
     return (

@@ -69,11 +69,9 @@ describe("TagsAndSuitesDrawer", () => {
 
     await user.click(screen.getByRole("tab", { name: "Tags (2)" }));
     expect(screen.getByRole("dialog", { name: "Tags" })).toBeInTheDocument();
+    expect(screen.getByText("Tags — describe and filter")).toBeInTheDocument();
     expect(
-      screen.getByText("Tags — describe and filter"),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText(/tags never decide what runs/i),
+      screen.getByText(/they never decide what runs/i),
     ).toBeInTheDocument();
   });
 

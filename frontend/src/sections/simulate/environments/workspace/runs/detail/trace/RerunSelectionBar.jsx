@@ -293,7 +293,7 @@ export default function RerunSelectionBar({
                   : `Re-run ${plural(scenarios, "scenario")}`}
             </Typography>
             {failed && (
-              <Button size="small" onClick={readSelection} sx={{ minWidth: 0 }}>
+              <Button variant="outlined" size="small" onClick={readSelection} sx={{ minWidth: 0 }}>
                 Try again
               </Button>
             )}

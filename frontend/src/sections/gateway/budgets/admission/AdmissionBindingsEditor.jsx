@@ -110,7 +110,12 @@ export default function AdmissionBindingsEditor({
             "This organization's keys could not be read, so the keys that would be refused cannot be listed. Add bindings by key ID."}
         </Typography>
         {state !== "loading" && (
-          <Button size="small" onClick={onReloadKeys} disabled={busy}>
+          <Button
+            variant="outlined"
+            size="small"
+            onClick={onReloadKeys}
+            disabled={busy}
+          >
             Reload keys
           </Button>
         )}
@@ -200,6 +205,7 @@ export default function AdmissionBindingsEditor({
                 {nameOf(key.id)}
               </Typography>
               <Button
+                variant="outlined"
                 size="small"
                 aria-label={`Bind ${nameOf(key.id)}`}
                 onClick={() => bindKey(key.id)}

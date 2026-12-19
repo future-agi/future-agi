@@ -90,6 +90,12 @@ def test_agentcc_gateway_actions_have_request_contracts():
         ("POST", "/agentcc/gateways/{id}/remove-budget/"): (
             "GatewayBudgetRemoveRequest"
         ),
+        ("POST", "/agentcc/gateways/{id}/update-alert-channel/"): (
+            "GatewayAlertChannelUpdateRequest"
+        ),
+        ("POST", "/agentcc/gateways/{id}/test-alert-channel/"): (
+            "GatewayAlertChannelTestRequest"
+        ),
         ("POST", "/agentcc/gateways/{id}/submit-batch/"): ("GatewayBatchSubmitRequest"),
         ("POST", "/agentcc/gateways/{id}/cancel-batch/"): "GatewayBatchRequest",
         ("POST", "/agentcc/gateways/{id}/update-mcp-server/"): (
@@ -122,6 +128,12 @@ def test_agentcc_gateway_and_webhook_endpoints_have_response_contracts():
         ("GET", "/agentcc/gateways/{id}/mcp-status/"): ("GatewayMCPStatusResponse"),
         ("POST", "/agentcc/gateways/{id}/update-mcp-server/"): (
             "GatewayMCPServerUpdateResponse"
+        ),
+        ("POST", "/agentcc/gateways/{id}/update-alert-channel/"): (
+            "GatewayMutationResponse"
+        ),
+        ("POST", "/agentcc/gateways/{id}/test-alert-channel/"): (
+            "GatewayAlertChannelTestResponse"
         ),
         ("GET", "/agentcc/guardrail-configs/pii-entities/"): ("PIIEntitiesResponse"),
         ("GET", "/agentcc/guardrail-configs/topics/"): "TopicCategoriesResponse",

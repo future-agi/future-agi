@@ -128,6 +128,13 @@ describe("SettingsPanel — environment variables (§11, read-only)", () => {
     renderPanel();
     // Two secrets are masked; the two config values show in clear.
     expect(screen.getAllByText("••••••••••••")).toHaveLength(2);
+    // Only config values can be copied.
+    expect(
+      screen.getByRole("button", { name: "Copy agent_name" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Copy DEEPGRAM_API_KEY" }),
+    ).toBeNull();
     // No reveal / add / delete / version affordances.
     expect(screen.queryByRole("button", { name: /^Add$/ })).toBeNull();
     expect(screen.queryByRole("button", { name: /New version/ })).toBeNull();

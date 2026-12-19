@@ -3,11 +3,15 @@ import hmac
 import json
 import time
 import uuid
-from typing import cast
+from collections.abc import Iterable
+from datetime import UTC, datetime
+from typing import NotRequired, TypedDict, cast
 
 import structlog
 from django.conf import settings
 from django.core.cache import cache
+
+from accounts.services.handoff_exchange import binder_digest, binder_matches_digest
 
 logger = structlog.get_logger(__name__)
 
@@ -98,12 +102,38 @@ def log_challenge_outcome(
         logger.info("2fa_challenge_event", **fields)
 
 
-def create_challenge(user, available_methods):
+class SamlChallengeAttempt(TypedDict):
+    """The SAML login a challenge completes; its org, IdP and generation stay
+    on the ``SamlLoginAttempt`` row, which the SAML minter re-checks."""
+
+    attempt_id: str
+    not_on_or_after: datetime | None
+
+
+class TwoFactorChallenge(TypedDict):
+    user_id: str
+    email: str
+    methods: list[str]
+    attempts: int
+    created_at: float
+    saml: NotRequired[SamlChallengeAttempt]
+    binder_digest: NotRequired[str]
+
+
+def create_challenge(
+    user,
+    available_methods,
+    *,
+    saml_attempt: SamlChallengeAttempt | None = None,
+    binder: str | None = None,
+) -> str:
     """Create a 2FA challenge token in Redis.
-    Returns the challenge ID (UUID string).
+    Returns the challenge ID (UUID string). ``saml_attempt`` makes a passed
+    challenge mint the SAML-scoped credential; ``binder`` binds the challenge
+    to the browser that holds it (only its digest is stored).
     """
     challenge_id = str(uuid.uuid4())
-    challenge_data = {
+    challenge_data: dict[str, object] = {
         "user_id": str(user.id),
         "email": getattr(user, "email", ""),
         "methods": available_methods,
@@ -113,6 +143,14 @@ def create_challenge(user, available_methods):
         "attempts": 0,
         "created_at": time.time(),
     }
+    if saml_attempt is not None:
+        deadline = saml_attempt["not_on_or_after"]
+        challenge_data["saml"] = {
+            "attempt_id": str(saml_attempt["attempt_id"]),
+            "not_on_or_after": None if deadline is None else deadline.timestamp(),
+        }
+    if binder is not None:
+        challenge_data["binder_digest"] = binder_digest(binder)
     cache.set(
         f"2fa_challenge:{challenge_id}",
         json.dumps(challenge_data),
@@ -122,12 +160,45 @@ def create_challenge(user, available_methods):
     return challenge_id
 
 
-def validate_challenge(challenge_id, count_attempt=True):
+class _MalformedChallenge(Exception):
+    pass
+
+
+def _read_record(data: dict) -> TwoFactorChallenge:
+    """Turn the stored record into its typed form; the stored SAML deadline
+    (epoch seconds) becomes an aware datetime here only."""
+    record = cast(TwoFactorChallenge, dict(data))
+    if "saml" in data:
+        saml = data["saml"]
+        if not isinstance(saml, dict) or not isinstance(saml.get("attempt_id"), str):
+            raise _MalformedChallenge
+        deadline = saml.get("not_on_or_after")
+        if deadline is not None and not isinstance(deadline, (int, float)):
+            raise _MalformedChallenge
+        record["saml"] = {
+            "attempt_id": saml["attempt_id"],
+            "not_on_or_after": (
+                None if deadline is None else datetime.fromtimestamp(deadline, tz=UTC)
+            ),
+        }
+    return record
+
+
+def validate_challenge(
+    challenge_id,
+    count_attempt=True,
+    *,
+    binders: Iterable[str] = (),
+    check_binding: bool = True,
+) -> TwoFactorChallenge | None:
     """Retrieve and validate a challenge token from Redis.
-    Returns the challenge data dict if valid, None if expired/missing/exhausted.
+    Returns the challenge record if valid, None if expired/missing/exhausted.
     If count_attempt is True, counts one attempt against the challenge and
     against its account's limits. If count_attempt is False, only checks
     validity without counting (read-only).
+    A challenge bound to a browser is refused, before any attempt is counted,
+    unless one of ``binders`` matches it. Only a caller that mints nothing may
+    pass ``check_binding=False``.
     """
     cache_key = f"2fa_challenge:{challenge_id}"
     raw = cache.get(cache_key)
@@ -144,11 +215,28 @@ def validate_challenge(challenge_id, count_attempt=True):
             log_challenge_outcome("expired", data.get("user_id"))
         return None
 
+    try:
+        record = _read_record(data)
+    except _MalformedChallenge:
+        cache.delete(cache_key)
+        log_challenge_outcome("expired", data.get("user_id"))
+        return None
+
+    # A token without its browser's cookie spends none of the challenge's or
+    # the account's attempts.
+    if (
+        check_binding
+        and "binder_digest" in data
+        and not binder_matches_digest(data["binder_digest"], tuple(binders))
+    ):
+        log_challenge_outcome("browser_unbound", data.get("user_id"))
+        return None
+
     if not count_attempt:
         if cache.get(_attempts_key(challenge_id), 0) >= MAX_ATTEMPTS:
             cache.delete(cache_key)
             return None
-        return data
+        return record
 
     # The attempt is counted before it is checked, so concurrent attempts
     # cannot all pass on the same earlier count.
@@ -169,7 +257,7 @@ def validate_challenge(challenge_id, count_attempt=True):
             log_challenge_outcome("rate_limited", user_id)
             return None
 
-    return data
+    return record
 
 
 def clear_account_limits(user):

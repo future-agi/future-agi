@@ -346,7 +346,7 @@ export default function GuardrailTestTab({
             <Alert
               severity="warning"
               action={
-                <Button
+                <Button variant="outlined"
                   size="small"
                   color="inherit"
                   disabled={providers.isFetching}
