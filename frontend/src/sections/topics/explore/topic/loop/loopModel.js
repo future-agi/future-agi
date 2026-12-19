@@ -173,6 +173,18 @@ const PASSES = " It passes when: ";
 export const defaultPassesWhen = (topic) =>
   String(topic?.root_cause?.fix ?? "").trim() || "The request is resolved.";
 
+// The longest "Passes when" a link may seed, in characters.
+const SEEDED_MAX = 300;
+
+/**
+ * "Passes when" as a link seeds it (`?passes=`, from an explanation's
+ * Create eval), trimmed and cut to SEEDED_MAX; "" without one.
+ */
+export function seededPassesWhen(params) {
+  const seed = String(params?.get?.("passes") ?? "").trim();
+  return seed.slice(0, SEEDED_MAX);
+}
+
 /** The yes/no question the eval asks of each session. */
 export const evalQuestion = (name, passesWhen) =>
   `${evalPrefix(name)}${PASSES}${String(passesWhen ?? "").trim()}`;

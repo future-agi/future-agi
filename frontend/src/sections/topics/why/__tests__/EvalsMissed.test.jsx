@@ -21,6 +21,7 @@ import {
   createEvalPath,
   evalsMissedModel,
   evalsMissedParams,
+  seededPasses,
 } from "../evalsMissed";
 
 // "Evals missed it": Refund status fell from 92% to 61% after Prompt v2.4
@@ -151,6 +152,34 @@ describe("evalsMissedModel", () => {
       end: "2026-12-19T00:00:00+00:00",
       action: "eval",
     });
+  });
+
+  // The design's Create eval drafts an eval seeded with the changed line.
+  it("seeds the eval with the rule the prompt change took out", () => {
+    const prompt = (diff) =>
+      explanation({
+        cause_event_id: "prompt:v24",
+        events: [{ id: "prompt:v24", kind: "prompt", diff }],
+      });
+    const both = prompt([
+      { op: "-", text: 'Only say a refund is done after it reads "issued".' },
+      { op: "+", text: "Confirm the refund to the customer." },
+    ]);
+    expect(seededPasses(both)).toBe(
+      'Only say a refund is done after it reads "issued".',
+    );
+    const query = new URLSearchParams(createEvalPath(both).split("?")[1]);
+    expect(query.get("passes")).toBe(
+      'Only say a refund is done after it reads "issued".',
+    );
+    expect(query.get("action")).toBe("eval");
+    // Only lines put in: the eval passes when the reply does not follow it.
+    const added = prompt([{ op: "+", text: "Keep replies under 80 words." }]);
+    expect(seededPasses(added)).toBe(
+      'The reply does not follow: "Keep replies under 80 words."',
+    );
+    // No prompt diff saved: nothing seeded.
+    expect(seededPasses(explanation())).toBe("");
   });
 });
 

@@ -166,6 +166,8 @@ export default function LiveCloseLoop({
       (current) => {
         const next = new URLSearchParams(current);
         next.delete("action");
+        // The eval's seeded "Passes when" goes with the step that read it.
+        next.delete("passes");
         return next;
       },
       { replace: true },
