@@ -149,10 +149,13 @@ export default function NewGroupingDrawer({
   onClose,
 }) {
   const units = unitWords(config);
-  const [pick, setPick] = useState(null);
+  // The first pick is chosen when the drawer opens; its preview runs only
+  // once asked for (a preview reads a sample).
+  const first = GROUPING_PICKS[0];
+  const [pick, setPick] = useState(first.id);
   const [own, setOwn] = useState(false);
-  const [question, setQuestion] = useState("");
-  const [name, setName] = useState("");
+  const [question, setQuestion] = useState(first.question);
+  const [name, setName] = useState(first.name);
   const [mode, setMode] = useState("auto");
   const [chips, setChips] = useState([]);
   const [previewId, setPreviewId] = useState(null);
@@ -273,9 +276,19 @@ export default function NewGroupingDrawer({
     );
   else if (!previewId)
     shown = (
-      <Typography variant="s1" color="text.secondary">
-        Preview the groups on a sample before you create it.
-      </Typography>
+      <Stack direction="row" alignItems="center" gap={1.5}>
+        <Button
+          size="small"
+          variant="outlined"
+          color="inherit"
+          onClick={() => runPreview()}
+        >
+          Preview
+        </Button>
+        <Typography variant="s1" color="text.secondary">
+          {`See the groups on a sample of ${PREVIEW_SAMPLE} ${units.many} before you create it.`}
+        </Typography>
+      </Stack>
     );
   else
     shown = (
@@ -408,6 +421,15 @@ export default function NewGroupingDrawer({
                   width={14}
                 />
                 <span>{item.name}</span>
+                {item.meta && (
+                  <Typography
+                    component="span"
+                    variant="s3"
+                    color="text.secondary"
+                  >
+                    {`· ${item.meta}`}
+                  </Typography>
+                )}
               </ButtonBase>
             ))}
           </Box>

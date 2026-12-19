@@ -168,6 +168,33 @@ describe("Setting Topics up", () => {
     });
   });
 
+  // A Turn on the managed models refused went back off: the page says why
+  // and turns it on with Basic reading.
+  it("says why the last Turn on went back off, and offers Basic", async () => {
+    setup(true, {
+      ...CONFIG,
+      status: "off",
+      reading_mode: "model",
+      paused_reason: "no_model",
+    });
+    await waitFor(() => expect(h.start).toHaveBeenCalled());
+    expect(
+      screen.getByText(/AI-assisted reading needs Future AGI's managed models/),
+    ).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Turn on with Basic" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Next: preview topics" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Next: turn on" }));
+    expect(screen.getByRole("radio", { name: "Basic" })).toBeChecked();
+    fireEvent.click(screen.getByRole("button", { name: "Turn on" }));
+    await waitFor(() => expect(h.enable).toHaveBeenCalled());
+    expect(h.save).toHaveBeenCalledWith({
+      project_id: "p1",
+      reading_mode: "basic",
+    });
+  });
+
   it("says when the sample could not be read, with a retry, and still explains Topics", async () => {
     h.preview = { data: { status: "failed" } };
     setup();

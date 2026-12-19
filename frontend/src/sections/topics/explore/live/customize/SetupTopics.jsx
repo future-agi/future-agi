@@ -44,6 +44,14 @@ import { setupFound, setupWeek } from "./setupModel";
 
 const SAMPLE = 500;
 const panelSx = { border: 1, borderColor: "divider", borderRadius: "8px" };
+// Why the last Turn on went back off (the config's paused_reason), as the
+// setup page says it.
+const FAILED_STARTS = {
+  no_model:
+    "Couldn't turn on Topics: AI-assisted reading needs Future AGI's managed models, which this deployment can't use. Turn it on with Basic reading instead.",
+  start_failed:
+    "Topics couldn't finish turning on last time. Set it up again to retry.",
+};
 // What the "how it works" cards show when there is no sample to draw them
 // from (the preview failed or has not run): the design's own example.
 const outcomeOf = (resolved, unresolved) => ({
@@ -266,6 +274,8 @@ export default function SetupTopics({ projectId, config, canWrite }) {
   // Consent is asked once, when AI-assisted is newly picked.
   const needsConsent = mode === "model" && savedMode !== "model";
   const [error, setError] = useState("");
+  // The last Turn on went back off: why, until a new start clears it.
+  const lastFailure = FAILED_STARTS[config.paused_reason] ?? null;
   const start = useStartSetupPreview();
   const preview = useSetupPreview(previewId);
   const save = useSaveTopicsConfig();
@@ -380,6 +390,27 @@ export default function SetupTopics({ projectId, config, canWrite }) {
             What users want, where your AI falls short.
           </Typography>
         </Box>
+        {canWrite && config.status === "off" && lastFailure && (
+          <Alert
+            severity="warning"
+            action={
+              config.paused_reason === "no_model" ? (
+                <Button
+                  color="inherit"
+                  size="small"
+                  onClick={() => {
+                    setMode("basic");
+                    setStep(1);
+                  }}
+                >
+                  Turn on with Basic
+                </Button>
+              ) : undefined
+            }
+          >
+            {lastFailure}
+          </Alert>
+        )}
         {canWrite ? (
           <Stack direction="row" alignItems="center" flexWrap="wrap" gap={1.5}>
             <Button

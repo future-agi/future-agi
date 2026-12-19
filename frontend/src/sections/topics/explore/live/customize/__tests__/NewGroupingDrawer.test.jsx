@@ -70,13 +70,20 @@ beforeEach(() => {
 });
 
 describe("New grouping", () => {
-  it("asks for a pick before it previews or creates anything", () => {
+  // The design opens on its first pick; the preview reads a sample, so it
+  // runs only once asked for.
+  it("opens on the first pick and previews it only when asked", async () => {
     setup();
-    expect(screen.getByText("Pick a grouping to preview")).toBeVisible();
     expect(
-      screen.getByRole("button", { name: "Create grouping" }),
-    ).toBeDisabled();
+      screen.getByRole("button", { name: /Product area/ }),
+    ).toHaveAttribute("aria-pressed", "true");
     expect(h.start).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+    await waitFor(() => expect(h.start).toHaveBeenCalledTimes(1));
+    expect(h.start.mock.calls[0][0]).toMatchObject({
+      name: "Product area",
+      question: "Which product area is it about?",
+    });
   });
 
   it("previews a pick on a sample and creates it in Group by", async () => {
@@ -230,11 +237,12 @@ describe("lensModel", () => {
     expect(screen.getByText(failedText("Language"))).toBeVisible();
     expect(screen.getByRole("button", { name: "Settings" })).toBeVisible();
   });
-  it("offers the project's own attributes as picks", () => {
+  it("offers the project's own attributes as picks, with their values", () => {
     const picks = attributePicks({
       suggested: [
-        { key: "plan", label: "plan", type: "attribute" },
+        { key: "plan", label: "plan", type: "attribute", distinct: 4 },
         { key: "model", label: "Model", type: "system" },
+        { key: "ide", label: "IDE", type: "attribute" },
       ],
     });
     expect(picks).toEqual([
@@ -243,7 +251,16 @@ describe("lensModel", () => {
         name: "plan",
         question: "Which plan is it?",
         icon: "solar:tag-linear",
-        tip: "Suggested by your attribute “plan”",
+        meta: "4 values",
+        tip: "From your attribute “plan” · 4 values",
+      },
+      {
+        id: "attr:ide",
+        name: "IDE",
+        question: "Which IDE is it?",
+        icon: "solar:tag-linear",
+        meta: null,
+        tip: "From your attribute “IDE”",
       },
     ]);
   });

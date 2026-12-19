@@ -901,8 +901,10 @@ function ReadyDashboard({
   );
   const showHero = view === "bars" && !split && !topicQuery(query) && !editing;
   // Basic error counts already rank the attention cards from the overview,
-  // so the change read stays off there.
-  const changesOff = basic && measure === "error_share";
+  // so the change read stays off there; while the first 30 days are still
+  // sorting there is nothing to compare yet (the read answers 409).
+  const changesOff =
+    (basic && measure === "error_share") || config.status === "backfilling";
   // Read beside the overview, not after it: the cards join its rows by id.
   const changes = useLiveRead(
     "changes",
