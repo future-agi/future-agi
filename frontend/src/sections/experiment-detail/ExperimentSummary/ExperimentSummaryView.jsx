@@ -3,7 +3,11 @@ import PropTypes from "prop-types";
 import { Alert, Box, Button } from "@mui/material";
 import { useParams, useSearchParams } from "react-router-dom";
 import { LoadingScreen } from "src/components/loading-screen";
-import { useExperimentDetail } from "src/api/develop/runs";
+import {
+  shouldUseClassicSummaryFallback,
+  useExperimentDetail,
+} from "src/api/develop/runs";
+import ClassicExperimentSummary from "src/sections/experiment-detail-classic/ClassicExperimentSummary";
 import useDatasetColumnsLite from "src/sections/develop/useDatasetColumnsLite";
 import ExperimentAnalysisView from "./Analysis/ExperimentAnalysisView";
 import SummaryEvaluators from "./SummaryEvaluators";
@@ -101,6 +105,13 @@ const ExperimentSummaryView = () => {
         Experiment details could not be loaded. Retry to load the Summary.
       </Alert>
     );
+  }
+
+  // Wizard-created and pre-V2 snapshot-backed experiments write no canonical
+  // ExperimentRun rows; route their Summary to the classic V2 stats view so
+  // real variant and evaluation results render instead of an empty 0-run state.
+  if (shouldUseClassicSummaryFallback(experiment)) {
+    return <ClassicExperimentSummary />;
   }
 
   // The detail hook rejects unavailable or incomplete canonical run catalogs.

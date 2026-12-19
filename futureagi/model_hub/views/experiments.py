@@ -2520,29 +2520,35 @@ class ExperimentStatsV2View(APIView):
         responses={200: ExperimentStatsResponseSerializer, **MODEL_HUB_ERROR_RESPONSES}
     )
     def get(self, request, experiment_id):
-        organization = (
-            getattr(request, "organization", None) or request.user.organization
-        )
+        from model_hub.utils.workspace_scope import request_organization
+
+        organization = request_organization(request)
+        if organization is None:
+            return self._gm.not_found("Experiment not found")
         try:
-            experiment = ExperimentsTable.objects.prefetch_related(
-                "experiment_datasets",
-                "experiment_datasets__columns",
-                "user_eval_template_ids",
-                "dataset",
-                "snapshot_dataset",
-            ).get(id=experiment_id)
+            experiment = (
+                ExperimentsTable.objects.select_related(
+                    "column", "dataset", "snapshot_dataset"
+                )
+                .prefetch_related(
+                    "experiment_datasets",
+                    "experiment_datasets__columns",
+                    "user_eval_template_ids",
+                )
+                .get(
+                    id=experiment_id,
+                    dataset__organization=organization,
+                    dataset__deleted=False,
+                    deleted=False,
+                )
+            )
 
-            # Enforce organization isolation
-            if experiment.dataset.organization_id != organization.id:
-                return self._gm.not_found("Experiment not found")
-
-            if not experiment.snapshot_dataset_id:
+            snapshot_dataset = experiment.snapshot_dataset
+            if not experiment.snapshot_dataset_id or snapshot_dataset is None:
                 return self._gm.bad_request(
                     "This experiment has no snapshot dataset. "
                     "Use the v1 stats endpoint."
                 )
-
-            snapshot_dataset = experiment.snapshot_dataset
 
             # Initialize response structure
             column_config = []
@@ -2556,16 +2562,23 @@ class ExperimentStatsV2View(APIView):
             )
 
             # Resolve base column inside the snapshot dataset.
-            # experiment.column points to the original dataset column;
-            # its snapshot copy has source_id == str(original_col.id).
+            # Wizard-created V2 experiments point experiment.column directly to
+            # the snapshot copy; older experiments may point to the original
+            # dataset column whose snapshot copy has source_id == str(col.id).
             snapshot_columns = Column.objects.filter(
                 dataset=snapshot_dataset, deleted=False
             )
             base_column = None
             if experiment.column:
-                base_column = snapshot_columns.filter(
-                    source_id=str(experiment.column.id),
-                ).first()
+                if (
+                    experiment.column.dataset_id == snapshot_dataset.id
+                    and not experiment.column.deleted
+                ):
+                    base_column = experiment.column
+                else:
+                    base_column = snapshot_columns.filter(
+                        source_id=str(experiment.column.id),
+                    ).first()
 
             eval_metric_ids = (
                 experiment.user_eval_template_ids.filter(template__deleted=False)
@@ -2859,7 +2872,7 @@ class ExperimentStatsV2View(APIView):
             )
 
         except ExperimentsTable.DoesNotExist:
-            return self._gm.bad_request(get_error_message("EXPERIMENT_NOT_FOUND"))
+            return self._gm.not_found("Experiment not found")
         except Exception as e:
             logger.exception(f"Error in fetching v2 experiment stats: {str(e)}")
             return self._gm.bad_request(get_error_message("FAILED_TO_GET_EXP_DATA"))

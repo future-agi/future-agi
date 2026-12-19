@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import uuid
 from unittest.mock import patch
 
@@ -12,9 +13,10 @@ from accounts.models.organization import Organization
 from accounts.models.organization_membership import Level, OrganizationMembership
 from accounts.models.user import OrganizationRoles, User
 from accounts.models.workspace import Workspace, WorkspaceMembership
-from model_hub.models.choices import SourceChoices, StatusType
+from model_hub.models.choices import CellStatus, SourceChoices, StatusType
 from model_hub.models.dataset_versions import DatasetVersion
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
+from model_hub.models.evals_metric import EvalTemplate
 from model_hub.models.experiments import (
     ExperimentDatasetTable,
     ExperimentPromptConfig,
@@ -411,3 +413,266 @@ class TestExperimentV2DetailResultsProjection:
                 "status": 503,
                 "reason": "Catalog temporarily unavailable",
             }
+
+    def test_wizard_created_v2_experiment_empty_catalog_serves_classic_v2_stats(
+        self, auth_client, organization, workspace, user
+    ):
+        dataset, _version = _make_dataset_and_version(
+            organization, workspace, user, name_prefix="wizard"
+        )
+        base_col = Column.no_workspace_objects.create(
+            dataset=dataset,
+            name="baseline_output",
+            data_type="text",
+            source=SourceChoices.OTHERS.value,
+        )
+        source_row = Row.no_workspace_objects.filter(dataset=dataset).first()
+        assert source_row is not None
+        Cell.no_workspace_objects.create(
+            dataset=dataset,
+            row=source_row,
+            column=base_col,
+            value="baseline answer",
+            value_infos=json.dumps(
+                {
+                    "metadata": {
+                        "usage": {
+                            "prompt_tokens": 10,
+                            "completion_tokens": 5,
+                            "total_tokens": 15,
+                        },
+                        "response_time": 0.4,
+                    }
+                }
+            ),
+            status=CellStatus.PASS.value,
+        )
+
+        with workspace_context(workspace, organization=organization, user=user):
+            tpl = PromptTemplate.no_workspace_objects.create(
+                name=f"wizard-tpl-{uuid.uuid4().hex[:6]}",
+                organization=organization,
+                workspace=workspace,
+            )
+            ver = PromptVersion.no_workspace_objects.create(
+                original_template=tpl,
+                template_version="v1",
+                is_draft=False,
+                prompt_config_snapshot={
+                    "messages": [
+                        {
+                            "role": "user",
+                            "content": [{"type": "text", "text": "Summarize"}],
+                        }
+                    ],
+                    "configuration": {},
+                },
+                variable_names={},
+            )
+            eval_template = EvalTemplate.objects.create(
+                name=f"Accuracy-{uuid.uuid4().hex[:6]}",
+                organization=organization,
+                workspace=workspace,
+                criteria="Evaluate: {{output}}",
+                model="gpt-4",
+                config={"output": "score", "eval_type_id": "Contains"},
+            )
+
+        payload = {
+            "name": f"Wizard Summary Exp {uuid.uuid4().hex[:6]}",
+            "dataset_id": str(dataset.id),
+            "column_id": str(base_col.id),
+            "experiment_type": "llm",
+            "prompt_config": [
+                {
+                    "name": "Prompt A",
+                    "prompt_id": str(tpl.id),
+                    "prompt_version": str(ver.id),
+                    "model": "gpt-4o-mini",
+                    "model_params": {"temperature": 0.2},
+                    "configuration": {},
+                }
+            ],
+            "user_eval_metrics": [
+                {
+                    "name": "Accuracy",
+                    "template_id": str(eval_template.id),
+                    "config": {"mapping": {}},
+                }
+            ],
+        }
+
+        with patch(
+            "tfc.temporal.experiments.start_experiment_v2_workflow",
+            return_value="wf-wizard-1",
+        ):
+            create_resp = auth_client.post(
+                "/model-hub/experiments/v2/",
+                payload,
+                format="json",
+            )
+        assert create_resp.status_code == status.HTTP_200_OK, create_resp.content
+        created = create_resp.json()["result"]
+        exp_id = created["id"]
+
+        # Detail read returns snapshot_dataset_id + empty canonical run catalog
+        detail_resp = auth_client.get(f"/model-hub/experiments/v2/{exp_id}/")
+        assert detail_resp.status_code == status.HTTP_200_OK, detail_resp.content
+        detail = detail_resp.json()["result"]
+        assert detail["snapshot_dataset_id"] is not None
+        assert detail["runs"] == []
+        assert detail["runs_total"] == 0
+        assert detail["runs_has_more"] is False
+        assert detail["runs_next"] is None
+        assert detail["runs_availability"] == {
+            "available": True,
+            "status": 200,
+            "reason": None,
+        }
+
+        # Populate completed prompt output + eval score cells on the snapshot
+        experiment = ExperimentsTable.no_workspace_objects.select_related(
+            "snapshot_dataset", "column"
+        ).get(id=exp_id)
+        snapshot = experiment.snapshot_dataset
+        assert snapshot is not None
+        snap_row = Row.no_workspace_objects.filter(dataset=snapshot).first()
+        assert snap_row is not None
+        edt = ExperimentDatasetTable.no_workspace_objects.get(experiment=experiment)
+
+        prompt_col = edt.columns.filter(
+            source=SourceChoices.EXPERIMENT.value, deleted=False
+        ).first()
+        assert prompt_col is not None
+        Cell.no_workspace_objects.update_or_create(
+            dataset=snapshot,
+            row=snap_row,
+            column=prompt_col,
+            defaults={
+                "value": "candidate answer",
+                "value_infos": json.dumps(
+                    {
+                        "metadata": {
+                            "usage": {
+                                "prompt_tokens": 100,
+                                "completion_tokens": 50,
+                                "total_tokens": 150,
+                            },
+                            "response_time": 1.25,
+                        }
+                    }
+                ),
+                "status": CellStatus.PASS.value,
+            },
+        )
+
+        eval_metric = experiment.user_eval_template_ids.first()
+        assert eval_metric is not None
+        eval_col = (
+            Column.no_workspace_objects.filter(
+                dataset=snapshot,
+                source=SourceChoices.EXPERIMENT_EVALUATION.value,
+                source_id__startswith=str(edt.id),
+                deleted=False,
+            )
+            .exclude(name__endswith="-reason")
+            .first()
+        )
+        if eval_col is None:
+            eval_col = Column.no_workspace_objects.create(
+                dataset=snapshot,
+                name=f"Accuracy-{edt.name}",
+                data_type="text",
+                source=SourceChoices.EXPERIMENT_EVALUATION.value,
+                source_id=f"{edt.id}-sourceid-{eval_metric.id}",
+            )
+            edt.columns.add(eval_col)
+        Cell.no_workspace_objects.update_or_create(
+            dataset=snapshot,
+            row=snap_row,
+            column=eval_col,
+            defaults={
+                "value": "0.85",
+                "status": CellStatus.PASS.value,
+            },
+        )
+
+        stats_resp = auth_client.get(f"/model-hub/experiments/v2/{exp_id}/stats/")
+        assert stats_resp.status_code == status.HTTP_200_OK, stats_resp.content
+        stats_result = stats_resp.json()["result"]
+        table_data = stats_result["table_data"]
+        names = [row["experiment_dataset_name"] for row in table_data]
+
+        # Base column (already remapped into snapshot_dataset) AND variant row
+        assert "baseline_output" in names
+        assert edt.name in names
+
+        variant_row = next(
+            row for row in table_data if row["experiment_dataset_name"] == edt.name
+        )
+        assert variant_row["prompt_token"] == 100
+        assert variant_row["completion_token"] == 50
+        assert variant_row["total_token"] == 150
+        assert variant_row["average_response_time"] == 1.25
+        assert variant_row["Accuracy"] == pytest.approx(85.0)
+        assert any(col["name"] == "Accuracy" for col in stats_result["column_config"])
+
+    def test_v2_stats_enforces_tenancy_soft_delete_and_snapshot_requirement(
+        self, auth_client, organization, workspace, user
+    ):
+        dataset, _version = _make_dataset_and_version(
+            organization, workspace, user, name_prefix="stats-iso"
+        )
+        # Snapshot-less experiment returns 400 (matches v2 stats contract)
+        no_snap_exp = ExperimentsTable.no_workspace_objects.create(
+            name=f"no-snap-{uuid.uuid4().hex[:6]}",
+            dataset=dataset,
+            user=user,
+            status=StatusType.COMPLETED.value,
+        )
+        no_snap_resp = auth_client.get(
+            f"/model-hub/experiments/v2/{no_snap_exp.id}/stats/"
+        )
+        assert no_snap_resp.status_code == status.HTTP_400_BAD_REQUEST
+
+        # Soft-deleted experiment returns 404
+        exp, _snap = _make_experiment_with_snapshot(
+            dataset, user, name_prefix="stats-del"
+        )
+        ExperimentsTable.no_workspace_objects.filter(pk=exp.id).update(deleted=True)
+        del_resp = auth_client.get(f"/model-hub/experiments/v2/{exp.id}/stats/")
+        assert del_resp.status_code == status.HTTP_404_NOT_FOUND
+
+        # Foreign organization experiment returns 404
+        other_org = Organization.objects.create(
+            name=f"Stats Foreign Org {uuid.uuid4().hex[:6]}"
+        )
+        other_user = User.objects.create_user(
+            email=f"stats-foreign-{uuid.uuid4().hex[:8]}@example.com",
+            password="testpassword123",
+            name="Foreign User",
+            organization=other_org,
+        )
+        OrganizationMembership.objects.create(
+            user=other_user,
+            organization=other_org,
+            role=OrganizationRoles.ADMIN,
+            level=Level.ADMIN,
+            is_active=True,
+        )
+        other_ws = Workspace.objects.create(
+            name="Stats Foreign WS",
+            organization=other_org,
+            is_default=True,
+            created_by=other_user,
+        )
+        foreign_ds, _ = _make_dataset_and_version(
+            other_org, other_ws, other_user, name_prefix="stats-foreign"
+        )
+        foreign_exp, _ = _make_experiment_with_snapshot(
+            foreign_ds, other_user, name_prefix="stats-foreign-exp"
+        )
+        foreign_resp = auth_client.get(
+            f"/model-hub/experiments/v2/{foreign_exp.id}/stats/"
+        )
+        assert foreign_resp.status_code == status.HTTP_404_NOT_FOUND

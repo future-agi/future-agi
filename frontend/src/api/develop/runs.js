@@ -309,6 +309,12 @@ export function isEmptyInlineRunCatalog(detail) {
   );
 }
 
+export function shouldUseClassicSummaryFallback(detail) {
+  return (
+    isEmptyInlineRunCatalog(detail) && Boolean(detail?.snapshot_dataset_id)
+  );
+}
+
 /**
  * GET experiments/v2/{id}/ with every run of the experiment (`runs[]`,
  * canonical Run objects; more than one page is read through the dataset's
