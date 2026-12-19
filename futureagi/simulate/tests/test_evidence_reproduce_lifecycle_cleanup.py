@@ -29,9 +29,7 @@ def test_advance_reproduce_cancels_active_runs_when_import_deleted() -> None:
     qs_runs.filter.return_value = qs_runs
     qs_runs.select_related.return_value = [active_run]
 
-    import_model = SimpleNamespace(
-        Status=er.EvidenceImport.Status, no_workspace_objects=qs_import
-    )
+    import_model = SimpleNamespace(no_workspace_objects=qs_import)
     run_model = SimpleNamespace(no_workspace_objects=qs_runs)
 
     with (
@@ -64,9 +62,7 @@ def test_advance_reproduce_cancels_active_runs_when_no_drafted_cases_remain() ->
     qs_runs.filter.return_value = qs_runs
     qs_runs.select_related.return_value = [active_run]
 
-    import_model = SimpleNamespace(
-        Status=er.EvidenceImport.Status, no_workspace_objects=qs_import
-    )
+    import_model = SimpleNamespace(no_workspace_objects=qs_import)
     case_model = SimpleNamespace(
         Status=er.EvidenceImportCase.Status, no_workspace_objects=qs_cases
     )
@@ -119,9 +115,7 @@ def test_advance_reproduce_cancels_chunk_run_when_all_chunk_cases_left_drafted()
     qs_runs.select_related.return_value = qs_runs
     qs_runs.order_by.return_value = [orphaned_chunk]
 
-    import_model = SimpleNamespace(
-        Status=er.EvidenceImport.Status, no_workspace_objects=qs_import
-    )
+    import_model = SimpleNamespace(no_workspace_objects=qs_import)
     case_model = SimpleNamespace(
         Status=er.EvidenceImportCase.Status, no_workspace_objects=qs_cases
     )
@@ -178,9 +172,7 @@ def test_advance_reproduce_relaunches_canceled_chunk_when_rejected_case_restored
     qs_runs.select_related.return_value = qs_runs
     qs_runs.order_by.return_value = [canceled_chunk]
 
-    import_model = SimpleNamespace(
-        Status=er.EvidenceImport.Status, no_workspace_objects=qs_import
-    )
+    import_model = SimpleNamespace(no_workspace_objects=qs_import)
     case_model = SimpleNamespace(
         Status=er.EvidenceImportCase.Status, no_workspace_objects=qs_cases
     )
@@ -338,7 +330,13 @@ def test_evidence_import_clears_inflight_reproduction_on_all_case_transitions() 
         qs_filtered.update.assert_called_once_with(reproduction=None, updated_at=now)
 
     # 2. merge_cases
-    imp = SimpleNamespace(id="imp-1", pk="imp-1", environment_id="env-1", selection={})
+    imp = SimpleNamespace(
+        id="imp-1",
+        pk="imp-1",
+        environment_id="env-1",
+        selection={},
+        drafting_job_id=None,
+    )
     locked_cases = [SimpleNamespace(id="keep-1"), SimpleNamespace(id="drop-2")]
     qs_merge = MagicMock()
     qs_merge.filter.return_value = qs_merge
@@ -374,7 +372,7 @@ def test_evidence_import_clears_inflight_reproduction_on_all_case_transitions() 
         patch.object(ei.timezone, "now", return_value=now),
         patch.object(ei, "_clear_pending_reproduction") as clear_mock,
     ):
-        ei.discard_open_cases(imp, repeat_reads=ei.RepeatReads())
+        ei.discard_open_cases(imp, promotion_reads=ei.RepeatReads())
     clear_mock.assert_called_once_with(["open-1", "open-2"], now)
 
     # 4. discard_evidence_import (non-deleted branch with open cases)
@@ -387,13 +385,12 @@ def test_evidence_import_clears_inflight_reproduction_on_all_case_transitions() 
     qs_imp_disc.select_for_update.return_value = qs_imp_disc
     qs_imp_disc.filter.return_value = qs_imp_disc
     qs_imp_disc.first.return_value = imp
+    qs_imp_disc.get.return_value = imp
     with (
         patch.object(
             ei,
             "EvidenceImport",
-            SimpleNamespace(
-                Status=ei.EvidenceImport.Status, no_workspace_objects=qs_imp_disc
-            ),
+            SimpleNamespace(no_workspace_objects=qs_imp_disc),
         ),
         patch.object(
             ei,
@@ -407,7 +404,7 @@ def test_evidence_import_clears_inflight_reproduction_on_all_case_transitions() 
         patch.object(ei.timezone, "now", return_value=now),
         patch.object(ei, "_clear_pending_reproduction") as clear_mock,
     ):
-        deleted = ei.discard_evidence_import(imp, repeat_reads=ei.RepeatReads())
+        deleted = ei.discard_evidence_import(imp, promotion_reads=ei.RepeatReads())
     assert deleted is False
     clear_mock.assert_called_once_with(["disc-1"], now)
 
@@ -456,6 +453,6 @@ def test_evidence_import_clears_inflight_reproduction_on_all_case_transitions() 
         patch.object(ei, "_clear_pending_reproduction") as clear_mock,
     ):
         ei.reject_cases(
-            imp, ["rej-1"], reason="not relevant", repeat_reads=ei.RepeatReads()
+            imp, ["rej-1"], reason="not relevant", promotion_reads=ei.RepeatReads()
         )
     clear_mock.assert_called_once_with(["rej-1"], now)
