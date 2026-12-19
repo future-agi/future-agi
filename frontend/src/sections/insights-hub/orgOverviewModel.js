@@ -9,10 +9,14 @@ import { defaultMeasureId } from "src/sections/topics/explore/measures";
 // (E21): a week's change in units, a measure, a change in points, and an
 // outcome mix as one bar.
 
-/** "+12%" against last week, "New" with none last week, "" with nothing. */
-export function changeText(now, before) {
+/**
+ * "+12%" against last week, "New" with none last week, "" with nothing.
+ * Under filters a week before with no match says nothing about a project
+ * being new, so it reads "" too.
+ */
+export function changeText(now, before, { filtered = false } = {}) {
   if (!Number.isFinite(now) || !Number.isFinite(before)) return "";
-  if (before === 0) return now > 0 ? "New this week" : "";
+  if (before === 0) return now > 0 && !filtered ? "New this week" : "";
   const pct = Math.round(((now - before) / before) * 100);
   if (pct === 0) return "Same as last week";
   return `${pct > 0 ? "+" : ""}${pct}% vs last week`;
