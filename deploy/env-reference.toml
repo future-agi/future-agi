@@ -3494,9 +3494,15 @@ nothing. Change what they are derived from instead, or use a
 
     [[part.section.row]]
     keys = ["STARTUP_DB_MUTATION_MODE"]
-    default = "fixed (`operator` on the bootstrap process only)"
+    default = "fixed (`operator` on one-shot operator processes only)"
     setups = ["S", "D"]
-    text = "Set only on the Standalone `[program:bootstrap]` process (never service-wide on `app`, API, workers, or `docker compose exec`) so bootstrap migrations run when `ENV_TYPE=production`."
+    text = "Set only on one-shot operator processes: the Standalone `[program:bootstrap]` process and, outside the production overlay, the Distributed `post-rollout-reconcile` job (never service-wide on `app`, API, workers, or `docker compose exec`). With `SERVICE_TYPE=bootstrap` it authorizes their management commands (migrations, upgrade data reconciliation), also when `ENV_TYPE=production`."
+
+    [[part.section.row]]
+    keys = ["FI_UPGRADE_RECONCILE_PHASE"]
+    default = "fixed"
+    setups = ["S", "D"]
+    text = "Which upgrade data reconciliation step a process runs: `expand` on `postgres-schema-bootstrap`, `post-rollout` on `post-rollout-reconcile` once the backend, workers and fi-collector have started, and `all` in the Standalone bootstrap."
 
     [[part.section.row]]
     keys = ["FI_BOOTSTRAP_MAX_RETRIES"]
