@@ -134,8 +134,8 @@ class LegacyAgentUnblockTests(SimpleTestCase):
         )
         filtered_qs.exclude.assert_called_once_with(
             preflight_status__in=(
-                HarnessAgentVersionRuntime.Status.FAILED,
-                HarnessAgentVersionRuntime.Status.DISCARDED,
+                HarnessAgentVersionRuntime.PreflightStatus.FAILED,
+                HarnessAgentVersionRuntime.PreflightStatus.DISCARDED,
             )
         )
         excluded_qs.exists.assert_called_once_with()
