@@ -4742,6 +4742,15 @@ def _ordered_trace_spans(trace: Trace) -> list:
                 "start_time", "id"
             )
         )
+    span_budget = _session_mapping_span_budget.get()
+    if span_budget is not None:
+        span_budget[0] += len(spans)
+        if span_budget[0] > SESSION_MAPPING_MAX_SPANS:
+            raise SessionMappingLimitExceeded(
+                "spans",
+                limit=SESSION_MAPPING_MAX_SPANS,
+                observed=span_budget[0],
+            )
     _prime_span_attributes_gate(spans, trace=trace)
     if memo is not None:
         memo[memo_key] = spans
@@ -4897,8 +4906,30 @@ def _resolve_trace_path(trace: Trace, path: str):
 # ``per_trace_root_span_start_times`` + a ``get_trace`` per trace each time.
 # Default None = no active scope → always recompute (behaviour outside the
 # wrapper is unchanged).
+# Reusable per-request caps for eval playground / session mapping reads so
+# wide sessions cannot trigger unbounded ClickHouse/PG trace and span fan-out.
+SESSION_MAPPING_MAX_TRACES: int = 200
+SESSION_MAPPING_MAX_SPANS: int = 2000
+
+
+class SessionMappingLimitExceeded(ValueError):
+    """Raised when a session mapping exceeds per-request trace or span caps."""
+
+    def __init__(self, resource: str, *, limit: int, observed: int) -> None:
+        self.resource = resource
+        self.limit = limit
+        self.observed = observed
+        super().__init__(
+            f"Session mapping exceeds the maximum of {limit} {resource} per request "
+            f"(found {observed})."
+        )
+
+
 _session_traces_memo: ContextVar[dict | None] = ContextVar(
     "eval_session_traces_memo", default=None
+)
+_session_mapping_span_budget: ContextVar[list[int] | None] = ContextVar(
+    "eval_session_mapping_span_budget", default=None
 )
 
 
@@ -4939,6 +4970,13 @@ def _session_traces_ch(trace_session) -> list:
         raise EvalTelemetryReadError(
             "Evaluation session traces could not be loaded from ClickHouse."
         ) from e
+
+    if len(_trace_ids) > SESSION_MAPPING_MAX_TRACES:
+        raise SessionMappingLimitExceeded(
+            "traces",
+            limit=SESSION_MAPPING_MAX_TRACES,
+            observed=len(_trace_ids),
+        )
 
     try:
         with get_reader() as reader:
@@ -5044,6 +5082,13 @@ def _resolve_session_path(trace_session: TraceSession, path: str):
                     _trace_ids = reader.session_trace_ids(
                         str(_project_id), str(_session_id)
                     )
+
+            if len(_trace_ids) > SESSION_MAPPING_MAX_TRACES:
+                raise SessionMappingLimitExceeded(
+                    "traces",
+                    limit=SESSION_MAPPING_MAX_TRACES,
+                    observed=len(_trace_ids),
+                )
 
             root_start = (
                 # Earliest-root-span ordering stays a PG correlated Subquery; the
@@ -5468,29 +5513,35 @@ def _process_session_mapping(
         )
         raise ValueError(f"EvalTemplate {eval_template_id} not found") from None
 
-    for key, attribute in mapping.items():
-        value = (
-            _resolve_session_path(trace_session, attribute) if attribute else _MISSING
-        )
-        if value is _MISSING:
-            if is_user_custom_eval:
-                # Custom eval: treat missing session attribute as empty
-                # so the shared validator can fail (all empty) or warn
-                # (partial), matching dataset/span behaviour.
-                parsed[key] = ""
-                continue
-            # Expected: the user's eval references an attribute absent on this
-            # session. Raw emitter before the ValueError that the outer
-            # evaluate_trace_session_observe handler catches and persists as failed. Warning.
-            logger.warning(
-                f"Required attribute '{attribute}' for key '{key}' not found "
-                f"on session {trace_session.id}"
+    span_budget_token = _session_mapping_span_budget.set([0])
+    try:
+        for key, attribute in mapping.items():
+            value = (
+                _resolve_session_path(trace_session, attribute)
+                if attribute
+                else _MISSING
             )
-            raise EvalInputError(
-                f"Required attribute '{attribute}' for key '{key}' not found "
-                f"on session {trace_session.id}"
-            )
-        parsed[key] = _mapped_json(value)
+            if value is _MISSING:
+                if is_user_custom_eval:
+                    # Custom eval: treat missing session attribute as empty
+                    # so the shared validator can fail (all empty) or warn
+                    # (partial), matching dataset/span behaviour.
+                    parsed[key] = ""
+                    continue
+                # Expected: the user's eval references an attribute absent on this
+                # session. Raw emitter before the ValueError that the outer
+                # evaluate_trace_session_observe handler catches and persists as failed. Warning.
+                logger.warning(
+                    f"Required attribute '{attribute}' for key '{key}' not found "
+                    f"on session {trace_session.id}"
+                )
+                raise EvalInputError(
+                    f"Required attribute '{attribute}' for key '{key}' not found "
+                    f"on session {trace_session.id}"
+                )
+            parsed[key] = _mapped_json(value)
+    finally:
+        _session_mapping_span_budget.reset(span_budget_token)
 
     return parsed
 
