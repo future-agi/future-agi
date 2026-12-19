@@ -116,6 +116,7 @@ _AGENT_CODE_ERROR_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
 
 # Mirrors simulate.services.harness_failure_attribution._BUILD_FAILED_PROCESS_RE
 _BUILD_FAILED_PROCESS_RE = re.compile(r"\bbuild/build_failed \(([^)]+)\): ")
+_HARNESS_OWNED_BUILD_PROCESSES = frozenset({"tool-proxy", "world-door", "mcp-toolbox"})
 
 _INSTALL_FAILURE_CODES = frozenset(
     {
@@ -132,6 +133,31 @@ _LOOPBACK_HOST_RE = re.compile(
 
 _TRANSIENT_INSTALL_RETRY_RE = re.compile(
     r"(?:\bWARNING:\s*Retrying\b|\bRetrying\s*\(Retry\()",
+    re.IGNORECASE,
+)
+
+_NON_FATAL_NPM_WARN_RE = re.compile(r"^\s*npm\s+warn\b", re.IGNORECASE)
+
+_PIP_INSTALL_FAILED_RE = re.compile(
+    r"(?:ERROR:\s*Could not find a version that satisfies the requirement|"
+    r"ERROR:\s*No matching distribution found\b)",
+    re.IGNORECASE,
+)
+
+_PIP_INSTALL_SUCCEEDED_RE = re.compile(
+    r"\bSuccessfully installed\b",
+    re.IGNORECASE,
+)
+
+_UV_REQUEST_ERROR_RE = re.compile(
+    r"(?:error sending request for url\s*\([^)]+\)|Failed to fetch:\s*`?https?://)",
+    re.IGNORECASE,
+)
+
+_UV_CAUSED_BY_NETWORK_RE = re.compile(
+    r"Caused by:.*(?:dns error|failed to lookup|connection refused|connection reset|"
+    r"timed out|proxy|tls|error trying to connect|temporary failure in name resolution|"
+    r"name or service not known)",
     re.IGNORECASE,
 )
 
@@ -165,6 +191,7 @@ _EXPLICIT_EGRESS_REFUSAL_RE = re.compile(
     r"|not in allowed egress"
     r"|disallowed host"
     r"|Tunneling socket could not be established"
+    r"|Tunnel connection failed"
     r"|\bProxyError\b"
     r")",
     re.IGNORECASE,
@@ -228,8 +255,10 @@ _INSTALL_NETWORK_REFUSAL_RE = re.compile(
     r"|HTTP\s+403\b"
     r"|status\s+code\s+403\b"
     r"|Tunneling socket could not be established"
+    r"|Tunnel connection failed"
     r"|\bProxyError\b"
     r"|\bNameResolutionError\b"
+    r"|\bNewConnectionError\b"
     r"|Temporary failure in name resolution"
     r"|Failed to establish a new connection"
     r")",
@@ -357,6 +386,28 @@ def _sanitize_excerpt(text: str, secret_values: Iterable[str] = ()) -> str:
     return redact_log_text(cleaned, secret_values).strip()
 
 
+def _matches_blocked_host(text: str, blocked_hosts: tuple[str, ...]) -> bool:
+    lowered = text.lower()
+    for host in blocked_hosts:
+        candidate = host.strip().lower()
+        if not candidate:
+            continue
+        pattern = r"(?:^|[\s:/@\[\(\'\"`])" + re.escape(candidate) + r"(?:$|[\s:/\]\),;\'\"`])"
+        if re.search(pattern, lowered):
+            return True
+    return False
+
+
+def _is_customer_install_step(code: str, primary_failure_text: str) -> bool:
+    if code in _INSTALL_FAILURE_CODES:
+        return True
+    match = _BUILD_FAILED_PROCESS_RE.search(primary_failure_text)
+    if match is None:
+        return False
+    process = match.group(1).strip()
+    return bool(process) and process not in _HARNESS_OWNED_BUILD_PROCESSES
+
+
 def _extract_egress_refusal_line(
     raw_sources: list[str],
     *,
@@ -366,15 +417,92 @@ def _extract_egress_refusal_line(
     for text in raw_sources:
         if not text:
             continue
-        for raw_line in text.splitlines():
+        for raw_line in reversed(text.splitlines()):
             line = raw_line.strip()
-            if (
-                line
-                and not _LOOPBACK_HOST_RE.search(line)
-                and not _TRANSIENT_INSTALL_RETRY_RE.search(line)
-                and _INSTALL_NETWORK_REFUSAL_RE.search(line)
-            ):
+            if not line or _NON_FATAL_NPM_WARN_RE.search(line):
+                continue
+            is_explicit = bool(_EXPLICIT_EGRESS_REFUSAL_RE.search(line))
+            if not is_explicit and _LOOPBACK_HOST_RE.search(line):
+                continue
+            if _TRANSIENT_INSTALL_RETRY_RE.search(line) and not is_explicit:
+                continue
+            if _INSTALL_NETWORK_REFUSAL_RE.search(line):
                 return _sanitize_excerpt(line, secret_values)[:400]
+    return None
+
+
+def _extract_uv_multiline_refusal(
+    lines: list[str],
+    *,
+    blocked_hosts: tuple[str, ...],
+    secret_values: Iterable[str] = (),
+) -> str | None:
+    """Match multi-line uv request errors where URL and Caused by: dns/network error span lines."""
+    for idx in range(len(lines) - 1, -1, -1):
+        line = lines[idx]
+        if not _UV_REQUEST_ERROR_RE.search(line):
+            continue
+        block_lines = [line]
+        for nxt in lines[idx + 1 : idx + 6]:
+            if nxt.lower().startswith("caused by:"):
+                block_lines.append(nxt)
+            else:
+                break
+        block = " | ".join(block_lines)
+        has_network_cause = any(
+            _UV_CAUSED_BY_NETWORK_RE.search(part)
+            or _INSTALL_NETWORK_REFUSAL_RE.search(part)
+            for part in block_lines[1:]
+        )
+        if not has_network_cause:
+            continue
+        is_explicit = bool(_EXPLICIT_EGRESS_REFUSAL_RE.search(block))
+        if not is_explicit and _LOOPBACK_HOST_RE.search(block):
+            continue
+        if (
+            is_explicit
+            or _PUBLIC_PACKAGE_REGISTRY_RE.search(block)
+            or _matches_blocked_host(block, blocked_hosts)
+        ):
+            return _sanitize_excerpt(block, secret_values)[:400]
+    return None
+
+
+def _extract_pip_multiline_refusal(
+    lines: list[str],
+    *,
+    blocked_hosts: tuple[str, ...],
+    secret_values: Iterable[str] = (),
+) -> str | None:
+    """Match pip WARNING: Retrying lines when pip subsequently fails to resolve/install."""
+    failed_idx = -1
+    for idx in range(len(lines) - 1, -1, -1):
+        if _PIP_INSTALL_FAILED_RE.search(lines[idx]):
+            failed_idx = idx
+            break
+    if failed_idx < 0:
+        return None
+    for idx in range(failed_idx - 1, -1, -1):
+        line = lines[idx]
+        if _PIP_INSTALL_SUCCEEDED_RE.search(line):
+            return None
+        if not _TRANSIENT_INSTALL_RETRY_RE.search(line):
+            continue
+        if not _INSTALL_NETWORK_REFUSAL_RE.search(line):
+            continue
+        is_explicit = bool(_EXPLICIT_EGRESS_REFUSAL_RE.search(line))
+        if not is_explicit and _LOOPBACK_HOST_RE.search(line):
+            continue
+        is_pip_index = "/simple/" in line.lower() or bool(
+            _PUBLIC_PACKAGE_REGISTRY_RE.search(line)
+        )
+        if (
+            is_explicit
+            or is_pip_index
+            or _matches_blocked_host(line, blocked_hosts)
+        ):
+            excerpt_text = f"{line} | {lines[failed_idx]}"
+            return _sanitize_excerpt(excerpt_text, secret_values)[:400]
     return None
 
 
@@ -387,13 +515,11 @@ def _extract_install_network_failure(
     secret_values: Iterable[str] = (),
 ) -> tuple[str, str] | None:
     """Return (kind, sanitized_excerpt) for an install-step network or private-registry failure."""
-    is_install_step = code in _INSTALL_FAILURE_CODES or bool(
-        _BUILD_FAILED_PROCESS_RE.search(primary_failure_text)
-    )
-    if not is_install_step:
+    if not _is_customer_install_step(code, primary_failure_text):
         return None
 
-    has_blocked_hosts = any(blocked_hosts)
+    normalized_hosts = tuple(h for h in blocked_hosts if isinstance(h, str) and h.strip())
+    has_blocked_hosts = bool(normalized_hosts)
     combined = "\n".join(text for text in raw_sources if text)
     if not combined:
         return None
@@ -402,34 +528,58 @@ def _extract_install_network_failure(
     for text in raw_sources:
         if not text:
             continue
-        for raw_line in text.splitlines():
-            line = raw_line.strip()
-            if (
-                not line
-                or _LOOPBACK_HOST_RE.search(line)
-                or _TRANSIENT_INSTALL_RETRY_RE.search(line)
-                or not _INSTALL_NETWORK_REFUSAL_RE.search(line)
-            ):
+        lines = [raw_line.strip() for raw_line in text.splitlines() if raw_line.strip()]
+        if not lines:
+            continue
+
+        for line in reversed(lines):
+            if _NON_FATAL_NPM_WARN_RE.search(line):
+                continue
+            if _TRANSIENT_INSTALL_RETRY_RE.search(line):
+                continue
+            if not _INSTALL_NETWORK_REFUSAL_RE.search(line):
                 continue
 
             is_explicit_egress = bool(_EXPLICIT_EGRESS_REFUSAL_RE.search(line))
+            if not is_explicit_egress and _LOOPBACK_HOST_RE.search(line):
+                continue
+
             is_public_registry = bool(_PUBLIC_PACKAGE_REGISTRY_RE.search(line))
             is_private_registry = bool(_PRIVATE_REGISTRY_HOST_RE.search(line))
             is_403 = bool(_HTTP_403_RE.search(line))
+            matches_blocked = _matches_blocked_host(line, normalized_hosts)
 
-            if is_403 and not is_explicit_egress and not has_blocked_hosts:
-                if (
-                    _REGISTRY_AUTH_ERROR_RE.search(line)
-                    or is_private_registry
-                    or (combined_has_auth_error and not is_public_registry)
+            if is_403 and not is_explicit_egress:
+                if _REGISTRY_AUTH_ERROR_RE.search(line) or (
+                    not has_blocked_hosts
+                    and (
+                        is_private_registry
+                        or (combined_has_auth_error and not is_public_registry)
+                    )
                 ):
                     return (
                         "private_registry_auth",
                         _sanitize_excerpt(line, secret_values)[:400],
                     )
 
-            if is_explicit_egress or is_public_registry or has_blocked_hosts:
+            if is_explicit_egress or is_public_registry or matches_blocked:
                 return ("egress", _sanitize_excerpt(line, secret_values)[:400])
+
+        uv_excerpt = _extract_uv_multiline_refusal(
+            lines,
+            blocked_hosts=normalized_hosts,
+            secret_values=secret_values,
+        )
+        if uv_excerpt is not None:
+            return ("egress", uv_excerpt)
+
+        pip_excerpt = _extract_pip_multiline_refusal(
+            lines,
+            blocked_hosts=normalized_hosts,
+            secret_values=secret_values,
+        )
+        if pip_excerpt is not None:
+            return ("egress", pip_excerpt)
 
     return None
 

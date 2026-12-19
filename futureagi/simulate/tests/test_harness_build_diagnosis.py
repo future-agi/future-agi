@@ -422,3 +422,188 @@ def test_explicit_egress_blocked_does_not_fallback_to_unrelated_agent_code_excer
     assert diagnosis["owner"] == "environment"
     assert diagnosis["code"] == "egress_blocked"
     assert diagnosis["evidence_excerpt"] is None
+
+
+def test_loopback_econnrefused_on_dependency_install_failed_unknown_cause_stays_agent_code():
+    diagnosis = diagnose_build_failure(
+        {
+            "domain": "environment",
+            "stage": "building",
+            "code": "dependency_install_failed",
+            "cause": "unknown",
+            "message": "Installing dependencies failed",
+            "details": {
+                "process_logs": (
+                    "npm ERR! connect ECONNREFUSED 127.0.0.1:5432 "
+                    "https://registry.npmjs.org/express"
+                ),
+            },
+        }
+    )
+
+    assert diagnosis is not None
+    assert diagnosis["owner"] == "agent_code"
+    assert diagnosis["title"] == "Issue in your agent code"
+
+
+def test_npm_warn_transient_network_followed_by_type_error_stays_agent_code():
+    diagnosis = diagnose_build_failure(
+        {
+            "domain": "environment",
+            "stage": "building",
+            "code": "build_failed",
+            "cause": "unknown",
+            "message": "build/build_failed (agent): TypeError during build",
+            "details": {
+                "process_logs": (
+                    "npm warn registry Unexpected warning for https://registry.npmjs.org/: "
+                    "request failed, reason: getaddrinfo EAI_AGAIN registry.npmjs.org\n"
+                    "added 42 packages in 2s\n"
+                    "TypeError: Cannot read properties of undefined (reading 'foo')"
+                ),
+            },
+        }
+    )
+
+    assert diagnosis is not None
+    assert diagnosis["owner"] == "agent_code"
+    assert diagnosis["title"] == "Issue in your agent code"
+
+
+def test_blocked_hosts_does_not_classify_internal_compose_service_refusal_as_egress():
+    diagnosis = diagnose_build_failure(
+        {
+            "domain": "environment",
+            "stage": "building",
+            "code": "dependency_install_failed",
+            "cause": "unknown",
+            "message": "Installing dependencies failed",
+            "details": {
+                "blocked_hosts": ["pypi.org"],
+                "process_logs": (
+                    "Error: connect ECONNREFUSED 10.0.0.5:5432\n"
+                    "getaddrinfo ENOTFOUND db"
+                ),
+            },
+        }
+    )
+
+    assert diagnosis is not None
+    assert diagnosis["owner"] == "agent_code"
+    assert diagnosis["title"] == "Issue in your agent code"
+
+
+def test_dependency_not_ready_in_time_not_preempted_by_installer_words():
+    diagnosis = diagnose_build_failure(
+        {
+            "domain": "environment",
+            "stage": "starting",
+            "code": "dependency_install_failed",
+            "cause": "dependency_not_ready_in_time",
+            "message": "Dependency postgres did not become ready",
+            "details": {
+                "process_logs": (
+                    "npm ERR! network request to https://registry.npmjs.org/express "
+                    "failed, reason: getaddrinfo ENOTFOUND registry.npmjs.org"
+                ),
+            },
+        }
+    )
+
+    assert diagnosis is not None
+    assert diagnosis["owner"] == "agent_code"
+    assert diagnosis["cause"] == "dependency_not_ready_in_time"
+
+
+def test_proxy_tunnel_failure_through_loopback_proxy_is_still_classified_as_environment():
+    diagnosis = diagnose_build_failure(
+        {
+            "domain": "environment",
+            "stage": "building",
+            "code": "dependency_install_failed",
+            "cause": "unknown",
+            "message": "Installing dependencies failed",
+            "details": {
+                "process_logs": (
+                    "ProxyError: Tunnel connection failed: 403 Forbidden "
+                    "(proxy 127.0.0.1:3128)"
+                ),
+            },
+        }
+    )
+
+    assert diagnosis is not None
+    assert diagnosis["owner"] == "environment"
+    assert "allowed_egress_domains" in diagnosis["action_hint"]
+    assert "127.0.0.1:3128" in (diagnosis["evidence_excerpt"] or "")
+
+
+def test_public_registry_403_with_auth_credentials_wording_stays_agent_config():
+    diagnosis = diagnose_build_failure(
+        {
+            "domain": "environment",
+            "stage": "building",
+            "code": "dependency_install_failed",
+            "cause": "unknown",
+            "message": "Installing dependencies failed",
+            "details": {
+                "process_logs": (
+                    "npm ERR! 403 Forbidden - GET https://registry.npmjs.org/@acme/pkg "
+                    "- Unable to authenticate, your authentication token seems to be invalid"
+                ),
+            },
+        }
+    )
+
+    assert diagnosis is not None
+    assert diagnosis["owner"] == "agent_config"
+    assert "authentication" in diagnosis["title"].lower()
+
+
+def test_multiline_pip_retry_followed_by_no_matching_distribution_is_environment():
+    diagnosis = diagnose_build_failure(
+        {
+            "domain": "environment",
+            "stage": "building",
+            "code": "dependency_install_failed",
+            "cause": "unknown",
+            "message": "Installing dependencies failed",
+            "details": {
+                "process_logs": (
+                    "WARNING: Retrying (Retry(total=4, connect=None)) after connection "
+                    "broken by 'NewConnectionError': Failed to establish a new connection "
+                    ": /simple/requests/\n"
+                    "ERROR: Could not find a version that satisfies the requirement requests\n"
+                    "ERROR: No matching distribution found for requests"
+                ),
+            },
+        }
+    )
+
+    assert diagnosis is not None
+    assert diagnosis["owner"] == "environment"
+    assert "allowed_egress_domains" in diagnosis["action_hint"]
+    assert "No matching distribution found" in (diagnosis["evidence_excerpt"] or "")
+
+
+def test_multiline_uv_request_error_with_dns_cause_is_environment():
+    diagnosis = diagnose_build_failure(
+        {
+            "domain": "environment",
+            "stage": "building",
+            "code": "dependency_install_failed",
+            "cause": "unknown",
+            "message": "Installing dependencies failed",
+            "details": {
+                "process_logs": (
+                    "error sending request for url (https://pypi.org/simple/requests/)\n"
+                    "Caused by: dns error"
+                ),
+            },
+        }
+    )
+
+    assert diagnosis is not None
+    assert diagnosis["owner"] == "environment"
+    assert "allowed_egress_domains" in diagnosis["action_hint"]
+    assert "dns error" in (diagnosis["evidence_excerpt"] or "")
