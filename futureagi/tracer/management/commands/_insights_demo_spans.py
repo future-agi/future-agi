@@ -949,8 +949,8 @@ EVERY_INSERT_SETTINGS = {
 # Spans in one insert (each goes through the rollups' materialized views
 # too, about 50 KB of memory a span), and a breath between inserts for the
 # merges.
-EVERY_INSERT = 2_000
-EVERY_PAUSE = 0.2
+EVERY_INSERT = 1_000
+EVERY_PAUSE = 0.25
 
 
 # Each table's time column. A burial statement takes the rows of whole
@@ -963,7 +963,7 @@ BURY_SLICES = {
     "trace_sessions": "first_seen",
     "end_users": "first_seen",
 }
-BURY_ROWS = 3_000
+BURY_ROWS = 1_000
 BURY_BUCKET = timedelta(minutes=10)
 
 

@@ -691,9 +691,6 @@ function ReadyDashboard({
   const navigate = useNavigate();
   const why = useWhyInTopics();
   const canRun = useCanStartRuns();
-  // Simulate fix only where an environment can replay the cases; else the
-  // cards offer the topic's fix plan.
-  const simulateReady = useSimulateReady(projectId, { enabled: canWrite });
   // A row's Explain in Reports while it collects the topic's sessions.
   const [reporting, setReporting] = useState(false);
   const [review, setReview] = useState(false);
@@ -982,6 +979,13 @@ function ReadyDashboard({
     () => withSimulations(rankedHighlights(shown, cards, measure), simulated),
     [shown, cards, measure, simulated],
   );
+  // Simulate fix only where an environment can replay the cases; else the
+  // cards offer the topic's fix plan. Read only when a card offers it.
+  const offersSimulate =
+    canWrite &&
+    Array.isArray(goalCards) &&
+    goalCards.some((card) => card?.action?.id === "simulate_fix");
+  const simulateReady = useSimulateReady(projectId, { enabled: offersSimulate });
   // The lead card offers to explain its change only when it shows one: the
   // same lead and the same size of change that the card draws.
   const lead = showHero
