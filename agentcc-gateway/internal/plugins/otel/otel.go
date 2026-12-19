@@ -560,3 +560,14 @@ func isHex(s string, n int) bool {
 	}
 	return true
 }
+
+// Dropped returns the cumulative count of spans dropped by the underlying exporter.
+func (p *Plugin) Dropped() int64 {
+	if p == nil || p.exporter == nil {
+		return 0
+	}
+	if d, ok := p.exporter.(interface{ Dropped() int64 }); ok {
+		return d.Dropped()
+	}
+	return 0
+}

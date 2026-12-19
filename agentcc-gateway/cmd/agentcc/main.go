@@ -665,11 +665,20 @@ func main() {
 	srv := server.NewWithStartupContext(lifetime, cfg, *configPath, registry, engine, keyStore, grEngine, policyStore, metricsRegistry, &sharedModelDB, tenantStore, onOrgConfigChange, redisClient, stateRedis)
 	srv.SetCatalogue(catalogue)
 	srv.SetTelemetryDropSources(func() int64 { return loggingPlugin.Dropped() })
+	// otelPlugin is nil when OTel is off; (*Plugin).Dropped is nil-safe and
+	// reports 0, so the endpoint and metric always carry the field.
+	otelDropped := func() int64 { return otelPlugin.Dropped() }
+	srv.SetOTelDropSource(otelDropped)
 	if metricsRegistry != nil {
 		metricsRegistry.RegisterCounterFunc(
 			"agentcc_log_flusher_dropped_records_total",
 			"Total request log records dropped by the webhook log flusher",
 			func() int64 { return loggingPlugin.Dropped() },
+		)
+		metricsRegistry.RegisterCounterFunc(
+			"agentcc_otel_spans_dropped_total",
+			"Total OTel trace spans dropped by the gateway exporter",
+			otelDropped,
 		)
 	}
 	srv.SetEarlyHTTPListener(earlyHTTP)
