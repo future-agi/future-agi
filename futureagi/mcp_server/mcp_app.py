@@ -262,8 +262,8 @@ def _authenticate_via_oauth(token: str) -> MCPRequestContext | None:
     """Authenticate via OAuth Bearer token and set per-request context."""
     from accounts.models.organization import Organization
     from accounts.models.user import User
-    from mcp_server.models.oauth_revocation import MCPOAuthAccessRevocation
     from accounts.waitlist.gate import org_is_gated
+    from mcp_server.models.oauth_revocation import MCPOAuthAccessRevocation
     from mcp_server.oauth_provider import (
         access_token_is_active_in_cache,
         access_token_is_revoked,

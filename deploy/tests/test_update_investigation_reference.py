@@ -1291,7 +1291,7 @@ class InvestigationReferencePathTests(unittest.TestCase):
         # each before the first write.
         self.assertIn("('Group',Group)", PROGRAMS[0])
         self.assertIn("('Member',Member)", PROGRAMS[0])
-        for text in ("==set(SOURCE_FIELDS[name].split()), 'investigation_reference: field inventory drift '+name",
+        for text in ("==expected_fields, 'investigation_reference: field inventory drift '+name",
                 "'investigation_reference: membership uniqueness drift'",
                 "name!='Member' or not columns&set(TARGET_ONLY_MEMBER_COLUMNS)"):
             self.assertLess(PROGRAMS[0].index(text), PROGRAMS[0].index('transaction.atomic()'))
