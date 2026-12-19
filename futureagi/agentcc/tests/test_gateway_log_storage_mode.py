@@ -432,3 +432,74 @@ class TestAnalyticsEndpoints:
 
         response = auth_client.get("/agentcc/analytics/overview/")
         assert response.json()["result"]["total_requests"]["value"] == 0
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("storage_mode", ["raw_050", "off"])
+@patch("ee.usage.deployment.DeploymentMode.is_oss", return_value=False)
+@patch("ee.usage.services.emitter.emit")
+def test_platform_funded_entries_are_excluded_from_gateway_billing(
+    mock_emit, _is_oss, organization, storage_mode
+):
+    _set_mode(organization, storage_mode)
+    prefix = f"pf-{storage_mode}"
+    stored = ingest_request_logs(
+        [
+            _entry(
+                organization,
+                f"{prefix}-exempt",
+                auth_key_id="gk-ephemeral-1",
+                metadata={"key_billing": "platform_funded"},
+            ),
+            _entry(organization, f"{prefix}-regular", auth_key_id="gk-ephemeral-2"),
+            _entry(
+                organization,
+                f"{prefix}-caller-field",
+                auth_key_id="gk-ephemeral-3",
+                metadata={"billing": "platform_funded"},
+            ),
+            _entry(
+                organization,
+                f"{prefix}-wrong-case",
+                auth_key_id="gk-ephemeral-4",
+                metadata={"key_billing": "Platform_Funded"},
+            ),
+        ]
+    )
+
+    requests = _events(mock_emit, BillingEventType.GATEWAY_REQUEST)
+    assert [e.amount for e in requests] == [3]
+    log_byte_events = _events(mock_emit, BillingEventType.GATEWAY_LOG_BYTES)
+    if storage_mode == "raw_050":
+        assert stored == 4
+        billed_rows = AgentccRequestLog.no_workspace_objects.filter(
+            organization=organization,
+            request_id__in=[
+                f"{prefix}-regular",
+                f"{prefix}-caller-field",
+                f"{prefix}-wrong-case",
+            ],
+        )
+        assert [e.amount for e in log_byte_events] == [
+            sum(_stored_payload_bytes(row) for row in billed_rows)
+        ]
+        assert AgentccRequestLog.no_workspace_objects.filter(
+            organization=organization, request_id=f"{prefix}-exempt"
+        ).exists()
+    else:
+        assert stored == 0
+        assert log_byte_events == []
+
+    mock_emit.reset_mock()
+    ingest_request_logs(
+        [
+            _entry(
+                organization,
+                f"{prefix}-exempt-only",
+                auth_key_id="gk-ephemeral-5",
+                metadata={"key_billing": "platform_funded"},
+            )
+        ]
+    )
+    assert _events(mock_emit, BillingEventType.GATEWAY_REQUEST) == []
+    assert _events(mock_emit, BillingEventType.GATEWAY_LOG_BYTES) == []

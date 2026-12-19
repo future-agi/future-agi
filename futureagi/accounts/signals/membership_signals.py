@@ -8,6 +8,7 @@ Django signals for membership lifecycle events.
 Registered in accounts/apps.py ready().
 """
 
+from collections.abc import Iterable
 from threading import local as _thread_local
 from typing import Any
 
@@ -280,3 +281,84 @@ def workspace_post_save_audit(sender, instance, created, **kwargs):
             )
     except Exception:
         logger.exception("Error creating audit log in workspace_post_save_audit")
+
+
+def schedule_virtual_bundle_group_resync(
+    org_id: Any,
+    *,
+    workspace_id: Any = None,
+    workspace_ids: Iterable[Any] | None = None,
+) -> None:
+    """Schedule a post-commit gateway virtual-bundle group resync.
+
+    Used by Workspace/WorkspaceMembership model signals as well as queryset
+    ``.update()`` paths that bypass Django model signals.
+    """
+    if not org_id:
+        return
+    oid = str(org_id)
+    normalized_ids: list[str] = []
+    seen: set[str] = set()
+    if workspace_id is not None:
+        wid = str(workspace_id).strip()
+        if wid and wid not in seen:
+            seen.add(wid)
+            normalized_ids.append(wid)
+    if workspace_ids is not None:
+        for raw_wid in workspace_ids:
+            if raw_wid is None:
+                continue
+            wid = str(raw_wid).strip()
+            if wid and wid not in seen:
+                seen.add(wid)
+                normalized_ids.append(wid)
+    if not normalized_ids:
+        return
+    from django.db import transaction
+
+    wids_tuple = tuple(normalized_ids)
+    single_id_only = workspace_ids is None and len(wids_tuple) == 1
+
+    def _resync() -> None:
+        from agentcc.services.connector_virtual_bundles import (
+            sync_virtual_bundle_group_access,
+        )
+
+        if single_id_only:
+            sync_virtual_bundle_group_access(org_id=oid, workspace_id=wids_tuple[0])
+        else:
+            sync_virtual_bundle_group_access(org_id=oid, workspace_ids=wids_tuple)
+
+    transaction.on_commit(_resync)
+
+
+@receiver(post_save, sender="accounts.WorkspaceMembership")
+@receiver(post_delete, sender="accounts.WorkspaceMembership")
+def ws_membership_virtual_bundle_group_sync(sender, instance, **kwargs):
+    """Keep gateway virtual-bundle group access aligned when workspace seats change."""
+    workspace_id = getattr(instance, "workspace_id", None)
+    if not workspace_id:
+        return
+    org_id = None
+    state = getattr(instance, "_state", None)
+    if state is not None and "workspace" in getattr(state, "fields_cache", {}):
+        org_id = getattr(state.fields_cache["workspace"], "organization_id", None)
+    if org_id is None:
+        from accounts.models.workspace import Workspace
+
+        org_id = (
+            Workspace.no_workspace_objects.filter(pk=workspace_id)
+            .values_list("organization_id", flat=True)
+            .first()
+        )
+    schedule_virtual_bundle_group_resync(org_id, workspace_id=workspace_id)
+
+
+@receiver(post_save, sender="accounts.Workspace")
+@receiver(post_delete, sender="accounts.Workspace")
+def workspace_virtual_bundle_group_sync(sender, instance, **kwargs):
+    """Keep gateway virtual-bundle group access aligned when a workspace changes."""
+    schedule_virtual_bundle_group_resync(
+        getattr(instance, "organization_id", None),
+        workspace_id=getattr(instance, "pk", None),
+    )

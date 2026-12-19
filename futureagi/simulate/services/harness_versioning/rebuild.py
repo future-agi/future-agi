@@ -11,8 +11,8 @@ from __future__ import annotations
 import json
 import logging
 import tarfile
-from collections.abc import Mapping
-from datetime import timedelta
+from collections.abc import Callable, Mapping
+from datetime import datetime, timedelta
 from functools import partial
 from itertools import zip_longest
 from types import SimpleNamespace
@@ -256,14 +256,21 @@ def runs_as_wanted_agent(
 
 
 def _chat_lease(
-    conversation: HostedHarnessConversation, *, live: bool = False
+    conversation: HostedHarnessConversation,
+    *,
+    live: bool = False,
+    lock: bool = False,
 ) -> HostedHarnessConversationLease | None:
-    """The conversation's own sandbox lease, not released (nor expired, if live)."""
+    """The conversation's own sandbox lease, not released (nor expired, if live).
+
+    With ``lock`` the row is locked until the transaction ends; the caller holds the
+    conversation's lock already (the order is conversation, then lease).
+    """
     gone = HostedHarnessConversationLease.State
+    leases = HostedHarnessConversationLease.no_workspace_objects
     return (
-        HostedHarnessConversationLease.no_workspace_objects.filter(
-            conversation=conversation, attempt__isnull=True
-        )
+        (leases.select_for_update() if lock else leases)
+        .filter(conversation=conversation, attempt__isnull=True)
         .exclude(state__in=(gone.RELEASED, gone.EXPIRED) if live else (gone.RELEASED,))
         .first()
     )
@@ -543,9 +550,16 @@ def close_nudge(
     summary: dict | None = None,
     turn_event: Any = None,
     restore: bool = True,
+    fence: tuple[Any, str] | None = None,
+    schedule_after: bool = True,
 ) -> None:
     """The one closer of a queued or running rebuild; the caller holds the
-    environment and the nudge."""
+    environment and the nudge.
+
+    ``fence`` is the ``(id, provider_ref)`` of the chat sandbox lease this close
+    ends; the clean-up after the commit expires only that lease, so a restart that
+    claimed the chat meanwhile keeps its claim.
+    """
     snapshot = dict(nudge.draft_snapshot or {})
     started = bool(snapshot.get("taken_at"))
     if started and state != State.APPLIED and restore:
@@ -575,23 +589,45 @@ def close_nudge(
     if state == State.FAILED and restore and nudges.settle_older_values(locked):
         # "Rebuild again" would bring back a value changed while it ran.
         nudge.refresh_from_db(fields=["state", "error", "updated_at"])
-    transaction.on_commit(
-        partial(
-            _after_close,
-            str(locked.id),
-            dispatched=bool(nudge.command_message_id),
+    if schedule_after:
+        after_kwargs: dict[str, Any] = {
+            "dispatched": bool(nudge.command_message_id),
+        }
+        if fence is not None:
+            after_kwargs["fence"] = fence
+        transaction.on_commit(
+            partial(
+                _after_close,
+                str(locked.id),
+                **after_kwargs,
+            )
         )
-    )
 
 
-def _expire_chat_lease(conversation: HostedHarnessConversation) -> str:
-    """Expire the conversation's own sandbox lease; its provider ref, if it had one."""
+def _expire_chat_lease(
+    conversation: HostedHarnessConversation,
+    fence: tuple[Any, str] | None = None,
+) -> str:
+    """Expire the conversation's own sandbox lease; its provider ref, if it had one.
+
+    With ``fence`` (the ``(id, provider_ref)`` a close saw), a lease claimed anew since
+    is left alone: nothing is expired, and no ref is returned to stop.
+    """
     lease = _chat_lease(conversation)
     if lease is None:
         return ""
-    HostedHarnessConversationLease.no_workspace_objects.filter(id=lease.id).update(
+    if fence is not None and (lease.id, str(lease.provider_ref or "")) != (
+        fence[0],
+        str(fence[1] or ""),
+    ):
+        return ""
+    leases = HostedHarnessConversationLease.no_workspace_objects.filter(id=lease.id)
+    if fence is not None:
+        leases = leases.filter(provider_ref=lease.provider_ref)
+    if not leases.update(
         state=HostedHarnessConversationLease.State.EXPIRED, updated_at=timezone.now()
-    )
+    ):
+        return ""
     ref = str(lease.provider_ref or "")
     return "" if ref.startswith("pending:") else ref
 
@@ -603,18 +639,39 @@ def _start_runtime(conversation_id: str) -> None:
     schedule_conversation_runtime(conversation_id, _public_base_url(None))
 
 
-def hand_back_chat(environment_id: str) -> tuple[str, str, bool] | None:
-    """End the turn the environment's chat is running for a platform message that was
-    withdrawn: its sandbox lease expires, so the sandbox can post nothing more, and the
-    reply it was streaming is closed. The conversation's id, the sandbox's provider ref
-    (blank without one) and whether other messages wait for a new sandbox; None without a
-    conversation. The caller stops the sandbox and starts one for the waiting messages."""
+def _settle_chat_conversation(conversation: HostedHarnessConversation) -> bool:
+    """Settle an active conversation after its platform command failed. Returns
+    whether other unacked commands wait for a new sandbox."""
     from simulate.services.hosted_harness_conversation import (
         _ACTIVE_CONVERSATION_STATES,
         _unacked_commands,
         settle_interrupted_turn,
     )
 
+    waiting = _unacked_commands(conversation).exists()
+    if conversation.state in _ACTIVE_CONVERSATION_STATES:
+        # The withdrawn message's turn (or its sandbox's start) is over.
+        settle_interrupted_turn(conversation)
+        conversation.state = (
+            HostedHarnessConversation.State.STARTING
+            if waiting
+            else HostedHarnessConversation.State.COLD
+        )
+        conversation.active_invocation_id = None
+        conversation.save(update_fields=["state", "active_invocation_id", "updated_at"])
+    return bool(waiting)
+
+
+def hand_back_chat(
+    environment_id: str,
+    fence: tuple[Any, str] | None = None,
+) -> tuple[str, str, bool] | None:
+    """End the turn the environment's chat is running for a platform message that was
+    withdrawn: its sandbox lease expires, so the sandbox can post nothing more, and the
+    reply it was streaming is closed. The conversation's id, the sandbox's provider ref
+    (blank without one) and whether other messages wait for a new sandbox; None without a
+    conversation or when ``fence`` no longer matches the conversation's lease. The caller
+    stops the sandbox and starts one for the waiting messages."""
     with transaction.atomic():
         conversation = (
             HostedHarnessConversation.no_workspace_objects.select_for_update()
@@ -623,56 +680,66 @@ def hand_back_chat(environment_id: str) -> tuple[str, str, bool] | None:
         )
         if conversation is None:
             return None
-        ref = _expire_chat_lease(conversation)
-        waiting = _unacked_commands(conversation).exists()
-        if conversation.state in _ACTIVE_CONVERSATION_STATES:
-            # The withdrawn message's turn (or its sandbox's start) is over.
-            settle_interrupted_turn(conversation)
-            conversation.state = (
-                HostedHarnessConversation.State.STARTING
-                if waiting
-                else HostedHarnessConversation.State.COLD
+        if fence is not None:
+            lease = _chat_lease(conversation, lock=True)
+            if lease is None or (lease.id, str(lease.provider_ref or "")) != (
+                fence[0],
+                str(fence[1] or ""),
+            ):
+                return None
+            HostedHarnessConversationLease.no_workspace_objects.filter(
+                id=lease.id
+            ).update(
+                state=HostedHarnessConversationLease.State.EXPIRED,
+                updated_at=timezone.now(),
             )
-            conversation.active_invocation_id = None
-            conversation.save(
-                update_fields=["state", "active_invocation_id", "updated_at"]
-            )
+            raw_ref = str(lease.provider_ref or "")
+            ref = "" if raw_ref.startswith("pending:") else raw_ref
+        else:
+            ref = _expire_chat_lease(conversation)
+        waiting = _settle_chat_conversation(conversation)
     return str(conversation.id), ref, waiting
 
 
-def _after_close(environment_id: str, *, dispatched: bool) -> None:
+def _after_close(
+    environment_id: str,
+    *,
+    dispatched: bool,
+    fence: tuple[Any, str] | None = None,
+    handed: tuple[str, str, bool] | None = None,
+) -> None:
     """Hand the chat back: its sandbox stops, and it restarts for waiting messages."""
     from simulate.tasks import harness_nudges as tasks
 
     try:
         if dispatched:
-            handed = hand_back_chat(environment_id)
             if handed is None:
-                return
-            conversation_id, ref, waiting = handed
-            if ref:
-                try:
-                    tasks.schedule_sandbox_stop(conversation_id, ref)
-                except Exception:  # noqa: BLE001 - durable marker covers the stop
-                    logger.exception(
-                        "harness_nudge_sandbox_stop_failed conversation=%s",
-                        conversation_id,
-                    )
-                    from simulate.services.chat_sandbox_cleanup import (
-                        retain_pending_sandbox_stop,
-                    )
+                handed = hand_back_chat(environment_id, fence=fence)
+            if handed is not None:
+                conversation_id, ref, waiting = handed
+                if ref:
+                    try:
+                        tasks.schedule_sandbox_stop(conversation_id, ref)
+                    except Exception:  # noqa: BLE001 - durable marker covers the stop
+                        logger.exception(
+                            "harness_nudge_sandbox_stop_failed conversation=%s",
+                            conversation_id,
+                        )
+                        from simulate.services.chat_sandbox_cleanup import (
+                            retain_pending_sandbox_stop,
+                        )
 
-                    retain_pending_sandbox_stop(conversation_id, ref)
-            if nudges._head(environment_id) is None:
-                return
-            if waiting:
-                try:
-                    _start_runtime(conversation_id)
-                except Exception:  # noqa: BLE001 - the recovery sweep starts it
-                    logger.exception(
-                        "harness_nudge_runtime_schedule_failed conversation=%s",
-                        conversation_id,
-                    )
+                        retain_pending_sandbox_stop(conversation_id, ref)
+                if nudges._head(environment_id) is None:
+                    return
+                if waiting:
+                    try:
+                        _start_runtime(conversation_id)
+                    except Exception:  # noqa: BLE001 - the recovery sweep starts it
+                        logger.exception(
+                            "harness_nudge_runtime_schedule_failed conversation=%s",
+                            conversation_id,
+                        )
         if nudges._head(environment_id) is not None:
             tasks.schedule_nudge_check_task(environment_id)
     except Exception:  # noqa: BLE001 - the tick and the recovery sweep retry
@@ -2043,19 +2110,81 @@ def _close_if_open(
     error: dict | None = None,
     states: tuple = OPEN,
     turn_event: Any = None,
+    still: Callable[[HarnessNudge, HostedHarnessConversation | None, datetime], bool]
+    | None = None,
 ) -> None:
-    """Fail the rebuild under the locks if it is still in ``states``."""
+    """Fail the rebuild under the locks if it is still in ``states``.
+
+    With ``still``, the reason to close is checked again under the locks, against
+    the locked conversation, and the rebuild is left open if it no longer holds.
+    """
     with transaction.atomic():
         locked = nudges._head(environment_id, lock=True)
         nudge = _lock_nudge(locked, nudge_id) if locked is not None else None
-        if nudge is not None and nudge.state in states:
+        if locked is not None and nudge is not None and nudge.state in states:
+            conversation: HostedHarnessConversation | None = None
+            lease_fence: tuple[Any, str] | None = None
+            settle_in_tx = False
+            if still is not None:
+                conversation = (
+                    HostedHarnessConversation.no_workspace_objects.select_for_update()
+                    .filter(job_id=environment_id)
+                    .first()
+                )
+                # The lease is locked after the conversation (the order restarts and
+                # renewals keep), so what ``still`` reads of it can't change until
+                # this commits.
+                lease = (
+                    _chat_lease(conversation, lock=True)
+                    if conversation is not None
+                    else None
+                )
+                now = timezone.now()
+                if not still(nudge, conversation, now):
+                    return
+                if lease is not None:
+                    lease_fence = (lease.id, str(lease.provider_ref or ""))
+                    # Ended here, not after the commit, so a renewal waiting on
+                    # the lock finds it expired and can't revive it.
+                    HostedHarnessConversationLease.no_workspace_objects.filter(
+                        id=lease.id
+                    ).update(
+                        state=HostedHarnessConversationLease.State.EXPIRED,
+                        updated_at=now,
+                    )
+                else:
+                    settle_in_tx = True
             close_nudge(
                 nudge,
                 locked=locked,
                 state=State.FAILED,
                 error=error or {"code": code},
                 turn_event=turn_event,
+                fence=lease_fence,
+                schedule_after=not settle_in_tx,
             )
+            if settle_in_tx:
+                dispatched = bool(nudge.command_message_id)
+                if dispatched and conversation is not None:
+                    # Settle in-transaction after fail_nudge_turn marks the nudge
+                    # command failed; no lease exists to fence an on-commit hand-back.
+                    waiting = _settle_chat_conversation(conversation)
+                    transaction.on_commit(
+                        partial(
+                            _after_close,
+                            str(locked.id),
+                            dispatched=True,
+                            handed=(str(conversation.id), "", waiting),
+                        )
+                    )
+                else:
+                    transaction.on_commit(
+                        partial(
+                            _after_close,
+                            str(locked.id),
+                            dispatched=False,
+                        )
+                    )
 
 
 def _no_runtime(conversation: HostedHarnessConversation | None, now: Any) -> bool:
@@ -2075,6 +2204,48 @@ def _no_runtime(conversation: HostedHarnessConversation | None, now: Any) -> boo
     return not runtime_is_live(lease, now=now) and not runtime_start_pending(
         lease, now=now
     )
+
+
+def _sandbox_gone(conversation: HostedHarnessConversation | None, now: Any) -> bool:
+    """The rebuild's own chat sandbox is past its lease and has gone quiet.
+
+    After ``expires_at`` the sandbox can't reach the platform (auth refuses it) and
+    the provider deletes it, so that sandbox can't finish the turn. The heartbeat must
+    also be stale, so a renewal already in flight, or a clock that runs ahead, can't
+    end a live turn.
+    """
+    lease = _chat_lease(conversation) if conversation is not None else None
+    return _lease_lapsed(lease, now)
+
+
+def _lease_lapsed(lease: HostedHarnessConversationLease | None, now: Any) -> bool:
+    """The lease is past ``expires_at`` (equal counts as past) and its heartbeat is
+    stale (older than ``RUNTIME_STALE_SECONDS``; exactly that old is not)."""
+    from simulate.services.hosted_harness_conversation import RUNTIME_STALE_SECONDS
+
+    if lease is None or lease.expires_at > now:
+        return False
+    return bool(
+        lease.heartbeat_at is None
+        or (now - lease.heartbeat_at > timedelta(seconds=RUNTIME_STALE_SECONDS))
+    )
+
+
+def _rebuild_stuck(
+    nudge: HarnessNudge, conversation: HostedHarnessConversation | None, now: Any
+) -> bool:
+    """A running rebuild whose turn can no longer end on its own."""
+    if (
+        conversation is not None
+        and (nudge.draft_snapshot or {}).get("turn_sequence") is not None
+    ):
+        return False
+    taken = _taken_at(nudge)
+    if taken is None:
+        return False
+    if now - taken > NUDGE_STUCK_AFTER and _no_runtime(conversation, now):
+        return True
+    return _sandbox_gone(conversation, now)
 
 
 def _not_started(
@@ -2141,13 +2312,8 @@ def check_nudges(environment_id: Any) -> None:
             else:
                 finish_nudge_turn(str(conversation.id), sequence)
         return
-    taken = _taken_at(nudge)
-    if (
-        taken is not None
-        and now - taken > NUDGE_STUCK_AFTER
-        and _no_runtime(conversation, now)
-    ):
-        _close_if_open(environment_id, nudge.id, "rebuild_stuck")
+    if _rebuild_stuck(nudge, conversation, now):
+        _close_if_open(environment_id, nudge.id, "rebuild_stuck", still=_rebuild_stuck)
 
 
 def _fair(rows: Any, limit: int) -> list[Any]:

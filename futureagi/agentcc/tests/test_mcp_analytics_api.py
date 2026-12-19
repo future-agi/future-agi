@@ -782,3 +782,88 @@ class TestMCPAnalyticsSecurityAndIsolation:
             assert "COUNT(" in upper or "GROUP BY" in upper or "LIMIT 50" in upper, (
                 f"Unexpected unbounded tool_call query: {sql}"
             )
+
+    def test_credential_scope_fallback_classifies_end_user_and_user_as_personal(
+        self, auth_client, organization, user
+    ):
+        """Servers with only user/end_user MCP credentials classify as personal
+        even when org_config.mcp.servers has no explicit scope; shared wins."""
+        from agentcc.models import AgentccEndUser, AgentccMCPCredential
+        from agentcc.services.credential_manager import encrypt_token
+
+        now = timezone.now()
+        end_user = AgentccEndUser.objects.create(
+            organization=organization, external_user_id="eu-analytics-1"
+        )
+        AgentccMCPCredential.objects.create(
+            organization=organization,
+            server_id="eu_only_srv",
+            scope=AgentccMCPCredential.Scope.END_USER,
+            end_user=end_user,
+            kind=AgentccMCPCredential.Kind.OAUTH,
+            encrypted_secret=encrypt_token("secret-eu"),
+            status=AgentccMCPCredential.Status.ACTIVE,
+        )
+        AgentccMCPCredential.objects.create(
+            organization=organization,
+            server_id="mixed_srv",
+            scope=AgentccMCPCredential.Scope.USER,
+            user=user,
+            kind=AgentccMCPCredential.Kind.OAUTH,
+            encrypted_secret=encrypt_token("secret-user"),
+            status=AgentccMCPCredential.Status.ACTIVE,
+        )
+        AgentccMCPCredential.objects.create(
+            organization=organization,
+            server_id="mixed_srv",
+            scope=AgentccMCPCredential.Scope.SHARED,
+            kind=AgentccMCPCredential.Kind.OAUTH,
+            encrypted_secret=encrypt_token("secret-shared"),
+            status=AgentccMCPCredential.Status.ACTIVE,
+        )
+
+        AgentccToolCall.objects.bulk_create(
+            [
+                AgentccToolCall(
+                    organization=organization,
+                    event_id="cred_fallback_eu",
+                    tool_call_id="cred_fallback_eu",
+                    started_at=now - timedelta(minutes=10),
+                    server_id="eu_only_srv",
+                    tool="list_items",
+                    outcome="success",
+                    credential_source="",
+                    evidence={"end_user": "eu-analytics-1"},
+                    latency_ms=42,
+                ),
+                AgentccToolCall(
+                    organization=organization,
+                    event_id="cred_fallback_shared",
+                    tool_call_id="cred_fallback_shared",
+                    started_at=now - timedelta(minutes=8),
+                    server_id="mixed_srv",
+                    tool="get_item",
+                    outcome="success",
+                    credential_source="",
+                    evidence={},
+                    latency_ms=30,
+                ),
+            ]
+        )
+
+        personal_resp = auth_client.get(
+            "/agentcc/mcp/analytics/", {"range": "24h", "scope": "personal"}
+        )
+        assert personal_resp.status_code == status.HTTP_200_OK
+        personal_data = personal_resp.json()
+        assert personal_data["summary"]["total_calls"] == 1
+        assert [a["id"] for a in personal_data["apps"]] == ["eu_only_srv"]
+        assert personal_data["recent_calls"][0]["user_id"] == "eu-analytics-1"
+
+        workspace_resp = auth_client.get(
+            "/agentcc/mcp/analytics/", {"range": "24h", "scope": "workspace"}
+        )
+        assert workspace_resp.status_code == status.HTTP_200_OK
+        workspace_data = workspace_resp.json()
+        assert workspace_data["summary"]["total_calls"] == 1
+        assert [a["id"] for a in workspace_data["apps"]] == ["mixed_srv"]

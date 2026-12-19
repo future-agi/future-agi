@@ -54,10 +54,11 @@ func (r ChatCompletionResponse) MarshalJSON() ([]byte, error) {
 }
 
 type Choice struct {
-	Index        int              `json:"index"`
-	Message      Message          `json:"message"`
-	FinishReason string           `json:"finish_reason"`
-	Logprobs     *json.RawMessage `json:"logprobs,omitempty"`
+	Index              int              `json:"index"`
+	Message            Message          `json:"message"`
+	FinishReason       string           `json:"finish_reason"`
+	NativeFinishReason string           `json:"native_finish_reason,omitempty"`
+	Logprobs           *json.RawMessage `json:"logprobs,omitempty"`
 }
 
 // MarshalJSON guarantees the assistant message always carries a "content" key.
@@ -464,9 +465,10 @@ type AgentccStreamGuardrailInfo struct {
 }
 
 type StreamChoice struct {
-	Index        int     `json:"index"`
-	Delta        Delta   `json:"delta"`
-	FinishReason *string `json:"finish_reason"`
+	Index              int     `json:"index"`
+	Delta              Delta   `json:"delta"`
+	FinishReason       *string `json:"finish_reason"`
+	NativeFinishReason *string `json:"native_finish_reason,omitempty"`
 }
 
 type Delta struct {

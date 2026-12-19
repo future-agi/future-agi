@@ -400,11 +400,26 @@ class OrganizationMembershipAdmin(admin.ModelAdmin):
 
             with transaction.atomic():
                 super().save_model(request, obj, form, change)
+                deactivated_ws_ids = list(
+                    WorkspaceMembership.no_workspace_objects.filter(
+                        user_id=obj.user_id,
+                        workspace__organization_id=obj.organization_id,
+                        is_active=True,
+                    ).values_list("workspace_id", flat=True)
+                )
                 WorkspaceMembership.no_workspace_objects.filter(
                     user_id=obj.user_id,
                     workspace__organization_id=obj.organization_id,
                     is_active=True,
                 ).update(is_active=False)
+                if deactivated_ws_ids:
+                    from accounts.signals.membership_signals import (
+                        schedule_virtual_bundle_group_resync,
+                    )
+
+                    schedule_virtual_bundle_group_resync(
+                        obj.organization_id, workspace_ids=deactivated_ws_ids
+                    )
             return
         super().save_model(request, obj, form, change)
 
