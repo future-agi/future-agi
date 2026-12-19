@@ -148,7 +148,11 @@ class DataConsumer(AsyncJsonWebsocketConsumer):
         return await self._membership.ensure_member()
 
     def _socket_closed(self) -> bool:
-        return self._guard.revoked or self._guard.closed or self._membership.closed
+        return (
+            getattr(self._guard, "revoked", False) is True
+            or getattr(self._guard, "closed", False) is True
+            or getattr(self._membership, "closed", False) is True
+        )
 
     def _keep_subscription_frame(self, text_data) -> None:
         """Keep a subscription frame that arrived while a check was pending.
@@ -504,6 +508,8 @@ class DataConsumer(AsyncJsonWebsocketConsumer):
         """
         Send data to the WebSocket, checking if we're subscribed to the channel
         """
+        if self._socket_closed():
+            return
         data = event.get("data", {})
 
         if not await self._guard.ensure_live(inbound=False):
@@ -531,6 +537,8 @@ class DataConsumer(AsyncJsonWebsocketConsumer):
         if "workspace_id" in target:
             if not await self._can_receive_workspace_event(target["workspace_id"]):
                 return
+        if self._socket_closed():
+            return
         token = live_update_send.set(True)
         try:
             await self.send_json(data)
@@ -554,6 +562,7 @@ class DataConsumer(AsyncJsonWebsocketConsumer):
         if revoked_token_ids is not None:
             token_id = self.scope.get("auth_token_id")
             if token_id is not None and str(token_id) in revoked_token_ids:
+                self._guard.closed = True
                 await self.close(code=TOKEN_REVOKED_CLOSE_CODE)
             return
 

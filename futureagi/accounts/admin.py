@@ -1,3 +1,4 @@
+import logging
 from functools import partial
 
 from django import forms
@@ -14,7 +15,7 @@ from django.urls import path, reverse
 from django.utils import timezone
 from django.utils.html import format_html, format_html_join
 
-from accounts.models.auth_token import AuthToken
+from accounts.models.auth_token import AuthToken, AuthTokenType
 from accounts.models.gcp_marketplace import (
     GCPMarketplaceEntitlement,
     GCPMarketplaceUsageCheckpoint,
@@ -248,7 +249,60 @@ class CustomUserAdmin(UserAdmin):
             password = self.cleaned_data["password1"]
             self.user.set_password(password)
             if commit:
-                self.user.save(update_fields=["password"])
+                from django.core.cache import cache as default_cache
+
+                from accounts.services.two_factor_challenge import (
+                    invalidate_challenges,
+                )
+                from sockets.membership import revalidate_user_sockets
+
+                with transaction.atomic():
+                    User.objects.select_for_update(no_key=True).filter(
+                        pk=self.user.pk
+                    ).exists()
+                    invalidate_challenges(self.user)
+                    self.user.save(update_fields=["password"])
+
+                    refresh_ids = list(
+                        AuthToken.objects.filter(
+                            user=self.user,
+                            is_active=True,
+                            auth_type=AuthTokenType.REFRESH.value,
+                        ).values_list("id", flat=True)
+                    )
+                    AuthToken.objects.filter(id__in=refresh_ids).update(is_active=False)
+
+                    access_ids = list(
+                        AuthToken.objects.filter(
+                            user=self.user,
+                            is_active=True,
+                            auth_type=AuthTokenType.ACCESS.value,
+                        ).values_list("id", flat=True)
+                    )
+                    AuthToken.objects.filter(id__in=access_ids).update(is_active=False)
+
+                    revalidate_user_sockets(self.user.pk)
+
+                try:
+                    for refresh_id in refresh_ids:
+                        default_cache.delete(f"refresh_token_{refresh_id}")
+                    for access_id in access_ids:
+                        default_cache.delete(f"access_token_{access_id}")
+                except Exception:  # noqa: BLE001 - DB revocation already committed
+                    logging.getLogger(__name__).warning(
+                        "admin_password_change_cache_evict_failed user_id=%s",
+                        self.user.pk,
+                        exc_info=True,
+                    )
+                finally:
+                    try:
+                        invalidate_challenges(self.user)
+                    except Exception:  # noqa: BLE001 - DB revocation already committed
+                        logging.getLogger(__name__).warning(
+                            "admin_password_change_challenge_invalidate_failed user_id=%s",
+                            self.user.pk,
+                            exc_info=True,
+                        )
             return self.user
 
     change_password_form = _PasswordOnlyAdminChangeForm
