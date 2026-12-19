@@ -108,6 +108,30 @@ def test_a_spans_read_that_cannot_answer_leaves_the_markers(observe_project):
 
 
 @pytest.mark.django_db
+def test_the_release_a_marked_one_replaced_is_not_new(observe_project):
+    # The lookback ran another release only; 1.9 rolls out from 10:00 and
+    # spans of 1.8, the release CI says 1.9 replaced, show up from noon.
+    ChangeMarker.no_workspace_objects.create(
+        project=observe_project,
+        organization_id=observe_project.organization_id,
+        workspace_id=observe_project.workspace_id,
+        name="Agent 1.9",
+        at=START + 10 * HOUR,
+        metadata={"previous": "Agent 1.8", "current": "Agent 1.9"},
+    )
+    spans = rows(
+        (START - 20 * HOUR, {"Agent 1.7": 40}),
+        (START + 10 * HOUR, {"Agent 1.9": 30}),
+        (START + 12 * HOUR, {"Agent 1.8": 10, "Agent 1.9": 30}),
+    )
+    origin, found = agent.collect(observe_project, START, END, lambda *_: spans)
+    assert origin == agent.FROM_MARKERS
+    # One release, the marked one, with its rollout; 1.8 is not a new one.
+    assert [event["label"] for event in found] == ["Agent 1.9"]
+    assert found[0]["ramp"]
+
+
+@pytest.mark.django_db
 def test_too_many_release_markers_read_unavailable_not_a_partial_list(
     observe_project,
 ):

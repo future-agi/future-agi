@@ -372,7 +372,9 @@ export default function ChangeJourney({
   // The cause was compared on the same days: the journey says that rather
   // than doubt the verdict, and with no version shift of its own to show it
   // is titled for that comparison.
-  const sameDays = comparedCause(explanation.result);
+  // Only the failing step: at recovery the caveat is about which edit fixed
+  // it, which the comparison does not say.
+  const sameDays = selected === 0 && comparedCause(explanation.result);
   const compared = !changes.length && sameDays;
   const title =
     tool &&

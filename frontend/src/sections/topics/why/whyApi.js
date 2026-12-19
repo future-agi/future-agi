@@ -4340,6 +4340,12 @@ export function guardOffer(explanation) {
     const filters = request?.scope?.filters;
     if (Array.isArray(filters) && filters.length > 0) return null;
     if (isText(request?.metric?.run_id) || !topicGuardLead(lead)) return null;
+    // Only a change for the worse whose pairs went worse leaves failing
+    // sessions to save: a change for the better, or a measure with no
+    // failing session (a cost), offers nothing the server could keep.
+    const worse = changeIsWorse(request, changeOf(result)?.delta) === true;
+    const failed = Number(result?.behaviour?.summary?.flips?.worse);
+    if (!worse || !(failed > 0)) return null;
   } else {
     if (isScopedRequest(request) || !GUARDED_KINDS.includes(lead.kind)) {
       return null;

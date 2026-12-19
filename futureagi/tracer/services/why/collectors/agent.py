@@ -112,8 +112,20 @@ def collect(project, start, end, run) -> tuple[str, list[dict]]:
         }
         for row in rows
     ]
+    # The releases a marked one says it replaced (its ``previous``, as CI
+    # sends it): one ran before that marker, so spans that name it are not a
+    # new release, however little of it the lookback holds.
+    replaced = {
+        _words(row["metadata"].get("previous"))
+        for row in rows
+        if isinstance(row.get("metadata"), dict)
+        and isinstance(row["metadata"].get("previous"), str)
+        and row["metadata"]["previous"].strip()
+    }
     added = False
     for name, first, ramp in found:
+        if _words(name) in replaced:
+            continue
         same = next(
             (
                 event

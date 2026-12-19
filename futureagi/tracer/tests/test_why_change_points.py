@@ -255,6 +255,15 @@ def test_a_weekly_rhythm_with_a_wiggle_is_still_not_a_change(seed, min_effect):
     assert result["onset"] is None and result["is_noise"] is True
 
 
+@pytest.mark.parametrize("seed", [1, 5, 11, 23, 42, 97])
+def test_an_hourly_daily_rhythm_with_a_wiggle_is_still_not_a_change(seed):
+    # A week by the hour, nights 30 lower, each hour wiggled, read with no
+    # effect floor as an explanation reads a system metric.
+    values = [(60 if i % 24 < 6 else 90) + _jitter(i, seed) for i in range(7 * 24)]
+    result = change_points.detect(hourly(values))
+    assert result["onset"] is None and result["is_noise"] is True
+
+
 def test_a_change_smaller_than_min_effect_is_not_reported():
     values = [90 + WIGGLE[i % 8] for i in range(24)]
     values += [88 + WIGGLE[i % 8] for i in range(24)]

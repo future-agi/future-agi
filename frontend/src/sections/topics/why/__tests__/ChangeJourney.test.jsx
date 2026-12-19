@@ -161,6 +161,26 @@ describe("Failure and recovery", () => {
     expect(panel).toHaveTextContent("Code revision changed");
   });
 
+  it("keeps the caveat at recovery, which the comparison does not cover", () => {
+    const one = { ...loss, changes: [loss.changes[0]] };
+    const back = { ...gain, changes: [gain.changes[0]] };
+    view([one, back], {
+      result: {
+        series: { unit: "%" },
+        verdict: { kind: "cause" },
+        checks: [{ id: "same_days", state: "pass" }],
+        change_journey: { transitions: [one, back] },
+      },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "What changed at recovery" }),
+    );
+    const panel = screen.getByRole("region", { name: "Failure and recovery" });
+    expect(panel).toHaveTextContent(
+      "Timing and release notes alone cannot establish cause.",
+    );
+  });
+
   it("keeps numeric changes neutral when higher does not mean better", () => {
     view([{ ...loss, kind: "movement" }]);
     expect(screen.getByText("Change history")).toBeVisible();

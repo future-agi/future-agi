@@ -166,16 +166,25 @@ describe("Guard next version", () => {
   });
 
   it("is offered on a topic's answer led by a change its sessions record", () => {
-    // The topic's sessions keep the version they ran, ramp or not.
+    // The topic's sessions keep the version they ran, ramp or not; the
+    // drop left pairs that went worse to save.
     const base = explanation();
     const topicRequest = {
       ...base.request,
-      metric: { type: "topic_measure", id: "resolution_rate" },
+      metric: {
+        type: "topic_measure",
+        id: "resolution_rate",
+        higher_is_better: true,
+      },
       scope: { topic_id: "t1" },
+    };
+    const pairsWorse = {
+      summary: { flips: { worse: 12, better: 3, same: 5 } },
     };
     const unramped = explanation({
       request: topicRequest,
       result: {
+        behaviour: pairsWorse,
         events: base.result.events.map((event) =>
           event.id === PROMPT_EVENT ? { ...event, ramp: null } : event,
         ),
@@ -186,6 +195,7 @@ describe("Guard next version", () => {
     const release = explanation({
       request: topicRequest,
       result: {
+        behaviour: pairsWorse,
         events: [
           {
             id: "agent:1",
@@ -203,6 +213,7 @@ describe("Guard next version", () => {
     const note = explanation({
       request: topicRequest,
       result: {
+        behaviour: pairsWorse,
         events: [
           {
             id: "agent:2",
@@ -216,6 +227,36 @@ describe("Guard next version", () => {
       },
     });
     expect(guardOffer(note)).toBeNull();
+  });
+
+  it("is not offered on a topic's change that left no failing session", () => {
+    const base = explanation();
+    const topicRequest = {
+      ...base.request,
+      metric: {
+        type: "topic_measure",
+        id: "resolution_rate",
+        higher_is_better: true,
+      },
+    };
+    // No pair went worse.
+    const noneWorse = explanation({
+      request: topicRequest,
+      result: { behaviour: { summary: { flips: { worse: 0, same: 20 } } } },
+    });
+    expect(guardOffer(noneWorse)).toBeNull();
+    // A change for the better, whatever its pairs.
+    const better = explanation({
+      request: topicRequest,
+      result: {
+        behaviour: { summary: { flips: { worse: 2, better: 30 } } },
+        change: {
+          ...base.result.change,
+          onset: { ...base.result.change.onset, delta: 31 },
+        },
+      },
+    });
+    expect(guardOffer(better)).toBeNull();
   });
 
   it("posts the explanation to the guard route", async () => {
