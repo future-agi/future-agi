@@ -323,6 +323,23 @@ describe("labels and marks", () => {
     expect(moved.left + moved.w).toBeLessThanOrEqual(596);
   });
 
+  it("keeps the Explore card to its six biggest groups and its callouts", () => {
+    const groups = Array.from({ length: 12 }, (_, i) =>
+      group(String(i), 40 * i, 200, { size: 1000 - i }),
+    );
+    groups.push(group("n", 300, 100, { size: 5, flags: { new: true } }));
+    groups.push(group("s", 100, 100, { kind: "emerging", size: 5 }));
+    const keys = labelCandidates({
+      projected: groups,
+      mode: "card",
+      width: 600,
+      height: 420,
+      exact: true,
+      highlights: new Set(["9"]),
+    }).map((c) => c.key);
+    expect(keys).toEqual(["0", "1", "2", "3", "4", "5", "s"]);
+  });
+
   it("names a feeling's biggest requests once zoomed in", () => {
     const feeling = {
       ...group("f", 300, 200, {

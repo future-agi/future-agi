@@ -244,11 +244,14 @@ export function labelCandidates({
       group.y > -20 &&
       group.y < height + 20;
     const callout = kind === "emerging" || kind === "added";
+    // The Explore card keeps to its six biggest (and its callouts): the
+    // "Show me" groups and new topics are named on the full map only.
+    const card = mode === "card";
     const always =
       order < LABEL_LIMIT[mode] ||
       callout ||
-      Boolean(topic.flags?.new) ||
-      highlights.has(id) ||
+      (!card && Boolean(topic.flags?.new)) ||
+      (!card && highlights.has(id)) ||
       id === answerId ||
       id === selected ||
       id === hovered ||

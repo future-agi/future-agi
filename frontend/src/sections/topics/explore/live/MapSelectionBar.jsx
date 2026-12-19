@@ -17,8 +17,8 @@ import { formatCount } from "src/sections/projects/Insights/insightsFormat";
 import { NamePopover, PickMenu } from "./MapPanelActions";
 import { explainTarget, useMapExplain } from "./mapExplainApi";
 import {
-  attrValueName,
   factText,
+  namedValue,
   overallShare,
   pct,
   summarizeDots,
@@ -134,7 +134,7 @@ export default function MapSelectionBar({
           <Chip
             size="small"
             variant="outlined"
-            label={`${attrValueName(top)} · ${pct(top.share)} vs ${pct(overall)} overall`}
+            label={`${namedValue(top)} · ${pct(top.share)} vs ${pct(overall)} overall`}
             sx={{ maxWidth: 220, minWidth: 0, flexShrink: 1 }}
           />
         </Tooltip>

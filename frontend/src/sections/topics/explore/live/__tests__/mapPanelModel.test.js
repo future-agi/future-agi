@@ -7,6 +7,7 @@ import {
   joinSelection,
   mapAskSeed,
   mapReportSeed,
+  namedValue,
   overallShare,
   partFact,
   pointsInLasso,
@@ -19,6 +20,20 @@ import {
 
 const unit = { key: "sessions", one: "session", many: "sessions" };
 const dot = (id, extra = {}) => ({ id, sessions: 10, ...extra });
+
+describe("a value that says what it is", () => {
+  it("names a bare value's attribute, and leaves a named one alone", () => {
+    const plan = { label: "Plan tier", v: "plus", v_label: "plus" };
+    expect(namedValue(plan)).toBe("Plan tier plus");
+    const version = {
+      label: "Prompt version",
+      v: "v2.4",
+      v_label: "Prompt v2.4",
+    };
+    expect(namedValue(version)).toBe("Prompt v2.4");
+    expect(namedValue({ v: "UK", v_label: "UK" })).toBe("UK");
+  });
+});
 
 describe("a failing part's fact line", () => {
   const said = {

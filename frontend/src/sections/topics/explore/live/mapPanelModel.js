@@ -49,6 +49,18 @@ export function overallShare(points, key, value) {
 
 export const attrValueName = (row) => String(row.v_label ?? row.v ?? "");
 
+/**
+ * A value that says what it is: "Prompt v2.4" already does; a bare "plus"
+ * takes its attribute's name first ("Plan tier plus").
+ */
+export function namedValue(row) {
+  const name = attrValueName(row);
+  const label = String(row.label ?? "").trim();
+  const first = label.split(/\s+/)[0]?.toLowerCase();
+  if (!label || !first || name.toLowerCase().includes(first)) return name;
+  return `${label} ${name}`;
+}
+
 /** "Prompt v2.4 · 100% here vs 86% overall". */
 export const factText = (row, overall) =>
   `${attrValueName(row)} · ${pct(row.share)} here vs ${pct(overall)} overall`;
