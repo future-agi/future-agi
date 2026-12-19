@@ -391,6 +391,58 @@ describe("What moved", () => {
     expect(screen.queryByText("Worse")).toBeNull();
   });
 
+  it("counts how often a falls-short topic happens as More and Less", () => {
+    reads.views.moved = envelope("moved", {
+      lens: "short",
+      items: [
+        { kind: "start", topic_id: null, name: "Last week", value: 4600 },
+        {
+          kind: "topic",
+          topic_id: "a",
+          name: "Refund still pending",
+          value: 3622,
+        },
+        {
+          kind: "topic",
+          topic_id: "b",
+          name: "Subscription still active",
+          value: 591,
+        },
+        {
+          kind: "topic",
+          topic_id: "c",
+          name: "Order change not saved",
+          value: -15,
+        },
+        { kind: "end", topic_id: null, name: "This week", value: 8798 },
+      ],
+      extra: {
+        mode: "count",
+        step_unit: "count",
+        higher_is_better: false,
+        start: { label: "Last week", value: 4600 },
+        end: { label: "This week", value: 8798 },
+      },
+    });
+    setup("moved");
+    // The design's how-often legend: a red step happens more, a green one
+    // less.
+    expect(screen.getByText("More").parentElement).toHaveAttribute(
+      "title",
+      "Happens more",
+    );
+    expect(screen.getByText("Less").parentElement).toHaveAttribute(
+      "title",
+      "Happens less",
+    );
+    expect(screen.queryByText("Worse")).toBeNull();
+    expect(screen.queryByText("Better")).toBeNull();
+    // Every sub-topic the server names is a step, the smallest too.
+    expect(
+      screen.getByRole("button", { name: /^Order change not saved/ }),
+    ).toBeVisible();
+  });
+
   it("fades a topic where handing over is expected and says so", () => {
     reads.views.moved = envelope("moved", {
       ...moved,

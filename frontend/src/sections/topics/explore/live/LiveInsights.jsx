@@ -682,6 +682,9 @@ function MovedView({ data, open, compare }) {
   if (!model) return null;
   const colors = toneColors(theme);
   const pull = model.mode === "pull";
+  // Counting how often a falls-short topic happens: a step is more or fewer
+  // of its sessions, not a better or worse answer.
+  const count = model.mode === "count";
   const tones = new Set(model.columns.map((column) => column.tone));
   const toggle = () => setMore(!more);
   // The step folded topics stepped out of, to fold them back.
@@ -692,17 +695,21 @@ function MovedView({ data, open, compare }) {
         items={[
           tones.has("worse") && {
             color: colors.worse,
-            label: pull ? "Down" : "Worse",
+            label: pull ? "Down" : count ? "More" : "Worse",
             tip: pull
               ? "Pulls the number below the average"
-              : "The topic was served worse",
+              : count
+                ? "Happens more"
+                : "The topic was served worse",
           },
           tones.has("better") && {
             color: colors.better,
-            label: pull ? "Up" : "Better",
+            label: pull ? "Up" : count ? "Less" : "Better",
             tip: pull
               ? "Pulls the number above the average"
-              : "The topic was served better",
+              : count
+                ? "Happens less"
+                : "The topic was served better",
           },
           tones.has("volume") && {
             color: colors.volume,

@@ -46,6 +46,8 @@ FOLD_POINTS = 0.005
 # Named steps at most; topic items at most (named plus folded children).
 CAP = 6
 CAP_ALL = 40
+# Sub-topics named when counting how often a falls-short topic happens.
+COUNT_CAP = 4
 # Percentiles don't add up over topics, so they can't be split into steps.
 NON_ADDITIVE = {"latency_p50", "latency_p95"}
 CACHE_S = 120
@@ -555,14 +557,16 @@ def _nameable(step: dict) -> bool:
     return not (step.get("hidden") or step.get("is_other") or step.get("sorting"))
 
 
-def fold(steps: list[dict], delta: float, *, pct: bool, cap: int = CAP):
+def fold(steps: list[dict], delta: float, *, pct: bool, cap: int = CAP, every=False):
     """Splits steps into (named, listed, unlisted) (explore.js:526-536).
 
     Named: the biggest steps by |d|, at least the threshold (half a point for
     pct, else 3% of the change), at most ``cap``; hidden topics, the Other
-    pool and topics still sorting are never named. Listed: the other topic
-    steps, sent as items so the card can unfold them (all items stay within
-    CAP_ALL). Unlisted: what the Others step holds without an item.
+    pool and topics still sorting are never named. ``every`` names the
+    biggest ``cap`` whatever their size, as the how-often view does
+    (explore.js t3Freq). Listed: the other topic steps, sent as items so
+    the card can unfold them (all items stay within CAP_ALL). Unlisted:
+    what the Others step holds without an item.
     """
     threshold = FOLD_POINTS if pct else abs(delta) * 0.03
     named: list[dict] = []
@@ -571,8 +575,7 @@ def fold(steps: list[dict], delta: float, *, pct: bool, cap: int = CAP):
         if (
             _nameable(step)
             and len(named) < cap
-            and abs(step["d"]) >= threshold
-            and step["d"] != 0
+            and (every or (abs(step["d"]) >= threshold and step["d"] != 0))
         ):
             named.append(step)
         else:
@@ -765,10 +768,17 @@ def assemble(
     end_label: str,
     with_end: bool,
 ) -> tuple[list[dict], list[dict], dict]:
-    """(items, named items, numbers) for a decomposition result."""
+    """(items, named items, numbers) for a decomposition result. Counting
+    how often a falls-short topic happens names its four biggest sub-topics
+    and folds the rest into "Everything else (N)" (explore.js t3Freq)."""
     start, end = res["start"], res["end"]
     delta = end - start
-    named, listed, unlisted = fold(res["steps"], delta, pct=pct)
+    count = mode == "count"
+    named, listed, unlisted = (
+        fold(res["steps"], delta, pct=pct, cap=COUNT_CAP, every=True)
+        if count
+        else fold(res["steps"], delta, pct=pct)
+    )
     anchor_decimals = 3 if pct else decimals
     a_start = round_to(start, anchor_decimals)
     a_end = round_to(end, anchor_decimals)
@@ -798,7 +808,9 @@ def assemble(
             {
                 "kind": "others",
                 "topic_id": None,
-                "name": f"Others ({folded})",
+                "name": (
+                    f"Everything else ({folded})" if count else f"Others ({folded})"
+                ),
                 "value": printed[-1],
                 "parts": None,
                 "is_new": False,
