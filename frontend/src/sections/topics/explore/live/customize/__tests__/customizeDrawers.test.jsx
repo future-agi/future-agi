@@ -61,6 +61,7 @@ describe("Split with AI", () => {
           unit_ids_sample: ["u3"],
         },
       ],
+      total: 300,
     });
     const onSplit = vi.fn().mockResolvedValue({ edit_id: "e1" });
     const onClose = vi.fn();
@@ -80,8 +81,13 @@ describe("Split with AI", () => {
     expect(await screen.findByText("Suggested: 2 topics")).toBeVisible();
     expect(h.suggest).toHaveBeenCalledWith({ projectId: "p1", topicId: "t1" });
     expect(screen.getByText("80 · 67%")).toBeVisible();
-    // The counts are of the last 30 days, not the page's window.
+    // The counts are of the last 30 days, not the page's window, and so is
+    // the heading's count (300, not the page's 120).
     expect(screen.getByText("Last 30 days")).toBeVisible();
+    expect(
+      screen.getByText("What users want · 300 sessions in 30 days"),
+    ).toBeVisible();
+    expect(screen.queryByText("What users want · 120 sessions")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Accept split" }));
     await waitFor(() => expect(onClose).toHaveBeenCalled());
     expect(onSplit).toHaveBeenCalledWith([

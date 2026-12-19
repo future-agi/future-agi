@@ -106,6 +106,13 @@ MERGED_OK_OPS = ("unmerge", "undo")
 SHOWN_BY_UNDO_OPS = ("hide", "merge", "split")
 
 
+def _sorting_progress(progress) -> bool:
+    """Whether a topic's sort progress says it is sorting now."""
+    if not isinstance(progress, dict):
+        return False
+    return bool(progress.get("started_at")) and not progress.get("finished_at")
+
+
 def _edit_item(edit: TopicEdit) -> dict:
     return {
         "id": edit.id,
@@ -790,11 +797,22 @@ class _Change:
         payload = target.payload or {}
         inverse = getattr(self, f"_undo_{target.op}")
         applied, resort_ids = inverse(payload)
+        kept = self._undoes_newest(target, resort_ids)
         version = (
             self.current_version()
-            if target.op in KEEP_VERSION_OPS
+            if target.op in KEEP_VERSION_OPS or kept
             else self.next_version()
         )
+        if kept:
+            # A split suggestion is kept per topic and version: one read
+            # since the change no longer fits the list the undo restored.
+            from django.core.cache import cache
+
+            from tracer.views.topics.edit_tools import split_cache_key
+
+            cache.delete_many(
+                [split_cache_key(key, version) for key in _touched(payload)]
+            )
         record = {"edit_id": str(target.id), "op": target.op, "applied": applied}
         # Undoing a hide, merge or split shows its topics again (a split's
         # source); those back on the list get their alerts back.
@@ -806,6 +824,21 @@ class _Change:
         return _Done(
             record, sorted(_touched(payload)), version, resort_ids, restore=restore
         )
+
+    def _undoes_newest(self, target: TopicEdit, resort_ids) -> bool:
+        """Whether undoing ``target`` keeps the lens's version: the change
+        made the newest version, its undo sorts nothing again, and no topic
+        of the lens is sorting. The list is then back as it was, so a
+        change and its undo count as one version rather than two. A
+        re-sort stops when the version moves under it, so an undo that a
+        running or new re-sort must notice still makes a new one."""
+        if resort_ids or not target.taxonomy_version:
+            return False
+        if target.taxonomy_version != self.current_version():
+            return False
+        topics = Topic.objects.filter(project=self.project, lens=self.lens)
+        progress = topics.values_list("sort_progress", flat=True)
+        return not any(_sorting_progress(p) for p in progress)
 
     def _undo_rename(self, payload):
         (topic,) = self.lock(payload.get("topic_ids") or [])

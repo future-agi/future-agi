@@ -38,7 +38,12 @@ vi.mock("../../liveApi", () => ({
 }));
 
 import ReviewDrawer from "../ReviewDrawer";
-import { mergeTargets, reviewTotals } from "../reviewModel";
+import {
+  dailySpan,
+  mergeTargets,
+  reviewTotals,
+  sharedSpan,
+} from "../reviewModel";
 
 const theme = createTheme({ palette: palette("light"), typography });
 const UNITS = { one: "session", many: "sessions" };
@@ -150,6 +155,62 @@ describe("Review new topics", () => {
     setup({ focusId: "r1" });
     await waitFor(() => expect(scroll).toHaveBeenCalled());
   });
+
+  // The design's add and merge toasts carry "Open topic".
+  it("offers Open topic on the add toast, for the topic the server made", async () => {
+    const onOpenTopic = vi.fn();
+    setup({ onOpenTopic });
+    fireEvent.click(screen.getByRole("button", { name: "Add topic" }));
+    await waitFor(() => expect(h.snack).toHaveBeenCalled());
+    const [message, options] = h.snack.mock.calls[0];
+    expect(message).toBe(
+      "Added “Price match” to What users want · sorting 30 days",
+    );
+    const toast = render(options.action("k1"));
+    fireEvent.click(toast.getByRole("button", { name: "Open topic" }));
+    expect(onOpenTopic).toHaveBeenCalledWith("t9", "want");
+  });
+
+  it("offers Open topic on the merge toast, for the topic merged into", async () => {
+    const onOpenTopic = vi.fn();
+    setup({ onOpenTopic });
+    fireEvent.click(screen.getByRole("button", { name: "Merge into" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Track an order/ }));
+    await waitFor(() => expect(h.snack).toHaveBeenCalled());
+    const [message, options] = h.snack.mock.calls[0];
+    expect(message).toMatch(/^Merged “Price match” into “Track an order”/);
+    const toast = render(options.action("k1"));
+    fireEvent.click(toast.getByRole("button", { name: "Open topic" }));
+    expect(onOpenTopic).toHaveBeenCalledWith("t1", "want");
+  });
+
+  it("says nothing more on the toast when no topic can be opened", async () => {
+    setup();
+    fireEvent.click(screen.getByRole("button", { name: "Add topic" }));
+    await waitFor(() => expect(h.snack).toHaveBeenCalled());
+    expect(h.snack.mock.calls[0][1].action).toBeUndefined();
+  });
+
+  it("draws the days the bars cover once, above the cards", () => {
+    h.review = { data: { items: [{ ...ITEM, daily_end: "2026-12-17" }] } };
+    setup();
+    const days = screen.getByTestId("review-days");
+    expect(days).toHaveTextContent("Dec 13");
+    expect(days).toHaveTextContent("Dec 17");
+    expect(
+      screen.getByRole("img", {
+        name: "Sessions a day, Dec 13 to Dec 17: 0, 0, 3, 10, 20",
+      }),
+    ).toBeInTheDocument();
+  });
+
+  // A card keeps its height while its mini-map loads, so the one scrolled
+  // to stays in view once the maps are in.
+  it("keeps the caption line while a mini-map loads", () => {
+    h.mini = { isLoading: true };
+    setup();
+    expect(screen.getByTestId("review-mini-map-loading")).toBeInTheDocument();
+  });
 });
 
 describe("reviewModel", () => {
@@ -167,5 +228,22 @@ describe("reviewModel", () => {
     expect(suggested).toEqual({ id: "t2", name: "Billing" });
     expect(others.map((t) => t.id)).toEqual(["t1"]);
     expect(mergeTargets(ITEM, topics, "track").suggested).toBeNull();
+  });
+
+  it("names the first and last day a suggestion's daily counts cover", () => {
+    const daily = Array.from({ length: 14 }, (_, i) => i);
+    expect(dailySpan({ daily, daily_end: "2026-12-17" })).toEqual({
+      first: "Dec 4",
+      last: "Dec 17",
+    });
+    expect(dailySpan({ daily, daily_end: null })).toBeNull();
+    expect(dailySpan({ daily: [], daily_end: "2026-12-17" })).toBeNull();
+    const a = { daily, daily_end: "2026-12-17" };
+    expect(sharedSpan([a, { ...a }])).toEqual({
+      first: "Dec 4",
+      last: "Dec 17",
+    });
+    expect(sharedSpan([a, { ...a, daily_end: "2026-12-16" }])).toBeNull();
+    expect(sharedSpan([])).toBeNull();
   });
 });

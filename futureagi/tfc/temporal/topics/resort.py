@@ -750,6 +750,24 @@ class _Rules:
         return [*self.free, own] if self.free else []
 
 
+def _split_scope(rules: _Rules, sorting) -> set[str] | None:
+    """The topics a pass that only fills split parts moves units between:
+    each part and the topic split into it. None when any other topic sorts
+    too, since then any unit of the lens may move."""
+    ids = [str(topic.id) for topic in sorting]
+    if not ids or any(key not in rules.part_of for key in ids):
+        return None
+    return {*ids, *(rules.part_of[key] for key in ids)}
+
+
+def _held_count(store, project, lens: str, window, topic_ids) -> int:
+    """How many of the window's units the given topics hold, at least 1."""
+    rows = store.assignments(project, lens, window=window, topic_ids=sorted(topic_ids))
+    if hasattr(rows, "filter") and hasattr(rows, "count"):
+        return max(int(rows.count()), 1)
+    return max(len(list(rows)), 1)
+
+
 def _assign_pass(store, assign, embed, project, config, lens, p: _Pass) -> int:
     """Writes the centroids and moves the window's units the change asks to
     move (``_Rules``); returns how many moved to another topic.
@@ -805,6 +823,12 @@ def _assign_pass(store, assign, embed, project, config, lens, p: _Pass) -> int:
     moved = 0
     members: Counter = Counter()
     done = 0
+    # A split moves only what the split topic holds: its progress counts
+    # those units, not every unit of the lens the pass reads.
+    scope = _split_scope(rules, p.sorting)
+    if scope is not None:
+        total = _held_count(store, project, lens, p.window, scope)
+    scoped = 0
     for start in range(0, len(facts), BATCH):
         if not p.final and _current_version(project, lens) != version:
             return moved
@@ -888,8 +912,12 @@ def _assign_pass(store, assign, embed, project, config, lens, p: _Pass) -> int:
                         moves[str(fact.unit_id)] = _placed_before(store, current)
             _keep_notes(store, project, lens, took, p.now)
         done += len(batch)
+        if scope is not None:
+            scoped += sum(1 for held in held_by if held in scope)
+        counted = scoped if scope is not None else done
+        progress = {"done": min(counted, total), "total": total}
         for topic in [*p.sorting, *p.waiting]:
-            _set_progress(topic, {**_progress(topic), "done": min(done, total)})
+            _set_progress(topic, {**_progress(topic), **progress})
 
     for row in rows:
         TopicCentroid.no_workspace_objects.filter(id=row.id).update(
@@ -898,9 +926,8 @@ def _assign_pass(store, assign, embed, project, config, lens, p: _Pass) -> int:
 
     finished = _now().isoformat()
     for topic in p.sorting:
-        _set_progress(
-            topic, {**_progress(topic), "done": total, "finished_at": finished}
-        )
+        ended = {"done": total, "total": total, "finished_at": finished}
+        _set_progress(topic, {**_progress(topic), **ended})
         if topic.status == "candidate" and topic.origin == "user":
             Topic.no_workspace_objects.filter(id=topic.id, status="candidate").update(
                 status="active"

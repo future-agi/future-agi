@@ -1,5 +1,38 @@
-// Review new topics: how many wait and how many units they hold, and the
-// topics a suggestion can merge into, the suggested one first.
+// Review new topics: how many wait and how many units they hold, the days
+// their daily counts cover, and the topics a suggestion can merge into, the
+// suggested one first.
+import { shortDay } from "../../exploreModel";
+
+const DAY_MS = 86400000;
+
+/**
+ * The first and last day a suggestion's daily counts cover ("Dec 4",
+ * "Dec 17"), from the day the series ends and how many days it holds; null
+ * when the server gave no end.
+ */
+export function dailySpan(item) {
+  const days = item?.daily?.length ?? 0;
+  const end = Date.parse(item?.daily_end ?? "");
+  if (!days || !Number.isFinite(end)) return null;
+  const first = new Date(end - (days - 1) * DAY_MS).toISOString();
+  return { first: shortDay(first), last: shortDay(item.daily_end) };
+}
+
+/**
+ * The days every card's bars share, for one axis above the list: only when
+ * the suggestions' series all end on the same day and are as long.
+ */
+export function sharedSpan(items) {
+  const withDays = (items ?? []).filter((item) => item?.daily?.length > 0);
+  if (!withDays.length) return null;
+  const [lead] = withDays;
+  const same = withDays.every(
+    (item) =>
+      item.daily_end === lead.daily_end &&
+      item.daily.length === lead.daily.length,
+  );
+  return same ? dailySpan(lead) : null;
+}
 
 /** `{count, sessions}` of the suggestions waiting. */
 export function reviewTotals(items) {

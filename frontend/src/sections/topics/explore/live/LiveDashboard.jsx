@@ -1953,6 +1953,10 @@ function ReadyDashboard({
           units={counted}
           focusId={typeof review === "string" ? review : undefined}
           onClose={() => setReview(false)}
+          onOpenTopic={(id, topicLens) => {
+            setReview(false);
+            open({ id, lens: topicLens });
+          }}
         />
       )}
       {history && lens && (

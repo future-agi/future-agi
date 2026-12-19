@@ -45,7 +45,11 @@ export default function SplitDrawer({
     setState({ loading: true });
     suggestSplit({ projectId, topicId: topic.id })
       .then((result) => {
-        if (live) setState({ parts: result?.suggestions ?? [] });
+        if (live)
+          setState({
+            parts: result?.suggestions ?? [],
+            total: Number.isFinite(result?.total) ? result.total : null,
+          });
       })
       .catch((error) => {
         if (live)
@@ -63,6 +67,13 @@ export default function SplitDrawer({
   const parts = (state.parts ?? []).slice(0, MAX_PARTS);
   const max = Math.max(1, ...parts.map((p) => p.sessions ?? 0));
   const ok = parts.length >= 2;
+  // The heading's count is what the parts' shares are of: the topic's last
+  // 30 days once the suggestion says so, not the page's own window (no
+  // count while it reads, so the figure doesn't change under the reader).
+  let subtitle = `${lensName} · ${formatCount(topic.sessions ?? 0)} ${units.many}`;
+  if (state.loading) subtitle = lensName;
+  else if (Number.isFinite(state.total))
+    subtitle = `${lensName} · ${formatCount(state.total)} ${units.many} in ${SPLIT_DAYS} days`;
   const accept = async () => {
     if (!ok || pending) return;
     setPending(true);
@@ -80,7 +91,7 @@ export default function SplitDrawer({
     body = (
       <Stack gap={1} role="status">
         <Typography variant="s1">
-          {`Reading the ${formatCount(topic.sessions ?? 0)} ${units.many} in “${topic.name}”…`}
+          {`Reading the last ${SPLIT_DAYS} days of “${topic.name}”…`}
         </Typography>
         <LinearProgress aria-label="Finding smaller topics" />
       </Stack>
@@ -164,7 +175,7 @@ export default function SplitDrawer({
   return (
     <CustomizeDrawer
       title={`Split “${topic.name}”`}
-      subtitle={`${lensName} · ${formatCount(topic.sessions ?? 0)} ${units.many}`}
+      subtitle={subtitle}
       width={640}
       onClose={onClose}
       footer={
