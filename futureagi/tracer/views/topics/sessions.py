@@ -148,8 +148,9 @@ def _fallback_reply(fact) -> str:
     return transcript.cut(at_turn[-1], CARD_CHARS)
 
 
-def example_card(fact, *, ask=None, reply=None, broke=None) -> dict:
-    """ExampleCard (CONTRACT §2.7.0) for a fact."""
+def example_card(fact, *, ask=None, reply=None, broke=None, tool_failed=False) -> dict:
+    """ExampleCard (CONTRACT §2.7.0) for a fact. ``tool_failed``: a tool
+    reply in its text says the step did not happen."""
     return {
         "unit_id": fact.unit_id,
         "started_at": _iso(fact.started_at),
@@ -163,6 +164,7 @@ def example_card(fact, *, ask=None, reply=None, broke=None) -> dict:
         "broke_turn": fact.broke_turn if broke is None else broke,
         "summary": fact.summary or "",
         "moved_out": False,
+        "tool_failed": tool_failed,
     }
 
 
@@ -248,6 +250,7 @@ def _example_cards(project, unit: str, facts: list) -> list[dict]:
                 fact,
                 ask=ask or None,
                 reply=reply or None,
+                tool_failed=transcript.tool_failed(turns),
             )
         )
     return cards

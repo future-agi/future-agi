@@ -128,6 +128,9 @@ class TopicExampleCardSerializer(serializers.Serializer):
     summary = serializers.CharField(allow_blank=True)
     # Always false: the page keeps the units a person moved out.
     moved_out = serializers.BooleanField()
+    # A tool reply in the conversation says the step did not happen: the
+    # card's "Broke here" gives the transcript's reason.
+    tool_failed = serializers.BooleanField(required=False)
 
 
 class TopicSessionsDaySerializer(serializers.Serializer):
