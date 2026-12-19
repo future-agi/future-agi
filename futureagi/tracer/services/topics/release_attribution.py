@@ -267,8 +267,32 @@ def warm_bases(project, lens: str, *, window) -> None:
     if not found:
         return
     population = _Population(project, lens, _bounds(window))
-    for marker in found[-ATTRIBUTE_NEWEST:]:
-        population.sides(marker)
+    _at_once(
+        {
+            index: (lambda marker=marker: population.sides(marker))
+            for index, marker in enumerate(found[-ATTRIBUTE_NEWEST:])
+        }
+    )
+
+
+def _at_once(calls: dict) -> dict:
+    """``{name: fn()}`` for independent reads, at once (``analytics.prefetch``:
+    each in its own thread and connection, one after another inside a
+    transaction). A read whose thread failed is read again here, so its
+    error is raised as before."""
+    from tracer.services.topics import analytics
+
+    out: dict = {}
+    if len(calls) > 1:
+
+        def keep(name, fn):
+            return lambda: out.__setitem__(name, fn())
+
+        analytics.prefetch([keep(name, fn) for name, fn in calls.items()])
+    for name, fn in calls.items():
+        if name not in out:
+            out[name] = fn()
+    return out
 
 
 def attribute_many(
@@ -438,18 +462,26 @@ def _evaluate(
     newest = {item["id"] for item in found[-ATTRIBUTE_NEWEST:]}
     topic = population.topic_facts(topic_id)
     falls_short = population.lens == FALLS_SHORT_LENS
-    growth: dict[str, bool] = {}
+    # Whether the topic grew is its own, whatever the release: read once.
+    grew = _grew(population, topic, topic_id) if falls_short and newest else False
+
+    def rule_of(marker: dict) -> str | None:
+        on, off = population.sides(marker)
+        if falls_short:
+            return _over_index(population.facts, topic, on, off, grew)
+        return _rate_gap(topic, on, off, measure_id)
+
+    # Each release's units and sides are read on their own: at once.
+    rules = _at_once(
+        {
+            index: (lambda marker=marker: rule_of(marker))
+            for index, marker in enumerate(found)
+            if marker["id"] in newest
+        }
+    )
     items = []
-    for marker in found:
-        rule = None
-        if marker["id"] in newest:
-            on, off = population.sides(marker)
-            if falls_short:
-                if "grew" not in growth:
-                    growth["grew"] = _grew(population, topic, topic_id)
-                rule = _over_index(population.facts, topic, on, off, growth["grew"])
-            else:
-                rule = _rate_gap(topic, on, off, measure_id)
+    for index, marker in enumerate(found):
+        rule = rules.get(index)
         items.append({**marker, "attributed": rule is not None, "rule": rule})
     return items
 

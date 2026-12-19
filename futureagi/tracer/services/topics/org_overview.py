@@ -19,6 +19,7 @@ import hashlib
 import inspect
 import json
 import math
+import time as time_module
 from collections.abc import Callable
 from datetime import UTC, datetime, time, timedelta
 from types import SimpleNamespace
@@ -34,6 +35,9 @@ from tracer.services.topics import scope
 logger = structlog.get_logger(__name__)
 
 MAX_LIVE_PROJECTS = 50
+# How long a project's topics the database had no shared memory for wait
+# before they are read once more (``_guarded``).
+RETRY_PAUSE_S = 0.25
 # How many projects' rows are read at once (each reads its parts at once).
 PROJECT_WORKERS = 3
 CACHE_SECONDS = 300
@@ -347,6 +351,20 @@ def _lens_context(mods, project, config, lens: str) -> dict:
     return context
 
 
+def _totals_of(mods, project, unit: str, window, matching, stamp) -> Callable | None:
+    """The What users want lens's window totals (its units and resolution
+    rate, ``analytics.window_totals``), kept under the lens's stamp as the
+    Topics list and the cards keep theirs: a project's row, its lists and
+    its card read them once. None without the analytics or a stamp."""
+    analytics = getattr(mods, "analytics", None)
+    if stamp is None or not hasattr(analytics, "window_totals"):
+        return None
+    measure = analytics.resolved_measure(project, MEASURE_ID, window)
+    return lambda: analytics.window_totals(
+        project, WANT, unit, window, matching, measure, stamp=stamp
+    )
+
+
 # A project's topics that could not be read (the row shows without them).
 _UNREAD = object()
 
@@ -356,24 +374,55 @@ def _guarded(project, fn: Callable) -> Callable:
     never blank the page. Scope errors still answer the request."""
 
     def run():
-        try:
-            return fn()
-        except scope.ScopeUnavailable:
-            raise
-        except Exception:  # noqa: BLE001 - one project's topics never blank the page
-            logger.exception("topics_org_project_unread", project_id=str(project.id))
-            return _UNREAD
+        for attempt in (1, 2):
+            try:
+                return fn()
+            except scope.ScopeUnavailable:
+                raise
+            except Exception as exc:  # noqa: BLE001 - never blanks the page
+                if attempt == 1 and _short_of_memory(exc):
+                    # Many large reads at once: once more, after a moment.
+                    logger.warning(
+                        "topics_org_project_retried", project_id=str(project.id)
+                    )
+                    time_module.sleep(RETRY_PAUSE_S)
+                    continue
+                logger.exception(
+                    "topics_org_project_unread", project_id=str(project.id)
+                )
+                return _UNREAD
+        return _UNREAD
 
     return run
 
 
+def _short_of_memory(exc: BaseException) -> bool:
+    """``analytics.short_of_memory``: the database had no shared memory for
+    a parallel query, which passes once fewer large reads run at once."""
+    mods = _modules()
+    check = getattr(getattr(mods, "analytics", None), "short_of_memory", None)
+    return bool(check is not None and check(exc))
+
+
 def _topic_reads(
-    project, config, *, window, compare, filters, matching, previous_ids, mods
+    project,
+    config,
+    *,
+    window,
+    compare,
+    filters,
+    matching,
+    previous_ids,
+    mods,
+    want_context=None,
+    totals_of=None,
 ) -> tuple[dict, Callable]:
     """The row's Topics reads (What users want, Where it falls short and the
     hero card) as calls to run beside its counts, and the card's call. With
     filters the card is read after the counts, as none is read when they
-    keep no unit."""
+    keep no unit. ``want_context`` is What users want's (``_lens_context``)
+    when read already; ``totals_of`` (``_totals_of``) gives both lists the
+    window's units."""
     if mods is None:
         return {}, lambda: None
     # The filters narrow the compared window too: hand over its units, read
@@ -390,7 +439,14 @@ def _topic_reads(
         def read() -> list:
             kwargs = dict(narrowed)
             if shared:
-                kwargs["_context"] = _lens_context(mods, project, config, lens)
+                context = (
+                    dict(want_context)
+                    if lens == WANT and want_context is not None
+                    else _lens_context(mods, project, config, lens)
+                )
+                if totals_of is not None:
+                    context["matched_of"] = lambda: totals_of()["matched"]
+                kwargs["_context"] = context
             return list(
                 rows_of(
                     project,
@@ -449,9 +505,18 @@ def _live_row(
         if previous is not None
         else None
     )
+    want_context = (
+        _lens_context(mods, project, config, WANT) if mods is not None else None
+    )
+    totals_of = _totals_of(
+        mods, project, unit, window, matching, (want_context or {}).get("stamp")
+    )
 
     def read_now() -> dict:
-        sessions = facts.count()
+        # The units and their resolution rate: from the window totals the
+        # lists and the card read too (one pass, kept), else counted here.
+        totals = totals_of() if totals_of is not None else None
+        sessions = int(totals["matched"]) if totals is not None else facts.count()
         found = {
             "sessions": sessions,
             "sessions_all": (
@@ -464,7 +529,11 @@ def _live_row(
             "value": None,
         }
         if mods is not None and sessions:
-            found["value"] = mods.measures.value(MEASURE_ID, facts)
+            found["value"] = (
+                totals["measure"]
+                if totals is not None
+                else mods.measures.value(MEASURE_ID, facts)
+            )
         return found
 
     def read_before() -> dict:
@@ -490,8 +559,14 @@ def _live_row(
         matching=matching,
         previous_ids=previous_ids,
         mods=mods,
+        want_context=want_context,
+        totals_of=totals_of,
     )
-    read = _at_once(mods, {"now": read_now, "before": read_before, **topic_calls})
+    # The longest first: a reader short of threads starts on the card.
+    calls = {**topic_calls, "now": read_now, "before": read_before}
+    if "card" in calls:
+        calls = {"card": calls.pop("card"), **calls}
+    read = _at_once(mods, calls)
     sessions = read["now"]["sessions"]
     sessions_all = read["now"]["sessions_all"]
     outcomes = read["now"]["outcomes"]
@@ -805,6 +880,9 @@ def _compute(projects, *, window, compare, filters) -> dict:
     }
     store = _store()
     mods = _modules()
+    if mods is not None and hasattr(mods.stats, "warm"):
+        # The rows test their changes with scipy: imported beside the reads.
+        mods.stats.warm()
     live_projects = [
         project
         for project in projects

@@ -791,3 +791,45 @@ def test_a_release_gap_reads_both_sides_at_once(observe_project):
         )
         is None
     )
+
+
+def test_a_topics_releases_are_attributed_at_once(observe_project, monkeypatch):
+    """Each of the newest releases is read on its own (its units, then its
+    sides), so they are read at once; the answer is each release's own, in
+    the releases' order."""
+    from tracer.services.topics import analytics
+
+    live(observe_project)
+    refunds = topic(observe_project, "Refund status")
+    many(observe_project, refunds, 40, 20, attrs={"prompt_version": "v2.4"})
+    many(observe_project, refunds, 30, 27, attrs={"prompt_version": "v2.3"})
+    population = release_attribution._Population(observe_project, "want", WINDOW)
+    found = [
+        {"id": "m0", "name": "Prompt v2.2", "at": NOW - timedelta(days=6)},
+        {"id": "m1", "name": "Prompt v2.4", "at": NOW - timedelta(days=3)},
+        {"id": "m2", "name": "Prompt v2.5", "at": NOW - timedelta(days=1)},
+    ]
+    for release, version in zip(found, ("v2.2", "v2.4", "v2.5"), strict=True):
+        release["version"] = version
+    real = analytics.prefetch
+    batches: list[int] = []
+
+    def counted(calls, **kwargs):
+        batches.append(len(calls))
+        real(calls, **kwargs)
+
+    monkeypatch.setattr(analytics, "prefetch", counted)
+    monkeypatch.setattr(release_attribution, "ATTRIBUTE_NEWEST", 2)
+
+    items = release_attribution._evaluate(
+        population, str(refunds.id), found, "resolution_rate"
+    )
+
+    # The newest two, at once; the oldest is not evaluated.
+    assert batches == [2]
+    assert [(item["id"], item["rule"]) for item in items] == [
+        ("m0", None),
+        ("m1", "rate_gap"),
+        ("m2", None),
+    ]
+    assert [item["attributed"] for item in items] == [False, True, False]
