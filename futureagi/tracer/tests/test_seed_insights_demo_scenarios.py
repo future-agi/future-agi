@@ -456,3 +456,92 @@ def test_the_release_explanation_rules_out_the_slower_tool(organization, workspa
     cause = next(e for e in result["events"] if e["id"] == result["cause_event_id"])
     shares = [point["share"] for point in cause["ramp"]]
     assert shares[0] < 0.7 < shares[-1]
+
+
+@pytest.mark.django_db
+def test_tone_versions_carry_their_own_rubric_and_judge(organization, workspace):
+    """Tone v3 and v4 each keep the rubric and judge model they judged by,
+    so the eval lane says what v4 changed in how Tone judges."""
+    from model_hub.models.evals_metric import EvalTemplateVersion
+    from tracer.services.why.collectors.eval import rubric_diff
+
+    _run(organization, workspace, _end())
+    project = _project(organization, workspace)
+    old, new = (
+        EvalTemplateVersion.objects.get(
+            pk=scenarios.eval_version_id(project.id, "tone", number)
+        )
+        for number in (3, 4)
+    )
+    assert (old.criteria, old.model) == (scenarios.TONE_V3, "gpt-5.1-mini")
+    assert (new.criteria, new.model) == (scenarios.TONE_V4, "claude-haiku-5-5")
+    lines, judge = rubric_diff(
+        {"criteria": old.criteria, "model": old.model},
+        {"criteria": new.criteria, "model": new.model},
+    )
+    assert {"op": "+", "text": "Penalise apologies without action."} in lines
+    assert judge == {"old": "gpt-5.1-mini", "new": "claude-haiku-5-5"}
+
+
+@pytest.mark.django_db
+def test_the_eval_story_marks_its_change_and_its_monitor_skips_it(
+    organization, workspace
+):
+    """The eval story's change, marked as expected from it as the page marks
+    it, keeps the Observe monitor on Tone quiet over that step; a reset
+    takes the mark, the monitor and the explanation out."""
+    from types import SimpleNamespace
+
+    from tracer.models.monitor import UserAlertMonitor
+    from tracer.services.topics.alerts import eval_expected_step
+
+    end = _end()
+    _run(organization, workspace, end)
+    project = _project(organization, workspace)
+    config = CustomEvalConfig.objects.select_related("eval_template").get(
+        pk=scenarios.eval_config_id(project.id, "tone")
+    )
+    tone = next(e for e in scenarios.EVALS["support"] if e.key == "tone")
+    at = scenarios.changed_at(tone, seed.Timeline(end))
+    metric = scenarios._eval_metric(config)
+    assert metric["type"] == "eval_metric" and metric["id"] == str(config.pk)
+    lead = "eval:tone-v4"
+    saved = WhyExplanation.no_workspace_objects.create(
+        id=scenarios.eval_story_id(project.id),
+        project=project,
+        organization_id=project.organization_id,
+        workspace_id=project.workspace_id,
+        status="completed",
+        request={"metric": metric, "label": "Tone"},
+        result={
+            "cause_event_id": lead,
+            "events": [
+                {"id": lead, "kind": "eval", "label": "Tone v4", "at": at.isoformat()}
+            ],
+        },
+    )
+    assert scenarios._mark_expected(saved)
+    scenarios._eval_monitor(SimpleNamespace(project=project, user=None), config)
+    monitor = UserAlertMonitor.no_workspace_objects.get(
+        pk=scenarios.eval_monitor_id(project.id)
+    )
+    assert (monitor.metric_type, monitor.threshold_type) == (
+        "evaluation_metrics",
+        "percentage_change",
+    )
+    assert eval_expected_step(project, monitor.metric, at - HOUR, at + HOUR)
+    assert not eval_expected_step(project, monitor.metric, at + HOUR, at + 2 * HOUR)
+
+    call_command(
+        "seed_insights_demo",
+        org_id=str(organization.id),
+        workspace_id=str(workspace.id),
+        scale=STORY_SCALE,
+        end=end + timedelta(minutes=5),
+        span_units=0,
+        map_units=0,
+        reset=True,
+        stdout=StringIO(),
+    )
+    for model, ids in scenarios.eval_story_rows({"support": project}).items():
+        assert not model._base_manager.filter(pk__in=ids).exists(), model
