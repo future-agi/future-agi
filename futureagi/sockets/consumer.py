@@ -504,6 +504,8 @@ class DataConsumer(AsyncJsonWebsocketConsumer):
         """
         Send data to the WebSocket, checking if we're subscribed to the channel
         """
+        if self._socket_closed():
+            return
         data = event.get("data", {})
 
         if not await self._guard.ensure_live(inbound=False):
@@ -531,6 +533,8 @@ class DataConsumer(AsyncJsonWebsocketConsumer):
         if "workspace_id" in target:
             if not await self._can_receive_workspace_event(target["workspace_id"]):
                 return
+        if self._socket_closed():
+            return
         token = live_update_send.set(True)
         try:
             await self.send_json(data)
@@ -554,6 +558,7 @@ class DataConsumer(AsyncJsonWebsocketConsumer):
         if revoked_token_ids is not None:
             token_id = self.scope.get("auth_token_id")
             if token_id is not None and str(token_id) in revoked_token_ids:
+                self._guard.closed = True
                 await self.close(code=TOKEN_REVOKED_CLOSE_CODE)
             return
 

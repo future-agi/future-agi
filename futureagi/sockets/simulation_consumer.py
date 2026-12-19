@@ -207,9 +207,17 @@ class SimulationUpdateConsumer(AsyncJsonWebsocketConsumer):
         ):
             await self._stop_subscriber()
 
+    def _socket_closed(self) -> bool:
+        return bool(
+            self._rejected
+            or self._guard.revoked
+            or self._guard.closed
+            or self._membership.closed
+        )
+
     async def receive_json(self, content: Any, **kwargs: Any) -> None:
         """Answer keepalive pings without dropping idle long-lived Epoch sockets."""
-        if self._rejected:
+        if self._socket_closed():
             return
         if isinstance(content, dict) and content.get("type") == "ping":
             if not await self._guard.ensure_live(inbound=True):
@@ -231,7 +239,7 @@ class SimulationUpdateConsumer(AsyncJsonWebsocketConsumer):
         await self._forward_epoch_event(event)
 
     async def _forward_epoch_event(self, event: dict[str, Any]) -> None:
-        if self._rejected:
+        if self._socket_closed():
             return
         if not await self._guard.ensure_live(inbound=False):
             return
@@ -250,6 +258,8 @@ class SimulationUpdateConsumer(AsyncJsonWebsocketConsumer):
                     return
             elif data.get("fix_run_id") != self.fix_run_id:
                 return
+        if self._socket_closed():
+            return
         try:
             await self.send_json(payload)
         except Exception:
