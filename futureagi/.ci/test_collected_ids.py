@@ -414,10 +414,11 @@ class RuntimeSkipRulesTest(unittest.TestCase):
         # test_retired_measured_skips_have_no_rule), plus its 2 loader skips
         # measured on 15 Dec, less the 320 the 17 Dec integration merges made
         # run, plus the 216 lifecycle skips that now wait for the route test
-        # support, less the 3 the 18 Dec round-14 integration made run. Each is
-        # under an exact, ticketed, owned and expiring rule.
+        # support, less the 3 the 18 Dec round-14 integration made run, less the 1
+        # the QA land super-batch (#13023, #12941's managed_models) made run.
+        # Each is under an exact, ticketed, owned and expiring rule.
         # The SIDECAR files' 2 skips are left out (see SIDECAR).
-        self.assertEqual(self.MEASURED["total"], 620)
+        self.assertEqual(self.MEASURED["total"], 619)
         self.assertEqual(
             sum(pair["tests"] for pair in self.MEASURED["pairs"]),
             self.MEASURED["total"],
@@ -482,10 +483,12 @@ class RuntimeSkipRulesTest(unittest.TestCase):
         # for, so their 24 tests run. On 17 Dec #12171 and #11921 ship three
         # more and #11019 drops one import, so 320 more run. On 18 Dec the
         # round-14 integration ships agentcc.models.managed_tool_price_rate, so 3
-        # more run. Their files may keep other rules, so the skip itself, by
+        # more run, and the QA land super-batch ships
+        # agentcc.serializers.managed_models (#12941), so 1 more runs. Their
+        # files may keep other rules, so the skip itself, by
         # file and reason, must be unexpected again.
         retired = self.MEASURED["retired"]["pairs"]
-        self.assertEqual(sum(pair["tests"] for pair in retired), 347)
+        self.assertEqual(sum(pair["tests"] for pair in retired), 348)
         self.assertFalse(
             {(p["file"], p["reason"]) for p in retired}
             & {(p["file"], p["reason"]) for p in self.MEASURED["pairs"]}
@@ -499,7 +502,7 @@ class RuntimeSkipRulesTest(unittest.TestCase):
             files={pair["file"] for pair in retired},
             partial=True,
         )
-        self.assertEqual(len(report["tests"]), 347)
+        self.assertEqual(len(report["tests"]), 348)
         self.assertEqual(report["allowed"], [])
 
     def test_rules_are_exactly_the_measured_files_and_counts(self):

@@ -43,7 +43,7 @@ const RAIL = [
     subheader: "Providers, tools and keys",
     items: [
       {
-        title: "Connected Accounts",
+        title: "Connected accounts",
         path: gw.accounts,
         icon: "accounts",
         aliases: [

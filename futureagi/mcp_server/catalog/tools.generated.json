@@ -12508,8 +12508,7 @@
             "title": "Reason",
             "type": "string",
             "enum": [
-              "user_canceled",
-              "ttl_exceeded"
+              "user_canceled"
             ],
             "default": "user_canceled"
           }
@@ -19340,6 +19339,21 @@
               }
             ]
           },
+          "max_credits": {
+            "anyOf": [
+              {
+                "title": "Max credits",
+                "description": "Per-run credit limit at list rates. Omitting it uses the workspace maximum if one is configured; a value above the workspace maximum is refused.",
+                "type": "number",
+                "format": "decimal",
+                "maximum": 2147483647.0,
+                "minimum": 0.01
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "idempotency_key": {
             "type": "string",
             "minLength": 1,
@@ -19412,7 +19426,8 @@
             "policy",
             "training_run",
             "round",
-            "checkpoint"
+            "checkpoint",
+            "max_credits"
           ],
           "headers": {
             "idempotency_key": "Idempotency-Key"

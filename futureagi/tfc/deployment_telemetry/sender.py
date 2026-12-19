@@ -31,7 +31,7 @@ from tfc.deployment_telemetry.payloads import (
     build_minimal_registration_payload,
 )
 from tfc.deployment_telemetry.state import get_or_create_telemetry_state
-from tfc.deployment_telemetry.transport import TelemetryClient
+from tfc.deployment_telemetry.transport import TelemetryClient, is_final_rejection
 
 logger = structlog.get_logger(__name__)
 
@@ -375,7 +375,23 @@ def _flush_buffer() -> tuple[int, bool]:
             continue
 
         _record_heartbeat_attempt(payload_instance_id)
-        if not client.post("/telemetry/heartbeat/", payload).ok:
+        response = client.post("/telemetry/heartbeat/", payload)
+        if not response.ok:
+            if response.status_code in (401, 403):
+                logger.warning(
+                    "deployment_telemetry_heartbeat_unauthorized",
+                    instance_id=str(owner_instance_id),
+                    status_code=response.status_code,
+                )
+                return sent_count, False
+            if is_final_rejection(response.status_code):
+                logger.warning(
+                    "deployment_telemetry_heartbeat_rejected",
+                    status_code=response.status_code,
+                    window_start=payload.get("window_start"),
+                )
+                delete_window(path)
+                continue
             return sent_count, False
 
         _record_heartbeat_success(payload)
