@@ -36837,10 +36837,37 @@ export interface VersionEvaluationCreatedApi {
   evaluatorDigest: string;
 }
 
-export type VersionEvaluationErrorApiError = { [key: string]: string };
+export type VersionEvaluationErrorApiType =
+  (typeof VersionEvaluationErrorApiType)[keyof typeof VersionEvaluationErrorApiType];
+
+export const VersionEvaluationErrorApiType = {
+  validation_error: "validation_error",
+  authentication_error: "authentication_error",
+  payment_required: "payment_required",
+  entitlement_error: "entitlement_error",
+  permission_error: "permission_error",
+  not_found: "not_found",
+  conflict: "conflict",
+  client_error: "client_error",
+  rate_limit: "rate_limit",
+  server_error: "server_error",
+  service_unavailable: "service_unavailable",
+  timeout: "timeout",
+  api_error: "api_error",
+} as const;
+
+export type VersionEvaluationErrorApiDetails = { [key: string]: string[] };
 
 export interface VersionEvaluationErrorApi {
-  error: VersionEvaluationErrorApiError;
+  status?: boolean;
+  type?: VersionEvaluationErrorApiType;
+  code?: string;
+  detail?: string;
+  result?: string;
+  message?: string;
+  error?: string;
+  attr?: string;
+  details?: VersionEvaluationErrorApiDetails;
 }
 
 export interface VersionEvaluationEndpointOriginApi {
