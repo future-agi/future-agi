@@ -49,6 +49,8 @@ from django.db.models.fields.json import KeyTransform
 from django.db.models.functions import MD5, RowNumber
 from django.utils import timezone
 
+from tracer.services.topics import pg_memory
+
 logger = structlog.get_logger(__name__)
 
 SPP_STEPS = (1, 2, 5, 10, 12, 15, 20, 25, 30, 40, 50, 60, 75, 90, 100, 120, 150)
@@ -1051,6 +1053,7 @@ def answer(lens: str, clusters: list[dict], unit_label: dict) -> dict | None:
     }
 
 
+@pg_memory.parallel_fallback()
 def map_model(
     project,
     lens: str,

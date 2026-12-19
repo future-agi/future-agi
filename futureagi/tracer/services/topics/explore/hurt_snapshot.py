@@ -36,6 +36,7 @@ import structlog
 from django.core.cache import cache
 from django.utils import timezone
 
+from tracer.services.topics import pg_memory
 from tracer.services.topics.explore import MAP_ONLY_LENS, rows_lens
 
 logger = structlog.get_logger(__name__)
@@ -418,6 +419,7 @@ def _due(
     return due
 
 
+@pg_memory.parallel_fallback()
 def warm_project(project, config, now: datetime, *, force: bool = False) -> int:
     """Works out the landing's default reads ahead and keeps them; the number
     of copies kept. A copy younger than REFRESH_S on unchanged topics, or a

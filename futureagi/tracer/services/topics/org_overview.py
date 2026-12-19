@@ -19,7 +19,6 @@ import hashlib
 import inspect
 import json
 import math
-import time as time_module
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -29,14 +28,11 @@ import structlog
 from django.core.cache import cache
 from django.db.models import Count, Q
 
-from tracer.services.topics import scope
+from tracer.services.topics import pg_memory, scope
 
 logger = structlog.get_logger(__name__)
 
 MAX_LIVE_PROJECTS = 50
-# How long a project's topics the database had no shared memory for wait
-# before they are read once more (``_guarded``).
-RETRY_PAUSE_S = 0.25
 # How many projects' rows are read at once (each reads its parts at once).
 PROJECT_WORKERS = 3
 CACHE_SECONDS = 300
@@ -374,37 +370,22 @@ _UNREAD = object()
 
 def _guarded(project, fn: Callable) -> Callable:
     """``fn``, answering _UNREAD (logged) when it fails: one project's topics
-    never blank the page. Scope errors still answer the request."""
+    never blank the page. Scope errors still answer the request. A query
+    the database had no shared memory for was already read again with
+    parallel workers off where it failed (``pg_memory.parallel_fallback``,
+    which ``overview`` reads under), so a project that still fails is left
+    without numbers at once."""
 
     def run():
-        for attempt in (1, 2):
-            try:
-                return fn()
-            except scope.ScopeUnavailable:
-                raise
-            except Exception as exc:  # noqa: BLE001 - never blanks the page
-                if attempt == 1 and _short_of_memory(exc):
-                    # Many large reads at once: once more, after a moment.
-                    logger.warning(
-                        "topics_org_project_retried", project_id=str(project.id)
-                    )
-                    time_module.sleep(RETRY_PAUSE_S)
-                    continue
-                logger.exception(
-                    "topics_org_project_unread", project_id=str(project.id)
-                )
-                return _UNREAD
-        return _UNREAD
+        try:
+            return fn()
+        except scope.ScopeUnavailable:
+            raise
+        except Exception:  # noqa: BLE001 - never blanks the page
+            logger.exception("topics_org_project_unread", project_id=str(project.id))
+            return _UNREAD
 
     return run
-
-
-def _short_of_memory(exc: BaseException) -> bool:
-    """``analytics.short_of_memory``: the database had no shared memory for
-    a parallel query, which passes once fewer large reads run at once."""
-    mods = _modules()
-    check = getattr(getattr(mods, "analytics", None), "short_of_memory", None)
-    return bool(check is not None and check(exc))
 
 
 def _topic_reads(
@@ -947,6 +928,7 @@ def _compute(projects, *, window, compare, filters) -> dict:
     }
 
 
+@pg_memory.parallel_fallback()
 def overview(projects, *, window, compare: str = "prev7", filters=None) -> dict:
     """The E21 result for ``projects`` (the caller's Observe projects) over
     ``window``, compared as ``compare``, on the units ``filters`` keep.

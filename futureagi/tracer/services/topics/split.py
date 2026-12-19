@@ -34,6 +34,8 @@ import structlog
 from django.core.exceptions import ValidationError
 from django.utils import timezone
 
+from tracer.services.topics import pg_memory
+
 logger = structlog.get_logger(__name__)
 
 # ── Frozen constants (CONTRACT §2.2.5) ──────────────────────────────────────
@@ -2069,6 +2071,7 @@ def _suggest_live(
     return _suggestions(scored, measure, names)
 
 
+@pg_memory.parallel_fallback()
 def suggest(
     project,
     *,
@@ -2125,6 +2128,7 @@ def _blocked(reason: str, message: str, suggestions=None) -> dict:
     }
 
 
+@pg_memory.parallel_fallback()
 def split(
     project,
     *,

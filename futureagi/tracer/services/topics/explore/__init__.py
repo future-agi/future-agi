@@ -21,6 +21,8 @@ import math
 
 import structlog
 
+from tracer.services.topics import pg_memory
+
 logger = structlog.get_logger(__name__)
 
 VIEWS = ("moved", "fixfirst", "hurt", "trends", "silent", "evals", "spend")
@@ -258,6 +260,7 @@ def _cannot_draw(base: dict) -> dict:
     return {**base, "state": "cannot_draw"}
 
 
+@pg_memory.parallel_fallback()
 def run(
     view: str,
     project,

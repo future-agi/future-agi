@@ -29,7 +29,10 @@ from django.core.cache import cache
 from django.db.models import Count, F, Max, Q, Sum
 from django.db.models.functions import TruncDate
 
-from tracer.services.topics import measures, stats
+from tracer.services.topics import measures, pg_memory, stats
+
+# Kept here for the callers that read it from the analytics.
+short_of_memory = pg_memory.short_of_memory
 
 logger = structlog.get_logger(__name__)
 
@@ -264,21 +267,6 @@ def prefetch(calls, *, workers: int | None = None) -> None:
             _prefetch_slots.reset(token)
 
 
-def short_of_memory(exc: BaseException | None) -> bool:
-    """Whether ``exc`` is the database running short of shared memory for a
-    parallel query (SQLSTATE 53100, "could not resize shared memory
-    segment"): it passes once fewer large reads run at the same time, so a
-    read that hits it is worth one more try."""
-    for _ in range(5):
-        if exc is None:
-            return False
-        code = getattr(exc, "sqlstate", None) or getattr(exc, "pgcode", None)
-        if code == "53100":
-            return True
-        exc = exc.__cause__
-    return False
-
-
 def _guarded(call) -> None:
     try:
         call()
@@ -308,7 +296,9 @@ def _read_at_once(calls: list, budget: _Slots, workers: int) -> None:
         from django.db import connections
 
         try:
-            drain(context.run)
+            # A reader's own connection retries as the caller's does.
+            with pg_memory.parallel_fallback():
+                drain(context.run)
         finally:
             try:
                 connections.close_all()
@@ -1563,6 +1553,7 @@ def window_totals(
     return totals
 
 
+@pg_memory.parallel_fallback()
 def overview(
     project,
     lens: str,
