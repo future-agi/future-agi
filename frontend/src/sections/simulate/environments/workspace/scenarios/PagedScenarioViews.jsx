@@ -156,8 +156,10 @@ export default function PagedScenarioViews({
       )
     : [];
 
+  // No rows yet (first load, failed or empty page) means no version header: its count would read 0.
+  const shownBatch = rows.length > 0 ? batch : null;
   const versionLevelBatch =
-    !hasPerScenarioBatches && batch?.version
+    !hasPerScenarioBatches && shownBatch?.version
       ? {
           id: String(batch.version.id),
           label: batch.version.summary ?? "",
@@ -367,6 +369,8 @@ export default function PagedScenarioViews({
               <ScenarioBatchContainer
                 batch={versionLevelBatch}
                 scenarioCount={total}
+                // `total` counts the listed rows, not what this version added (its label says that).
+                countIsPartial
                 latest={Boolean(batch?.latest)}
                 yieldSummary={
                   pageCount === 1
@@ -425,7 +429,7 @@ export default function PagedScenarioViews({
               rowHeight={rowHeight}
               envId={env?.id}
               worldSurface={env?.worldSurface || null}
-              batch={batch}
+              batch={shownBatch}
               total={total}
               isValidating={isValidating}
             />
