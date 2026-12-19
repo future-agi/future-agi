@@ -1,5 +1,6 @@
 import re
 import ssl
+from dataclasses import dataclass
 
 import structlog
 from django.db import transaction
@@ -1177,6 +1178,18 @@ def _active_org_inviter_ids(seats, organization) -> set:
     return active_member_ids - deactivated
 
 
+@dataclass
+class _LockedMemberTargets:
+    """Membership rows locked once for WorkspaceMembershipView.post."""
+
+    target_ids: set
+    users_by_id: dict
+    org_users_by_email: dict
+    live_org_memberships: list
+    active_org_memberships_by_email: dict
+    removed_org_member_ids: frozenset
+
+
 def _has_removed_org_membership(target_user, organization) -> bool:
     if OrganizationMembership.objects.filter(
         user=target_user,
@@ -1371,18 +1384,35 @@ class WorkspaceMembershipView(APIView):
                     get_error_message("INVITE_LEVEL_FORBIDDEN")
                 )
 
-        # Below org Admin, the rules of the workspace role-update and removal
-        # paths apply, checked for every entry before the first write.
-        if not has_org_permission:
-            refusal = self._sub_admin_grant_refusal(organization, workspace, users_data)
-            if refusal is not None:
-                return refusal
-
         emails = [
             email
             for user_data in users_data
             if (email := (user_data.get("email") or "").strip().lower())
         ]
+
+        # Below org Admin, reject forbidden target roles before locking rows.
+        if not has_org_permission:
+            role_refusal = self._sub_admin_requested_role_refusal(users_data)
+            if role_refusal is not None:
+                return role_refusal
+
+        # Lock every existing candidate account and its membership rows once
+        # in canonical pk order so the grant check and attach loop act on the
+        # same locked membership snapshot.
+        locked_targets = self._lock_member_targets(organization, workspace, emails)
+
+        # Below org Admin, the rules of the workspace role-update and removal
+        # paths apply, checked for every entry before the first write.
+        if not has_org_permission:
+            refusal = self._sub_admin_grant_refusal(
+                organization,
+                workspace,
+                users_data,
+                locked_targets=locked_targets,
+            )
+            if refusal is not None:
+                return refusal
+
         if workspace_invite_has_deactivated_account(emails):
             return self._gm.bad_request(get_error_message("CANNOT_INVITE_ADDRESS"))
 
@@ -1409,13 +1439,12 @@ class WorkspaceMembershipView(APIView):
                 continue
 
             try:
-                # Find user in organization
-                target_user = User.objects.filter(
-                    email=user_email, organization=organization
-                ).first()
+                # Resolve user and live-membership state from the locked snapshot.
+                target_user = locked_targets.org_users_by_email.get(user_email)
 
-                if target_user and _has_removed_org_membership(
-                    target_user, organization
+                if (
+                    target_user
+                    and target_user.pk in locked_targets.removed_org_member_ids
                 ):
                     errors.append(
                         {
@@ -1426,19 +1455,14 @@ class WorkspaceMembershipView(APIView):
                     continue
 
                 if not target_user:
-                    # Check if user is invited to organization
-                    from accounts.models.organization_membership import (
-                        OrganizationMembership,
+                    org_membership = locked_targets.active_org_memberships_by_email.get(
+                        user_email
                     )
 
-                    org_membership = OrganizationMembership.objects.filter(
-                        user__email=user_email,
-                        organization=organization,
-                        is_active=True,
-                    ).first()
-
                     if org_membership:
-                        target_user = org_membership.user
+                        target_user = locked_targets.users_by_id.get(
+                            org_membership.user_id
+                        )
                     else:
                         # An address whose account is in another
                         # organization gets a real invite that waits for its
@@ -1524,6 +1548,12 @@ class WorkspaceMembershipView(APIView):
                                     # Account has no usable password until the invitee sets one via the link
                                     target_user.set_unusable_password()
                                     target_user.save()
+                                    locked_targets.org_users_by_email[user_email] = (
+                                        target_user
+                                    )
+                                    locked_targets.users_by_id[target_user.pk] = (
+                                        target_user
+                                    )
 
                                 # The accept link needs a pending invite.
                                 persist_pending_org_invite(
@@ -1577,6 +1607,9 @@ class WorkspaceMembershipView(APIView):
                                     }
                                 )
                                 continue
+
+                if target_user is None:
+                    continue
 
                 # Check if user is already in workspace
                 existing_membership = WorkspaceMembership.no_workspace_objects.filter(
@@ -1828,16 +1861,7 @@ class WorkspaceMembershipView(APIView):
             return self._gm.forbidden_response(get_error_message(exc.code))
         return None
 
-    def _sub_admin_grant_refusal(self, organization, workspace, users_data):
-        """The answer refusing an add or role change by a Workspace Admin below
-        org Admin, or None when every entry may go ahead.
-
-        As on the workspace role-update paths: the role given is below
-        Workspace Admin, and an org Admin or Owner, or a member whose row in
-        this workspace is at Workspace Admin, is not changed here. The named
-        members' account rows, then their membership rows, are locked first
-        and held until the request's transaction ends, so the rows read here
-        are the ones the writes after it change."""
+    def _sub_admin_requested_role_refusal(self, users_data):
         for user_data in users_data:
             requested_role = user_data.get("role", OrganizationRoles.WORKSPACE_MEMBER)
             _, requested_level = workspace_role_and_level(requested_role)
@@ -1845,29 +1869,52 @@ class WorkspaceMembershipView(APIView):
                 return self._gm.forbidden_response(
                     get_error_message("WS_ROLE_ASSIGN_FORBIDDEN")
                 )
+        return None
+
+    def _lock_member_targets(
+        self, organization, workspace, emails
+    ) -> _LockedMemberTargets:
+        """Lock candidate accounts and their org/workspace memberships in canonical pk order."""
+        normalized = {
+            str(email).strip().lower() for email in emails if str(email).strip()
+        }
+        if not normalized:
+            return _LockedMemberTargets(
+                target_ids=set(),
+                users_by_id={},
+                org_users_by_email={},
+                live_org_memberships=[],
+                active_org_memberships_by_email={},
+                removed_org_member_ids=frozenset(),
+            )
 
         # Only the accounts the add loop resolves: in this organization by
         # account or by an active membership. No other account is locked.
-        emails = {str(user_data.get("email", "")).lower() for user_data in users_data}
-        accounts = User.objects.filter(email__in=emails, organization=organization)
+        accounts = User.objects.filter(email__in=normalized, organization=organization)
         members_here = OrganizationMembership.no_workspace_objects.filter(
-            user__email__in=emails, organization=organization, is_active=True
+            user__email__in=normalized, organization=organization, is_active=True
         )
         target_ids = set(accounts.values_list("pk", flat=True))
         target_ids.update(members_here.values_list("user_id", flat=True))
         if not target_ids:
-            return None
+            return _LockedMemberTargets(
+                target_ids=set(),
+                users_by_id={},
+                org_users_by_email={},
+                live_org_memberships=[],
+                active_org_memberships_by_email={},
+                removed_org_member_ids=frozenset(),
+            )
 
         # The account rows, then the membership rows, each in id order: the
         # order the other member-changing paths take them.
-        list(
+        locked_users = list(
             User.objects.select_for_update(no_key=True)
             .filter(pk__in=target_ids)
             .order_by("pk")
-            .values_list("pk", flat=True)
         )
-        org_memberships = list(
-            OrganizationMembership.no_workspace_objects.select_for_update()
+        all_org_memberships = list(
+            OrganizationMembership.all_objects.select_for_update()
             .filter(user_id__in=target_ids, organization=organization)
             .order_by("pk")
         )
@@ -1878,12 +1925,75 @@ class WorkspaceMembershipView(APIView):
             .values_list("pk", flat=True)
         )
 
-        if any(m.level_or_legacy >= Level.ADMIN for m in org_memberships):
+        users_by_id = {u.pk: u for u in locked_users}
+        org_users_by_email: dict = {}
+        for account in locked_users:
+            if account.organization_id == organization.pk:
+                org_users_by_email.setdefault(account.email.lower(), account)
+
+        rows_by_user: dict = {}
+        live_org_memberships: list = []
+        active_org_memberships_by_email: dict = {}
+        for membership in all_org_memberships:
+            rows_by_user.setdefault(membership.user_id, []).append(membership)
+            if not membership.deleted:
+                live_org_memberships.append(membership)
+                if membership.is_active:
+                    member_account = users_by_id.get(membership.user_id)
+                    if member_account is not None:
+                        active_org_memberships_by_email.setdefault(
+                            member_account.email.lower(), membership
+                        )
+
+        removed_org_member_ids = frozenset(
+            uid
+            for uid, rows in rows_by_user.items()
+            if rows and not any(not row.deleted and row.is_active for row in rows)
+        )
+
+        return _LockedMemberTargets(
+            target_ids=target_ids,
+            users_by_id=users_by_id,
+            org_users_by_email=org_users_by_email,
+            live_org_memberships=live_org_memberships,
+            active_org_memberships_by_email=active_org_memberships_by_email,
+            removed_org_member_ids=removed_org_member_ids,
+        )
+
+    def _sub_admin_grant_refusal(
+        self, organization, workspace, users_data, *, locked_targets=None
+    ):
+        """The answer refusing an add or role change by a Workspace Admin below
+        org Admin, or None when every entry may go ahead.
+
+        As on the workspace role-update paths: the role given is below
+        Workspace Admin, and an org Admin or Owner, or a member whose row in
+        this workspace is at Workspace Admin, is not changed here. The named
+        members' account rows, then their membership rows, are locked first
+        and held until the request's transaction ends, so the rows read here
+        are the ones the writes after it change."""
+        role_refusal = self._sub_admin_requested_role_refusal(users_data)
+        if role_refusal is not None:
+            return role_refusal
+
+        if locked_targets is None:
+            emails = [
+                str(user_data.get("email", "")).lower() for user_data in users_data
+            ]
+            locked_targets = self._lock_member_targets(organization, workspace, emails)
+
+        if not locked_targets.target_ids:
+            return None
+
+        if any(
+            m.level_or_legacy >= Level.ADMIN
+            for m in locked_targets.live_org_memberships
+        ):
             return self._gm.forbidden_response(
                 get_error_message("WS_ROLE_MODIFY_FORBIDDEN")
             )
         try:
-            for target_id in target_ids:
+            for target_id in locked_targets.target_ids:
                 _refuse_peer_workspace_admin_rows(target_id, [workspace.id])
         except MemberRoleUpdateError as exc:
             return self._gm.forbidden_response(get_error_message(exc.code))
