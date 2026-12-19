@@ -1346,7 +1346,9 @@ def _cards_body(
         row = card.pop("_row")
         bad = card.pop("_bad")
         fr = card.pop("_frame")
-        # The catch-all Other is not a kind of request anyone can fix.
+        # The catch-all Other is not a kind of request anyone can fix, and a
+        # topic that clearly got better is not the one to fix first, even
+        # below its goal (voice's Billing question, up 21 points).
         eligible = (
             lens != "feel"
             and card["kind"] not in NOT_HERO
@@ -1354,6 +1356,7 @@ def _cards_body(
             and not analytics._is_other(row)
             and share(card["topic_id"], "no_tool") < analytics.NO_TOOL_SHARE
             and bad
+            and not _improved(row, hib)
         )
         if eligible and hero_id is None:
             hero_id = card_id
@@ -1374,6 +1377,19 @@ def _cards_body(
             card["why"] = refs.get(card["topic_id"])
         out.append({"id": card_id, **card})
     return {"hero_id": hero_id, "cards": out}
+
+
+def _improved(row: dict, hib: bool) -> bool:
+    """Whether the topic's measure clearly moved the right way this period
+    (a significant change, not worse)."""
+    measure = row.get("measure") or {}
+    delta = measure.get("delta")
+    return (
+        bool(measure.get("significant"))
+        and delta is not None
+        and abs(delta) > 1e-12
+        and not analytics.is_worse(delta, hib)
+    )
 
 
 def _hero_frame(card: dict, row: dict, fr: dict, m_unit: str, series_of) -> None:

@@ -550,6 +550,24 @@ def test_at_most_three_cards_each_topic_once(observe_project):
     assert [card["id"] for card in result["cards"]] == ["c1", "c2", "c3"]
 
 
+def test_a_topic_that_clearly_got_better_is_never_the_hero(observe_project):
+    # Still below the project's level, but up 30 points on the week before:
+    # it is not the one to fix first, and offers no Simulate fix.
+    live(observe_project)
+    billing = topic(observe_project, "Billing question")
+    login = topic(observe_project, "Login")
+    many(observe_project, billing, 100, 40)
+    many(observe_project, billing, 100, 10, started_at=LAST_WEEK)
+    many(observe_project, login, 100, 95)
+    many(observe_project, login, 100, 95, started_at=LAST_WEEK)
+
+    result = cards(observe_project)
+    card = by_topic(result).get(str(billing.id))
+    assert card is not None
+    assert result["hero_id"] is None
+    assert card["action"]["id"] == "open_topic"
+
+
 def test_feel_cards_are_never_the_hero(observe_project):
     live(observe_project)
     calm = topic(observe_project, "Calm", lens="feel")
