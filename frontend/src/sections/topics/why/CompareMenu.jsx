@@ -65,6 +65,7 @@ import { subjectHint } from "./whyList";
 // page compares now, "Compare When it started: Nov 25", and its tooltip
 // the days on either side.
 
+// eslint-disable-next-line react-refresh/only-export-components
 export const WHEN_IT_STARTED = "When it started";
 const PREVIOUS_LABEL = "Previous 7 days";
 // The menu item's value for "Previous 7 days".
@@ -124,6 +125,7 @@ function windowDays(explanation) {
  * window's days when nothing moved. `view` is the page address's compare
  * value: "previous" reads a found change over the last 7 days in place.
  */
+// eslint-disable-next-line react-refresh/only-export-components
 export function compareValue(explanation, view = null) {
   if (shownPreviousDays(explanation, view)) return PREVIOUS_LABEL;
   const release = releaseCompare(explanation);
@@ -183,6 +185,7 @@ function readNormalRange(explanation) {
  * Read over the last 7 days in place, the days either side and the day the
  * explanation still starts from.
  */
+// eslint-disable-next-line react-refresh/only-export-components
 export function compareTip(explanation, view = null) {
   const shown = shownPreviousDays(explanation, view);
   if (shown) {

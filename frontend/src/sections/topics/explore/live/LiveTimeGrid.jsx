@@ -71,7 +71,7 @@ function sharedRange(topics, unit) {
  * at }`, the server's rule) on one of the card's days, with the index of
  * that day; null with none, or one outside the days drawn.
  */
-export function cardRelease(topic, days) {
+function cardRelease(topic, days) {
   const release = topic?.release;
   const at = Date.parse(release?.at);
   if (!release?.name || !Number.isFinite(at)) return null;
@@ -84,7 +84,7 @@ export function cardRelease(topic, days) {
  * v2.4" (the release only on its own day), the measure that day ("Resolution
  * rate 93%", or "no reading"), and the units that day ("1,770 sessions").
  */
-export function dayReadout({ day, release, value, sessions, measure, units }) {
+function dayReadout({ day, release, value, sessions, measure, units }) {
   const head = [shortDay(day), release?.day === day ? release.name : ""]
     .filter(Boolean)
     .join(" · ");
@@ -226,8 +226,7 @@ function MiniChart({ topic, measure, units, tone, range }) {
                 position: "absolute",
                 top: -2,
                 left: `${(100 * x(release.i)) / W}%`,
-                transform:
-                  x(release.i) > W / 2 ? "translateX(-100%)" : "none",
+                transform: x(release.i) > W / 2 ? "translateX(-100%)" : "none",
                 px: 0.5,
                 maxWidth: "60%",
                 pointerEvents: "none",
