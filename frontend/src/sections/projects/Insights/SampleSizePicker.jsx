@@ -26,6 +26,7 @@ export default function SampleSizePicker({
   isLowerBound = false,
   unit,
   handedOver = false,
+  ofTotal,
   costNote,
   disabled = false,
   onChange,
@@ -36,9 +37,12 @@ export default function SampleSizePicker({
   const open = Boolean(anchor);
   const known = Number.isFinite(total) && total > 0;
   // A total still being counted may pass the sample: only a counted one
-  // that it covers reads as "all".
-  const all = known && !isLowerBound && value >= total;
-  const shown = all ? total : value;
+  // that it covers reads as "all". Rows handed over as a sample of a larger
+  // selection (`ofTotal`, a map selection) are never all of it.
+  const subset = Number(ofTotal) > (Number(total) || 0);
+  const all = known && !isLowerBound && !subset && value >= total;
+  // Every row handed over is read when the sample covers them.
+  const shown = known && !isLowerBound && value >= total ? total : value;
   const plural = (UNITS[unit] || UNITS.sessions).plural;
   // A disabled button has no tooltip.
   const tip = disabled
@@ -145,7 +149,7 @@ export default function SampleSizePicker({
             <Box component="span" sx={{ fontVariantNumeric: "tabular-nums" }}>
               {formatCount(size)}
             </Box>
-            {known && !isLowerBound && size >= total && (
+            {known && !isLowerBound && !subset && size >= total && (
               <Typography component="span" variant="s3" color="text.tertiary">
                 all
               </Typography>
@@ -164,6 +168,8 @@ SampleSizePicker.propTypes = {
   isLowerBound: PropTypes.bool,
   unit: PropTypes.string.isRequired,
   handedOver: PropTypes.bool,
+  // How many the handed-over rows were taken from, when they are a sample.
+  ofTotal: PropTypes.number,
   costNote: PropTypes.string,
   disabled: PropTypes.bool,
   onChange: PropTypes.func.isRequired,

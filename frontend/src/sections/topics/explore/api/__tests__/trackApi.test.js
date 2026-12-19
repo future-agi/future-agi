@@ -110,6 +110,38 @@ describe("useTrackedCategories", () => {
     expect(result.current.data).toEqual([]);
   });
 
+  // A row Topics already counts by name says so on load ("Open in Topics"),
+  // not only once it was clicked.
+  it("keeps the categories Topics counts by name as the report's matches", async () => {
+    const match = {
+      category_id: "c2",
+      topic_id: "t9",
+      name: "Orders",
+      lens: "want",
+      reason: "same_name",
+    };
+    http.get.mockResolvedValue(ok({ tracked: [], matches: [match] }));
+    const { client, wrapper } = hookWrapper();
+    const asked = { category_id: "c1", topic_id: "t1", reason: "matches" };
+    client.setQueryData(trackKeys.matched("p1", "cfg-1"), { c1: asked });
+    const { result } = renderHook(
+      () => useTrackedCategories("p1", "cfg-1", { lens: "want" }),
+      { wrapper },
+    );
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    const [, options] = http.get.mock.calls[0];
+    expect(options.params).toEqual({
+      project_id: "p1",
+      config_id: "cfg-1",
+      lens: "want",
+    });
+    // The answer to an add stands beside the matches read up front.
+    expect(client.getQueryData(trackKeys.matched("p1", "cfg-1"))).toEqual({
+      c1: asked,
+      c2: match,
+    });
+  });
+
   it("reads nothing while disabled or without a report", () => {
     const { wrapper } = hookWrapper();
     renderHook(() => useTrackedCategories("p1", "cfg-1", { enabled: false }), {

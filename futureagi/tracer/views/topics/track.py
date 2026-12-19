@@ -38,6 +38,7 @@ from typing import Any
 from django.core.exceptions import FieldDoesNotExist
 from django.db import transaction
 from django.db.models import Q, QuerySet
+from django.db.models.functions import Lower
 from django.utils import timezone
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
@@ -447,6 +448,72 @@ def _tracked(project, config_id) -> list[dict]:
     return tracked
 
 
+def _report_categories(project, config_id) -> list[dict]:
+    """The categories (tops and subs) of the report's latest completed run,
+    as its table lists them: ``[{"id", "name"}]``. One row read."""
+    result = (
+        InsightRun.objects.filter(
+            project=project, config_id=config_id, status="completed"
+        )
+        .order_by("-created_at")
+        .values_list("result", flat=True)
+        .first()
+    )
+    if not isinstance(result, dict):
+        return []
+    out = []
+    for category in result.get("categories") or []:
+        if not isinstance(category, dict):
+            continue
+        category_id = str(category.get("id") or "")
+        name = " ".join(str(category.get("name") or "").split())
+        if category_id and name:
+            out.append({"id": category_id, "name": name})
+    return out
+
+
+def _name_matches(project, config_id, lens: str, tracked: list[dict]) -> list[dict]:
+    """The report's categories an active topic of the lens already counts
+    under the same name (case and spacing aside), so the row says so before
+    it is clicked. Tracked categories are left out; the catch-all never
+    matches. One query for every name, however many categories there are."""
+    done = {str(item["category_id"]) for item in tracked}
+    categories = [
+        c for c in _report_categories(project, config_id) if c["id"] not in done
+    ]
+    if not categories:
+        return []
+    names = {c["name"].casefold() for c in categories}
+    names.discard(OTHER_LABEL.casefold())
+    if not names:
+        return []
+    first: dict[str, Topic] = {}
+    topics = (
+        Topic.objects.filter(project=project, lens=lens, status=TopicStatus.ACTIVE)
+        .annotate(lowered=Lower("name"))
+        .filter(lowered__in=list(names)[:TRACKED_READ])
+        .order_by("created_at")
+        .only("id", "name", "lens")
+    )
+    for topic in topics:
+        first.setdefault(" ".join(str(topic.name).split()).casefold(), topic)
+    matches = []
+    for category in categories:
+        topic = first.get(category["name"].casefold())
+        if topic is None:
+            continue
+        matches.append(
+            {
+                "category_id": category["id"],
+                "topic_id": topic.id,
+                "name": topic.name,
+                "lens": topic.lens,
+                "reason": "same_name",
+            }
+        )
+    return matches
+
+
 class TopicTrackView(TopicsLicenseRequired, APIView):
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
@@ -467,9 +534,16 @@ class TopicTrackView(TopicsLicenseRequired, APIView):
         config = TopicConfig.objects.filter(project=project).first()
         if config is None or config.status != TopicConfigStatus.LIVE:
             return self._gm.success_response({"tracked": []})
-        return self._gm.success_response(
-            {"tracked": _tracked(project, query["config_id"])}
-        )
+        tracked = _tracked(project, query["config_id"])
+        out: dict[str, Any] = {"tracked": tracked}
+        # With the lens the report's categories go to, the ones Topics
+        # already counts by name come too, so the row reads "Open in
+        # Topics" before it is clicked rather than after.
+        if query.get("lens"):
+            out["matches"] = _name_matches(
+                project, query["config_id"], query["lens"], tracked
+            )
+        return self._gm.success_response(out)
 
     @topics_gated
     @validated_request(

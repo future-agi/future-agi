@@ -210,9 +210,9 @@ export function ReportHeader({
   const canRun = useCanStartRuns();
   const { inHub } = useInsightsHub();
   const lens = lensFor(run?.settings?.lens || config.lens);
-  const scope = shownScopeLabel(
-    run?.scope?.label ? run.scope : config.latest_run?.scope,
-  );
+  // The run's own scope, labelled or not, else the report's latest run's.
+  const scope =
+    shownScopeLabel(run?.scope) || shownScopeLabel(config.latest_run?.scope);
   return (
     <Stack
       direction="row"

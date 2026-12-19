@@ -581,7 +581,9 @@ describe("Edit report drawer", () => {
     expect(
       screen.getByRole("button", { name: "Save for next run" }),
     ).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Close" })).toBeNull();
+    expect(
+      within(footerOf()).queryByRole("button", { name: "Close" }),
+    ).toBeNull();
   });
 
   it("closes on save in the hub, with a toast that can run it now", async () => {

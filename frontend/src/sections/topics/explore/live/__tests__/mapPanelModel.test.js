@@ -207,6 +207,8 @@ describe("a selection on the map", () => {
     const report = mapReportSeed({ points, unit, back });
     expect(report.question).toBe("What do these 20 sessions have in common?");
     expect(report.label).toBe("Map selection · 2 of 20 sessions");
+    // The selection it samples, so New report never calls the rows "all".
+    expect(report.represents).toBe(20);
     const many = Array.from({ length: 400 }, (_, i) => dot(`d${i}`));
     const big = mapReportSeed({ points: many, unit });
     expect(big.population).toHaveLength(300);

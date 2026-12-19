@@ -77,6 +77,20 @@ describe("the hub's New report sample", () => {
     expect(items[1]).toHaveTextContent(/^100$/);
   });
 
+  // A map selection hands over a sample of its sessions (142 of 12,551):
+  // reading every one handed over is not reading all of the selection.
+  it("never calls the rows of a larger selection all", () => {
+    renderPicker({ total: 142, handedOver: true, ofTotal: 12551 });
+    const button = screen.getByRole("button", {
+      name: "Sample size: 142 sessions",
+    });
+    expect(button).toHaveTextContent("142sessions");
+    expect(button).not.toHaveTextContent("all");
+    fireEvent.click(button);
+    const items = within(screen.getByRole("menu")).getAllByRole("menuitem");
+    expect(items[2]).toHaveTextContent(/^300$/);
+  });
+
   it("says by its label why a topic's report costs more than Topics", () => {
     renderPicker({ costNote: "Why it costs more than Topics: …" });
     expect(

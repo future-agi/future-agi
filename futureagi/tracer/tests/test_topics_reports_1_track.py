@@ -621,3 +621,50 @@ def test_viewer_can_get_tracked_but_cannot_post(
     refused = post(client, observe_project, from_report(report, "c2"))
     assert refused.status_code == status.HTTP_403_FORBIDDEN
     assert Topic.objects.count() == 1
+
+
+def test_get_tracked_names_the_categories_a_topic_already_counts_by_name(
+    auth_client, observe_project, report
+):
+    """With the lens the report's categories go to, the ones an active topic
+    of that lens already counts under the same name come back, so the row
+    reads "Open in Topics" before it is clicked. A candidate, another lens
+    and a tracked category are left out; without a lens, only the tracked
+    list, as before."""
+    live(observe_project)
+    config, _ = report
+    orders = topic(observe_project, "ORDERS")
+    topic(observe_project, "Refunds", status=TopicStatus.CANDIDATE)
+    topic(observe_project, "Refunds", lens="short")
+    query = {
+        "project_id": str(observe_project.id),
+        "config_id": str(config.id),
+        "lens": "want",
+    }
+
+    response = auth_client.get(TRACK, query)
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert response.json()["result"]["matches"] == [
+        {
+            "category_id": "c2",
+            "topic_id": str(orders.id),
+            "name": "ORDERS",
+            "lens": "want",
+            "reason": "same_name",
+        }
+    ]
+    plain = get(auth_client, observe_project, config.id).json()["result"]
+    assert "matches" not in plain
+
+    # Once tracked, the category is the tracked list's, not a match.
+    topic(
+        observe_project,
+        "Orders again",
+        origin=TopicOrigin.INSIGHTS,
+        origin_ref=from_report(report, "c2"),
+        status=TopicStatus.CANDIDATE,
+    )
+    again = auth_client.get(TRACK, query).json()["result"]
+    assert [item["category_id"] for item in again["tracked"]] == ["c2"]
+    assert again["matches"] == []

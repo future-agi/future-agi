@@ -941,6 +941,7 @@ export default function NewReport({
                 isLowerBound={Boolean(population?.isLowerBound)}
                 unit={draft.unit}
                 handedOver={fixed}
+                ofTotal={fixed ? seed?.represents : undefined}
                 costNote={
                   fromTopic
                     ? topicCostNote({
