@@ -1,6 +1,13 @@
 import React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { palette } from "src/theme/palette";
 import { typography } from "src/theme/typography";
@@ -72,18 +79,21 @@ const payload = {
   points: [...dots("Refunds", 8, -4), ...dots("Promo code", 8, 4)],
 };
 
+// In a router: Add to dashboard's toast opens Dashboards.
 const card = (extra = {}) =>
   render(
-    <ThemeProvider theme={theme}>
-      <MapCard
-        projectId="p1"
-        lens="plan"
-        end="2026-12-15T00:00:00Z"
-        onOpenFull={vi.fn()}
-        onOpenTopic={vi.fn()}
-        {...extra}
-      />
-    </ThemeProvider>,
+    <MemoryRouter>
+      <ThemeProvider theme={theme}>
+        <MapCard
+          projectId="p1"
+          lens="plan"
+          end="2026-12-15T00:00:00Z"
+          onOpenFull={vi.fn()}
+          onOpenTopic={vi.fn()}
+          {...extra}
+        />
+      </ThemeProvider>
+    </MemoryRouter>,
   );
 
 // The card is on screen: the observer says so as soon as it watches.
@@ -119,7 +129,11 @@ describe("the map's Explore card", () => {
     expect(
       screen.getByRole("heading", { name: "What do the clusters look like?" }),
     ).toBeInTheDocument();
-    expect(screen.getByText("What users want · this week")).toBeVisible();
+    // Map of names the grouping drawn, before Colour by, as the design's
+    // card does.
+    expect(
+      screen.getByRole("button", { name: "Map of: What users want" }),
+    ).toBeVisible();
     expect(screen.getByText("● 33% unresolved")).toBeInTheDocument();
     expect(
       screen.getByText(
@@ -136,6 +150,10 @@ describe("the map's Explore card", () => {
     ).toBeInTheDocument();
     // The card leaves Compare to the full map, as the design's card does.
     expect(screen.queryByRole("checkbox", { name: /Compare/ })).toBeNull();
+    // Its foot: Add to dashboard, then Open full view.
+    expect(
+      screen.getByRole("button", { name: "Add to dashboard" }),
+    ).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Open full view" }));
     expect(onOpenFull).toHaveBeenCalled();
     // A grouping the map can't draw reads What users want, as the full
@@ -144,6 +162,40 @@ describe("the map's Explore card", () => {
     expect(asked.kind).toBe("map");
     expect(asked.enabled).toBe(true);
     expect(asked.params).toMatchObject({ lens: "want", max_points: 6000 });
+  });
+
+  it("draws another grouping from Map of, and says when it has no map yet", () => {
+    vi.stubGlobal("IntersectionObserver", OnScreen);
+    reads.map = { data: payload, isLoading: false, isError: false };
+    card({ lens: "want" });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Map of: What users want" }),
+    );
+    const menu = screen.getByRole("menu", { name: "Map of" });
+    const items = within(menu).getAllByRole("menuitem");
+    expect(items.map((item) => item.textContent)).toEqual([
+      "What users wantEvery session, grouped by what the user came to do",
+      "Where AI falls shortOnly sessions where something went wrong",
+      "How users feelEvery session, grouped by how the user felt at the end",
+      "What the AI didEvery session, grouped by the agent's own steps: tools, retries, hand-oversNew",
+    ]);
+    reads.map = {
+      data: { ...payload, meta: { ...payload.meta, state: "sorting" } },
+      isLoading: false,
+      isError: false,
+    };
+    fireEvent.click(
+      within(menu).getByRole("menuitem", { name: /Where AI falls short/ }),
+    );
+    expect(reads.asked.at(-1).params).toMatchObject({ lens: "short" });
+    // The picked grouping can't be drawn yet: the card says so and keeps
+    // Map of, to pick another.
+    expect(
+      screen.getByText("Map appears when this grouping finishes sorting"),
+    ).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: "Map of: Where AI falls short" }),
+    ).toBeVisible();
   });
 
   it("leaves itself out when there is no map to draw", () => {

@@ -76,6 +76,7 @@ import {
   HowMapIsMade,
   MapLegend,
   MapMore,
+  MapOf,
   ShowMe,
 } from "./live/MapChrome";
 import SuggestionPanel from "./live/MapSuggestion";
@@ -789,6 +790,7 @@ export function MapView({
   range = null,
   releasesOf = null,
   baseline = null,
+  mapOf = null,
 }) {
   const { days } = model;
   const theme = useTheme();
@@ -1408,6 +1410,15 @@ export function MapView({
   );
   const lead = spatial && (
     <>
+      {/* The Explore card picks its own grouping; the hub's map takes
+          Group by's, and a topic page draws its topic's. */}
+      {mapOf && (
+        <MapOf
+          value={lens ?? "want"}
+          one={meta.unit_label?.one}
+          onChange={mapOf}
+        />
+      )}
       <ColourBy
         lens={lens}
         value={colorId}
@@ -2018,6 +2029,9 @@ MapView.propTypes = {
   }),
   // The hub's Compare: "release:<id>" compares with the week before it.
   baseline: PropTypes.string,
+  // A map that picks its own grouping (the Explore card): Map of, which
+  // calls this with the grouping picked.
+  mapOf: PropTypes.func,
 };
 
 // The existing Explore hook fetches the bounded report sample, 200 rows per

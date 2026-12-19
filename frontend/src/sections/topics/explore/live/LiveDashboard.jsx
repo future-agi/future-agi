@@ -1338,7 +1338,6 @@ function ReadyDashboard({
           <MapCard
             projectId={projectId}
             lens={lensId}
-            lensName={lens?.name}
             end={new Date(tileEnd).toISOString()}
             canWrite={canWrite}
             onOpenFull={() => chooseView("map")}

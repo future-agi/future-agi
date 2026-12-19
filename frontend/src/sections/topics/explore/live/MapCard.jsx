@@ -2,8 +2,10 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import { Box, Button, Skeleton, Stack, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
+import AddToDashboardButton from "src/sections/insights-hub/AddToDashboardButton";
 import { formatCount } from "src/sections/projects/Insights/insightsFormat";
 import { useLiveRead } from "./liveApi";
+import { MapOf } from "./MapChrome";
 import { MapView } from "../ConversationMap";
 import { semanticCloud } from "../conversationLayout";
 
@@ -15,6 +17,9 @@ import { semanticCloud } from "../conversationLayout";
 
 const MAPPED = ["want", "short", "feel"];
 const DAY = 86400000;
+// The first read's dots, and the full read's (the hub map's).
+const QUICK_POINTS = 100;
+const FULL_POINTS = 6000;
 const CAPTION = "Position = how similar conversations are. Axes have no units.";
 
 // The map's one-line answer, its bad part after a red dot.
@@ -66,7 +71,6 @@ function useNearScreen() {
 export default function MapCard({
   projectId,
   lens,
-  lensName,
   end,
   canWrite = false,
   onOpenFull,
@@ -74,20 +78,29 @@ export default function MapCard({
   onNavigate,
 }) {
   const [ref, near] = useNearScreen();
-  const grouping = MAPPED.includes(lens) ? lens : "want";
+  const initial = MAPPED.includes(lens) ? lens : "want";
+  // Map of: the card starts on the page's grouping and may draw another.
+  const [grouping, setGrouping] = useState(initial);
   const start = new Date(Date.parse(end) - 14 * DAY).toISOString();
-  const read = useLiveRead(
+  const scope = { project_id: projectId, lens: grouping, start, end };
+  // The card draws from a small read of the same map first (a few dots,
+  // the groups' exact sizes and labels), and the full read fills it in.
+  const quick = useLiveRead(
     "map",
-    { project_id: projectId, lens: grouping, start, end, max_points: 6000 },
+    { ...scope, max_points: QUICK_POINTS },
     near,
   );
-  const payload = read.data;
+  const full = useLiveRead("map", { ...scope, max_points: FULL_POINTS }, near);
+  const read = full.data || full.isError ? full : quick;
+  const payload = full.data ?? quick.data;
   const meta = payload?.meta;
   const model = useMemo(() => semanticCloud(payload, 7), [payload]);
   const drawable = meta?.state === "ok" && model.total > 0;
+  const loaded = near && Boolean(payload) && !read.isError;
   // A map that can't be drawn (none laid out, still sorting) leaves the
-  // card out, as the full view says why.
-  if (near && !read.isLoading && !read.isError && !drawable) return null;
+  // card out, as the full view says why; a grouping picked in Map of says
+  // so on the card, with Map of to pick another.
+  if (loaded && !drawable && grouping === initial) return null;
   const one = meta?.unit_label?.one ?? "session";
   const many = meta?.unit_label?.many ?? "sessions";
   const thisWeek = (payload?.points ?? []).filter((p) => p.day >= 7).length;
@@ -97,7 +110,7 @@ export default function MapCard({
     spp > 1 ? `each ≈ ${formatCount(spp)} ${many}` : `each is one ${one}`,
     "refreshed nightly",
   ].join(" · ");
-  const grouped = meta?.lens_label || lensName || "What users want";
+  const pickedGap = loaded && !drawable;
   return (
     <Box
       ref={ref}
@@ -111,14 +124,9 @@ export default function MapCard({
       }}
     >
       <Stack gap={0.5} sx={{ mb: 1 }}>
-        <Stack direction="row" alignItems="baseline" gap={1}>
-          <Typography id="map-card-title" variant="m3" component="h3">
-            What do the clusters look like?
-          </Typography>
-          <Typography variant="s3" color="text.secondary">
-            {grouped} · this week
-          </Typography>
-        </Stack>
+        <Typography id="map-card-title" variant="m3" component="h3">
+          What do the clusters look like?
+        </Typography>
         {drawable && <AnswerLine answer={meta.answer} />}
         <Typography variant="s3" color="text.secondary">
           {CAPTION}
@@ -133,8 +141,19 @@ export default function MapCard({
           canWrite={canWrite}
           onOpenTopic={onOpenTopic}
           onNavigate={onNavigate}
+          onLens={setGrouping}
+          mapOf={setGrouping}
           range={{ start, end, filters: [] }}
         />
+      ) : pickedGap ? (
+        <Stack direction="row" alignItems="center" gap={1.5} flexWrap="wrap">
+          <MapOf value={grouping} one={one} onChange={setGrouping} />
+          <Typography variant="s1" color="text.secondary" role="status">
+            {meta?.state === "sorting"
+              ? "Map appears when this grouping finishes sorting"
+              : "No map for this grouping yet."}
+          </Typography>
+        </Stack>
       ) : read.isError ? (
         <Stack direction="row" alignItems="center" gap={1}>
           <Typography variant="s1" color="text.secondary" sx={{ flex: 1 }}>
@@ -159,6 +178,15 @@ export default function MapCard({
             </Typography>
           )}
         </Box>
+        {/* The design's foot: Add to dashboard, then Open full view. */}
+        {drawable && (
+          <AddToDashboardButton
+            view="map"
+            projectId={projectId}
+            params={{ lens: grouping }}
+            title="What do the clusters look like?"
+          />
+        )}
         <Button
           size="small"
           color="inherit"
@@ -174,10 +202,9 @@ export default function MapCard({
 
 MapCard.propTypes = {
   projectId: PropTypes.string.isRequired,
-  // The page's grouping: the card draws it when the map can (What users
-  // want otherwise).
+  // The page's grouping: the card starts on it when the map can draw it
+  // (What users want otherwise); Map of picks another.
   lens: PropTypes.string,
-  lensName: PropTypes.string,
   // Where the map's 14 days end (the page's window).
   end: PropTypes.string.isRequired,
   canWrite: PropTypes.bool,
