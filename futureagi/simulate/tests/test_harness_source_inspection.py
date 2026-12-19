@@ -169,7 +169,9 @@ def test_truncated_scan_never_emits_absence_blockers():
 def test_compose_repo_and_subfolder_with_root_manifest_not_falsely_blocked():
     compose_archive = _tarball(
         {
-            "docker-compose.yml": "services:\n  app:\n    build: .\n",
+            "docker-compose.yml": (
+                "services:\n  app:\n    image: python:3.12-slim\n    command: python app.py\n"
+            ),
             "go.mod": "module example.com/svc\n",
         }
     )
@@ -604,3 +606,125 @@ def test_env_reads_keep_an_agent_folder_under_examples():
     )
 
     assert finding.fields["names"] == ["TRAVEL_API_KEY"]
+
+
+def test_java_repo_with_stray_static_js_and_helper_py_blocks_as_java():
+    archive = _tarball(
+        {
+            "pom.xml": "<project><artifactId>spring-agent</artifactId></project>\n",
+            "src/main/java/App.java": "public class App {}\n",
+            "src/main/resources/static/app.js": "console.log('static');\n",
+            "scripts/seed.py": "print('seed')\n",
+        }
+    )
+
+    result = inspect_source(archive)
+
+    assert result.has_blocker is True
+    lang = _finding(result, "source.language")
+    assert lang.status == "block"
+    assert lang.reason_code == "language_unsupported"
+    assert lang.attribution == "outside_scope"
+    assert lang.fields["language"] == "Java"
+    assert ("pom.xml", 1) in lang.evidence
+
+
+def test_go_compose_repo_without_supported_service_blocks_as_go():
+    archive = _tarball(
+        {
+            "docker-compose.yml": (
+                "services:\n  app:\n    build: .\n    ports:\n      - '8080:8080'\n"
+            ),
+            "go.mod": "module example.com/svc\n\ngo 1.22\n",
+            "main.go": "package main\n\nfunc main() {}\n",
+        }
+    )
+
+    result = inspect_source(archive)
+
+    assert result.has_blocker is True
+    lang = _finding(result, "source.language")
+    assert lang.status == "block"
+    assert lang.reason_code == "language_unsupported"
+    assert lang.attribution == "outside_scope"
+    assert lang.fields["language"] == "Go"
+    assert ("go.mod", 1) in lang.evidence
+
+
+def test_go_dockerfile_with_stray_python_script_blocks_as_go():
+    archive = _tarball(
+        {
+            "Dockerfile": 'FROM golang:1.22\nWORKDIR /app\nCMD ["./agent"]\n',
+            "scripts/gen.py": "print('generate')\n",
+        }
+    )
+
+    result = inspect_source(archive)
+
+    assert result.has_blocker is True
+    lang = _finding(result, "source.language")
+    assert lang.status == "block"
+    assert lang.reason_code == "language_unsupported"
+    assert lang.attribution == "outside_scope"
+    assert lang.fields["language"] == "Go"
+    assert ("Dockerfile", 1) in lang.evidence
+
+
+def test_java_dockerfile_with_tooling_package_json_blocks_as_java():
+    archive = _tarball(
+        {
+            "pom.xml": "<project><artifactId>spring-agent</artifactId></project>\n",
+            "Dockerfile": (
+                'FROM eclipse-temurin:21-jre\nCMD ["java", "-jar", "app.jar"]\n'
+            ),
+            "package.json": '{"name": "docs-ui", "scripts": {"build": "vite build"}}',
+        }
+    )
+
+    result = inspect_source(archive)
+
+    assert result.has_blocker is True
+    lang = _finding(result, "source.language")
+    assert lang.status == "block"
+    assert lang.reason_code == "language_unsupported"
+    assert lang.fields["language"] == "Java"
+    assert ("Dockerfile", 1) in lang.evidence
+
+
+def test_multistage_dockerfile_ending_in_node_passes_with_go_builder():
+    archive = _tarball(
+        {
+            "Dockerfile": (
+                "FROM golang:1.22 AS builder\n"
+                "RUN go build -o /out/helper .\n"
+                "FROM node:20-slim\n"
+                'CMD ["node", "server.js"]\n'
+            ),
+            "go.mod": "module example.com/helper\n",
+            "package.json": '{"name": "agent", "main": "server.js"}',
+            "server.js": "console.log('ready');\n",
+        }
+    )
+
+    result = inspect_source(archive)
+
+    assert result.has_blocker is False
+    lang = _finding(result, "source.language")
+    assert lang.status == "pass"
+    assert "node" in lang.fields["languages"]
+
+
+def test_picked_python_entry_passes_in_mixed_java_repo():
+    archive = _tarball(
+        {
+            "pom.xml": "<project><artifactId>mono</artifactId></project>\n",
+            "agent/main.py": "print('agent')\n",
+        }
+    )
+
+    result = inspect_source(archive, entry="agent/main.py")
+
+    assert result.has_blocker is False
+    lang = _finding(result, "source.language")
+    assert lang.status == "pass"
+    assert "python" in lang.fields["languages"]
