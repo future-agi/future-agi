@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections import Counter
 from types import SimpleNamespace
 
 from simulate.services import rl_runs
@@ -128,8 +129,7 @@ def test_rl_evaluations_treats_no_score_and_inconclusive_as_trainer_side_codes(
         graded=2,
         passed=2,
         failed=0,
-        ungraded=8,
-        ungraded_by={"no_score": 5, "inconclusive": 3},
+        ungraded_by=Counter({"no_score": 5, "inconclusive": 3}),
     )
     rl_evaluations.finalize_finished(ev, counts)
 
