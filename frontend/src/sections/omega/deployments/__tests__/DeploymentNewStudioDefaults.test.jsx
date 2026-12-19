@@ -164,6 +164,7 @@ describe("New deployment Studio & scale-to-zero reconciliation (C1194)", () => {
       studio: false,
       scaling: { ...DEFAULT_SCALING, minReplicas: 0 },
       tracing: { ...DEFAULT_TRACING },
+      plan: "team",
     });
     expect(validOff.ok).toBe(true);
     expect(validOff.studioError).toBeNull();
@@ -175,6 +176,7 @@ describe("New deployment Studio & scale-to-zero reconciliation (C1194)", () => {
       studio: true,
       scaling: { ...DEFAULT_SCALING, minReplicas: 1 },
       tracing: { ...DEFAULT_TRACING },
+      plan: "team",
     });
     expect(validWarm.ok).toBe(true);
     expect(validWarm.studioError).toBeNull();
@@ -225,7 +227,7 @@ describe("New deployment Studio & scale-to-zero reconciliation (C1194)", () => {
     await userEvent.click(screen.getByTestId("wizard-continue"));
     const review = screen.getByTestId("deploy-review");
     expect(review).toHaveTextContent("Off ($0 zero-retention)");
-    expect(review).toHaveTextContent("0–5 replicas");
+    expect(review).toHaveTextContent("0–2 replicas");
     expect(review).not.toHaveTextContent("10/replica server default");
     expect(review).not.toHaveTextContent("300s server default");
     expect(review).not.toHaveTextContent("concurrent");
