@@ -158,7 +158,9 @@ function FitTab({
 }) {
   const { label, icon } = TAB_META[tab];
   const { pathname, search, hash } = useLocation();
-  const disabled = !projectId;
+  // Compact (the first-visit strip) drops the one-line note, so the note is
+  // its tooltip; the popover's column says where it leads.
+  const tip = compact ? TAB_NOTE[tab](unit) : `Open the ${label} tab`;
   // Compact is one line: the icon, then the question and the tab's name.
   // Either way its content starts at the left (and top), not the centre.
   const sx = {
@@ -192,7 +194,7 @@ function FitTab({
           borderColor: "divider",
           borderRadius: 1,
           bgcolor: "background.paper",
-          color: disabled ? "text.disabled" : "text.primary",
+          color: "text.primary",
           flexShrink: 0,
         }}
       >
@@ -215,7 +217,7 @@ function FitTab({
           sx={{
             display: compact ? "inline" : "block",
             fontWeight: 600,
-            color: disabled ? "text.disabled" : "text.primary",
+            color: "text.primary",
           }}
         >
           {TAB_QUESTION[tab]}
@@ -251,65 +253,55 @@ function FitTab({
     locked ? ", Enterprise feature" : ""
   }`;
 
-  // The pick-a-project page has no project to open a tab for.
-  if (disabled) {
-    return (
-      <CustomTooltip
-        show
-        describeChild
-        title="Pick a project first"
-        placement="bottom"
-        arrow
-        size="small"
-        type="black"
-      >
-        <Box
-          component="span"
-          role="link"
-          aria-label={name}
-          aria-disabled="true"
-          tabIndex={0}
-          sx={{ ...sx, cursor: "not-allowed", "&:focus-visible": focusRing }}
-        >
-          {body}
-        </Box>
-      </CustomTooltip>
-    );
-  }
+  // On All projects (no project) a column still opens its tab: Topics'
+  // cross-project overview, or Ask's and Reports' pick-a-project page.
   return (
-    <ButtonBase
-      component={RouterLink}
-      // The open tab's link is the page as it stands (its report or run), so
-      // copying it or opening it in a new tab keeps them.
-      to={isActive ? { pathname, search, hash } : hubPath(projectId, tab)}
-      aria-label={name}
-      aria-current={isActive ? "page" : undefined}
-      onClick={(event) => {
-        // Through the tab row's handler: it records the change and keeps the
-        // open tab's URL. A modified click opens a new tab as a link does.
-        if (
-          event.metaKey ||
-          event.ctrlKey ||
-          event.shiftKey ||
-          event.altKey ||
-          event.button !== 0
-        )
-          return;
-        event.preventDefault();
-        onPick(tab);
-      }}
-      sx={{
-        ...sx,
-        bgcolor: isActive ? "background.paper" : "transparent",
-        boxShadow: isActive
-          ? (theme) => `0 0 0 1px ${theme.palette.divider}`
-          : undefined,
-        "&:hover": { bgcolor: isActive ? "action.selected" : "action.hover" },
-        "&.Mui-focusVisible": focusRing,
-      }}
+    <CustomTooltip
+      show
+      describeChild
+      title={tip}
+      placement="bottom"
+      arrow
+      size="small"
+      type="black"
     >
-      {body}
-    </ButtonBase>
+      <ButtonBase
+        component={RouterLink}
+        // The open tab's link is the page as it stands (its report or run),
+        // so copying it or opening it in a new tab keeps them.
+        to={isActive ? { pathname, search, hash } : hubPath(projectId, tab)}
+        aria-label={name}
+        aria-current={isActive ? "page" : undefined}
+        onClick={(event) => {
+          // Through the tab row's handler: it records the change and keeps
+          // the open tab's URL. A modified click opens a new tab as a link
+          // does.
+          if (
+            event.metaKey ||
+            event.ctrlKey ||
+            event.shiftKey ||
+            event.altKey ||
+            event.button !== 0
+          )
+            return;
+          event.preventDefault();
+          onPick(tab);
+        }}
+        sx={{
+          ...sx,
+          bgcolor: isActive ? "background.paper" : "transparent",
+          boxShadow: isActive
+            ? (theme) => `0 0 0 1px ${theme.palette.divider}`
+            : undefined,
+          "&:hover": {
+            bgcolor: isActive ? "action.selected" : "action.hover",
+          },
+          "&.Mui-focusVisible": focusRing,
+        }}
+      >
+        {body}
+      </ButtonBase>
+    </CustomTooltip>
   );
 }
 

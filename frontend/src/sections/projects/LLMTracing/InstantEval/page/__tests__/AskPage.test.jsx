@@ -282,7 +282,8 @@ const HUB = { inHub: true, projectId: PROJECT, setProject: () => {} };
 
 // `hub`: mounted as the Insights hub mounts it, at any path.
 // `client`: a query client the test seeds and reads itself.
-function renderAt(path, { hub = false, client: given } = {}) {
+// `unitWord`: the hub's word for the project's unit ("run" for an agent).
+function renderAt(path, { hub = false, client: given, unitWord } = {}) {
   const client =
     given ??
     new QueryClient({
@@ -292,6 +293,7 @@ function renderAt(path, { hub = false, client: given } = {}) {
     inHub: hub,
     projectId: hub ? PROJECT : null,
     setProject: () => {},
+    unitWord,
   };
   const Shell = ({ children }) => (
     <QueryClientProvider client={client}>
@@ -538,6 +540,21 @@ describe("a new question in a voice project's hub", () => {
         .getAllByRole("button")
         .map((button) => button.getAttribute("aria-label")),
     ).toEqual(["Ask about recent traces", "Ask about recent spans"]);
+    expect(
+      within(units).getByRole("button", { name: "Ask about recent traces" }),
+    ).toHaveAttribute("aria-pressed", "true");
+  });
+
+  // A bare ?new=1 link names no unit: an agent asks about its runs (traces),
+  // not sessions it doesn't have.
+  it("starts an agent project's bare new question on its runs", async () => {
+    renderAt(`/dashboard/observe/${PROJECT}/ask?new=1`, {
+      hub: true,
+      unitWord: "run",
+    });
+    const units = await screen.findByRole("group", {
+      name: "What to ask about",
+    });
     expect(
       within(units).getByRole("button", { name: "Ask about recent traces" }),
     ).toHaveAttribute("aria-pressed", "true");

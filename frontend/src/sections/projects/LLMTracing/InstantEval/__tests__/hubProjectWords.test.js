@@ -40,7 +40,21 @@ describe("the hub's words for a project's units", () => {
     );
     expect(examplesFor("sessions", "run")).toBe(EXAMPLES.sessions);
     expect(examplesFor("traces", null)).toBe(EXAMPLES.traces);
-    expect(presetLabels("traces", "run")).toContain("Bug fix");
+    // The Categories presets are the design's, per kind of project.
+    expect(presetLabels("traces", "run")).toEqual([
+      "Fix or debug",
+      "New feature",
+      "Refactor",
+      "Tests",
+      "Something else",
+    ]);
+    expect(presetLabels("traces", "call")).toEqual([
+      "Appointments",
+      "Prescriptions",
+      "Billing and insurance",
+      "Clinic info",
+      "Something else",
+    ]);
     // An example asked as offered still names its problem answer.
     expect(
       exampleProblemAnswer(

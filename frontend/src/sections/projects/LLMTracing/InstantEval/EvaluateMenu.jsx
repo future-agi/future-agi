@@ -102,9 +102,21 @@ export default function EvaluateMenu({
   if (!actions.length) return null;
   const open = Boolean(anchor);
 
+  // The body fills the whole row, padding included, so the tooltip shows
+  // wherever the pointer is on the item, not only over its words.
   const itemBody = (action) => (
     <Box
-      sx={{ display: "flex", alignItems: "flex-start", gap: 1.25, minWidth: 0 }}
+      data-testid={`evaluate-item-${action.key}`}
+      sx={{
+        display: "flex",
+        alignItems: "flex-start",
+        gap: 1.25,
+        flex: 1,
+        alignSelf: "stretch",
+        minWidth: 0,
+        py: 1,
+        px: 1.5,
+      }}
     >
       <Box
         sx={{
@@ -196,7 +208,7 @@ export default function EvaluateMenu({
                 setAnchor(null);
                 action.onClick?.();
               }}
-              sx={{ py: 1, px: 1.5, whiteSpace: "normal" }}
+              sx={{ p: 0, whiteSpace: "normal", alignItems: "stretch" }}
             >
               {/* With the hub on, the tooltip says the rest and where the
                   result lands. */}

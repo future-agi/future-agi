@@ -90,6 +90,9 @@ const UNIT_CHOICES = ["traces", "spans", "sessions", "users"];
 // A voice project's calls are traces, and it has no Sessions or Users (as
 // its Observe tab bar shows): the hub asks about its traces, or spans.
 const VOICE_UNIT_CHOICES = ["traces", "spans"];
+// The hub's words for a project whose unit is its traces: an agent's runs,
+// a voice project's calls.
+const HUB_TRACE_PROJECTS = new Set(["run", "call"]);
 
 const readRailCollapsed = (key) => {
   try {
@@ -237,7 +240,7 @@ Welcome.propTypes = { onNew: PropTypes.func.isRequired };
 
 export default function AskPage() {
   const { observeId } = useParams();
-  const { inHub } = useInsightsHub();
+  const { inHub, unitWord } = useInsightsHub();
   const { enqueueSnackbar } = useSnackbar();
   const railKey = inHub ? `hub-${RAIL_KEY}` : RAIL_KEY;
   const [searchParams, setSearchParams] = useSearchParams();
@@ -250,13 +253,17 @@ export default function AskPage() {
   const { data: projectDetail } = useGetProjectDetails(observeId, inHub);
   const voice = inHub && projectDetail?.source === PROJECT_SOURCE.SIMULATOR;
   const unitChoices = voice ? VOICE_UNIT_CHOICES : UNIT_CHOICES;
+  // With no unit named, the project's own: an agent's runs and a voice
+  // project's calls are its traces, anything else asks about sessions.
+  const ownUnit =
+    voice || (inHub && HUB_TRACE_PROJECTS.has(unitWord))
+      ? "traces"
+      : "sessions";
   const unit = UNITS[unitParam]
     ? unitParam
     : UNITS[handedOff?.unit]
       ? handedOff.unit
-      : voice
-        ? "traces"
-        : "sessions";
+      : ownUnit;
   // What a new question reads: the hand-over's date and filters (or its
   // rows), else the past week. Edits made here live in state, not the URL,
   // since every move replaces the page's params.

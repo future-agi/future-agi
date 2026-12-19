@@ -354,6 +354,18 @@ describe("the hub's first-visit strip", () => {
     ).toBeNull();
   });
 
+  // The design moves each column's one-line description into its tooltip.
+  it("gives each column its description as its tooltip", async () => {
+    renderHub("/dashboard/insights/p1/ask");
+    const link = within(strip()).getByRole("link", {
+      name: "Ask, Is this happening?",
+    });
+    fireEvent.mouseOver(link);
+    expect(
+      await screen.findByText("Your yes/no question, every session"),
+    ).toBeInTheDocument();
+  });
+
   it("stays within its word budget", () => {
     renderHub("/dashboard/insights/p1/ask");
     const note = strip();

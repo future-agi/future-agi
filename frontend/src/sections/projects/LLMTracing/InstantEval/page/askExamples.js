@@ -105,7 +105,14 @@ export const KIND_EXAMPLES = {
     {
       question: "What kind of task was it?",
       answerType: ANSWER_TYPES.CATEGORY,
-      categories: ["Bug fix", "New feature", "Refactor", "Question", "Other"],
+      // The design's labels for an agent's runs and a voice project's calls.
+      categories: [
+        "Fix or debug",
+        "New feature",
+        "Refactor",
+        "Tests",
+        "Something else",
+      ],
     },
   ],
   call: [
@@ -122,7 +129,13 @@ export const KIND_EXAMPLES = {
     {
       question: "Why did the caller call?",
       answerType: ANSWER_TYPES.CATEGORY,
-      categories: ["Booking", "Change", "Cancel", "Question", "Other"],
+      categories: [
+        "Appointments",
+        "Prescriptions",
+        "Billing and insurance",
+        "Clinic info",
+        "Something else",
+      ],
     },
   ],
 };

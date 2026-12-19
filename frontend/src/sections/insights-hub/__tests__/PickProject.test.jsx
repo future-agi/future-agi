@@ -522,7 +522,9 @@ describe("the Topics pick page and landing, by the topicsTab flag", () => {
     expect(location()).toBe("/dashboard/insights/topics");
   });
 
-  it("disables the How they fit together links until a project is picked", async () => {
+  // As in the design (goHubTab), a column opens its tab on All projects too:
+  // Ask and Reports then ask for a project there.
+  it("opens each tab from How they fit together on All projects", async () => {
     setTopicsTabOverride(true);
     renderAt("/dashboard/insights/topics");
     fireEvent.click(
@@ -537,18 +539,17 @@ describe("the Topics pick page and landing, by the topicsTab flag", () => {
       "Ask, Is this happening?",
       "Reports, Why is it happening?",
     ]);
-    links.forEach((link) => {
-      expect(link).toHaveAttribute("aria-disabled", "true");
-      expect(link).not.toHaveAttribute("href");
-    });
+    links.forEach((link) => expect(link).not.toHaveAttribute("aria-disabled"));
+    expect(links[1]).toHaveAttribute("href", "/dashboard/insights/ask");
+    expect(links[2]).toHaveAttribute("href", "/dashboard/insights/reports");
     // How Topics counts needs a project: none on the pick page.
     expect(
       within(dialog).queryByRole("heading", { name: /^How Topics counts/ }),
     ).toBeNull();
-    fireEvent.click(links[2]);
-    expect(location()).toBe("/dashboard/insights/topics");
     fireEvent.mouseOver(links[2]);
-    expect(await screen.findByText("Pick a project first")).toBeInTheDocument();
+    expect(await screen.findByText("Open the Reports tab")).toBeInTheDocument();
+    fireEvent.click(links[2]);
+    expect(location()).toBe("/dashboard/insights/reports");
   });
 
   it("shows each project's headline measure, as Topics measured it", () => {
