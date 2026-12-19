@@ -46273,6 +46273,14 @@ export const HarnessBenchmarkParityReportApiDeterminism = {
   pinned_nondeterministic: "pinned_nondeterministic",
 } as const;
 
+export type HarnessBenchmarkParityReportApiUnadaptedTasksItem = {
+  [key: string]: unknown;
+};
+
+export type HarnessBenchmarkParityReportApiGraderSubstitutionsItem = {
+  [key: string]: unknown;
+};
+
 export interface HarnessBenchmarkParityReportApi {
   /** @minLength 1 */
   benchmark_id: string;
@@ -46301,6 +46309,8 @@ export interface HarnessBenchmarkParityReportApi {
   llm_judged_checks: string[];
   determinism_note: string;
   non_deterministic_pinning: HarnessBenchmarkNonDeterministicPinningApi;
+  unadapted_tasks?: HarnessBenchmarkParityReportApiUnadaptedTasksItem[];
+  grader_substitutions?: HarnessBenchmarkParityReportApiGraderSubstitutionsItem[];
 }
 
 export interface HarnessBenchmarkJobFailureApi {
@@ -46330,6 +46340,22 @@ export interface HarnessBenchmarkLockedReleaseRefApi {
   environment_id: string;
   /** @minLength 1 */
   locked_at: string;
+}
+
+export interface HarnessBenchmarkUnadaptedTaskApi {
+  /** @minLength 1 */
+  task: string;
+  /** @minLength 1 */
+  reason: string;
+}
+
+export interface HarnessBenchmarkGraderSubstitutionApi {
+  /** @minLength 1 */
+  original: string;
+  /** @minLength 1 */
+  used: string;
+  /** @minLength 1 */
+  reason: string;
 }
 
 export interface HarnessBenchmarkImportApi {
@@ -46400,6 +46426,8 @@ export interface HarnessBenchmarkImportApi {
   created_at: string;
   source_mode?: string;
   world_runtime?: string;
+  unadapted_tasks?: HarnessBenchmarkUnadaptedTaskApi[];
+  grader_substitutions?: HarnessBenchmarkGraderSubstitutionApi[];
 }
 
 export type HarnessBenchmarkImportForbiddenApiType =

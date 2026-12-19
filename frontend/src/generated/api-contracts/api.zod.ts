@@ -94237,11 +94237,21 @@ export const SimulateApiHarnessBenchmarksRetrieveImportParams = zod.object({
   import_id: zod.string(),
 });
 
+export const simulateApiHarnessBenchmarksRetrieveImportResponseParityUnadaptedTasksDefault =
+  [];
+export const simulateApiHarnessBenchmarksRetrieveImportResponseParityGraderSubstitutionsDefault =
+  [];
 export const simulateApiHarnessBenchmarksRetrieveImportResponseJobFailureCodeMax = 128;
 
 export const simulateApiHarnessBenchmarksRetrieveImportResponseJobFailureMessageMax = 2000;
 
 export const simulateApiHarnessBenchmarksRetrieveImportResponseJobFailureStageMax = 128;
+
+export const simulateApiHarnessBenchmarksRetrieveImportResponseUnadaptedTasksDefault =
+  [];
+
+export const simulateApiHarnessBenchmarksRetrieveImportResponseGraderSubstitutionsDefault =
+  [];
 
 export const SimulateApiHarnessBenchmarksRetrieveImportResponse = zod.object({
   id: zod.guid(),
@@ -94343,6 +94353,16 @@ export const SimulateApiHarnessBenchmarksRetrieveImportResponse = zod.object({
       judge_prompt_digest: zod.string().min(1),
       repeats: zod.number(),
     }),
+    unadapted_tasks: zod
+      .array(zod.looseObject({}))
+      .default(
+        simulateApiHarnessBenchmarksRetrieveImportResponseParityUnadaptedTasksDefault,
+      ),
+    grader_substitutions: zod
+      .array(zod.looseObject({}))
+      .default(
+        simulateApiHarnessBenchmarksRetrieveImportResponseParityGraderSubstitutionsDefault,
+      ),
   }),
   parity_matched: zod.boolean(),
   parity_job_id: zod.guid().optional(),
@@ -94420,6 +94440,27 @@ export const SimulateApiHarnessBenchmarksRetrieveImportResponse = zod.object({
   created_at: zod.string().min(1),
   source_mode: zod.string().optional(),
   world_runtime: zod.string().optional(),
+  unadapted_tasks: zod
+    .array(
+      zod.object({
+        task: zod.string().min(1),
+        reason: zod.string().min(1),
+      }),
+    )
+    .default(
+      simulateApiHarnessBenchmarksRetrieveImportResponseUnadaptedTasksDefault,
+    ),
+  grader_substitutions: zod
+    .array(
+      zod.object({
+        original: zod.string().min(1),
+        used: zod.string().min(1),
+        reason: zod.string().min(1),
+      }),
+    )
+    .default(
+      simulateApiHarnessBenchmarksRetrieveImportResponseGraderSubstitutionsDefault,
+    ),
 });
 
 /**
