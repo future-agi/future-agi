@@ -5916,13 +5916,15 @@ def _compact_egress_domains(
     """Deduplicate wildcard-covered subdomains and compact GitHub pairs under finite caps."""
     normalized = _normalize_egress_domains(domains)
     wildcard_suffixes = tuple(
-        entry[1:] for entry in normalized if entry.startswith("*.")
+        entry[1:] for entry in normalized if entry.startswith("*.") and "." in entry[2:]
     )
     if wildcard_suffixes:
         compacted = {
             entry
             for entry in normalized
-            if entry.startswith("*.") or not entry.endswith(wildcard_suffixes)
+            if entry.startswith("*.")
+            or not _is_plain_dns_hostname(entry)
+            or not entry.endswith(wildcard_suffixes)
         }
     else:
         compacted = set(normalized)
@@ -5941,14 +5943,15 @@ def _validate_resolved_egress_domains(
     domains: Iterable[str], *, max_domains: int | None = _MAX_EGRESS_DOMAINS
 ) -> None:
     """Enforce the selected sandbox provider's resolved-domain limit and host rules."""
-    normalized = _compact_egress_domains(domains, max_domains=max_domains)
+    normalized = _normalize_egress_domains(domains)
     for domain in normalized:
         _validate_egress_host(domain)
-    if max_domains is not None and len(normalized) > max_domains:
+    compacted = _compact_egress_domains(normalized, max_domains=max_domains)
+    if max_domains is not None and len(compacted) > max_domains:
         raise HostedHarnessError(
             "egress_domain_limit_exceeded",
             "resolved sandbox egress requires "
-            f"{len(normalized)} domains after normalization; "
+            f"{len(compacted)} domains after normalization; "
             f"the selected sandbox provider supports at most {max_domains}. "
             "Reduce security.allowed_egress_domains or browser.allowed_sites.",
             status_code=400,
