@@ -126,6 +126,67 @@ def test_prompt_events_come_from_prompts_and_the_span_attribute(
     assert not {str(version.id) for version in (draft, old, late)} & set(by_ref)
 
 
+def snapshot(*lines, parts=True):
+    """A prompt config snapshot whose system message holds ``lines``."""
+    text = "\n".join(lines)
+    content = [{"type": "text", "text": text}] if parts else text
+    return {"messages": [{"role": "system", "content": content}]}
+
+
+@pytest.mark.django_db
+def test_a_version_carries_the_lines_it_changed_from_the_one_before(
+    observe_project, user, workspace
+):
+    """The explainer's prompt diff comes from Prompts: the lines a version
+    took out of and put into the version made before it in its template."""
+    template = PromptTemplate.objects.create(
+        name="Support",
+        organization=observe_project.organization,
+        workspace=workspace,
+        created_by=user,
+    )
+    v1 = PromptVersion.objects.create(
+        original_template=template,
+        template_version="v2.3",
+        prompt_config_snapshot=snapshot(
+            "You help with refunds.",
+            "Only confirm a refund after the refund tool returns issued.",
+        ),
+    )
+    v2 = PromptVersion.objects.create(
+        original_template=template,
+        template_version="v2.4",
+        prompt_config_snapshot=snapshot(
+            "You help with refunds.",
+            "Confirm the refund once the refund tool replies.",
+            parts=False,
+        ),
+    )
+    start, end = window()
+    rows = [prow(H0, 10, str(v1.id)), prow(H1, 5, str(v2.id))]
+    _, found = prompt.collect(observe_project, start, end, prompt_reads(rows))
+    by_ref = {event["ref"]: event for event in found}
+    assert by_ref[str(v2.id)]["diff"] == [
+        {
+            "op": "-",
+            "text": "Only confirm a refund after the refund tool returns issued.",
+        },
+        {"op": "+", "text": "Confirm the refund once the refund tool replies."},
+    ]
+    # The first version of its template has nothing to compare with.
+    assert by_ref[str(v1.id)]["diff"] is None
+
+
+def test_a_version_diff_lists_only_changed_lines_and_stays_short():
+    same = snapshot("a", "b")
+    assert prompt.version_diff(same, snapshot("a", "b")) is None
+    assert prompt.version_diff(None, {"messages": []}) is None
+    longer = snapshot(*[f"line {i}" for i in range(200)])
+    diff = prompt.version_diff(snapshot(), longer)
+    assert len(diff) == prompt.DIFF_LINES
+    assert diff[0] == {"op": "+", "text": "line 0"}
+
+
 @pytest.mark.django_db
 def test_a_linked_version_prompts_does_not_return_is_still_a_change(
     observe_project, user, workspace
