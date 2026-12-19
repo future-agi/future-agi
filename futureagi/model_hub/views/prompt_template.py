@@ -116,6 +116,10 @@ from model_hub.models.run_prompt import (
     PromptTemplate,
     PromptVersion,
 )
+from model_hub.serializers.bulk_delete_evals import (
+    BulkDeletePromptEvalConfigsRequestSerializer,
+    BulkDeleteUserEvalsResponseSerializer,
+)
 from model_hub.serializers.contracts import (
     MODEL_HUB_ERROR_RESPONSES,
     ColumnValuesRequestSerializer,
@@ -3109,6 +3113,13 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
         methods=["post", "delete"],
         url_path="bulk-delete-evaluation-configs",
     )
+    @validated_request(
+        request_serializer=BulkDeletePromptEvalConfigsRequestSerializer,
+        responses={
+            200: BulkDeleteUserEvalsResponseSerializer,
+            **MODEL_HUB_ERROR_RESPONSES,
+        },
+    )
     def bulk_delete_evaluation_configs(self, request, pk=None):
         """Soft-delete multiple evaluation configurations from a PromptTemplate in one transaction."""
         try:
@@ -3121,13 +3132,8 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             if not template:
                 return self._gm.not_found("Prompt template not found")
 
-            raw_ids = request.data.get("eval_ids")
-            if not isinstance(raw_ids, list) or len(raw_ids) == 0:
-                return self._gm.bad_request("eval_ids must be a non-empty list")
-
-            unique_ids = list(dict.fromkeys(str(eid) for eid in raw_ids if eid))
-            if not unique_ids:
-                return self._gm.bad_request("eval_ids must be a non-empty list")
+            raw_ids = request.validated_data["eval_ids"]
+            unique_ids = list(dict.fromkeys(str(eid) for eid in raw_ids))
 
             existing = list(
                 PromptEvalConfig.objects.filter(
@@ -3157,7 +3163,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 {"deleted_ids": deleted_ids, "failed": failed}
             )
         except Exception as e:
-            logger.exception(f"Error bulk deleting evaluation configs: {str(e)}")
+            logger.exception("Error bulk deleting evaluation configs: %s", e)
             return self._gm.bad_request(
                 f"Failed to delete evaluation configurations: {str(e)}"
             )

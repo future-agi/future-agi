@@ -4,7 +4,6 @@ from collections import defaultdict
 from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
-from rest_framework import serializers
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
@@ -12,6 +11,10 @@ from model_hub.models.choices import SourceChoices, StatusType
 from model_hub.models.develop_dataset import Cell, Column
 from model_hub.models.evals_metric import UserEvalMetric
 from model_hub.models.experiments import ExperimentsTable
+from model_hub.serializers.bulk_delete_evals import (
+    BulkDeleteUserEvalsRequestSerializer,
+    BulkDeleteUserEvalsResponseSerializer,
+)
 from model_hub.serializers.contracts import MODEL_HUB_ERROR_RESPONSES
 from model_hub.views.develop_dataset import (
     _request_dataset_queryset,
@@ -23,32 +26,6 @@ from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 
 logger = logging.getLogger(__name__)
-
-
-class BulkDeleteUserEvalsRequestSerializer(serializers.Serializer):
-    eval_ids = serializers.ListField(
-        child=serializers.UUIDField(),
-        min_length=1,
-        max_length=200,
-        allow_empty=False,
-    )
-    delete_column = serializers.BooleanField(required=False, default=False)
-    experiment_id = serializers.UUIDField(required=False, allow_null=True)
-
-
-class BulkDeleteUserEvalsFailedItemSerializer(serializers.Serializer):
-    id = serializers.CharField()
-    error = serializers.CharField()
-
-
-class BulkDeleteUserEvalsResultSerializer(serializers.Serializer):
-    deleted_ids = serializers.ListField(child=serializers.CharField())
-    failed = BulkDeleteUserEvalsFailedItemSerializer(many=True)
-
-
-class BulkDeleteUserEvalsResponseSerializer(serializers.Serializer):
-    status = serializers.BooleanField()
-    result = BulkDeleteUserEvalsResultSerializer()
 
 
 class BulkDeleteEvalsView(APIView):
@@ -89,7 +66,9 @@ class BulkDeleteEvalsView(APIView):
                 return self._gm.success_response({"deleted_ids": [], "failed": failed})
 
             if experiment_id:
-                experiment = ExperimentsTable.objects.filter(id=experiment_id).first()
+                experiment = ExperimentsTable.objects.filter(
+                    id=experiment_id, dataset=dataset
+                ).first()
                 if experiment:
                     active_count = experiment.user_eval_template_ids.filter(
                         deleted=False
@@ -116,8 +95,12 @@ class BulkDeleteEvalsView(APIView):
                             evaluation_tracker.request_cancel(
                                 eval_metric.id, reason="eval_deleted"
                             )
-                        except Exception:
-                            pass
+                        except Exception:  # noqa: BLE001
+                            logger.warning(
+                                "Failed to cancel eval runner for %s",
+                                eval_metric.id,
+                                exc_info=True,
+                            )
                         from model_hub.utils.eval_cell_status import (
                             mark_eval_cells_stopped,
                         )
@@ -201,7 +184,7 @@ class BulkDeleteEvalsView(APIView):
                 }
             )
         except Exception as e:
-            logger.exception(f"Error in bulk deleting evaluations: {str(e)}")
+            logger.exception("Error in bulk deleting evaluations: %s", e)
             return self._gm.internal_server_error_response(
                 get_error_message("FAILED_TO_DELETE_EVALUATION")
             )
