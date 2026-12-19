@@ -112,4 +112,31 @@ describe("the Your code run panel", () => {
     expect(scroll).toContainElement(table);
     expect(getComputedStyle(scroll).overflowX).toBe("auto");
   });
+
+  it("separates pass rate from completion rate when completed rows have failed scores", async () => {
+    experimentRunRead.mockResolvedValue(
+      ok({
+        id: RUN,
+        status: "completed",
+        metadata: { name: "uploaded-with-failures" },
+        label: "#2",
+        ordinal: 2,
+        app_url: null,
+        summary: {
+          passed: 25,
+          completed: 30,
+          total: 30,
+          pass_rate: 25 / 30,
+          completion_rate: 1,
+          scored: true,
+          median_latency_ms: 1500,
+        },
+      }),
+    );
+    renderPanel();
+    const score = await screen.findByTestId("experiment-run-traces-score");
+    expect(score).toHaveTextContent("Pass rate 83.3% (25/30)");
+    expect(score).toHaveTextContent("Completed 100.0% (30/30)");
+    expect(score).toHaveTextContent("Median time 1.5 s");
+  });
 });
