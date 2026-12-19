@@ -1596,7 +1596,7 @@ class MCPConnectorProxy:
 
                             result = _result_carrying(data, "content")
                             content_blocks = result.get("content", [])
-                            text_content = "\\n".join(
+                            text_content = "\n".join(
                                 block.get("text", "")
                                 for block in content_blocks
                                 if block.get("type") == "text"
@@ -1819,7 +1819,7 @@ class MCPConnectorProxy:
 
                             result = _result_carrying(data, "content")
                             content_blocks = result.get("content", [])
-                            text_content = "\\n".join(
+                            text_content = "\n".join(
                                 block.get("text", "")
                                 for block in content_blocks
                                 if block.get("type") == "text"

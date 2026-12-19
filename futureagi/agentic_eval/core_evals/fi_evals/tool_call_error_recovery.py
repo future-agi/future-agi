@@ -1,4 +1,4 @@
-﻿"""Deterministic scoring for explicitly linked tool-call retries."""
+"""Deterministic scoring for explicitly linked tool-call retries."""
 
 import time
 from collections import defaultdict
