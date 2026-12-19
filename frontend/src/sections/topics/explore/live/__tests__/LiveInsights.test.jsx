@@ -625,6 +625,79 @@ describe("Who is hit hardest", () => {
       screen.getByRole("button", { name: /^Refund status, Prompt v2.4/ }),
     ).toBeVisible();
   });
+
+  it("says a cell opens its group's sessions when it does", () => {
+    const pairsGrid = (key, v, label) =>
+      envelope("hurt", {
+        items: hurt.items,
+        extra: {
+          grid: {
+            mode: "gap",
+            attributes: [{ key, kind: "enum", type: "attribute" }],
+            columns: [{ key, v, label, key_label: "Prompt version" }],
+            rows: [
+              {
+                topic_id: "refund",
+                name: "Refund status",
+                all: 0.61,
+                quiet: false,
+                cells: [
+                  { value: 0.51, rest: 0.92, sessions: 9360, worse: true },
+                ],
+              },
+            ],
+            quiet_count: 0,
+          },
+        },
+      });
+    reads.views.hurt = hurt;
+    reads.grid = pairsGrid("prompt_version", "v2.4", "v2.4");
+    const sessionsOf = vi.fn((t) => `/sessions?topic=want:${t.topic_id}`);
+    setup("hurt", { sessionsOf });
+    fireEvent.click(screen.getByRole("button", { name: "Show all pairs" }));
+    const cell = screen.getByRole("button", {
+      name: /^Refund status · Prompt version · v2\.4 · 51% vs 92%/,
+    });
+    expect(cell).toHaveAccessibleName(/Click to see these sessions$/);
+    expect(cell).not.toHaveAccessibleName(/Click to open Refund status/);
+  });
+
+  it("says a cell opens the topic when its sessions can't be listed", () => {
+    reads.views.hurt = hurt;
+    reads.grid = envelope("hurt", {
+      items: hurt.items,
+      extra: {
+        grid: {
+          mode: "gap",
+          columns: [
+            {
+              key: "prompt_version",
+              v: "v2.4",
+              label: "v2.4",
+              key_label: "Prompt version",
+            },
+          ],
+          rows: [
+            {
+              topic_id: "refund",
+              name: "Refund status",
+              all: 0.61,
+              quiet: false,
+              cells: [
+                { value: 0.51, rest: 0.92, sessions: 9360, worse: true },
+              ],
+            },
+          ],
+          quiet_count: 0,
+        },
+      },
+    });
+    setup("hurt");
+    fireEvent.click(screen.getByRole("button", { name: "Show all pairs" }));
+    expect(
+      screen.getByRole("button", { name: /51% vs 92%/ }),
+    ).toHaveAccessibleName(/Click to open Refund status$/);
+  });
 });
 
 describe("What to fix first: asking about a silent failure", () => {
@@ -743,9 +816,16 @@ describe("What to fix first", () => {
       },
     });
     const { onOpen } = setup("fixfirst");
+    // The design words the total "unresolved" (explore.js:835-839) and
+    // heads only the Cumulative column, over its own values: the heads keep
+    // the rows' action column too.
     expect(screen.getByText("Cumulative")).toBeInTheDocument();
-    expect(screen.getByText("Lost")).toBeInTheDocument();
-    expect(screen.getByText("Top 3 · 49% of everything lost")).toBeVisible();
+    expect(screen.queryByText("Lost")).toBeNull();
+    const heads = screen.getByTestId("column-heads");
+    expect(heads.children).toHaveLength(2);
+    expect(
+      screen.getByText("Top 3 · 49% of everything unresolved"),
+    ).toBeVisible();
     expect(
       screen.getByText("Not ranked: Talk to a human (handoff expected)"),
     ).toBeVisible();
@@ -753,7 +833,7 @@ describe("What to fix first", () => {
       screen.queryByRole("button", { name: /^Talk to a human/ }),
     ).toBeNull();
     const address = screen.getByRole("button", {
-      name: /^Change delivery address: 3,172 lost/,
+      name: /^Change delivery address: 3,172 unresolved/,
     });
     expect(within(address).getByText("No tool")).toBeVisible();
     expect(within(address).getByText("3.2k")).toBeVisible();
@@ -799,7 +879,7 @@ describe("What to fix first", () => {
 
   it("says what lost counts and who is not ranked in the server's words", () => {
     const lostNote =
-      "Lost: ended unresolved, plus escalated where the agent has no tool";
+      "Unresolved here: ended unresolved, plus escalated where the agent has no tool";
     reads.views.fixfirst = envelope("fixfirst", {
       items: [
         {
@@ -834,8 +914,6 @@ describe("What to fix first", () => {
     });
     setup("fixfirst");
     expect(screen.getByText(lostNote)).toBeVisible();
-    // The Lost column says it too.
-    expect(screen.getByTitle(lostNote)).toHaveTextContent("Lost");
     expect(
       screen.getByText("Not ranked: Talk to a human (hand-off expected)"),
     ).toBeVisible();
@@ -1478,6 +1556,52 @@ describe("Evals vs users, drawn", () => {
     fireEvent.click(screen.getByRole("button", { name: "Show fewer" }));
     expect(screen.queryByRole("button", { name: /^Open Billing:/ })).toBeNull();
   });
+
+  it("names the eval on every tile as the lead does", () => {
+    drawn([
+      topic("refund", "Refund status", "eval_missed", dropped),
+      topic("cancel", "Cancel order", "eval_missed", dropped),
+    ]);
+    const tile = screen.getByRole("button", { name: /^Open Cancel order:/ });
+    expect(
+      within(tile).getByText("Resolved 60% · Task completion 90%"),
+    ).toBeVisible();
+    expect(within(tile).queryByText(/· Eval \d/)).toBeNull();
+  });
+
+  it("reads out the day under the pointer on the lead chart", () => {
+    drawn([topic("refund", "Refund status", "eval_missed", dropped)]);
+    const chart = screen.getByTestId("eval-lines-chart");
+    chart.getBoundingClientRect = () => ({ left: 0, top: 0, width: 130 });
+    expect(screen.queryByTestId("eval-day-readout")).toBeNull();
+    // 13 gaps over 130 px: x 70 is the 8th day, after users dropped.
+    fireEvent.mouseMove(chart, { clientX: 70 });
+    const readout = screen.getByTestId("eval-day-readout");
+    expect(readout).toHaveTextContent("Dec 8");
+    expect(readout).toHaveTextContent("Resolved 60%");
+    expect(readout).toHaveTextContent("Task completion 90%");
+    expect(screen.getByTestId("eval-day-guide")).toBeInTheDocument();
+    fireEvent.mouseMove(chart, { clientX: 0 });
+    expect(screen.getByTestId("eval-day-readout")).toHaveTextContent(
+      "Resolved 90%",
+    );
+    fireEvent.mouseLeave(chart);
+    expect(screen.queryByTestId("eval-day-readout")).toBeNull();
+    expect(screen.queryByTestId("eval-day-guide")).toBeNull();
+  });
+
+  it("draws a dot for a day with a reading but no neighbour", () => {
+    // Under a filter only days 3 and 9 have sessions.
+    const sparse = DAYS.map((date, i) => ({
+      date,
+      outcome: i === 3 || i === 9 ? 0.5 : null,
+      eval: i === 3 || i === 9 ? 0.8 : null,
+    }));
+    drawn([topic("refund", "Refund status", "eval_missed", sparse)]);
+    // Two days, each a dot for users and one for the eval.
+    expect(screen.getAllByTestId("eval-day-dot")).toHaveLength(4);
+    expect(screen.queryByText("No daily readings in this window.")).toBeNull();
+  });
 });
 
 describe("The card's frame", () => {
@@ -1837,13 +1961,13 @@ describe("What to fix first, by the kind of fix", () => {
     ).toBeInTheDocument();
     // Always low and High volume say what kind of fix it is.
     const track = screen.getByRole("button", {
-      name: /^Track an order: 100 lost/,
+      name: /^Track an order: 100 unresolved/,
     });
     expect(within(track).getByText("Always low")).toBeVisible();
     // Hidden topics add up in one Others row.
     expect(
       screen.getByRole("button", {
-        name: "Others (4): 250 lost in hidden topics",
+        name: "Others (4): 250 unresolved in hidden topics",
       }),
     ).toBeVisible();
   });
@@ -1899,15 +2023,15 @@ describe("What to fix first, by the kind of fix", () => {
 
   it("draws the Others row when every lost unit is in hidden topics", () => {
     reads.views.fixfirst = envelope("fixfirst", {
-      answer: { text: "Others (3) · 18 runs lost" },
+      answer: { text: "Others (3) · 18 runs unresolved" },
       items: [],
       extra: { total_lost: 18, hidden_lost: 18, hidden_count: 3 },
     });
     setup("fixfirst");
-    expect(screen.getByText("Others (3) · 18 runs lost")).toBeVisible();
+    expect(screen.getByText("Others (3) · 18 runs unresolved")).toBeVisible();
     expect(
       screen.getByRole("button", {
-        name: "Others (3): 18 lost in hidden topics",
+        name: "Others (3): 18 unresolved in hidden topics",
       }),
     ).toBeVisible();
     expect(
@@ -1923,7 +2047,9 @@ describe("What to fix first, by the kind of fix", () => {
       extra: { total_lost: 400, rule_k: 2, rule_share: 0.5, hidden_lost: 0 },
     });
     setup("fixfirst");
-    expect(screen.getByText("Top 2 · 50% of everything lost")).toBeVisible();
+    expect(
+      screen.getByText("Top 2 · 50% of everything unresolved"),
+    ).toBeVisible();
   });
 });
 

@@ -670,7 +670,9 @@ def _users_by_topic(qs, project, window) -> dict:
     joined row with all of its columns. Here the facts are scoped as the
     store reads a window's facts (the project, live, the window), so both
     sides read their narrow covering indexes alone, and each topic's
-    (topic, user) pairs are hashed once, then counted."""
+    (topic, user) pairs are hashed once, then counted. Assignments that can
+    match nothing (hub filters that keep no unit) have no users."""
+    from django.core.exceptions import EmptyResultSet
     from django.db import connections
 
     pairs = (
@@ -681,7 +683,10 @@ def _users_by_topic(qs, project, window) -> dict:
         .values(u_topic=F("topic_id"), u_user=F("fact__user_id"))
         .distinct()
     )
-    sql, params = pairs.query.sql_with_params()
+    try:
+        sql, params = pairs.query.sql_with_params()
+    except EmptyResultSet:
+        return {}
     with connections[pairs.db].cursor() as cursor:
         cursor.execute(
             f'SELECT s."u_topic", COUNT(*) FROM ({sql}) AS s GROUP BY 1', params

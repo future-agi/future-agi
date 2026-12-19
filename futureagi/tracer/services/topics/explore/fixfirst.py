@@ -3,8 +3,9 @@
 Topics ranked by the sessions they lost: ended unresolved, plus escalations
 on topics the agent has no tool for (explore.js:318-322). Each row carries
 the running share of everything lost, the kind of fix as at most two chips,
-and one action. The total is called "lost", never "unresolved", because it
-holds those escalations too; ``extra.lost_note`` says so.
+and one action. The words call the total "unresolved", as the design does
+(explore.js:835-839); ``extra.lost_note`` says it holds those escalations
+too. The fields keep the name ``lost``.
 
 Topics where handing over to a person is expected (``Topic.expected_handoff``)
 are never ranked and never count toward the total; they come back after the
@@ -42,8 +43,10 @@ logger = structlog.get_logger(__name__)
 
 TITLE = "What to fix first"
 NO_RUN_NOTE = "No finished report to rank"
-NOTHING = "Nothing lost in this window"
-LOST_NOTE = "Lost: ended unresolved, plus escalated where the agent has no tool"
+NOTHING = "Nothing unresolved in this window"
+LOST_NOTE = (
+    "Unresolved here: ended unresolved, plus escalated where the agent has no tool"
+)
 NOT_RANKED_REASON = "hand-off expected"
 # The top topic alone is named in the answer from this share up.
 ALONE_PCT = 45
@@ -217,7 +220,7 @@ def answer_for(
         return {"text": NOTHING, "value": 0, "tone": "neutral"}
     if not ranked:
         return {
-            "text": f"Others ({hidden_count:,}) · {compact(total)} {many} lost",
+            "text": f"Others ({hidden_count:,}) · {compact(total)} {many} unresolved",
             "value": total,
             "tone": "neutral",
         }
@@ -228,11 +231,11 @@ def answer_for(
 
     p1 = share(1)
     if p1 >= ALONE_PCT:
-        text = f"{ranked[0]['name']} · {p1}% of {compact(total)} lost"
+        text = f"{ranked[0]['name']} · {p1}% of {compact(total)} unresolved"
     elif row_lens == SHORT and len(ranked) >= 2:
-        text = f"Top 2 · {share(2)}% of {compact(total)} lost"
+        text = f"Top 2 · {share(2)}% of {compact(total)} unresolved"
     else:
-        text = f"Top 3 · {share(3)}% of {compact(total)} lost"
+        text = f"Top 3 · {share(3)}% of {compact(total)} unresolved"
     return {"text": text, "value": total, "tone": "neutral"}
 
 
@@ -442,7 +445,7 @@ def _compute(project, *, lens, window, compare, unit_ids, params, source) -> dic
         item.pop("expected_handoff", None)
     return envelope(
         title=TITLE,
-        scope_tag=f"{lens_name(config, row_lens)} · {total:,} {many} lost",
+        scope_tag=f"{lens_name(config, row_lens)} · {total:,} {many} unresolved",
         answer=answer_for(
             items,
             total,

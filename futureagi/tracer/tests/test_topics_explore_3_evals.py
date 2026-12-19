@@ -140,6 +140,32 @@ def test_the_answer_and_the_more_count():
     assert "more" not in longer["answer"]["text"]
 
 
+def test_other_gets_no_chip_and_never_leads():
+    # Other's users dropped and its eval did not: it would be the lead miss
+    # (and a "Both low" tile elsewhere), but it is no kind of request.
+    per_topic = {
+        "o": _row(900, 0.40, 0.95),
+        "t1": _row(400, 0.61, 0.89),
+        "t2": _row(300, 0.60, 0.70),
+    }
+    topics = {
+        "o": {"name": "Other"},
+        "t1": {"name": "Refund status"},
+        "t2": {"name": "Cancel"},
+    }
+    out = _shape(per_topic, topics)
+    names = [i["name"] for i in out["items"]]
+    assert names[0] == "Refund status"
+    assert names[-1] == "Other"
+    other = next(i for i in out["items"] if i["name"] == "Other")
+    assert other["chip"] is None
+    assert out["answer"]["text"] == "Refund status · eval 89% vs resolved 61%"
+
+    alone = _shape({"o": _row(900, 0.40, 0.95)}, {"o": {"name": " other "}})
+    assert alone["items"][0]["chip"] is None
+    assert alone["answer"]["text"] == "Task completion · no blind spots"
+
+
 def test_no_miss_reads_no_blind_spots():
     out = _shape({"t1": _row(400, 0.76, 0.85)}, {"t1": {"name": "Track"}})
     assert out["answer"]["text"] == "Task completion · no blind spots"

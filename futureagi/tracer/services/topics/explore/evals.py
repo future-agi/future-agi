@@ -51,6 +51,7 @@ CHIP_MISSED = "eval_missed"
 CHIP_BOTH_LOW = "both_low"
 CHIP_HANDOFF = "handoff_expected"
 FIELDS = ("n", "resolved", "scored", "passed", "score_sum")
+OTHER_NAME = "other"
 
 
 def norm_score(value) -> float | None:
@@ -129,9 +130,17 @@ def chip_for(*, handoff: bool, ud: float, ed: float, n: int, scored: int) -> str
     return None
 
 
+def is_other(name) -> bool:
+    """The catch-all topic ("Other", any case). It is not a kind of request,
+    so it never gets a chip and never leads the card."""
+    return str(name or "").strip().casefold() == OTHER_NAME
+
+
 def sort_key(item: dict):
-    """Hand-offs last, misses first, then the biggest gap (explore.js:1434)."""
+    """Other and hand-offs last, misses first, then the biggest gap
+    (explore.js:1434)."""
     return (
+        is_other(item["name"]),
         item["chip"] == CHIP_HANDOFF,
         item["chip"] != CHIP_MISSED,
         -(item["gap"] if item["gap"] is not None else -1e9),
@@ -206,6 +215,19 @@ def shape_evals(
         outcome_rate = (row.get("resolved") or 0) / n
         ud = outcome_rate - (res_proj or 0)
         ed = row["eval_rate"] - eval_proj
+        # The catch-all Other is not a kind of request: no chip, never the
+        # lead (sort_key).
+        chip = (
+            None
+            if is_other(topic.get("name"))
+            else chip_for(
+                handoff=bool(topic.get("expected_handoff")),
+                ud=ud,
+                ed=ed,
+                n=n,
+                scored=row.get("scored") or 0,
+            )
+        )
         items.append(
             {
                 "topic_id": tid,
@@ -219,13 +241,7 @@ def shape_evals(
                 "scored": row.get("scored") or 0,
                 "series": series.get(tid)
                 or [{"date": d, "outcome": None, "eval": None} for d in day_list],
-                "chip": chip_for(
-                    handoff=bool(topic.get("expected_handoff")),
-                    ud=ud,
-                    ed=ed,
-                    n=n,
-                    scored=row.get("scored") or 0,
-                ),
+                "chip": chip,
                 "eval_changed": eval_changed,
             }
         )

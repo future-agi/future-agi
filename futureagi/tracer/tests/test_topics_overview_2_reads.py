@@ -327,6 +327,24 @@ def test_the_list_narrowed_to_some_units(world):
     assert rows["Refunds"]["share"] == pytest.approx(3 / 4)
 
 
+def test_a_filter_that_keeps_no_unit_reads_an_empty_list(world):
+    # Hub filters nothing matches (an attribute no session carries) narrow
+    # to no unit: the list reads empty instead of failing.
+    result = overview(world, unit_ids=set())
+
+    assert result["totals"]["sessions"] == 16
+    assert result["totals"]["matched_sessions"] == 0
+    assert all(not row.get("sessions") for row in result["topics"])
+
+
+def test_the_users_read_of_no_units_is_empty(world):
+    from tracer.services.topics import store
+
+    project = world["project"]
+    qs = store.assignments(project, "want", window=WINDOW, unit_ids=set())
+    assert analytics._users_by_topic(qs, project, WINDOW) == {}
+
+
 @pytest.mark.parametrize(
     ("measure", "refunds", "billing"),
     [
