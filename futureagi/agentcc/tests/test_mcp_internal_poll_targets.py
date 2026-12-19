@@ -562,3 +562,97 @@ def test_poll_targets_per_user_revision_matches_gateway_key_epoch():
     assert targets[0]["endpoint_id"] == f"poll-gmail-user:{active_member.pk}"
     assert targets[0]["key_epoch"] == f"user-{active_member.pk}-r3"
     assert targets[0]["cursor_key"] == f"poll-gmail-{cred.pk}"
+
+
+def test_poll_targets_drops_colliding_member_and_end_user_endpoint_identities(caplog):
+    """Fail closed when a member user_id collides with an end_user external_user_id."""
+    org = Organization.objects.create(name="Gmail Collision Org")
+    ws = Workspace.objects.create(organization=org, name="Collision WS")
+    colliding_member, _ = member(org, ws)
+    safe_member, _ = member(org, ws)
+
+    colliding_end_user = AgentccEndUser.objects.create(
+        organization=org, external_user_id=str(colliding_member.pk)
+    )
+    safe_end_user = AgentccEndUser.objects.create(
+        organization=org, external_user_id="customer-safe-1"
+    )
+
+    member_collision_cred = _make_oauth_credential(
+        org=org,
+        server_id="gmail-personal",
+        scope=AgentccMCPCredential.Scope.USER,
+        user=colliding_member,
+        access_token="secret-member-collision-token",
+    )
+    end_user_collision_cred = _make_oauth_credential(
+        org=org,
+        server_id="gmail-personal",
+        scope=AgentccMCPCredential.Scope.END_USER,
+        end_user=colliding_end_user,
+        access_token="secret-end-user-collision-token",
+    )
+    safe_member_cred = _make_oauth_credential(
+        org=org,
+        server_id="gmail-personal",
+        scope=AgentccMCPCredential.Scope.USER,
+        user=safe_member,
+    )
+    safe_end_user_cred = _make_oauth_credential(
+        org=org,
+        server_id="gmail-personal",
+        scope=AgentccMCPCredential.Scope.END_USER,
+        end_user=safe_end_user,
+    )
+    _make_org_config(
+        org,
+        {
+            "gmail-personal": {
+                "url": GMAIL_URL,
+                "catalog_ref": GMAIL_CATALOG_REF,
+                "credential": {"mode": "per_user"},
+            }
+        },
+    )
+
+    client = Client()
+    with caplog.at_level("WARNING", logger="agentcc.services.mcp_poll_targets"):
+        resp = client.get(POLL_TARGETS_URL, HTTP_X_AGENTCC_MCP_INTERNAL=INTERNAL_SECRET)
+    assert resp.status_code == 200
+    targets = resp.json()["targets"]
+
+    colliding_endpoint = f"poll-gmail-user:{colliding_member.pk}"
+    returned_endpoints = {t["endpoint_id"] for t in targets}
+    returned_cursors = {t["cursor_key"] for t in targets}
+
+    # Fail closed: neither the member nor the colliding end user is emitted.
+    assert colliding_endpoint not in returned_endpoints
+    assert f"poll-gmail-{member_collision_cred.pk}" not in returned_cursors
+    assert f"poll-gmail-{end_user_collision_cred.pk}" not in returned_cursors
+
+    # Non-colliding principals on the same server remain unaffected.
+    assert returned_endpoints == {
+        f"poll-gmail-user:{safe_member.pk}",
+        "poll-gmail-user:customer-safe-1",
+    }
+    assert returned_cursors == {
+        f"poll-gmail-{safe_member_cred.pk}",
+        f"poll-gmail-{safe_end_user_cred.pk}",
+    }
+
+    # Warning log records IDs only, never secret tokens.
+    warning_messages = [rec.getMessage() for rec in caplog.records]
+    assert any(
+        "mcp_poll_target_endpoint_collision_dropped" in msg
+        and str(org.pk) in msg
+        and "gmail-personal" in msg
+        and colliding_endpoint in msg
+        and str(member_collision_cred.pk) in msg
+        and str(end_user_collision_cred.pk) in msg
+        for msg in warning_messages
+    ), f"missing collision warning in {warning_messages}"
+    assert not any(
+        "secret-member-collision-token" in msg
+        or "secret-end-user-collision-token" in msg
+        for msg in warning_messages
+    )

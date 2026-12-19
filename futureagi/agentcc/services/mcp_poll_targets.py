@@ -11,6 +11,7 @@ connections and never receives secrets or encrypted credentials.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Mapping
 from typing import Any
 
@@ -38,6 +39,8 @@ MAX_LABEL_ID_CHARS = 128
 
 
 VENDOR_END_USER_MODE = "vendor_end_user"
+
+logger = logging.getLogger(__name__)
 
 
 def _is_per_user_server(entry: object) -> bool:
@@ -238,6 +241,8 @@ def list_poll_targets(*, limit: int = MAX_POLL_TARGETS) -> list[dict[str, Any]]:
                     .order_by("pk")
                 )
                 credential_revision = _credential_revision(entry)
+                server_targets: list[dict[str, Any]] = []
+                endpoint_row_ids: dict[str, list[str]] = {}
                 for row in rows:
                     if row.scope == Scope.USER:
                         if row.user is None or not connect.is_member(row.user, org):
@@ -258,18 +263,39 @@ def list_poll_targets(*, limit: int = MAX_POLL_TARGETS) -> list[dict[str, Any]]:
                     else:
                         continue
 
-                    targets.append(
-                        _build_target(
-                            org_id=org_id,
-                            server_id=server_id,
-                            row=row,
-                            scope_metadata=scope_metadata,
-                            interval_seconds=interval_seconds,
-                            label_id=label_id,
-                            personal_actor=actor,
-                            credential_revision=credential_revision,
-                        )
+                    target = _build_target(
+                        org_id=org_id,
+                        server_id=server_id,
+                        row=row,
+                        scope_metadata=scope_metadata,
+                        interval_seconds=interval_seconds,
+                        label_id=label_id,
+                        personal_actor=actor,
+                        credential_revision=credential_revision,
                     )
+                    server_targets.append(target)
+                    endpoint_row_ids.setdefault(target["endpoint_id"], []).append(
+                        str(row.pk)
+                    )
+
+                colliding_endpoints = {
+                    endpoint_id
+                    for endpoint_id, row_ids in endpoint_row_ids.items()
+                    if len(row_ids) > 1
+                }
+                for endpoint_id in sorted(colliding_endpoints):
+                    logger.warning(
+                        "mcp_poll_target_endpoint_collision_dropped org_id=%s server_id=%s endpoint_id=%s credential_ids=%s",
+                        org_id,
+                        server_id,
+                        endpoint_id,
+                        ",".join(endpoint_row_ids[endpoint_id]),
+                    )
+
+                for target in server_targets:
+                    if target["endpoint_id"] in colliding_endpoints:
+                        continue
+                    targets.append(target)
                     if len(targets) >= cap:
                         return targets
 
