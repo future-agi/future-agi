@@ -621,7 +621,7 @@ class PromptConfigSerializer(serializers.Serializer):
 
     @classmethod
     def validate_audio_support(
-        cls, config_attrs: dict, *, dataset_id=None, request=None
+        cls, config_attrs: dict | None, *, dataset_id=None, request=None
     ) -> None:
         if not isinstance(config_attrs, dict):
             return
