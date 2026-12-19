@@ -598,6 +598,7 @@ class Updater:
         self._pending_pepper_changes: Optional[Dict[str, envfile.Literal]] = None
         self._pending_pepper_found: Optional[Dict[str, Optional[str]]] = None
         self._pending_executor_token_changes: Optional[Dict[str, envfile.Literal]] = None
+        self._pending_executor_token_found: Optional[Dict[str, Optional[str]]] = None
         self.active_plan: Optional[Dict[str, Any]] = None
         self.automatic_ledger = None
         self.automatic_outcome = None
@@ -1564,6 +1565,7 @@ class Updater:
         """Compute an in-memory CODE_EXECUTOR_API_TOKEN fill for an unattended run (never persisted to receipts)."""
 
         self._pending_executor_token_changes = None
+        self._pending_executor_token_found = None
         decision = executor_token.decide(self.installation.env, self.installation.environ)
         if decision == executor_token.SHELL:
             self.say(executor_token.shell_text(self._env_name()))
@@ -1572,6 +1574,9 @@ class Updater:
         value = executor_token.new_token()
         self._pending_executor_token_changes = {
             executor_token.NAME: envfile.Literal(value)
+        }
+        self._pending_executor_token_found = {
+            executor_token.NAME: self.installation.env.get(executor_token.NAME)
         }
         self.say(f"Generated {executor_token.NAME} in the update env commit before the rollout")
 
@@ -2135,6 +2140,7 @@ class Updater:
             self._pending_pepper_changes = None
             self._pending_pepper_found = None
             self._pending_executor_token_changes = None
+            self._pending_executor_token_found = None
             supervisor.deadline = original_deadline
 
     @contextmanager
@@ -2508,6 +2514,7 @@ class Updater:
                 self._pending_pepper_changes = None
                 self._pending_pepper_found = None
                 self._pending_executor_token_changes = None
+                self._pending_executor_token_found = None
             if stage:
                 self.say(self._staged_text(target, expected, path))
                 if release_binding and record['stage_binding'].get('backup_proof_state') != 'verified':

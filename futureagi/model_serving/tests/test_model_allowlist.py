@@ -430,7 +430,6 @@ def offline_openai_stack(monkeypatch):
     """The real OpenAI client with no network: connections go to a mock stream."""
     import socket
 
-    import httpcore
     import openai
 
     def _no_network(*args, **kwargs):
@@ -438,9 +437,21 @@ def offline_openai_stack(monkeypatch):
 
     monkeypatch.setattr(socket, "create_connection", _no_network)
     monkeypatch.setattr(socket.socket, "connect", _no_network)
-    monkeypatch.setattr(
-        httpcore._sync.connection_pool, "SyncBackend", lambda: httpcore.MockBackend([])
-    )
+    # openai 1.x/2.x uses httpcore; openai 3.x uses httpcore2. Patch every
+    # installed backend so the real h11 header check runs completely offline.
+    patched_cores = 0
+    for core_name in ("httpcore", "httpcore2"):
+        try:
+            core = importlib.import_module(core_name)
+        except ImportError:
+            continue
+        monkeypatch.setattr(
+            core._sync.connection_pool,
+            "SyncBackend",
+            lambda _core=core: _core.MockBackend([]),
+        )
+        patched_cores += 1
+    assert patched_cores > 0
     monkeypatch.setattr(
         openai._base_client.SyncAPIClient, "_sleep_for_retry", lambda *a, **k: None
     )

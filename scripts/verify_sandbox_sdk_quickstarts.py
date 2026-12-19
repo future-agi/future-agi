@@ -61,6 +61,239 @@ class QuickstartSnippet:
     code: str
 
 
+def _extract_modal_snippets_node_esm(
+    modal_path: Path,
+    frontend_dir: Path,
+    base_url: str,
+) -> list[QuickstartSnippet]:
+    """Fallback evaluator for ``buildSnippets`` using plain Node ESM (no frontend/node_modules)."""
+    hook_source = r"""
+import fs from "node:fs";
+import path from "node:path";
+import { pathToFileURL, fileURLToPath } from "node:url";
+
+let frontendDir = "";
+let modalPath = "";
+
+export async function initialize(data) {
+  frontendDir = data.frontendDir;
+  modalPath = path.resolve(data.modalPath);
+}
+
+const baseStubExports = new Set([
+  "endpoints",
+  "ClosableDialog",
+  "useAuthContext",
+  "useSnackbar",
+  "useWorkspace",
+  "useMemo",
+  "useState",
+]);
+
+function namedImportsFor(parentURL, specifier) {
+  const names = new Set(baseStubExports);
+  if (parentURL && parentURL.startsWith("file:")) {
+    try {
+      const src = fs.readFileSync(fileURLToPath(parentURL), "utf8");
+      const esc = specifier.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const re = new RegExp(`import\\s+[^;]*?\\{([^}]*)\\}\\s+from\\s+["']${esc}["']`, "g");
+      let m;
+      while ((m = re.exec(src)) !== null) {
+        for (const part of m[1].split(",")) {
+          const ident = part.trim().split(/\s+as\s+/)[0].trim();
+          if (/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(ident)) {
+            names.add(ident);
+          }
+        }
+      }
+    } catch {
+      // Ignore unreadable parent
+    }
+  }
+  return [...names];
+}
+
+function resolveFile(base) {
+  for (const candidate of [
+    base,
+    base + ".js",
+    base + ".jsx",
+    base + ".mjs",
+    path.join(base, "index.js"),
+    path.join(base, "index.jsx"),
+  ]) {
+    if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
+export async function resolve(specifier, context, nextResolve) {
+  if (specifier.startsWith("node:") || specifier.startsWith("data:") || specifier.startsWith("file:")) {
+    return nextResolve(specifier, context);
+  }
+  const makeStub = () => {
+    const names = namedImportsFor(context.parentURL, specifier);
+    return {
+      url: "stub:" + encodeURIComponent(specifier) + "?names=" + encodeURIComponent(names.join(",")),
+      shortCircuit: true,
+    };
+  };
+  if (
+    /^src\/(components\/custom-dialog|utils\/axios|auth\/.*|contexts\/.*|components\/snackbar.*)$/.test(specifier)
+  ) {
+    return makeStub();
+  }
+  if (specifier.startsWith("src/")) {
+    const resolved = resolveFile(path.join(frontendDir, specifier));
+    if (resolved) {
+      return { url: pathToFileURL(resolved).href, shortCircuit: true };
+    }
+    return makeStub();
+  }
+  if (specifier.startsWith(".") && context.parentURL && context.parentURL.startsWith("file:")) {
+    const parentDir = path.dirname(fileURLToPath(context.parentURL));
+    const resolved = resolveFile(path.resolve(parentDir, specifier));
+    if (resolved) {
+      return { url: pathToFileURL(resolved).href, shortCircuit: true };
+    }
+  }
+  if (!specifier.startsWith(".") && !specifier.startsWith("/")) {
+    return makeStub();
+  }
+  return nextResolve(specifier, context);
+}
+
+export async function load(url, context, nextLoad) {
+  if (url.startsWith("stub:")) {
+    const qIdx = url.indexOf("?names=");
+    const names = qIdx === -1 ? [] : decodeURIComponent(url.slice(qIdx + 7)).split(",").filter(Boolean);
+    const lines = [
+      "const _noop = () => ({});",
+      "export default { get: async () => ({}), post: async () => ({}), put: async () => ({}), patch: async () => ({}), delete: async () => ({}), request: async () => ({}) };",
+    ];
+    for (const name of names) {
+      if (name === "endpoints") {
+        lines.push("export const endpoints = {};");
+      } else if (name === "useSnackbar") {
+        lines.push("export const useSnackbar = () => ({ enqueueSnackbar: () => {} });");
+      } else if (name === "useMemo") {
+        lines.push("export const useMemo = (fn) => fn();");
+      } else if (name === "useState") {
+        lines.push("export const useState = (v) => [v, () => {}];");
+      } else {
+        lines.push(`export const ${name} = _noop;`);
+      }
+    }
+    return { format: "module", source: lines.join("\n"), shortCircuit: true };
+  }
+  if (url.startsWith("file:")) {
+    const filePath = fileURLToPath(url);
+    let source = fs.readFileSync(filePath, "utf8");
+    source = source.replace(/import\.meta\.env/g, "({})");
+    if (path.resolve(filePath) === modalPath) {
+      for (const marker of [
+        "export function SandboxSdkSnippets",
+        "export default function SandboxSdkModal",
+      ]) {
+        const idx = source.indexOf(marker);
+        if (idx !== -1) {
+          source = source.slice(0, idx);
+          break;
+        }
+      }
+    }
+    return { format: "module", source, shortCircuit: true };
+  }
+  return nextLoad(url, context);
+}
+"""
+    driver = r"""
+const path = require("node:path");
+const moduleApi = require("node:module");
+const { pathToFileURL } = require("node:url");
+
+const frontendDir = process.argv[1];
+const modalPath = process.argv[2];
+const baseUrl = process.argv[3];
+const hookSource = process.argv[4];
+
+moduleApi.register(
+  "data:text/javascript;base64," + Buffer.from(hookSource, "utf8").toString("base64"),
+  { data: { frontendDir, modalPath } }
+);
+
+(async () => {
+  const mod = await import(pathToFileURL(path.resolve(modalPath)).href);
+  const caps = {
+    defaultImage: "omega-sandbox/base:1.0.0",
+    images: ["omega-sandbox/base:1.0.0"],
+    limits: {
+      default: { cpus: 0.5, memoryMb: 1024, pidsLimit: 256 },
+      min: { cpus: 0.1, memoryMb: 64, pidsLimit: 16 },
+      max: { cpus: 2, memoryMb: 4096, pidsLimit: 1024 },
+    },
+    networkModes: ["none", "full"],
+    defaultNetwork: "none",
+    egressAllowList: { supported: false, reason: "" },
+    idleTtlSeconds: { default: 1800, min: 60, max: 604800 },
+    exec: { defaultTimeoutSeconds: 60, maxTimeoutSeconds: 900, maxOutputBytes: 1000000 },
+    files: { maxReadBytes: 8388608, maxWriteBytes: 8388608 },
+    maxActiveSandboxes: 10,
+    sizes: [
+      { id: "small", label: "Small", cpus: 0.5, memoryMb: 1024, pidsLimit: 256 },
+    ],
+  };
+  const scope = { workspaceId: "ws-quickstart" };
+  const out = {
+    create: mod.buildSnippets(null, caps, true, { baseUrl, scope }),
+    connect: mod.buildSnippets("sbx-quickstart-1", caps, true, { baseUrl, scope }),
+  };
+  process.stdout.write(JSON.stringify(out));
+})().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});
+"""
+    proc = subprocess.run(
+        [
+            "node",
+            "-e",
+            driver,
+            str(frontend_dir),
+            str(modal_path),
+            base_url,
+            hook_source,
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(
+            f"failed to extract modal snippets from {modal_path} via Node ESM: {proc.stderr.strip()}"
+        )
+    data = json.loads(proc.stdout)
+    snippets: list[QuickstartSnippet] = []
+    for mode in ("create", "connect"):
+        entry = data[mode]
+        snippets.append(
+            QuickstartSnippet(
+                "SandboxSdkModal.jsx", mode, "python", entry["python"]["code"]
+            )
+        )
+        snippets.append(
+            QuickstartSnippet("SandboxSdkModal.jsx", mode, "bash", entry["cli"]["code"])
+        )
+        snippets.append(
+            QuickstartSnippet(
+                "SandboxSdkModal.jsx", mode, "rest", entry["rest"]["code"]
+            )
+        )
+    return snippets
+
+
 def extract_modal_snippets(
     modal_path: Path = DEFAULT_MODAL_PATH,
     *,
@@ -70,9 +303,7 @@ def extract_modal_snippets(
     frontend_dir = REPO_ROOT / "frontend"
     esbuild_entry = frontend_dir / "node_modules" / "esbuild"
     if not esbuild_entry.exists():
-        raise RuntimeError(
-            f"esbuild not found at {esbuild_entry}; install frontend dependencies first"
-        )
+        return _extract_modal_snippets_node_esm(modal_path, frontend_dir, base_url)
 
     driver = r"""
 const path = require("node:path");
@@ -563,24 +794,40 @@ def run_published_checks(
                         esbuild_path = (
                             REPO_ROOT / "frontend" / "node_modules" / "esbuild"
                         )
-                        transpile = subprocess.run(
-                            [
-                                "node",
-                                "-e",
-                                (
-                                    "const fs=require('fs');"
-                                    "const esbuild=require(process.argv[1]);"
-                                    "const out=esbuild.transformSync(fs.readFileSync(0,'utf8'),{loader:'ts',format:'esm'});"
-                                    "process.stdout.write(out.code);"
-                                ),
-                                str(esbuild_path),
-                            ],
-                            input=snippet.code,
-                            capture_output=True,
-                            text=True,
-                            check=True,
-                        )
-                        script_file.write_text(transpile.stdout, encoding="utf-8")
+                        if esbuild_path.exists():
+                            transpile = subprocess.run(
+                                [
+                                    "node",
+                                    "-e",
+                                    (
+                                        "const fs=require('fs');"
+                                        "const esbuild=require(process.argv[1]);"
+                                        "const out=esbuild.transformSync(fs.readFileSync(0,'utf8'),{loader:'ts',format:'esm'});"
+                                        "process.stdout.write(out.code);"
+                                    ),
+                                    str(esbuild_path),
+                                ],
+                                input=snippet.code,
+                                capture_output=True,
+                                text=True,
+                                check=True,
+                            )
+                            script_file.write_text(transpile.stdout, encoding="utf-8")
+                        else:
+                            # Fallback when frontend/node_modules is not installed (e.g. backend CI):
+                            # strip basic TS variable type annotations and type-only imports.
+                            stripped = re.sub(
+                                r"^\s*import\s+type\s+[^;\n]+;?\s*$",
+                                "",
+                                snippet.code,
+                                flags=re.MULTILINE,
+                            )
+                            stripped = re.sub(
+                                r"(\b(?:const|let|var)\s+[A-Za-z_$][A-Za-z0-9_$]*)\s*:\s*[^=;\n]+(?==)",
+                                r"\1 ",
+                                stripped,
+                            )
+                            script_file.write_text(stripped, encoding="utf-8")
                     res = subprocess.run(
                         ["node", str(script_file)],
                         cwd=npm_dir,

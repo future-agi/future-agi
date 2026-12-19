@@ -80,7 +80,7 @@ jobs:
         run: |
           python3 scripts/verify_sandbox_sdk_quickstarts.py --mode contract
           python3 -m pip install -q pytest
-          python3 -m pytest -q futureagi/tests/test_verify_sandbox_sdk_quickstarts.py
+          python3 -m pytest -c /dev/null --noconftest -q futureagi/tests/test_verify_sandbox_sdk_quickstarts.py
 
   published-packages-quickstart:
     name: Published SDK and CLI quickstart (clean venv + npm)
