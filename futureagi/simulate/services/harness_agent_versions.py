@@ -320,7 +320,9 @@ def values_to_warn_of(
         return []
     names = set(missing_required_names(runtime))
     if production is not None and own_credential_set(production):
-        names |= set(version_credential_names(production))
+        names |= set(
+            filter_user_environment_names(version_credential_names(production))
+        )
     missing = sorted(names - set(version_credential_names(runtime))) + [
         choice_label(choice) for choice in missing_required_choices(runtime)
     ]
@@ -2139,9 +2141,16 @@ def staged_credential_files(
         from simulate.services.harness_credentials import decode_credential_file
 
         secret_file = decode_credential_file(secret_value)
+        alias = secret_file[0] if secret_file else TARGET_GOOGLE_ADC_ALIAS
+        if is_reserved_environment_name(alias):
+            raise HostedHarnessError(
+                "credential_file_invalid",
+                f"runner-reserved environment-variable alias: {alias!r}",
+                status_code=422,
+            )
         secret_files.append(
             CredentialFile(
-                alias=secret_file[0] if secret_file else TARGET_GOOGLE_ADC_ALIAS,
+                alias=alias,
                 content=secret_file[1] if secret_file else secret_value.encode("utf-8"),
             )
         )

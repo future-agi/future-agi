@@ -198,20 +198,41 @@ def is_runner_reserved_environment(name: str) -> bool:
     )
 
 
-def is_valid_stored_credential_alias(name: object) -> bool:
-    """Structural and core runner-reserved check for already-stored credential envelopes.
+_LEGACY_RUNTIME_STEERING_ENVIRONMENT = frozenset(
+    {
+        "BASH_ENV",
+        "NODE_OPTIONS",
+        "PWD",
+        "PYTHONHOME",
+        "SHELL",
+        "TMPDIR",
+        "USER",
+        "VIRTUAL_ENV",
+    }
+)
+_LEGACY_RUNTIME_STEERING_ENVIRONMENT_PREFIXES = ("LD_",)
 
-    Allows previously stored aliases (such as ``SSH_KEY`` or ``DOCKER_CONFIG``)
-    to keep decoding on read and adaptation paths when the write-time steering
-    denylist expands, while still rejecting malformed or runner/platform-owned names.
+
+def is_valid_stored_credential_alias(name: object) -> bool:
+    """Structural and pre-existing reserved check for already-stored credential envelopes.
+
+    Allows aliases that only became reserved under the expanded steering denylist
+    (such as ``SSH_KEY`` or ``DOCKER_CONFIG``) to keep decoding on read,
+    adaptation, and composition paths while continuing to refuse malformed names,
+    runner/platform-owned names, and pre-existing steering names (``LD_*``,
+    ``NODE_OPTIONS``, ``BASH_ENV``, ``PYTHONHOME``, ``TMPDIR``, ``SHELL``,
+    ``USER``, ``PWD``, ``VIRTUAL_ENV``).
     """
     if not isinstance(name, str) or not name:
         return False
     if not name.replace("_", "").isalnum() or name[0].isdigit():
         return False
     key = name.strip().upper()
-    return key not in RUNNER_RESERVED_ENVIRONMENT and not key.startswith(
-        PLATFORM_MANAGED_ENVIRONMENT_PREFIXES
+    return (
+        key not in RUNNER_RESERVED_ENVIRONMENT
+        and key not in _LEGACY_RUNTIME_STEERING_ENVIRONMENT
+        and not key.startswith(_LEGACY_RUNTIME_STEERING_ENVIRONMENT_PREFIXES)
+        and not key.startswith(PLATFORM_MANAGED_ENVIRONMENT_PREFIXES)
     )
 
 

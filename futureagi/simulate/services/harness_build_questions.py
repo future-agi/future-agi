@@ -1242,9 +1242,17 @@ def _store_env_answer(
     Mutates ``payload["agent"]["secret_refs"]`` and ``metadata["pending_agent_version_id"]``.
     Returns ``(child_version, created_keys)``.
     """
+    from simulate.credential_validation import is_reserved_environment_name
     from simulate.services.harness_agent_versions import change_credentials
     from simulate.services.harness_credentials import mint_secret_refs
     from simulate.services.harness_versioning.versions import versioning_enabled
+
+    if ENV_DENYLIST.fullmatch(env_name) or is_reserved_environment_name(env_name):
+        raise HostedHarnessError(
+            "denylisted_env_var",
+            f"Environment variable {env_name!r} is reserved and cannot be supplied.",
+            status_code=422,
+        )
 
     created_keys: list[str] = []
     child_version = None

@@ -656,7 +656,9 @@ class HarnessAgentSerializer(serializers.Serializer):
                 raise serializers.ValidationError(
                     "SIMULATOR_ aliases are reserved for platform-managed credentials"
                 )
-            allow_legacy = bool(self.context.get("adaptation"))
+            allow_legacy = bool(
+                self.context.get("adaptation") or self.context.get("composition")
+            )
             reserved_alias = (
                 not is_valid_stored_credential_alias(alias)
                 if allow_legacy
@@ -1083,8 +1085,11 @@ class HarnessJobCreateSerializer(serializers.Serializer):
             data.get("credential_values"), Mapping
         ):
             secret_values = data["credential_values"]
+            allow_legacy = bool(
+                self.context.get("adaptation") or self.context.get("composition")
+            )
             problems = check_credential_values(
-                secret_values, allow_legacy_stored=bool(self.context.get("adaptation"))
+                secret_values, allow_legacy_stored=allow_legacy
             )
             if problems:
                 raise serializers.ValidationError({"credential_values": problems})
@@ -1408,7 +1413,12 @@ class HarnessJobCreateSerializer(serializers.Serializer):
             for alias, value in existing_credentials.items():
                 if value or alias not in merged_credentials:
                     merged_credentials[alias] = value
-            problems = check_credential_values(merged_credentials)
+            allow_legacy = bool(
+                self.context.get("adaptation") or self.context.get("composition")
+            )
+            problems = check_credential_values(
+                merged_credentials, allow_legacy_stored=allow_legacy
+            )
             if problems:
                 raise serializers.ValidationError({"credential_values": problems})
             attrs["credential_values"] = merged_credentials

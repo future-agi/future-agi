@@ -288,11 +288,8 @@ class CredentialValidationTests(unittest.TestCase):
                 self.assertEqual(check_credential_values({name: "value"}), [])
 
 
-if __name__ == "__main__":
-    unittest.main()
 
-
-def test_stored_credential_alias_allows_legacy_steering_names_and_rejects_runner_owned():
+def test_stored_credential_alias_allows_newly_reserved_and_rejects_preexisting():
     from simulate.credential_validation import (
         check_credential_values,
         is_valid_stored_credential_alias,
@@ -309,6 +306,15 @@ def test_stored_credential_alias_allows_legacy_steering_names_and_rejects_runner
         "HARNESS_PLATFORM_API_KEY",
         "SIMULATOR_TOKEN",
         "ALK_MODE",
+        "LD_PRELOAD",
+        "NODE_OPTIONS",
+        "BASH_ENV",
+        "PYTHONHOME",
+        "TMPDIR",
+        "SHELL",
+        "USER",
+        "PWD",
+        "VIRTUAL_ENV",
         "1BAD",
         "BAD-NAME",
         "",
@@ -322,12 +328,9 @@ def test_stored_credential_alias_allows_legacy_steering_names_and_rejects_runner
 def test_prefix_precedence_for_proxy_names_and_build_question_alignment():
     from simulate.credential_validation import is_reserved_environment_name
 
-    # GIT_ steering prefix takes precedence over *_PROXY
     assert is_reserved_environment_name("GIT_HTTP_PROXY") is True
-    # Standalone proxy settings remain allowed
     for allowed_proxy in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"):
         assert is_reserved_environment_name(allowed_proxy) is False
-    # Build-question reserved steering names are covered by is_reserved_environment_name
     for denied in (
         "GIT_SSH_COMMAND",
         "SSH_AUTH_SOCK",
@@ -341,3 +344,80 @@ def test_prefix_precedence_for_proxy_names_and_build_question_alignment():
         "PYTHONWARNINGS",
     ):
         assert is_reserved_environment_name(denied) is True
+
+
+def test_decode_credential_file_allows_newly_reserved_and_refuses_preexisting():
+    import pytest
+
+    from simulate.services.harness_credentials import (
+        decode_credential_file,
+        encode_credential_file,
+    )
+    from simulate.services.hosted_harness import HostedHarnessError
+
+    encoded_legacy = encode_credential_file("SSH_KEY", b"secret-bytes")
+    assert decode_credential_file(encoded_legacy) == ("SSH_KEY", b"secret-bytes")
+
+    for forbidden in ("LD_PRELOAD", "NODE_OPTIONS", "PATH"):
+        encoded_bad = encode_credential_file(forbidden, b"secret-bytes")
+        with pytest.raises(HostedHarnessError) as exc_info:
+            decode_credential_file(encoded_bad)
+        assert exc_info.value.status_code == 422
+
+
+def test_serializer_allows_newly_reserved_only_for_adaptation_or_composition():
+    import pytest
+    from rest_framework import serializers
+
+    from simulate.serializers.harness_job import HarnessAgentSerializer
+
+    ref = {
+        "manager": "platform-vault",
+        "key": "hosted-harness/key",
+        "purpose": "target_provider",
+    }
+
+    with pytest.raises(serializers.ValidationError):
+        HarnessAgentSerializer(context={}).validate_secret_refs({"SSH_KEY": ref})
+
+    for ctx in ({"adaptation": True}, {"composition": True}):
+        result = HarnessAgentSerializer(context=ctx).validate_secret_refs(
+            {"SSH_KEY": ref}
+        )
+        assert result == {"SSH_KEY": ref}
+        for forbidden in ("LD_PRELOAD", "NODE_OPTIONS"):
+            with pytest.raises(serializers.ValidationError):
+                HarnessAgentSerializer(context=ctx).validate_secret_refs(
+                    {forbidden: ref}
+                )
+
+
+def test_staged_credential_files_enforces_strict_reserved_check():
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    import pytest
+
+    from simulate.services.harness_agent_versions import staged_credential_files
+    from simulate.services.harness_credentials import (
+        HOSTED_FILE_KEY_PREFIX,
+        encode_credential_file,
+    )
+    from simulate.services.hosted_harness import HostedHarnessError
+
+    encoded_ssh = encode_credential_file("SSH_KEY", b"secret-bytes")
+    ref = {"key": f"{HOSTED_FILE_KEY_PREFIX}123"}
+
+    with patch(
+        "simulate.services.hosted_harness_gateway.resolve_secret_reference",
+        return_value=encoded_ssh,
+    ):
+        with pytest.raises(HostedHarnessError) as exc_info:
+            staged_credential_files(
+                SimpleNamespace(id="org-1"), [ref], workspace=SimpleNamespace(id="ws-1")
+            )
+    assert exc_info.value.code == "credential_file_invalid"
+    assert exc_info.value.status_code == 422
+
+if __name__ == "__main__":
+    unittest.main()
