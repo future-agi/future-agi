@@ -67,9 +67,9 @@ def test_spaced_values_keep_string_formatting_in_jinja_mode(value):
 
 def test_spaced_alias_does_not_shadow_context_or_template_names():
     rendered, _ = render_prompt(
-        "{% set _fa_spaced_var_0_ = 'local' %}"
-        "{{Customer Text}} | {{_fa_spaced_var_0}} | {{_fa_spaced_var_0_}}",
-        {"Customer Text": "literal", "_fa_spaced_var_0": "existing"},
+        "{% set fi_spaced_field_1 = 'local' %}"
+        "{{Customer Text}} | {{fi_spaced_field_0}} | {{fi_spaced_field_1}}",
+        {"Customer Text": "literal", "fi_spaced_field_0": "existing"},
         "mustache",
         Environment(undefined=StrictUndefined),
     )
@@ -79,7 +79,7 @@ def test_spaced_alias_does_not_shadow_context_or_template_names():
 def test_spaced_alias_does_not_satisfy_an_undefined_template_variable():
     with pytest.raises(UndefinedError):
         render_prompt(
-            "{{Customer Text}} {{_fa_spaced_var_0}}",
+            "{{Customer Text}} {{fi_spaced_field_0}}",
             {"Customer Text": "literal"},
             "mustache",
             Environment(undefined=StrictUndefined),
