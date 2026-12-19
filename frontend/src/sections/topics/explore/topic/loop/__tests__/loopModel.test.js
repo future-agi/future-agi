@@ -6,6 +6,9 @@ import {
   datasetName,
   defaultPassesWhen,
   evalQuestion,
+  fixLine,
+  fixPlanTip,
+  fixTip,
   goalLine,
   goalTip,
   labelled,
@@ -15,10 +18,53 @@ import {
   planTip,
   projectPerDay,
   seededPassesWhen,
+  stepNumbers,
   stepOrder,
   watchCondition,
   watchKind,
 } from "../loopModel";
+
+describe("Close the loop's step count and Simulate's result", () => {
+  it("numbers only the steps it counts, so N/M matches the tiles", () => {
+    // Cheaper model is a hand-off to Gateway: no number.
+    expect(stepNumbers(["dataset", "simulate", "watch"])).toEqual({
+      dataset: 1,
+      simulate: 2,
+      watch: 3,
+    });
+  });
+
+  it("words the Fix plan tooltip from the steps shown", () => {
+    expect(fixPlanTip({ route: null, steps: 3 })).toBe("The 3-step plan below");
+    expect(fixPlanTip({ route: { model: "m" }, steps: 3 })).toBe(
+      "The plan below: route it to a cheaper model",
+    );
+    expect(fixPlanTip({ route: null, steps: 0 })).toBe("The plan below");
+  });
+
+  it("says Simulate's result as a test run on the failing cases", () => {
+    const run = { with_fix: 0.84, was: 0.31, cases: 50 };
+    expect(fixLine(run)).toBe("fix 84%");
+    expect(fixLine(null)).toBeNull();
+    expect(fixTip(run)).toBe(
+      "Test run in Simulate, not live: 84% of 50 of this topic's failing sessions pass with the fix, against 31% without it.",
+    );
+  });
+
+  it("names the step that watches a route's guard", () => {
+    const tip = planTip({
+      name: "Track an order",
+      line: null,
+      route: { model: "mini", saving: 0.6, guard: 0.84 },
+      silent: false,
+      steps: 3,
+      watchStep: 3,
+    });
+    expect(tip).toContain(
+      "Resolution must stay above 84% (step 3 watches it).",
+    );
+  });
+});
 
 describe("Close the loop's words and numbers", () => {
   it("orders the steps, with Cheaper model first on a route", () => {

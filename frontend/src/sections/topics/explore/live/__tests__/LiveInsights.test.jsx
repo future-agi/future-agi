@@ -1,6 +1,13 @@
 import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { copyToClipboard } from "src/utils/copyToClipboard";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { MemoryRouter, useLocation } from "react-router-dom";
@@ -19,6 +26,14 @@ const reads = vi.hoisted(() => ({
   calls: [],
   error: false,
   refetch: vi.fn(),
+  // Whether an environment can replay a topic's cases (Simulate fix).
+  simulateReady: true,
+}));
+vi.mock("../../topic/loop/useLoopSteps", () => ({
+  useSimulateReady: () => reads.simulateReady,
+}));
+vi.mock("src/utils/copyToClipboard", () => ({
+  copyToClipboard: vi.fn(async () => true),
 }));
 vi.mock("../liveApi", () => ({
   useLiveRead: (kind, params, enabled = true) => {
@@ -117,6 +132,7 @@ beforeEach(() => {
   reads.grid = null;
   reads.calls = [];
   reads.error = false;
+  reads.simulateReady = true;
   reads.refetch.mockReset();
   releases.list = [];
   releases.asked = [];
@@ -1197,7 +1213,13 @@ describe("Evals vs users", () => {
     expect(
       screen.getByRole("button", { name: "Ask these sessions" }),
     ).toBeVisible();
-    fireEvent.click(screen.getByRole("button", { name: "Create eval" }));
+    // With no topic to open, it says where it goes.
+    const create = screen.getByRole("button", { name: "Create eval" });
+    expect(create).toHaveAttribute(
+      "title",
+      "Opens Evals, where an eval is created for this project",
+    );
+    fireEvent.click(create);
     expect(screen.getByTestId("where")).toHaveTextContent(
       "/dashboard/evaluations",
     );
@@ -1824,6 +1846,55 @@ describe("What to fix first, by the kind of fix", () => {
         name: "Others (4): 250 lost in hidden topics",
       }),
     ).toBeVisible();
+  });
+
+  it("offers the fix plan in Simulate fix's place where nothing can replay the cases", () => {
+    reads.simulateReady = false;
+    reads.views.fixfirst = envelope("fixfirst", {
+      items: [
+        row({
+          topic_id: "refund",
+          name: "Refund status",
+          chips: ["got_worse"],
+          action: { id: "simulate_fix", label: "Simulate fix" },
+        }),
+      ],
+    });
+    const { onOpen } = setup("fixfirst");
+    expect(
+      screen.queryByRole("button", { name: "Simulate fix: Refund status" }),
+    ).toBeNull();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Fix plan: Refund status" }),
+    );
+    expect(onOpen).toHaveBeenLastCalledWith(
+      expect.objectContaining({ topic_id: "refund" }),
+      "fix",
+    );
+  });
+
+  it("names a week as this week in a Fix first feature request", async () => {
+    reads.views.fixfirst = envelope("fixfirst", {
+      items: [
+        row({
+          topic_id: "address",
+          name: "Change delivery address",
+          chips: ["no_tool"],
+          action: { id: "copy_request", label: "Copy feature request" },
+        }),
+      ],
+    });
+    setup("fixfirst");
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Copy feature request: Change delivery address",
+      }),
+    );
+    await waitFor(() =>
+      expect(copyToClipboard).toHaveBeenCalledWith(
+        expect.stringContaining("“Change delivery address” this week"),
+      ),
+    );
   });
 
   it("draws the Others row when every lost unit is in hidden topics", () => {

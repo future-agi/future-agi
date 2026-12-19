@@ -70,6 +70,8 @@ import {
   valueSlice,
 } from "../topicSessionsLink";
 import LiveCloseLoop from "./loop/LiveCloseLoop";
+import { fixPlanTip } from "./loop/loopModel";
+import { useLoopSteps } from "./loop/useLoopSteps";
 import { CLOSE_LOOP_ID } from "./CloseLoop";
 import TopicConversations from "./TopicConversations";
 import TopicFacts, { alertOn, headerChips, isSorting } from "./TopicFacts";
@@ -612,6 +614,14 @@ function ScopedTopic({
   const [error, setError] = useState(null);
   const canRun = useCanStartRuns();
   const denied = useFeatureDenied(CAPABILITY.INSTANT_EVAL);
+  // The steps Close the loop shows, so the Fix plan button counts the same.
+  const loopSteps = useLoopSteps({
+    projectId,
+    route: data?.route ?? null,
+    unit: data?.unit || undefined,
+    askDenied: denied,
+    canAsk: true,
+  });
   const active = useRef(null);
   useEffect(() => () => active.current?.abort(), []);
   // The overview row's ⋯ › Explain in Reports opens this page with
@@ -1125,8 +1135,9 @@ function ScopedTopic({
   };
   const showTopic = () => editTopic({ op: "unhide", topic_ids: [topic.id] });
   // A topic just added, while its last 30 days sort into it: the page is
-  // its progress, with Back and Remove topic.
-  const sortingNow = isSorting(topic) && Boolean(topic.sorting?.total);
+  // its progress, with Back and Remove topic. A sort that has not counted
+  // its units yet (just tracked from Ask) shows it too, never "Live".
+  const sortingNow = isSorting(topic);
   const removeTopic = () =>
     edit(
       { op: "hide", topic_ids: [topic.id] },
@@ -1587,11 +1598,10 @@ function ScopedTopic({
           )}
           {canRun && topic.sessions > 0 && (
             <Tooltip
-              title={
-                data.route
-                  ? "The plan below: route it to a cheaper model"
-                  : "The 4-step plan below"
-              }
+              title={fixPlanTip({
+                route: data.route,
+                steps: loopSteps.steps.length,
+              })}
               arrow
               describeChild
             >

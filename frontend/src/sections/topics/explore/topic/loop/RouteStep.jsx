@@ -6,6 +6,7 @@ import { paths } from "src/routes/paths";
 import { formatCount } from "src/sections/projects/Insights/insightsFormat";
 import { metric } from "../../exploreModel";
 import ConfirmStepDrawer from "../ConfirmStepDrawer";
+import { guardNote } from "./loopModel";
 import { LoopStep } from "./LoopParts";
 import { CompareBars } from "./LoopVisuals";
 
@@ -17,11 +18,12 @@ import { CompareBars } from "./LoopVisuals";
 // rule here.
 
 export default function RouteStep({
-  n,
+  n = null,
   projectId,
   topic,
   units,
   route,
+  watchStep = null,
   open,
   onOpen,
   onClose,
@@ -37,6 +39,7 @@ export default function RouteStep({
     <>
       <LoopStep
         n={n}
+        icon="solar:routing-2-linear"
         title="Cheaper model"
         meta={`−${saving}% cost`}
         tip={`Already ${metric(route.resolution, "pct")} resolved. ${route.model} already serves it as well for about ${saving}% less. Routing is set in Gateway.`}
@@ -73,8 +76,10 @@ export default function RouteStep({
             },
             {
               label: "Guard",
-              value: `Resolution stays above ${metric(route.guard, "pct")} (step 4 watches it)`,
+              value: `Resolution stays above ${metric(route.guard, "pct")}${guardNote(watchStep)}`,
             },
+            // Routing is set in Gateway; nothing here reads a model.
+            { label: "Credits", value: "None" },
           ]}
           confirmLabel="Open Gateway routing"
           confirmTip="Routing is set in Gateway settings. Nothing changes until you save it there."
@@ -91,7 +96,10 @@ export default function RouteStep({
 }
 
 RouteStep.propTypes = {
-  n: PropTypes.number.isRequired,
+  // A hand-off to Gateway, so not numbered by default.
+  n: PropTypes.number,
+  // The number of Watch after release, which watches the route's guard.
+  watchStep: PropTypes.number,
   projectId: PropTypes.string.isRequired,
   topic: PropTypes.object.isRequired,
   units: PropTypes.object.isRequired,

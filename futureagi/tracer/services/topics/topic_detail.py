@@ -896,12 +896,39 @@ def _summary_value(summary: dict, measure_id: str, qs):
 
 
 def _sorting(topic):
+    """The sort of a topic just added, while it runs: ``{done, total, pct}``.
+    A sort that has started but not yet counted its units (a topic just
+    tracked from Ask or Reports) reads 0 of 0, so the page shows it sorting
+    rather than live, as the Topics list does (``analytics._sorting``)."""
     progress = getattr(topic, "sort_progress", None) or {}
-    total = progress.get("total")
-    if not total or progress.get("finished_at"):
+    if not isinstance(progress, dict):
+        return None
+    if not progress.get("started_at") or progress.get("finished_at"):
         return None
     done = int(progress.get("done") or 0)
-    return {"done": done, "total": int(total), "pct": round(done / total, 4)}
+    total = int(progress.get("total") or 0)
+    if total and done >= total:
+        return None
+    pct = round(done / total, 4) if total else 0.0
+    return {"done": done, "total": total, "pct": pct}
+
+
+# The chip that names where a person's topic came from (``analytics``).
+ORIGIN_CHIPS = {"insights": "from_reports", "review": "from_review", "ask": "from_ask"}
+
+
+def _sorting_chips(row: dict, topic) -> list:
+    """The row's chips with "sorting" and the topic's origin first while it
+    sorts: the fallback row, read when the topic's window holds nothing yet,
+    has none of its own."""
+    chips = list(row.get("chips") or [])
+    if not row.get("sorting"):
+        return chips
+    wanted = ["sorting"]
+    origin = ORIGIN_CHIPS.get(getattr(topic, "origin", "") or "")
+    if origin:
+        wanted.append(origin)
+    return wanted + [chip for chip in chips if chip not in wanted]
 
 
 def _resolve(ctx, topic):
@@ -1015,6 +1042,9 @@ def _topic_row(ctx) -> dict:
         root_cause=root_cause if isinstance(root_cause, dict) and root_cause else None,
     )
     row.setdefault("chips", [])
+    if row.get("sorting") is None:
+        row["sorting"] = _sorting(ctx.topic)
+    row["chips"] = _sorting_chips(row, ctx.topic)
     row.setdefault("why", None)
     return row
 

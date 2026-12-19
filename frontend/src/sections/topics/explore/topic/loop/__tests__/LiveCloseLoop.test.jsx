@@ -34,6 +34,7 @@ const h = vi.hoisted(() => ({
   handoff: vi.fn(),
   setProject: vi.fn(),
   jev: { available: true, isLoading: false, reason: null },
+  liveRead: vi.fn(),
 }));
 
 vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
@@ -96,6 +97,10 @@ vi.mock("../../../api/topicSessionsApi", () => ({
 }));
 vi.mock("src/api/simulate-environments/evidenceReview", () => ({
   useLinkedEnvironments: (...args) => h.linked(...args),
+}));
+// What Simulate found when it tried each topic's fix.
+vi.mock("../../../live/liveApi", () => ({
+  useLiveRead: (...args) => h.liveRead(...args),
 }));
 vi.mock(
   "src/sections/projects/LLMTracing/InstantEval/useJevAvailability",
@@ -193,6 +198,7 @@ beforeEach(() => {
     data: [{ id: "env-1", status: "completed" }],
     isSuccess: true,
   });
+  h.liveRead.mockReturnValue({ data: undefined });
   h.estimate.mockResolvedValue({ population: 120 });
   h.start.mockResolvedValue({
     taskId: "run-1",
@@ -217,14 +223,15 @@ afterEach(() => {
 });
 
 describe("Close the loop's head", () => {
-  // Simulate keeps its runs, so only the steps whose result Topics reads
-  // back count: the card can reach "3/3 done".
+  // Every step whose result Topics reads back counts, Simulate's finished
+  // run too: the card can reach "4/4 done".
   it("reads now → goal, the steps done of those read back, and the steps in order", () => {
     mount();
     expect(screen.getByTestId("close-loop-goal")).toHaveTextContent(
       "61% → goal 90%",
     );
-    expect(within(card()).getByText("0/3 done")).toBeVisible();
+    expect(screen.queryByTestId("close-loop-fix")).toBeNull();
+    expect(within(card()).getByText("0/4 done")).toBeVisible();
     const titles = within(card()).getAllByText(STEPS);
     expect(titles.map((node) => node.textContent)).toEqual([
       "Create eval",
@@ -286,7 +293,7 @@ describe("Close the loop's head", () => {
     h.evalTask = { data: { id: TASK, status: "running" }, isLoading: false };
     h.dataset = { data: { id: "d1", name: DATASET }, isLoading: false };
     mount({ alert: ON });
-    expect(within(card()).getByText("3/3 done")).toBeVisible();
+    expect(within(card()).getByText("3/4 done")).toBeVisible();
     expect(tile("Create eval")).toHaveAttribute("data-step-done", "true");
     expect(tile("Build dataset")).toHaveAttribute("data-step-done", "true");
     expect(tile("Simulate fix")).toHaveAttribute("data-step-done", "false");
@@ -296,9 +303,37 @@ describe("Close the loop's head", () => {
     );
   });
 
+  it("says what Simulate's finished run found, and counts the step", async () => {
+    h.liveRead.mockReturnValue({
+      data: {
+        results: [
+          { topic_id: "other", with_fix: 0.5, was: 0.2, cases: 10 },
+          { topic_id: "t1", with_fix: 0.84, was: 0.31, cases: 50 },
+        ],
+      },
+    });
+    mount();
+    expect(h.liveRead).toHaveBeenCalledWith(
+      "simulations",
+      { project_id: "p1", lens: "want" },
+      true,
+    );
+    const fix = screen.getByTestId("close-loop-fix");
+    expect(fix).toHaveTextContent("· fix 84%");
+    expect(screen.getByTestId("close-loop-goal")).toHaveTextContent(
+      "61% → goal 90% · fix 84%",
+    );
+    expect(tile("Simulate fix")).toHaveAttribute("data-step-done", "true");
+    expect(within(card()).getByText("1/4 done")).toBeVisible();
+    fireEvent.mouseOver(fix);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Test run in Simulate, not live: 84% of 50 of this topic's failing sessions pass with the fix, against 31% without it.",
+    );
+  });
+
   it("does not count a muted alert", () => {
     mount({ alert: { ...ON, status: "muted" } });
-    expect(within(card()).getByText("0/3 done")).toBeVisible();
+    expect(within(card()).getByText("0/4 done")).toBeVisible();
   });
 
   it("puts a cheaper model first on a well-served route, with its costs", () => {
@@ -319,20 +354,48 @@ describe("Close the loop's head", () => {
     );
     expect(within(card()).queryByText("Create eval")).toBeNull();
     expect(tile("Cheaper model")).toHaveTextContent("−58% cost");
+    // A hand-off to Gateway: no number, and the count is of the numbered
+    // tiles, so "N/M" matches what the card shows.
+    expect(tile("Cheaper model")).not.toHaveTextContent(/^1/);
+    expect(tile("Build dataset")).toHaveTextContent(/^1Build dataset/);
+    expect(tile("Watch after release")).toHaveTextContent(/^3Watch/);
+    expect(within(card()).getByText("0/3 done")).toBeVisible();
+  });
+
+  it("names the step that watches a route's guard, with no credits", async () => {
+    mount({
+      route: {
+        model: "claude-haiku-5-5",
+        cost: 0.02,
+        routed_cost: 0.008,
+        saving: 0.59,
+        resolution: 0.86,
+        model_units: 5394,
+        model_resolution: 0.86,
+        guard: 0.84,
+      },
+    });
+    fireEvent.click(tile("Cheaper model"));
+    const open = await drawer("Route to a cheaper model");
+    expect(
+      within(open).getByText("Resolution stays above 84% (step 3 watches it)"),
+    ).toBeVisible();
+    expect(within(open).getByText("Credits")).toBeVisible();
+    expect(within(open).getByText("None")).toBeVisible();
   });
 
   it("leaves Create eval out without Instant eval", () => {
     mount({ askDenied: true });
     expect(within(card()).queryByText("Create eval")).toBeNull();
-    expect(within(card()).getByText("0/2 done")).toBeVisible();
+    expect(within(card()).getByText("0/3 done")).toBeVisible();
   });
 
   it("asks in Ask on a project that counts runs, as its live evals keep to sessions", () => {
     const onAsk = vi.fn();
     mount({ unit: "traces", onAsk });
     expect(within(card()).queryByText("Create eval")).toBeNull();
-    // Ask, like Simulate, keeps what it makes: not counted here.
-    expect(within(card()).getByText("0/2 done")).toBeVisible();
+    // Ask keeps what it makes: not numbered or counted here.
+    expect(within(card()).getByText("0/3 done")).toBeVisible();
     fireEvent.click(tile("Check in Ask"));
     expect(onAsk).toHaveBeenCalledTimes(1);
   });
@@ -733,5 +796,73 @@ describe("Watch after release", () => {
     const watch = tile("Watch after release");
     expect(watch).toHaveAttribute("aria-disabled", "true");
     expect(watch).toHaveTextContent("Whole topic only");
+  });
+
+  // A falls-short topic's goal is fewer units a day, so its alert counts.
+  const short = {
+    lens: "short",
+    goal: null,
+    countGoal: {
+      now: 1268,
+      goal: 640,
+      why: "the level of the previous 7 days",
+    },
+  };
+
+  it("saves a back-under alert from a falls-short topic's count goal", async () => {
+    mount(short);
+    fireEvent.click(screen.getByRole("button", { name: "goal 640 a day" }));
+    const panel = await drawer("Watch after release");
+    expect(panel).toHaveTextContent(
+      "Tell me when Refund status is back under 640 sessions a day",
+    );
+    expect(panel).toHaveTextContent("Sessions a day, hourly");
+    expect(within(panel).queryByTestId("goal-bullet")).toBeNull();
+    const field = within(panel).getByLabelText("Sessions a day back under");
+    expect(field).toHaveValue(640);
+    expect(panel).toHaveTextContent("1,268 a day now.");
+    fireEvent.click(within(panel).getByRole("button", { name: "Save alert" }));
+    await waitFor(() => expect(h.save).toHaveBeenCalledTimes(1));
+    expect(h.save.mock.calls[0][0].body).toMatchObject({
+      lens: "short",
+      kind: "volume_below",
+      threshold: 640,
+    });
+    expect(lastToast()[0]).toBe(
+      "Alert saved: we will tell me@example.com when Refund status is back under 640 sessions a day.",
+    );
+  });
+
+  it("counts the step done while a back-under alert is on", () => {
+    mount({
+      ...short,
+      alert: { id: "a2", kind: "volume_below", threshold: 640, status: "on" },
+    });
+    expect(tile("Watch after release")).toHaveAttribute(
+      "data-step-done",
+      "true",
+    );
+  });
+
+  it("watches a route's guard from its goal", async () => {
+    mount({
+      // Well served: 86% resolved.
+      topic: { ...topic, outcomes: { resolved: 103, unresolved: 17 } },
+      route: {
+        model: "claude-haiku-5-5",
+        cost: 0.02,
+        routed_cost: 0.008,
+        saving: 0.59,
+        resolution: 0.86,
+        model_units: 5394,
+        model_resolution: 0.86,
+        guard: 0.84,
+      },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "goal $0.0080" }));
+    const panel = await drawer("Watch after release");
+    expect(
+      within(panel).getByLabelText("Resolution drops below (%)"),
+    ).toHaveValue(84);
   });
 });

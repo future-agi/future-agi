@@ -970,6 +970,7 @@ function Side({
   units,
   onFix,
   onFixPlan,
+  simulateReady = true,
   onHover,
 }) {
   const theme = useTheme();
@@ -1086,9 +1087,12 @@ function Side({
   // The card's one action: Simulate fix where the server says a fix can be
   // tried (it opens the topic's simulate step); once tried, Fix plan (the
   // topic's Close the loop); else Open topic.
+  // Where no environment can replay the cases yet, Fix plan stands in for
+  // Simulate fix, as the topic's own card leaves the step out.
   const fixable = Boolean(live) && FIX_ACTIONS.has(topic.action?.id);
-  const simulate = fixable && !tried && Boolean(onFix);
-  const planned = fixable && Boolean(tried) && Boolean(onFixPlan);
+  const simulate = fixable && !tried && Boolean(onFix) && simulateReady;
+  const planned =
+    fixable && (Boolean(tried) || !simulateReady) && Boolean(onFixPlan);
   // Hovering a card marks its topic's row in the list below.
   const hover = onHover
     ? {
@@ -1194,7 +1198,11 @@ function Side({
       {planned && (
         <Box sx={{ position: "absolute", bottom: 10, left: 10 }}>
           <Tooltip
-            title={`${topic.name} at Close the loop: the 4-step fix plan`}
+            title={
+              tried || simulateReady
+                ? `${topic.name} at Close the loop: the fix plan`
+                : `${topic.name} at Close the loop: the fix plan. No environment can replay its ${units.many} yet, so there is nothing to simulate.`
+            }
             arrow
             describeChild
           >
@@ -1248,6 +1256,8 @@ Side.propTypes = {
   onFix: PropTypes.func,
   // Opens the topic's Close the loop (a card whose fix Simulate has tried).
   onFixPlan: PropTypes.func,
+  // False where no environment can replay the cases: Fix plan instead.
+  simulateReady: PropTypes.bool,
   // (topic id | null): the card under the pointer or in focus.
   onHover: PropTypes.func,
 };
@@ -1355,6 +1365,7 @@ export default function TopicAttention({
   onWhy,
   onFix,
   onFixPlan,
+  simulateReady = true,
   busy,
   onMore,
   filtered,
@@ -1408,6 +1419,7 @@ export default function TopicAttention({
               units={units}
               onFix={onFix}
               onFixPlan={onFixPlan}
+              simulateReady={simulateReady}
               onHover={onHover}
             />
           ))}
@@ -1462,13 +1474,18 @@ export default function TopicAttention({
   // A live card offers Simulate fix only where the server says a fix can be
   // tried, and Fix plan once Simulate has tried it; a saved report's, by
   // its kind.
+  // Where no environment can replay the cases yet, a live lead offers Fix
+  // plan in its place.
   const simulate =
     Boolean(onFix) &&
     (live
-      ? lead.action?.id === "simulate_fix" && !tried
+      ? lead.action?.id === "simulate_fix" && !tried && simulateReady
       : !NO_SIMULATION.has(lead.kind));
   const planned =
-    live && Boolean(tried && onFixPlan) && FIX_ACTIONS.has(lead.action?.id);
+    live &&
+    Boolean(onFixPlan) &&
+    FIX_ACTIONS.has(lead.action?.id) &&
+    (Boolean(tried) || !simulateReady);
   // The big number's tip: what it is, and what it was before.
   const valueTip = perDay
     ? `${capital(units.many)} a day${Number.isFinite(perDay.before) ? ` · Was ${formatCount(Math.round(perDay.before))} a day` : ""}`
@@ -1655,7 +1672,11 @@ export default function TopicAttention({
             )}
             {planned && (
               <Tooltip
-                title="The 4-step plan on the topic page"
+                title={
+                  tried || simulateReady
+                    ? "The fix plan on the topic page"
+                    : `The fix plan on the topic page. No environment can replay these ${units.many} yet, so there is nothing to simulate.`
+                }
                 arrow
                 describeChild
               >
@@ -1762,6 +1783,7 @@ export default function TopicAttention({
                 units={units}
                 onFix={onFix}
                 onFixPlan={onFixPlan}
+                simulateReady={simulateReady}
                 onHover={onHover}
               />
             ))}
@@ -1779,6 +1801,9 @@ TopicAttention.propTypes = {
   onFix: PropTypes.func,
   // Opens a topic's Close the loop once Simulate has tried its fix.
   onFixPlan: PropTypes.func,
+  // False where no environment of the project can replay a topic's cases:
+  // the cards offer Fix plan, never a Simulate fix that has nothing to run.
+  simulateReady: PropTypes.bool,
   onWhy: PropTypes.func,
   // Live Topics' server-ranked cards; null while they load.
   ranked: PropTypes.array,

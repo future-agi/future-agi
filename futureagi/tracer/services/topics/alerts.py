@@ -52,15 +52,19 @@ KINDS = (
     "volume_jump",
     "new_topic",
     "measure_drop_points",
+    # A falls-short topic's goal is fewer units a day: tell me when it is
+    # back under N a day (fires on above -> under).
+    "volume_below",
 )
 MEASURE_KINDS = ("measure_below", "measure_above", "measure_drop_points")
 # Kinds that need a topic; drop and jump may also watch the whole project.
-TOPIC_ONLY_KINDS = ("measure_below", "measure_above")
+TOPIC_ONLY_KINDS = ("measure_below", "measure_above", "volume_below")
 KIND_TO_METRIC = {
     "measure_below": TOPIC_MEASURE,
     "measure_above": TOPIC_MEASURE,
     "measure_drop_points": TOPIC_MEASURE,
     "volume_jump": TOPIC_VOLUME,
+    "volume_below": TOPIC_VOLUME,
     "new_topic": TOPIC_NEW,
 }
 KIND_TO_OPERATOR = {
@@ -68,10 +72,11 @@ KIND_TO_OPERATOR = {
     "measure_drop_points": "less_than",
     "measure_above": "greater_than",
     "volume_jump": "greater_than",
+    "volume_below": "less_than",
     "new_topic": "greater_than",
 }
 # E10 `alert` picks the first of these when a topic has several.
-ALERT_ORDER = ("measure_below", "measure_above", "volume_jump")
+ALERT_ORDER = ("measure_below", "measure_above", "volume_below", "volume_jump")
 
 DEFAULT_MEASURE = "resolution_rate"
 WINDOW = timedelta(hours=24)
@@ -190,6 +195,8 @@ def alert_name(
         return f"{where} · {label} back above {pct(threshold)}"
     if kind == "volume_jump":
         return f"{where} · {unit_many} up {whole(threshold)}% in a day"
+    if kind == "volume_below":
+        return f"{where} · back under {whole(threshold)} {unit_many} a day"
     if kind == "measure_drop_points":
         return f"{where} · {label} drops {round(float(threshold) * 100)} points"
     return f"Topics · new topic in {lens_label or 'this grouping'}"
@@ -218,6 +225,8 @@ def threshold_problem(kind: str, threshold) -> str | None:
         return "A measure threshold is a share from 0 to 1."
     if kind == "volume_jump" and not 1 <= value <= 1000:
         return "Growth is a percent from 1 to 1000."
+    if kind == "volume_below" and value < 1:
+        return "A count a day is at least 1."
     if value < 0:
         return "A threshold can't be negative."
     return None
@@ -324,13 +333,15 @@ def _live_value(monitor, kind, now) -> float | None:
         if not daily:
             return None
         return (today - daily) / daily * 100
+    if kind == "volume_below":
+        return float(unit_count(project, topic_id, lens, window))
     return None
 
 
 def fires_now(kind, value: float | None, threshold: float | None) -> bool:
     if value is None or threshold is None:
         return False
-    if kind == "measure_below":
+    if kind in ("measure_below", "volume_below"):
         return value < threshold
     if kind in ("measure_above", "volume_jump"):
         return value > threshold
@@ -884,6 +895,27 @@ def process_topic_monitor(monitor: UserAlertMonitor, now) -> None:
             now=now,
             window_start=window_start,
             value=drop,
+            threshold=threshold,
+        )
+
+    if kind == "volume_below":
+        # Fires once, when the day's count comes back under the goal.
+        today = unit_count(project, topic_id, lens, window)
+        state = "under" if today < threshold else "over"
+        previous = _last_state(monitor.logs)
+        _append(monitor, {"state": state, "value": today, "at": now.isoformat()})
+        if not (previous and previous.get("state") == "over" and state == "under"):
+            return None
+        message = (
+            f"{where} is back under {whole(threshold)} {many} a day: "
+            f"{today:,} in the last 24 hours.\n{link}"
+        )
+        return _fire(
+            monitor,
+            message,
+            now=now,
+            window_start=window_start,
+            value=float(today),
             threshold=threshold,
         )
 

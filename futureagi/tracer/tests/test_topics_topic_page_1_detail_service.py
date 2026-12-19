@@ -1335,6 +1335,52 @@ def test_the_chart_draws_the_changes_marked_as_expected(observe_project, config)
     ]
 
 
+def test_a_topic_just_tracked_reads_as_sorting_with_where_it_came_from(
+    observe_project, config
+):
+    # Tracked from Ask a moment ago: its sort has started but counted
+    # nothing yet, and no unit is in it.
+    tracked = make_topic(
+        observe_project,
+        "No: Did the assistant resolve the customer's issue",
+        lens="short",
+        status=TopicStatus.CANDIDATE,
+        origin="ask",
+        sort_progress={
+            "done": 0,
+            "total": 0,
+            "started_at": timezone.now().isoformat(),
+            "finished_at": None,
+        },
+    )
+
+    topic = read(observe_project, tracked)["topic"]
+
+    assert topic["sessions"] == 0
+    assert topic["sorting"] == {"done": 0, "total": 0, "pct": 0.0}
+    assert topic["chips"][:2] == ["sorting", "from_ask"]
+
+
+def test_a_finished_sort_reads_as_settled(observe_project, config):
+    settled = make_topic(
+        observe_project,
+        "Refund status",
+        origin="ask",
+        sort_progress={
+            "done": 40,
+            "total": 40,
+            "started_at": timezone.now().isoformat(),
+            "finished_at": timezone.now().isoformat(),
+        },
+    )
+    add_facts(observe_project, settled, 3)
+
+    topic = read(observe_project, settled)["topic"]
+
+    assert topic["sorting"] is None
+    assert "sorting" not in topic["chips"]
+
+
 def test_the_page_opens_without_the_optional_modules(
     observe_project, config, monkeypatch
 ):

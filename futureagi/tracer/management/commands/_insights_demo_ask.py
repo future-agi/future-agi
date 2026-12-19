@@ -203,14 +203,15 @@ TESTS = Question(
     unit=TRACES,
 )
 # "Was it resolved?" asked of the rows in view, the release topic's sessions
-# this week, every one of them (not a sample): its menu then offers the same
-# question on a random 1,000.
+# this week, every one of them (not a sample, so up to EVERY_ONE): its menu
+# then offers the same question on a random 1,000.
+EVERY_ONE = 50_000
 RESOLVE_REFUND = Question(
     "resolve-refund",
     "Was the customer's refund status request resolved?",
     YES_NO,
     ("Yes", "No"),
-    1000,
+    EVERY_ONE,
     timedelta(minutes=45),
     topic=seed.SUPPORT.release.topic,
 )
@@ -450,7 +451,7 @@ def seed_asks(plans: list[Plan], timeline: seed.Timeline, user) -> list[str]:
     plan = next(
         (plan for plan in plans if SPANNED.get(plan.spec.key) == SESSIONS), None
     )
-    if plan is None or not plan.sessions:
+    if plan is None or not plan.units:
         return []
     try:
         with transaction.atomic():
@@ -521,7 +522,7 @@ def seed_live(plan: Plan, timeline: seed.Timeline, user) -> str:
         key=lambda entry: (entry["last_seen"], entry["index"]),
     )
     loggers = []
-    by_time: dict[datetime, list] = defaultdict(list)
+    stamps: dict = {}
     for entry in entries:
         row = entry["unit_id"]
         label, score, reason = answer(question, entry)
@@ -539,10 +540,9 @@ def seed_live(plan: Plan, timeline: seed.Timeline, user) -> str:
             results_explanation={"reason": reason},
         )
         loggers.append(logger)
-        by_time[min(entry["last_seen"] + LIVE_DELAY, end)].append(logger.pk)
+        stamps[logger.pk] = min(entry["last_seen"] + LIVE_DELAY, end)
     EvalLogger.objects.bulk_create(loggers, batch_size=1000)
-    for at, pks in by_time.items():
-        EvalLogger._base_manager.filter(pk__in=pks).update(created_at=at, updated_at=at)
+    seed.stamp_rows(EvalLogger, stamps)
     EvalTask._base_manager.filter(pk=task.pk).update(created_at=since, updated_at=end)
     yes = sum(1 for logger in loggers if logger.output_str_list == ["Yes"])
     return (
@@ -677,7 +677,8 @@ def _seed_run(plan: Plan, question: Question, timeline: seed.Timeline, user) -> 
     if ids is not None:
         population = len(ids)
     else:
-        population = len(plan.sessions if question.unit == SESSIONS else plan.traces)
+        # One session (or trace) a unit: the units written this week.
+        population = len(plan.units)
     requested = min(question.sample, population)
     origin = ask_origin(question, project.id)
     task = EvalTask.objects.create(

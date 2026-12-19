@@ -6,14 +6,16 @@ import { formatCount } from "src/sections/projects/Insights/insightsFormat";
 import { useTopicSessions } from "../../api/topicSessionsApi";
 import { metric } from "../../exploreModel";
 import ConfirmStepDrawer from "../ConfirmStepDrawer";
-import { SIMULATE_CAP, failingIds, takesCases } from "./loopModel";
+import { SIMULATE_CAP, failingIds, fixTip, takesCases } from "./loopModel";
 import { LoopStep } from "./LoopParts";
 import { GoalBullet } from "./LoopVisuals";
 
 // Step 3, Simulate fix (topic.js:431-452, 565-656): the topic's failing
 // cases go to Simulate, where an environment replays them against the
 // agent with the fix. Topics shows what goes and where it lands; the run
-// and its result live in Simulate, so the step is never marked done here.
+// lives in Simulate. Once a run there found a winning fix for these cases
+// (`result`, GET /tracer/topics/simulations/), the step is done and says
+// what it found.
 
 const ObserveHandoff = lazy(
   () => import("src/sections/simulate/environments/evidence/ObserveHandoff"),
@@ -29,6 +31,7 @@ export default function SimulateStep({
   now,
   goal,
   basic = false,
+  result = null,
   open,
   onOpen,
   onClose,
@@ -65,6 +68,14 @@ export default function SimulateStep({
     ...(!basic && Number.isFinite(now)
       ? [{ label: "Now", value: `${metric(now, "pct")} resolved` }]
       : []),
+    ...(result
+      ? [
+          {
+            label: "Last run",
+            value: `${metric(result.with_fix, "pct")} pass with the fix · was ${metric(result.was, "pct")}`,
+          },
+        ]
+      : []),
     { label: "Lands in", value: "Simulate › Runs, next to its scenarios" },
     // Handing the cases over reads no model; the run is Simulate's.
     { label: "Credits", value: "None here; Simulate charges the run" },
@@ -77,7 +88,12 @@ export default function SimulateStep({
         n={n}
         title="Simulate fix"
         meta={`Up to ${formatCount(SIMULATE_CAP)} runs`}
-        tip={`Replays up to ${formatCount(SIMULATE_CAP)} of this topic's failing ${units.many} in Simulate. Lands in Simulate › Runs.`}
+        done={Boolean(result)}
+        tip={
+          result
+            ? `Done. ${fixTip(result, units.many)} Click to run it again.`
+            : `Replays up to ${formatCount(SIMULATE_CAP)} of this topic's failing ${units.many} in Simulate. Lands in Simulate › Runs.`
+        }
         onClick={onOpen}
         flash={flash}
       />
@@ -145,6 +161,12 @@ SimulateStep.propTypes = {
   now: PropTypes.number,
   goal: PropTypes.number,
   basic: PropTypes.bool,
+  // Simulate's newest run with a winning fix for this topic, or null.
+  result: PropTypes.shape({
+    with_fix: PropTypes.number,
+    was: PropTypes.number,
+    cases: PropTypes.number,
+  }),
   open: PropTypes.bool.isRequired,
   onOpen: PropTypes.func.isRequired,
   onClose: PropTypes.func.isRequired,

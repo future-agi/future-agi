@@ -32,16 +32,21 @@ The data is synthetic. Once the Topics rows are committed, ``--span-units``
 (default 2,000) also writes ClickHouse rows for this week's newest
 support-agent sessions of every topic, and a quarter as many coding-agent
 traces (``_insights_demo_spans``). The units the root causes and the report
-cite, and those each topic's example cards show, are always among them. Each
-unit's spans are built from its own reading: the same turns, quotes,
-attributes, cost and tokens. The transcript drawer, the hub filters, Split by
-and Observe then read them. Completed Ask runs are then seeded over those
-sessions and traces: three on support-agent, one on coding-agent
-(``_insights_demo_ask``). voice-concierge gets no
-spans: its call list needs call logs and recordings a seed cannot make.
-``--span-units 0`` writes the Topics rows only, and takes out the ClickHouse
-rows of an earlier run. Rerun with ``--reset`` after a ClickHouse failure:
-only the spans that are not already there are written again.
+cite, and those each topic's example cards show, are always among them.
+``--every-unit`` writes every unit the Topics rows count instead, each
+support-agent session of both weeks and each coding-agent trace, so
+Observe, the hub filters, Split by, Ask, New report and Build dataset read
+the population Topics counts; an earlier run's rows are buried first, in
+ClickHouse itself. At about ten spans a session, pick ``--scale`` for the
+ClickHouse at hand. Each unit's spans are built from its own reading: the
+same turns, quotes, attributes, cost and tokens. Completed Ask runs are then
+seeded over those sessions and traces: three on support-agent, one on
+coding-agent (``_insights_demo_ask``). voice-concierge gets no spans: its
+call list needs call logs and recordings a seed cannot make. ``--span-units
+0`` writes the Topics rows only, and takes out the ClickHouse rows of an
+earlier run. Rerun with ``--reset`` after a ClickHouse failure: with
+``--span-units`` only the spans that are not already there are written
+again; with ``--every-unit``, a later ``--end`` writes them all again.
 
 Every unit is also read in the two groupings the map adds: "How it feels"
 (a lens of the project, one topic per feeling) and the map-only "What the AI
@@ -96,6 +101,7 @@ from accounts.models.workspace import Workspace
 from model_hub.models.ai_model import AIModel
 from model_hub.models.evals_metric import EvalTemplate
 from model_hub.models.run_prompt import PromptTemplate, PromptVersion
+from tracer.management.commands import _insights_demo_attrs as typed_attrs
 from tracer.management.commands import _insights_demo_scenarios as scenarios
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.eval_task import EvalTask
@@ -128,8 +134,9 @@ WEEK = 7
 DEFAULT_BATCH = 5000
 MIN_BATCH = 100
 MAX_SCALE = 2.0
-# Support-agent sessions written to ClickHouse; coding-agent gets a quarter
-# as many traces.
+# Support-agent sessions written to ClickHouse, the newest of each topic this
+# week; coding-agent gets a quarter as many traces. --every-unit writes every
+# unit instead.
 DEFAULT_SPAN_UNITS = 2000
 MAX_SPAN_UNITS = 20_000
 # The seeded Ask runs on support-agent, by key.
@@ -282,6 +289,9 @@ ERROR_RATES = (0.03, 0.06, 0.08, 0.12)
 PROBLEM_RATES = (0.10, 0.90, 0.90, 0.95)
 SUB_WEIGHTS = (0.4, 0.25, 0.2, 0.15)
 LANGUAGE_CODES = {"English": "en", "Spanish": "es", "German": "de", "Hindi": "hi"}
+# The falls-short topics of a request the agent has no tool for: their units
+# are flagged no tool.
+NO_TOOL_SHORTS = frozenset({"no-tool"})
 
 REPORT_SAMPLE = 1000
 REPORT_QUESTION = "What do customers need help with?"
@@ -2304,6 +2314,33 @@ def _pct(value) -> str:
     return f"{round(value * 100)}%"
 
 
+# Rows stamped in one statement (``stamp_rows``).
+STAMP_BATCH = 2000
+
+
+def stamp_rows(model, stamps: dict) -> int:
+    """Sets ``created_at`` and ``updated_at`` of ``model`` rows by id
+    (``{pk: datetime}``) in bulk: one UPDATE ... FROM (VALUES ...) for each
+    ``STAMP_BATCH`` rows, as each row's own time (a save stamps now). The
+    table and key come from the model. Returns the rows stamped."""
+    items = list(stamps.items())
+    table = connection.ops.quote_name(model._meta.db_table)
+    key = connection.ops.quote_name(model._meta.pk.column)
+    done = 0
+    with connection.cursor() as cursor:
+        for start in range(0, len(items), STAMP_BATCH):
+            chunk = items[start : start + STAMP_BATCH]
+            values = ", ".join(["(%s::uuid, %s::timestamptz)"] * len(chunk))
+            params = [value for pk, at in chunk for value in (str(pk), at)]
+            cursor.execute(
+                f"UPDATE {table} AS t SET created_at = v.at, updated_at = v.at "
+                f"FROM (VALUES {values}) AS v(id, at) WHERE t.{key} = v.id",
+                params,
+            )
+            done += cursor.rowcount
+    return done
+
+
 class Timeline:
     """The 14 UTC days that end at ``end``: day 13 is ``end``'s date and day 7
     starts this week.
@@ -2997,6 +3034,11 @@ class ProjectSeed:
         short = None
         if spec.short and rng.random() < PROBLEM_RATES[b]:
             short = self._short_for(topic, b, release_failure)
+        # A unit that fell short because the agent has no tool for the ask
+        # carries the flag, so "Can't do this (no tool)" reads as No tool
+        # wherever it is counted. Draws nothing.
+        if short is not None and short.key in NO_TOOL_SHORTS:
+            no_tool = True
         user_id = f"{spec.user_prefix}-{rng.randrange(self.users):06d}"
         distance = round(rng.uniform(0.06, 0.34), 4)
         # What the AI did comes from a rule and the map vectors from their own
@@ -3004,6 +3046,9 @@ class ProjectSeed:
         did = self.did.pick(topic.key, short.key if short else "", bucket)
         # Units that fell short the project's story way carry its value.
         attrs = story_attrs(spec.key, i, short.key if short else "", attrs)
+        # A number, a yes/no, a date, a key of many values and one most units
+        # lack, from a hash of the unit's place (``_insights_demo_attrs``).
+        attrs = {**attrs, **typed_attrs.fact_attrs(spec.key, i)}
         # Each eval's result on this unit, from a hash of its place.
         evals = scenarios.unit_evals(
             self, i, topic.key, bucket, release_failure, started
@@ -3129,12 +3174,16 @@ class ProjectSeed:
         tally = self.topic_days.setdefault(topic.key, [[0, 0] for _ in range(DAYS)])
         tally[k][0] += 1
         tally[k][1] += int(bucket == "resolved")
-        if k >= WEEK:
-            # This week's unit as the report, the root causes and the spans
-            # read it: built once, from the values the fact holds.
+        # Spans for every unit (``_insights_demo_spans.Every``) read both
+        # weeks; the report, the root causes and a picker read this week.
+        every_day = bool(getattr(self.picker, "every_day", False))
+        if k >= WEEK or every_day:
+            # The unit as the report, the root causes and the spans read it:
+            # built once, from the values the fact holds.
             entry = {
                 "unit_id": unit_id,
                 "index": i,
+                "day": k,
                 # The topic page orders a topic's units by start, then by this.
                 "assignment_id": str(want_pk),
                 "user_id": user_id,
@@ -3163,11 +3212,12 @@ class ProjectSeed:
                 "no_tool": no_tool,
                 "evals": evals,
             }
-            if failed and topic.key not in self.first_failed:
-                if not story or on_release:
-                    self.first_failed[topic.key] = entry
-            if spec.report:
-                self._keep_sample(topic, bucket, on_release, entry)
+            if k >= WEEK:
+                if failed and topic.key not in self.first_failed:
+                    if not story or on_release:
+                        self.first_failed[topic.key] = entry
+                if spec.report:
+                    self._keep_sample(topic, bucket, on_release, entry)
             if self.picker is not None:
                 self.picker.offer(entry)
         if len(self.facts) >= self.batch:
@@ -3333,6 +3383,18 @@ def seed_prompt(seed: ProjectSeed) -> dict:
         )
         found[version] = pk
     return found
+
+
+def prompt_ids(project: Project) -> dict:
+    """``seed_prompt``'s ``{"template": id, version: id}``, from the fixed
+    ids alone: spans written before the prompt is saved name its versions."""
+    release = SUPPORT.release
+    template_pk = prompt_template_id(project.id)
+    versions = (release.previous_version, release.version)
+    return {
+        "template": template_pk,
+        **{version: prompt_version_id(template_pk, version) for version in versions},
+    }
 
 
 def align_cause(project: Project, prompt: dict) -> str:
@@ -3850,6 +3912,18 @@ def _resolved(entries) -> float | None:
     return sum(1 for entry in entries if entry["bucket"] == "resolved") / len(entries)
 
 
+def _unresolved(entries) -> int:
+    """How many of ``entries`` did not end resolved."""
+    return sum(1 for entry in entries if entry["bucket"] != "resolved")
+
+
+def number_first(n: int, total: int, what: str) -> str:
+    """A report headline as the report writes one (``summary.HEADLINE_RULE``):
+    ``"<n> of <N> (<p>%) · <what happened>"``."""
+    share = round(100 * n / total) if total else 0
+    return f"{n:,} of {total:,} ({share}%) · {what}"
+
+
 def _conversations(count: int, word: str = "") -> str:
     """``"68 conversations"``, ``"1 sampled conversation"``."""
     noun = "conversation" if count == 1 else "conversations"
@@ -3887,25 +3961,27 @@ def _report_summary(seed: ProjectSeed) -> dict:
     by_topic: dict[str, list[dict]] = {}
     for entry in seed.sample:
         by_topic.setdefault(entry["topic"], []).append(entry)
-    # The numbers are the sample's, so each headline says how many sampled
-    # units it read: they can differ from the live Topics figures, which
-    # count every unit. Collapsed, a headline keeps to one line, so the
-    # qualifier is a word, not a clause.
+    # Each headline leads with its number, as the report writes one: "<n> of
+    # <N> (<p>%) · <what happened>", n and N counted in the report's sample.
+    # The detail says they are the sample's: they can differ from the live
+    # Topics figures, which count every unit.
     findings = []
     refund = by_topic.get(release.topic, [])
     if refund:
+        new = [entry for entry in refund if entry["on_release"]]
         before = [entry for entry in refund if not entry["on_release"]]
-        rate = _pct(_resolved(refund))
-        headline = (
-            f"Refund status is resolved in {rate} of its "
-            f"{_conversations(len(refund), 'sampled')}"
-        )
-        if before:
-            headline += f", against {_pct(_resolved(before))} on {release.previous}"
+        headline = number_first(_unresolved(refund), len(refund), "unresolved")
+        if new and before:
+            headline += (
+                f": {release.version} {_pct(_unresolved(new) / len(new))} vs "
+                f"{release.previous_version} "
+                f"{_pct(_unresolved(before) / len(before))}"
+            )
         findings.append(
             {
-                "headline": headline + ".",
+                "headline": headline,
                 "detail": (
+                    f"Refund status, {_conversations(len(refund), 'sampled')}. "
                     f"On {release.name} the agent says a refund is done while the "
                     f"refund tool still reports it as pending {tags('refund')}"
                 ).strip(),
@@ -3922,16 +3998,14 @@ def _report_summary(seed: ProjectSeed) -> dict:
     cancel = by_topic.get("cancel-sub", [])
     if cancel:
         ended = sum(entry["bucket"] == "unresolved" for entry in cancel)
-        unresolved = ended / len(cancel)
         findings.append(
             {
-                "headline": (
-                    f"Cancel subscription is new this week, and {_pct(unresolved)} "
-                    f"of its {_conversations(len(cancel), 'sampled')} end "
-                    "unresolved."
+                "headline": number_first(
+                    ended, len(cancel), "cancellations unresolved, new this week"
                 ),
                 "detail": (
-                    "There is no cancel action in chat, so the agent repeats a "
+                    f"Cancel subscription, {_conversations(len(cancel), 'sampled')}"
+                    ". There is no cancel action in chat, so the agent repeats a "
                     f"discount offer {tags('cancel')}"
                 ).strip(),
                 "action": (
@@ -3948,14 +4022,14 @@ def _report_summary(seed: ProjectSeed) -> dict:
     if address:
         findings.append(
             {
-                "headline": (
-                    "Change delivery address is resolved in "
-                    f"{_pct(_resolved(address))} of its "
-                    f"{_conversations(len(address), 'sampled')}."
+                "headline": number_first(
+                    _unresolved(address), len(address), "address changes not done"
                 ),
                 "detail": (
-                    "The agent cannot edit an order once it is placed, and does not "
-                    f"say what to do instead {tags('address')}"
+                    f"Change delivery address, "
+                    f"{_conversations(len(address), 'sampled')}. The agent cannot "
+                    "edit an order once it is placed, and does not say what to do "
+                    f"instead {tags('address')}"
                 ).strip(),
                 "action": (
                     "Add an address-change tool for unshipped orders and a carrier "
@@ -4124,6 +4198,24 @@ def seed_report(seed: ProjectSeed) -> InsightRun:
     return run
 
 
+def seed_compare(seed: ProjectSeed, run: InsightRun, prompt: dict) -> InsightRun:
+    """The usage report's units compared by the prompt version each ran: the
+    release's against the earlier versions, as a change explanation's Report
+    starts one, saved complete (``_insights_demo_compare``)."""
+    from tracer.management.commands import _insights_demo_compare as compare
+
+    release = seed.spec.release
+    return compare.seed_compare_report(
+        run,
+        question=(
+            f"What do {release.name} sessions do differently from earlier versions?"
+        ),
+        groups={"a": release.name, "b": "Earlier versions"},
+        group_of=compare.by_attribute("prompt_version", release.version),
+        split={"lane": "prompt", "value": str(prompt[release.version])},
+    )
+
+
 # ── Scope, projects and reset ───────────────────────────────────────────────
 def resolve_scope(options) -> tuple:
     """(organization, workspace, user) from --org-id and --workspace-id, or
@@ -4234,14 +4326,24 @@ def _seeded_extras(projects: list[Project]) -> dict:
     evals = scenarios.eval_ids(keyed)
     # The Ask runs' task goes first: it takes its run, rows and answers with
     # it, then the question's config and its template (and versions).
+    from model_hub.models.develop_annotations import AnnotationsLabels
+    from tracer.management.commands import _insights_demo_annotations as notes
+    from tracer.management.commands import _insights_demo_compare as compare
+
     return {
+        # The annotation labels go first: their scores go with them.
+        AnnotationsLabels: notes.label_ids(keyed),
         ChangeMarker: markers + scenarios.marked_ids(keyed),
         WhyExplanation: [
             explanation_id(support.id),
             steady_explanation_id(support.id),
             *scenarios.story_ids(keyed),
         ],
-        InsightConfig: [report_config_id(support.id)],
+        # The usage report, and the report comparing its units by version.
+        InsightConfig: [
+            report_config_id(support.id),
+            compare.compare_config_id(report_run_id(support.id)),
+        ],
         PromptTemplate: [template],
         EvalTask: seeded_ask_ids(projects, "task"),
         CustomEvalConfig: seeded_ask_ids(projects, "config") + evals[CustomEvalConfig],
@@ -4479,6 +4581,17 @@ class Command(BaseCommand):
             ),
         )
         parser.add_argument(
+            "--every-unit",
+            dest="every_unit",
+            action="store_true",
+            help=(
+                "Write every unit Topics counts to ClickHouse instead (each "
+                "support-agent session and coding-agent trace of both weeks), "
+                "so every view reads the same population. About ten spans a "
+                "session: pick --scale for the ClickHouse at hand."
+            ),
+        )
+        parser.add_argument(
             "--map-units",
             dest="map_units",
             type=int,
@@ -4508,6 +4621,9 @@ class Command(BaseCommand):
             raise CommandError(
                 f"--span-units must be from 0 to {MAX_SPAN_UNITS:,} (0 writes none)."
             )
+        # Every unit's ClickHouse rows, kept with the Topics rows and written
+        # after the commit (``_insights_demo_spans.Every``).
+        every = bool(options.get("every_unit"))
         map_units = options.get("map_units")
         map_units = DEFAULT_MAP_UNITS if map_units is None else int(map_units)
         if not 0 <= map_units <= MAX_MAP_UNITS:
@@ -4520,6 +4636,7 @@ class Command(BaseCommand):
         except ValueError as exc:
             raise CommandError(f"--end: {exc}") from exc
 
+        writers: list = []
         with transaction.atomic():
             projects = [
                 ensure_project(spec, organization, workspace, user) for spec in PROJECTS
@@ -4534,7 +4651,13 @@ class Command(BaseCommand):
                 seed = ProjectSeed(
                     spec, project, timeline, scale=scale, batch=batch, user=user
                 )
-                seed.picker = demo_spans.picker_for(seed, span_units)
+                if every:
+                    writer = demo_spans.every_for(seed, prompt_ids(projects[0]))
+                    if writer is not None:
+                        writers.append(writer)
+                    seed.picker = writer
+                else:
+                    seed.picker = demo_spans.picker_for(seed, span_units)
                 seed.map_units = map_units
                 seed.run()
                 seeds.append(seed)
@@ -4549,6 +4672,7 @@ class Command(BaseCommand):
             if steady is not None:
                 explained.append(steady)
             run = seed_report(support)
+            compared = seed_compare(support, run, prompt)
             # Committed with the Topics rows, before ClickHouse is written: a
             # later --reset then finds whatever this run leaves there.
             demo_spans.note_run(seeds)
@@ -4574,6 +4698,12 @@ class Command(BaseCommand):
             f"Prompt versions: {len(prompt) - 1}. Reports: 1 "
             f"({run.sample_size:,} units)."
         )
+        summary = (compared.result or {}).get("summary") or {}
+        findings = len(summary.get("findings") or [])
+        self.stdout.write(
+            f'Compare report: "{compared.config.question}" over '
+            f"{compared.sample_size:,} units, {findings} findings."
+        )
         # The Topics rows are committed. ClickHouse comes after, so a refusal
         # there leaves them in place, and a rerun with --reset writes only the
         # spans that are missing. A project that gets no spans this run still
@@ -4583,10 +4713,13 @@ class Command(BaseCommand):
             self.stdout.write("ClickHouse: nothing written (--span-units 0).")
             self._stories(seeds)
             return
-        published = demo_spans.publish(plans, timeline)
+        if every:
+            published = demo_spans.write_every(writers, timeline)
+        else:
+            published = demo_spans.publish(plans, timeline)
         for done in published:
             self.stdout.write(done.summary())
-        if not span_units:
+        if not every and not span_units:
             self.stdout.write(
                 "ClickHouse: nothing written (--span-units 0); the rows of an "
                 "earlier run were taken out."
@@ -4606,6 +4739,13 @@ class Command(BaseCommand):
             for line in scenarios.write_eval_results(plans):
                 self.stdout.write(line)
         starter = demo_ask.run_starter(organization, user)
+        # A reviewer's scores on a share of the sessions, under the
+        # project's annotation labels (``_insights_demo_annotations``).
+        from tracer.management.commands import _insights_demo_annotations as notes
+
+        with transaction.atomic():
+            for line in notes.seed_annotations(plans, starter):
+                self.stdout.write(line)
         for line in demo_ask.seed_asks(plans, timeline, starter):
             self.stdout.write(line)
         self.stdout.write(demo_ask.KEY_NOTE)

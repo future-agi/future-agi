@@ -18,11 +18,22 @@ import SideDrawer from "src/components/side-drawer";
 
 /**
  * One step: its number, or a check once done; its title and what it
- * creates, or "Done". `flash` outlines it for a moment when Explore or the
- * overview sent the page here for it.
+ * creates, or "Done". A hand-off that "N/M done" does not count (Cheaper
+ * model, Check in Ask) shows `icon` in place of a number. `flash` outlines
+ * it for a moment when Explore or the overview sent the page here for it.
  */
 export const LoopStep = forwardRef(function LoopStep(
-  { n, title, meta, done = false, tip, onClick, unavailable = false, flash },
+  {
+    n = null,
+    icon = "solar:arrow-right-up-linear",
+    title,
+    meta,
+    done = false,
+    tip,
+    onClick,
+    unavailable = false,
+    flash,
+  },
   ref,
 ) {
   return (
@@ -75,8 +86,10 @@ export const LoopStep = forwardRef(function LoopStep(
         >
           {done ? (
             <Iconify icon="solar:check-read-linear" width={12} />
-          ) : (
+          ) : Number.isFinite(n) ? (
             String(n)
+          ) : (
+            <Iconify icon={icon} width={12} />
           )}
         </Box>
         <Stack sx={{ flex: 1, minWidth: 0 }}>
@@ -110,7 +123,9 @@ export const LoopStep = forwardRef(function LoopStep(
 });
 
 LoopStep.propTypes = {
-  n: PropTypes.number.isRequired,
+  // Null on a hand-off the count leaves out; `icon` shows instead.
+  n: PropTypes.number,
+  icon: PropTypes.string,
   title: PropTypes.string.isRequired,
   meta: PropTypes.string.isRequired,
   done: PropTypes.bool,

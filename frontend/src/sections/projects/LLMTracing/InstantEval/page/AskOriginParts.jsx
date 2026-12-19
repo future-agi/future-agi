@@ -339,12 +339,14 @@ export function HubRunMenu({
           open={keepConfirm}
           onClose={() => setKeepConfirm(false)}
           title={`Keep answering new ${keep.plural}?`}
-          content={keep.what}
+          // Without an AI key a live question would answer nothing: the
+          // dialog says so and cannot start one.
+          content={keep.blocked ? `${keep.what} ${keep.blocked}` : keep.what}
           action={
             <Button
               variant="contained"
               color="primary"
-              disabled={keep.disabled}
+              disabled={keep.disabled || Boolean(keep.blocked)}
               onClick={async () => {
                 setKeepConfirm(false);
                 await keep.onStart();
@@ -368,6 +370,8 @@ HubRunMenu.propTypes = {
     plural: PropTypes.string.isRequired,
     what: PropTypes.string.isRequired,
     disabled: PropTypes.bool,
+    // Why it cannot start (no AI key), said in the dialog; null when it can.
+    blocked: PropTypes.string,
     onStart: PropTypes.func.isRequired,
     onStop: PropTypes.func.isRequired,
   }),
