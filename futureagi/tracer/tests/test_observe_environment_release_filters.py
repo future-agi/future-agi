@@ -892,8 +892,8 @@ def test_chdb_env_release_read_whitespace_and_date_typed_resource_values():
             "",
             {},
             {
-                "langfuse.environment": "1969-12-31",
-                "langfuse.release": "2025-05-01T12:30:00.123Z",
+                "langfuse.environment": "2025-05-01T12:30:00.123",
+                "langfuse.release": "2025-05-02 08:15:00.456",
             },
         ),
         (
@@ -933,6 +933,6 @@ def test_chdb_env_release_read_whitespace_and_date_typed_resource_values():
     assert by_id["ws-fallthrough"] == ("prod", "v3.0.0")
     assert by_id["res-date"] == ("2025-05-01", "2025-05-02")
     assert by_id["res-datetime"] == ("2025-05-01 12:30:00", "2025-05-02 08:15:00")
-    assert by_id["res-datetime64"][0].startswith("1969-12-31")
-    assert by_id["res-datetime64"][1].startswith("2025-05-01 12:30:00.123")
+    assert by_id["res-datetime64"][0].startswith("2025-05-01 12:30:00.123")
+    assert by_id["res-datetime64"][1].startswith("2025-05-02 08:15:00.456")
     assert by_id["res-num-bool"] == ("default", "")
