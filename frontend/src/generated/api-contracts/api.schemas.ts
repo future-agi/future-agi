@@ -11874,6 +11874,14 @@ export interface AIFilterResponseApi {
   result: AIFilterResultApi;
 }
 
+export type AnnotationQueueApiMode =
+  (typeof AnnotationQueueApiMode)[keyof typeof AnnotationQueueApiMode];
+
+export const AnnotationQueueApiMode = {
+  standard: "standard",
+  pairwise: "pairwise",
+} as const;
+
 export type AnnotationQueueApiStatus =
   (typeof AnnotationQueueApiStatus)[keyof typeof AnnotationQueueApiStatus];
 
@@ -11933,6 +11941,7 @@ export interface AnnotationQueueApi {
   name: string;
   description?: string;
   instructions?: string;
+  mode?: AnnotationQueueApiMode;
   readonly status?: AnnotationQueueApiStatus;
   assignment_strategy?: AnnotationQueueApiAssignmentStrategy;
   /**
@@ -12372,6 +12381,20 @@ export const AutomationRuleApiTriggerFrequency = {
   monthly: "monthly",
 } as const;
 
+export type AutomationRuleApiDestination =
+  (typeof AutomationRuleApiDestination)[keyof typeof AutomationRuleApiDestination];
+
+export const AutomationRuleApiDestination = {
+  queue: "queue",
+  dataset: "dataset",
+  webhook: "webhook",
+  add_tags: "add_tags",
+} as const;
+
+export type AutomationRuleApiColumnSpanMapping = { [key: string]: unknown };
+
+export type AutomationRuleApiActionConfig = { [key: string]: unknown };
+
 export type AutomationRuleConditionsApiOperator =
   (typeof AutomationRuleConditionsApiOperator)[keyof typeof AutomationRuleConditionsApiOperator];
 
@@ -12463,6 +12486,22 @@ export interface AutomationRuleApi {
   readonly created_by_name?: string;
   readonly last_triggered_at?: string;
   readonly trigger_count?: number;
+  readonly routed_count?: number;
+  destination?: AutomationRuleApiDestination;
+  dataset?: string;
+  readonly project?: string;
+  /**
+   * @minimum 0
+   * @maximum 100
+   */
+  sampling_rate?: number;
+  column_span_mapping?: AutomationRuleApiColumnSpanMapping;
+  /** @maxLength 2048 */
+  webhook_url?: string;
+  /** @maxLength 256 */
+  webhook_secret?: string;
+  readonly has_webhook_secret?: boolean;
+  action_config?: AutomationRuleApiActionConfig;
   readonly created_at?: string;
 }
 
@@ -12675,6 +12714,10 @@ export const QueueItemApiStatus = {
 
 export type QueueItemApiMetadata = { [key: string]: unknown };
 
+export type QueueItemApiSourceA = { [key: string]: unknown };
+
+export type QueueItemApiSourceB = { [key: string]: unknown };
+
 /**
  * Any valid JSON value.
  */
@@ -12723,6 +12766,8 @@ export interface QueueItemApi {
   readonly reviewed_by_name?: string;
   reviewed_at?: string;
   review_notes?: string;
+  readonly source_a?: QueueItemApiSourceA;
+  readonly source_b?: QueueItemApiSourceB;
   /** Any valid JSON value. */
   readonly source_preview?: QueueItemApiSourcePreview;
   readonly comment_count?: number;
@@ -12909,6 +12954,58 @@ export interface ApiTooLargeErrorApi {
   details?: ApiTooLargeErrorApiDetails;
 }
 
+export type PairwiseSourceApiSourceType =
+  (typeof PairwiseSourceApiSourceType)[keyof typeof PairwiseSourceApiSourceType];
+
+export const PairwiseSourceApiSourceType = {
+  dataset_row: "dataset_row",
+  trace: "trace",
+  observation_span: "observation_span",
+  prototype_run: "prototype_run",
+  call_execution: "call_execution",
+  trace_session: "trace_session",
+} as const;
+
+export interface PairwiseSourceApi {
+  source_type: PairwiseSourceApiSourceType;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  source_id: string;
+  project_id?: string;
+}
+
+export interface QueuePairApi {
+  source_a: PairwiseSourceApi;
+  source_b: PairwiseSourceApi;
+}
+
+export interface AddPairsApi {
+  /** @maxItems 100 */
+  pairs: QueuePairApi[];
+}
+
+export interface QueuePairItemSummaryApi {
+  /** @minLength 1 */
+  id: string;
+  source_a: PairwiseSourceApi;
+  source_b: PairwiseSourceApi;
+}
+
+export interface QueueAddPairsResultApi {
+  added: number;
+  duplicates: number;
+  /** @minLength 1 */
+  queue_status: string;
+  items: QueuePairItemSummaryApi[];
+}
+
+export interface QueueAddPairsResponseApi {
+  status?: boolean;
+  result: QueueAddPairsResultApi;
+}
+
 export type AssignItemsApiAction =
   (typeof AssignItemsApiAction)[keyof typeof AssignItemsApiAction];
 
@@ -13001,6 +13098,48 @@ export interface QueueNextItemResultApi {
 export interface QueueNextItemResponseApi {
   status?: boolean;
   result: QueueNextItemResultApi;
+}
+
+export interface PairwiseTalliesApi {
+  A: number;
+  B: number;
+  tie: number;
+}
+
+export interface QueuePairwiseResultEntryApi {
+  /** @minLength 1 */
+  id: string;
+  source_a: PairwiseSourceApi;
+  source_b: PairwiseSourceApi;
+  /** @minLength 1 */
+  status: string;
+  tallies: PairwiseTalliesApi;
+  total_votes: number;
+}
+
+export interface PairwiseWinRatesApi {
+  A: number;
+  B: number;
+  tie: number;
+}
+
+export interface QueuePairwiseOverallApi {
+  total_votes: number;
+  tallies: PairwiseTalliesApi;
+  win_rates: PairwiseWinRatesApi;
+}
+
+export interface QueuePairwiseResultsDataApi {
+  pairs: QueuePairwiseResultEntryApi[];
+  count: number;
+  page: number;
+  limit: number;
+  overall: QueuePairwiseOverallApi;
+}
+
+export interface QueuePairwiseResultsResponseApi {
+  status?: boolean;
+  result: QueuePairwiseResultsDataApi;
 }
 
 export type QueueAnnotateDetailResultApiItem = { [key: string]: unknown };
@@ -13213,6 +13352,45 @@ export interface DiscussionReactionRequestApi {
 
 export interface DiscussionThreadStatusRequestApi {
   comment?: string;
+}
+
+export type SubmitPairwiseApiChoice =
+  (typeof SubmitPairwiseApiChoice)[keyof typeof SubmitPairwiseApiChoice];
+
+export const SubmitPairwiseApiChoice = {
+  A: "A",
+  B: "B",
+  tie: "tie",
+} as const;
+
+export interface SubmitPairwiseApi {
+  choice: SubmitPairwiseApiChoice;
+  /** @maxLength 10000 */
+  comment?: string;
+}
+
+export type QueueSubmitPairwiseResultApiChoice =
+  (typeof QueueSubmitPairwiseResultApiChoice)[keyof typeof QueueSubmitPairwiseResultApiChoice];
+
+export const QueueSubmitPairwiseResultApiChoice = {
+  A: "A",
+  B: "B",
+  tie: "tie",
+} as const;
+
+export interface QueueSubmitPairwiseResultApi {
+  /** @minLength 1 */
+  id: string;
+  choice: QueueSubmitPairwiseResultApiChoice;
+  comment: string;
+  review_count: number;
+  /** @minLength 1 */
+  status: string;
+}
+
+export interface QueueSubmitPairwiseResponseApi {
+  status?: boolean;
+  result: QueueSubmitPairwiseResultApi;
 }
 
 export interface QueueReleaseReservationResultApi {
@@ -27150,6 +27328,82 @@ export interface PerformanceQueryRequestApi {
   start_date: string;
   /** @minLength 1 */
   end_date: string;
+}
+
+export type ProjectAutomationRuleApiSourceType =
+  (typeof ProjectAutomationRuleApiSourceType)[keyof typeof ProjectAutomationRuleApiSourceType];
+
+export const ProjectAutomationRuleApiSourceType = {
+  dataset_row: "dataset_row",
+  trace: "trace",
+  observation_span: "observation_span",
+  prototype_run: "prototype_run",
+  call_execution: "call_execution",
+  trace_session: "trace_session",
+} as const;
+
+export type ProjectAutomationRuleApiTriggerFrequency =
+  (typeof ProjectAutomationRuleApiTriggerFrequency)[keyof typeof ProjectAutomationRuleApiTriggerFrequency];
+
+export const ProjectAutomationRuleApiTriggerFrequency = {
+  manual: "manual",
+  hourly: "hourly",
+  daily: "daily",
+  weekly: "weekly",
+  monthly: "monthly",
+} as const;
+
+export type ProjectAutomationRuleApiDestination =
+  (typeof ProjectAutomationRuleApiDestination)[keyof typeof ProjectAutomationRuleApiDestination];
+
+export const ProjectAutomationRuleApiDestination = {
+  queue: "queue",
+  dataset: "dataset",
+  webhook: "webhook",
+  add_tags: "add_tags",
+} as const;
+
+export type ProjectAutomationRuleApiColumnSpanMapping = {
+  [key: string]: unknown;
+};
+
+export type ProjectAutomationRuleApiActionConfig = { [key: string]: unknown };
+
+export interface ProjectAutomationRuleApi {
+  readonly id?: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  name: string;
+  queue?: string;
+  source_type: ProjectAutomationRuleApiSourceType;
+  conditions?: AutomationRuleConditionsApi;
+  enabled?: boolean;
+  trigger_frequency?: ProjectAutomationRuleApiTriggerFrequency;
+  readonly organization?: string;
+  readonly created_by?: string;
+  /** @minLength 1 */
+  readonly created_by_name?: string;
+  readonly last_triggered_at?: string;
+  readonly trigger_count?: number;
+  readonly routed_count?: number;
+  destination?: ProjectAutomationRuleApiDestination;
+  dataset?: string;
+  readonly project?: string;
+  /**
+   * @minimum 0
+   * @maximum 100
+   */
+  sampling_rate?: number;
+  column_span_mapping?: ProjectAutomationRuleApiColumnSpanMapping;
+  /** @maxLength 2048 */
+  webhook_url?: string;
+  /** @maxLength 256 */
+  webhook_secret?: string;
+  readonly has_webhook_secret?: boolean;
+  action_config?: ProjectAutomationRuleApiActionConfig;
+  readonly created_at?: string;
 }
 
 export type PromptBaseTemplateApiPromptConfigSnapshot = {
@@ -89811,6 +90065,19 @@ export type ModelHubAnnotationQueuesItemsNextItemParams = {
   include_all_annotations?: boolean;
 };
 
+export type ModelHubAnnotationQueuesItemsPairwiseResultsParams = {
+  /**
+   * @minimum 1
+   * @maximum 2147483647
+   */
+  page?: number;
+  /**
+   * @minimum 1
+   * @maximum 100
+   */
+  limit?: number;
+};
+
 export type ModelHubAnnotationQueuesItemsAnnotateDetailParams = {
   annotator_id?: string;
   include_completed?: boolean;
@@ -92095,6 +92362,24 @@ export type ModelHubPerformanceTagDistributionCreate200 = {
  * Map of dataset or breakdown label to chart rows.
  */
 export type ModelHubPerformanceCreate200 = { [key: string]: string[][] };
+
+export type ModelHubProjectsAutomationRulesListParams = {
+  /**
+   * A page number within the paginated result set.
+   */
+  page?: number;
+  /**
+   * Number of results to return per page.
+   */
+  limit?: number;
+};
+
+export type ModelHubProjectsAutomationRulesList200 = {
+  count: number;
+  next?: string;
+  previous?: string;
+  results: ProjectAutomationRuleApi[];
+};
 
 export type ModelHubPromptBaseTemplatesListParams = {
   /**

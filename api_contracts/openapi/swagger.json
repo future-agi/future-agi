@@ -30324,6 +30324,79 @@
                 }
             ]
         },
+        "/model-hub/annotation-queues/{queue_id}/items/add-pairs/": {
+            "post": {
+                "operationId": "model-hub_annotation-queues_items_add_pairs",
+                "description": "Add ordered pairs atomically, validating both sources in this tenant.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/AddPairs"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/QueueAddPairsResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "queue_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/model-hub/annotation-queues/{queue_id}/items/assign/": {
             "post": {
                 "operationId": "model-hub_annotation-queues_items_assign_items",
@@ -30612,6 +30685,89 @@
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/QueueNextItemResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "queue_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/model-hub/annotation-queues/{queue_id}/items/pairwise-results/": {
+            "get": {
+                "operationId": "model-hub_annotation-queues_items_pairwise_results",
+                "description": "Win rates are vote shares, including ties in the denominator (0..1).",
+                "parameters": [
+                    {
+                        "name": "page",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "default": 1,
+                        "maximum": 2147483647,
+                        "minimum": 1
+                    },
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "default": 50,
+                        "maximum": 100,
+                        "minimum": 1
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/QueuePairwiseResultsResponse"
                         }
                     },
                     "400": {
@@ -31719,6 +31875,87 @@
                     "in": "path",
                     "required": true,
                     "type": "string"
+                }
+            ]
+        },
+        "/model-hub/annotation-queues/{queue_id}/items/{id}/pairwise/submit/": {
+            "post": {
+                "operationId": "model-hub_annotation-queues_items_pairwise_submit_pairwise",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/SubmitPairwise"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/QueueSubmitPairwiseResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "queue_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                },
+                {
+                    "name": "id",
+                    "in": "path",
+                    "description": "A UUID string identifying this queue item.",
+                    "required": true,
+                    "type": "string",
+                    "format": "uuid"
                 }
             ]
         },
@@ -63313,6 +63550,275 @@
                 "x-runtime-response-validation": true
             },
             "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/model-hub/projects/{project_id}/automation-rules/": {
+            "get": {
+                "operationId": "model-hub_projects_automation-rules_list",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "page",
+                        "in": "query",
+                        "description": "A page number within the paginated result set.",
+                        "required": false,
+                        "type": "integer"
+                    },
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "description": "Number of results to return per page.",
+                        "required": false,
+                        "type": "integer"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "required": [
+                                "count",
+                                "results"
+                            ],
+                            "type": "object",
+                            "properties": {
+                                "count": {
+                                    "type": "integer"
+                                },
+                                "next": {
+                                    "type": "string",
+                                    "format": "uri",
+                                    "x-nullable": true
+                                },
+                                "previous": {
+                                    "type": "string",
+                                    "format": "uri",
+                                    "x-nullable": true
+                                },
+                                "results": {
+                                    "type": "array",
+                                    "items": {
+                                        "$ref": "#/definitions/ProjectAutomationRule"
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ]
+            },
+            "post": {
+                "operationId": "model-hub_projects_automation-rules_create",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/ProjectAutomationRule"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ProjectAutomationRule"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ]
+            },
+            "parameters": [
+                {
+                    "name": "project_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/model-hub/projects/{project_id}/automation-rules/{id}/": {
+            "get": {
+                "operationId": "model-hub_projects_automation-rules_read",
+                "description": "",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ProjectAutomationRule"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ]
+            },
+            "put": {
+                "operationId": "model-hub_projects_automation-rules_update",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/ProjectAutomationRule"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ProjectAutomationRule"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ]
+            },
+            "patch": {
+                "operationId": "model-hub_projects_automation-rules_partial_update",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/ProjectAutomationRule"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ProjectAutomationRule"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ]
+            },
+            "delete": {
+                "operationId": "model-hub_projects_automation-rules_delete",
+                "description": "",
+                "parameters": [],
+                "responses": {
+                    "204": {
+                        "description": ""
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ]
+            },
+            "parameters": [
+                {
+                    "name": "project_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                },
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/model-hub/projects/{project_id}/automation-rules/{id}/evaluate/": {
+            "post": {
+                "operationId": "model-hub_projects_automation-rules_evaluate",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/ProjectAutomationRule"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ProjectAutomationRule"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ]
+            },
+            "parameters": [
+                {
+                    "name": "project_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                },
                 {
                     "name": "id",
                     "in": "path",
@@ -200904,6 +201410,14 @@
                     "type": "string",
                     "x-nullable": true
                 },
+                "mode": {
+                    "title": "Mode",
+                    "type": "string",
+                    "enum": [
+                        "standard",
+                        "pairwise"
+                    ]
+                },
                 "status": {
                     "title": "Status",
                     "type": "string",
@@ -202461,7 +202975,8 @@
                     "title": "Queue",
                     "type": "string",
                     "format": "uuid",
-                    "readOnly": true
+                    "readOnly": true,
+                    "x-nullable": true
                 },
                 "source_type": {
                     "title": "Source type",
@@ -202523,6 +203038,64 @@
                     "title": "Trigger count",
                     "type": "integer",
                     "readOnly": true
+                },
+                "routed_count": {
+                    "title": "Routed count",
+                    "type": "integer",
+                    "readOnly": true
+                },
+                "destination": {
+                    "title": "Destination",
+                    "type": "string",
+                    "enum": [
+                        "queue",
+                        "dataset",
+                        "webhook",
+                        "add_tags"
+                    ]
+                },
+                "dataset": {
+                    "title": "Dataset",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "project": {
+                    "title": "Project",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "sampling_rate": {
+                    "title": "Sampling rate",
+                    "type": "number",
+                    "maximum": 100,
+                    "minimum": 0
+                },
+                "column_span_mapping": {
+                    "title": "Column span mapping",
+                    "type": "object"
+                },
+                "webhook_url": {
+                    "title": "Webhook url",
+                    "type": "string",
+                    "format": "uri",
+                    "maxLength": 2048
+                },
+                "webhook_secret": {
+                    "title": "Webhook secret",
+                    "type": "string",
+                    "maxLength": 256
+                },
+                "has_webhook_secret": {
+                    "title": "Has webhook secret",
+                    "type": "boolean",
+                    "readOnly": true
+                },
+                "action_config": {
+                    "title": "Action config",
+                    "type": "object"
                 },
                 "created_at": {
                     "title": "Created at",
@@ -203195,6 +203768,18 @@
                     "type": "string",
                     "x-nullable": true
                 },
+                "source_a": {
+                    "title": "Source a",
+                    "type": "object",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "source_b": {
+                    "title": "Source b",
+                    "type": "object",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
                 "source_preview": {
                     "title": "Source preview",
                     "type": "object",
@@ -203585,6 +204170,135 @@
                 }
             }
         },
+        "PairwiseSource": {
+            "required": [
+                "source_type",
+                "source_id"
+            ],
+            "type": "object",
+            "properties": {
+                "source_type": {
+                    "title": "Source type",
+                    "type": "string",
+                    "enum": [
+                        "dataset_row",
+                        "trace",
+                        "observation_span",
+                        "prototype_run",
+                        "call_execution",
+                        "trace_session"
+                    ]
+                },
+                "source_id": {
+                    "title": "Source id",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                },
+                "project_id": {
+                    "title": "Project id",
+                    "type": "string",
+                    "format": "uuid"
+                }
+            }
+        },
+        "QueuePair": {
+            "required": [
+                "source_a",
+                "source_b"
+            ],
+            "type": "object",
+            "properties": {
+                "source_a": {
+                    "$ref": "#/definitions/PairwiseSource"
+                },
+                "source_b": {
+                    "$ref": "#/definitions/PairwiseSource"
+                }
+            }
+        },
+        "AddPairs": {
+            "required": [
+                "pairs"
+            ],
+            "type": "object",
+            "properties": {
+                "pairs": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/QueuePair"
+                    },
+                    "maxItems": 100
+                }
+            }
+        },
+        "QueuePairItemSummary": {
+            "required": [
+                "id",
+                "source_a",
+                "source_b"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "source_a": {
+                    "$ref": "#/definitions/PairwiseSource"
+                },
+                "source_b": {
+                    "$ref": "#/definitions/PairwiseSource"
+                }
+            }
+        },
+        "QueueAddPairsResult": {
+            "required": [
+                "added",
+                "duplicates",
+                "queue_status",
+                "items"
+            ],
+            "type": "object",
+            "properties": {
+                "added": {
+                    "title": "Added",
+                    "type": "integer"
+                },
+                "duplicates": {
+                    "title": "Duplicates",
+                    "type": "integer"
+                },
+                "queue_status": {
+                    "title": "Queue status",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/QueuePairItemSummary"
+                    }
+                }
+            }
+        },
+        "QueueAddPairsResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/QueueAddPairsResult"
+                }
+            }
+        },
         "AssignItems": {
             "required": [
                 "item_ids"
@@ -203819,6 +204533,155 @@
                 },
                 "result": {
                     "$ref": "#/definitions/QueueNextItemResult"
+                }
+            }
+        },
+        "PairwiseTallies": {
+            "required": [
+                "A",
+                "B",
+                "tie"
+            ],
+            "type": "object",
+            "properties": {
+                "A": {
+                    "title": "A",
+                    "type": "integer"
+                },
+                "B": {
+                    "title": "B",
+                    "type": "integer"
+                },
+                "tie": {
+                    "title": "Tie",
+                    "type": "integer"
+                }
+            }
+        },
+        "QueuePairwiseResultEntry": {
+            "required": [
+                "id",
+                "source_a",
+                "source_b",
+                "status",
+                "tallies",
+                "total_votes"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "source_a": {
+                    "$ref": "#/definitions/PairwiseSource"
+                },
+                "source_b": {
+                    "$ref": "#/definitions/PairwiseSource"
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "tallies": {
+                    "$ref": "#/definitions/PairwiseTallies"
+                },
+                "total_votes": {
+                    "title": "Total votes",
+                    "type": "integer"
+                }
+            }
+        },
+        "PairwiseWinRates": {
+            "required": [
+                "A",
+                "B",
+                "tie"
+            ],
+            "type": "object",
+            "properties": {
+                "A": {
+                    "title": "A",
+                    "type": "number"
+                },
+                "B": {
+                    "title": "B",
+                    "type": "number"
+                },
+                "tie": {
+                    "title": "Tie",
+                    "type": "number"
+                }
+            }
+        },
+        "QueuePairwiseOverall": {
+            "required": [
+                "total_votes",
+                "tallies",
+                "win_rates"
+            ],
+            "type": "object",
+            "properties": {
+                "total_votes": {
+                    "title": "Total votes",
+                    "type": "integer"
+                },
+                "tallies": {
+                    "$ref": "#/definitions/PairwiseTallies"
+                },
+                "win_rates": {
+                    "$ref": "#/definitions/PairwiseWinRates"
+                }
+            }
+        },
+        "QueuePairwiseResultsData": {
+            "required": [
+                "pairs",
+                "count",
+                "page",
+                "limit",
+                "overall"
+            ],
+            "type": "object",
+            "properties": {
+                "pairs": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/QueuePairwiseResultEntry"
+                    }
+                },
+                "count": {
+                    "title": "Count",
+                    "type": "integer"
+                },
+                "page": {
+                    "title": "Page",
+                    "type": "integer"
+                },
+                "limit": {
+                    "title": "Limit",
+                    "type": "integer"
+                },
+                "overall": {
+                    "$ref": "#/definitions/QueuePairwiseOverall"
+                }
+            }
+        },
+        "QueuePairwiseResultsResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/QueuePairwiseResultsData"
                 }
             }
         },
@@ -204364,6 +205227,84 @@
                 "comment": {
                     "title": "Comment",
                     "type": "string"
+                }
+            }
+        },
+        "SubmitPairwise": {
+            "required": [
+                "choice"
+            ],
+            "type": "object",
+            "properties": {
+                "choice": {
+                    "title": "Choice",
+                    "type": "string",
+                    "enum": [
+                        "A",
+                        "B",
+                        "tie"
+                    ]
+                },
+                "comment": {
+                    "title": "Comment",
+                    "type": "string",
+                    "default": "",
+                    "maxLength": 10000
+                }
+            }
+        },
+        "QueueSubmitPairwiseResult": {
+            "required": [
+                "id",
+                "choice",
+                "comment",
+                "review_count",
+                "status"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "choice": {
+                    "title": "Choice",
+                    "type": "string",
+                    "enum": [
+                        "A",
+                        "B",
+                        "tie"
+                    ]
+                },
+                "comment": {
+                    "title": "Comment",
+                    "type": "string"
+                },
+                "review_count": {
+                    "title": "Review count",
+                    "type": "integer"
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "QueueSubmitPairwiseResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/QueueSubmitPairwiseResult"
                 }
             }
         },
@@ -239411,6 +240352,158 @@
                     "title": "End date",
                     "type": "string",
                     "minLength": 1
+                }
+            }
+        },
+        "ProjectAutomationRule": {
+            "required": [
+                "name",
+                "source_type"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                },
+                "queue": {
+                    "title": "Queue",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "source_type": {
+                    "title": "Source type",
+                    "type": "string",
+                    "enum": [
+                        "dataset_row",
+                        "trace",
+                        "observation_span",
+                        "prototype_run",
+                        "call_execution",
+                        "trace_session"
+                    ]
+                },
+                "conditions": {
+                    "$ref": "#/definitions/AutomationRuleConditions"
+                },
+                "enabled": {
+                    "title": "Enabled",
+                    "type": "boolean"
+                },
+                "trigger_frequency": {
+                    "title": "Trigger frequency",
+                    "type": "string",
+                    "enum": [
+                        "manual",
+                        "hourly",
+                        "daily",
+                        "weekly",
+                        "monthly"
+                    ]
+                },
+                "organization": {
+                    "title": "Organization",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true
+                },
+                "created_by": {
+                    "title": "Created by",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "created_by_name": {
+                    "title": "Created by name",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "last_triggered_at": {
+                    "title": "Last triggered at",
+                    "type": "string",
+                    "format": "date-time",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "trigger_count": {
+                    "title": "Trigger count",
+                    "type": "integer",
+                    "readOnly": true
+                },
+                "routed_count": {
+                    "title": "Routed count",
+                    "type": "integer",
+                    "readOnly": true
+                },
+                "destination": {
+                    "title": "Destination",
+                    "type": "string",
+                    "enum": [
+                        "queue",
+                        "dataset",
+                        "webhook",
+                        "add_tags"
+                    ]
+                },
+                "dataset": {
+                    "title": "Dataset",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "project": {
+                    "title": "Project",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "sampling_rate": {
+                    "title": "Sampling rate",
+                    "type": "number",
+                    "maximum": 100,
+                    "minimum": 0
+                },
+                "column_span_mapping": {
+                    "title": "Column span mapping",
+                    "type": "object"
+                },
+                "webhook_url": {
+                    "title": "Webhook url",
+                    "type": "string",
+                    "format": "uri",
+                    "maxLength": 2048
+                },
+                "webhook_secret": {
+                    "title": "Webhook secret",
+                    "type": "string",
+                    "maxLength": 256
+                },
+                "has_webhook_secret": {
+                    "title": "Has webhook secret",
+                    "type": "boolean",
+                    "readOnly": true
+                },
+                "action_config": {
+                    "title": "Action config",
+                    "type": "object"
+                },
+                "created_at": {
+                    "title": "Created at",
+                    "type": "string",
+                    "format": "date-time",
+                    "readOnly": true
                 }
             }
         },
