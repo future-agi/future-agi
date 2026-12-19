@@ -3649,17 +3649,28 @@ class EvalTemplateCreateV2View(APIView):
                 choices_list = []
                 choices_map = {}
 
+            config: dict[str, Any]
             if req.eval_type == "code":
+                from model_hub.utils.code_eval_signature import (
+                    derive_code_eval_signature,
+                )
+
+                code_language = req.code_language or "python"
+                code_required_keys, code_params_schema = derive_code_eval_signature(
+                    req.code, code_language
+                )
                 config = {
                     "output": output_value,
                     "eval_type_id": "CustomCodeEval",
                     "code": req.code,
-                    "language": req.code_language or "python",
-                    "required_keys": [],
+                    "language": code_language,
+                    "required_keys": code_required_keys,
                     "custom_eval": True,
                     # Keep cross-type restore from leaking stale FE state.
                     "few_shot_examples": [],
                 }
+                if code_params_schema:
+                    config["function_params_schema"] = code_params_schema
                 criteria = req.code or ""
                 choices_list = (
                     ["Passed", "Failed"] if req.output_type == "pass_fail" else []
@@ -4692,6 +4703,25 @@ class EvalTemplateUpdateView(APIView):
                     if template.config is None:
                         template.config = {}
                     template.config["language"] = req.code_language
+
+                if (
+                    (req.code is not None or req.code_language is not None)
+                    and isinstance(template.config, dict)
+                    and template.config.get("eval_type_id") == "CustomCodeEval"
+                ):
+                    from model_hub.utils.code_eval_signature import (
+                        derive_code_eval_signature,
+                    )
+
+                    code_required_keys, code_params_schema = derive_code_eval_signature(
+                        template.config.get("code"),
+                        template.config.get("language") or "python",
+                    )
+                    template.config["required_keys"] = code_required_keys
+                    if code_params_schema:
+                        template.config["function_params_schema"] = code_params_schema
+                    else:
+                        template.config.pop("function_params_schema", None)
 
                 # LLM-as-a-judge fields
                 if req.messages is not None:

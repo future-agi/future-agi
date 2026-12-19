@@ -103,7 +103,7 @@ import {
   buildCompositeSourceModeProps,
   buildDataInjection,
   contextOptionsForRowType,
-  extractCodeEvaluateParams,
+  splitCodeEvaluateParams,
   getSourceModeVariables,
   hasNonEmptyPromptMessage,
   hostContextDefaults,
@@ -603,7 +603,7 @@ const EvalPickerConfigFull = ({
     return out;
   }, [sourceMapping, datasetColumns]);
 
-  const functionParamsSchema = getEvalFunctionParamsSchema(normalizedFullEval);
+  const storedFunctionParamsSchema = getEvalFunctionParamsSchema(normalizedFullEval);
   const configParamsDesc = getEvalConfigParamsDesc(normalizedFullEval);
 
   const handleCodeParamChange = useCallback((key, value) => {
@@ -616,6 +616,18 @@ const EvalPickerConfigFull = ({
   // The evaluator the template runs. Empty when unknown.
   const evalTypeId = normalizedFullEval?.config?.evalTypeId || "";
   const isSystemEval = normalizedFullEval?.owner === "system";
+  const functionParamsSchema = useMemo(() => {
+    if (evalType === "code" && !isSystemEval) {
+      const { functionParamsSchema: liveSchema } = splitCodeEvaluateParams(
+        code,
+        codeLanguage,
+      );
+      if (Object.keys(liveSchema).length > 0) {
+        return { ...(storedFunctionParamsSchema || {}), ...liveSchema };
+      }
+    }
+    return storedFunctionParamsSchema;
+  }, [evalType, isSystemEval, code, codeLanguage, storedFunctionParamsSchema]);
   const isComposite =
     (normalizedFullEval?.templateType || normalizedEvalData?.templateType) ===
     "composite";
@@ -923,9 +935,15 @@ const EvalPickerConfigFull = ({
       // so adding / renaming a param immediately surfaces a mapping row.
       // Fall back to saved mapping + template required_keys when the code
       // can't be parsed (non-python language, no `def evaluate`).
-      const liveParams = extractCodeEvaluateParams(code, codeLanguage);
-      if (liveParams.length > 0) {
-        return [...new Set([...liveParams, ...requiredKeys])];
+      const { mappingVars, configParams } = splitCodeEvaluateParams(
+        code,
+        codeLanguage,
+      );
+      if (mappingVars.length > 0) {
+        return [...new Set([...mappingVars, ...requiredKeys])];
+      }
+      if (configParams.length > 0) {
+        return [...new Set(requiredKeys)];
       }
       return [...new Set([...savedStdvars, ...requiredKeys])];
     }
