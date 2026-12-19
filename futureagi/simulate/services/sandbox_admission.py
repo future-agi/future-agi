@@ -164,6 +164,72 @@ def provider_cooldown_remaining(now: datetime | None = None) -> float:
     return max(0.0, min(remaining, _PROVIDER_COOLDOWN_MAX_SECONDS))
 
 
+def _waiter_heartbeat(row: SandboxSlot) -> datetime:
+    """When the waiter was last known to be alive, or is next due to poll.
+
+    A waiter the provider told to back off does not poll until its retry time, so
+    a long Retry-After is a poll gap, not a dead worker: the retry time counts as
+    the latest sign of life when it is later than the heartbeat.
+    """
+    heartbeat = row.wait_heartbeat_at or row.enqueued_at
+    if row.retry_after_at is not None and row.retry_after_at > heartbeat:
+        return row.retry_after_at
+    return heartbeat
+
+
+def _waiter_is_live(row: SandboxSlot, now: datetime) -> bool:
+    """A waiter whose workflow still polls. The one rule for every waiting check."""
+    cutoff = now - timedelta(seconds=WAIT_STALENESS_SECONDS)
+    return _waiter_heartbeat(row) >= cutoff
+
+
+def _fresh_waiting_q(now: datetime) -> Q:
+    """SQL form of _waiter_is_live."""
+    cutoff = now - timedelta(seconds=WAIT_STALENESS_SECONDS)
+    return (
+        Q(wait_heartbeat_at__gte=cutoff)
+        | Q(wait_heartbeat_at__isnull=True, enqueued_at__gte=cutoff)
+        | Q(retry_after_at__gte=cutoff)
+    )
+
+
+def _carried_wait(owner_key: str) -> tuple[datetime | None, datetime | None]:
+    """The place a job keeps when its admission lease lapsed before it launched.
+
+    A hosted job admitted but not yet launched can lose its ACQUIRING row to the
+    75 s lease when the launch queue lags. Its next poll then finds no pending row.
+    Carry (enqueued_at, max_wait_alerted_at) from the job's newest released row
+    only when that row is a lease_expired one that never held a sandbox and no
+    later row of the job has run. There is no time window: launch-queue lag has
+    no bound, and "newest row only" already stops an old lapse reaching back.
+    """
+    prior = (
+        SandboxSlot.no_workspace_objects.filter(
+            kind=SandboxSlot.Kind.HOSTED_JOB,
+            owner_id=owner_key,
+            state=SandboxSlot.State.RELEASED,
+            # Every release stamps released_at; reading the newest in the index's
+            # own order (idx_sbx_slot_rel_owner) needs no null rule.
+            released_at__isnull=False,
+        )
+        .order_by("-released_at", "-id")
+        .first()
+    )
+    if (
+        prior is None
+        or prior.release_reason != "lease_expired"
+        or prior.provider_ref
+        or SandboxSlot.no_workspace_objects.filter(
+            kind=SandboxSlot.Kind.HOSTED_JOB,
+            owner_id=owner_key,
+            state=SandboxSlot.State.ACTIVE,
+            created_at__gt=prior.created_at,
+        ).exists()
+    ):
+        return None, None
+    return prior.enqueued_at, prior.max_wait_alerted_at
+
+
 def pre_resolve_waiting_org_limits(
     *, extra_org_id: UUID | str | None = None
 ) -> dict[UUID, int]:
@@ -173,6 +239,7 @@ def pre_resolve_waiting_org_limits(
             kind=SandboxSlot.Kind.HOSTED_JOB,
             state=SandboxSlot.State.WAITING,
         )
+        .filter(_fresh_waiting_q(timezone.now()))
         .values_list("organization_id", flat=True)
         .distinct()
     )
@@ -181,14 +248,22 @@ def pre_resolve_waiting_org_limits(
     return pre_resolve_org_limits(waiting_org_ids, strict_org_id=extra_org_id)
 
 
-def _active_waiting_hosted_slots(now: datetime) -> list[SandboxSlot]:
-    del now
-    return list(
-        SandboxSlot.no_workspace_objects.filter(
-            kind=SandboxSlot.Kind.HOSTED_JOB,
-            state=SandboxSlot.State.WAITING,
-        ).order_by("enqueued_at", "id")
+def _active_waiting_hosted_slots(
+    now: datetime, *, include_stale: bool = False
+) -> list[SandboxSlot]:
+    """WAITING hosted rows in queue order.
+
+    A row whose workflow stopped polling is left out of admission ranking, and
+    kept in the queue summaries (include_stale), so one dead row cannot take
+    the free slot while the position people see does not go blank in an outage.
+    """
+    qs = SandboxSlot.no_workspace_objects.filter(
+        kind=SandboxSlot.Kind.HOSTED_JOB,
+        state=SandboxSlot.State.WAITING,
     )
+    if not include_stale:
+        qs = qs.filter(_fresh_waiting_q(now))
+    return list(qs.order_by("enqueued_at", "id"))
 
 
 def _live_slot_counts(
@@ -310,15 +385,10 @@ def try_acquire_hosted_job_slot(
             or job.cancel_requested_at is not None
         ):
             acquire_admission_advisory_lock()
-            SandboxSlot.no_workspace_objects.filter(
-                kind=SandboxSlot.Kind.HOSTED_JOB,
-                owner_id=owner_key,
-                state__in=_PENDING_SLOT_STATES,
-            ).update(
-                state=SandboxSlot.State.RELEASED,
-                released_at=now,
-                release_reason="canceled",
-                updated_at=now,
+            # Ends this attempt: also closes a lapsed lease row, so a retry of the
+            # same job starts from now.
+            release_pending_slots(
+                SandboxSlot.Kind.HOSTED_JOB, owner_key, reason="canceled"
             )
             return HostedSlotDecision(admitted=False, canceled=True)
 
@@ -370,6 +440,10 @@ def try_acquire_hosted_job_slot(
             slot_retry_wait = (existing_pending.retry_after_at - now).total_seconds()
         rate_limited = cooldown > 0.0 or slot_retry_wait > 0.0
 
+        carried_enqueued_at, carried_max_wait_alerted_at = (
+            _carried_wait(owner_key) if existing_pending is None else (None, None)
+        )
+
         waiting_rows = _active_waiting_hosted_slots(now)
         candidates: list[_WaitCandidate] = []
         seen_self = False
@@ -397,11 +471,15 @@ def try_acquire_hosted_job_slot(
                     enqueued_at=(
                         existing_pending.enqueued_at
                         if existing_pending is not None
-                        else now
+                        else carried_enqueued_at or now
                     ),
                     slot_id=virtual_id,
                     wait_reason="",
-                    retry_after_at=None,
+                    retry_after_at=(
+                        existing_pending.retry_after_at
+                        if existing_pending is not None
+                        else None
+                    ),
                 )
             )
 
@@ -448,7 +526,8 @@ def try_acquire_hosted_job_slot(
                     owner_id=owner_key,
                     is_fix_check_run=_job_is_fix_check_run(job),
                     state=SandboxSlot.State.ACQUIRING,
-                    enqueued_at=now,
+                    enqueued_at=carried_enqueued_at or now,
+                    max_wait_alerted_at=carried_max_wait_alerted_at,
                     acquired_at=now,
                     lease_expires_at=lease_exp,
                 )
@@ -516,7 +595,8 @@ def try_acquire_hosted_job_slot(
                 is_fix_check_run=_job_is_fix_check_run(job),
                 state=SandboxSlot.State.WAITING,
                 wait_reason=wait_reason,
-                enqueued_at=now,
+                enqueued_at=carried_enqueued_at or now,
+                max_wait_alerted_at=carried_max_wait_alerted_at,
                 wait_heartbeat_at=now,
             )
 
@@ -1037,16 +1117,9 @@ def defer_slot_for_rate_limit(
             or locked.cancel_requested_at is not None
         ):
             if slot_id:
-                release_slot(slot_id, reason="canceled")
-            SandboxSlot.no_workspace_objects.filter(
-                kind=SandboxSlot.Kind.HOSTED_JOB,
-                owner_id=str(job.id),
-                state__in=_PENDING_SLOT_STATES,
-            ).update(
-                state=SandboxSlot.State.RELEASED,
-                released_at=now,
-                release_reason="canceled",
-                updated_at=now,
+                release_slot(slot_id, reason="canceled", fence_expired=True)
+            release_pending_slots(
+                SandboxSlot.Kind.HOSTED_JOB, str(job.id), reason="canceled"
             )
             return
 
@@ -1121,6 +1194,13 @@ def defer_slot_for_rate_limit(
                 "acquired_at": None,
                 "lease_expires_at": None,
             }
+            # A caller that passes its own place keeps it; look the lapse up only
+            # when it does not, and not under the advisory lock for nothing.
+            carried_enqueued_at, carried_max_wait_alerted_at = (
+                _carried_wait(str(locked.id))
+                if preserve_enqueued_at is None
+                else (None, None)
+            )
             SandboxSlot.no_workspace_objects.update_or_create(
                 kind=SandboxSlot.Kind.HOSTED_JOB,
                 owner_id=str(locked.id),
@@ -1128,8 +1208,9 @@ def defer_slot_for_rate_limit(
                 defaults=shared_fields,
                 create_defaults={
                     **shared_fields,
-                    "enqueued_at": preserve_enqueued_at or now,
-                    "max_wait_alerted_at": preserve_max_wait_alerted_at,
+                    "enqueued_at": preserve_enqueued_at or carried_enqueued_at or now,
+                    "max_wait_alerted_at": preserve_max_wait_alerted_at
+                    or carried_max_wait_alerted_at,
                 },
             )
         if (
@@ -1218,9 +1299,30 @@ def release_acquiring_slot(
     )
 
 
+def fence_lapsed_slots(kind: str, owner_id: str, *, reason: str) -> int:
+    """Close the lease_expired rows of one job so a later attempt cannot inherit them.
+
+    A lapsed row hands its place to the same job's next poll (_carried_wait). That
+    is right while the job is still on the attempt that lapsed. Once the job is
+    canceled or put back in the queue for a retry under the same id, the old place
+    belongs to the old attempt: rewrite the reason so the next row starts from now.
+    """
+    return SandboxSlot.no_workspace_objects.filter(
+        kind=kind,
+        owner_id=owner_id,
+        state=SandboxSlot.State.RELEASED,
+        release_reason="lease_expired",
+    ).update(release_reason=reason[:64], updated_at=timezone.now())
+
+
+def fence_lapsed_hosted_job_slots(job_id: UUID | str, *, reason: str = "retry") -> int:
+    """fence_lapsed_slots for a hosted job: the one line a retry path adds."""
+    return fence_lapsed_slots(SandboxSlot.Kind.HOSTED_JOB, str(job_id), reason=reason)
+
+
 def release_pending_slots(kind: str, owner_id: str, *, reason: str = "released") -> int:
     now = timezone.now()
-    return SandboxSlot.no_workspace_objects.filter(
+    released = SandboxSlot.no_workspace_objects.filter(
         kind=kind,
         owner_id=owner_id,
         state__in=_PENDING_SLOT_STATES,
@@ -1230,6 +1332,10 @@ def release_pending_slots(kind: str, owner_id: str, *, reason: str = "released")
         release_reason=reason[:64],
         updated_at=now,
     )
+    # Whoever releases what a job still holds is ending that attempt: its lapsed
+    # row must not carry the old place into whatever the job does next.
+    fence_lapsed_slots(kind, owner_id, reason=reason)
+    return released
 
 
 def release_slot_by_provider_ref(
@@ -1312,14 +1418,10 @@ def has_fresh_waiting_slot(
     now: datetime | None = None,
 ) -> bool:
     now = now or timezone.now()
-    cutoff = now - timedelta(seconds=WAIT_STALENESS_SECONDS)
     qs = SandboxSlot.no_workspace_objects.filter(
         kind=kind,
         state=SandboxSlot.State.WAITING,
-    ).filter(
-        Q(wait_heartbeat_at__gte=cutoff)
-        | Q(wait_heartbeat_at__isnull=True, enqueued_at__gte=cutoff)
-    )
+    ).filter(_fresh_waiting_q(now))
     if owner_id is not None:
         qs = qs.filter(owner_id=owner_id)
     elif owner_id_prefix is not None:
@@ -1364,7 +1466,7 @@ def batch_capacity_queue_summaries(
     if not ids:
         return {}
     now = timezone.now()
-    waiting_rows = _active_waiting_hosted_slots(now)
+    waiting_rows = _active_waiting_hosted_slots(now, include_stale=True)
     target_rows = {row.owner_id: row for row in waiting_rows if row.owner_id in ids}
     if not target_rows:
         return {}
@@ -1495,7 +1597,10 @@ def reconcile_sandbox_slots() -> dict[str, int]:
         SandboxCapacityError,
         SandboxNotFoundError,
     )
-    from simulate.services.sandbox_alerts import evaluate_waiting_queue_alerts
+    from simulate.services.sandbox_alerts import (
+        evaluate_stale_waiter_alerts,
+        evaluate_waiting_queue_alerts,
+    )
     from simulate.tasks.harness_agent_versions import (
         DESIGN_READING_DEADLINE_SECONDS,
         schedule_design_reading,
@@ -1513,6 +1618,7 @@ def reconcile_sandbox_slots() -> dict[str, int]:
         "alerts_max_wait": 0,
         "alerts_queue_length": 0,
         "alerts_oldest_wait": 0,
+        "alerts_stale_waiting": 0,
         "redispatched_design_readings": 0,
         "pruned": 0,
     }
@@ -1615,6 +1721,7 @@ def reconcile_sandbox_slots() -> dict[str, int]:
     stale_cutoff = now - timedelta(seconds=WAIT_STALENESS_SECONDS)
     design_env_ids: set[str] = set()
     live_waiting_hosted: list[SandboxSlot] = []
+    stale_waiting_hosted: list[SandboxSlot] = []
     for slot in waiting_slots:
         if slot.kind == SandboxSlot.Kind.HOSTED_JOB:
             waiting_job = (
@@ -1629,8 +1736,10 @@ def reconcile_sandbox_slots() -> dict[str, int]:
                 or waiting_job["cancel_requested_at"] is not None
             ):
                 counts["reconciled_waiting"] += release_slot(slot.id, reason="canceled")
-            else:
+            elif _waiter_is_live(slot, now):
                 live_waiting_hosted.append(slot)
+            else:
+                stale_waiting_hosted.append(slot)
         elif slot.kind == SandboxSlot.Kind.CHAT:
             hb = slot.wait_heartbeat_at or slot.enqueued_at
             closed = not HostedHarnessConversation.no_workspace_objects.filter(
@@ -1665,6 +1774,13 @@ def reconcile_sandbox_slots() -> dict[str, int]:
         platform_limit=effective_platform_limit(),
     )
     counts.update(alert_counts)
+    counts.update(
+        evaluate_stale_waiter_alerts(
+            stale_waiting_hosted,
+            now=now,
+            stale_after_seconds=WAIT_STALENESS_SECONDS,
+        )
+    )
 
     # Phase 4 (Priority-ordered bounded provider passes):
     # Pass 1 (dead worker-bound & dead/orphaned owners) -> Pass 2a (HOSTED_JOB/AGENT_FIX)
