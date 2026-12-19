@@ -70,6 +70,7 @@ function lensNameOf(config, lensId) {
  * runs as (usage → want, failures → short, experience → feel) when that
  * lens is on, else "What users want".
  */
+// eslint-disable-next-line react-refresh/only-export-components
 export function targetLens(reportLens, config) {
   const match = TOPIC_LENSES.find((lens) => lens.insightsLens === reportLens);
   const lensId = match?.id;

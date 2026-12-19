@@ -62,7 +62,7 @@ import {
 } from "./insightsLenses";
 import { ErrorState, StackedBar, Swatch } from "./parts";
 
-export const RAIL_WIDTH = 340;
+const RAIL_WIDTH = 340;
 const LEGEND_ITEMS = 6;
 const REPORT_PAGE_SIZE = 20;
 const EMPTY_CONFIGS = [];

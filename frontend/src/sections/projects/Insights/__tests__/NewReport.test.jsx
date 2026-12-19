@@ -477,9 +477,13 @@ describe("NewReport in the Insights hub", () => {
     );
     renderForm({ initialLens: "personas" });
     const group = await screen.findByRole("group", { name: "Analyse each" });
-    const traces = within(group).getByRole("button", { name: "Traces" });
-    await waitFor(() => expect(traces).toHaveAttribute("aria-pressed", "true"));
-    expect(traces).not.toBeDisabled();
+    // Read afresh each time: a locked unit's button is remounted once its
+    // lock (and the tooltip around it) goes.
+    const traces = () => within(group).getByRole("button", { name: "Traces" });
+    await waitFor(() =>
+      expect(traces()).toHaveAttribute("aria-pressed", "true"),
+    );
+    expect(traces()).not.toBeDisabled();
     expect(within(group).getByRole("button", { name: "Users" })).toBeDisabled();
     expect(
       within(group).getByRole("button", { name: "Sessions" }),
