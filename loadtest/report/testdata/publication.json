@@ -1,0 +1,38 @@
+{
+  "schema": "fi.otlpbench.publication.v2",
+  "result_schema": "fi.otlpbench.result.v1",
+  "run_id": "00000000000000a1",
+  "run_status": "measured-profile-complete",
+  "started_at": "2026-12-15T10:00:00Z",
+  "headline": {
+    "status": "published",
+    "withheld_reasons": [],
+    "load_window_seconds": 1800,
+    "offered_spans_per_second": 2500,
+    "sustained_seconds": 1800,
+    "min_sustained_seconds": 1800
+  },
+  "request_outcomes": {
+    "acknowledged": 899000,
+    "partial_rejection": 0,
+    "whole_request_rejected_retryable": 1000,
+    "whole_request_rejected_with_retry_hint": 900,
+    "whole_request_rejected_non_retryable": 0,
+    "ambiguous": 0
+  },
+  "counters": {
+    "attempted_spans": 4500000,
+    "acknowledged_spans": 4495000,
+    "requests": 900000
+  },
+  "verification": {
+    "complete": true,
+    "data_loss_detected": false,
+    "missing_by_acknowledgement": { "acknowledged_but_missing_spans": 0 }
+  },
+  "otlp_request_latency": { "count": 900000, "p50_ms": 12, "p95_ms": 80, "p99_ms": 240, "p999_ms": 900, "max_ms": 2000 },
+  "otlp_request_latency_from_scheduled_send": { "count": 900000, "p50_ms": 12, "p95_ms": 85, "p99_ms": 260, "p999_ms": 950, "max_ms": 2100 },
+  "disclosures": [
+    { "number": 1, "field": "system-under-test revision or image digest", "status": "captured", "value": "abc1234 (source: collector /healthz)" }
+  ]
+}
