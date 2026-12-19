@@ -414,5 +414,108 @@ def test_certify_call_site_wires_source_kind_and_runtime_language():
         and node.func.id == "_with_certify_egress"
     ]
     assert len(certify_calls) == 1
-    kw_names = {kw.arg for kw in certify_calls[0].keywords}
-    assert {"max_domains", "language", "include_source_hosts"} <= kw_names
+    kw_exprs = {
+        kw.arg: ast.unparse(kw.value) for kw in certify_calls[0].keywords if kw.arg
+    }
+    assert kw_exprs["max_domains"] == "self.client.max_egress_domains"
+    assert kw_exprs["language"] == "_code_agent_runtime_language(payload)"
+    assert kw_exprs["include_source_hosts"] == "_certify_include_source_hosts(payload)"
+
+
+def test_launch_sites_assign_compacted_egress_domains_for_sandbox_spec():
+    tree = ast.parse(
+        _GATEWAY_PATH.read_text(encoding="utf-8"), filename=str(_GATEWAY_PATH)
+    )
+    assigned_calls: list[ast.Call] = []
+    all_calls: list[ast.Call] = []
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "_validate_resolved_egress_domains"
+        ):
+            all_calls.append(node)
+        if (
+            isinstance(node, ast.Assign)
+            and isinstance(node.value, ast.Call)
+            and isinstance(node.value.func, ast.Name)
+            and node.value.func.id == "_validate_resolved_egress_domains"
+            and len(node.targets) == 1
+            and isinstance(node.targets[0], ast.Name)
+            and node.targets[0].id == "allowed_domains"
+        ):
+            assigned_calls.append(node.value)
+
+    assert len(all_calls) == 3
+    assert len(assigned_calls) == 3
+    for call in assigned_calls:
+        kw_names = {kw.arg for kw in call.keywords}
+        assert {"max_domains", "compact_authoring_hosts"} <= kw_names
+
+
+def test_with_certify_egress_never_rewrites_customer_listed_github_pairs():
+    ns = _load_egress_helpers()
+    base = {
+        *(f"site{i}.example.test" for i in range(10)),
+        "codeload.github.com",
+        "api.github.com",
+        "gateway.example.test",
+        "callback.example.test",
+    }
+    merged = ns["_with_certify_egress"](
+        base,
+        {},
+        max_domains=20,
+        language="node",
+        include_source_hosts=True,
+    )
+    assert len(merged) == 20
+    assert {"codeload.github.com", "api.github.com"} <= merged
+    assert "*.github.com" not in merged
+    assert "*.githubusercontent.com" in merged
+
+    over = base | {"extra.example.test"}
+    with pytest.raises(_HostedHarnessError) as exc_info:
+        ns["_with_certify_egress"](
+            over,
+            {},
+            max_domains=20,
+            language="node",
+            include_source_hosts=True,
+        )
+    assert exc_info.value.code == "bundle_cache_miss_egress"
+
+
+def test_compact_egress_domains_exact_20_vs_21_boundary_and_early_break():
+    ns = _load_egress_helpers()
+    github_hosts = [
+        "github.com",
+        "codeload.github.com",
+        "api.github.com",
+        "objects.githubusercontent.com",
+        "raw.githubusercontent.com",
+    ]
+
+    exact_20 = {*(f"site{i}.example.test" for i in range(15)), *github_hosts}
+    assert len(exact_20) == 20
+    kept_20 = ns["_compact_egress_domains"](
+        exact_20,
+        max_domains=20,
+        compactable_domains=github_hosts,
+    )
+    assert kept_20 == exact_20
+    assert "*.github.com" not in kept_20
+    assert "*.githubusercontent.com" not in kept_20
+
+    at_21 = exact_20 | {"site15.example.test"}
+    assert len(at_21) == 21
+    compacted_20 = ns["_compact_egress_domains"](
+        at_21,
+        max_domains=20,
+        compactable_domains=github_hosts,
+    )
+    assert len(compacted_20) == 20
+    assert "*.github.com" in compacted_20
+    assert "*.githubusercontent.com" not in compacted_20
+    assert "objects.githubusercontent.com" in compacted_20
+    assert "raw.githubusercontent.com" in compacted_20

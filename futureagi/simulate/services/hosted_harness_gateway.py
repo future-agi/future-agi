@@ -7831,6 +7831,7 @@ class HostedHarnessGateway:
             and bool((payload.get("metadata") or {}).get("simulation_only"))
             and not code_agent_release
         )
+        platform_added_authoring: set[str] | None = None
         if (
             (payload.get("source") or {}).get("kind") in _CODE_SOURCE_KINDS
             and not (payload.get("metadata") or {}).get("simulation_only")
@@ -7841,17 +7842,19 @@ class HostedHarnessGateway:
             # A simulation-only code-source run gains only the package index hosts it installs
             # from, added at launch with their own domain-limit failure. A cache miss adds
             # certification's hosts separately, with its own domain-limit failure handling.
+            pre_authoring = _normalize_egress_domains(allowed_domains)
+            authoring_hosts = _authoring_egress_domains(
+                simulator_env,
+                "",
+                provider_profile=False,
+                job=job,
+                language=_code_agent_runtime_language(payload),
+            )
+            platform_added_authoring = (
+                _normalize_egress_domains(authoring_hosts) - pre_authoring
+            )
             allowed_domains = _normalize_egress_domains(
-                [
-                    *allowed_domains,
-                    *_authoring_egress_domains(
-                        simulator_env,
-                        "",
-                        provider_profile=False,
-                        job=job,
-                        language=_code_agent_runtime_language(payload),
-                    ),
-                ]
+                [*allowed_domains, *authoring_hosts]
             )
         if release is None and url_gym.is_website_job(job):
             allowed_domains = _normalize_egress_domains(
@@ -7940,7 +7943,9 @@ class HostedHarnessGateway:
         # after wildcard minimization and provider/connector additions.
         _validate_egress_domains(payload["security"]["allowed_egress_domains"])
         allowed_domains = _validate_resolved_egress_domains(
-            allowed_domains, max_domains=self.client.max_egress_domains
+            allowed_domains,
+            max_domains=self.client.max_egress_domains,
+            compact_authoring_hosts=platform_added_authoring,
         )
         # E2B can combine domain and CIDR rules, which keeps LiveKit/WebRTC UDP media bounded.
         # Daytona deliberately ignores CIDRs to preserve its established domain-only behavior.

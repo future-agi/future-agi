@@ -1484,7 +1484,8 @@ class TestPerStageLaunchCommands:
             ),
             patch("simulate.services.hosted_harness_gateway._validate_egress_domains"),
             patch(
-                "simulate.services.hosted_harness_gateway._validate_resolved_egress_domains"
+                "simulate.services.hosted_harness_gateway._validate_resolved_egress_domains",
+                side_effect=lambda domains, **_kw: set(domains),
             ),
             patch(
                 "simulate.services.hosted_harness_gateway._plan_observability_export",
