@@ -1,6 +1,7 @@
 import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "src/utils/test-utils";
+import { paths } from "src/routes/paths";
 import axios, { endpoints } from "src/utils/axios";
 import DatasetTestMode from "../DatasetTestMode";
 import DatasetPreviewRankNotice from "../DatasetPreviewRankNotice";
@@ -149,11 +150,16 @@ describe("DatasetTestMode preview clarity and promote-to-ranked-run flow", () =>
     await screen.findByTestId("eval-result-display");
     const promoteBtn = screen.getByTestId("promote-preview-to-ranked-run");
     expect(promoteBtn).toBeEnabled();
-    expect(
-      screen.getByTestId("open-dataset-experiments-link"),
-    ).toHaveAttribute(
+    expect(screen.getByTestId("open-dataset-experiments-link")).toHaveAttribute(
       "href",
       `/dashboard/develop/${DATASET_ID}?tab=experiments&evalTemplateId=${TEMPLATE_ID}`,
+    );
+    expect(screen.getByTestId("open-leaderboards-link")).toHaveAttribute(
+      "href",
+      paths.dashboard.leaderboards,
+    );
+    expect(paths.dashboard.leaderboards).toBe(
+      "/dashboard/develop/leaderboards",
     );
 
     fireEvent.click(promoteBtn);
@@ -193,10 +199,9 @@ describe("DatasetTestMode preview clarity and promote-to-ranked-run flow", () =>
       "href",
       `/dashboard/develop/${DATASET_ID}/compare/data?runs=${RUN_ID}`,
     );
-    expect(screen.getByTestId("promoted-run-leaderboards-link")).toHaveAttribute(
-      "href",
-      "/dashboard/leaderboards",
-    );
+    expect(
+      screen.getByTestId("promoted-run-leaderboards-link"),
+    ).toHaveAttribute("href", paths.dashboard.leaderboards);
   });
 
   it("supports promoting with customEvalConfigId when templateId is omitted", async () => {
@@ -514,7 +519,9 @@ describe("DatasetTestMode preview clarity and promote-to-ranked-run flow", () =>
     const leaderboardRow = screen.getByTestId("leaderboard-row");
     expect(leaderboardRow).toHaveAttribute("data-run-id", RUN_ID);
     expect(screen.getByLabelText("Rank 1")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Support QA ranked run" })).toHaveAttribute(
+    expect(
+      screen.getByRole("link", { name: "Support QA ranked run" }),
+    ).toHaveAttribute(
       "href",
       `/dashboard/develop/${DATASET_ID}/compare/data?runs=${RUN_ID}`,
     );

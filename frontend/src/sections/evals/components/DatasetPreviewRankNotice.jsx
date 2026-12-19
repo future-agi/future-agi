@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import PropTypes from "prop-types";
 import { Alert, Box, Button, Link, Stack, Typography } from "@mui/material";
+import { paths } from "src/routes/paths";
 import axios, { endpoints } from "src/utils/axios";
 import { getSafeActionErrorMessage } from "src/utils/errorUtils";
 
@@ -140,7 +141,7 @@ export default function DatasetPreviewRankNotice({
       ? `&evalTemplateId=${encodeURIComponent(normalizedTemplateId)}`
       : ""
   }`;
-  const leaderboardsHref = "/dashboard/leaderboards";
+  const leaderboardsHref = paths.dashboard.leaderboards;
 
   const handlePromote = async () => {
     setPromoting(true);
@@ -173,7 +174,9 @@ export default function DatasetPreviewRankNotice({
         const created = await onPromoteToRankedRun({
           ...payload,
           dataset_id: datasetId,
-          ...(normalizeId(projectId) ? { project: normalizeId(projectId) } : {}),
+          ...(normalizeId(projectId)
+            ? { project: normalizeId(projectId) }
+            : {}),
           templateId: normalizedTemplateId,
           customEvalConfigId: normalizedConfigId,
           previewScore,
@@ -199,7 +202,9 @@ export default function DatasetPreviewRankNotice({
           payload,
         );
         if (resp?.data?.status === false) {
-          throw new Error("Could not create a persisted ranked experiment run.");
+          throw new Error(
+            "Could not create a persisted ranked experiment run.",
+          );
         }
         const resultData = resp?.data?.result || {};
         const createdId =
