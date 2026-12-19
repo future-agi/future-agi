@@ -6248,7 +6248,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
 
         tasks: dict[str, Any] = {}
 
-        def _probe_skill_links(client, compiler):
+        def _probe_skill_links(client, compiler, probe_deadline, probe_expires_at):
             # Discover across the project, not just this page's traces. Only an
             # elected load inside the *full* time filter proves availability.
             # ``compiler`` arrives with its B7 denials already resolved on the
@@ -6271,14 +6271,17 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             assert start is not None and end is not None
             window = SkillEvidenceWindow.from_bounds(start, end, filters)
             calls = rows = payload_bytes = 0
-            expires_at = read_deadline.started + read_deadline.total_ms / 1000
+            expires_at = probe_expires_at
 
             def read_rows(sql, params):
                 nonlocal calls, rows, payload_bytes
                 # The optional native lane takes a permit without waiting or
                 # retrying. It clamps max_execution_time at send_query, after
                 # connection setup, to the lesser of timeout_ms and the wall.
-                remaining = read_deadline.remaining_ms(TRACE_LIST_ENRICHMENT_TIMEOUT_MS)
+                remaining = min(
+                    read_deadline.remaining_ms(TRACE_LIST_ENRICHMENT_TIMEOUT_MS),
+                    probe_deadline.remaining_ms(TRACE_LIST_ENRICHMENT_TIMEOUT_MS),
+                )
                 calls += 1
                 with application_read_context(execution_cap_ms=remaining):
                     raw, columns, elapsed, _, _ = client.execute_read_with_progress(
@@ -7104,8 +7107,27 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                         )
                         probe_compiler.deny_every_workspace_skill_load_via()
                         degraded = True
+                    probe_cap_ms = min(
+                        TRACE_LIST_SKILL_PROBE_WAIT_MS,
+                        max(0, read_deadline.total_ms - read_deadline.elapsed_ms()),
+                    )
+                    probe_started = (
+                        read_deadline.started + read_deadline.elapsed_ms() / 1000
+                    )
+                    probe_deadline = ReadDeadline(
+                        total_ms=int(probe_cap_ms),
+                        started=probe_started,
+                    )
+                    probe_expires_at = min(
+                        read_deadline.started + read_deadline.total_ms / 1000,
+                        probe_started + probe_cap_ms / 1000,
+                    )
                     future = probe_pool.submit(
-                        _probe_skill_links, client, probe_compiler
+                        _probe_skill_links,
+                        client,
+                        probe_compiler,
+                        probe_deadline,
+                        probe_expires_at,
                     )
                     wait_ms = min(
                         TRACE_LIST_SKILL_PROBE_WAIT_MS,

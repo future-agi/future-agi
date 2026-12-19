@@ -120,6 +120,7 @@ def _clock(monkeypatch, *, total_ms, statement_ms):
     monkeypatch.setattr(read_budget, "time", clock)
     monkeypatch.setattr(trace, "TRACE_LIST_WALL_DEADLINE_MS", total_ms)
     monkeypatch.setattr(trace, "TRACE_LIST_ENRICHMENT_TIMEOUT_MS", statement_ms)
+    monkeypatch.setattr(trace, "TRACE_LIST_SKILL_PROBE_WAIT_MS", total_ms)
     return now
 
 
@@ -588,3 +589,34 @@ def test_skill_probe_wait_respects_smaller_remaining_request_wall(monkeypatch):
     assert [row["trace_id"] for row in response[1]["table"]] == ["kept"]
     assert "skill_links_exist" not in response[1]["metadata"]
     assert recorded_timeouts == [pytest.approx(0.3)]
+
+
+def test_skill_probe_statement_budget_is_capped_by_trace_list_skill_probe_wait_ms(
+    monkeypatch,
+):
+    now = _clock(monkeypatch, total_ms=30_000, statement_ms=30_000)
+    monkeypatch.setattr(trace, "TRACE_LIST_SKILL_PROBE_WAIT_MS", 1_000)
+    calls: list[float] = []
+
+    def send(sql, params, server_cap_seconds):
+        calls.append(server_cap_seconds)
+        now[0] += 1.0
+        return [
+            {
+                "project_id": PROJECT_ID,
+                "trace_id": "trace",
+                "id": "load-0",
+                "observation_type": "span",
+                "service_name": "test",
+                "skill_hour": 0,
+            }
+        ]
+
+    analytics = _record_native_probe(monkeypatch, send)
+    page = _nonempty_page(monkeypatch, analytics)
+    response = _page_zero(analytics, bounded_page=page)
+    assert response[0] == "ok"
+    assert [row["trace_id"] for row in response[1]["table"]] == ["kept"]
+    assert "skill_links_exist" not in response[1]["metadata"]
+    assert len(calls) == 1
+    assert calls[0] == pytest.approx(1.0)

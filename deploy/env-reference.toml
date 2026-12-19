@@ -2074,6 +2074,12 @@ executor port on `0.0.0.0` (only its `app` HTTP/collector gateway and `serving` 
     text = "How long a span, trace or session list page may search before it answers with the rows found so far and a cursor for the rest (marked degraded). Standalone's ClickHouse runs two threads a query, so it waits longer. Between 100 and 60000."
 
     [[part.section.row]]
+    keys = ["TRACE_LIST_SKILL_PROBE_WAIT_MS"]
+    default = "`1000`"
+    setups = ["S", "D", "H"]
+    text = "How long a page-zero Observe trace list waits for the optional skill-links probe before returning the completed page without the skill-links hint. Also caps the probe's ClickHouse statement budget. Between 50 and 30000."
+
+    [[part.section.row]]
     keys = ["FI_ADOPT_DISTRIBUTED_INSTALL_DATA"]
     default = "unset"
     setups = ["S"]
