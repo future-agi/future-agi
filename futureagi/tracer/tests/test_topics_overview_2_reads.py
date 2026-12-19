@@ -822,6 +822,32 @@ def test_a_part_one_page_asks_for_twice_at_once_is_read_once():
     assert seen == [42, 42, 42, 42]
 
 
+def test_a_page_missing_a_part_is_not_kept(world, monkeypatch):
+    """A part that fails reads as empty so the page still shows, but the
+    page is not kept without it: the next read tries the part again."""
+    calls: list = []
+
+    def cross_lens(ctx):
+        calls.append(1)
+        if len(calls) == 1:
+            raise RuntimeError("down")
+        return [{"read": "again"}]
+
+    monkeypatch.setattr(topic_detail, "_cross_lens", cross_lens)
+    first = detail(world)
+    second = detail(world)
+
+    assert first["cross_lens"] == []
+    assert second["cross_lens"] == [{"read": "again"}]
+    assert len(calls) == 2
+    # Every other part is read as before.
+    assert first["topic"]["sessions"] == second["topic"]["sessions"] == 6
+    # A whole page is kept: the next read comes from its copy.
+    third = detail(world)
+    assert third["cross_lens"] == [{"read": "again"}]
+    assert len(calls) == 2
+
+
 def test_a_topics_read_starts_the_scipy_import_beside_it(world, monkeypatch):
     from tracer.services.topics import stats
 
