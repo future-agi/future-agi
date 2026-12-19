@@ -3742,6 +3742,14 @@ export function PropertyPicker({
       <ClickAwayListener onClickAway={onClose}>
         <Paper
           elevation={8}
+          // Esc anywhere in the picker (on the category rail too) closes
+          // this picker only, never the panel it opened from.
+          onKeyDown={(event) => {
+            if (event.key !== "Escape" || event.defaultPrevented) return;
+            event.preventDefault();
+            event.stopPropagation();
+            onClose();
+          }}
           sx={{
             width: paperWidth,
             // A phone narrower than the picker gets it at the screen's width,

@@ -414,6 +414,14 @@ describe("PropertyPicker keys", () => {
     expect(handled).toBe(true);
   });
 
+  it("closes on Esc from the category rail too, and the Esc goes no further", () => {
+    const { onClose } = renderPicker();
+    const all = screen.getByRole("button", { name: /^All/ });
+    const handled = !fireEvent.keyDown(all, { key: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(handled).toBe(true);
+  });
+
   it("reaches the category rail with Tab and picks a category with Enter", async () => {
     const user = userEvent.setup();
     renderPicker();
