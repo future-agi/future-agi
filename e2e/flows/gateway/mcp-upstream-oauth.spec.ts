@@ -119,12 +119,14 @@ test(
     });
 
     await test.step('toggle personal key ownership and disconnect idempotently', async () => {
+      // The key list replies in the common envelope: { status, result: [...] }.
       const keysReply = await actor.api.request<{
-        count: number;
-        results: Array<{ id: string }>;
+        status: boolean;
+        result: Array<{ id: string }>;
       }>('get', API_KEYS_PATH);
       expect(keysReply.status).toBe(200);
-      const firstKeyId = keysReply.body.results[0]?.id;
+      expect(Array.isArray(keysReply.body.result)).toBe(true);
+      const firstKeyId = keysReply.body.result[0]?.id;
 
       if (firstKeyId) {
         const enableReply = await actor.api.request<PersonalKeyEnvelope>(

@@ -353,6 +353,7 @@ def ingest_event_batch(
         attempt = (
             HostedHarnessAttempt.no_workspace_objects.select_for_update()
             .select_related("job")
+            .defer("job__payload")
             .get(id=attempt.id)
         )
         _assert_current_attempt(attempt)
@@ -500,7 +501,6 @@ def ingest_result_receipt(
                 "scenario_id does not match scenario execution",
                 status_code=403,
             )
-        _assert_receipt_artifacts(attempt.job, body)
         receipt_filter = {"job": attempt.job}
         if execution is not None:
             receipt_filter["execution"] = execution
@@ -512,26 +512,26 @@ def ingest_result_receipt(
             .filter(**receipt_filter)
             .first()
         )
+        if existing and existing.digest == supplied_digest:
+            # Same-digest receipt delivery is a cheap no-op unless repair is
+            # requested, a late authoring output changed the resolved
+            # contract modality after the initial projection was stored, or
+            # offline replay recovered media the call has not linked yet.
+            if (
+                repair_existing
+                or _receipt_needs_modality_repair(allocation, body)
+                or _receipt_needs_recovered_media(allocation, recovered_artifact_ids)
+            ):
+                _assert_receipt_artifacts(attempt.job, body)
+                _apply_receipt_to_call(
+                    allocation, body, recovered_artifact_ids=recovered_artifact_ids
+                )
+                update_execution_counts(attempt.job)
+            if replay_usage:
+                transaction.on_commit(lambda: replay_harness_usage(attempt))
+            return existing, False
+        _assert_receipt_artifacts(attempt.job, body)
         if existing:
-            if existing.digest == supplied_digest:
-                # Same-digest receipt delivery is a cheap no-op unless repair is
-                # requested, a late authoring output changed the resolved
-                # contract modality after the initial projection was stored, or
-                # offline replay recovered media the call has not linked yet.
-                if (
-                    repair_existing
-                    or _receipt_needs_modality_repair(allocation, body)
-                    or _receipt_needs_recovered_media(
-                        allocation, recovered_artifact_ids
-                    )
-                ):
-                    _apply_receipt_to_call(
-                        allocation, body, recovered_artifact_ids=recovered_artifact_ids
-                    )
-                    update_execution_counts(attempt.job)
-                if replay_usage:
-                    transaction.on_commit(lambda: replay_harness_usage(attempt))
-                return existing, False
             if existing.attempt_number >= attempt.attempt_number:
                 raise HostedHarnessError(
                     "receipt_conflict",
@@ -668,12 +668,15 @@ def ingest_artifact(
         )
     stored: HostedHarnessArtifact | None = None
     with transaction.atomic():
-        job = HostedHarnessJob.no_workspace_objects.select_for_update().get(
-            id=attempt.job_id
+        job = (
+            HostedHarnessJob.no_workspace_objects.select_for_update()
+            .defer("payload")
+            .get(id=attempt.job_id)
         )
         attempt = (
             HostedHarnessAttempt.no_workspace_objects.select_for_update()
             .select_related("job")
+            .defer("job__payload")
             .get(id=attempt.id)
         )
         _assert_current_attempt(attempt)
@@ -774,12 +777,15 @@ def ingest_artifact(
         # Keep the DB transaction strictly free of storage network I/O and
         # acquire row locks in canonical HostedHarnessJob -> HostedHarnessAttempt order.
         with transaction.atomic():
-            job = HostedHarnessJob.no_workspace_objects.select_for_update().get(
-                id=attempt.job_id
+            job = (
+                HostedHarnessJob.no_workspace_objects.select_for_update()
+                .defer("payload")
+                .get(id=attempt.job_id)
             )
             locked = (
                 HostedHarnessAttempt.no_workspace_objects.select_for_update()
                 .select_related("job")
+                .defer("job__payload")
                 .get(id=attempt.id)
             )
             _assert_current_attempt(locked)
@@ -827,9 +833,9 @@ def ingest_artifact(
         except Exception:
             with transaction.atomic():
                 comp_job = (
-                    HostedHarnessJob.no_workspace_objects.select_for_update().get(
-                        id=attempt.job_id
-                    )
+                    HostedHarnessJob.no_workspace_objects.select_for_update()
+                    .defer("payload")
+                    .get(id=attempt.job_id)
                 )
                 comp_attempt = (
                     HostedHarnessAttempt.no_workspace_objects.select_for_update().get(
@@ -886,6 +892,7 @@ def ingest_manifest(
         attempt = (
             HostedHarnessAttempt.no_workspace_objects.select_for_update()
             .select_related("job")
+            .defer("job__payload")
             .get(id=attempt.id)
         )
         _assert_current_attempt(attempt)
@@ -956,8 +963,10 @@ def ingest_manifest(
             return manifest, True
         attempt.state = HostedHarnessAttempt.State.CLEANING_UP
         attempt.save(update_fields=["manifest_acked", "state", "updated_at"])
-        job = HostedHarnessJob.no_workspace_objects.select_for_update().get(
-            id=attempt.job_id
+        job = (
+            HostedHarnessJob.no_workspace_objects.select_for_update()
+            .defer("payload")
+            .get(id=attempt.job_id)
         )
         _backfill_missing_receipts(attempt)
         update_execution_counts(job)

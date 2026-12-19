@@ -52,6 +52,7 @@ from simulate.services.harness_releases import (
 )
 from simulate.services.harness_scenario_actions import (
     archive_scenario,
+    archive_scenarios,
     restore_scenario,
 )
 from simulate.services.hosted_harness import (
@@ -1194,6 +1195,45 @@ class TestE2BJobFailureAndReconciliation:
 
 
 class TestImmutabilitySpoofingAndTestOnlyRL:
+    def test_locked_benchmark_refuses_bulk_scenario_archive(
+        self, auth_client, user, dispatch_spy, tmp_path
+    ):
+        locked = _import_and_lock_via_e2b(
+            auth_client,
+            tmp_path,
+            benchmark_id="tau-bench-airline",
+            upstream_revision="14bf0ef",
+            task_selection_mode="subset",
+            selected_task_ids=["airline-1", "airline-2"],
+        )
+        env_id = locked["environment_id"]
+        env_job = HostedHarnessJob.no_workspace_objects.get(id=env_id)
+        rows = list(
+            HostedHarnessScenario.no_workspace_objects.filter(job=env_job).order_by(
+                "scenario_key"
+            )
+        )
+        keys = [row.scenario_key for row in rows]
+        assert len(keys) == 2
+        assert all(row.archived_at is None for row in rows)
+
+        with pytest.raises(HostedHarnessError) as exc_bulk:
+            archive_scenarios(env_job, keys, reason="bulk archive test", user=user)
+        assert exc_bulk.value.status_code == 409
+        assert exc_bulk.value.code == "benchmark_release_immutable"
+
+        resp = auth_client.post(
+            f"{ENVIRONMENTS_URL}{env_id}/scenarios/archive/",
+            {"scenario_keys": keys, "reason": "bulk archive test"},
+            format="json",
+        )
+        assert resp.status_code == 409, resp.content
+        assert resp.json().get("error") == "benchmark_release_immutable"
+
+        for row in rows:
+            row.refresh_from_db()
+            assert row.archived_at is None
+
     def test_immutability_reserved_metadata_and_test_only_rl_gate(
         self, auth_client, user, dispatch_spy, tmp_path
     ):

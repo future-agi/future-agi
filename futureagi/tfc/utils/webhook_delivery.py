@@ -1,12 +1,15 @@
-"""Deliver one webhook to a public, DNS-pinned destination without redirects."""
+"""Deliver one webhook to a DNS-pinned destination without redirects."""
 
 import json as json_module
 from collections.abc import Callable
 from contextlib import nullcontext
 from urllib.parse import urlsplit
 
+from integrations.services.outbound import private_hosts_allowed
+from tfc.utils.api_call_policy import is_managed_cloud_deployment
 from tfc.utils.redaction import http_client_span_url_scope
 from tfc.utils.ssrf_guard import (
+    METADATA_HOSTNAMES,
     SsrfBlocked,
     _DeadlineHTTPConnection,
     _DeadlineHTTPSConnection,
@@ -37,6 +40,20 @@ def _untraced_http():
     except ImportError:
         return nullcontext()
     return suppress_instrumentation()
+
+
+def webhook_private_hosts_allowed() -> bool:
+    """Return whether webhook delivery may target private/LAN hosts.
+
+    Defaults to ``False`` (public hosts only). Self-hosted deployments opt in
+    via ``INTEGRATIONS_ALLOW_PRIVATE_HOST_URLS`` (``1``, ``t``, or ``true``).
+    Managed cloud deployments always refuse private hosts; loopback,
+    link-local, metadata, multicast, and unspecified targets stay refused
+    regardless.
+    """
+    if is_managed_cloud_deployment():
+        return False
+    return private_hosts_allowed()
 
 
 def validate_webhook_url(
@@ -75,6 +92,7 @@ def _destination(
         if (
             parsed.scheme not in allowed_schemes
             or not parsed.hostname
+            or parsed.hostname.rstrip(".").lower() in METADATA_HOSTNAMES
             or parsed.username is not None
             or parsed.password is not None
             or parsed.fragment
@@ -89,10 +107,22 @@ def _destination(
             raise ValueError
         if not resolve:
             address = None
-        elif deadline is None:
-            address = _resolve_pinned_ip(parsed.hostname)
         else:
-            address = _resolve_before_deadline(parsed.hostname, deadline)
+            allow_private = webhook_private_hosts_allowed()
+            if deadline is None:
+                address = (
+                    _resolve_pinned_ip(parsed.hostname, allow_private=True)
+                    if allow_private
+                    else _resolve_pinned_ip(parsed.hostname)
+                )
+            else:
+                address = (
+                    _resolve_before_deadline(
+                        parsed.hostname, deadline, allow_private=True
+                    )
+                    if allow_private
+                    else _resolve_before_deadline(parsed.hostname, deadline)
+                )
     except (ValueError, UnicodeError):
         # Neither credentials in a URL nor DNS diagnostics belong in API errors.
         raise SsrfBlocked(
@@ -115,7 +145,7 @@ def post_webhook(
 ) -> int:
     """POST once, refusing every redirect so the payload cannot change audience.
 
-    Reuse the same public-address classification, DNS pinning, TLS hostname
+    Reuse the same address classification, DNS pinning, TLS hostname
     verification and proxy-independent connection pool as safe_fetch. Responses
     are not consumed; their contents are not part of the notification contract.
     ``signer`` receives the exact body bytes sent and returns extra headers.
