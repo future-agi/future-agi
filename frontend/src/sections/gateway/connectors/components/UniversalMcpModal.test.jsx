@@ -11,6 +11,12 @@ import {
   resolveEffectiveMcpEndpoint,
 } from "./universalMcpExposure";
 
+const OAUTH_METADATA = {
+  authorization_endpoint: "https://api.example.com/agentcc/mcp-oauth/authorize",
+  token_endpoint: "https://api.example.com/agentcc/mcp-oauth/token",
+  registration_endpoint: "https://api.example.com/agentcc/mcp-oauth/register",
+};
+
 describe("Universal MCP helpers", () => {
   it("builds the real gateway /mcp URL", () => {
     expect(buildUniversalMcpUrl("https://gw.example.com/", "all")).toBe(
@@ -531,9 +537,22 @@ describe("Universal MCP search-mode, filtered, unknown, and Omega CLI exposure",
       clientId: "omega-cli",
       mcpUrl: "https://gw.example.com/mcp/v/docs-direct",
       authMode: "oauth",
+      oauth: { metadata: OAUTH_METADATA, clientId: "omega-dcr-1" },
     });
-    expect(oauthSnippet).toContain("omega mcp add future-agi-mcp --url");
-    expect(oauthSnippet).toContain("omega mcp login future-agi-mcp");
+    expect(oauthSnippet).toContain(
+      'omega mcp add future-agi-mcp --url "https://gw.example.com/mcp/v/docs-direct"',
+    );
+    expect(oauthSnippet).toContain(
+      `--oauth-authorize "${OAUTH_METADATA.authorization_endpoint}"`,
+    );
+    expect(oauthSnippet).toContain(
+      `--oauth-token "${OAUTH_METADATA.token_endpoint}"`,
+    );
+    expect(oauthSnippet).toContain('--oauth-client-id "omega-dcr-1"');
+    expect(oauthSnippet).toContain(
+      '--oauth-resource "https://gw.example.com/mcp/v/docs-direct"',
+    );
+    expect(oauthSnippet).toContain("omega mcp login future-agi-mcp\n");
     expect(oauthSnippet).not.toContain("omega mcp login --url");
 
     renderMcp(
@@ -584,5 +603,88 @@ describe("Universal MCP search-mode, filtered, unknown, and Omega CLI exposure",
     expect(
       screen.getByTestId("universal-mcp-placeholder-notice"),
     ).toBeInTheDocument();
+  });
+});
+
+describe("Universal MCP Omega CLI OAuth command", () => {
+  it("builds the command from the gateway OAuth metadata and the entered client ID", () => {
+    renderMcp(
+      <UniversalMcpModal
+        open
+        onClose={() => {}}
+        baseUrl="https://gw.example.com"
+        clientOAuthEnabled
+        oauthMetadata={OAUTH_METADATA}
+      />,
+    );
+    fireEvent.click(screen.getByTestId("universal-mcp-client-omega-cli"));
+    const snippet = () =>
+      screen.getByTestId("universal-mcp-snippet").textContent;
+    expect(snippet()).toContain("needs an OAuth client ID");
+    expect(snippet()).toContain(OAUTH_METADATA.registration_endpoint);
+    expect(snippet()).toContain("http://127.0.0.1/callback");
+    expect(snippet()).not.toContain("omega mcp login");
+
+    fireEvent.change(screen.getByTestId("universal-mcp-omega-client-id"), {
+      target: { value: "omega-dcr-1" },
+    });
+    expect(snippet()).toContain('--oauth-client-id "omega-dcr-1"');
+    expect(snippet()).toContain("omega mcp login future-agi-mcp");
+
+    fireEvent.change(screen.getByTestId("universal-mcp-omega-client-id"), {
+      target: { value: 'x" && rm -rf ~' },
+    });
+    expect(snippet()).not.toContain("rm -rf");
+    expect(snippet()).toContain("needs an OAuth client ID");
+  });
+
+  it("says the OAuth metadata is loading while it is being read", () => {
+    renderMcp(
+      <UniversalMcpModal
+        open
+        onClose={() => {}}
+        baseUrl="https://gw.example.com"
+        clientOAuthEnabled
+        oauthMetadataLoading
+      />,
+    );
+    fireEvent.click(screen.getByTestId("universal-mcp-client-omega-cli"));
+    const text = screen.getByTestId("universal-mcp-snippet").textContent;
+    expect(text).toContain("Loading");
+    expect(text).not.toContain("could not be loaded");
+  });
+
+  it("shows a note instead of a command when the OAuth metadata is unavailable", () => {
+    renderMcp(
+      <UniversalMcpModal
+        open
+        onClose={() => {}}
+        baseUrl="https://gw.example.com"
+        clientOAuthEnabled
+      />,
+    );
+    fireEvent.click(screen.getByTestId("universal-mcp-client-omega-cli"));
+    expect(screen.queryByTestId("universal-mcp-omega-client-id")).toBeNull();
+    const text = screen.getByTestId("universal-mcp-snippet").textContent;
+    expect(text).toContain("could not be loaded");
+    expect(text).not.toContain("omega mcp");
+  });
+
+  it("keeps the API key command and no client ID field when client OAuth is off", () => {
+    renderMcp(
+      <UniversalMcpModal
+        open
+        onClose={() => {}}
+        baseUrl="https://gw.example.com"
+        clientOAuthEnabled={false}
+        oauthMetadata={OAUTH_METADATA}
+      />,
+    );
+    fireEvent.click(screen.getByTestId("universal-mcp-client-omega-cli"));
+    expect(screen.queryByTestId("universal-mcp-auth-oauth")).toBeNull();
+    expect(screen.queryByTestId("universal-mcp-omega-client-id")).toBeNull();
+    const text = screen.getByTestId("universal-mcp-snippet").textContent;
+    expect(text).toContain("--auth-token-env AGENTCC_API_KEY");
+    expect(text).not.toContain("--oauth-");
   });
 });
