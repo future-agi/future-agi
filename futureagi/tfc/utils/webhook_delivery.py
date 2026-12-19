@@ -1,10 +1,31 @@
-"""Deliver one webhook to a public, DNS-pinned destination without redirects."""
+"""Deliver one webhook to a DNS-pinned destination without redirects."""
 
 import json as json_module
 from urllib.parse import urlsplit
 
+from integrations.services.outbound import private_hosts_allowed
+from tfc.utils.api_call_policy import is_managed_cloud_deployment
 from tfc.utils.redaction import http_client_span_url_scope
-from tfc.utils.ssrf_guard import SsrfBlocked, _open_pinned_pool, _resolve_pinned_ip
+from tfc.utils.ssrf_guard import (
+    METADATA_HOSTNAMES,
+    SsrfBlocked,
+    _open_pinned_pool,
+    _resolve_pinned_ip,
+)
+
+
+def webhook_private_hosts_allowed() -> bool:
+    """Return whether webhook delivery may target private/LAN hosts.
+
+    Defaults to ``False`` (public hosts only). Self-hosted deployments opt in
+    via ``INTEGRATIONS_ALLOW_PRIVATE_HOST_URLS`` (``1``, ``t``, or ``true``).
+    Managed cloud deployments always refuse private hosts; loopback,
+    link-local, metadata, multicast, and unspecified targets stay refused
+    regardless.
+    """
+    if is_managed_cloud_deployment():
+        return False
+    return private_hosts_allowed()
 
 
 def validate_webhook_url(
@@ -21,6 +42,7 @@ def _destination(url, *, resolve: bool = True, https_only: bool = False):
         if (
             parsed.scheme not in allowed_schemes
             or not parsed.hostname
+            or parsed.hostname.rstrip(".").lower() in METADATA_HOSTNAMES
             or parsed.username is not None
             or parsed.password is not None
             or parsed.fragment
@@ -33,7 +55,15 @@ def _destination(url, *, resolve: bool = True, https_only: bool = False):
             port = 443 if parsed.scheme == "https" else 80
         if not 1 <= port <= 65535:
             raise ValueError
-        address = _resolve_pinned_ip(parsed.hostname) if resolve else None
+        if resolve:
+            allow_private = webhook_private_hosts_allowed()
+            address = (
+                _resolve_pinned_ip(parsed.hostname, allow_private=True)
+                if allow_private
+                else _resolve_pinned_ip(parsed.hostname)
+            )
+        else:
+            address = None
     except (ValueError, UnicodeError):
         # Neither credentials in a URL nor DNS diagnostics belong in API errors.
         raise SsrfBlocked(
@@ -52,7 +82,7 @@ def post_webhook(
 ) -> None:
     """POST once, refusing every redirect so the payload cannot change audience.
 
-    Reuse the same public-address classification, DNS pinning, TLS hostname
+    Reuse the same address classification, DNS pinning, TLS hostname
     verification and proxy-independent connection pool as safe_fetch. Responses
     are not consumed; their contents are not part of the notification contract.
     """

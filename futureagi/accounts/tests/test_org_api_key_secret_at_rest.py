@@ -810,9 +810,16 @@ def _unapplied_migrations():
 
 
 @pytest.mark.django_db(transaction=True)
-def test_reverse_migrate_accounts_0043_skips_reconcile_cleanly_in_all_phase(
+def test_reverse_migrate_accounts_0044_seal_skips_reconcile_cleanly_in_all_phase(
     monkeypatch, user, organization, workspace
 ):
+    """With the seal columns gone, the reconcile step skips the API keys and
+    leaves their stored secrets as they were; the migration is put back after.
+
+    If a run is killed between the reverse and the restore, a database kept for
+    reuse (``--reuse-db``) is left without the seal columns and with migration
+    0044 not recorded, and the next run stops with an inconsistent migration
+    history. Rebuild that database with ``bin/test ... --create-db``."""
     key = OrgApiKey.no_workspace_objects.create(
         name="reverse-migrate-key",
         organization=organization,
