@@ -447,7 +447,10 @@ export function howChecks(result) {
 // The server writes a noise check's normal range as two bare numbers
 // ("-20.34 to 22.69"), from the band before it is held to what the unit
 // can read.
-const BARE_RANGE = /[-−]?\d[\d,]*(?:\.\d+)? to [-−]?\d[\d,]*(?:\.\d+)?/;
+// A comma inside a number only ever groups three digits, so a comma after
+// the range ("5,207, but…") is not taken into it.
+const BARE_NUMBER = String.raw`[-−]?\d+(?:,\d{3})*(?:\.\d+)?`;
+const BARE_RANGE = new RegExp(`${BARE_NUMBER} to ${BARE_NUMBER}`);
 
 // A normal-ups-and-downs check's text with its range as the tile and the
 // band read it: held to what the unit can read and in the unit ("$0–
