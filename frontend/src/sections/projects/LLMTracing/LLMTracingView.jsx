@@ -216,11 +216,6 @@ import { getObservePaneTabLabel } from "./observePaneTabLabels";
 import SelectAllBanner from "./SelectAllBanner";
 import { getSelectionCountState } from "./listTotalMetadata";
 import { spanSourceIdsFromPhysicalRowIds } from "./spanPhysicalIdentity";
-import DeleteTracesDialog from "src/components/traceDetail/DeleteTracesDialog";
-import {
-  traceListDeleteActions,
-  useCanDeleteTraces,
-} from "src/components/traceDetail/traceDelete";
 import {
   traceIdsFromGridRowIds,
   traceRefsFromGridRowIds,
@@ -854,11 +849,6 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
     totalMatchingIsLowerBound: false,
   });
   const [openAnnotateDrawer, setOpenAnnotateDrawer] = useState(false);
-  const canDeleteTraces = useCanDeleteTraces();
-  // The trace ids the delete dialog confirms. They stay set while the dialog
-  // closes, so its text does not change during the close.
-  const [deleteTraceIds, setDeleteTraceIds] = useState([]);
-  const [deleteTracesOpen, setDeleteTracesOpen] = useState(false);
   const [openCustomColumn, setOpenCustomColumn] = useState(false);
   // A link's chip scope seeds extraFilters synchronously, so the trace list's
   // first request already carries it. Seeding it from an effect left a first
@@ -4890,21 +4880,11 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                   requiresExactCount: 2,
                   prominent: true,
                 };
-                // Delete is offered on the project's trace tab only, and
-                // refused for a select-all (see traceListDeleteActions).
-                const deleteAction = traceListDeleteActions({
-                  projectId: observeId,
-                  pickedIds: selectedTraceIds,
-                  selectAll: allTracesSelected || filterSelectionMode,
-                  selectAllCount: traceSelectionCount.count,
-                  canDelete: canDeleteTraces,
-                });
                 return selectedTab === "trace"
                   ? [
                       evidenceAction,
                       compareAction,
                       ...all.filter((a) => a.id !== "annotate"),
-                      ...deleteAction,
                     ]
                   : [
                       {
@@ -5078,10 +5058,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                 // opted into filter-mode selection via the banner
                 // (`filterSelectionMode`). The popover's submit then
                 // dispatches a filter-mode payload to the backend.
-                if (
-                  isSelectAll &&
-                  ["tags", "annotate", "delete"].includes(actionId)
-                ) {
+                if (isSelectAll && ["tags", "annotate"].includes(actionId)) {
                   enqueueSnackbar(
                     "Deselect 'all' and pick specific items for this action",
                     { variant: "info" },
@@ -5141,19 +5118,6 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                     break;
                   case "annotate":
                     setOpenAnnotateDrawer(true);
-                    break;
-                  case "delete":
-                    // The same ids the menu counted: the picked rows of the
-                    // trace list, never a select-all (refused above).
-                    if (
-                      selectedTab === "trace" &&
-                      observeId &&
-                      !filterSelectionMode &&
-                      selectedTraceIds.length > 0
-                    ) {
-                      setDeleteTraceIds(selectedTraceIds);
-                      setDeleteTracesOpen(true);
-                    }
                     break;
                   default:
                     break;
@@ -5676,23 +5640,6 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                 }}
               />
             </Suspense>
-            <DeleteTracesDialog
-              open={deleteTracesOpen}
-              onClose={() => setDeleteTracesOpen(false)}
-              projectId={observeId}
-              traceIds={deleteTraceIds}
-              onDeleted={() => {
-                // Only after a delete: a refused or failed one keeps the
-                // selection so it can be retried.
-                setDeleteTracesOpen(false);
-                refreshGridRef(primaryTraceGridRef, { purge: true });
-                deselectGridRef(primaryTraceGridRef);
-                if (selectedGraph === "compare") {
-                  refreshGridRef(compareTraceGridRef, { purge: true });
-                  deselectGridRef(compareTraceGridRef);
-                }
-              }}
-            />
             <Suspense fallback={null}>
               <AnnotateDrawer
                 open={openAnnotateDrawer}

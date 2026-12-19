@@ -74,9 +74,6 @@ const DrawerHeader = ({
   onOpenNewTab,
   onDownload,
   onShare,
-  onDelete,
-  canDelete = true,
-  deleteDisabledReason = null,
 }) => {
   // Keyboard shortcuts: J = next, K = prev, Esc = close. They belong to the
   // open drawer only: the persistent Drawer keeps this header mounted while
@@ -260,18 +257,6 @@ const DrawerHeader = ({
               onClick={onShare}
             />
           )}
-          {onDelete && (
-            <HeaderButton
-              icon="solar:trash-bin-trash-linear"
-              tooltip={
-                !canDelete && deleteDisabledReason
-                  ? deleteDisabledReason
-                  : "Delete trace"
-              }
-              onClick={canDelete ? onDelete : undefined}
-              disabled={!canDelete}
-            />
-          )}
         </Stack>
 
         {/* Close button */}
@@ -316,9 +301,6 @@ DrawerHeader.propTypes = {
   onOpenNewTab: PropTypes.func,
   onDownload: PropTypes.func,
   onShare: PropTypes.func,
-  onDelete: PropTypes.func,
-  canDelete: PropTypes.bool,
-  deleteDisabledReason: PropTypes.string,
 };
 
 export default React.memo(DrawerHeader);
