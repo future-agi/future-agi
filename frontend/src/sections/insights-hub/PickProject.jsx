@@ -425,13 +425,11 @@ function PickFrame({ tab, topics }) {
   const [rows, setRows] = useState([]);
   const [filterAnchor, setFilterAnchor] = useState(null);
   const filters = useMemo(() => rows.map(buildApiFilterFromPanelRow), [rows]);
-  const org = useOrgOverview(
-    range,
-    topics && tab === HUB_TABS.TOPICS && insightsOn,
-    undefined,
-    filters,
-  );
-  const overview = org.data?.projects?.some((p) => p.topics_live);
+  // Only Topics reads All projects: Ask and Reports ask for a project, even
+  // with the overview already read (and cached) from the Topics tab.
+  const onTopics = topics && tab === HUB_TABS.TOPICS;
+  const org = useOrgOverview(range, onTopics && insightsOn, undefined, filters);
+  const overview = onTopics && org.data?.projects?.some((p) => p.topics_live);
   // No first-visit strip here: with no project its links could open
   // nothing. It waits for the first project screen, where they work. While
   // the overview loads the page shows its outline, not the pick cards it
@@ -441,7 +439,7 @@ function PickFrame({ tab, topics }) {
   );
   // A filtered read that failed keeps the filters in reach, to change or
   // clear them, rather than falling back to the pick cards.
-  const filteredFailed = filters.length > 0 && org.isError;
+  const filteredFailed = onTopics && filters.length > 0 && org.isError;
   const chips = (
     <ScopeChips
       rows={rows}
@@ -482,7 +480,7 @@ function PickFrame({ tab, topics }) {
         )}
       </>
     );
-  else if (org.isLoading)
+  else if (onTopics && org.isLoading)
     body = <ContentSkeleton variant="page" label="Loading All projects" />;
   return (
     <HubFrame projectId={null} activeTab={tab} tabs={hubTabsFor(null, topics)}>

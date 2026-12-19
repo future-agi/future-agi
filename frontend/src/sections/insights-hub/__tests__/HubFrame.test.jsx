@@ -281,6 +281,17 @@ describe("the hub's project picker", () => {
     );
   });
 
+  it("puts the project's name back when Escape closes a narrowed list", () => {
+    renderFrame();
+    const input = screen.getByRole("combobox", { name: "Project" });
+    fireEvent.change(input, { target: { value: "zzzz" } });
+    expect(screen.getByText("No matching project")).toBeInTheDocument();
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(input).toHaveValue("Alpha");
+    openPicker();
+    expect(screen.getByRole("option", { name: "Coder" })).toBeInTheDocument();
+  });
+
   it("keeps one flat list of projects with the topicsTab flag off", () => {
     setTopicsTabOverride(false);
     renderFrame({

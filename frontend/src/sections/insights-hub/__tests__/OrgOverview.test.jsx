@@ -296,6 +296,39 @@ describe("All projects", () => {
     });
   });
 
+  it("says each week's count in full, and which measure Success is", () => {
+    setup();
+    const row = screen.getByRole("row", {
+      name: "Open Topics for support-agent",
+    });
+    expect(within(row).getByText("1.2k")).toHaveAccessibleDescription(
+      "1,200 sessions this week · 1,000 last week",
+    );
+    const success = screen.getByRole("columnheader", { name: "Success" });
+    expect(within(success).getByText("Success")).toHaveAccessibleDescription(
+      /support-agent · Resolution rate/,
+    );
+  });
+
+  it("names a shared topic's part by its own name where it differs", () => {
+    setup();
+    const nurse = screen.getByRole("button", {
+      name: "Open “Speak to a nurse” in voice-clinic",
+    });
+    expect(nurse).toHaveTextContent("Speak to a nurse");
+    const human = screen.getByRole("button", {
+      name: "Open “Talk to a human” in support-agent",
+    });
+    expect(human).not.toHaveTextContent("Talk to a human");
+  });
+
+  it("names the movers' heading Biggest movers, its sentence a description", () => {
+    setup();
+    expect(
+      screen.getByRole("heading", { name: "Biggest movers" }),
+    ).toHaveAccessibleDescription(/ranked by how much each topic moved/);
+  });
+
   it("ranks the biggest movers with where they went", () => {
     setup();
     const mover = screen.getByRole("button", {

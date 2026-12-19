@@ -35,9 +35,11 @@ vi.mock("../orgHeadlines", async (importOriginal) => ({
   },
 }));
 // The All projects overview has its own tests (OrgOverview.test.jsx):
-// with no project live here, the Topics pick page keeps its cards.
+// with no project live here, the Topics pick page keeps its cards. A read
+// already made (state.org) is returned whether or not it is asked for, as
+// a cached query is.
 vi.mock("src/sections/topics/explore/live/customize/customizeApi", () => ({
-  useOrgOverview: () => ({ data: undefined }),
+  useOrgOverview: () => state.org ?? { data: undefined },
 }));
 // One fixture of catalog rows for both hooks, as they share one query.
 vi.mock("src/api/errorFeed/error-feed", () => ({
@@ -162,6 +164,7 @@ beforeEach(() => {
   state.headlines = undefined;
   state.headlinesAsked = [];
   state.headlinesLoading = false;
+  state.org = undefined;
   state.insightsAllowed = true;
   state.capabilitiesLoading = false;
   refetch.mockClear();
@@ -479,6 +482,21 @@ describe("the Topics pick page and landing, by the topicsTab flag", () => {
     fireEvent.mouseDown(screen.getByRole("combobox", { name: "Project" }));
     fireEvent.click(screen.getByRole("option", { name: "Alpha" }));
     expect(location()).toBe("/dashboard/insights/p1/topics");
+  });
+
+  it("asks for a project on Ask and Reports though All projects was read on Topics", () => {
+    setTopicsTabOverride(true);
+    state.org = {
+      data: { projects: [{ id: "p1", name: "Alpha", topics_live: true }] },
+      isLoading: false,
+      isError: false,
+    };
+    for (const tab of ["ask", "reports"]) {
+      renderAt(`/dashboard/insights/${tab}`);
+      expect(screen.getByText("Pick a project")).toBeInTheDocument();
+      expect(card(/Alpha/)).toBeInTheDocument();
+      cleanup();
+    }
   });
 
   it("says beside the heading that Topics reads one project at a time, and that All projects opens this page", async () => {
