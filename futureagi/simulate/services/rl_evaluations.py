@@ -1139,7 +1139,11 @@ def evaluation_view(evaluation: RlEvaluation) -> dict[str, Any]:
         "coverage_too_low": coverage_too_low,
         "limited_validation": evaluation.test_tasks < HELD_BACK_VERIFIED_MIN,
         "test_exposures": exposures_of(evaluation),
-        "reward_definition": REWARD_DEFINITION,
+        "reward_definition": (
+            REWARD_DEFINITION
+            if evaluation.mode == HOSTED_AGENT
+            else rl_sessions.REWARD_VERSION
+        ),
         "provenance": evaluation.release,
         "created_at": evaluation.created_at.isoformat()
         if evaluation.created_at

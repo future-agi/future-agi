@@ -68,27 +68,27 @@ export const MAX_UPLOAD_BYTES = 200 * 1024 * 1024;
 
 export function prepareSourceFolder(selectedFiles) {
   const selected = Array.from(selectedFiles || []);
-  const allOriginalPaths = selected.map(relativePathOf);
-  const root = allOriginalPaths[0]?.split("/")[0] || "uploaded-agent";
-  const stripRoot =
-    allOriginalPaths.length > 0 &&
-    allOriginalPaths.every((path) => path.startsWith(`${root}/`));
-  const files = selected.filter((file) => {
+  const nonExcluded = selected.filter((file) => {
     const parts = relativePathOf(file).split("/");
-    const normalizedParts = stripRoot ? parts.slice(1) : parts;
-    const leaf = (normalizedParts.at(-1) || "").toLowerCase();
+    const leaf = (parts.at(-1) || "").toLowerCase();
     const environmentFile =
       (leaf === ".env" || leaf.startsWith(".env.")) &&
       !safeEnvironmentTemplates.has(leaf);
-    const rootOnlyIgnored =
-      normalizedParts.length > 1 &&
-      rootOnlyIgnoredDirectories.has(normalizedParts[0]);
     return (
       !environmentFile &&
       leaf !== ".ds_store" &&
-      !rootOnlyIgnored &&
-      !normalizedParts.some((part) => ignoredDirectories.has(part))
+      !parts.some((part) => ignoredDirectories.has(part))
     );
+  });
+  const candidatePaths = nonExcluded.map(relativePathOf);
+  const root = candidatePaths[0]?.split("/")[0] || "uploaded-agent";
+  const stripRoot =
+    candidatePaths.length > 0 &&
+    candidatePaths.every((path) => path.startsWith(`${root}/`));
+  const files = nonExcluded.filter((file) => {
+    const parts = relativePathOf(file).split("/");
+    const normalizedParts = stripRoot ? parts.slice(1) : parts;
+    return !rootOnlyIgnoredDirectories.has(normalizedParts[0]);
   });
   const totalBytes = files.reduce((total, file) => total + file.size, 0);
   if (!files.length)

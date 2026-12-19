@@ -136,3 +136,74 @@ def test_rl_evaluations_treats_no_score_and_inconclusive_as_trainer_side_codes(
     assert len(finalized) == 1
     assert finalized[0][1] == rl_evaluations.RlEvaluation.State.COMPLETED
     assert finalized[0][3] == ""
+
+
+def test_episode_stamps_scored_reward_definition_for_v2_receipt(monkeypatch):
+    monkeypatch.setattr(rl_runs, "_provenance", lambda run, task: {})
+    monkeypatch.setattr(
+        rl_runs,
+        "_transcript",
+        lambda call_execution, **kwargs: None,
+    )
+    run = SimpleNamespace(state="completed")
+    execution = SimpleNamespace(
+        call_execution_id="exec-1",
+        trial_index=0,
+        call_execution=None,
+        receipt=SimpleNamespace(
+            status="errored",
+            body={
+                "status": "errored",
+                "call": {
+                    "policy_calls": 1,
+                    "reward_definition": "futureagi.reward.v2",
+                },
+                "failure": {"domain": "agent", "code": "agent_stalled"},
+            },
+        ),
+    )
+
+    episode = rl_runs._episode_from_execution(run, execution, task={"scenario": "s1"})
+
+    assert episode["reward"] == 0.0
+    assert episode["grading"]["reward_definition"] == rl_runs.REWARD_DEFINITION
+
+
+def test_evaluation_view_uses_session_reward_version_for_policy_only(monkeypatch):
+    from datetime import UTC, datetime
+
+    from simulate.services import rl_evaluations, rl_sessions
+
+    monkeypatch.setattr(
+        rl_evaluations,
+        "_counts_of",
+        lambda ev: rl_evaluations.Counts(
+            graded=2, passed=1, failed=1, ungraded_by=Counter()
+        ),
+    )
+    monkeypatch.setattr(rl_evaluations, "_in_flight_of", lambda ev: (0, 0))
+    monkeypatch.setattr(rl_evaluations, "exposures_of", lambda ev: 1)
+
+    now = datetime(2026, 1, 1, tzinfo=UTC)
+    base_kwargs = {
+        "id": "eval-1",
+        "env_name": "env",
+        "checkpoint_id": "ckpt-1",
+        "state": rl_evaluations.RlEvaluation.State.COMPLETED,
+        "stop_reason": "",
+        "trials": 1,
+        "test_tasks": 2,
+        "total": 2,
+        "release": {},
+        "created_at": now,
+        "ended_at": now,
+    }
+    policy_view = rl_evaluations.evaluation_view(
+        SimpleNamespace(mode=rl_evaluations.POLICY_ONLY, **base_kwargs)
+    )
+    hosted_view = rl_evaluations.evaluation_view(
+        SimpleNamespace(mode=rl_evaluations.HOSTED_AGENT, **base_kwargs)
+    )
+
+    assert policy_view["reward_definition"] == rl_sessions.REWARD_VERSION
+    assert hosted_view["reward_definition"] == rl_runs.REWARD_DEFINITION

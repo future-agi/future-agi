@@ -86,6 +86,21 @@ describe("prepareSourceFolder", () => {
     expect(result.excludedCount).toBe(2);
     expect(result.totalBytes).toBe(100);
   });
+
+  it("computes root after filtering excluded files and drops root files named build or dist", () => {
+    const result = prepareSourceFolder([
+      file(".env", 10),
+      file("agent/main.py", 20),
+      file("agent/build", 30),
+      file("agent/dist", 40),
+      file("agent/pkg/build/helper.py", 50),
+    ]);
+
+    expect(result.name).toBe("agent");
+    expect(result.paths).toEqual(["main.py", "pkg/build/helper.py"]);
+    expect(result.excludedCount).toBe(3);
+    expect(result.totalBytes).toBe(70);
+  });
 });
 
 describe("uploadErrorText", () => {

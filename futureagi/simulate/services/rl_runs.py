@@ -59,7 +59,7 @@ POLICY_SECRET_PURPOSE = "policy_endpoint"
 # proof-withheld passes ungraded (None with code ``no_score`` or ``inconclusive``).
 REWARD_DEFINITION = "futureagi.reward.v3"
 # The definitions whose verdicts this mapping turns into rewards. Prior v1/v2 receipts remain
-# accepted so historical runs keep their recorded rewards alongside v3.
+# accepted so they are scored under v3's receipt_reward rules rather than rejected.
 KNOWN_REWARD_DEFINITIONS = frozenset(
     {"futureagi.reward.v1", "futureagi.reward.v2", REWARD_DEFINITION}
 )
@@ -802,6 +802,11 @@ def _episode(
         getattr(execution, "call_execution", None), "call_metadata", None
     )
     value, code = receipt_reward(receipt, call_metadata=call_metadata)
+    scored_definition = (
+        reward_definition
+        if code == REWARD_DEFINITION_MISMATCH and reward_definition
+        else REWARD_DEFINITION
+    )
     episode.update(
         attempt_number=attempt_number,
         attempt_id=attempt_id,
@@ -812,7 +817,7 @@ def _episode(
             "status": receipt.status,
             "code": code or failure.get("code"),
             "detail": failure.get("message") or body.get("reason"),
-            "reward_definition": reward_definition or REWARD_DEFINITION,
+            "reward_definition": scored_definition,
             "provenance": _provenance(run, task),
             # An episode with no label has no sub-goal outcomes to shape from either.
             "observations": _observations(body if value is not None else {}),
