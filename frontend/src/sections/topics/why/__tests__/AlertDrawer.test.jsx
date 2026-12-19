@@ -428,6 +428,60 @@ describe("Alerts from an explanation", () => {
     expect(evalReads()).toHaveLength(0);
   });
 
+  // Alerts' daily cost reads the project's spend over the last 24 hours, so
+  // a day's normal range is watched with no eval list. An hour's range has
+  // no 24-hour equivalent, so it offers none.
+  it("offers a cost alert outside the normal range on the last 24 hours' spend", async () => {
+    vi.mocked(axios.post).mockResolvedValue({ data: { status: true } });
+    const cost = withMetric(
+      { type: "system_metric", id: "cost" },
+      noiseResult({ lo: 300, hi: 544.56 }),
+    );
+    state.query = loaded(cost);
+    const { unmount } = renderPage();
+    openMenu();
+    expect(
+      screen.getByRole("menuitem", { name: "Mark a change" }),
+    ).toBeInTheDocument();
+    expect(alertItems()).toHaveLength(0);
+    unmount();
+
+    state.query = loaded({
+      ...cost,
+      request: {
+        ...cost.request,
+        window: { ...cost.request.window, bucket: "day" },
+      },
+    });
+    renderPage();
+    const drawer = await openAlert("Alert outside range");
+    expect(evalReads()).toHaveLength(0);
+    expect(within(drawer).getByTestId("why-alert-name")).toHaveTextContent(
+      "Cost above $544.56 a day",
+    );
+    const checked = within(drawer).getByText(
+      "Checked every hour, on the last 24 hours",
+    );
+    expect(countWords(checked.textContent)).toBeLessThanOrEqual(8);
+    expect(within(drawer).queryByRole("textbox")).toBeNull();
+    create(drawer);
+    await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(1));
+    expect(axios.post).toHaveBeenCalledWith("/tracer/user-alerts/", {
+      name: "Cost above $544.56 a day",
+      project: "p1",
+      metric_type: "daily_cost",
+      threshold_type: "static",
+      threshold_operator: "greater_than",
+      critical_threshold_value: 544.56,
+      alert_frequency: 60,
+      filters: {},
+    });
+    await waitFor(() => expect(toasts("success")).toHaveLength(1));
+    expect(toasts("success")[0][0]).toBe(
+      "Alert created: Cost above $544.56 a day",
+    );
+  });
+
   it("keeps the drawer open and says why when the create fails, with no success toast", async () => {
     vi.mocked(axios.post).mockRejectedValue({
       statusCode: 400,
@@ -496,9 +550,35 @@ describe("Alerts from an explanation", () => {
     expect(createButton(second)).toBeEnabled();
   });
 
+  // Cost has Alerts' daily cost: a rise is watched for a repeat once it has
+  // recovered, and not while it still stands, when the alert would fire at
+  // once.
+  it("offers a repeat of a rise in cost only once it has recovered", async () => {
+    const cost = { type: "system_metric", id: "cost" };
+    const change = withChange({ direction: "up", delta: 4 });
+    state.query = loaded(withMetric(cost, { change }));
+    const { unmount } = renderPage();
+    openMenu();
+    expect(
+      screen.getByRole("menuitem", { name: "Mark a change" }),
+    ).toBeInTheDocument();
+    expect(alertItems()).toHaveLength(0);
+    unmount();
+
+    state.query = loaded({
+      ...withMetric(cost, { change }),
+      truth_status: "recovered",
+    });
+    renderPage();
+    const drawer = await openAlert("Alert on repeat");
+    expect(within(drawer).getByTestId("why-alert-name")).toHaveTextContent(
+      "Cost averaging above $96 an hour",
+    );
+    expect(evalReads()).toHaveLength(0);
+  });
+
   it.each([
     ["error rate", { type: "system_metric", id: "error_rate" }],
-    ["cost", { type: "system_metric", id: "cost" }],
     ["span count", { type: "system_metric", id: "span_count" }],
   ])("offers no alert for %s, which no alert type watches", (_, metric) => {
     const change = withChange({ direction: "up", delta: 4 });

@@ -667,9 +667,10 @@ function PageMenu({
           {MARK_CHANGE}
         </MenuItem>
         {/* After an item that always shows, which takes the menu's focus.
-            A topic's alert is Topics' own and needs no eval list. */}
+            Only an eval's alert waits for the eval list; a topic's alert
+            (Topics' own) and a cost alert need none. */}
         {alertOffer &&
-          (alertOffer.candidate.monitor?.type === MONITOR_TYPE.TOPIC ? (
+          (alertOffer.candidate.monitor?.type !== MONITOR_TYPE.EVAL ? (
             <AlertItem
               plan={alertOffer.candidate}
               onPick={(plan) => {
