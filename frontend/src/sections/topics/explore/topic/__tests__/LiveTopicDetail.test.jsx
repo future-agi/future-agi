@@ -1044,8 +1044,25 @@ describe("live topic facts", () => {
     expect(within(view).getByTestId("alert-bullet")).toHaveTextContent(
       "61% · alert at 85%",
     );
+    // Edit alert opens the Track drawer on the alert's own condition.
     fireEvent.click(within(view).getByRole("button", { name: "Edit alert" }));
-    expect(search().get("action")).toBe("watch");
+    const track = screen.getByRole("dialog", {
+      name: "Alert on Refund status",
+    });
+    expect(
+      within(track).getByRole("checkbox", {
+        name: "Resolution rate drops below",
+      }),
+    ).toBeChecked();
+    expect(
+      within(track).getByRole("spinbutton", {
+        name: "Resolution rate drops below (%)",
+      }),
+    ).toHaveValue(85);
+    expect(
+      within(track).getByRole("button", { name: "Stop tracking" }),
+    ).toBeInTheDocument();
+    expect(search().get("action")).toBeNull();
   });
 
   it("names and reads an alert by its own measure, not the page's", () => {
@@ -1165,11 +1182,34 @@ describe("live topic facts", () => {
 });
 
 describe("live topic changes", () => {
-  it("opens the alert editor from Alert me", () => {
+  // The design's Track drawer (topic.js:661-714): the rate's 14 days with
+  // the alert's line, three conditions, and Create alert.
+  it("opens the Track drawer from Alert me", () => {
+    h.alerts.mockReturnValue({ data: { alerts: [] } });
     mount();
     openMenu();
     fireEvent.click(screen.getByRole("menuitem", { name: "Alert me" }));
-    expect(search().get("action")).toBe("watch");
+    const track = screen.getByRole("dialog", {
+      name: "Alert me on Refund status",
+    });
+    for (const name of [
+      "Resolution rate drops below",
+      "Sessions grow more than",
+    ]) {
+      expect(within(track).getByRole("checkbox", { name })).toBeChecked();
+    }
+    expect(
+      within(track).getByRole("checkbox", {
+        name: "Resolution rate is back above",
+      }),
+    ).toBeInTheDocument();
+    expect(
+      within(track).getByRole("button", { name: "Create alert" }),
+    ).toBeInTheDocument();
+    // The chart draws the line being set, over the page's 14 days.
+    const chart = h.chart.mock.calls.at(-1)[0];
+    expect(chart.threshold.label).toMatch(/^Alert below \d+%$/);
+    expect(search().get("action")).toBeNull();
   });
 
   it("names the alert item Edit alert once an alert watches the topic", () => {

@@ -1182,9 +1182,11 @@ def _metrics(ctx, row: dict) -> list[dict]:
             compare_on=compare_on,
         )
     )
-    # 5. Escalated: the count, moved by its rate in points.
+    # 5. Escalated: the count, moved by its rate in points. A topic with no
+    # units before has nothing to compare with (the page says New), as its
+    # other counts.
     escalated_now = ctx.summary_now["escalated"]
-    escalated_prev = ctx.summary_prev["escalated"] if compare_on else None
+    escalated_prev = ctx.summary_prev["escalated"] if compare_on and n_prev else None
     rate_now = escalated_now / n_now if n_now else None
     rate_prev = (
         escalated_prev / n_prev if escalated_prev is not None and n_prev else None

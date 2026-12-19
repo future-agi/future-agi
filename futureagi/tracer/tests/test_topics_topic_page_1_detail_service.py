@@ -294,6 +294,26 @@ def test_escalated_moves_by_its_rate_in_points(observe_project, config):
     assert escalated["why_metric"] == "escalation_rate"
 
 
+def test_a_topic_new_in_the_window_has_no_escalated_before(observe_project, config):
+    """Nothing before the window: Escalated has no count to compare with,
+    so the page says New there as on the other counts."""
+    fresh = make_topic(observe_project, "Cancel subscription")
+    add_facts(
+        observe_project,
+        fresh,
+        12,
+        outcome=lambda i: "escalated" if i < 3 else "resolved",
+    )
+
+    result = read(observe_project, fresh)
+    escalated = metric(result, "escalated")
+
+    assert escalated["value"] == 3
+    assert escalated["previous"] is None
+    assert escalated["delta"] is None
+    assert metric(result, "sessions")["previous"] is None
+
+
 def test_users_are_callers_on_a_voice_project(observe_project, config):
     observe_project.source = "simulator"
     observe_project.save(update_fields=["source"])

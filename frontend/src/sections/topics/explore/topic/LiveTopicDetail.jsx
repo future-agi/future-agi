@@ -82,6 +82,7 @@ import TopicTranscript from "./TopicTranscript";
 import WhyItHappens from "./WhyItHappens";
 import TopicExploreFold from "./TopicExploreFold";
 import TopicAlertView from "./TopicAlertView";
+import TopicTrackDrawer from "./TopicTrackDrawer";
 import { chartPeriod, lineWord, silentTip, storyOrder } from "./topicPageModel";
 import { runTopicEdit, undoTopicChange } from "./topicEdits";
 import {
@@ -670,6 +671,8 @@ function ScopedTopic({
   const [moved, setMoved] = useState({});
   // The read-only alert view the Alert on chip opens.
   const [alertView, setAlertView] = useState(false);
+  // The Track drawer Alert me and Edit alert open.
+  const [tracking, setTracking] = useState(false);
   const backParams = new URLSearchParams({ lens, measure, compare });
   if (cohort) backParams.set("cohort", cohort);
   const days = (Date.parse(range.end) - Date.parse(range.start)) / DAY;
@@ -1133,12 +1136,11 @@ function ScopedTopic({
         onUndone: () => navigate(path(topicId)),
       },
     );
-  // Alert me / Edit alert, and the Alert on chip, open the one alert editor
-  // in Close the loop.
+  // Alert me and Edit alert open the Track drawer (topic.js:661-714); Close
+  // the loop keeps its own Watch after release step.
   const openAlert = () => {
-    const next = new URLSearchParams(params);
-    next.set("action", "watch");
-    setParams(next, { replace: true });
+    setAlertView(false);
+    setTracking(true);
   };
   const alertable = canRun && !cohort && topic.sessions > 0;
   // Moving a conversation out keeps the cards in place (their read is left
@@ -1261,6 +1263,24 @@ function ScopedTopic({
           }))
       : [];
   const marker = releaseMarker(data.markers, dailyResolution, openRelease);
+  // What the Track drawer watches: the page's rate with its 14 days and
+  // goal; on a measure that is not a rate, the topic's resolution rate.
+  const resolvedShare =
+    topic.sessions > 0 && Number.isFinite(topic.outcomes?.resolved)
+      ? topic.outcomes.resolved / topic.sessions
+      : undefined;
+  const trackOn =
+    unit === "pct"
+      ? {
+          measure,
+          measureLabel: value?.label || "Resolution rate",
+          higherIsBetter: value?.higher_is_better !== false,
+          now: value?.value,
+          goal: Number.isFinite(goal) ? goal : undefined,
+          series: dailyResolution,
+          marker,
+        }
+      : { measure: "resolution_rate", now: resolvedShare };
   // An alert on this measure draws its line: "Alert below 85%".
   const alertLine =
     alertOn(data.alert) &&
@@ -1751,11 +1771,19 @@ function ScopedTopic({
           measureLabel={value?.label}
           now={value?.unit === "pct" ? value?.value : undefined}
           units={units}
-          onEdit={() => {
-            setAlertView(false);
-            openAlert();
-          }}
+          onEdit={openAlert}
           onClose={() => setAlertView(false)}
+        />
+      )}
+      {tracking && (
+        <TopicTrackDrawer
+          projectId={projectId}
+          topic={topic}
+          lens={lens}
+          {...trackOn}
+          units={units}
+          onView={() => setAlertView(true)}
+          onClose={() => setTracking(false)}
         />
       )}
     </Stack>

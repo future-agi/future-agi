@@ -310,7 +310,8 @@ def test_the_map_answers_the_same_dots_when_short(
         lambda: maps.model_for(live_project), short, monkeypatch
     )
 
-    assert clean[".meta.total"] == 12
+    # This week: Refund status's 12 and Other's 3.
+    assert clean[".meta.total"] == 15
     assert shorted == clean
     assert short.failed > 0
     assert short.serial >= short.failed
