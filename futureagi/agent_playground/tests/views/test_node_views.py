@@ -205,6 +205,24 @@ class TestCreateNodeAPI:
 
         assert response.status_code == status.HTTP_404_NOT_FOUND
 
+    def test_create_node_unknown_node_template_returns_400(
+        self, authenticated_client, graph, graph_version
+    ):
+        node_id = str(uuid.uuid4())
+        response = authenticated_client.post(
+            _node_create_url(graph, graph_version),
+            {
+                "id": node_id,
+                "type": "atomic",
+                "name": "Unknown Template Node",
+                "node_template_id": str(uuid.uuid4()),
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert not Node.no_workspace_objects.filter(id=node_id).exists()
+
     def test_create_node_requires_auth(
         self, api_client, graph, graph_version, node_template
     ):
@@ -1041,7 +1059,7 @@ class TestCreateSubgraphWithoutRefAPI:
 @pytest.mark.unit
 class TestSubgraphReferenceScopeAPI:
     def test_create_rejects_other_workspace_ref_version(
-        self, authenticated_client, graph, graph_version, user
+        self, authenticated_client, graph, graph_version, user, home_org_workspace
     ):
         other_workspace = Workspace.objects.create(
             name="Other Workspace",
@@ -1077,7 +1095,7 @@ class TestSubgraphReferenceScopeAPI:
         assert not Node.no_workspace_objects.filter(id=node_id).exists()
 
     def test_patch_rejects_other_workspace_ref_version(
-        self, authenticated_client, graph, graph_version, user
+        self, authenticated_client, graph, graph_version, user, home_org_workspace
     ):
         other_workspace = Workspace.objects.create(
             name="Other Workspace",
@@ -1115,7 +1133,7 @@ class TestSubgraphReferenceScopeAPI:
         assert node.ref_graph_version_id is None
 
     def test_create_rejects_other_org_ref_version(
-        self, authenticated_client, graph, graph_version
+        self, authenticated_client, graph, graph_version, home_org_workspace
     ):
         other_org = Organization.objects.create(name="Other Org")
         other_user = User.objects.create_user(

@@ -420,6 +420,14 @@ def launch_fix_run(
             source_run, base_agent_version_id=base_version_id, scan=scan
         ),
     )
+    try:
+        request = request.validate_disjoint_scenario_keys()
+    except ValueError as exc:
+        raise HostedHarnessError(
+            "fix_scenarios_overlap",
+            str(exc),
+            status_code=400,
+        ) from exc
     # The engine's model calls bill AI credits. Each check run checks its call rail when it starts.
     require_agent_fix_usage(str(environment.organization_id))
     if variations:
@@ -1157,19 +1165,23 @@ def _publish_org_queue_changed(organization_id: Any) -> None:
             deleted=False,
         )
         .order_by("created_at", "id")
-        .values_list("id", "workspace_id")[:200]
+        .values_list("id", "workspace_id", "environment_id")[:200]
     )
     if not rows:
         return
     by_workspace: dict[str | None, list[str]] = {}
-    for run_id, workspace_id in rows:
+    envs_by_workspace: dict[str | None, list[str]] = {}
+    for run_id, workspace_id, environment_id in rows:
         key = str(workspace_id) if workspace_id is not None else None
         by_workspace.setdefault(key, []).append(str(run_id))
+        if environment_id is not None:
+            envs_by_workspace.setdefault(key, []).append(str(environment_id))
     for workspace_key, run_ids in by_workspace.items():
         notify_epoch_queue_changed(
             organization_id=organization_id,
             workspace_id=workspace_key,
             affected_fix_run_ids=run_ids,
+            environment_ids=envs_by_workspace.get(workspace_key, ()),
             debounce=False,
         )
 

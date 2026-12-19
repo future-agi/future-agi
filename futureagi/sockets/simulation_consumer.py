@@ -16,11 +16,16 @@ from sockets.membership import (
     user_socket_group,
 )
 from sockets.no_workspace import mark_socket, refuse_marked_socket
-from sockets.org_scope import epoch_updates_group, resolve_socket_organization
+from sockets.org_scope import (
+    epoch_updates_environment_group,
+    epoch_updates_group,
+    resolve_socket_organization,
+)
 from sockets.saml_guard import SamlSocketGuard
 from sockets.workspace_access import (
     NOT_FOUND,
     WorkspaceAccessGate,
+    environment_workspace_access,
     has_global_workspace_access,
     run_test_workspace_access,
 )
@@ -48,6 +53,7 @@ class SimulationUpdateConsumer(AsyncJsonWebsocketConsumer):
         self.test_id: str | None = None
         self.scope_mode: str | None = None
         self.workspace_id: str | None = None
+        self.environment_id: str | None = None
         self.fix_run_id: str | None = None
         self.user = None
         self.organization_id: str | None = None
@@ -95,6 +101,13 @@ class SimulationUpdateConsumer(AsyncJsonWebsocketConsumer):
             await self._reject(4403)
             return
         self.workspace_id = workspace_values[0] if workspace_values else None
+        environment_values = params.get("environment_id")
+        if environment_values and len(environment_values) > 1:
+            await self._reject(4403)
+            return
+        self.environment_id = (
+            environment_values[0] or None if environment_values else None
+        )
         self.fix_run_id = params.get("fix_run_id", [None])[0] or None
 
         if not self.test_id and self.scope_mode != "epochs":
@@ -114,11 +127,22 @@ class SimulationUpdateConsumer(AsyncJsonWebsocketConsumer):
                 await self._reject(4403)
                 return
             self._membership.set_workspace(self.workspace_id)
-        elif self.scope_mode == "epochs":
+        elif self.scope_mode == "epochs" and not self.environment_id:
             if not await self._has_global_workspace_access():
                 await self._reject(4403)
                 return
             self._membership.set_global_workspace_access(True)
+
+        if self.scope_mode == "epochs" and self.environment_id:
+            env_access = await self._authorize_environment_subscription()
+            allowed, bound_workspace_id, require_global_access = env_access
+            if not allowed:
+                await self._reject(4403)
+                return
+            if bound_workspace_id is not None:
+                self._membership.set_workspace(bound_workspace_id)
+            elif require_global_access:
+                self._membership.set_global_workspace_access(True)
 
         if self.test_id:
             test_access = await self._authorize_test_subscription()
@@ -135,7 +159,12 @@ class SimulationUpdateConsumer(AsyncJsonWebsocketConsumer):
         self.user_group_name = user_socket_group(user.id)
         await self.channel_layer.group_add(self.user_group_name, self.channel_name)
         if self.scope_mode == "epochs":
-            self.epoch_group_name = epoch_updates_group(self.organization_id)
+            if self.environment_id:
+                self.epoch_group_name = epoch_updates_environment_group(
+                    self.organization_id, self.environment_id
+                )
+            else:
+                self.epoch_group_name = epoch_updates_group(self.organization_id)
             await self.channel_layer.group_add(self.epoch_group_name, self.channel_name)
         self._membership.mark_validated(resolved_at)
         await self.accept(subprotocol=self._accepted_subprotocol())
@@ -157,6 +186,22 @@ class SimulationUpdateConsumer(AsyncJsonWebsocketConsumer):
 
     async def _has_global_workspace_access(self) -> bool:
         return bool(await has_global_workspace_access(self.user, self.organization_id))
+
+    async def _authorize_environment_subscription(
+        self,
+    ) -> tuple[bool, str | None, bool]:
+        check = database_sync_to_async(environment_workspace_access)
+        allowed, bound_ws, require_global = await check(
+            self.user,
+            self.organization_id,
+            self.environment_id,
+            requested_workspace_id=self.workspace_id,
+        )
+        return (
+            bool(allowed),
+            str(bound_ws) if bound_ws is not None else None,
+            bool(require_global),
+        )
 
     async def _authorize_test_subscription(self) -> tuple[bool, str | None, bool]:
         check = database_sync_to_async(run_test_workspace_access)
@@ -242,6 +287,13 @@ class SimulationUpdateConsumer(AsyncJsonWebsocketConsumer):
         if self.workspace_id:
             event_ws = data.get("workspace_id")
             if not event_ws or str(event_ws) != self.workspace_id:
+                return
+        if self.environment_id:
+            event_env = data.get("environment_id")
+            if payload.get("type") == "epoch_queue_changed":
+                if event_env and str(event_env) != self.environment_id:
+                    return
+            elif not event_env or str(event_env) != self.environment_id:
                 return
         if self.fix_run_id:
             if payload.get("type") == "epoch_queue_changed":

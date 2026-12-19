@@ -33,26 +33,11 @@ from django.db import DatabaseError, transaction
 from django.http import HttpRequest
 from rest_framework.request import Request
 
-try:
-    from accounts.models.service_grant import ServiceGrant
-except ImportError:
-    from agentcc._compat.external import ServiceGrant
-try:
-    from accounts.services.envelope_keys import current_kid, pair_keys
-except ImportError:
-    from agentcc._compat.external import current_kid, pair_keys
-try:
-    from accounts.services.envelope_principals import live_person
-except ImportError:
-    from agentcc._compat.external import live_person
-try:
-    from accounts.services.envelope_store import DurableNonceStore
-except ImportError:
-    from agentcc._compat.external import DurableNonceStore
-try:
-    from accounts.services.service_grants import issue_person_grant
-except ImportError:
-    from agentcc._compat.external import issue_person_grant
+from accounts.models.service_grant import ServiceGrant
+from accounts.services.envelope_keys import current_kid, pair_keys
+from accounts.services.envelope_principals import live_person
+from accounts.services.envelope_store import DurableNonceStore
+from accounts.services.service_grants import issue_person_grant
 from agentcc._compat.external import DelegationUnavailable
 from agentcc.services.console_run_signer_keys import active_key
 from agentcc.services.delegated_availability import console_run_enabled

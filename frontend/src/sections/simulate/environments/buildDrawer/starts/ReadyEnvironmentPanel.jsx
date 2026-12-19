@@ -712,7 +712,7 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
                 severity="error"
                 sx={{ ...T12 }}
                 action={
-                  <Button
+                  <Button variant="outlined"
                     size="small"
                     color="inherit"
                     onClick={() => blocked.retry()}
@@ -775,7 +775,7 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
                 sx={{ ...T12 }}
                 action={
                   error.compositionId && (
-                    <Button
+                    <Button variant="outlined"
                       size="small"
                       color="inherit"
                       onClick={() =>

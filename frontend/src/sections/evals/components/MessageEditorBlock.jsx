@@ -116,6 +116,14 @@ const MessageEditorBlock = ({
         jinjaMode={jinjaMode}
         disabled={disabled}
         expandable
+        sx={{
+          border: "none",
+          borderTop: "1px solid",
+          borderTopColor: "divider",
+          borderRadius: 0,
+          pr: 0,
+          "&.prompt-editor-card .ql-editor": { pr: 2 },
+        }}
       />
     </Box>
   );

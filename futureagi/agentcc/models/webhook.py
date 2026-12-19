@@ -41,6 +41,9 @@ class AgentccWebhook(BaseModel):
     is_active = models.BooleanField(default=True)
     headers = models.JSONField(default=dict, blank=True)
     description = models.TextField(blank=True, default="")
+    # Which requests' events the webhook hears about: api_keys, metadata and
+    # status_classes (agentcc.services.notification_filters). Empty: all.
+    filters = models.JSONField(default=dict, db_default={}, blank=True)
 
     class Meta:
         db_table = "agentcc_webhook"

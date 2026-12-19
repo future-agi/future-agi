@@ -5,6 +5,8 @@ from __future__ import annotations
 import uuid
 from types import SimpleNamespace
 
+import pytest
+
 from model_hub.serializers.eval_runner import (
     EvalPlayGroundSerializer,
     ExperimentPreviewSerializer,
@@ -28,6 +30,7 @@ from model_hub.views.eval_runner import (
 )
 
 
+@pytest.mark.django_db
 class TestEvalRunnerSerializers:
     def test_user_eval_serializer_allows_blank_model(self):
         ser = UserEvalSerializer(

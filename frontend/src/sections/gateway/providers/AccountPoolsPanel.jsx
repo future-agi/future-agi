@@ -31,7 +31,10 @@ import { enqueueSnackbar } from "notistack";
 import { AuthContext } from "src/auth/context/jwt/auth-context";
 import { ClosableDialog, ConfirmDialog } from "src/components/custom-dialog";
 import Iconify from "src/components/iconify";
-import { gatewayEndpoint, gatewayPublishedPort } from "../utils/gatewayEndpoint";
+import {
+  gatewayEndpoint,
+  gatewayPublishedPort,
+} from "../utils/gatewayEndpoint";
 import { GATEWAY_MONO } from "../utils/fonts";
 import AccountPoolRow from "./AccountPoolRow";
 import AddPoolAccountDialog from "./AddPoolAccountDialog";
@@ -90,7 +93,8 @@ function balancingOptionsFor(strategy) {
     : [...BALANCING_OPTIONS, { id: strategy, label: strategy }];
 }
 
-const accountDisplayLabel = (acc) => acc?.label || acc?.name || "Connected account";
+const accountDisplayLabel = (acc) =>
+  acc?.label || acc?.name || "Connected account";
 
 function normalizeProviderKey(rawProvider) {
   const key = String(rawProvider || "")
@@ -119,11 +123,12 @@ function ProviderLogo({ providerId }) {
       variant="s3"
       fontWeight={600}
       sx={{
-        color:
-          providerBrandAccent(brand, theme.palette.mode) || "primary.main",
+        color: providerBrandAccent(brand, theme.palette.mode) || "primary.main",
       }}
     >
-      {(brand?.initials || String(providerId || "AI").slice(0, 2)).toUpperCase()}
+      {(
+        brand?.initials || String(providerId || "AI").slice(0, 2)
+      ).toUpperCase()}
     </Typography>
   );
 }
@@ -294,7 +299,10 @@ export default function AccountPoolsPanel({
   const [busyIds, setBusyIds] = useState(() => new Set());
   const [removeTarget, setRemoveTarget] = useState(null);
   const [limitsFor, setLimitsFor] = useState(null);
-  const [limits, setLimits] = useState({ daily_token_cap: "", monthly_usd_cap: "" });
+  const [limits, setLimits] = useState({
+    daily_token_cap: "",
+    monthly_usd_cap: "",
+  });
   const [ownerNoticeDismissed, setOwnerNoticeDismissed] = useState(() => {
     try {
       return (
@@ -320,7 +328,8 @@ export default function AccountPoolsPanel({
   };
 
   const authContext = useContext(AuthContext);
-  const currentUserId = authContext?.user?.id != null ? String(authContext.user.id) : "";
+  const currentUserId =
+    authContext?.user?.id != null ? String(authContext.user.id) : "";
   const { policy: sharingPolicy, setCodexSharing } = useAccountPoolPolicy();
   const poolsQuery = useAccountPools();
   const modelsQuery = useAccountPoolModels({
@@ -553,7 +562,11 @@ export default function AccountPoolsPanel({
         <Alert
           severity="warning"
           action={
-            <Button color="inherit" onClick={() => poolsQuery.refetch()}>
+            <Button
+              variant="outlined"
+              color="inherit"
+              onClick={() => poolsQuery.refetch()}
+            >
               Try again
             </Button>
           }
@@ -596,14 +609,18 @@ export default function AccountPoolsPanel({
               </Typography>
               <Tooltip
                 title={
-                  POOL_POLICY_PUT_AVAILABLE ? "" : POOL_POLICY_UNAVAILABLE_TOOLTIP
+                  POOL_POLICY_PUT_AVAILABLE
+                    ? ""
+                    : POOL_POLICY_UNAVAILABLE_TOOLTIP
                 }
               >
                 <Box component="span" sx={{ display: "inline-flex" }}>
                   <Select
                     size="small"
                     value={strategy}
-                    disabled={!POOL_POLICY_PUT_AVAILABLE || !canEdit || isBusy("policy")}
+                    disabled={
+                      !POOL_POLICY_PUT_AVAILABLE || !canEdit || isBusy("policy")
+                    }
                     onChange={(e) => {
                       const next = e.target.value;
                       const match = strategyOptions.find((o) => o.id === next);
@@ -641,7 +658,9 @@ export default function AccountPoolsPanel({
                       size="small"
                       checked={Boolean(fallbackToByok)}
                       disabled={
-                        !POOL_POLICY_PUT_AVAILABLE || !canEdit || isBusy("policy")
+                        !POOL_POLICY_PUT_AVAILABLE ||
+                        !canEdit ||
+                        isBusy("policy")
                       }
                       onChange={(e) =>
                         handlePolicyPatch(
@@ -660,8 +679,8 @@ export default function AccountPoolsPanel({
                   }
                   label={
                     <Typography variant="s3" color="text.secondary">
-                      Fall back to Providers (BYOK) / Credits when OAuth accounts
-                      hit rate limits
+                      Fall back to Providers (BYOK) / Credits when OAuth
+                      accounts hit rate limits
                     </Typography>
                   }
                 />
@@ -673,7 +692,9 @@ export default function AccountPoolsPanel({
               control={
                 <Switch
                   size="small"
-                  checked={sharingPolicy?.allow_shared_codex_subscriptions === true}
+                  checked={
+                    sharingPolicy?.allow_shared_codex_subscriptions === true
+                  }
                   disabled={!canEdit || isBusy("policy")}
                   onChange={(e) =>
                     run(
@@ -702,7 +723,7 @@ export default function AccountPoolsPanel({
 
           <Button
             size="small"
-            variant="text"
+            variant="outlined"
             onClick={() => setClientDialogOpen(true)}
             startIcon={<Iconify icon="solar:code-square-linear" width={15} />}
             data-testid="use-in-clients-btn"
@@ -1146,7 +1167,11 @@ export default function AccountPoolsPanel({
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setLimitsFor(null)}>Cancel</Button>
-          <Button variant="contained" color="primary" onClick={handleSaveLimits}>
+          <Button
+            variant="contained"
+            color="primary"
+            onClick={handleSaveLimits}
+          >
             Save limits
           </Button>
         </DialogActions>

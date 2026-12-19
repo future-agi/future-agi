@@ -2696,6 +2696,15 @@ class TestUserApi:
         assert found[0] == by_agent.count()
         assert set(found[1]) == {str(one.id) for one in by_agent}
 
+        # Moving an environment to a new agent must not relabel its past epochs.
+        from simulate.tests.test_agent_overview_api import _agent, _run_test
+
+        replacement = _agent(user.organization, workspace, "Replacement agent")
+        HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
+            run_test=_run_test(replacement)
+        )
+        assert listed(search="replacement agent")[0] == 0
+
     def test_the_list_offers_every_environment_with_epochs_and_only_listed_ones(
         self, auth_client, user, workspace, storage, environment, source_run
     ):

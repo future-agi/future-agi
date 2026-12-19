@@ -423,10 +423,65 @@ export function buildUniversalMcpUrl(baseUrl) {
   return buildMcpEndpointUrl(baseUrl);
 }
 
+// The gateway's OAuth 2.1 authorization server publishes its endpoints in
+// RFC 8414 metadata (agentcc/mcp_oauth/metadata.py). Only plain http(s) URLs
+// are used, so nothing else is pasted into a shell command.
+function shellSafeHttpUrl(value) {
+  if (typeof value !== "string") return "";
+  const trimmed = value.trim();
+  if (!trimmed || /["'`$\\\s]/.test(trimmed)) return "";
+  try {
+    const url = new URL(trimmed);
+    return url.protocol === "https:" || url.protocol === "http:" ? trimmed : "";
+  } catch {
+    return "";
+  }
+}
+
+export function omegaOAuthEndpoints(oauth) {
+  const metadata = oauth?.metadata;
+  const authorize = shellSafeHttpUrl(metadata?.authorization_endpoint);
+  const token = shellSafeHttpUrl(metadata?.token_endpoint);
+  if (!authorize || !token) return null;
+  return {
+    authorize,
+    token,
+    registration: shellSafeHttpUrl(metadata?.registration_endpoint),
+  };
+}
+
+// A registered client ID (an RFC 7591 random string, or a client ID metadata
+// document URL) goes into a quoted shell argument: refuse anything that could
+// leave the quotes or expand (no `!`, which is shell history expansion).
+const OMEGA_CLIENT_ID_PATTERN = /^[A-Za-z0-9._~:/?#@&*+,;=%-]{1,512}$/;
+
+export function validOmegaClientId(value) {
+  const trimmed = typeof value === "string" ? value.trim() : "";
+  return OMEGA_CLIENT_ID_PATTERN.test(trimmed) ? trimmed : "";
+}
+
+// Omega CLI listens on http://127.0.0.1:<any port>/callback during
+// `omega mcp login`; the gateway matches a loopback redirect on host and path.
+export const OMEGA_OAUTH_REDIRECT_URI = "http://127.0.0.1/callback";
+
+export const OMEGA_OAUTH_METADATA_LOADING =
+  "# Loading this gateway's OAuth server metadata…";
+
+export const OMEGA_OAUTH_METADATA_NOTE =
+  "# Omega CLI OAuth needs this gateway's OAuth server metadata, which could not be loaded. Use the API Key / Scoped Token option, or ask your gateway administrator for the authorize URL, token URL and an OAuth client ID.";
+
+export function omegaOAuthClientIdNote(registrationEndpoint) {
+  const where = registrationEndpoint
+    ? `register a public client with the redirect URI ${OMEGA_OAUTH_REDIRECT_URI} at ${registrationEndpoint} (OAuth dynamic client registration) or ask your gateway administrator for one`
+    : `ask your gateway administrator for one registered with the redirect URI ${OMEGA_OAUTH_REDIRECT_URI}`;
+  return `# Omega CLI OAuth needs an OAuth client ID: ${where}, then enter it above to get the command.`;
+}
+
 export function buildUniversalClientSnippet({
   clientId,
   mcpUrl,
   authMode = "token",
+  oauth = null,
 }) {
   const isOAuth = authMode === "oauth";
   // One server name for every client. Access is set by the gateway key (or
@@ -530,12 +585,30 @@ bearer_token_env_var = ${JSON.stringify(API_KEY_ENV)}`;
   }
 
   if (clientId === "omega-cli") {
-    return isOAuth
-      ? `# Authenticate via browser OAuth & mount connected tools
-omega mcp add ${serverName} --url "${mcpUrl}"
+    if (isOAuth) {
+      // Released Omega CLI versions only sign in to a server that was added
+      // with its OAuth endpoints and client ID; `omega mcp login` on a bare
+      // `--url` entry refuses with "server has no OAuth configuration".
+      const endpoints = omegaOAuthEndpoints(oauth);
+      if (!endpoints) {
+        return oauth?.loading
+          ? OMEGA_OAUTH_METADATA_LOADING
+          : OMEGA_OAUTH_METADATA_NOTE;
+      }
+      const omegaClientId = validOmegaClientId(oauth?.clientId);
+      if (!omegaClientId) {
+        return omegaOAuthClientIdNote(endpoints.registration);
+      }
+      return `# Sign in with the gateway's OAuth 2.1 server & mount connected tools
+omega mcp add ${serverName} --url "${mcpUrl}" \\
+  --oauth-authorize "${endpoints.authorize}" \\
+  --oauth-token "${endpoints.token}" \\
+  --oauth-client-id "${omegaClientId}" \\
+  --oauth-resource "${mcpUrl}"
 omega mcp login ${serverName}
-omega mcp test ${serverName}`
-      : `# Use a scoped gateway API key with Omega CLI
+omega mcp test ${serverName}`;
+    }
+    return `# Use a scoped gateway API key with Omega CLI
 export ${API_KEY_ENV}="sk-agentcc-..."
 omega mcp add ${serverName} --url "${mcpUrl}" --auth-token-env ${API_KEY_ENV}
 omega mcp test ${serverName}`;

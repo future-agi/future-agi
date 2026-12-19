@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Alert,
   Box,
@@ -446,6 +446,7 @@ export default function ScenariosStep({
   // Hidden groups — click-to-hide directly on the group header. IDs are
   // dimension-specific, so switching the axis clears the hidden set.
   const [hiddenGroupIds, setHiddenGroupIds] = useState([]);
+  const groupTotals = useRef({ key: null, totals: {} });
   const setGroupBy = (next) => {
     setGroupByRaw(next);
     setHiddenGroupIds([]);
@@ -685,6 +686,24 @@ export default function ScenariosStep({
       (pageData.proofCounts.not_proved ?? 0)
     : 0;
   const hiddenCount = hiddenGroupIds.length;
+  // Each group's total from every page seen for this list, so a hidden group
+  // still counts on a page where none of its rows land.
+  const totalsKey = JSON.stringify([debouncedQuery, listFilters, groupBy]);
+  if (groupTotals.current.key !== totalsKey)
+    groupTotals.current = { key: totalsKey, totals: {} };
+  if (!pageData.loading && !pageData.switching)
+    (pageData.pageGroups || []).forEach((group) => {
+      groupTotals.current.totals[group.id] = group.totalInGroup ?? 0;
+    });
+  // shortcut: a row in several hidden list-field groups (sub-goals, tags) is subtracted once per group; exact needs a server count.
+  const shownAfterHiding = Math.max(
+    0,
+    (pageData.total ?? 0) -
+      hiddenGroupIds.reduce(
+        (sum, id) => sum + (groupTotals.current.totals[id] ?? 0),
+        0,
+      ),
+  );
   const hasSearchOrFilters = query.length > 0 || filterCount > 0;
   const showingArchived = filters[STATE_FIELD]?.[0] === ARCHIVED_LABEL;
   const toggleArchived = () => {
@@ -1611,7 +1630,7 @@ export default function ScenariosStep({
                 severity="error"
                 sx={{ mb: 2, flexShrink: 0 }}
                 action={
-                  <Button color="inherit" size="small" onClick={retryLoad}>
+                  <Button variant="outlined" color="inherit" size="small" onClick={retryLoad}>
                     Retry
                   </Button>
                 }
@@ -1917,12 +1936,17 @@ export default function ScenariosStep({
               onToggleMustPassFilter={handleToggleMustPassFilter}
               onFilterNotProved={hasStates ? handleFilterNotProved : undefined}
               showValidateControls={Boolean(
-                versioningEnabled && !rowsLocked && env?.id && pageData.proofCounts,
+                versioningEnabled &&
+                  !rowsLocked &&
+                  env?.id &&
+                  pageData.proofCounts,
               )}
               reproveCount={reproveCount}
             />
             {!rowsLocked && env?.id && !versioningEnabled && (
-              <Typography sx={{ typography: "s3", color: "text.secondary", pb: 1 }}>
+              <Typography
+                sx={{ typography: "s3", color: "text.secondary", pb: 1 }}
+              >
                 Validating scenarios requires environment versioning.
               </Typography>
             )}
@@ -1982,7 +2006,7 @@ export default function ScenariosStep({
                 readout={
                   hasSearchOrFilters || hiddenCount > 0
                     ? {
-                        shown: pageData.total,
+                        shown: shownAfterHiding,
                         total: suiteTotal,
                         hiddenCount,
                         onShowAll: () => setHiddenGroupIds([]),

@@ -401,23 +401,15 @@ export function Step({ step }) {
           {step.text}
         </Typography>
         {step.onRetry && (
-          <Typography
-            component="button"
+          <Button
+            variant="outlined"
+            color="inherit"
+            size="small"
             onClick={step.onRetry}
-            sx={{
-              flexShrink: 0,
-              border: "none",
-              background: "none",
-              cursor: "pointer",
-              typography: "s1",
-              fontWeight: 500,
-              color: "text.primary",
-              textDecoration: "underline",
-              "&:hover": { color: "text.secondary" },
-            }}
+            sx={{ flexShrink: 0 }}
           >
             Retry
-          </Typography>
+          </Button>
         )}
       </QuietRow>
     );

@@ -696,6 +696,8 @@ class SecretKeyListItemSerializer(serializers.Serializer):
     can_switch = serializers.BooleanField()
     expires_at = serializers.DateTimeField(allow_null=True)
     is_expired = serializers.BooleanField()
+    scope = serializers.CharField(required=False)
+    retired_at = serializers.DateTimeField(allow_null=True, required=False)
 
 
 class SecretKeyListResultSerializer(serializers.Serializer):
@@ -716,6 +718,7 @@ class SecretKeyCreateResultSerializer(serializers.Serializer):
     secret_key = serializers.CharField()
     masked_secret_key = serializers.CharField()
     expires_at = serializers.DateTimeField(allow_null=True)
+    scope = serializers.CharField(required=False)
 
 
 class SecretKeyCreateResponseSerializer(serializers.Serializer):
