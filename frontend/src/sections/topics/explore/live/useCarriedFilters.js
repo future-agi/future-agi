@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { enqueueSnackbar } from "notistack";
 import { endpoints, readQuery } from "src/utils/axios";
+import { FILTER_VALUE_REQUEST_TIMEOUT_MS } from "src/config/runtime_limits";
 import {
   mergeTraceFilterProperties,
   useTraceFilterProperties,
@@ -12,6 +13,7 @@ import { hubFilterConfig } from "../TopicsScope";
 // a property it lacks, or a System field's values it never sees.
 
 const VALUE_CHECK_PAGE = 20;
+const VALUE_CHECK_MS = 8000;
 
 /** The first carried System row that picks listed values, or null. */
 export function valueListRow(rows) {
@@ -54,10 +56,13 @@ function useCarriedValuesSeen(projectId, row) {
     let live = true;
     const [project, registryId, values] = JSON.parse(key);
     const [, source, ...name] = String(registryId).split(":");
-    // The value list's own read (a POST, as the value picker sends it).
+    // The value list's own read (a POST, as the value picker sends it). The
+    // carried filters wait for it, so it gets a few seconds at most; a read
+    // that runs out keeps the row.
     Promise.all(
       values.map((value) =>
         readQuery(endpoints.dashboard.filterValues, {
+          timeout: Math.min(FILTER_VALUE_REQUEST_TIMEOUT_MS, VALUE_CHECK_MS),
           params: {
             property_id: registryId,
             metric_name: name.join(":"),

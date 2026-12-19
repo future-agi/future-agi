@@ -529,6 +529,41 @@ describe("PropertyPicker for Split by", () => {
     expect(screen.queryByText("Trace ID")).toBeNull();
   });
 
+  // Voice: the span key catalog holds none of the attributes the calls'
+  // topic units carry (clinic, language). Split by lists them as its own
+  // rows; a search found only "Use exact attribute" once the attribute
+  // read settled empty.
+  it("finds the topics' own attributes by search once the attribute read settles empty", async () => {
+    legacyAttributeMetricsMock.mockReturnValue({
+      ...idleLegacyAttributeMetrics,
+      isSuccess: true,
+    });
+    exactAttributePropertiesMock.mockReturnValue(
+      exactAttributeState({ data: [], totalCount: 0 }),
+    );
+    const clinic = {
+      id: "clinic",
+      registryId: "custom_attribute:clinic",
+      name: "clinic",
+      category: "attribute",
+      rawCategory: "custom_attribute",
+      type: "string",
+      apiColType: "SPAN_ATTRIBUTE",
+      catalogSearchFallback: true,
+    };
+    renderPicker({
+      splitMode: splitMode(),
+      properties: [...PROPERTIES, clinic],
+      source: "spans",
+      pickerSource: "spans",
+      unifiedCatalogActive: true,
+    });
+    typeSearch("clinic");
+    await waitFor(() => expect(visibleOptionIds()).toEqual(["clinic"]), {
+      timeout: 3000,
+    });
+  });
+
   it("counts what can't split only once the catalog is read whole", () => {
     renderPicker({ splitMode: splitMode(), hasNextCatalogPage: true });
     expect(screen.getByRole("button", { name: "Show more" })).toBeVisible();
