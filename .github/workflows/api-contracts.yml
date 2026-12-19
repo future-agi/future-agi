@@ -121,11 +121,14 @@ jobs:
       strict_mcp_check: ${{ steps.strict.outputs.strict_mcp || 'true' }}
     steps:
       - uses: actions/checkout@v4
-        if: github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
-          fetch-depth: 1
-          sparse-checkout: .github/workflows
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+          sparse-checkout: |
+            .github/actions/release-pointer
+            .github/scripts
+            .github/workflows
       - id: queue
         if: github.event_name == 'merge_group'
         env:
@@ -134,6 +137,34 @@ jobs:
           [[ $BASE_REF == refs/heads/* ]]
           git check-ref-format "$BASE_REF"
           printf 'target=%s\n' "${BASE_REF#refs/heads/}" >> "$GITHUB_OUTPUT"
+      - name: Refuse release-line pairing by name
+        # Hold release/vX.Y, release-named tag, and commit-alias refusals even
+        # when API Contracts selects no contract checks.
+        env:
+          HEAD: ${{ github.head_ref }}
+          BASE: ${{ github.base_ref || steps.queue.outputs.target }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.merge_group.base_sha }}
+          QUEUE_TARGET: ${{ steps.queue.outputs.target }}
+        run: |
+          set -euo pipefail
+          policy=$GITHUB_SHA
+          if [[ $GITHUB_EVENT_NAME == pull_request ]]; then
+            policy=$(git rev-parse --verify --quiet 'HEAD^1^{commit}') || policy=$GITHUB_SHA
+          elif [[ $GITHUB_EVENT_NAME == merge_group && -n ${QUEUE_TARGET:-} ]]; then
+            git fetch --no-tags --depth=1 origin "refs/heads/$QUEUE_TARGET:refs/remotes/origin/$QUEUE_TARGET" >/dev/null 2>&1 || true
+            policy=$(git merge-base HEAD "refs/remotes/origin/$QUEUE_TARGET" 2>/dev/null) || policy=${BASE_SHA:-$GITHUB_SHA}
+          fi
+          script=.github/actions/release-pointer/release-pointer.py
+          copy=$RUNNER_TEMP/contracts-release-pointer.py
+          if git ls-tree "$policy" -- "$script" | grep -q .; then
+            git show "$policy:$script" > "$copy"
+          elif git ls-tree "$policy" -- .github/scripts/release-pointer.py | grep -q .; then
+            git show "$policy:.github/scripts/release-pointer.py" > "$copy"
+          else
+            git show "$GITHUB_SHA:$script" > "$copy"
+          fi
+          GITHUB_OUTPUT="$RUNNER_TEMP/contracts-release-pointer.out" python3 -I "$copy"
       - name: Resolve landed base
         id: landed
         if: github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
@@ -448,6 +479,7 @@ jobs:
         env:
           HEAD: ${{ github.head_ref }}
           BASE: ${{ github.base_ref }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: python3 -I .github/scripts/release-pointer.py
 
       - name: Checkout EE package
@@ -574,6 +606,7 @@ jobs:
         env:
           HEAD: ${{ github.head_ref }}
           BASE: ${{ github.base_ref }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: python3 -I .github/scripts/release-pointer.py
 
       - name: Checkout EE package
@@ -842,6 +875,7 @@ jobs:
         env:
           HEAD: ${{ github.head_ref }}
           BASE: ${{ github.base_ref }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: python3 -I .github/scripts/release-pointer.py
 
       - name: Checkout EE package

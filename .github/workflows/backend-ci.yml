@@ -209,6 +209,12 @@ jobs:
         run: python3 -I .github/scripts/check_public_cache_inputs.py
       - name: Queue runner pool fork check on a fake API
         run: python3 -I .github/scripts/test_merge_group_forks.py
+      - name: Release pointer derivation and pairing guards
+        run: python3 -I .github/scripts/test_release_pointer.py
+      - name: SDK live-suite ref resolution on a fake remote
+        run: python3 -I .github/scripts/test_resolve_sdk_test_ref.py
+      - name: Skills journeys runner gating on merge groups
+        run: python3 -I .github/scripts/test_skills_journey_runner.py
       - name: GCE shard routing and watchdog on constructed API payloads
         run: python3 -I .github/scripts/test_gce_route.py
       - name: E2E image handoff on a fake docker and gh
@@ -246,6 +252,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
           sparse-checkout: |
+            .github/actions/release-pointer
             .github/scripts
             .github/workflows
       - id: queue
@@ -428,6 +435,37 @@ jobs:
             git show "$GITHUB_SHA:$file" > "$copy"
           fi
           python3 -I "$copy" "${args[@]}"
+      - name: Refuse release-line pairing by name
+        # Hold release/vX.Y, release-named tag, and commit-alias refusals even
+        # when the planner selects zero backend test suites.
+        env:
+          HEAD: ${{ github.head_ref }}
+          BASE: ${{ github.base_ref || steps.queue.outputs.target }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.merge_group.base_sha }}
+          QUEUE_TARGET: ${{ steps.queue.outputs.target }}
+        run: |
+          set -euo pipefail
+          policy=$GITHUB_SHA
+          case "$GITHUB_EVENT_NAME" in
+            pull_request)
+              read -r first second extra <<< "$(git show -s --format=%P HEAD)"
+              [[ -z ${extra:-} && ${second:-} == "$PR_HEAD_SHA" ]]
+              policy=$first ;;
+            merge_group)
+              [[ -n ${QUEUE_TARGET:-} ]]
+              policy=$(git merge-base HEAD "refs/remotes/origin/$QUEUE_TARGET") ;;
+          esac
+          script=.github/actions/release-pointer/release-pointer.py
+          copy=$RUNNER_TEMP/changes-release-pointer.py
+          if git ls-tree "$policy" -- "$script" | grep -q .; then
+            git show "$policy:$script" > "$copy"
+          elif git ls-tree "$policy" -- .github/scripts/release-pointer.py | grep -q .; then
+            git show "$policy:.github/scripts/release-pointer.py" > "$copy"
+          else
+            git show "$GITHUB_SHA:$script" > "$copy"
+          fi
+          GITHUB_OUTPUT="$RUNNER_TEMP/changes-release-pointer.out" python3 -I "$copy"
       - id: overlay
         env:
           PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
@@ -983,6 +1021,7 @@ jobs:
         env:
           HEAD: ${{ github.head_ref }}
           BASE: ${{ github.base_ref }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: python3 -I .github/scripts/release-pointer.py
 
       - name: Checkout EE package (internal runs only)
@@ -1597,6 +1636,7 @@ jobs:
         env:
           HEAD: ${{ github.head_ref }}
           BASE: ${{ github.base_ref }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: python3 -I .github/scripts/release-pointer.py
 
       - name: Checkout EE package (internal runs only)
@@ -1742,6 +1782,7 @@ jobs:
         env:
           HEAD: ${{ github.head_ref }}
           BASE: ${{ github.base_ref }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: python3 -I .github/scripts/release-pointer.py
 
       - name: Check out the extended overlay

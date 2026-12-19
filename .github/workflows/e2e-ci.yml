@@ -226,6 +226,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
           sparse-checkout: |
+            .github/actions/release-pointer
             .github/scripts
       - name: One latest migration per app
         # Django refuses to migrate an app that has two latest migrations, so
@@ -288,6 +289,33 @@ jobs:
           fi
           cd "$RUNNER_TEMP/candidate"
           python3 -I "$RUNNER_TEMP/migration-leaves.py" futureagi "${queue[@]}"
+      - name: Refuse release-line pairing by name
+        # Hold release/vX.Y, release-named tag, and commit-alias refusals even
+        # when E2E CI selects no test suites.
+        env:
+          HEAD: ${{ github.head_ref }}
+          BASE: ${{ github.base_ref }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.merge_group.base_sha }}
+          BASE_REF: ${{ github.event.merge_group.base_ref }}
+        run: |
+          set -euo pipefail
+          policy=${BASE_SHA:-$GITHUB_SHA}
+          if [[ $GITHUB_EVENT_NAME == pull_request ]]; then
+            policy=$(git rev-parse --verify --quiet 'HEAD^1^{commit}') || policy=
+          elif [[ $GITHUB_EVENT_NAME == merge_group && -n ${BASE_REF:-} ]]; then
+            policy=$(git merge-base HEAD "refs/remotes/origin/${BASE_REF#refs/heads/}")
+          fi
+          script=.github/actions/release-pointer/release-pointer.py
+          copy=$RUNNER_TEMP/e2e-release-pointer.py
+          if [[ -n $policy ]] && git ls-tree "$policy" -- "$script" | grep -q .; then
+            git show "$policy:$script" > "$copy"
+          elif [[ -n $policy ]] && git ls-tree "$policy" -- .github/scripts/release-pointer.py | grep -q .; then
+            git show "$policy:.github/scripts/release-pointer.py" > "$copy"
+          else
+            git show "$GITHUB_SHA:$script" > "$copy"
+          fi
+          GITHUB_OUTPUT="$RUNNER_TEMP/e2e-release-pointer.out" python3 -I "$copy"
       - name: One spec per flow id
         # Two spec files that claim one flow id fail the flow catalog check, but
         # that check runs on each stack's last shard, after every image is built:
@@ -787,6 +815,7 @@ jobs:
         env:
           HEAD: ${{ github.head_ref }}
           BASE: ${{ github.base_ref }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           python3 -I .github/scripts/test_release_pointer.py
           python3 -I .github/scripts/release-pointer.py
@@ -1711,6 +1740,7 @@ jobs:
         env:
           HEAD: ${{ github.head_ref }}
           BASE: ${{ github.base_ref }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: python3 -I .github/scripts/release-pointer.py
       - name: Resolve the futureagi-sdk ref
         id: sdk-ref
