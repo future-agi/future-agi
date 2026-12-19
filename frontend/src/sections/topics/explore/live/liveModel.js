@@ -749,6 +749,19 @@ export const CHIP_TIPS = {
   most_escalated: "Handed to a person more often than any other topic",
 };
 
+// The tips that name the units, in the project's word for them.
+const UNIT_TIPS = {
+  sorting: (many) => `Still sorting past ${many} into this topic`,
+  unsorted: (many) =>
+    `Topics couldn't match this topic to your ${many} here, so it holds none: its words alone can't be compared with them. Add it again from example ${many}, or remove it.`,
+};
+
+/** A chip's tip, naming the project's units (`many`: "runs", "calls"). */
+export function chipTip(id, many = "sessions") {
+  if (UNIT_TIPS[id]) return UNIT_TIPS[id](many);
+  return CHIP_TIPS[id] ?? null;
+}
+
 // The chips an item shows: known ones, at most two, leaving out any in
 // `hidden` (one that repeats what the item already shows).
 export function shownChips(chips, hidden = []) {

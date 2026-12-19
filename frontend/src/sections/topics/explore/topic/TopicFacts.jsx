@@ -4,6 +4,7 @@ import { Box, Chip, Stack, Tooltip } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { formatCount } from "src/sections/projects/Insights/insightsFormat";
 import { metric, shortDay } from "../exploreModel";
+import { chipTip } from "../live/liveModel";
 
 // Under the topic's name: three plain facts (live, how many sessions and
 // their share of traffic, since when), then at most two state chips. The
@@ -98,7 +99,15 @@ export default function TopicFacts({
   onAlert,
 }) {
   const facts = [];
-  if (configStatus === "live" && !isSorting(topic) && !topic.hidden)
+  // A person's topic its sort could not seed holds nothing: it says so in
+  // place of Live.
+  if ((topic.chips ?? []).includes("unsorted"))
+    facts.push({
+      id: "unsorted",
+      label: "Couldn't sort",
+      tip: chipTip("unsorted", units),
+    });
+  else if (configStatus === "live" && !isSorting(topic) && !topic.hidden)
     facts.push({
       id: "live",
       label: "Live",

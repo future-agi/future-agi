@@ -1381,6 +1381,29 @@ def test_a_finished_sort_reads_as_settled(observe_project, config):
     assert "sorting" not in topic["chips"]
 
 
+def test_a_topic_its_sort_could_not_seed_reads_as_unsorted(observe_project, config):
+    # Added by a person on a deployment that can't compare its words with
+    # the sessions: the sort finished with none, so the page says so.
+    added = make_topic(
+        observe_project,
+        "Flaky test retry",
+        origin="user",
+        sort_progress={
+            "done": 0,
+            "total": 0,
+            "started_at": timezone.now().isoformat(),
+            "finished_at": timezone.now().isoformat(),
+            "error": "no_seed",
+        },
+    )
+
+    topic = read(observe_project, added)["topic"]
+
+    assert topic["sessions"] == 0
+    assert topic["sorting"] is None
+    assert topic["chips"][0] == "unsorted"
+
+
 def test_the_page_opens_without_the_optional_modules(
     observe_project, config, monkeypatch
 ):

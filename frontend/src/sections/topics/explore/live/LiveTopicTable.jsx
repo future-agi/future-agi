@@ -23,7 +23,7 @@ import TopicRowMenu, { ROW_MENU_CLASS } from "../TopicRowMenu";
 import TopicTrend from "../TopicTrend";
 import { Delta, TopicChip } from "../TopicAttention";
 import { deltaText, metric } from "../exploreModel";
-import { shownChips, strongChange } from "./liveModel";
+import { chipTip, shownChips, strongChange } from "./liveModel";
 import { silentChipTip } from "../topic/topicPageModel";
 
 // Live Topics' Table view, as the design draws it: Topic (with its chips),
@@ -210,7 +210,7 @@ export default function LiveTopicTable({
                         tip={
                           id === "silent_failure" || id === "no_errors"
                             ? silentChipTip(topic.silent, units)
-                            : undefined
+                            : chipTip(id, units)
                         }
                       />
                     ))}
