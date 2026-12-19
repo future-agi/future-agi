@@ -130,6 +130,79 @@ def test_edit_preserves_omission_and_honors_clear(auth_client, agent, version, m
     assert resolve(agent) == Refused(Reason.TARGET)
 
 
+@pytest.mark.parametrize("method", ["put", "patch"])
+def test_a_destination_edit_that_forks_moves_the_agent_in_the_list(
+    auth_client, agent, version, method
+):
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    fresh(auth_client, agent)
+    long_ago = timezone.now() - timedelta(days=30)
+    AgentDefinition.no_workspace_objects.filter(pk=agent.pk).update(updated_at=long_ago)
+    values = {"provider": "vapi", "assistant_id": "assistant-b", "api_key": "k-two"}
+    if method == "put":
+        response = edit(auth_client, agent, source_version_id=str(version.pk), **values)
+    else:
+        response = auth_client.patch(
+            f"/simulate/api/agent-definition-operations/{agent.pk}/",
+            values,
+            format="json",
+        )
+    assert response.status_code == 200
+    assert AgentDefinition.no_workspace_objects.get(pk=agent.pk).updated_at > long_ago
+
+
+def test_a_livekit_destination_edit_without_a_provider_moves_the_agent_in_the_list(
+    auth_client,
+):
+    from datetime import timedelta
+    from unittest.mock import patch
+
+    from django.utils import timezone
+
+    from simulate.tests.test_harness_agent_versions import _preflight
+
+    response = auth_client.post(
+        "/simulate/agent-definitions/create/",
+        {
+            "agent_name": "Bridge list agent",
+            "agent_type": "voice",
+            "commit_message": "Initial version",
+            "provider": "livekit_bridge",
+            "description": "Greet callers.",
+            "livekit_agent_name": "dispatch",
+            "livekit_url": "wss://room.example",
+            "livekit_api_key": "initial-example-key",
+            "livekit_api_secret": "initial-example-secret",
+        },
+        format="json",
+    )
+    assert response.status_code == 201
+    agent = AgentDefinition.objects.get(pk=response.json()["agent"]["id"])
+    with patch(NUDGE):
+        assert _preflight(agent.latest_version).status == "passed"
+    first = agent.active_version.pk
+    long_ago = timezone.now() - timedelta(days=30)
+    AgentDefinition.no_workspace_objects.filter(pk=agent.pk).update(updated_at=long_ago)
+
+    # No provider in the request: only the destination changes, so the edit
+    # forks a new version without saving the agent row itself.
+    response = edit(
+        auth_client,
+        agent,
+        livekit_agent_name="dispatch",
+        livekit_url="wss://second.example",
+        livekit_api_key="next-example-key",
+        livekit_api_secret="next-example-secret",
+    )
+    assert response.status_code == 200
+    agent.refresh_from_db()
+    assert agent.active_version.pk != first
+    assert agent.updated_at > long_ago
+
+
 @pytest.mark.parametrize(
     ("method", "provider", "target"),
     [("put", "bland", "assistant-a"), ("patch", "vapi", "assistant-b")],
