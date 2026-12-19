@@ -120,6 +120,7 @@ const avoidRedirect = [
   "/auth/jwt/login",
   "/auth/jwt/forget-password",
   "/auth/jwt/invitation/accept/",
+  "/auth/jwt/invitation/accept-existing/",
   "/auth/jwt/invitation/set-password/",
   "/auth/jwt/verify/",
   "/mcp/authorize",
@@ -757,6 +758,7 @@ export const endpoints = {
         uidb64,
         token,
       }),
+    accept_existing_invitation: apiPath("/accounts/organization/invite/accept/"),
   },
   model: {
     list: apiPath("/model-hub/custom-models/"),
