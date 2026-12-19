@@ -92,11 +92,17 @@ class HelmPostUpgradeHookTests(unittest.TestCase):
                 self.assertIs(pod_spec.get("automountServiceAccountToken"), False)
 
                 container = pod_spec["containers"][0]
+                self.assertEqual(container.get("command"), ["sh", "-eu", "-c"])
+                args = container.get("args") or []
+                self.assertEqual(len(args), 1)
+                script_lines = [line.strip() for line in args[0].splitlines() if line.strip()]
                 self.assertEqual(
-                    container.get("command"),
-                    ["python", "manage.py", "reconcile_oss_upgrade_data"],
+                    script_lines,
+                    [
+                        "python manage.py reconcile_oss_upgrade_data --phase post-rollout",
+                        "python manage.py seal_org_api_keys --status --check",
+                    ],
                 )
-                self.assertEqual(container.get("args"), ["--phase", "post-rollout"])
 
                 env = {e["name"]: e.get("value") for e in container.get("env", [])}
                 self.assertEqual(env.get("SERVICE_TYPE"), "bootstrap")

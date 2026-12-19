@@ -101,7 +101,7 @@ services:
       <<: *production-backend-env
       STARTUP_DB_MUTATION_MODE: disabled
     entrypoint: ["python", "manage.py", "seal_org_api_keys"]
-    command: ["--status"]
+    command: ["--status", "--check"]
 
   backend:
     image: futureagi/future-agi:${FUTURE_AGI_VERSION:?must be set for production}

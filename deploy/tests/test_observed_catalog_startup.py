@@ -587,7 +587,7 @@ class StartupComposeContractTests(unittest.TestCase):
                 )
                 self.assertEqual(
                     argv(post_rollout),
-                    ["python", "manage.py", "seal_org_api_keys", "--status"],
+                    ["python", "manage.py", "seal_org_api_keys", "--status", "--check"],
                 )
                 self.assertEqual(
                     post_rollout["environment"].get("NO_STARTUP_DB_MUTATIONS"), "true"

@@ -1067,6 +1067,47 @@ class Updater:
             return None
         return getattr(self.automation_guard, "approved_env_sha256", None)
 
+    def _verify_org_api_key_sealing(
+        self,
+        record: Mapping[str, Any],
+        services: Sequence[Mapping[str, Any]],
+    ) -> None:
+        """Fail closed after a forward rollout if OrgApiKey sealing/hashing is incomplete."""
+
+        if record.get("kind") != "apply":
+            return
+        names = {s["service"] for s in services}
+        if self.installation.mode == "standalone":
+            if "app" not in names:
+                return
+            self.say("Verifying API key sealing status")
+            self.installation.compose_run(
+                "exec",
+                "-T",
+                "-w",
+                "/app/backend",
+                "app",
+                "sh",
+                "-c",
+                'if [ -z "${INTEGRATION_ENCRYPTION_KEY:-}" ] && [ -r /data/.integration-encryption-key ]; then '
+                'export INTEGRATION_ENCRYPTION_KEY="$(cat /data/.integration-encryption-key)"; fi; '
+                "exec python manage.py seal_org_api_keys --status --check",
+            )
+            return
+        if "backend" not in names:
+            return
+        self.say("Verifying API key sealing status")
+        self.installation.compose_run(
+            "exec",
+            "-T",
+            "backend",
+            "python",
+            "manage.py",
+            "seal_org_api_keys",
+            "--status",
+            "--check",
+        )
+
     def _dependencies_unchanged(self) -> None:
         """Automatic runs only: after the restart every dependency container still runs the image id the guard certified.
 
@@ -1229,6 +1270,7 @@ class Updater:
                     else:
                         self._stale(config, services, image_ids, strays, set(strays))
                     self._dependencies_unchanged()
+                    self._verify_org_api_key_sealing(record, services)
         except envfile.EnvCommitError as exc:
             # Exchange may already have captured an operator entry. Never swap
             # back, write a completion receipt, or let tags alone authorize retry.
