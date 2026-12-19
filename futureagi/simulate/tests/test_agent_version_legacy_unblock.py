@@ -1,0 +1,97 @@
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from django.test import SimpleTestCase
+
+from simulate.services.agent_versions import manual_version
+from simulate.services.harness_agent_changes import AgentEdit, Trigger
+
+
+class LegacyAgentUnblockTests(SimpleTestCase):
+    """Unchanged saves on legacy agents without a runtime row still create a version."""
+
+    def _run_manual(self, *, connector: str, runtime):
+        definition = SimpleNamespace(
+            connector_type=connector,
+            config={"url": "wss://lk.example.com"}
+            if connector == "livekit"
+            else {"phone_number": "+15551234567"},
+            system_prompt="Be helpful",
+        )
+        parent = SimpleNamespace(
+            id="ver-1",
+            description="Legacy agent",
+            prompt="Be helpful",
+        )
+        current_payload = {
+            "kind": "livekit" if connector == "livekit" else "phone",
+            "config": dict(definition.config),
+        }
+        no_change = AgentEdit(config=None, prompt=None, changed=False)
+        created = SimpleNamespace(id="ver-2")
+
+        with (
+            patch(
+                "simulate.services.agent_versions._parent",
+                return_value=parent,
+            ),
+            patch(
+                "simulate.services.agent_versions._runtime",
+                return_value=runtime,
+            ),
+            patch(
+                "simulate.services.agent_versions._configured_connector",
+                return_value=connector,
+            ),
+            patch(
+                "simulate.services.agent_versions._configured_payload",
+                return_value=current_payload,
+            ),
+            patch(
+                "simulate.services.harness_agent_changes.edit_agent_config",
+                return_value=no_change,
+            ),
+            patch(
+                "simulate.services.agent_versions.create_agent_version",
+                return_value=created,
+            ) as mock_create,
+        ):
+            result = manual_version(definition, prompt=None, settings=None)
+        return result, parent, created, current_payload, mock_create
+
+    def test_legacy_livekit_without_runtime_creates_version_on_unchanged_save(self):
+        result, _, created, current_payload, mock_create = self._run_manual(
+            connector="livekit", runtime=None
+        )
+        self.assertIs(result, created)
+        mock_create.assert_called_once()
+        kwargs = mock_create.call_args.kwargs
+        self.assertEqual(kwargs["source"], {})
+        self.assertEqual(kwargs["agent_payload"], current_payload)
+        self.assertEqual(kwargs["trigger"], Trigger.AGENT_PAYLOAD)
+
+    def test_legacy_phone_without_runtime_creates_version_on_unchanged_save(self):
+        result, _, created, current_payload, mock_create = self._run_manual(
+            connector="phone", runtime=None
+        )
+        self.assertIs(result, created)
+        mock_create.assert_called_once()
+        kwargs = mock_create.call_args.kwargs
+        self.assertEqual(kwargs["source"], {})
+        self.assertEqual(kwargs["agent_payload"], current_payload)
+        self.assertEqual(kwargs["trigger"], Trigger.AGENT_PAYLOAD)
+
+    def test_existing_runtime_unchanged_save_remains_noop(self):
+        runtime = SimpleNamespace(
+            source_kind="livekit",
+            agent_payload={
+                "kind": "livekit",
+                "config": {"url": "wss://lk.example.com"},
+            },
+            source={"type": "configured"},
+        )
+        result, parent, _, _, mock_create = self._run_manual(
+            connector="livekit", runtime=runtime
+        )
+        self.assertIs(result, parent)
+        mock_create.assert_not_called()

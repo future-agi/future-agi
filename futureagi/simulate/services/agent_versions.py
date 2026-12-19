@@ -1025,7 +1025,7 @@ def manual_version(
         settings=settings,
         settings_field="settings",
     )
-    if not edit.changed:
+    if not edit.changed and runtime is not None:
         return parent
     changes: dict[str, Any] = {}
     if runtime is None:
