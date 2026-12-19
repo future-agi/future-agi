@@ -68,6 +68,7 @@ import LiveCloseLoop from "./loop/LiveCloseLoop";
 import { CLOSE_LOOP_ID } from "./CloseLoop";
 import TopicConversations from "./TopicConversations";
 import TopicFacts, { alertOn, headerChips, isSorting } from "./TopicFacts";
+import { withFoundBy } from "./topicChips";
 import TopicSortingCard from "./TopicSortingCard";
 import TopicMenu from "./TopicMenu";
 import TopicMap from "./TopicMap";
@@ -1114,9 +1115,11 @@ function ScopedTopic({
     explains && topic.why?.explanation_id && topic.why.clickable !== false
       ? paths.dashboard.insightsHub.why(projectId, topic.why.explanation_id)
       : null;
-  const chips = headerChips(topic, data.alert, {
-    silentTip: silentTip(data.signals, units),
-  });
+  const chips = withFoundBy(
+    headerChips(topic, data.alert, {
+      silentTip: silentTip(data.signals, units),
+    }),
+  );
   // The explainer opened from here leads back to this topic, under Topics.
   const whyState = {
     from: "topics",
