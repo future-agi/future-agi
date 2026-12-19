@@ -6711,7 +6711,7 @@ class HostedHarnessProvider:
                 "test_execution_id": str(child.test_execution_id),
                 "scenario_count": len(selected),
                 "trials": int((child.payload.get("metadata") or {}).get("trials") or 1),
-                "total_calls": len(manifest),
+                "total_calls": len(manifest) or int(child.scenario_count or 0),
                 "state": child.state,
                 "stage": child.current_stage,
                 "max_credits": child.max_credits,
