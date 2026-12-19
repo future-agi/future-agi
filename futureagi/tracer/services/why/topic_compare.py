@@ -90,16 +90,17 @@ def supported(metric: dict) -> bool:
     return kind in (measures.RATE, measures.MEAN)
 
 
-def _reading(metric: dict):
+def _reading(metric: dict, prefix: str = ""):
     """One session's value of the measure as an SQL expression: 1 or 0 for a
     rate or a pass/fail eval (NULL when the session is not in what it counts
-    out of), the number for a mean."""
+    out of), the number for a mean. ``prefix`` reaches the fact from another
+    row ("fact__" from an assignment)."""
     code = metric["id"]
     kind = measures.kind_of(code)
     if kind == measures.EVAL:
-        return measures._eval_passed(code.removeprefix(measures.EVAL_PREFIX), "")
+        return measures._eval_passed(code.removeprefix(measures.EVAL_PREFIX), prefix)
     if kind == measures.RATE:
-        counted, out_of = measures._rate_parts(code, "")
+        counted, out_of = measures._rate_parts(code, prefix)
         if out_of is None:
             return Case(
                 When(counted, then=Value(1.0)),
@@ -113,11 +114,11 @@ def _reading(metric: dict):
             output_field=FloatField(),
         )
     if code == COST:
-        return measures._json_number("cost_usd", "metrics")
+        return measures._json_number("cost_usd", f"{prefix}metrics")
     if code == "sentiment_avg":
-        return Cast(F("sentiment"), FloatField())
+        return Cast(F(f"{prefix}sentiment"), FloatField())
     if code.startswith(measures.ATTR_PREFIX):
-        return measures._attr_value(code.removeprefix(measures.ATTR_PREFIX), "")
+        return measures._attr_value(code.removeprefix(measures.ATTR_PREFIX), prefix)
     raise ValueError("This measure is not a mean of its sessions.")
 
 
@@ -201,6 +202,9 @@ def elsewhere(project, metric, start, end, kind, got, other) -> list[dict]:
     only, and only topics with MIN_ELSEWHERE sessions on each side. What
     Restore would do beyond the topic the explanation is about."""
     if not supported(metric) or measures.kind_of(metric["id"]) == measures.MEAN:
+        return []
+    # A number over every topic has no other topic to show.
+    if topic_series.is_all_topics(metric):
         return []
     from tracer.services.topics import store
 

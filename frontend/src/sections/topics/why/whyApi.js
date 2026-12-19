@@ -1818,7 +1818,8 @@ export function waterfallModel(result) {
     columns.push({
       key: "rest",
       kind: "rest",
-      label: "Not explained",
+      // A split by kind of request names its rest "Other topics".
+      label: isText(restRow?.label) ? restRow.label : "Not explained",
       d: restD,
       shown: rest,
       leads: leadsOf(restRow?.leads),

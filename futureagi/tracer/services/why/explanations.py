@@ -1043,6 +1043,14 @@ def _topic_split(explanation, metric, change, onset, bucket) -> dict:
             skip |= topic_compare.OWN_KEYS.get(event["kind"], frozenset())
     topic = _topic_metric(explanation, metric)
     try:
+        if topic_series.is_all_topics(metric):
+            # Every topic's number moves with who is asking as well as with
+            # how the agent answers: split by the lens's topics, as Explore's
+            # "What moved" does.
+            from tracer.services.why import topic_mix
+
+            mixed: dict = topic_mix.split(explanation.project, topic, before, after)
+            return mixed
         found = topic_compare.auto_split(
             explanation.project, topic, before, after, frozenset(skip)
         )
@@ -1062,6 +1070,44 @@ def _topic_split(explanation, metric, change, onset, bucket) -> dict:
         if not _unavailable(exc):
             raise
         return {**empty, "reason": UNAVAILABLE}
+
+
+# A topic step of a users verdict links to that topic's own explanation of
+# the same measure from this long before at most.
+LINKED_SINCE = timedelta(days=30)
+
+
+def _link_topic_steps(explanation: WhyExplanation, waterfall: list[dict]) -> None:
+    """Gives each topic step of a split by kind of request the newest saved
+    explanation of that topic's same measure (``explanation_id``), so the
+    rest of the change opens its own explanation. One read for every step."""
+    wanted = {
+        str(step["topic_id"])
+        for step in waterfall
+        if step.get("kind") == "step" and step.get("topic_id")
+    }
+    if not wanted:
+        return
+    measure = str((explanation.request.get("metric") or {}).get("id") or "")
+    since = (explanation.created_at or timezone.now()) - LINKED_SINCE
+    rows = (
+        WhyExplanation.no_workspace_objects.filter(
+            project_id=explanation.project_id,
+            status=COMPLETED,
+            created_at__gte=since,
+            request__metric__id=measure,
+            request__metric__topic_id__in=sorted(wanted),
+        )
+        .exclude(pk=explanation.pk)
+        .order_by("-created_at")
+        .values_list("id", "request__metric__topic_id")[: 4 * len(wanted)]
+    )
+    linked: dict[str, str] = {}
+    for found, topic_id in rows:
+        linked.setdefault(str(topic_id), str(found))
+    for step in waterfall:
+        if step.get("kind") == "step" and step.get("topic_id"):
+            step["explanation_id"] = linked.get(str(step["topic_id"]))
 
 
 def decide(explanation_id: str) -> None:
@@ -1084,6 +1130,10 @@ def decide(explanation_id: str) -> None:
     eval_config_id = str(metric["id"]) if is_eval else ""
     if is_topic and str(metric.get("id") or "").startswith(EVAL_MEASURE):
         eval_config_id = str(metric["id"]).removeprefix(EVAL_MEASURE)
+    # A number over every topic, split by kind of request (``topic_mix``).
+    mix = None
+    if is_topic and topic_series.is_all_topics(metric):
+        mix = (result.get("decompose") or {}).get("mix")
     found = explain.explain(
         _change_back(result.get("change") or {}),
         result.get("lanes") or [],
@@ -1098,7 +1148,10 @@ def decide(explanation_id: str) -> None:
         # The groups' levels read in the series' unit ("56%"), as the page
         # writes them.
         unit=str(kept.get("unit") or ""),
+        mix=mix,
     )
+    if found["verdict"]["kind"] == explain.MIX:
+        _link_topic_steps(explanation, found["waterfall"])
     compare = explanation.request.get("compare")
     if compare:
         change = result.get("change") or {}

@@ -1377,6 +1377,15 @@ class WhyExplanationMetricSerializer(WhyMetricSerializer):
             if any(key in data for key in ("topic_id", "run_id", "lens")):
                 raise serializers.ValidationError("Choose a topic measure first.")
             return super().validate(data)
+        # A lens with no topic asks about every topic of it (All topics).
+        every = not data.get("topic_id") and not data.get("run_id")
+        if every and data.get("lens") and data.get("id"):
+            if any(key in data for key in ASK_FIELDS):
+                raise serializers.ValidationError(
+                    "A topic cannot use Ask answer fields."
+                )
+            data.pop("topic_id", None)
+            return data
         if not data.get("topic_id") or not data.get("id"):
             raise serializers.ValidationError("A topic and measure are required.")
         if any(key in data for key in ASK_FIELDS):
