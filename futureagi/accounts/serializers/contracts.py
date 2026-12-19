@@ -361,6 +361,10 @@ class AdditionalOrganizationCreateResponseSerializer(serializers.Serializer):
     result = AdditionalOrganizationCreateResultSerializer()
 
 
+class AWSOnboardingExchangeResponseSerializer(serializers.Serializer):
+    onboarding_attempt = serializers.CharField()
+
+
 class AWSMarketplaceSignupResultSerializer(serializers.Serializer):
     message = serializers.CharField()
     user_email = IDNAEmailField()
@@ -491,6 +495,10 @@ class AWSMarketplaceTokenFormSerializer(serializers.Serializer):
     x_amzn_marketplace_token = serializers.CharField()
     x_amzn_marketplace_product_id = serializers.CharField(required=False)
     x_amzn_marketplace_agreement_id = serializers.CharField(required=False)
+
+
+class AWSOnboardingExchangeRequestSerializer(serializers.Serializer):
+    code = serializers.CharField()
 
 
 class AWSMarketplaceSignupRequestSerializer(serializers.Serializer):

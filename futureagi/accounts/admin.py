@@ -24,6 +24,7 @@ from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.service_grant import ServiceGrant
 from accounts.models.user import DEACTIVATION_SOURCE_STAFF
 from accounts.models.workspace import Workspace, WorkspaceMembership
+from accounts.services.hard_erase_admin import HardEraseAdminMixin
 from accounts.services.sos_service import build_sos_handoff_url
 from tfc.constants.levels import Level
 
@@ -128,7 +129,7 @@ class CustomUserAdminChangeForm(UserChangeForm):
 
 
 @admin.register(Organization)
-class OrganizationAdmin(admin.ModelAdmin):
+class OrganizationAdmin(HardEraseAdminMixin, admin.ModelAdmin):
     list_display = [
         "name",
         "display_name",
@@ -166,7 +167,7 @@ class OrganizationAdmin(admin.ModelAdmin):
 
 
 @admin.register(User)
-class CustomUserAdmin(UserAdmin):
+class CustomUserAdmin(HardEraseAdminMixin, UserAdmin):
     form = CustomUserAdminChangeForm
     list_display = [
         "email",
