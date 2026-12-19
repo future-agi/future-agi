@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 import json
 import re
 import traceback
@@ -526,12 +527,23 @@ class AgentLoop:
         self._confirmed_destructive_calls = set()
         if pending_confirmations:
             if _classify_confirmation_reply(user_message) == "confirm":
-                self._confirmed_destructive_calls = {
-                    (item["tool_name"], item["args_canonical"])
-                    for item in pending_confirmations
-                    if isinstance(item.get("tool_name"), str)
-                    and isinstance(item.get("args_canonical"), str)
-                }
+                confirmed: set[tuple[str, str]] = set()
+                for item in pending_confirmations:
+                    tool_name = item.get("tool_name")
+                    if not isinstance(tool_name, str):
+                        continue
+                    if isinstance(item.get("args_digest"), str):
+                        confirmed.add((tool_name, item["args_digest"]))
+                    elif isinstance(item.get("args_canonical"), str):
+                        confirmed.add(
+                            (
+                                tool_name,
+                                hashlib.sha256(
+                                    item["args_canonical"].encode("utf-8")
+                                ).hexdigest(),
+                            )
+                        )
+                self._confirmed_destructive_calls = confirmed
             await self._write_pending_destructive_confirmations([])
 
         # 0. Cluster-RCA delegation. When the cluster-rca skill is active on the
@@ -1284,16 +1296,20 @@ class AgentLoop:
                 ):
                     continue
                 canonical_args = _canonical_tool_args(exec_info["args"])
-                call_key = (exec_info["tool_name"], canonical_args)
+                args_digest = hashlib.sha256(canonical_args.encode("utf-8")).hexdigest()
+                call_key = (exec_info["tool_name"], args_digest)
                 if call_key in self._confirmed_destructive_calls:
                     self._confirmed_destructive_calls.discard(call_key)
                     continue
                 exec_info["requires_confirmation"] = True
+                safe_params = exec_info.get(
+                    "safe_params", redact_params(exec_info["args"])
+                )
                 suspended_destructive_calls.append(
                     {
                         "tool_name": exec_info["tool_name"],
-                        "args": exec_info["args"],
-                        "args_canonical": canonical_args,
+                        "args": safe_params,
+                        "args_digest": args_digest,
                     }
                 )
 
@@ -1590,7 +1606,7 @@ class AgentLoop:
 
             if suspended_destructive_calls:
                 proposals = "\n".join(
-                    f"- `{item['tool_name']}` with parameters `{item['args_canonical']}`"
+                    f"- `{item['tool_name']}` with parameters `{_canonical_tool_args(item['args'])}`"
                     for item in suspended_destructive_calls
                 )
                 confirmation_prompt = (

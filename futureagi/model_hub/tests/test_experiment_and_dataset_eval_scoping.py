@@ -179,8 +179,11 @@ def test_add_user_eval_save_as_template_does_not_create_template_on_mapping_refu
         mock_tpl_qs.return_value.filter.return_value.first.return_value = (
             source_template
         )
+        mock_eval_template_cls.objects.filter.return_value.exists.return_value = False
+        mock_eval_template_cls.no_workspace_objects.filter.return_value.exists.return_value = False
 
         response = AddUserEvalView().post(request, dataset_id)
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert "Missing required mapping keys" in str(response.data)
     mock_eval_template_cls.assert_not_called()

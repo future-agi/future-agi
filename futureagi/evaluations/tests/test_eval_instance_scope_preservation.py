@@ -18,7 +18,7 @@ def test_agent_evaluator_function_eval_config_cannot_override_run_scope():
     nested_cfg = {
         "organization_id": "other-org",
         "workspace_id": "other-ws",
-        "user_id": "forged-user",
+        "user_id": "other-user",
         "extra_param": "kept",
     }
     template = SimpleNamespace(
@@ -72,12 +72,12 @@ def test_agent_evaluator_function_eval_config_cannot_override_run_scope():
     assert nested_cfg["workspace_id"] == "other-ws"
 
 
-def test_custom_prompt_evaluator_function_eval_config_strips_injected_tenant_scope():
-    """A Turing CustomPromptEvaluator with function_eval config strips injected org/workspace."""
+def test_custom_prompt_evaluator_function_eval_config_strips_template_tenant_scope():
+    """A Turing CustomPromptEvaluator with function_eval config strips template org/workspace."""
     nested_cfg = {
         "organization_id": "other-org",
         "workspace_id": "other-ws",
-        "user_id": "forged-user",
+        "user_id": "other-user",
         "rule_prompt": "check",
     }
     template = SimpleNamespace(
