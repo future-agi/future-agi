@@ -143048,7 +143048,7 @@
         "/tracer/topics/dashboard-widget/": {
             "post": {
                 "operationId": "tracer_topics_dashboard-widget_create",
-                "description": "Adds a Topics view to the Weekly AI review dashboard. No dashboard\nwidget can show one yet, so it answers 409 widget_unsupported.",
+                "description": "Adds a Topics view to the workspace's Weekly AI review dashboard,\nmade the first time: All projects, or a project's map or Explore\nview. Answers the dashboard and the widget added.",
                 "parameters": [
                     {
                         "name": "data",
@@ -145489,6 +145489,24 @@
                         "required": false,
                         "type": "string",
                         "maxLength": 128
+                    },
+                    {
+                        "name": "lens",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "maxLength": 64
+                    },
+                    {
+                        "name": "part",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "all",
+                            "head"
+                        ],
+                        "default": "all"
                     }
                 ],
                 "responses": {
@@ -145604,6 +145622,24 @@
                         "required": false,
                         "type": "string",
                         "maxLength": 128
+                    },
+                    {
+                        "name": "lens",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "maxLength": 64
+                    },
+                    {
+                        "name": "part",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "all",
+                            "head"
+                        ],
+                        "default": "all"
                     },
                     {
                         "name": "property",
@@ -153371,6 +153407,84 @@
                         }
                     },
                     "402": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "tracer"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/tracer/why/rescore/": {
+            "post": {
+                "operationId": "tracer_why_rescore_create",
+                "description": "Estimate a re-score (409 ``confirm_required`` with the quote), or\nstart it once the quote's rows are confirmed (201). Signed-in\nsessions only.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/WhyRescoreRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/WhyRescoreResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/WhyRescoreConfirmResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "429": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "400": {
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/ApiErrorResponse"
@@ -356363,6 +356477,16 @@
                     "title": "Problem",
                     "type": "string",
                     "maxLength": 100
+                },
+                "track": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "maxLength": 60,
+                        "minLength": 1
+                    },
+                    "maxItems": 2,
+                    "minItems": 2
                 }
             },
             "x-nullable": true
@@ -365965,7 +366089,8 @@
                         "measure_above",
                         "volume_jump",
                         "new_topic",
-                        "measure_drop_points"
+                        "measure_drop_points",
+                        "volume_below"
                     ]
                 },
                 "measure": {
@@ -366080,7 +366205,8 @@
                         "measure_above",
                         "volume_jump",
                         "new_topic",
-                        "measure_drop_points"
+                        "measure_drop_points",
+                        "volume_below"
                     ]
                 },
                 "measure": {
@@ -366180,7 +366306,8 @@
                         "measure_above",
                         "volume_jump",
                         "new_topic",
-                        "measure_drop_points"
+                        "measure_drop_points",
+                        "volume_below"
                     ]
                 }
             }
@@ -367987,6 +368114,25 @@
                 }
             }
         },
+        "TopicHiddenItem": {
+            "required": [
+                "id",
+                "name"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
         "TopicEdits": {
             "required": [
                 "version",
@@ -368002,6 +368148,12 @@
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/TopicEditItem"
+                    }
+                },
+                "hidden": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/TopicHiddenItem"
                     }
                 }
             }
@@ -368162,6 +368314,12 @@
                     "type": "string",
                     "format": "uuid",
                     "x-nullable": true
+                },
+                "map_end": {
+                    "title": "Map end",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
                 }
             }
         },
@@ -368223,6 +368381,11 @@
                 },
                 "undo": {
                     "$ref": "#/definitions/TopicEditUndoRef"
+                },
+                "moved": {
+                    "title": "Moved",
+                    "type": "integer",
+                    "x-nullable": true
                 }
             }
         },
@@ -373145,6 +373308,10 @@
                 },
                 "first_finding": {
                     "$ref": "#/definitions/TopicFirstFinding"
+                },
+                "error_code": {
+                    "title": "Error code",
+                    "type": "string"
                 }
             }
         },
@@ -374081,6 +374248,75 @@
                 "top": {
                     "title": "Top",
                     "type": "boolean"
+                },
+                "distinct": {
+                    "title": "Distinct",
+                    "type": "integer",
+                    "x-nullable": true
+                }
+            }
+        },
+        "TopicGroupingPick": {
+            "required": [
+                "key",
+                "question",
+                "groups",
+                "source"
+            ],
+            "type": "object",
+            "properties": {
+                "key": {
+                    "title": "Key",
+                    "type": "string"
+                },
+                "question": {
+                    "title": "Question",
+                    "type": "string"
+                },
+                "groups": {
+                    "title": "Groups",
+                    "type": "integer"
+                },
+                "source": {
+                    "title": "Source",
+                    "type": "string",
+                    "enum": [
+                        "readings",
+                        "preview"
+                    ]
+                }
+            }
+        },
+        "TopicAttributeKey": {
+            "required": [
+                "key",
+                "value_type",
+                "distinct",
+                "units"
+            ],
+            "type": "object",
+            "properties": {
+                "key": {
+                    "title": "Key",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "value_type": {
+                    "title": "Value type",
+                    "type": "string",
+                    "enum": [
+                        "string",
+                        "number",
+                        "bool"
+                    ]
+                },
+                "distinct": {
+                    "title": "Distinct",
+                    "type": "integer"
+                },
+                "units": {
+                    "title": "Units",
+                    "type": "integer"
                 }
             }
         },
@@ -374094,6 +374330,18 @@
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/SplitTopicSplitSuggestion"
+                    }
+                },
+                "groupings": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/TopicGroupingPick"
+                    }
+                },
+                "attributes": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/TopicAttributeKey"
                     }
                 }
             }
@@ -375748,6 +375996,10 @@
                 },
                 "route": {
                     "$ref": "#/definitions/TopicRoute"
+                },
+                "partial": {
+                    "title": "Partial",
+                    "type": "boolean"
                 }
             }
         },
@@ -376033,6 +376285,10 @@
                 },
                 "moved_out": {
                     "title": "Moved out",
+                    "type": "boolean"
+                },
+                "tool_failed": {
+                    "title": "Tool failed",
                     "type": "boolean"
                 }
             }
@@ -385403,7 +385659,8 @@
                     "type": "string",
                     "enum": [
                         "prompt",
-                        "model"
+                        "model",
+                        "release"
                     ]
                 },
                 "value": {
@@ -385656,7 +385913,8 @@
                     "type": "string",
                     "enum": [
                         "prompt",
-                        "model"
+                        "model",
+                        "release"
                     ]
                 },
                 "columns": {
@@ -385681,7 +385939,8 @@
                     "type": "string",
                     "enum": [
                         "prompt",
-                        "model"
+                        "model",
+                        "release"
                     ]
                 },
                 "with_dist": {
@@ -385793,6 +386052,52 @@
                 }
             }
         },
+        "WhyDecomposeMetric": {
+            "required": [
+                "type"
+            ],
+            "type": "object",
+            "properties": {
+                "type": {
+                    "title": "Type",
+                    "type": "string",
+                    "enum": [
+                        "system_metric",
+                        "eval_metric",
+                        "ask_answer",
+                        "topic_measure"
+                    ]
+                },
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "maxLength": 64,
+                    "minLength": 1
+                },
+                "task_id": {
+                    "title": "Task id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "config_id": {
+                    "title": "Config id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "label": {
+                    "title": "Label",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                },
+                "lens": {
+                    "title": "Lens",
+                    "type": "string",
+                    "maxLength": 64,
+                    "minLength": 1
+                }
+            }
+        },
         "WhyWindow": {
             "required": [
                 "start",
@@ -385860,7 +386165,7 @@
                     "format": "uuid"
                 },
                 "metric": {
-                    "$ref": "#/definitions/WhyMetric"
+                    "$ref": "#/definitions/WhyDecomposeMetric"
                 },
                 "before": {
                     "$ref": "#/definitions/WhyWindow"
@@ -386131,6 +386436,11 @@
                 },
                 "traces": {
                     "$ref": "#/definitions/WhyDecomposeTraces"
+                },
+                "mix": {
+                    "title": "Mix",
+                    "type": "object",
+                    "x-nullable": true
                 }
             }
         },
@@ -387019,6 +387329,11 @@
                 },
                 "prompt_restore": {
                     "$ref": "#/definitions/WhyPromptRestore"
+                },
+                "rescore": {
+                    "title": "Rescore",
+                    "type": "object",
+                    "x-nullable": true
                 }
             }
         },
@@ -387619,6 +387934,118 @@
                 },
                 "result": {
                     "$ref": "#/definitions/WhyReplayUnavailable"
+                },
+                "message": {
+                    "title": "Message",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "error": {
+                    "title": "Error",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "attr": {
+                    "title": "Attr",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "details": {
+                    "title": "Details",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "array",
+                        "items": {
+                            "type": "string",
+                            "minLength": 1
+                        }
+                    }
+                }
+            }
+        },
+        "WhyRescoreRequest": {
+            "required": [
+                "explanation_id"
+            ],
+            "type": "object",
+            "properties": {
+                "explanation_id": {
+                    "title": "Explanation id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "confirmed_rows": {
+                    "title": "Confirmed rows",
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "confirm": {
+                    "title": "Confirm",
+                    "type": "boolean",
+                    "default": false
+                }
+            }
+        },
+        "WhyRescoreResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "title": "Result",
+                    "type": "object"
+                }
+            }
+        },
+        "WhyRescoreConfirmResponse": {
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": false
+                },
+                "type": {
+                    "title": "Type",
+                    "type": "string",
+                    "enum": [
+                        "validation_error",
+                        "authentication_error",
+                        "payment_required",
+                        "entitlement_error",
+                        "permission_error",
+                        "not_found",
+                        "conflict",
+                        "client_error",
+                        "rate_limit",
+                        "server_error",
+                        "service_unavailable",
+                        "timeout",
+                        "api_error"
+                    ],
+                    "x-nullable": true
+                },
+                "code": {
+                    "title": "Code",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "detail": {
+                    "title": "Detail",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "result": {
+                    "title": "Result",
+                    "description": "The estimate to confirm, or the refusal's message.",
+                    "type": "object",
+                    "x-nullable": true
                 },
                 "message": {
                     "title": "Message",

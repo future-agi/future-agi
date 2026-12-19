@@ -3132,6 +3132,9 @@ import type {
   WhyMarkerResponseApi,
   WhyReplayRequestApi,
   WhyReplayUnavailableResponseApi,
+  WhyRescoreConfirmResponseApi,
+  WhyRescoreRequestApi,
+  WhyRescoreResponseApi,
   WhyRevertEvalRequestApi,
   WhyRevertEvalResponseApi,
   WhySeriesRequestApi,
@@ -159221,8 +159224,9 @@ export const getTracerTopicsDashboardWidgetCreateUrl = () => {
 };
 
 /**
- * Adds a Topics view to the Weekly AI review dashboard. No dashboard
-widget can show one yet, so it answers 409 widget_unsupported.
+ * Adds a Topics view to the workspace's Weekly AI review dashboard,
+made the first time: All projects, or a project's map or Explore
+view. Answers the dashboard and the widget added.
  */
 export const tracerTopicsDashboardWidgetCreate = async (
   topicsDashboardWidgetRequestApi: TopicsDashboardWidgetRequestApi,
@@ -169981,6 +169985,99 @@ export const tracerWhyReplayCreate = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(whyReplayRequestApi),
+    },
+  );
+};
+
+export type tracerWhyRescoreCreateResponse201 = {
+  data: WhyRescoreResponseApi;
+  status: 201;
+};
+
+export type tracerWhyRescoreCreateResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type tracerWhyRescoreCreateResponse402 = {
+  data: ApiErrorResponseApi;
+  status: 402;
+};
+
+export type tracerWhyRescoreCreateResponse403 = {
+  data: ApiErrorResponseApi;
+  status: 403;
+};
+
+export type tracerWhyRescoreCreateResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type tracerWhyRescoreCreateResponse409 = {
+  data: WhyRescoreConfirmResponseApi;
+  status: 409;
+};
+
+export type tracerWhyRescoreCreateResponse429 = {
+  data: ApiErrorResponseApi;
+  status: 429;
+};
+
+export type tracerWhyRescoreCreateResponse503 = {
+  data: ApiErrorResponseApi;
+  status: 503;
+};
+
+export type tracerWhyRescoreCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<
+    HTTPStatusCodes,
+    201 | 400 | 402 | 403 | 404 | 409 | 429 | 503
+  >;
+};
+
+export type tracerWhyRescoreCreateResponseSuccess =
+  tracerWhyRescoreCreateResponse201 & {
+    headers: ApiResponseHeaders;
+  };
+export type tracerWhyRescoreCreateResponseError = (
+  | tracerWhyRescoreCreateResponse400
+  | tracerWhyRescoreCreateResponse402
+  | tracerWhyRescoreCreateResponse403
+  | tracerWhyRescoreCreateResponse404
+  | tracerWhyRescoreCreateResponse409
+  | tracerWhyRescoreCreateResponse429
+  | tracerWhyRescoreCreateResponse503
+  | tracerWhyRescoreCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type tracerWhyRescoreCreateResponse =
+  | tracerWhyRescoreCreateResponseSuccess
+  | tracerWhyRescoreCreateResponseError;
+
+export const getTracerWhyRescoreCreateUrl = () => {
+  return `/tracer/why/rescore/`;
+};
+
+/**
+ * Estimate a re-score (409 ``confirm_required`` with the quote), or
+start it once the quote's rows are confirmed (201). Signed-in
+sessions only.
+ */
+export const tracerWhyRescoreCreate = async (
+  whyRescoreRequestApi: WhyRescoreRequestApi,
+  options?: RequestInit,
+): Promise<tracerWhyRescoreCreateResponse> => {
+  return apiMutator<tracerWhyRescoreCreateResponse>(
+    getTracerWhyRescoreCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(whyRescoreRequestApi),
     },
   );
 };

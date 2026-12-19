@@ -3,9 +3,9 @@
   "summary": {
     "mutation_endpoints_without_body_schema": 0,
     "operations_without_response_schema": 0,
-    "broad_success_response_schemas": 0,
+    "broad_success_response_schemas": 1,
     "operations_without_error_response_schema": 0,
-    "broad_error_response_schemas": 0
+    "broad_error_response_schemas": 1
   },
   "by_group": {
     "accounts": {
@@ -130,9 +130,9 @@
     "tracer": {
       "mutation_endpoints_without_body_schema": 0,
       "operations_without_response_schema": 0,
-      "broad_success_response_schemas": 0,
+      "broad_success_response_schemas": 1,
       "operations_without_error_response_schema": 0,
-      "broad_error_response_schemas": 0
+      "broad_error_response_schemas": 1
     },
     "usage": {
       "mutation_endpoints_without_body_schema": 0,
@@ -165,5 +165,18 @@
   },
   "mutation_endpoints_without_body_schema": [],
   "operations_without_response_schema": [],
-  "broad_success_response_schemas": []
+  "broad_success_response_schemas": [
+    {
+      "group": "tracer",
+      "method": "POST",
+      "path": "/tracer/why/rescore/",
+      "operation_id": "tracer_why_rescore_create",
+      "tags": [
+        "tracer"
+      ],
+      "status_code": "201",
+      "schema": "WhyRescoreResponse",
+      "reason": "WhyRescoreResponse.result is an unshaped object"
+    }
+  ]
 }

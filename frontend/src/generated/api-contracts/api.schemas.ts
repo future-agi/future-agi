@@ -73286,6 +73286,11 @@ export interface InstantEvalOriginApi {
   check?: InstantEvalOriginApiCheck;
   /** @maxLength 100 */
   problem?: string;
+  /**
+   * @minItems 2
+   * @maxItems 2
+   */
+  track?: string[];
 }
 
 export interface InstantEvalStartRequestApi {
@@ -77568,6 +77573,7 @@ export const TopicAlertRowApiKind = {
   volume_jump: "volume_jump",
   new_topic: "new_topic",
   measure_drop_points: "measure_drop_points",
+  volume_below: "volume_below",
 } as const;
 
 export type TopicAlertRowApiStatus =
@@ -77626,6 +77632,7 @@ export const TopicAlertCreateRequestApiKind = {
   volume_jump: "volume_jump",
   new_topic: "new_topic",
   measure_drop_points: "measure_drop_points",
+  volume_below: "volume_below",
 } as const;
 
 export interface TopicAlertCreateRequestApi {
@@ -77668,6 +77675,7 @@ export const TopicAlertUpdateRequestApiKind = {
   volume_jump: "volume_jump",
   new_topic: "new_topic",
   measure_drop_points: "measure_drop_points",
+  volume_below: "volume_below",
 } as const;
 
 export interface TopicAlertUpdateRequestApi {
@@ -78420,9 +78428,16 @@ export interface TopicEditItemApi {
   taxonomy_version: number;
 }
 
+export interface TopicHiddenItemApi {
+  id: string;
+  /** @minLength 1 */
+  name: string;
+}
+
 export interface TopicEditsApi {
   version: number;
   edits: TopicEditItemApi[];
+  hidden?: TopicHiddenItemApi[];
 }
 
 export interface TopicEditsResponseApi {
@@ -78484,6 +78499,7 @@ export interface TopicEditV2RequestApi {
   /** @maxItems 200 */
   order?: string[];
   edit_id?: string;
+  map_end?: string;
 }
 
 export type TopicEditV2ResultApiResort =
@@ -78512,6 +78528,7 @@ export interface TopicEditV2ResultApi {
   resort: TopicEditV2ResultApiResort;
   topic_ids: string[];
   undo: TopicEditUndoRefApi;
+  moved?: number;
 }
 
 export interface TopicEditV2ResponseApi {
@@ -80222,6 +80239,7 @@ export interface TopicSetupPreviewV2Api {
   kind: TopicSetupPreviewV2ApiKind;
   daily: TopicDailyCountApi[];
   first_finding: TopicFirstFindingApi;
+  error_code?: string;
 }
 
 export interface TopicSetupPreviewV2ResponseApi {
@@ -80611,10 +80629,45 @@ export interface SplitTopicSplitSuggestionApi {
   topic_id: string;
   why: string;
   top: boolean;
+  distinct?: number;
+}
+
+export type TopicGroupingPickApiSource =
+  (typeof TopicGroupingPickApiSource)[keyof typeof TopicGroupingPickApiSource];
+
+export const TopicGroupingPickApiSource = {
+  readings: "readings",
+  preview: "preview",
+} as const;
+
+export interface TopicGroupingPickApi {
+  key: string;
+  question: string;
+  groups: number;
+  source: TopicGroupingPickApiSource;
+}
+
+export type TopicAttributeKeyApiValueType =
+  (typeof TopicAttributeKeyApiValueType)[keyof typeof TopicAttributeKeyApiValueType];
+
+export const TopicAttributeKeyApiValueType = {
+  string: "string",
+  number: "number",
+  bool: "bool",
+} as const;
+
+export interface TopicAttributeKeyApi {
+  /** @minLength 1 */
+  key: string;
+  value_type: TopicAttributeKeyApiValueType;
+  distinct: number;
+  units: number;
 }
 
 export interface SplitTopicSplitSuggestResultApi {
   suggested: SplitTopicSplitSuggestionApi[];
+  groupings?: TopicGroupingPickApi[];
+  attributes?: TopicAttributeKeyApi[];
 }
 
 export interface SplitTopicSplitSuggestResponseApi {
@@ -81198,6 +81251,7 @@ export interface TopicDetailResultApi {
   count_goal?: TopicCountGoalApi;
   errors?: number;
   route?: TopicRouteApi;
+  partial?: boolean;
 }
 
 export interface TopicDetailResponseApi {
@@ -81291,6 +81345,7 @@ export interface TopicExampleCardApi {
   broke_turn: number;
   summary: string;
   moved_out: boolean;
+  tool_failed?: boolean;
 }
 
 export interface TopicSessionsDayApi {
@@ -85364,6 +85419,7 @@ export type WhyCandidateApiKind =
 export const WhyCandidateApiKind = {
   prompt: "prompt",
   model: "model",
+  release: "release",
 } as const;
 
 export interface WhyCandidateApi {
@@ -85437,6 +85493,7 @@ export type WhyInteractionGridApiBy =
 export const WhyInteractionGridApiBy = {
   prompt: "prompt",
   model: "model",
+  release: "release",
 } as const;
 
 export interface WhyGridCellApi {
@@ -85465,6 +85522,7 @@ export type WhySidesApiBy = (typeof WhySidesApiBy)[keyof typeof WhySidesApiBy];
 export const WhySidesApiBy = {
   prompt: "prompt",
   model: "model",
+  release: "release",
 } as const;
 
 export type WhySidesApiWithDist = { [key: string]: number };
@@ -85501,6 +85559,37 @@ export interface WhyCompareResponseApi {
   result: WhyCompareResultApi;
 }
 
+export type WhyDecomposeMetricApiType =
+  (typeof WhyDecomposeMetricApiType)[keyof typeof WhyDecomposeMetricApiType];
+
+export const WhyDecomposeMetricApiType = {
+  system_metric: "system_metric",
+  eval_metric: "eval_metric",
+  ask_answer: "ask_answer",
+  topic_measure: "topic_measure",
+} as const;
+
+export interface WhyDecomposeMetricApi {
+  type: WhyDecomposeMetricApiType;
+  /**
+   * @minLength 1
+   * @maxLength 64
+   */
+  id?: string;
+  task_id?: string;
+  config_id?: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  label?: string;
+  /**
+   * @minLength 1
+   * @maxLength 64
+   */
+  lens?: string;
+}
+
 export interface WhyWindowApi {
   start: string;
   end: string;
@@ -85533,7 +85622,7 @@ export interface WhyDecomposeCandidateApi {
 
 export interface WhyDecomposeRequestApi {
   project_id: string;
-  metric: WhyMetricApi;
+  metric: WhyDecomposeMetricApi;
   before: WhyWindowApi;
   after: WhyWindowApi;
   /**
@@ -85593,6 +85682,8 @@ export interface WhyDecomposeTracesApi {
   after: number;
 }
 
+export type WhyDecomposeResultApiMix = { [key: string]: unknown };
+
 export interface WhyDecomposeResultApi {
   /** @minLength 1 */
   unit: string;
@@ -85612,6 +85703,7 @@ export interface WhyDecomposeResultApi {
   segments: WhyDecomposeSegmentApi[];
   factors: WhyCostFactorsApi;
   traces: WhyDecomposeTracesApi;
+  mix?: WhyDecomposeResultApiMix;
 }
 
 export interface WhyDecomposeResponseApi {
@@ -85995,6 +86087,8 @@ export type WhyExplanationDetailApiChangeContextItem = {
   [key: string]: unknown;
 };
 
+export type WhyExplanationDetailApiRescore = { [key: string]: unknown };
+
 export interface WhyExplanationDetailApi {
   id: string;
   project_id: string;
@@ -86024,6 +86118,7 @@ export interface WhyExplanationDetailApi {
   recovery_evidence?: WhyExplanationDetailApiRecoveryEvidence;
   change_context?: WhyExplanationDetailApiChangeContextItem[];
   prompt_restore?: WhyPromptRestoreApi;
+  rescore?: WhyExplanationDetailApiRescore;
 }
 
 export interface WhyExplanationDetailResponseApi {
@@ -86302,6 +86397,59 @@ export interface WhyReplayUnavailableResponseApi {
   error?: string;
   attr?: string;
   details?: WhyReplayUnavailableResponseApiDetails;
+}
+
+export interface WhyRescoreRequestApi {
+  explanation_id: string;
+  /** @minimum 1 */
+  confirmed_rows?: number;
+  confirm?: boolean;
+}
+
+export type WhyRescoreResponseApiResult = { [key: string]: unknown };
+
+export interface WhyRescoreResponseApi {
+  status?: boolean;
+  result: WhyRescoreResponseApiResult;
+}
+
+export type WhyRescoreConfirmResponseApiType =
+  (typeof WhyRescoreConfirmResponseApiType)[keyof typeof WhyRescoreConfirmResponseApiType];
+
+export const WhyRescoreConfirmResponseApiType = {
+  validation_error: "validation_error",
+  authentication_error: "authentication_error",
+  payment_required: "payment_required",
+  entitlement_error: "entitlement_error",
+  permission_error: "permission_error",
+  not_found: "not_found",
+  conflict: "conflict",
+  client_error: "client_error",
+  rate_limit: "rate_limit",
+  server_error: "server_error",
+  service_unavailable: "service_unavailable",
+  timeout: "timeout",
+  api_error: "api_error",
+} as const;
+
+/**
+ * The estimate to confirm, or the refusal's message.
+ */
+export type WhyRescoreConfirmResponseApiResult = { [key: string]: unknown };
+
+export type WhyRescoreConfirmResponseApiDetails = { [key: string]: string[] };
+
+export interface WhyRescoreConfirmResponseApi {
+  status?: boolean;
+  type?: WhyRescoreConfirmResponseApiType;
+  code?: string;
+  detail?: string;
+  /** The estimate to confirm, or the refusal's message. */
+  result?: WhyRescoreConfirmResponseApiResult;
+  message?: string;
+  error?: string;
+  attr?: string;
+  details?: WhyRescoreConfirmResponseApiDetails;
 }
 
 export type WhySeriesRequestApiBucket =
@@ -99396,7 +99544,20 @@ export type TracerTopicsReadParams = {
    * @maxLength 128
    */
   measure?: string;
+  /**
+   * @maxLength 64
+   */
+  lens?: string;
+  part?: TracerTopicsReadPart;
 };
+
+export type TracerTopicsReadPart =
+  (typeof TracerTopicsReadPart)[keyof typeof TracerTopicsReadPart];
+
+export const TracerTopicsReadPart = {
+  all: "all",
+  head: "head",
+} as const;
 
 export type TracerTopicsConcentrationListParams = {
   project_id: string;
@@ -99415,9 +99576,22 @@ export type TracerTopicsConcentrationListParams = {
    * @maxLength 128
    */
   measure?: string;
+  /**
+   * @maxLength 64
+   */
+  lens?: string;
+  part?: TracerTopicsConcentrationListPart;
   property: string;
   kind?: TracerTopicsConcentrationListKind;
 };
+
+export type TracerTopicsConcentrationListPart =
+  (typeof TracerTopicsConcentrationListPart)[keyof typeof TracerTopicsConcentrationListPart];
+
+export const TracerTopicsConcentrationListPart = {
+  all: "all",
+  head: "head",
+} as const;
 
 export type TracerTopicsConcentrationListKind =
   (typeof TracerTopicsConcentrationListKind)[keyof typeof TracerTopicsConcentrationListKind];

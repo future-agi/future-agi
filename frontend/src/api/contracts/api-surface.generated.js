@@ -2511,6 +2511,7 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/tracer/why/markers/": ["get", "post"],
       "/tracer/why/markers/{marker_id}/": ["delete"],
       "/tracer/why/replay/": ["post"],
+      "/tracer/why/rescore/": ["post"],
       "/tracer/why/series/": ["post"],
     },
     usage: {
@@ -4988,6 +4989,7 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/tracer/why/markers/": ["get", "post"],
   "/tracer/why/markers/{marker_id}/": ["delete"],
   "/tracer/why/replay/": ["post"],
+  "/tracer/why/rescore/": ["post"],
   "/tracer/why/series/": ["post"],
   "/usage/admin/custom-plan/": ["get", "post", "put"],
   "/usage/admin/entitlements/": ["delete", "get", "post"],

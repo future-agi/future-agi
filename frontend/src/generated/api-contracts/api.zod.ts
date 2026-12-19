@@ -173796,6 +173796,11 @@ export const tracerInstantEvalStartCreateBodyOriginSplitLabelMax = 200;
 
 export const tracerInstantEvalStartCreateBodyOriginProblemMax = 100;
 
+export const tracerInstantEvalStartCreateBodyOriginTrackItemMax = 60;
+
+export const tracerInstantEvalStartCreateBodyOriginTrackMin = 2;
+export const tracerInstantEvalStartCreateBodyOriginTrackMax = 2;
+
 export const TracerInstantEvalStartCreateBody = zod.object({
   project_id: zod.guid(),
   unit: zod.enum(["traces", "spans", "sessions", "users"]),
@@ -173933,6 +173938,16 @@ export const TracerInstantEvalStartCreateBody = zod.object({
       problem: zod
         .string()
         .max(tracerInstantEvalStartCreateBodyOriginProblemMax)
+        .optional(),
+      track: zod
+        .array(
+          zod
+            .string()
+            .min(1)
+            .max(tracerInstantEvalStartCreateBodyOriginTrackItemMax),
+        )
+        .min(tracerInstantEvalStartCreateBodyOriginTrackMin)
+        .max(tracerInstantEvalStartCreateBodyOriginTrackMax)
         .optional(),
     })
     .optional(),
@@ -183713,6 +183728,7 @@ export const TracerTopicsAlertsListResponse = zod.object({
           "volume_jump",
           "new_topic",
           "measure_drop_points",
+          "volume_below",
         ]),
         measure: zod.string().min(1),
         threshold: zod.number(),
@@ -183762,6 +183778,7 @@ export const TracerTopicsAlertsCreateBody = zod.object({
     "volume_jump",
     "new_topic",
     "measure_drop_points",
+    "volume_below",
   ]),
   measure: zod
     .string()
@@ -183795,6 +183812,7 @@ export const TracerTopicsAlertsCreateResponse = zod.object({
         "volume_jump",
         "new_topic",
         "measure_drop_points",
+        "volume_below",
       ]),
       measure: zod.string().min(1),
       threshold: zod.number(),
@@ -183836,6 +183854,7 @@ export const TracerTopicsAlertsPartialUpdateBody = zod.object({
       "volume_jump",
       "new_topic",
       "measure_drop_points",
+      "volume_below",
     ])
     .optional(),
 });
@@ -183858,6 +183877,7 @@ export const TracerTopicsAlertsPartialUpdateResponse = zod.object({
         "volume_jump",
         "new_topic",
         "measure_drop_points",
+        "volume_below",
       ]),
       measure: zod.string().min(1),
       threshold: zod.number(),
@@ -184815,8 +184835,9 @@ export const TracerTopicsCrossCellCreateResponse = zod.object({
 });
 
 /**
- * Adds a Topics view to the Weekly AI review dashboard. No dashboard
-widget can show one yet, so it answers 409 widget_unsupported.
+ * Adds a Topics view to the workspace's Weekly AI review dashboard,
+made the first time: All projects, or a project's map or Explore
+view. Answers the dashboard and the widget added.
  */
 
 export const tracerTopicsDashboardWidgetCreateBodyViewRegExp = new RegExp(
@@ -184893,6 +184914,14 @@ export const TracerTopicsEditsListResponse = zod.object({
         taxonomy_version: zod.number(),
       }),
     ),
+    hidden: zod
+      .array(
+        zod.object({
+          id: zod.guid(),
+          name: zod.string().min(1),
+        }),
+      )
+      .optional(),
   }),
 });
 
@@ -185000,6 +185029,7 @@ export const TracerTopicsEditsCreateBody = zod.object({
     .max(tracerTopicsEditsCreateBodyOrderMax)
     .default(tracerTopicsEditsCreateBodyOrderDefault),
   edit_id: zod.guid().optional(),
+  map_end: zod.iso.datetime({ offset: true }).optional(),
 });
 
 export const tracerTopicsEditsCreateResponseStatusDefault = true;
@@ -185015,6 +185045,7 @@ export const TracerTopicsEditsCreateResponse = zod.object({
       op: zod.enum(["undo"]),
       edit_id: zod.guid(),
     }),
+    moved: zod.number().optional(),
   }),
 });
 
@@ -186775,6 +186806,7 @@ export const TracerTopicsSetupPreviewReadResponse = zod.object({
       share: zod.number(),
       text: zod.string().min(1),
     }),
+    error_code: zod.string().optional(),
   }),
 });
 
@@ -186955,8 +186987,29 @@ export const TracerTopicsSplitSuggestCreateResponse = zod.object({
         topic_id: zod.string().min(1),
         why: zod.string(),
         top: zod.boolean(),
+        distinct: zod.number().optional(),
       }),
     ),
+    groupings: zod
+      .array(
+        zod.object({
+          key: zod.string(),
+          question: zod.string(),
+          groups: zod.number(),
+          source: zod.enum(["readings", "preview"]),
+        }),
+      )
+      .optional(),
+    attributes: zod
+      .array(
+        zod.object({
+          key: zod.string().min(1),
+          value_type: zod.enum(["string", "number", "bool"]),
+          distinct: zod.number(),
+          units: zod.number(),
+        }),
+      )
+      .optional(),
   }),
 });
 
@@ -187360,6 +187413,10 @@ export const tracerTopicsReadQueryCompareRegExp = new RegExp(
 );
 export const tracerTopicsReadQueryMeasureMax = 128;
 
+export const tracerTopicsReadQueryLensMax = 64;
+
+export const tracerTopicsReadQueryPartDefault = `all`;
+
 export const TracerTopicsReadQueryParams = zod.object({
   project_id: zod.guid(),
   start: zod.iso.datetime({ offset: true }).optional(),
@@ -187371,6 +187428,8 @@ export const TracerTopicsReadQueryParams = zod.object({
     .regex(tracerTopicsReadQueryCompareRegExp)
     .default(tracerTopicsReadQueryCompareDefault),
   measure: zod.string().max(tracerTopicsReadQueryMeasureMax).optional(),
+  lens: zod.string().max(tracerTopicsReadQueryLensMax).optional(),
+  part: zod.enum(["all", "head"]).default(tracerTopicsReadQueryPartDefault),
 });
 
 export const tracerTopicsReadResponseStatusDefault = true;
@@ -187586,6 +187645,7 @@ export const TracerTopicsReadResponse = zod.object({
         guard: zod.number(),
       })
       .optional(),
+    partial: zod.boolean().optional(),
   }),
 });
 
@@ -187603,6 +187663,9 @@ export const tracerTopicsConcentrationListQueryCompareRegExp = new RegExp(
 );
 export const tracerTopicsConcentrationListQueryMeasureMax = 128;
 
+export const tracerTopicsConcentrationListQueryLensMax = 64;
+
+export const tracerTopicsConcentrationListQueryPartDefault = `all`;
 export const tracerTopicsConcentrationListQueryKindDefault = `measure`;
 
 export const TracerTopicsConcentrationListQueryParams = zod.object({
@@ -187619,6 +187682,10 @@ export const TracerTopicsConcentrationListQueryParams = zod.object({
     .string()
     .max(tracerTopicsConcentrationListQueryMeasureMax)
     .optional(),
+  lens: zod.string().max(tracerTopicsConcentrationListQueryLensMax).optional(),
+  part: zod
+    .enum(["all", "head"])
+    .default(tracerTopicsConcentrationListQueryPartDefault),
   property: zod.string(),
   kind: zod
     .enum(["measure", "incidence"])
@@ -187812,6 +187879,7 @@ export const TracerTopicsSessionsListResponse = zod.object({
         broke_turn: zod.number(),
         summary: zod.string(),
         moved_out: zod.boolean(),
+        tool_failed: zod.boolean().optional(),
       }),
     ),
     next_cursor: zod.string().min(1),
@@ -196634,7 +196702,7 @@ export const TracerWhyCompareCreateBody = zod.object({
   start: zod.iso.datetime({ offset: true }),
   end: zod.iso.datetime({ offset: true }),
   candidate: zod.object({
-    kind: zod.enum(["prompt", "model"]),
+    kind: zod.enum(["prompt", "model", "release"]),
     value: zod.string().min(1).max(tracerWhyCompareCreateBodyCandidateValueMax),
   }),
   balance_on: zod
@@ -196701,7 +196769,7 @@ export const TracerWhyCompareCreateResponse = zod.object({
     ),
     interaction_grid: zod.union([
       zod.object({
-        by: zod.enum(["prompt", "model"]),
+        by: zod.enum(["prompt", "model", "release"]),
         columns: zod.array(
           zod.object({
             level: zod.string().min(1),
@@ -196746,7 +196814,7 @@ export const TracerWhyCompareCreateResponse = zod.object({
     ]),
     sides: zod.union([
       zod.object({
-        by: zod.enum(["prompt", "model"]),
+        by: zod.enum(["prompt", "model", "release"]),
         with_dist: zod.record(zod.string(), zod.number()),
         without_dist: zod.record(zod.string(), zod.number()),
       }),
@@ -196775,6 +196843,8 @@ export const tracerWhyDecomposeCreateBodyMetricIdMax = 64;
 
 export const tracerWhyDecomposeCreateBodyMetricLabelMax = 255;
 
+export const tracerWhyDecomposeCreateBodyMetricLensMax = 64;
+
 export const tracerWhyDecomposeCreateBodySegmentKeyMax = 4101;
 
 export const tracerWhyDecomposeCreateBodyCandidateKeyMax = 4101;
@@ -196787,7 +196857,12 @@ export const tracerWhyDecomposeCreateBodyTopMax = 10;
 export const TracerWhyDecomposeCreateBody = zod.object({
   project_id: zod.guid(),
   metric: zod.object({
-    type: zod.enum(["system_metric", "eval_metric", "ask_answer"]),
+    type: zod.enum([
+      "system_metric",
+      "eval_metric",
+      "ask_answer",
+      "topic_measure",
+    ]),
     id: zod
       .string()
       .min(1)
@@ -196799,6 +196874,11 @@ export const TracerWhyDecomposeCreateBody = zod.object({
       .string()
       .min(1)
       .max(tracerWhyDecomposeCreateBodyMetricLabelMax)
+      .optional(),
+    lens: zod
+      .string()
+      .min(1)
+      .max(tracerWhyDecomposeCreateBodyMetricLensMax)
       .optional(),
   }),
   before: zod.object({
@@ -196902,6 +196982,7 @@ export const TracerWhyDecomposeCreateResponse = zod.object({
       before: zod.number(),
       after: zod.number(),
     }),
+    mix: zod.looseObject({}).optional(),
   }),
 });
 
@@ -197224,6 +197305,7 @@ export const TracerWhyExplanationsReadResponse = zod.object({
         }),
       })
       .optional(),
+    rescore: zod.looseObject({}).optional(),
   }),
 });
 
@@ -197517,6 +197599,20 @@ export const TracerWhyReplayCreateBody = zod.object({
     .min(tracerWhyReplayCreateBodySampleMin)
     .max(tracerWhyReplayCreateBodySampleMax)
     .default(tracerWhyReplayCreateBodySampleDefault),
+});
+
+/**
+ * Estimate a re-score (409 ``confirm_required`` with the quote), or
+start it once the quote's rows are confirmed (201). Signed-in
+sessions only.
+ */
+
+export const tracerWhyRescoreCreateBodyConfirmDefault = false;
+
+export const TracerWhyRescoreCreateBody = zod.object({
+  explanation_id: zod.guid(),
+  confirmed_rows: zod.number().min(1).optional(),
+  confirm: zod.boolean().default(tracerWhyRescoreCreateBodyConfirmDefault),
 });
 
 /**
