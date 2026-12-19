@@ -1,5 +1,6 @@
 # athina/evals/__init__.py
 from agentic_eval.core_evals.fi_evals.base_evaluator import BaseEvaluator
+from agentic_eval.core_evals.fi_evals.tool_call_error_recovery import ToolCallErrorRecovery
 from agentic_eval.core_evals.fi_evals.function.function_evaluator import (
     FunctionEvaluator,
 )
@@ -233,4 +234,5 @@ __all__ = [
     "IsRefusal",
     "LatencyCheck",
     "FleissKappa",
+    "ToolCallErrorRecovery",
 ]

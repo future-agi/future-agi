@@ -405,6 +405,8 @@ def test_trace_session_and_detail_token_parity(monkeypatch, shape, expected):
     trace = build_trace_context(
         SimpleNamespace(id="trace-1", project_id="project-1"), anchor_span_id="anchor"
     )
+    assert trace["span_evidence_available"] is True
+    assert trace["spans_truncated"] is False
     detail, graph = compute_trace_summary_and_graph(
         usage_tree([vars(span) for span in spans])
     )
@@ -426,6 +428,65 @@ def test_trace_session_and_detail_token_parity(monkeypatch, shape, expected):
     assert trace["span_id"] == "anchor"
     reader.list_by_trace.assert_called_once_with("trace-1", project_id="project-1")
 
+
+@pytest.mark.unit
+def test_trace_context_marks_inline_span_truncation(monkeypatch):
+    spans = [_span() for _ in range(201)]
+    reader = create_autospec(CHSpanReader, instance=True)
+    reader.__enter__.return_value = reader
+    reader.list_by_trace.return_value = spans
+    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: reader)
+
+    trace = build_trace_context(
+        SimpleNamespace(id="trace-1", project_id="project-1")
+    )
+
+    assert trace["span_evidence_available"] is True
+    assert trace["spans_truncated"] is True
+    assert len(trace["spans"]) == 200
+
+
+@pytest.mark.unit
+def test_trace_context_marks_failed_span_read_unavailable(monkeypatch):
+    reader = create_autospec(CHSpanReader, instance=True)
+    reader.__enter__.return_value = reader
+    reader.list_by_trace.side_effect = TimeoutError("synthetic timeout")
+    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: reader)
+
+    trace = build_trace_context(
+        SimpleNamespace(id="trace-1", project_id="project-1")
+    )
+
+    assert trace["span_evidence_available"] is False
+    assert trace["spans_truncated"] is False
+    assert trace["spans"] == []
+
+@pytest.mark.unit
+def test_trace_context_preserves_explicit_tool_retry_evidence(monkeypatch):
+    retry_span = _span(
+        id="retry-span",
+        observation_type="tool",
+        attrs_string={
+            "fi.tool.retry_of": "previous-span",
+            "tool.name": "search",
+            "gen_ai.tool.call.id": "call-123",
+            "tool.arguments": "must-not-be-included",
+        },
+    )
+    reader = create_autospec(CHSpanReader, instance=True)
+    reader.__enter__.return_value = reader
+    reader.list_by_trace.return_value = [retry_span]
+    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: reader)
+
+    trace = build_trace_context(
+        SimpleNamespace(id="trace-1", project_id="project-1")
+    )
+
+    evidence = trace["spans"][0]["tool_call_evidence"]
+    assert evidence["fi.tool.retry_of"] == "previous-span"
+    assert evidence["tool.name"] == "search"
+    assert evidence["gen_ai.tool.call.id"] == "call-123"
+    assert "tool.arguments" not in evidence
 
 @pytest.mark.unit
 def test_context_page_limits_do_not_limit_cost_coverage(monkeypatch):

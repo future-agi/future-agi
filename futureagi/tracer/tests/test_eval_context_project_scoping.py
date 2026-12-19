@@ -165,3 +165,40 @@ def test_session_context_raises_a_refused_span_read_instead_of_none(
 
     assert captured.value is refusal
     assert reader.session_span_call == ("session-1", "project-1")
+def test_trace_context_marks_failed_tool_evidence_unavailable(monkeypatch):
+    from tracer.services.clickhouse.v2 import span_reader
+    from tracer.services.clickhouse.query_builders import trace_usage
+
+    span = SimpleNamespace(
+        id="span-1",
+        name="tool",
+        observation_type="tool",
+        status="ERROR",
+        parent_span_id=None,
+        attrs_string={},
+        attrs_number={},
+        attrs_bool={},
+        attributes_extra={},
+        total_tokens=0,
+        latency_ms=0,
+    )
+
+    reader = _ContextReader()
+    reader.list_by_trace = lambda trace_id, project_id=None: [span]
+
+    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: reader)
+    monkeypatch.setattr(
+        trace_usage, "repeated_usage_summary_ids", lambda _spans: set()
+    )
+
+    def _raise_on_merge(*_args, **_kwargs):
+        raise ValueError("malformed span attributes")
+
+    monkeypatch.setattr(span_reader, "merge_span_attributes", _raise_on_merge)
+
+    context = build_trace_context(
+        SimpleNamespace(id="trace-1", project_id="project-1", created_at=None)
+    )
+
+    assert context["span_evidence_available"] is False
+    assert context["spans"][0]["tool_call_evidence"] == {}

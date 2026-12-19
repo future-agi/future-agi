@@ -972,16 +972,37 @@ def build_span_context(
     return payload
 
 
+def _tool_call_evidence(attrs: dict) -> dict:
+    """Extract tool-call correlation metadata without exposing arguments."""
+    if not isinstance(attrs, dict):
+        return {}
+
+    evidence = {}
+    for key, value in attrs.items():
+        normalized = str(key).lower()
+        is_call_id = (
+            normalized in {"tool_call.id", "gen_ai.tool.call.id"}
+            or normalized.endswith(".tool_call.id")
+        )
+        is_tool_name = (
+            normalized in {"tool.name", "gen_ai.tool.name"}
+            or normalized.endswith(".tool.name")
+            or normalized.endswith(".tool_call.function.name")
+        )
+        is_retry_link = normalized == "fi.tool.retry_of"
+        if (is_call_id or is_tool_name or is_retry_link) and value is not None:
+            evidence[str(key)] = str(value)
+
+    return evidence
+
+
 def build_trace_context(
     trace, *, anchor_span_id: str | None = None, digest: bool = False
 ) -> dict | None:
     """Build the ``trace_context`` payload that AgentEvaluator receives.
 
-    Includes span aggregates (count, error count, tokens, latency) AND an
-    inline list of span identifiers so the agent can drill into spans via
-    ``span_detail`` directly — no preliminary ``list_trace_spans`` call
-    required. Span list capped at 200 to bound payload size; aggregates
-    cover the full trace.
+    Includes span aggregates and an inline list of span identifiers capped
+    at 200. ``digest`` adds bounded span input/output context.
 
     ``anchor_span_id`` is set by the span handler to pin the originating
     span — null for trace-level evals. Aggregate query failures fall back
@@ -1015,25 +1036,21 @@ def build_trace_context(
     _read_failed = False
     _read_error: str | None = None
     _read_note: str | None = None
+    _span_evidence_available = False
+    _spans_truncated = False
+
     try:
-        # Read from CH 25.3 (was ObservationSpan.objects.filter(trace=trace,
-        # deleted=False).aggregate(...) + .order_by("start_time").values(...)).
-        # CHSpanReader.list_by_trace already filters is_deleted=0 and orders
-        # by start_time, id; we aggregate in Python so we can preserve the
-        # Count(filter=Q(status='ERROR')) shape without a new reader method.
-        # Per-trace span count is bounded (UI/agent already caps display at
-        # 200) so a single pass over the rows is cheap.
         from tracer.services.clickhouse.query_builders.trace_usage import (
             repeated_usage_summary_ids,
         )
         from tracer.services.clickhouse.v2 import get_reader
+        from tracer.services.clickhouse.v2.span_reader import merge_span_attributes
 
         trace_id = getattr(trace, "id", None)
         project_id = getattr(trace, "project_id", None)
         _ch_spans: list = []
+
         if trace_id is None or not project_id:
-            # Without the trace's project there is no tenant to read in: the
-            # same trace id can exist in another project or organization.
             _agg, _spans = {}, []
             _read_failed = True
         else:
@@ -1051,9 +1068,17 @@ def build_trace_context(
                     _ch_spans = reader.list_by_trace(
                         str(trace_id), project_id=str(project_id)
                     )
+
+            _span_evidence_available = True
+            _spans_truncated = (
+                len(_ch_spans) > 200 or _read_note is not None
+            )
+
             _span_count = len(_ch_spans)
             _error_count = sum(1 for s in _ch_spans if s.status == "ERROR")
-            repeated_ids = repeated_usage_summary_ids([vars(s) for s in _ch_spans])
+            repeated_ids = repeated_usage_summary_ids(
+                [vars(s) for s in _ch_spans]
+            )
             _total_tokens = sum(
                 s.total_tokens or 0
                 for s in _ch_spans
@@ -1067,6 +1092,23 @@ def build_trace_context(
                 "total_tokens": _total_tokens,
                 "total_latency_ms": _total_latency,
             }
+
+            _span_evidence_failed = False
+
+            def _safe_span_evidence(span) -> dict:
+                nonlocal _span_evidence_failed
+                try:
+                    attrs = merge_span_attributes(
+                        span.attrs_string,
+                        span.attrs_number,
+                        span.attrs_bool,
+                        span.attributes_extra,
+                    )
+                    return _tool_call_evidence(attrs)
+                except Exception:
+                    _span_evidence_failed = True
+                    return {}
+
             _spans = [
                 {
                     "id": s.id,
@@ -1074,15 +1116,21 @@ def build_trace_context(
                     "observation_type": s.observation_type,
                     "status": s.status,
                     "parent_span_id": s.parent_span_id or None,
+                    "tool_call_evidence": _safe_span_evidence(s),
                 }
                 for s in _ch_spans[:200]
             ]
+            if _span_evidence_failed:
+                _span_evidence_available = False
+
     except (TrajectoryHydrationUnavailable, TrajectoryContentUnavailable):
         raise
     except Exception as e:  # noqa: BLE001 - CH read; digest path returns None
         _agg, _spans, _ch_spans = {}, [], []
         _read_failed = True
         _read_error = type(e).__name__
+        _span_evidence_available = False
+        _spans_truncated = False
 
     if digest and _read_failed:
         logger.warning(
@@ -1103,6 +1151,8 @@ def build_trace_context(
         "total_tokens": _agg.get("total_tokens") or 0,
         "total_latency_ms": _agg.get("total_latency_ms") or 0,
         "has_error": bool(_agg.get("error_count") or 0),
+        "span_evidence_available": _span_evidence_available,
+        "spans_truncated": _spans_truncated,
         "spans": [
             {
                 "id": str(s["id"]),
@@ -1112,6 +1162,7 @@ def build_trace_context(
                 "parent_span_id": (
                     str(s["parent_span_id"]) if s.get("parent_span_id") else None
                 ),
+                "tool_call_evidence": s.get("tool_call_evidence") or {},
             }
             for s in _spans
         ],
@@ -1119,8 +1170,6 @@ def build_trace_context(
     if digest:
         if _read_note:
             payload["span_read_truncated"] = _read_note
-        # Clipped span inputs/outputs (tool spans first), bounded; see
-        # build_span_io_digest.
         payload["span_io"] = build_span_io_digest(
             _ch_spans,
             source_clip_chars=TRACE_CONTEXT_IO_READ_MAX_CHARS,
@@ -1129,7 +1178,6 @@ def build_trace_context(
     if anchor_span_id is not None:
         payload["span_id"] = anchor_span_id
     return payload
-
 
 _SESSION_CONTEXT_TRACE_LIMIT = 100
 
