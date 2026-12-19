@@ -1,10 +1,10 @@
 import asyncio
-from concurrent.futures import ThreadPoolExecutor
 import json
 import re
 import traceback
 import uuid
 from collections.abc import Callable, Coroutine
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import aclosing
 from typing import Any
 
@@ -2187,15 +2187,15 @@ class AgentLoop:
             )
             return AgentLoop._sanitize_tool_exception(e)
 
-    # Preserve the synchronous `.func` accessor for callers that invoke the
-    # underlying database-tool body directly inside a synchronous transaction.
-    _execute_tool.func = _execute_db_tool.func  # type: ignore[attr-defined]
-
     _execute_db_tool = database_sync_to_async(
         _run_db_tool_sync,
         thread_sensitive=False,
         executor=_FALCON_DB_TOOL_EXECUTOR,
     )
+
+    # Preserve the synchronous `.func` accessor for callers that invoke the
+    # underlying database-tool body directly inside a synchronous transaction.
+    _execute_tool.func = _execute_db_tool.func  # type: ignore[attr-defined]
 
     @staticmethod
     def _sanitize_tool_exception(exc: Exception) -> ToolResult:
