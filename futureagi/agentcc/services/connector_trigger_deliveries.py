@@ -211,14 +211,11 @@ def list_agent_deliveries(org_id: str, agent_id: str) -> list[dict[str, Any]]:
     return records
 
 
-def _parse_org_pk(org_id: str) -> uuid.UUID | int | str | None:
+def _parse_org_pk(org_id: str) -> uuid.UUID | None:
     try:
         return uuid.UUID(org_id)
     except ValueError:
-        pass
-    if org_id.isdigit():
-        return int(org_id)
-    return None
+        return None
 
 
 def _authorize_tenant_connector(org_id: str, connector_id: str) -> bool:

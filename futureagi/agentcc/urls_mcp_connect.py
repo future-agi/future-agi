@@ -10,7 +10,6 @@ agentcc/urls.py. The fixed paths come before the ones that take a server id.
 
 from django.urls import path, re_path
 
-from agentcc.views.connector_trigger_deliveries import connector_trigger_delivery
 from agentcc.views.mcp_connect import (
     MCPAccountToolsView,
     MCPConnectStartView,
@@ -19,7 +18,11 @@ from agentcc.views.mcp_connect import (
     client_metadata_document,
     connect_callback,
 )
-from agentcc.views.mcp_internal_tokens import poll_targets, upstream_token
+from agentcc.views.mcp_internal_tokens import (
+    connector_trigger_delivery,
+    poll_targets,
+    upstream_token,
+)
 from agentcc.views.mcp_personal_keys import MCPPersonalKeyView
 
 urlpatterns = [
