@@ -291,6 +291,184 @@ describe("useFileWatch hook", () => {
     });
     expect(invalidateSpy).not.toHaveBeenCalled();
   });
+
+  it("reconnects with bounded backoff when server closes with reason expired and resumes live updates", async () => {
+    vi.useFakeTimers();
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
+    const ctrl = createControlledWatch();
+    const api = fakeApi({ watchFiles: ctrl.watchFiles });
+    const onEvent = vi.fn();
+
+    const { result, unmount } = renderHook(
+      () => useFileWatch(ID, "src", { enabled: true, onEvent }),
+      { wrapper: makeWrapper(api, queryClient) },
+    );
+
+    expect(ctrl.watchFiles).toHaveBeenCalledTimes(1);
+    act(() => {
+      ctrl.calls[0].emitOpen();
+    });
+    expect(result.current.mode).toBe("live");
+    expect(result.current.connected).toBe(true);
+
+    // 15-minute server TTL close: reason="expired" must reconnect, not permanently idle
+    await act(async () => {
+      ctrl.calls[0].emitEvent({ event: "closed", reason: "expired" });
+      ctrl.calls[0].finish({ ended: true });
+      await Promise.resolve();
+    });
+    expect(ctrl.calls[0].close).toHaveBeenCalledTimes(1);
+    expect(result.current.mode).toBe("reconnecting");
+    expect(result.current.connected).toBe(false);
+    expect(ctrl.watchFiles).toHaveBeenCalledTimes(1);
+
+    // First reconnect fires after 500ms backoff
+    await act(async () => {
+      vi.advanceTimersByTime(500);
+    });
+    expect(ctrl.watchFiles).toHaveBeenCalledTimes(2);
+
+    invalidateSpy.mockClear();
+    act(() => {
+      ctrl.calls[1].emitOpen();
+    });
+    expect(result.current.mode).toBe("live");
+    expect(result.current.connected).toBe(true);
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: sandboxKeys.sub("ws-a", ID, "files"),
+    });
+
+    // Live events continue arriving on the reconnected stream
+    act(() => {
+      ctrl.calls[1].emitEvent({
+        event: "change",
+        type: "create",
+        path: "src/fresh.js",
+        isDir: false,
+        seq: 1,
+      });
+    });
+    expect(onEvent).toHaveBeenCalledWith(
+      expect.objectContaining({ type: "create", path: "src/fresh.js" }),
+    );
+
+    // Subsequent expiry gets a fresh backoff cycle and reconnects cleanly again
+    await act(async () => {
+      ctrl.calls[1].emitEvent({ event: "closed", data: { reason: "expired" } });
+      ctrl.calls[1].finish({ ended: true });
+      await Promise.resolve();
+    });
+    expect(result.current.mode).toBe("reconnecting");
+    await act(async () => {
+      vi.advanceTimersByTime(500);
+    });
+    expect(ctrl.watchFiles).toHaveBeenCalledTimes(3);
+
+    unmount();
+    expect(ctrl.calls[2].close).toHaveBeenCalledTimes(1);
+  });
+
+  it("falls back to polling if reconnect attempts after reason expired fail", async () => {
+    vi.useFakeTimers();
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
+    const ctrl = createControlledWatch();
+    const api = fakeApi({ watchFiles: ctrl.watchFiles });
+
+    const { result, unmount } = renderHook(
+      () => useFileWatch(ID, "", { enabled: true }),
+      { wrapper: makeWrapper(api, queryClient) },
+    );
+
+    act(() => {
+      ctrl.calls[0].emitOpen();
+    });
+    await act(async () => {
+      ctrl.calls[0].emitEvent({ event: "closed", reason: "expired" });
+      ctrl.calls[0].finish({ ended: true });
+      await Promise.resolve();
+    });
+    expect(result.current.mode).toBe("reconnecting");
+
+    // Attempt 1 (500ms) fails
+    await act(async () => {
+      vi.advanceTimersByTime(500);
+      ctrl.calls[1].finish({ ok: false, status: 503 });
+      await Promise.resolve();
+    });
+    expect(ctrl.watchFiles).toHaveBeenCalledTimes(2);
+    expect(result.current.mode).toBe("reconnecting");
+
+    // Attempt 2 (1500ms) fails
+    await act(async () => {
+      vi.advanceTimersByTime(1_500);
+      ctrl.calls[2].finish({ ok: false, status: 503 });
+      await Promise.resolve();
+    });
+    expect(ctrl.watchFiles).toHaveBeenCalledTimes(3);
+    expect(result.current.mode).toBe("reconnecting");
+
+    // Attempt 3 (3000ms) fails -> bounded backoff exhausted -> polling fallback
+    await act(async () => {
+      vi.advanceTimersByTime(3_000);
+      ctrl.calls[3].finish({ ok: false, status: 503 });
+      await Promise.resolve();
+    });
+    expect(ctrl.watchFiles).toHaveBeenCalledTimes(4);
+    expect(result.current.mode).toBe("polling");
+    expect(result.current.connected).toBe(false);
+
+    invalidateSpy.mockClear();
+    await act(async () => {
+      vi.advanceTimersByTime(5_000);
+    });
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: sandboxKeys.sub("ws-a", ID, "files", ""),
+    });
+    unmount();
+  });
+
+  it.each(["paused", "destroyed", "stopped"])(
+    "terminates cleanly to idle without reconnecting or polling on closed reason=%s",
+    async (reason) => {
+      vi.useFakeTimers();
+      const queryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      });
+      const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
+      const ctrl = createControlledWatch();
+      const api = fakeApi({ watchFiles: ctrl.watchFiles });
+
+      const { result } = renderHook(
+        () => useFileWatch(ID, "", { enabled: true }),
+        { wrapper: makeWrapper(api, queryClient) },
+      );
+
+      act(() => {
+        ctrl.calls[0].emitOpen();
+      });
+      await act(async () => {
+        ctrl.calls[0].emitEvent({ event: "closed", reason });
+        ctrl.calls[0].finish({ ended: true });
+        await Promise.resolve();
+      });
+
+      expect(result.current.mode).toBe("idle");
+      expect(result.current.connected).toBe(false);
+      invalidateSpy.mockClear();
+
+      await act(async () => {
+        vi.advanceTimersByTime(20_000);
+      });
+      expect(ctrl.watchFiles).toHaveBeenCalledTimes(1);
+      expect(invalidateSpy).not.toHaveBeenCalled();
+    },
+  );
 });
 
 describe("FilesTab live file-watch integration", () => {
@@ -371,6 +549,103 @@ describe("FilesTab live file-watch integration", () => {
     });
     await waitFor(() =>
       expect(listFiles.mock.calls.length).toBeGreaterThan(callsBeforePoll),
+    );
+  });
+
+  it("does not render live label when watch mode is idle after terminal server close", async () => {
+    const ctrl = createControlledWatch();
+    const listFiles = vi.fn(async () => ({
+      path: "",
+      entries: [{ name: "a.txt", size: 1, mode: "-rw-r--r--" }],
+    }));
+    const api = fakeApi({ listFiles, watchFiles: ctrl.watchFiles });
+
+    renderSandboxes(<FilesTab sandbox={sandboxView()} />, { api });
+
+    await screen.findByText("a.txt");
+    await waitFor(() => expect(ctrl.watchFiles).toHaveBeenCalledTimes(1));
+
+    // Before onOpen fires, mode is idle and must not show "files.watch live"
+    expect(screen.getByTestId("files-watch-bar")).toHaveTextContent(
+      "files.watch idle · 1 item",
+    );
+    expect(screen.getByTestId("files-watch-bar")).not.toHaveTextContent(
+      "files.watch live",
+    );
+
+    // Once stream opens, label becomes live
+    act(() => {
+      ctrl.calls[0].emitOpen();
+    });
+    expect(screen.getByTestId("files-watch-bar")).toHaveTextContent(
+      "files.watch live · 1 item",
+    );
+
+    // After terminal server close (stopped), label returns to non-live idle
+    await act(async () => {
+      ctrl.calls[0].emitEvent({ event: "closed", reason: "stopped" });
+      ctrl.calls[0].finish({ ended: true });
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId("files-watch-bar")).toHaveTextContent(
+      "files.watch idle · 1 item",
+    );
+    expect(screen.getByTestId("files-watch-bar")).not.toHaveTextContent(
+      "files.watch live",
+    );
+  });
+
+  it("reconnects transparently in FilesTab when stream closes with reason expired", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const ctrl = createControlledWatch();
+    let entries = [{ name: "a.txt", size: 1, mode: "-rw-r--r--" }];
+    const listFiles = vi.fn(async () => ({ path: "", entries }));
+    const api = fakeApi({ listFiles, watchFiles: ctrl.watchFiles });
+
+    renderSandboxes(<FilesTab sandbox={sandboxView()} />, { api });
+
+    await screen.findByText("a.txt");
+    await waitFor(() => expect(ctrl.watchFiles).toHaveBeenCalledTimes(1));
+
+    act(() => {
+      ctrl.calls[0].emitOpen();
+    });
+    expect(screen.getByTestId("files-watch-bar")).toHaveTextContent(
+      "files.watch live · 1 item",
+    );
+
+    await act(async () => {
+      ctrl.calls[0].emitEvent({ event: "closed", reason: "expired" });
+      ctrl.calls[0].finish({ ended: true });
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId("files-watch-bar")).toHaveTextContent(
+      "files.watch reconnecting · 1 item",
+    );
+
+    await act(async () => {
+      vi.advanceTimersByTime(500);
+    });
+    await waitFor(() => expect(ctrl.watchFiles).toHaveBeenCalledTimes(2));
+
+    entries = [
+      ...entries,
+      { name: "after-reconnect.txt", size: 8, mode: "-rw-r--r--" },
+    ];
+    act(() => {
+      ctrl.calls[1].emitOpen();
+      ctrl.calls[1].emitEvent({
+        event: "change",
+        type: "create",
+        path: "after-reconnect.txt",
+        isDir: false,
+        seq: 1,
+      });
+    });
+
+    await screen.findByText("after-reconnect.txt");
+    expect(screen.getByTestId("files-watch-bar")).toHaveTextContent(
+      "files.watch · Created after-reconnect.txt",
     );
   });
 });
