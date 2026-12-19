@@ -1541,6 +1541,7 @@ def test_ingest_artifact_late_media_runs_real_prefetch_and_apply_without_locked_
     job = SimpleNamespace(
         id=job_id,
         organization_id=org_id,
+        artifact_level="full",
         payload={},
         split="eval",
         uploaded_artifact_bytes=0,
@@ -1723,6 +1724,18 @@ def test_ingest_artifact_late_media_runs_real_prefetch_and_apply_without_locked_
     receipt_qs.filter.return_value.first.return_value = SimpleNamespace(body=body)
     transcript_qs = MagicMock()
 
+    from simulate.models.test_execution import CallTranscript as RealCallTranscript
+
+    class _FakeCallTranscript:
+        SpeakerRole = RealCallTranscript.SpeakerRole
+        objects = transcript_qs
+        no_workspace_objects = transcript_qs
+
+        def __init__(self, **kwargs):
+            self.__dict__.update(kwargs)
+
+    chat_msg_qs = MagicMock()
+
     from contextlib import ExitStack
 
     with ExitStack() as stack:
@@ -1766,8 +1779,16 @@ def test_ingest_artifact_late_media_runs_real_prefetch_and_apply_without_locked_
             ),
             patch(
                 "simulate.services.hosted_harness_ingestion.CallTranscript",
-                SimpleNamespace(no_workspace_objects=transcript_qs),
+                _FakeCallTranscript,
             ),
+            patch(
+                "simulate.services.hosted_harness_ingestion.ChatMessageModel",
+                SimpleNamespace(objects=chat_msg_qs, no_workspace_objects=chat_msg_qs),
+            ),
+            patch(
+                "simulate.services.hosted_harness_ingestion._store_alk_chat_messages"
+            ),
+            patch("simulate.services.hosted_harness_ingestion.store_transcript"),
             patch("simulate.services.hosted_harness_ingestion._assert_current_attempt"),
             patch("simulate.services.hosted_harness_ingestion._check_artifact_budget"),
             patch(
@@ -2005,6 +2026,18 @@ def test_same_digest_repair_redelivery_runs_real_prefetch_and_apply_without_lock
     )
     transcript_qs = MagicMock()
 
+    from simulate.models.test_execution import CallTranscript as RealCallTranscript
+
+    class _FakeCallTranscript:
+        SpeakerRole = RealCallTranscript.SpeakerRole
+        objects = transcript_qs
+        no_workspace_objects = transcript_qs
+
+        def __init__(self, **kwargs):
+            self.__dict__.update(kwargs)
+
+    chat_msg_qs = MagicMock()
+
     from contextlib import ExitStack
 
     with ExitStack() as stack:
@@ -2044,8 +2077,16 @@ def test_same_digest_repair_redelivery_runs_real_prefetch_and_apply_without_lock
             ),
             patch(
                 "simulate.services.hosted_harness_ingestion.CallTranscript",
-                SimpleNamespace(no_workspace_objects=transcript_qs),
+                _FakeCallTranscript,
             ),
+            patch(
+                "simulate.services.hosted_harness_ingestion.ChatMessageModel",
+                SimpleNamespace(objects=chat_msg_qs, no_workspace_objects=chat_msg_qs),
+            ),
+            patch(
+                "simulate.services.hosted_harness_ingestion._store_alk_chat_messages"
+            ),
+            patch("simulate.services.hosted_harness_ingestion.store_transcript"),
             patch("simulate.services.hosted_harness_ingestion._assert_body_binding"),
             patch("simulate.services.hosted_harness_ingestion._assert_current_attempt"),
             patch(
