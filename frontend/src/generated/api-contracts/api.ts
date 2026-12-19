@@ -3166,6 +3166,8 @@ import type {
   ViewerReadOnlyErrorApi,
   WaitlistDecisionApi,
   WaitlistListApi,
+  WaitlistPostRequestApi,
+  WaitlistStateResponseApi,
   WalletBalanceResponseApi,
   WebAuthnCredentialApi,
   WebSocketTicketRequestApi,
