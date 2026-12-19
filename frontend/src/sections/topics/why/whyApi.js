@@ -706,6 +706,10 @@ export function wholePoints(before, after, unit) {
   return Math.round(after) - Math.round(before);
 }
 
+// A split's own reading of a change within this many points of the title's
+// is the same change, read again over the same days.
+const SAME_CHANGE_POINTS = 1;
+
 /** A change without its sign: "31 points", "120 ms", "$0.015". */
 export function formatAmount(amount, unit) {
   if (!isNumber(amount)) return "–";
@@ -2146,6 +2150,45 @@ function movedText(without, withValue, unit) {
  */
 export function alsoMovedOf(result, eventId) {
   const rows = eventId ? result?.comparisons?.[eventId]?.also_moved : null;
+  return [
+    ...ownMeasuresMoved(rows),
+    ...topicsMoved(eventId ? result?.comparisons?.[eventId]?.elsewhere : null),
+  ];
+}
+
+// A move in another topic under this many points reads as no change, as
+// Restore's list of other topics rounds it.
+const TOPIC_SAME_POINTS = 0.5;
+
+// The other topics whose sessions ran the change (the comparison's
+// `elsewhere`): the same measure there without it and with it on the same
+// days, as the design's chips read "Track an order: no change". A topic
+// with a side missing is left out.
+function topicsMoved(rows) {
+  return listOf(rows)
+    .filter(
+      (row) =>
+        isRow(row) &&
+        isText(row.name) &&
+        isNumber(row.with) &&
+        isNumber(row.without),
+    )
+    .map((row, i) => {
+      const same = Math.abs(row.with - row.without) < TOPIC_SAME_POINTS;
+      const [withoutText, withText] = formatPair(row.without, row.with, "%");
+      return {
+        key: `topic-${textOf(row.topic_id) || i}`,
+        label: row.name.trim(),
+        withoutText,
+        withText,
+        deltaText: same ? "no change" : movedText(row.without, row.with, "%"),
+        same,
+      };
+    });
+}
+
+// The other measures the run compared on this topic or project.
+function ownMeasuresMoved(rows) {
   return listOf(rows)
     .filter(
       (row) =>
@@ -3200,9 +3243,14 @@ export function whereModel(result, saved = result?.decompose) {
   });
   // "Overall" is the change the title names, written as it writes it: a
   // rate that moved 10 points or more in whole points ("−31", beside "↓31"),
-  // not the split's own reading of it (−31.41).
+  // not the split's own reading of the same change (−31.41). A split that
+  // reads another change (a picked one that rose) keeps its own.
   const headline = changeOf(result);
-  const points = headline
+  const sameChange =
+    headline !== null &&
+    isNumber(delta) &&
+    Math.abs(delta - headline.delta) < SAME_CHANGE_POINTS;
+  const points = sameChange
     ? wholePoints(headline.before, headline.after, unit)
     : null;
   const own = isNumber(split.delta_display) ? split.delta_display : delta;

@@ -639,6 +639,44 @@ describe("causeRows", () => {
     ]);
   });
 
+  it("adds the other topics the change ran in, a small move as no change", () => {
+    // The design's "Track an order: no change": the same measure in each
+    // other topic, without the change and with it on the same days.
+    const { comparisons } = explanation().result;
+    const result = resultWith({
+      comparisons: {
+        ...comparisons,
+        [PROMPT_EVENT]: {
+          ...comparisons[PROMPT_EVENT],
+          also_moved: ALSO_MOVED,
+          elsewhere: [
+            { topic_id: "t2", name: "Order status", with: 80, without: 84 },
+            {
+              topic_id: "t3",
+              name: "Track an order",
+              with: 90.3,
+              without: 90,
+            },
+            { topic_id: "t4", name: "No sides", gap: 2 },
+          ],
+        },
+      },
+    });
+    const items = alsoMovedOf(result, PROMPT_EVENT);
+    const read = items.map((item) => [item.label, item.deltaText, item.same]);
+    expect(read.map(([label]) => label)).toEqual([
+      "Error rate",
+      "Cost per trace",
+      "Order status",
+      "Track an order",
+    ]);
+    expect(read.slice(2)).toEqual([
+      ["Order status", "−4 points", false],
+      ["Track an order", "no change", true],
+    ]);
+    expect(items[2]).toMatchObject({ withoutText: "84%", withText: "80%" });
+  });
+
   it("gives a release its marker's notes", () => {
     const base = explanation().result;
     const release = {

@@ -650,8 +650,9 @@ describe("The cause rows", () => {
     renderPage();
     const row = within(caused()).getByTestId("why-cause-row");
     expect(row).toHaveAttribute("data-event", PROMPT_EVENT);
+    // The waterfall's whole points for a 31-point drop.
     expect(within(row).getByTestId("why-cause-points")).toHaveTextContent(
-      /^−30\.2$/,
+      /^−30$/,
     );
     // One-word bar labels, the version's own and the other versions': the
     // row already names the change.
