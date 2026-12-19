@@ -3,16 +3,18 @@
 from __future__ import annotations
 
 import uuid
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 from types import SimpleNamespace
 from typing import Any
+
+from django.utils import timezone
 
 from simulate.models import AgentScan
 from simulate.services.sandbox_logs import build_scan_sandbox_logs
 
 
 def test_scan_log_keeps_repo_download_window_and_separates_sandbox_start():
-    created_at = datetime(2026, 12, 11, 10, 56, 21, tzinfo=UTC)
+    created_at = timezone.now() - timedelta(minutes=5)
     sandbox_started_at = created_at + timedelta(seconds=31)
     finished_at = sandbox_started_at + timedelta(seconds=9)
 
@@ -53,7 +55,7 @@ def test_scan_log_keeps_repo_download_window_and_separates_sandbox_start():
 
 
 def test_live_scan_log_shows_fetching_source_before_sandbox_starts():
-    created_at = datetime(2026, 12, 11, 10, 56, 21, tzinfo=UTC)
+    created_at = timezone.now() - timedelta(minutes=5)
     scan: Any = SimpleNamespace(
         id=uuid.uuid4(),
         status=AgentScan.Status.RUNNING,
