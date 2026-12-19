@@ -85,13 +85,19 @@ def _build_target(
     }
     if label_id:
         metadata["labelId"] = label_id
+    # Derive key_epoch from the credential row identity rather than row.version:
+    # mcp_upstream_tokens._refreshed increments row.version on every hourly
+    # OAuth access-token refresh, whereas the gateway requires exact Endpoint
+    # equality (including KeyEpoch) in hasActivePollSubscription and Accept.
+    # Revocation drops the row from this feed, and reconnecting after revocation
+    # creates a new credential row with a distinct pk and key_epoch.
     return {
         "org_id": org_id,
         "account": str(row.pk),
         "connector_id": server_id,
         "provider_id": GMAIL_APP_ID,
         "endpoint_id": endpoint_id,
-        "key_epoch": f"v{row.version}",
+        "key_epoch": f"cred-{row.pk}",
         "event": GMAIL_EVENT,
         "delivery": "poll",
         "cursor_key": endpoint_id,

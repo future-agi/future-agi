@@ -14,7 +14,7 @@ from accounts.models.workspace import Workspace
 from agentcc.models.hosted_connect import AgentccEndUser
 from agentcc.models.mcp_credential import AgentccMCPCredential
 from agentcc.models.org_config import AgentccOrgConfig
-from agentcc.services import gateway_client
+from agentcc.services import gateway_client, mcp_upstream_tokens
 from agentcc.services import mcp_upstream_oauth as connect
 from agentcc.services.credential_manager import encrypt_token
 from agentcc.services.mcp_credentials import origin_of
@@ -169,7 +169,7 @@ def test_poll_targets_shared_oauth_gmail_and_token_roundtrip():
         "connector_id": "gmail",
         "provider_id": "gmail",
         "endpoint_id": f"poll-gmail-{cred.pk}",
-        "key_epoch": "v3",
+        "key_epoch": f"cred-{cred.pk}",
         "event": "new_email",
         "delivery": "poll",
         "cursor_key": f"poll-gmail-{cred.pk}",
@@ -377,3 +377,141 @@ def test_poll_targets_respects_k2_and_catalog_feature_gates(monkeypatch):
     resp = client.get(POLL_TARGETS_URL, HTTP_X_AGENTCC_MCP_INTERNAL=INTERNAL_SECRET)
     assert resp.status_code == 200
     assert resp.json() == {"targets": []}
+
+
+def test_poll_targets_key_epoch_stable_across_oauth_refresh_and_changes_on_reconnect(
+    monkeypatch,
+):
+    org = Organization.objects.create(name="Gmail Refresh Epoch Org")
+    ws = Workspace.objects.create(organization=org, name="Refresh WS")
+    active_member, _ = member(org, ws)
+
+    shared_cred = _make_oauth_credential(
+        org=org,
+        server_id="gmail",
+        scope=AgentccMCPCredential.Scope.SHARED,
+        version=1,
+        access_token="synthetic-shared-access-before-refresh",
+        refresh_token="synthetic-shared-refresh-token",
+    )
+    shared_cred.token_expires_at = timezone.now() + timedelta(seconds=30)
+    shared_cred.save(update_fields=["token_expires_at"])
+
+    user_cred = _make_oauth_credential(
+        org=org,
+        server_id="gmail-personal",
+        scope=AgentccMCPCredential.Scope.USER,
+        user=active_member,
+        version=1,
+        access_token="synthetic-user-access-before-refresh",
+        refresh_token="synthetic-user-refresh-token",
+    )
+    user_cred.token_expires_at = timezone.now() + timedelta(seconds=30)
+    user_cred.save(update_fields=["token_expires_at"])
+
+    cfg = _make_org_config(
+        org,
+        {
+            "gmail": {
+                "url": GMAIL_URL,
+                "catalog_ref": GMAIL_CATALOG_REF,
+                "credential": {
+                    "mode": "shared",
+                    "kind": "oauth",
+                    "credential_id": str(shared_cred.pk),
+                    "state": "active",
+                },
+            },
+            "gmail-personal": {
+                "url": GMAIL_URL,
+                "catalog_ref": GMAIL_CATALOG_REF,
+                "credential": {"mode": "per_user"},
+            },
+        },
+    )
+
+    client = Client()
+    before_resp = client.get(
+        POLL_TARGETS_URL, HTTP_X_AGENTCC_MCP_INTERNAL=INTERNAL_SECRET
+    )
+    assert before_resp.status_code == 200
+    before_by_server = {t["connector_id"]: t for t in before_resp.json()["targets"]}
+    assert set(before_by_server.keys()) == {"gmail", "gmail-personal"}
+    shared_before = before_by_server["gmail"]
+    user_before = before_by_server["gmail-personal"]
+    assert shared_before["key_epoch"] == f"cred-{shared_cred.pk}"
+    assert user_before["key_epoch"] == f"cred-{user_cred.pk}"
+
+    # Simulate OAuth access-token refresh via mcp_upstream_tokens._refreshed
+    # (bumping credential.version and rotated_at on both shared and user rows).
+    def fake_refresh(row, _url):
+        return mcp_upstream_tokens.RefreshResult(
+            tokens=connect._Tokens(
+                access=connect.Sealed(f"synthetic-refreshed-access-{row.server_id}"),
+                refresh=connect.Sealed(f"synthetic-refreshed-refresh-{row.server_id}"),
+                expires_at=timezone.now() + timedelta(hours=1),
+                scopes=("https://www.googleapis.com/auth/gmail.readonly",),
+            )
+        )
+
+    monkeypatch.setattr(mcp_upstream_tokens, "_refresh", fake_refresh)
+    monkeypatch.setattr(mcp_upstream_tokens, "evict_user", lambda _row: True)
+
+    shared_answer = mcp_upstream_tokens.shared_token(str(org.pk), "gmail")
+    assert shared_answer.outcome == "refreshed"
+    shared_cred.refresh_from_db()
+    assert shared_cred.version == 2
+
+    user_answer = mcp_upstream_tokens.upstream_token(
+        str(org.pk), str(active_member.pk), "gmail-personal"
+    )
+    assert user_answer.outcome == "refreshed"
+    user_cred.refresh_from_db()
+    assert user_cred.version == 2
+
+    after_refresh_resp = client.get(
+        POLL_TARGETS_URL, HTTP_X_AGENTCC_MCP_INTERNAL=INTERNAL_SECRET
+    )
+    assert after_refresh_resp.status_code == 200
+    after_by_server = {
+        t["connector_id"]: t for t in after_refresh_resp.json()["targets"]
+    }
+    assert after_by_server["gmail"] == shared_before
+    assert after_by_server["gmail"]["key_epoch"] == f"cred-{shared_cred.pk}"
+    assert after_by_server["gmail-personal"] == user_before
+    assert after_by_server["gmail-personal"]["key_epoch"] == f"cred-{user_cred.pk}"
+
+    # Revoking the shared credential drops it from the poll-targets feed.
+    shared_cred.status = AgentccMCPCredential.Status.REVOKED
+    shared_cred.save(update_fields=["status"])
+    revoked_resp = client.get(
+        POLL_TARGETS_URL, HTTP_X_AGENTCC_MCP_INTERNAL=INTERNAL_SECRET
+    )
+    assert revoked_resp.status_code == 200
+    revoked_servers = {t["connector_id"] for t in revoked_resp.json()["targets"]}
+    assert "gmail" not in revoked_servers
+    assert "gmail-personal" in revoked_servers
+
+    # Reconnecting after revocation creates a new credential row with a new key_epoch.
+    reconnected_cred = _make_oauth_credential(
+        org=org,
+        server_id="gmail",
+        scope=AgentccMCPCredential.Scope.SHARED,
+        version=1,
+        access_token="synthetic-reconnected-access",
+        refresh_token="synthetic-reconnected-refresh",
+    )
+    cfg.mcp["servers"]["gmail"]["credential"]["credential_id"] = str(
+        reconnected_cred.pk
+    )
+    cfg.save(update_fields=["mcp"])
+
+    reconnected_resp = client.get(
+        POLL_TARGETS_URL, HTTP_X_AGENTCC_MCP_INTERNAL=INTERNAL_SECRET
+    )
+    assert reconnected_resp.status_code == 200
+    reconnected_by_server = {
+        t["connector_id"]: t for t in reconnected_resp.json()["targets"]
+    }
+    assert reconnected_by_server["gmail"]["key_epoch"] == f"cred-{reconnected_cred.pk}"
+    assert reconnected_by_server["gmail"]["key_epoch"] != shared_before["key_epoch"]

@@ -1330,3 +1330,230 @@ func TestPollerRunCachesPollTargetsAndBacksOffOnErrors(t *testing.T) {
 		}
 	})
 }
+
+func TestHTTPPollControlPlaneEndToEndSurvivesOAuthTokenRefresh(t *testing.T) {
+	const (
+		channelSecret = "synthetic-refresh-e2e-channel-secret"
+		tokenV1       = "synthetic-gmail-token-before-refresh"
+		tokenV2       = "synthetic-gmail-token-after-refresh"
+	)
+
+	ep := Endpoint{
+		Org:         "org-gmail-refresh-e2e",
+		Account:     "cred-row-uuid-1",
+		ConnectorID: "gmail",
+		ProviderID:  "gmail",
+		ID:          "poll-gmail-cred-row-uuid-1",
+		KeyEpoch:    "cred-cred-row-uuid-1",
+		Event:       "new_email",
+	}
+
+	var mu sync.Mutex
+	credVersion := 1
+	currentToken := tokenV1
+	currentKeyEpoch := ep.KeyEpoch
+	var seenTokens []string
+
+	django := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get(InternalSecretHeader) != channelSecret {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		mu.Lock()
+		ver := credVersion
+		tok := currentToken
+		ke := currentKeyEpoch
+		mu.Unlock()
+
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case PollTargetsPath:
+			// KeyEpoch stays tied to credential row identity across OAuth token refreshes,
+			// even while credential_version increments on every hourly refresh.
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"targets": []map[string]any{
+					{
+						"org_id":                ep.Org,
+						"account":               ep.Account,
+						"connector_id":          ep.ConnectorID,
+						"provider_id":           ep.ProviderID,
+						"endpoint_id":           ep.ID,
+						"key_epoch":             ke,
+						"event":                 ep.Event,
+						"delivery":              "poll",
+						"cursor_key":            ep.ID,
+						"poll_interval_seconds": 1,
+						"metadata": map[string]string{
+							"server_id": "gmail",
+							"scope":     "shared",
+						},
+					},
+				},
+			})
+		case UpstreamTokenPath:
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"access_token":       tok,
+				"token_type":         "Bearer",
+				"expires_at":         "2026-12-19T12:00:00Z",
+				"credential_version": ver,
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer django.Close()
+
+	var gmailReads atomic.Int32
+	gmail := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gmailReads.Add(1)
+		mu.Lock()
+		wantAuth := "Bearer " + currentToken
+		seenTokens = append(seenTokens, r.Header.Get("Authorization"))
+		mu.Unlock()
+		if r.Header.Get("Authorization") != wantAuth {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/gmail/v1/users/me/profile":
+			_ = json.NewEncoder(w).Encode(map[string]any{"emailAddress": "bot@example.com", "historyId": "100"})
+		case "/gmail/v1/users/me/history":
+			switch r.URL.Query().Get("startHistoryId") {
+			case "100":
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"historyId": "101",
+					"history": []map[string]any{
+						{"id": "101", "messagesAdded": []map[string]any{{"message": map[string]any{"id": "msg-1", "threadId": "thr-1"}}}},
+					},
+				})
+			case "101":
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"historyId": "102",
+					"history": []map[string]any{
+						{"id": "102", "messagesAdded": []map[string]any{{"message": map[string]any{"id": "msg-2", "threadId": "thr-2"}}}},
+					},
+				})
+			default:
+				_ = json.NewEncoder(w).Encode(map[string]any{"historyId": r.URL.Query().Get("startHistoryId")})
+			}
+		case "/gmail/v1/users/me/messages/msg-1":
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": "msg-1", "threadId": "thr-1", "historyId": "101", "snippet": "First"})
+		case "/gmail/v1/users/me/messages/msg-2":
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": "msg-2", "threadId": "thr-2", "historyId": "102", "snippet": "Second"})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer gmail.Close()
+
+	cp, err := NewHTTPPollControlPlane(HTTPPollControlPlaneOptions{BaseURL: django.URL, Secret: channelSecret})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	now := time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
+	store := &subscriptionMemory{rows: map[string][]byte{}}
+	svc := &Service{
+		Store:    store,
+		Resolver: &gmailPollResolver{endpoint: ep},
+		Codec:    &subscriptionCodec{},
+		Now:      func() time.Time { return now },
+	}
+	scope := Scope{Org: ep.Org, Agent: "agent-gmail", Actor: "actor-1"}
+	if _, err := svc.Create(context.Background(), scope, []byte(`{"connectorId":"gmail","event":"new_email"}`)); err != nil {
+		t.Fatalf("Create subscription: %v", err)
+	}
+
+	adapter := &GmailPollAdapter{
+		Tokens:        cp,
+		Client:        gmail.Client(),
+		BaseURL:       gmail.URL,
+		FetchMetadata: true,
+		Now:           func() time.Time { return now },
+	}
+	poller := &Poller{
+		Service: svc,
+		Targets: cp,
+		Adapters: map[string]PollAdapter{
+			"gmail/new_email": adapter,
+			"gmail":           adapter,
+		},
+		Now: func() time.Time { return now },
+	}
+
+	// Seed cursor.
+	targets0, err := cp.PollTargets(context.Background())
+	if err != nil || len(targets0) != 1 {
+		t.Fatalf("seed PollTargets = %+v, err=%v", targets0, err)
+	}
+	resSeed, err := poller.PollOnce(context.Background(), targets0[0])
+	if err != nil || !resSeed.Seeded || resSeed.NextCursor != "100" {
+		t.Fatalf("seed PollOnce = %+v, err=%v", resSeed, err)
+	}
+
+	// Poll 1 before OAuth token refresh: Accepted == 1.
+	now = now.Add(2 * time.Second)
+	targets1, err := cp.PollTargets(context.Background())
+	if err != nil || len(targets1) != 1 {
+		t.Fatalf("poll 1 PollTargets = %+v, err=%v", targets1, err)
+	}
+	res1, err := poller.PollOnce(context.Background(), targets1[0])
+	if err != nil || res1.Accepted != 1 || res1.SkippedUnbound || res1.NextCursor != "101" {
+		t.Fatalf("poll 1 before refresh = %+v, err=%v", res1, err)
+	}
+
+	// Simulate hourly OAuth access-token refresh: credential.version increments
+	// (1 -> 2) and bearer token rotates, while key_epoch stays stable.
+	mu.Lock()
+	credVersion++
+	currentToken = tokenV2
+	mu.Unlock()
+
+	// Poll 2 after token refresh: re-fetches PollTargets from control plane and
+	// MUST still deliver (Accepted == 1, SkippedUnbound == false).
+	now = now.Add(2 * time.Second)
+	targets2, err := cp.PollTargets(context.Background())
+	if err != nil || len(targets2) != 1 {
+		t.Fatalf("poll 2 PollTargets = %+v, err=%v", targets2, err)
+	}
+	if targets2[0].Endpoint.KeyEpoch != ep.KeyEpoch {
+		t.Fatalf("key_epoch drifted across token refresh: got %q want %q", targets2[0].Endpoint.KeyEpoch, ep.KeyEpoch)
+	}
+	res2, err := poller.PollOnce(context.Background(), targets2[0])
+	if err != nil || res2.Accepted != 1 || res2.SkippedUnbound || res2.NextCursor != "102" {
+		t.Fatalf("poll 2 after token refresh = %+v, err=%v", res2, err)
+	}
+
+	mu.Lock()
+	gotRefreshToken := false
+	for _, tok := range seenTokens {
+		if tok == "Bearer "+tokenV2 {
+			gotRefreshToken = true
+			break
+		}
+	}
+	mu.Unlock()
+	if !gotRefreshToken {
+		t.Fatalf("expected Gmail to receive refreshed token after version bump")
+	}
+
+	// Simulate credential replacement/reconnect (new key_epoch): old bound endpoint
+	// is no longer matched and skips cleanly without extra Gmail reads.
+	readsBeforeReconnect := gmailReads.Load()
+	mu.Lock()
+	currentKeyEpoch = "cred-cred-row-uuid-2"
+	mu.Unlock()
+	now = now.Add(2 * time.Second)
+	targets3, err := cp.PollTargets(context.Background())
+	if err != nil || len(targets3) != 1 {
+		t.Fatalf("post-reconnect PollTargets = %+v, err=%v", targets3, err)
+	}
+	res3, err := poller.PollOnce(context.Background(), targets3[0])
+	if err != nil || !res3.SkippedUnbound || res3.Accepted != 0 {
+		t.Fatalf("post-reconnect PollOnce = %+v, err=%v", res3, err)
+	}
+	if gmailReads.Load() != readsBeforeReconnect {
+		t.Fatalf("expected 0 extra Gmail reads for replaced key_epoch, got %d", gmailReads.Load()-readsBeforeReconnect)
+	}
+}
