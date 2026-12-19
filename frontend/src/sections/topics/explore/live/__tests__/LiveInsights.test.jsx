@@ -14,6 +14,7 @@ import { MemoryRouter, useLocation } from "react-router-dom";
 import { palette } from "src/theme/palette";
 import { typography } from "src/theme/typography";
 import { readHandoff } from "src/sections/projects/observeHandoff";
+import { useErrorFeedStore } from "src/pages/dashboard/error-feed/store";
 import { topicsKeys } from "../../api/topicsKeys";
 import LiveInsights from "../LiveInsights";
 
@@ -1104,6 +1105,11 @@ describe("Struggles with no error", () => {
     expect(screen.getByTestId("where")).toHaveTextContent(
       "/dashboard/error-feed",
     );
+    // On the project, over the page's 7 days (it opened on its own last
+    // 30 days before).
+    const feed = useErrorFeedStore.getState();
+    expect(feed.selectedProject).toBe("p1");
+    expect(feed.timeRange).toBe("7");
   });
 
   it("says when its rows come from the other grouping, and links a quiet topic there", () => {

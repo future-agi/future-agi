@@ -69,6 +69,7 @@ import {
   CHIP_TIPS,
   DIAGNOSTICS,
   compactCount,
+  errorFeedRange,
   featureRequest,
 } from "./liveModel";
 
@@ -2288,6 +2289,7 @@ function SilentView({
   sessionsOf,
   projectId,
   units,
+  periodDays,
 }) {
   const navigate = useNavigate();
   const extra = data.extra ?? {};
@@ -2428,11 +2430,13 @@ function SilentView({
               >
                 <ButtonBase
                   onClick={() => {
-                    // Error Feed opens on this project, not every project.
-                    if (projectId)
-                      useErrorFeedStore
-                        .getState()
-                        .setSelectedProject(projectId);
+                    // Error Feed opens on this project, not every project,
+                    // over the page's period (its nearest range that holds
+                    // it), not its own last 30 days.
+                    const feed = useErrorFeedStore.getState();
+                    if (projectId) feed.setSelectedProject(projectId);
+                    if (Number.isFinite(periodDays))
+                      feed.setTimeRange?.(errorFeedRange(periodDays));
                     navigate(paths.dashboard.errorFeed.root);
                   }}
                   aria-label={`${item.name}: ${formatPercent(item.error_rate)} with an error. Open Error Feed`}
@@ -2582,6 +2586,8 @@ SilentView.propTypes = {
   sessionsOf: PropTypes.func,
   projectId: PropTypes.string,
   units: PropTypes.object,
+  // The page's period in days: Error Feed opens over it.
+  periodDays: PropTypes.number,
 };
 
 // ---- Did your evals notice where users lost out? ------------------------
@@ -3656,6 +3662,7 @@ export default function LiveInsights({
               sessionsOf={sessionsOf}
               projectId={scope.project_id}
               units={units}
+              periodDays={periodDays}
               onSort={
                 onView
                   ? () => onView("bars", { sort: "unresolved" })

@@ -5,6 +5,7 @@ import {
   CHIP_TIPS,
   compactCount,
   crossesLenses,
+  errorFeedRange,
   featureRequest,
   liveCsv,
   lensCatalog,
@@ -1015,5 +1016,16 @@ describe("withSimulations", () => {
     expect(withSimulations(ranked, undefined)).toBe(ranked);
     expect(withSimulations(null, [tried])).toBeNull();
     expect(withSimulations(undefined, [tried])).toBeUndefined();
+  });
+});
+
+describe("errorFeedRange", () => {
+  it("opens Error Feed on the shortest of its ranges that holds the period", () => {
+    expect(errorFeedRange(1)).toBe("1");
+    expect(errorFeedRange(7)).toBe("7");
+    expect(errorFeedRange(14)).toBe("14");
+    expect(errorFeedRange(30)).toBe("30");
+    expect(errorFeedRange(31)).toBe("90");
+    expect(errorFeedRange(180)).toBe("");
   });
 });

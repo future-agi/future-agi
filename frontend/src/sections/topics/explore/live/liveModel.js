@@ -872,6 +872,18 @@ export function smoothPath(points, from = 0, to = points.length - 1) {
   return path;
 }
 
+// Error Feed's own time ranges, in days ("" is all time).
+const ERROR_FEED_RANGES = [1, 7, 14, 30, 90];
+
+/**
+ * The Error Feed range a page's period of `days` opens on: the shortest of
+ * Error Feed's own that holds it ("7" for Past 7D), else all time.
+ */
+export function errorFeedRange(days) {
+  const range = ERROR_FEED_RANGES.find((n) => days <= n);
+  return range ? String(range) : "";
+}
+
 // The text "Copy feature request" puts on the clipboard (overview.js:1290,
 // SPEC.md:62): how many sessions (or the project's own unit, "runs") asked
 // for the topic, how many of them went unresolved, and that the agent has
