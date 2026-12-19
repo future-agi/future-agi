@@ -127,6 +127,7 @@ export default function NavList({ data, depth, slotProps }) {
         path={data.path}
         icon={data.icon}
         info={data.info}
+        infoDescription={data.infoDescription}
         roles={data.roles}
         caption={data.caption}
         tooltip={data.tooltip}

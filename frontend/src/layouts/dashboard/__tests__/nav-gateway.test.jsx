@@ -182,7 +182,19 @@ describe("sidebar on Future AGI pages", () => {
 
   it("puts the AI Gateway cue on no other row", () => {
     renderNav(NavVertical, "/dashboard/develop");
-    expect(screen.getAllByTitle("Opens AI Gateway")).toHaveLength(2);
+    const cued = screen
+      .getAllByTitle("Opens AI Gateway")
+      .map((cue) => cue.closest("a")?.getAttribute("href"))
+      .sort();
+    // The two gateway rows of the main nav, and Settings → Connectors in the
+    // (closed) Settings panel, whose route redirects into AI Gateway.
+    expect(cued).toEqual(
+      [
+        "/dashboard/gateway/connectors",
+        MODELS_PATH,
+        "/dashboard/settings/connectors",
+      ].sort(),
+    );
   });
 
   it("opens the catalog from Models, and the switcher then shows the AI Gateway", async () => {
