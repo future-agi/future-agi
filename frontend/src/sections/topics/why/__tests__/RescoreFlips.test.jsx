@@ -4,7 +4,9 @@ import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { describe, expect, it, vi } from "vitest";
 import { palette } from "src/theme/palette";
 import BehaviourSection from "../BehaviourSection";
+import { oddsTiles } from "../whyApi";
 import { rescoreFlipsOf } from "../whyBehaviour";
+import { signOdds } from "../whyRescore";
 
 vi.mock("src/components/iconify", () => ({ default: () => null }));
 
@@ -74,5 +76,40 @@ describe("The re-scored eval's flip bar", () => {
   it("draws nothing while the re-score runs", () => {
     renderSection(rescored("running"));
     expect(screen.queryByTestId("why-behaviour")).toBeNull();
+  });
+});
+
+describe("The re-score's sign test", () => {
+  const ODDS = { p: 2.9e-11, bucket: "< 1 in 10,000", range: 3.677 };
+  const RESCORE = { unit: "sessions", flips: FLIPS, odds: ODDS };
+
+  it("names the runs that flipped each way", () => {
+    expect(signOdds(RESCORE, "Tone v4")).toEqual({
+      p: 2.9e-11,
+      bucket: "< 1 in 10,000",
+      range: 3.677,
+      method: "sign",
+      tip:
+        "Sign test: 36 re-scored sessions got worse under Tone v4, 0 better.",
+    });
+    expect(signOdds({ ...RESCORE, odds: null }, "Tone v4")).toBeNull();
+    expect(signOdds({ ...RESCORE, flips: null }, "Tone v4")).toBeNull();
+  });
+
+  it("fills the how-sure tiles with the sign test", () => {
+    const result = {
+      ...RESULT,
+      series: { unit: "%" },
+      odds: signOdds(RESCORE, "Tone v4"),
+    };
+    const [noise, range] = oddsTiles(result);
+    expect(noise).toMatchObject({
+      value: "< 1 in 10,000",
+      label: "Chance of noise",
+      tooltip:
+        "Sign test: 36 re-scored sessions got worse under Tone v4, 0 better.",
+    });
+    expect(range.value).toBe("±3.7 points");
+    expect(range.tooltip).toMatch(/^Share of re-scored runs that got worse/);
   });
 });

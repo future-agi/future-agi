@@ -1702,24 +1702,31 @@ const BAND_TIP_ANY = "Where this number sits on ordinary days.";
 // is tested against the ups and downs before it.
 const STEP_TIP =
   "Step test: the move against the day-to-day wobble before it. How often normal ups and downs alone would make a step this big.";
+// A re-scored eval: the same runs scored by both versions, so the runs that
+// flipped are tested (whyRescore.signOdds names how many each way).
+const SIGN_RANGE_TIP =
+  "Share of re-scored runs that got worse, 95% range: where the real share most likely sits, 95 times in 100.";
 
 /**
  * The two "how sure" tiles from `result.odds`: the chance of noise, and the
  * likely range of the gap (or, with no change, the normal range). Each
  * tile's tooltip names the method behind it: the pair test on the same
- * days, the step test against the wobble before, or the normal range. No
- * odds, no tiles: nothing is shown that the run did not measure.
+ * days, the step test against the wobble before, the sign test on the runs
+ * a re-scored eval flipped, or the normal range. No odds, no tiles: nothing
+ * is shown that the run did not measure.
  */
 export function oddsTiles(result) {
   const odds = result?.odds;
   if (!odds || typeof odds !== "object") return [];
   const unit = unitOf(result);
   const band = isNumber(odds.lo) && isNumber(odds.hi);
+  const sign = odds.method === "sign";
   const tiles = [];
   if (isText(odds.bucket)) {
     // Changes that landed together have no pair: the step itself is tested.
     let tooltip = PAIR_TIP;
     if (band) tooltip = BAND_ODDS_TIP;
+    else if (sign && isText(odds.tip)) tooltip = odds.tip;
     else if (result?.verdict?.kind === "overlap") tooltip = STEP_TIP;
     tiles.push({
       key: "noise",
@@ -1733,7 +1740,7 @@ export function oddsTiles(result) {
       key: "range",
       value: `±${formatAmount(odds.range, unit)}`,
       label: "Likely range",
-      tooltip: PAIR_RANGE_TIP,
+      tooltip: sign ? SIGN_RANGE_TIP : PAIR_RANGE_TIP,
     });
   } else if (band) {
     const method = result?.change?.normal_band?.method;
