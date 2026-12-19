@@ -182,6 +182,7 @@ export default function SuggestionPanel({
   onClose,
   onOpenTopic,
   onMerged,
+  onDecided,
 }) {
   const decision = useReviewDecision();
   const review = useTopicReview(projectId, "want");
@@ -253,15 +254,30 @@ export default function SuggestionPanel({
     const done = await decide("merge", target);
     if (!done) return;
     onMerged?.(points, target);
+    // map.js:1983-1987: no longer an island, at once; the map refits.
+    onDecided?.(topic.id, true);
+    const into = { id: target.id, name: target.name, lens: "want" };
     enqueueSnackbar(
       `Merged “${topic.name}” into “${target.name}”. Its ${formatCount(topic.size)} ${unit} move there after the next sort run, in about 10 minutes.`,
-      { variant: "success" },
+      {
+        variant: "success",
+        action: (
+          <Button
+            color="inherit"
+            size="small"
+            onClick={() => onOpenTopic(into)}
+          >
+            Open topic
+          </Button>
+        ),
+      },
     );
     onClose();
   };
   const ignore = async () => {
     const done = await decide("ignore");
     if (!done) return;
+    onDecided?.(topic.id, true);
     const stays = `Its ${unit} stay under Other`;
     const again = "it will not be suggested again unless it doubles";
     enqueueSnackbar(`Ignored “${topic.name}”. ${stays}, and ${again}.`, {
@@ -273,8 +289,9 @@ export default function SuggestionPanel({
           onClick={async () => {
             closeSnackbar(key);
             const back = await decide("reopen");
-            if (back)
-              enqueueSnackbar("Suggestion back in Review", { variant: "info" });
+            if (!back) return;
+            onDecided?.(topic.id, false);
+            enqueueSnackbar("Suggestion back in Review", { variant: "info" });
           }}
         >
           Undo
@@ -445,4 +462,6 @@ SuggestionPanel.propTypes = {
   onClose: PropTypes.func.isRequired,
   onOpenTopic: PropTypes.func.isRequired,
   onMerged: PropTypes.func,
+  // (island id, decided): merged or ignored here (true), or undone (false).
+  onDecided: PropTypes.func,
 };

@@ -470,6 +470,60 @@ def test_shared_topics_leave_out_other_and_never_mix_lenses(
     assert shared == []
 
 
+def test_shared_topics_group_one_need_named_differently_by_its_centroids(
+    auth_client, organization, workspace, observe_project, fake
+):
+    """Each project names the same need its own way ("Talk to a human",
+    "Speak to a nurse"): their centroids, built with one embedding model,
+    put them in one group, named by its largest part; a need that only
+    sounds alike, or one built with another model, stays out."""
+    from tracer.models.topics import TopicCentroid
+
+    second = _project(organization, workspace, "Voice line")
+    live(observe_project)
+    live(second)
+    first_id, second_id = str(observe_project.id), str(second.id)
+    human = topic(observe_project, "Talk to a human")
+    nurse = topic(second, "Speak to a nurse")
+    bills = topic(observe_project, "Update payment method")
+    copay = topic(second, "Co-pay question")
+    elsewhere_model = topic(second, "Ask for a person")
+
+    def centre(item, vector, version=1, model="text-embed-1"):
+        TopicCentroid.objects.create(
+            project=item.project,
+            lens="want",
+            taxonomy_version=version,
+            topic=item,
+            vector=vector,
+            embed_model=model,
+        )
+
+    centre(human, [1.0, 0.1, 0.0])
+    # An older version points elsewhere; the newest is read.
+    centre(nurse, [0.0, 0.0, 1.0], version=1)
+    centre(nurse, [0.9, 0.2, 0.05], version=2)
+    centre(bills, [0.0, 1.0, 0.0])
+    centre(copay, [0.6, 0.0, 0.8])
+    centre(elsewhere_model, [1.0, 0.1, 0.0], model="other-embed")
+    fake.rows[(first_id, "want")] = [
+        _row(human.id, "Talk to a human", 300),
+        _row(bills.id, "Update payment method", 200),
+    ]
+    fake.rows[(second_id, "want")] = [
+        _row(nurse.id, "Speak to a nurse", 120),
+        _row(copay.id, "Co-pay question", 90),
+        _row(elsewhere_model.id, "Ask for a person", 80),
+    ]
+
+    shared = _result(auth_client.get(URL, query()))["shared_topics"]
+
+    [group] = shared
+    assert group["name"] == "Talk to a human"
+    named = [(part["project_id"], part["name"]) for part in group["per_project"]]
+    assert named == [(first_id, "Talk to a human"), (second_id, "Speak to a nurse")]
+
+
 def test_at_most_six_shared_groups(
     auth_client, organization, workspace, observe_project, fake
 ):

@@ -44,6 +44,9 @@ Window = tuple[datetime, datetime]
 
 MAP_ONLY_LENS = "did"
 OTHER = "Other"
+# The key on a unit's reading in a lens that names the suggestion (review
+# item) the nightly run grouped it into (``mark_suggestion``).
+SUGGESTION_KEY = "suggestion"
 OTHER_STATUS = "other"
 HUMAN = "human"
 SESSIONS = "sessions"
@@ -502,6 +505,51 @@ def assignments(
     if not include_other:
         qs = qs.filter(topic__isnull=False)
     return qs
+
+
+def catch_all_ids(project, lens: str) -> list[str]:
+    """The lens's catch-all topics: top level and named "Other" (any case).
+    Their units count as Other."""
+    rows = Topic.no_workspace_objects.filter(
+        project_id=_pid(project), lens=lens, parent__isnull=True, name__iexact=OTHER
+    ).values_list("id", "name")
+    return [str(pk) for pk, name in rows if name.strip().casefold() == "other"]
+
+
+def mark_suggestion(lens: str, fact_ids, review_id) -> int:
+    """Notes on each fact's reading in ``lens`` that its unit is one of a
+    suggestion's (``review_id``, the units the nightly run grouped into it),
+    so a person adding or merging the suggestion takes exactly those units,
+    with or without a vector. A fact with no reading in the lens is left as
+    it is. Returns how many were noted."""
+    from django.db.models import JSONField
+    from django.db.models.expressions import RawSQL
+
+    ids = [str(pk) for pk in fact_ids or []]
+    if not ids:
+        return 0
+    facts = TopicSessionFact.no_workspace_objects.filter(
+        id__in=ids, lens_readings__has_key=lens
+    )
+    marked = RawSQL(
+        'jsonb_set("lens_readings", %s::text[], %s::jsonb, true)',
+        (f"{{{lens},{SUGGESTION_KEY}}}", json.dumps(str(review_id))),
+        output_field=JSONField(),
+    )
+    return facts.update(lens_readings=marked)
+
+
+def suggestion_units(project, lens: str, review_id, *, window: Window | None = None):
+    """The lens's assignments of the units marked as the suggestion's
+    (``mark_suggestion``) that are still in Other (no topic, or a catch-all
+    topic) and were not placed by a person."""
+    other = Q(topic__isnull=True) | Q(topic_id__in=catch_all_ids(project, lens))
+    lookup = {f"fact__lens_readings__{lens}__{SUGGESTION_KEY}": str(review_id)}
+    return (
+        assignments(project, lens, window=window)
+        .filter(other, **lookup)
+        .exclude(assigned_by=HUMAN)
+    )
 
 
 def with_fact_scope(qs, project, window: Window | None = None):

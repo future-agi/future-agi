@@ -98,6 +98,21 @@ export function lobeRings(group) {
 }
 
 /**
+ * The groups with the suggestions merged or ignored on this map no longer
+ * drawn as islands (no dashed ring, halo or "Suggested" callout): their
+ * dots draw as Other until the next read leaves them out, and a merge's
+ * take its target's colour (SPEC-v9-map §6).
+ */
+export function withoutIslands(groups, decided) {
+  if (!decided?.size) return groups;
+  return groups.map((group) =>
+    decided.has(group.topic.id) && group.topic.kind === "emerging"
+      ? { ...group, topic: { ...group.topic, kind: "other", emerging: null } }
+      : group,
+  );
+}
+
+/**
  * Suggestions merged from the map, until the next sort run moves their
  * dots: each one's dots on screen, ringed (dotted), labelled "Moving into
  * <topic>" and drawn in that topic's colour.

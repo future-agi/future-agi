@@ -45,6 +45,11 @@ SEEN_DAYS = 7
 SEEN_MAX = 20
 WARM_NEXT_HOUR = timedelta(minutes=10)
 SHARED_GROUPS = 6
+# Two projects' topics are one need when their centroids (one embedding
+# model) are at least this alike; each project's largest topics per lens
+# are compared.
+SHARED_MIN_SIM = 0.8
+SHARED_PER_PROJECT = 25
 MOVERS = 5
 DAYS = 7
 SPARKLINE_DAYS = 14
@@ -749,43 +754,133 @@ def _is_topic(topic: dict) -> bool:
     return bool(topic_id) and str(topic_id) != "other" and name != OTHER_NAME
 
 
-def _shared_topics(live: list[tuple]) -> list[dict]:
-    """Topics of the same name (case and outer spaces aside) in one lens in
-    two or more projects: one part per project (its largest), the 6 largest
-    groups. A request is never grouped with a failure of the same name."""
-    from tracer.models.topics import Topic
-
-    groups: dict[tuple[str, str], dict[str, dict]] = {}
+def _shared_parts(live: list[tuple]) -> list[dict]:
+    """Every project's open top-level topics with units, as shared-topic
+    parts, its SHARED_PER_PROJECT largest per lens."""
+    parts = []
     for project, row, extra in live:
         for lens_id in (WANT, SHORT):
+            kept = []
             for topic in extra.get(lens_id) or []:
                 if not _is_topic(topic) or topic.get("status", "active") != "active":
                     continue
                 sessions = int(topic.get("sessions") or 0)
-                key = str(topic.get("name") or "").strip().casefold()
-                if not key or sessions <= 0:
+                name = str(topic.get("name") or "").strip()
+                if not name or sessions <= 0:
                     continue
                 outcomes = _row_outcomes(topic)
-                part = {
-                    "project_id": str(project.id),
-                    "project_name": project.name,
-                    "topic_id": str(topic["id"]),
-                    "lens": str(topic.get("lens") or lens_id),
-                    "name": str(topic.get("name") or "").strip(),
-                    "sessions": sessions,
-                    "outcomes": outcomes,
-                    "resolved_rate": outcomes["resolved"] / sessions,
-                    "unit_label": row["unit_label"],
-                }
-                parts = groups.setdefault((part["lens"], key), {})
-                kept = parts.get(part["project_id"])
-                if kept is None or sessions > kept["sessions"]:
-                    parts[part["project_id"]] = part
-    shared = []
-    for parts in groups.values():
-        if len(parts) < 2:
+                kept.append(
+                    {
+                        "project_id": str(project.id),
+                        "project_name": project.name,
+                        "topic_id": str(topic["id"]),
+                        "lens": str(topic.get("lens") or lens_id),
+                        "name": name,
+                        "sessions": sessions,
+                        "outcomes": outcomes,
+                        "resolved_rate": outcomes["resolved"] / sessions,
+                        "unit_label": row["unit_label"],
+                    }
+                )
+            kept.sort(key=lambda part: -part["sessions"])
+            parts.extend(kept[:SHARED_PER_PROJECT])
+    return parts
+
+
+def _centres(topic_ids: list[str]) -> dict[str, tuple[str, list[float]]]:
+    """Each topic's newest centroid: ``{topic id: (embed model, vector)}``,
+    for the topics that have one."""
+    from tracer.models.topics import TopicCentroid
+
+    if not topic_ids:
+        return {}
+    rows = (
+        TopicCentroid.no_workspace_objects.filter(topic_id__in=topic_ids)
+        .exclude(embed_model="")
+        .order_by("topic_id", "-taxonomy_version")
+        .distinct("topic_id")
+        .values_list("topic_id", "embed_model", "vector")
+    )
+    return {
+        str(topic_id): (model, vector)
+        for topic_id, model, vector in rows
+        if isinstance(vector, list) and vector
+    }
+
+
+def _same_meaning(parts: list[dict]) -> list[tuple[int, int]]:
+    """The pairs of parts (by index) of different projects in one lens whose
+    centroids, built with one embedding model, are at least SHARED_MIN_SIM
+    alike: the same need, named differently by each project."""
+    import numpy as np
+
+    centres = _centres([part["topic_id"] for part in parts])
+    by_space: dict[tuple[str, str, int], list[int]] = {}
+    for index, part in enumerate(parts):
+        found = centres.get(part["topic_id"])
+        if found is not None:
+            model, vector = found
+            by_space.setdefault((part["lens"], model, len(vector)), []).append(index)
+    pairs = []
+    for indexes in by_space.values():
+        if len(indexes) < 2:
             continue
-        ordered = sorted(parts.values(), key=lambda part: -part["sessions"])
+        matrix = np.asarray(
+            [centres[parts[i]["topic_id"]][1] for i in indexes], dtype=float
+        )
+        norms = np.linalg.norm(matrix, axis=1, keepdims=True)
+        matrix = matrix / np.where(norms == 0, 1, norms)
+        sims = matrix @ matrix.T
+        for a in range(len(indexes)):
+            for b in range(a + 1, len(indexes)):
+                first, second = parts[indexes[a]], parts[indexes[b]]
+                if first["project_id"] == second["project_id"]:
+                    continue
+                if sims[a, b] >= SHARED_MIN_SIM:
+                    pairs.append((indexes[a], indexes[b]))
+    return pairs
+
+
+def _shared_topics(live: list[tuple]) -> list[dict]:
+    """Topics that show up in two or more projects, within one lens: the same
+    name (case and outer spaces aside), or the same need named differently,
+    known by their centroids (``_same_meaning``). One part per project (its
+    largest), the 6 largest groups, each named by its largest part. A
+    request is never grouped with a failure of the same name."""
+    from tracer.models.topics import Topic
+
+    parts = _shared_parts(live)
+    joined = list(range(len(parts)))
+
+    def root(index: int) -> int:
+        while joined[index] != index:
+            joined[index] = joined[joined[index]]
+            index = joined[index]
+        return index
+
+    def join(a: int, b: int) -> None:
+        joined[root(a)] = root(b)
+
+    by_name: dict[tuple[str, str], int] = {}
+    for index, part in enumerate(parts):
+        key = (part["lens"], part["name"].casefold())
+        if key in by_name:
+            join(index, by_name[key])
+        else:
+            by_name[key] = index
+    for a, b in _same_meaning(parts):
+        join(a, b)
+    groups: dict[int, dict[str, dict]] = {}
+    for index, part in enumerate(parts):
+        members = groups.setdefault(root(index), {})
+        kept = members.get(part["project_id"])
+        if kept is None or part["sessions"] > kept["sessions"]:
+            members[part["project_id"]] = part
+    shared = []
+    for members in groups.values():
+        if len(members) < 2:
+            continue
+        ordered = sorted(members.values(), key=lambda part: -part["sessions"])
         shared.append(
             (sum(part["sessions"] for part in ordered), ordered[0]["name"], ordered)
         )

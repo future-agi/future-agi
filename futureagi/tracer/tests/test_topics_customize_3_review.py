@@ -261,9 +261,12 @@ def test_a_starter_that_fails_leaves_the_topic_added(
 
 
 # ─── E24 merge and ignore ────────────────────────────────────────────────────
-def test_merge_needs_a_target_of_the_lens_and_never_sorts(
+def test_merge_needs_a_target_of_the_lens_and_moves_its_sessions_now(
     auth_client, observe_project, starters
 ):
+    """A merge starts a re-sort that asks for no topic: it moves the merged
+    suggestion's sessions into the target in minutes, as the message says,
+    and the target is not marked sorting."""
     item = proposed(observe_project)
     target = topic(observe_project, "Discounts")
     other_lens = topic(observe_project, "Annoyed", lens="feel")
@@ -276,9 +279,20 @@ def test_merge_needs_a_target_of_the_lens_and_never_sorts(
     assert merged.json()["result"] == {
         "topic_id": str(target.id),
         "taxonomy_version": 1,
-        "resort": "none",
+        "resort": "queued",
     }
-    assert starters == []
+    edit = TopicEdit.objects.get(project=observe_project, op="accept")
+    assert starters == [
+        (
+            str(observe_project.id),
+            str(observe_project.organization_id),
+            "want",
+            [],
+            str(edit.id),
+        )
+    ]
+    target.refresh_from_db()
+    assert target.sort_progress in ({}, None)
 
 
 def test_ignore_answers_resort_none(auth_client, observe_project):
