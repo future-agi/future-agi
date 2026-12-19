@@ -303,6 +303,10 @@
     "count": 1,
     "reason": "Gmail poll trigger adapter calls Gmail REST v1 profile/history/messages endpoints via SSRF-guarded public-address HTTP client with no redirects; exact function/count only."
   },
+  "internal/connectortriggers/poll_control_plane.go|*HTTPPollControlPlane.doJSON|Do": {
+    "count": 1,
+    "reason": "Production connector trigger poll control plane calls Django internal poll-targets and upstream-token endpoints exclusively with X-Agentcc-MCP-Internal (never Authorization or admin token), bounded timeout/body size, and no redirects; exact function/count only."
+  },
   "internal/guardrails/external/crowdstrike.go|*crowdstrikeAdapter.getToken|Do": {
     "count": 1,
     "reason": "Existing non-personal-MCP module owner at this exact function/count; adding another sender anywhere requires explicit review."

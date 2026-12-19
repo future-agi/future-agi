@@ -1,0 +1,226 @@
+"""Enumerate active poll-delivery connector trigger targets for the gateway.
+
+``GET /agentcc/internal/mcp/connector-triggers/poll-targets/`` returns the
+tenant-scoped list of active poll targets (currently Gmail ``new_email``) backed
+by live ``AgentccOrgConfig`` and ``AgentccMCPCredential`` rows.
+
+Every target enforces the same org/server/origin/membership boundaries as
+``mcp_upstream_tokens`` so the gateway poller only polls authorized active
+connections and never receives secrets or encrypted credentials.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Any
+
+from agentcc import mcp_features
+from agentcc.models.mcp_credential import AgentccMCPCredential
+from agentcc.models.org_config import AgentccOrgConfig
+from agentcc.serializers.org_config import connector_catalog_ref
+from agentcc.services import connector_catalog_oauth as catalog_oauth
+from agentcc.services import mcp_shared_oauth as shared_oauth
+from agentcc.services import mcp_upstream_oauth as connect
+from agentcc.services.mcp_credentials import SERVER_ID, origin_of
+from agentcc.services.mcp_upstream_tokens import END_USER_PATTERN
+
+Kind = AgentccMCPCredential.Kind
+Scope = AgentccMCPCredential.Scope
+Status = AgentccMCPCredential.Status
+
+GMAIL_APP_ID = "gmail"
+GMAIL_EVENT = "new_email"
+DEFAULT_POLL_INTERVAL_SECONDS = 30
+MIN_POLL_INTERVAL_SECONDS = 10
+MAX_POLL_INTERVAL_SECONDS = 3600
+MAX_POLL_TARGETS = 10000
+MAX_LABEL_ID_CHARS = 128
+
+
+def _is_per_user_server(entry: object) -> bool:
+    if not isinstance(entry, Mapping):
+        return False
+    credential = entry.get("credential")
+    return (
+        isinstance(credential, Mapping) and credential.get("mode") == connect.PER_USER
+    )
+
+
+def _poll_options(entry: Mapping[str, Any]) -> tuple[int, str | None]:
+    interval = DEFAULT_POLL_INTERVAL_SECONDS
+    label_id: str | None = None
+    triggers = entry.get("triggers")
+    if isinstance(triggers, Mapping):
+        raw_interval = triggers.get("poll_interval_seconds")
+        if isinstance(raw_interval, int) and not isinstance(raw_interval, bool):
+            interval = max(
+                MIN_POLL_INTERVAL_SECONDS,
+                min(MAX_POLL_INTERVAL_SECONDS, raw_interval),
+            )
+        raw_label = triggers.get("label_id")
+        if (
+            isinstance(raw_label, str)
+            and raw_label.strip()
+            and len(raw_label.strip()) <= MAX_LABEL_ID_CHARS
+            and not any(ch in raw_label for ch in ("\r", "\n", "\x00"))
+        ):
+            label_id = raw_label.strip()
+    return interval, label_id
+
+
+def _build_target(
+    *,
+    org_id: str,
+    server_id: str,
+    row: AgentccMCPCredential,
+    scope_metadata: dict[str, str],
+    interval_seconds: int,
+    label_id: str | None,
+) -> dict[str, Any]:
+    endpoint_id = f"poll-gmail-{row.pk}"
+    metadata = {
+        "server_id": server_id,
+        "scope": row.scope,
+        **scope_metadata,
+    }
+    if label_id:
+        metadata["labelId"] = label_id
+    return {
+        "org_id": org_id,
+        "account": str(row.pk),
+        "connector_id": server_id,
+        "provider_id": GMAIL_APP_ID,
+        "endpoint_id": endpoint_id,
+        "key_epoch": f"v{row.version}",
+        "event": GMAIL_EVENT,
+        "delivery": "poll",
+        "cursor_key": endpoint_id,
+        "poll_interval_seconds": interval_seconds,
+        "metadata": metadata,
+    }
+
+
+def list_poll_targets(*, limit: int = MAX_POLL_TARGETS) -> list[dict[str, Any]]:
+    """Return active, tenant-scoped poll-delivery trigger targets across orgs.
+
+    Never decrypts or loads ``encrypted_secret`` or ``encrypted_refresh``.
+    """
+    cap = max(0, min(limit, MAX_POLL_TARGETS))
+    if cap == 0:
+        return []
+
+    targets: list[dict[str, Any]] = []
+    configs = (
+        AgentccOrgConfig.no_workspace_objects.filter(
+            is_active=True,
+            deleted=False,
+        )
+        .select_related("organization")
+        .order_by("organization_id", "pk")
+    )
+
+    for cfg in configs:
+        mcp = cfg.mcp if isinstance(cfg.mcp, Mapping) else None
+        if not mcp or not mcp.get("enabled"):
+            continue
+        servers = mcp.get("servers")
+        if not isinstance(servers, Mapping) or not servers:
+            continue
+
+        org = cfg.organization
+        org_id = str(cfg.organization_id)
+
+        for server_id in sorted(k for k in servers if isinstance(k, str)):
+            if len(targets) >= cap:
+                return targets
+            if not SERVER_ID.fullmatch(server_id):
+                continue
+            entry = servers.get(server_id)
+            if not isinstance(entry, Mapping):
+                continue
+            if mcp_features.hidden_server(org_id, server_id):
+                continue
+
+            parsed_ref = catalog_oauth.parse_catalog_ref(connector_catalog_ref(entry))
+            if parsed_ref is None or parsed_ref[0] != GMAIL_APP_ID:
+                continue
+
+            expected_origin = origin_of(entry.get("url"))
+            if not expected_origin:
+                continue
+
+            interval_seconds, label_id = _poll_options(entry)
+
+            if shared_oauth.is_shared_oauth(entry):
+                rows = (
+                    shared_oauth.active_rows(cfg.organization_id, server_id)
+                    .filter(
+                        status=Status.ACTIVE,
+                        gateway_purge_pending=False,
+                        origin=expected_origin,
+                    )
+                    .defer("encrypted_secret", "encrypted_refresh")
+                    .order_by("pk")
+                )
+                for row in rows:
+                    if not shared_oauth.names(entry, row):
+                        continue
+                    targets.append(
+                        _build_target(
+                            org_id=org_id,
+                            server_id=server_id,
+                            row=row,
+                            scope_metadata={},
+                            interval_seconds=interval_seconds,
+                            label_id=label_id,
+                        )
+                    )
+                    if len(targets) >= cap:
+                        return targets
+            elif _is_per_user_server(entry):
+                rows = (
+                    AgentccMCPCredential.objects.filter(
+                        organization_id=cfg.organization_id,
+                        server_id=server_id,
+                        scope__in=(Scope.USER, Scope.END_USER),
+                        kind=Kind.OAUTH,
+                        status=Status.ACTIVE,
+                        gateway_purge_pending=False,
+                        origin=expected_origin,
+                    )
+                    .select_related("user", "end_user")
+                    .defer("encrypted_secret", "encrypted_refresh")
+                    .order_by("pk")
+                )
+                for row in rows:
+                    if row.scope == Scope.USER:
+                        if row.user is None or not connect.is_member(row.user, org):
+                            continue
+                        scope_metadata = {"user_id": str(row.user_id)}
+                    elif row.scope == Scope.END_USER:
+                        if (
+                            row.end_user is None
+                            or row.end_user.organization_id != cfg.organization_id
+                            or not END_USER_PATTERN.fullmatch(
+                                row.end_user.external_user_id or ""
+                            )
+                        ):
+                            continue
+                        scope_metadata = {"end_user": row.end_user.external_user_id}
+                    else:
+                        continue
+
+                    targets.append(
+                        _build_target(
+                            org_id=org_id,
+                            server_id=server_id,
+                            row=row,
+                            scope_metadata=scope_metadata,
+                            interval_seconds=interval_seconds,
+                            label_id=label_id,
+                        )
+                    )
+                    if len(targets) >= cap:
+                        return targets
+
+    return targets

@@ -1,0 +1,379 @@
+"""Tests for GET /agentcc/internal/mcp/connector-triggers/poll-targets/."""
+
+from __future__ import annotations
+
+import json
+from datetime import timedelta
+
+import pytest
+from django.test import Client
+from django.utils import timezone
+
+from accounts.models import Organization
+from accounts.models.workspace import Workspace
+from agentcc.models.hosted_connect import AgentccEndUser
+from agentcc.models.mcp_credential import AgentccMCPCredential
+from agentcc.models.org_config import AgentccOrgConfig
+from agentcc.services import gateway_client
+from agentcc.services import mcp_upstream_oauth as connect
+from agentcc.services.credential_manager import encrypt_token
+from agentcc.services.mcp_credentials import origin_of
+from agentcc.tests.mcp_upstream_oauth_helpers import (
+    ADMIN_TOKEN,
+    CALLBACK,
+    CONSOLE,
+    INTERNAL_SECRET,
+    member,
+)
+
+pytestmark = pytest.mark.django_db
+
+POLL_TARGETS_URL = "/agentcc/internal/mcp/connector-triggers/poll-targets/"
+INTERNAL_TOKEN_URL = "/agentcc/internal/mcp/upstream-token/"
+GMAIL_URL = "https://gmail.googleapis.com/mcp"
+GMAIL_ORIGIN = origin_of(GMAIL_URL)
+GMAIL_CATALOG_REF = "gmail/futureagi-rest@1.0.0"
+GITHUB_URL = "https://api.githubcopilot.com/mcp/"
+GITHUB_ORIGIN = origin_of(GITHUB_URL)
+
+
+@pytest.fixture(autouse=True)
+def _settings(settings, monkeypatch):
+    settings.AGENTCC_MCP_CONNECT_CALLBACK_URL = CALLBACK
+    settings.AGENTCC_MCP_CONNECT_CONSOLE_URL = CONSOLE
+    settings.AGENTCC_MCP_CATALOG_ENABLED = True
+    monkeypatch.setenv("AGENTCC_MCP_UPSTREAM_OAUTH_ENABLED", "true")
+    monkeypatch.setenv("AGENTCC_MCP_K2_APPS_ENABLED", "true")
+    monkeypatch.setenv(connect.INTERNAL_SECRET_ENV, INTERNAL_SECRET)
+    monkeypatch.setattr(gateway_client, "AGENTCC_ADMIN_TOKEN", ADMIN_TOKEN)
+
+
+def _make_org_config(org, servers, *, enabled=True, is_active=True, deleted=False):
+    return AgentccOrgConfig.no_workspace_objects.create(
+        organization=org,
+        version=1,
+        mcp={"enabled": enabled, "servers": servers},
+        is_active=is_active,
+        deleted=deleted,
+    )
+
+
+def _make_oauth_credential(
+    *,
+    org,
+    server_id="gmail",
+    scope=AgentccMCPCredential.Scope.SHARED,
+    user=None,
+    end_user=None,
+    origin=GMAIL_ORIGIN,
+    status=AgentccMCPCredential.Status.ACTIVE,
+    version=1,
+    purge_pending=False,
+    access_token="synthetic-gmail-access-token-secret",
+    refresh_token="synthetic-gmail-refresh-token-secret",
+):
+    return AgentccMCPCredential.objects.create(
+        organization=org,
+        server_id=server_id,
+        scope=scope,
+        user=user,
+        end_user=end_user,
+        kind=AgentccMCPCredential.Kind.OAUTH,
+        origin=origin,
+        encrypted_secret=encrypt_token(access_token),
+        encrypted_refresh=encrypt_token(refresh_token),
+        token_expires_at=timezone.now() + timedelta(hours=1),
+        oauth_issuer="https://accounts.google.com",
+        oauth_client_id="google-client-id",
+        status=status,
+        version=version,
+        gateway_purge_pending=purge_pending,
+    )
+
+
+def test_poll_targets_auth_boundaries_and_headers():
+    client = Client()
+
+    # Missing header -> 401 with Cache-Control: no-store
+    resp = client.get(POLL_TARGETS_URL)
+    assert resp.status_code == 401
+    assert resp["Cache-Control"] == "no-store"
+    assert resp["Pragma"] == "no-cache"
+
+    # Wrong secret -> 401
+    resp = client.get(POLL_TARGETS_URL, HTTP_X_AGENTCC_MCP_INTERNAL="wrong-secret")
+    assert resp.status_code == 401
+
+    # Admin token must NEVER be accepted as internal secret -> 401
+    resp = client.get(POLL_TARGETS_URL, HTTP_X_AGENTCC_MCP_INTERNAL=ADMIN_TOKEN)
+    assert resp.status_code == 401
+
+    # POST is rejected -> 405
+    resp = client.post(POLL_TARGETS_URL, HTTP_X_AGENTCC_MCP_INTERNAL=INTERNAL_SECRET)
+    assert resp.status_code == 405
+
+    # Valid secret -> 200 with empty list when no connectors configured
+    resp = client.get(POLL_TARGETS_URL, HTTP_X_AGENTCC_MCP_INTERNAL=INTERNAL_SECRET)
+    assert resp.status_code == 200
+    assert resp["Cache-Control"] == "no-store"
+    assert resp["Pragma"] == "no-cache"
+    assert resp.json() == {"targets": []}
+
+
+def test_poll_targets_shared_oauth_gmail_and_token_roundtrip():
+    org = Organization.objects.create(name="Gmail Shared Org")
+    raw_token = "synthetic-shared-gmail-bearer-token-98765"
+    raw_refresh = "synthetic-shared-gmail-refresh-token-54321"
+    cred = _make_oauth_credential(
+        org=org,
+        server_id="gmail",
+        scope=AgentccMCPCredential.Scope.SHARED,
+        version=3,
+        access_token=raw_token,
+        refresh_token=raw_refresh,
+    )
+    _make_org_config(
+        org,
+        {
+            "gmail": {
+                "url": GMAIL_URL,
+                "catalog_ref": GMAIL_CATALOG_REF,
+                "credential": {
+                    "mode": "shared",
+                    "kind": "oauth",
+                    "credential_id": str(cred.pk),
+                    "state": "active",
+                },
+                "triggers": {
+                    "poll_interval_seconds": 45,
+                    "label_id": "INBOX",
+                },
+            }
+        },
+    )
+
+    client = Client()
+    resp = client.get(POLL_TARGETS_URL, HTTP_X_AGENTCC_MCP_INTERNAL=INTERNAL_SECRET)
+    assert resp.status_code == 200
+    raw_body = resp.content.decode("utf-8")
+    assert raw_token not in raw_body
+    assert raw_refresh not in raw_body
+    assert cred.encrypted_secret not in raw_body
+
+    payload = resp.json()
+    assert len(payload["targets"]) == 1
+    target = payload["targets"][0]
+    assert target == {
+        "org_id": str(org.pk),
+        "account": str(cred.pk),
+        "connector_id": "gmail",
+        "provider_id": "gmail",
+        "endpoint_id": f"poll-gmail-{cred.pk}",
+        "key_epoch": "v3",
+        "event": "new_email",
+        "delivery": "poll",
+        "cursor_key": f"poll-gmail-{cred.pk}",
+        "poll_interval_seconds": 45,
+        "metadata": {
+            "server_id": "gmail",
+            "scope": "shared",
+            "labelId": "INBOX",
+        },
+    }
+
+    # Verify target metadata directly resolves a live token via upstream-token endpoint.
+    tok_resp = client.post(
+        INTERNAL_TOKEN_URL,
+        data=json.dumps(
+            {
+                "org_id": target["org_id"],
+                "server_id": target["metadata"]["server_id"],
+                "scope": target["metadata"]["scope"],
+            }
+        ),
+        content_type="application/json",
+        HTTP_X_AGENTCC_MCP_INTERNAL=INTERNAL_SECRET,
+    )
+    assert tok_resp.status_code == 200
+    tok_data = tok_resp.json()
+    assert tok_data["access_token"] == raw_token
+    assert tok_data["token_type"] == "Bearer"
+
+
+def test_poll_targets_per_user_and_end_user_and_tenancy_exclusions():
+    org_a = Organization.objects.create(name="Org A")
+    ws_a = Workspace.objects.create(organization=org_a, name="WS A")
+    org_b = Organization.objects.create(name="Org B")
+    ws_b = Workspace.objects.create(organization=org_b, name="WS B")
+
+    active_member, _ = member(org_a, ws_a)
+    origin_mismatch_member, _ = member(org_a, ws_a)
+    purge_pending_member, _ = member(org_a, ws_a)
+    outsider, _ = member(org_b, ws_b)
+
+    end_user_a = AgentccEndUser.objects.create(
+        organization=org_a, external_user_id="customer-a-1"
+    )
+    end_user_b = AgentccEndUser.objects.create(
+        organization=org_b, external_user_id="customer-b-1"
+    )
+
+    # Org A: per-user Gmail server with valid member, outsider user, valid end-user,
+    # cross-org end-user, revoked cred, origin-mismatched cred, purge-pending cred.
+    cred_member = _make_oauth_credential(
+        org=org_a,
+        server_id="gmail-personal",
+        scope=AgentccMCPCredential.Scope.USER,
+        user=active_member,
+        version=2,
+    )
+    _make_oauth_credential(
+        org=org_a,
+        server_id="gmail-personal",
+        scope=AgentccMCPCredential.Scope.USER,
+        user=outsider,  # Not a member of org_a -> must be excluded
+    )
+    cred_end_user = _make_oauth_credential(
+        org=org_a,
+        server_id="gmail-personal",
+        scope=AgentccMCPCredential.Scope.END_USER,
+        end_user=end_user_a,
+        version=4,
+    )
+    _make_oauth_credential(
+        org=org_a,
+        server_id="gmail-personal",
+        scope=AgentccMCPCredential.Scope.END_USER,
+        end_user=end_user_b,  # End user belongs to org_b -> must be excluded
+    )
+    _make_oauth_credential(
+        org=org_a,
+        server_id="gmail-personal",
+        scope=AgentccMCPCredential.Scope.USER,
+        user=active_member,
+        status=AgentccMCPCredential.Status.REVOKED,
+    )
+    _make_oauth_credential(
+        org=org_a,
+        server_id="gmail-personal",
+        scope=AgentccMCPCredential.Scope.USER,
+        user=origin_mismatch_member,
+        origin="https://evil.example.com",
+    )
+    _make_oauth_credential(
+        org=org_a,
+        server_id="gmail-personal",
+        scope=AgentccMCPCredential.Scope.USER,
+        user=purge_pending_member,
+        purge_pending=True,
+    )
+
+    # Non-Gmail connector (GitHub) must never be returned as a Gmail poll target.
+    cred_gh = _make_oauth_credential(
+        org=org_a,
+        server_id="github",
+        scope=AgentccMCPCredential.Scope.SHARED,
+        origin=GITHUB_ORIGIN,
+    )
+
+    _make_org_config(
+        org_a,
+        {
+            "gmail-personal": {
+                "url": GMAIL_URL,
+                "catalog_ref": GMAIL_CATALOG_REF,
+                "credential": {"mode": "per_user"},
+                "triggers": {"poll_interval_seconds": 1},  # Clamped up to 10s
+            },
+            "github": {
+                "url": GITHUB_URL,
+                "catalog_ref": "github/official@1.0.0",
+                "credential": {
+                    "mode": "shared",
+                    "kind": "oauth",
+                    "credential_id": str(cred_gh.pk),
+                    "state": "active",
+                },
+            },
+        },
+    )
+
+    # Org B: MCP disabled -> must produce zero targets even with an active credential.
+    cred_b = _make_oauth_credential(
+        org=org_b,
+        server_id="gmail",
+        scope=AgentccMCPCredential.Scope.SHARED,
+    )
+    _make_org_config(
+        org_b,
+        {
+            "gmail": {
+                "url": GMAIL_URL,
+                "catalog_ref": GMAIL_CATALOG_REF,
+                "credential": {
+                    "mode": "shared",
+                    "kind": "oauth",
+                    "credential_id": str(cred_b.pk),
+                    "state": "active",
+                },
+            }
+        },
+        enabled=False,
+    )
+
+    client = Client()
+    resp = client.get(POLL_TARGETS_URL, HTTP_X_AGENTCC_MCP_INTERNAL=INTERNAL_SECRET)
+    assert resp.status_code == 200
+    targets = resp.json()["targets"]
+    assert len(targets) == 2
+
+    by_account = {t["account"]: t for t in targets}
+    assert set(by_account.keys()) == {str(cred_member.pk), str(cred_end_user.pk)}
+
+    member_target = by_account[str(cred_member.pk)]
+    assert member_target["org_id"] == str(org_a.pk)
+    assert member_target["poll_interval_seconds"] == 10
+    assert member_target["metadata"] == {
+        "server_id": "gmail-personal",
+        "scope": "user",
+        "user_id": str(active_member.pk),
+    }
+
+    end_user_target = by_account[str(cred_end_user.pk)]
+    assert end_user_target["org_id"] == str(org_a.pk)
+    assert end_user_target["metadata"] == {
+        "server_id": "gmail-personal",
+        "scope": "end_user",
+        "end_user": "customer-a-1",
+    }
+
+
+def test_poll_targets_respects_k2_and_catalog_feature_gates(monkeypatch):
+    org = Organization.objects.create(name="Feature Gate Org")
+    cred = _make_oauth_credential(
+        org=org,
+        server_id="gmail",
+        scope=AgentccMCPCredential.Scope.SHARED,
+    )
+    _make_org_config(
+        org,
+        {
+            "gmail": {
+                "url": GMAIL_URL,
+                "catalog_ref": GMAIL_CATALOG_REF,
+                "credential": {
+                    "mode": "shared",
+                    "kind": "oauth",
+                    "credential_id": str(cred.pk),
+                    "state": "active",
+                },
+            }
+        },
+    )
+
+    client = Client()
+    # With K2 disabled, Gmail is hidden and must not be returned.
+    monkeypatch.setenv("AGENTCC_MCP_K2_APPS_ENABLED", "false")
+    resp = client.get(POLL_TARGETS_URL, HTTP_X_AGENTCC_MCP_INTERNAL=INTERNAL_SECRET)
+    assert resp.status_code == 200
+    assert resp.json() == {"targets": []}
