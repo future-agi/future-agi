@@ -140389,6 +140389,8 @@ export const TracerDashboardFilterValuesQueryParams = zod.object({
 
 export const tracerDashboardFilterValuesResponseStatusDefault = true;
 
+export const tracerDashboardFilterValuesResponseResultValuesItemCountMin = 0;
+
 export const tracerDashboardFilterValuesResponseResultQueryCountMin = 0;
 
 export const tracerDashboardFilterValuesResponseResultCatalogEpochMax = 65535;
@@ -140412,6 +140414,10 @@ export const TracerDashboardFilterValuesResponse = zod.object({
         name: zod.string().min(1).optional(),
         email: zod.string().min(1).optional(),
         description: zod.string().min(1).optional(),
+        count: zod
+          .number()
+          .min(tracerDashboardFilterValuesResponseResultValuesItemCountMin)
+          .optional(),
       }),
     ),
     query_complete: zod
@@ -140536,6 +140542,8 @@ export const TracerDashboardFilterValuesCreateBody = zod.object({
 });
 
 export const tracerDashboardFilterValuesCreateResponseStatusDefault = true;
+
+export const tracerDashboardFilterValuesCreateResponseResultValuesItemCountMin = 0;
 
 export const tracerDashboardFilterValuesCreateResponseResultQueryCountMin = 0;
 
@@ -162908,6 +162916,20 @@ export const tracerInsightsConfigsPartialUpdateBodyScopeWindowMax = 2;
 
 export const tracerInsightsConfigsPartialUpdateBodyScopeSearchMax = 200;
 
+export const tracerInsightsConfigsPartialUpdateBodyScopeCompareALabelMax = 80;
+
+export const tracerInsightsConfigsPartialUpdateBodyScopeCompareAWindowItemMax = 64;
+
+export const tracerInsightsConfigsPartialUpdateBodyScopeCompareAWindowMin = 2;
+export const tracerInsightsConfigsPartialUpdateBodyScopeCompareAWindowMax = 2;
+
+export const tracerInsightsConfigsPartialUpdateBodyScopeCompareBLabelMax = 80;
+
+export const tracerInsightsConfigsPartialUpdateBodyScopeCompareBWindowItemMax = 64;
+
+export const tracerInsightsConfigsPartialUpdateBodyScopeCompareBWindowMin = 2;
+export const tracerInsightsConfigsPartialUpdateBodyScopeCompareBWindowMax = 2;
+
 export const TracerInsightsConfigsPartialUpdateBody = zod.object({
   name: zod
     .string()
@@ -162983,6 +163005,48 @@ export const TracerInsightsConfigsPartialUpdateBody = zod.object({
       search: zod
         .string()
         .max(tracerInsightsConfigsPartialUpdateBodyScopeSearchMax)
+        .optional(),
+      compare: zod
+        .object({
+          a: zod.object({
+            label: zod
+              .string()
+              .min(1)
+              .max(tracerInsightsConfigsPartialUpdateBodyScopeCompareALabelMax),
+            window: zod
+              .array(
+                zod
+                  .string()
+                  .min(1)
+                  .max(
+                    tracerInsightsConfigsPartialUpdateBodyScopeCompareAWindowItemMax,
+                  ),
+              )
+              .min(tracerInsightsConfigsPartialUpdateBodyScopeCompareAWindowMin)
+              .max(
+                tracerInsightsConfigsPartialUpdateBodyScopeCompareAWindowMax,
+              ),
+          }),
+          b: zod.object({
+            label: zod
+              .string()
+              .min(1)
+              .max(tracerInsightsConfigsPartialUpdateBodyScopeCompareBLabelMax),
+            window: zod
+              .array(
+                zod
+                  .string()
+                  .min(1)
+                  .max(
+                    tracerInsightsConfigsPartialUpdateBodyScopeCompareBWindowItemMax,
+                  ),
+              )
+              .min(tracerInsightsConfigsPartialUpdateBodyScopeCompareBWindowMin)
+              .max(
+                tracerInsightsConfigsPartialUpdateBodyScopeCompareBWindowMax,
+              ),
+          }),
+        })
         .optional(),
     })
     .optional(),
@@ -163178,6 +163242,20 @@ export const tracerInsightsEstimateCreateBodyScopeWindowMax = 2;
 
 export const tracerInsightsEstimateCreateBodyScopeSearchMax = 200;
 
+export const tracerInsightsEstimateCreateBodyScopeCompareALabelMax = 80;
+
+export const tracerInsightsEstimateCreateBodyScopeCompareAWindowItemMax = 64;
+
+export const tracerInsightsEstimateCreateBodyScopeCompareAWindowMin = 2;
+export const tracerInsightsEstimateCreateBodyScopeCompareAWindowMax = 2;
+
+export const tracerInsightsEstimateCreateBodyScopeCompareBLabelMax = 80;
+
+export const tracerInsightsEstimateCreateBodyScopeCompareBWindowItemMax = 64;
+
+export const tracerInsightsEstimateCreateBodyScopeCompareBWindowMin = 2;
+export const tracerInsightsEstimateCreateBodyScopeCompareBWindowMax = 2;
+
 export const tracerInsightsEstimateCreateBodySampleSizeMin = 10;
 export const tracerInsightsEstimateCreateBodySampleSizeMax = 1000;
 
@@ -163211,6 +163289,44 @@ export const TracerInsightsEstimateCreateBody = zod.object({
         .string()
         .max(tracerInsightsEstimateCreateBodyScopeSearchMax)
         .optional(),
+      compare: zod
+        .object({
+          a: zod.object({
+            label: zod
+              .string()
+              .min(1)
+              .max(tracerInsightsEstimateCreateBodyScopeCompareALabelMax),
+            window: zod
+              .array(
+                zod
+                  .string()
+                  .min(1)
+                  .max(
+                    tracerInsightsEstimateCreateBodyScopeCompareAWindowItemMax,
+                  ),
+              )
+              .min(tracerInsightsEstimateCreateBodyScopeCompareAWindowMin)
+              .max(tracerInsightsEstimateCreateBodyScopeCompareAWindowMax),
+          }),
+          b: zod.object({
+            label: zod
+              .string()
+              .min(1)
+              .max(tracerInsightsEstimateCreateBodyScopeCompareBLabelMax),
+            window: zod
+              .array(
+                zod
+                  .string()
+                  .min(1)
+                  .max(
+                    tracerInsightsEstimateCreateBodyScopeCompareBWindowItemMax,
+                  ),
+              )
+              .min(tracerInsightsEstimateCreateBodyScopeCompareBWindowMin)
+              .max(tracerInsightsEstimateCreateBodyScopeCompareBWindowMax),
+          }),
+        })
+        .optional(),
     })
     .optional(),
   population_size: zod.number().min(1).optional(),
@@ -163239,6 +163355,12 @@ export const TracerInsightsEstimateCreateResponse = zod.object({
     credits_left: zod.number(),
     credit_max_sample: zod.number(),
     credit_message: zod.string().min(1),
+    setup_problem: zod
+      .object({
+        code: zod.string().min(1),
+        message: zod.string().min(1),
+      })
+      .optional(),
   }),
 });
 
@@ -163362,6 +163484,20 @@ export const tracerInsightsRunsCreateBodyScopeWindowMax = 2;
 
 export const tracerInsightsRunsCreateBodyScopeSearchMax = 200;
 
+export const tracerInsightsRunsCreateBodyScopeCompareALabelMax = 80;
+
+export const tracerInsightsRunsCreateBodyScopeCompareAWindowItemMax = 64;
+
+export const tracerInsightsRunsCreateBodyScopeCompareAWindowMin = 2;
+export const tracerInsightsRunsCreateBodyScopeCompareAWindowMax = 2;
+
+export const tracerInsightsRunsCreateBodyScopeCompareBLabelMax = 80;
+
+export const tracerInsightsRunsCreateBodyScopeCompareBWindowItemMax = 64;
+
+export const tracerInsightsRunsCreateBodyScopeCompareBWindowMin = 2;
+export const tracerInsightsRunsCreateBodyScopeCompareBWindowMax = 2;
+
 export const tracerInsightsRunsCreateBodyPopulationItemIdMax = 255;
 
 export const tracerInsightsRunsCreateBodyPopulationItemTimeMax = 64;
@@ -163445,6 +163581,40 @@ export const TracerInsightsRunsCreateBody = zod.object({
       search: zod
         .string()
         .max(tracerInsightsRunsCreateBodyScopeSearchMax)
+        .optional(),
+      compare: zod
+        .object({
+          a: zod.object({
+            label: zod
+              .string()
+              .min(1)
+              .max(tracerInsightsRunsCreateBodyScopeCompareALabelMax),
+            window: zod
+              .array(
+                zod
+                  .string()
+                  .min(1)
+                  .max(tracerInsightsRunsCreateBodyScopeCompareAWindowItemMax),
+              )
+              .min(tracerInsightsRunsCreateBodyScopeCompareAWindowMin)
+              .max(tracerInsightsRunsCreateBodyScopeCompareAWindowMax),
+          }),
+          b: zod.object({
+            label: zod
+              .string()
+              .min(1)
+              .max(tracerInsightsRunsCreateBodyScopeCompareBLabelMax),
+            window: zod
+              .array(
+                zod
+                  .string()
+                  .min(1)
+                  .max(tracerInsightsRunsCreateBodyScopeCompareBWindowItemMax),
+              )
+              .min(tracerInsightsRunsCreateBodyScopeCompareBWindowMin)
+              .max(tracerInsightsRunsCreateBodyScopeCompareBWindowMax),
+          }),
+        })
         .optional(),
     })
     .optional(),

@@ -320335,6 +320335,11 @@
                     "title": "Description",
                     "type": "string",
                     "minLength": 1
+                },
+                "count": {
+                    "title": "Count",
+                    "type": "integer",
+                    "minimum": 0
                 }
             }
         },
@@ -332180,6 +332185,46 @@
                 }
             }
         },
+        "InsightCompareGroup": {
+            "required": [
+                "label",
+                "window"
+            ],
+            "type": "object",
+            "properties": {
+                "label": {
+                    "title": "Label",
+                    "type": "string",
+                    "maxLength": 80,
+                    "minLength": 1
+                },
+                "window": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "maxLength": 64,
+                        "minLength": 1
+                    },
+                    "maxItems": 2,
+                    "minItems": 2
+                }
+            }
+        },
+        "InsightCompare": {
+            "required": [
+                "a",
+                "b"
+            ],
+            "type": "object",
+            "properties": {
+                "a": {
+                    "$ref": "#/definitions/InsightCompareGroup"
+                },
+                "b": {
+                    "$ref": "#/definitions/InsightCompareGroup"
+                }
+            }
+        },
         "InsightScope": {
             "type": "object",
             "properties": {
@@ -332212,6 +332257,9 @@
                     "title": "Search",
                     "type": "string",
                     "maxLength": 200
+                },
+                "compare": {
+                    "$ref": "#/definitions/InsightCompare"
                 }
             }
         },
@@ -332433,6 +332481,26 @@
                 }
             }
         },
+        "InsightSetupProblem": {
+            "required": [
+                "code",
+                "message"
+            ],
+            "type": "object",
+            "properties": {
+                "code": {
+                    "title": "Code",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "message": {
+                    "title": "Message",
+                    "type": "string",
+                    "minLength": 1
+                }
+            },
+            "x-nullable": true
+        },
         "InsightEstimateResult": {
             "required": [
                 "population",
@@ -332500,6 +332568,9 @@
                     "type": "string",
                     "minLength": 1,
                     "x-nullable": true
+                },
+                "setup_problem": {
+                    "$ref": "#/definitions/InsightSetupProblem"
                 }
             }
         },

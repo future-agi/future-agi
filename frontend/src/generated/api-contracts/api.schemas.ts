@@ -61283,6 +61283,8 @@ export interface DashboardFilterValueOptionApi {
   email?: string;
   /** @minLength 1 */
   description?: string;
+  /** @minimum 0 */
+  count?: number;
 }
 
 export type DashboardFilterValuesResultApiQueryStatus =
@@ -66797,6 +66799,24 @@ export const InsightConfigPatchApiLens = {
   custom: "custom",
 } as const;
 
+export interface InsightCompareGroupApi {
+  /**
+   * @minLength 1
+   * @maxLength 80
+   */
+  label: string;
+  /**
+   * @minItems 2
+   * @maxItems 2
+   */
+  window: string[];
+}
+
+export interface InsightCompareApi {
+  a: InsightCompareGroupApi;
+  b: InsightCompareGroupApi;
+}
+
 export type InsightScopeApiFiltersItem = { [key: string]: unknown };
 
 export interface InsightScopeApi {
@@ -66809,6 +66829,7 @@ export interface InsightScopeApi {
   window?: string[];
   /** @maxLength 200 */
   search?: string;
+  compare?: InsightCompareApi;
 }
 
 export interface InsightConfigPatchApi {
@@ -66923,6 +66944,13 @@ export interface InsightEstimateRequestApi {
   sample_size?: number;
 }
 
+export interface InsightSetupProblemApi {
+  /** @minLength 1 */
+  code: string;
+  /** @minLength 1 */
+  message: string;
+}
+
 export type InsightEstimateResultApiWindow = { [key: string]: unknown };
 
 export interface InsightEstimateResultApi {
@@ -66938,6 +66966,7 @@ export interface InsightEstimateResultApi {
   credit_max_sample: number;
   /** @minLength 1 */
   credit_message: string;
+  setup_problem?: InsightSetupProblemApi;
 }
 
 export interface InsightEstimateResponseApi {
