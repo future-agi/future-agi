@@ -172,6 +172,53 @@ def test_no_miss_reads_no_blind_spots():
     assert out["answer"]["tone"] == "good"
 
 
+def test_a_topic_page_answers_for_its_one_topic_in_the_designs_words():
+    """The topic page's chart (explore.js t2Card): the two numbers when the
+    eval missed, else that it tracks outcomes, or a faded hand-off."""
+    missed = _shape(
+        {"t1": _row(400, 0.61, 0.89)},
+        {"t1": {"name": "Refund status"}},
+        topic_scoped=True,
+    )
+    assert missed["answer"]["text"] == "Resolved 61% · eval 89%"
+    assert missed["answer"]["tone"] == "bad"
+    assert [p["text"] for p in missed["answer"]["parts"] if p.get("strong")] == [
+        "61%",
+        "89%",
+    ]
+
+    tracks = _shape(
+        {"t1": _row(400, 0.76, 0.85)}, {"t1": {"name": "Track"}}, topic_scoped=True
+    )
+    assert tracks["answer"]["text"] == "No gap · eval tracks outcomes"
+    assert tracks["answer"]["tone"] == "good"
+
+    both_low = _shape(
+        {"t1": _row(400, 0.12, 0.37)},
+        {"t1": {"name": "Cancel subscription"}},
+        topic_scoped=True,
+    )
+    assert both_low["items"][0]["chip"] == "both_low"
+    assert both_low["answer"]["text"] == "No gap · eval tracks outcomes"
+
+    handoff = _shape(
+        {"t1": _row(400, 0.2, 0.9)},
+        {"t1": {"name": "Speak to a nurse", "expected_handoff": True}},
+        topic_scoped=True,
+    )
+    assert handoff["answer"]["text"] == "Hand-off expected · eval drawn faded"
+
+    # A topic the eval scores nothing of says so, not "no blind spots".
+    unscored = _shape(
+        {"t1": _row(400, 0.61, None, scored=0)},
+        {"t1": {"name": "Refund status"}},
+        topic_scoped=True,
+    )
+    assert unscored["items"] == []
+    assert unscored["answer"]["text"] == "Task completion · no results for this topic"
+    assert unscored["state"] == "weak"
+
+
 def test_no_eval_options_cannot_draw():
     out = _shape({}, {}, options=[], eval_id=None)
     assert out["state"] == "cannot_draw"
@@ -409,3 +456,72 @@ def test_live_pass_rates_scores_and_topic_narrowing(observe_project, monkeypatch
     assert [i["name"] for i in scored["items"]] == ["Refund status"]
     assert scored["items"][0]["eval_rate"] == pytest.approx(0.9)
     assert scored["extra"]["eval_id"] == sc
+    # The topic's own rows and days are read, and it answers for itself;
+    # its chip is still judged against the whole project.
+    assert scored["answer"]["text"] == "Resolved 50% · eval 90%"
+    assert scored["extra"]["project"]["outcome_rate"] == pytest.approx(56 / 80)
+    assert any(day["outcome"] is not None for day in scored["items"][0]["series"])
+
+
+@pytest.mark.django_db
+def test_topic_pages_of_one_window_read_the_project_figures_once(
+    observe_project, monkeypatch
+):
+    """Each topic page's chart is judged against the same project figures:
+    the next topic of the window reads only its own rows, and the project's
+    own card still reads them afresh."""
+    from django.core.cache import cache
+
+    from tracer.models.topics import Topic, TopicConfig
+
+    project = observe_project
+    TopicConfig.objects.create(project=project, enabled=True, status="live")
+    pf = str(uuid.uuid4())
+    options = [{"id": pf, "label": "Task completion", "output": "pass_fail"}]
+    monkeypatch.setattr(view, "eval_options", lambda project_: options)
+    monkeypatch.setattr(view, "eval_changed_for", lambda *a, **k: None)
+    reads = []
+    real = view._scored_per_option
+
+    def counted(*args, **kwargs):
+        reads.append(1)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(view, "_scored_per_option", counted)
+    refund = Topic.objects.create(project=project, lens="want", name="Refund status")
+    track = Topic.objects.create(project=project, lens="want", name="Track order")
+    at = END - timedelta(days=2)
+    for topic, resolved in ((refund, 20), (track, 36)):
+        for i in range(40):
+            fact = _fact(
+                project,
+                at,
+                "resolved" if i < resolved else "unresolved",
+                {pf: {"passed": i < 36}},
+            )
+            _assign(project, fact, topic)
+    cache.clear()
+
+    def chart(topic_id):
+        return view.compute(
+            project,
+            lens="want",
+            window=WINDOW,
+            compare="prev7",
+            measure_id="resolution_rate",
+            unit_ids=None,
+            topic_id=topic_id,
+            params={},
+            source="live",
+        )
+
+    first = chart(str(refund.id))
+    second = chart(str(track.id))
+    assert len(reads) == 1
+    assert [i["name"] for i in first["items"]] == ["Refund status"]
+    assert [i["name"] for i in second["items"]] == ["Track order"]
+    assert first["extra"]["project"] == second["extra"]["project"]
+    assert second["extra"]["project"]["outcome_rate"] == pytest.approx(56 / 80)
+
+    chart(None)
+    assert len(reads) == 2

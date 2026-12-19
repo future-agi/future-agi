@@ -60,6 +60,7 @@ import {
   waterfall,
 } from "../exploreModel";
 import { topicsKeys } from "../api/topicsKeys";
+import { evalsSince } from "../topic/topicPageModel";
 import { useLiveRead } from "./liveApi";
 import {
   chartMarks,
@@ -3044,6 +3045,24 @@ const readings = (item) =>
   );
 
 /**
+ * A topic page's answer ends on the release users stepped down on when the
+ * eval missed it: " · since Prompt v2.4". The releases are the ones its
+ * chart reads, so the answer and the chart's line agree.
+ */
+function TopicEvalsSince({ lead, projectId, evalChanged }) {
+  const releases = useReleaseMarkers(projectId, seriesWindow(lead?.series), {
+    enabled: lead?.chip === "eval_missed",
+  });
+  const since = evalsSince(lead, releases, evalChanged);
+  return since ? ` · since ${since}` : null;
+}
+TopicEvalsSince.propTypes = {
+  lead: PropTypes.object,
+  projectId: PropTypes.string,
+  evalChanged: PropTypes.object,
+};
+
+/**
  * The topic the eval misses most, drawn over 14 days, with the other missed
  * topics as small tiles; topics where the eval tracks users fold into
  * "N more · eval tracks users · Show".
@@ -3739,7 +3758,10 @@ export default function LiveInsights({
         <Skeleton height={240} variant="rounded" />
       ) : failedView(data) ? (
         <Alert severity="warning" action={retry}>
-          {`${title} could not be drawn for this grouping.`}
+          {/* explore.js topicSection: a topic page's view that can't draw. */}
+          {scope.topic_id
+            ? "This view is not available for this topic."
+            : `${title} could not be drawn for this grouping.`}
         </Alert>
       ) : (
         <Box sx={{ p: 2 }}>
@@ -3747,6 +3769,13 @@ export default function LiveInsights({
             {data?.answer?.text && (
               <Typography variant="m3" sx={{ fontWeight: 600 }}>
                 {data.answer.text}
+                {view === "evals" && scope.topic_id && (
+                  <TopicEvalsSince
+                    lead={rows.find((item) => item.topic_id)}
+                    projectId={scope.project_id}
+                    evalChanged={extra.eval_changed}
+                  />
+                )}
               </Typography>
             )}
             {view === "evals" && extra.eval_changed && (

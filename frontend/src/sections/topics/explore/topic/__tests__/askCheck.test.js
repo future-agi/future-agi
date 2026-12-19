@@ -44,6 +44,13 @@ describe("the question Ask about it starts with", () => {
       question: "Was the user frustrated by the end?",
       problem: null,
     });
+    // A voice project asks about the caller.
+    expect(
+      askCheck({ name: "Reschedule", lens: "want", one: "call" }).question,
+    ).toBe("Did the caller get “Reschedule” done?");
+    expect(
+      askCheck({ name: "Frustrated", lens: "feel", one: "call" }).question,
+    ).toBe("Was the caller frustrated by the end?");
     expect(
       askCheck({ name: "Tool failed", lens: "short", one: "call" }),
     ).toEqual({

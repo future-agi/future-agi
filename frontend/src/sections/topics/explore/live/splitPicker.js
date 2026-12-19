@@ -46,16 +46,20 @@ function topicsReason(property) {
 const eligible = (property) =>
   splitEligibility(property).eligible && !topicsReason(property);
 
+// A property's name as the picker compares names: "User Id Type" and
+// "user_id_type" are one.
+const nameKey = (property) =>
+  String(property.name ?? property.id ?? "")
+    .toLowerCase()
+    .replace(/[\s_.-]+/g, " ")
+    .trim();
+
 // One row per name in each category: the catalog lists some System fields
 // twice (from traces and from spans), and "User ID Type" as "User Id Type".
 function distinctByName(properties) {
   const seen = new Set();
   return properties.filter((property) => {
-    const name = String(property.name ?? property.id ?? "")
-      .toLowerCase()
-      .replace(/[\s_.-]+/g, " ")
-      .trim();
-    const key = `${lowerCategory(property)}:${name}`;
+    const key = `${lowerCategory(property)}:${nameKey(property)}`;
     if (seen.has(key)) return false;
     seen.add(key);
     return true;
@@ -70,15 +74,31 @@ function distinctByName(properties) {
  * can't split).
  */
 export function splitPickerProperties(catalog) {
-  const listed = distinctByName([...(catalog ?? [])]);
-  const ids = new Set(listed.map((property) => property.id));
+  const found = distinctByName([...(catalog ?? [])]);
+  const ids = new Set(found.map((property) => property.id));
   const wanted = (key) => SERVER_DIMS[key] && !ids.has(key);
-  const extra = SYSTEM_DIMS.filter(wanted).map((key) => ({
+  // A server key the catalog lists under another key with the same name
+  // ("Environment" as environment_name) is listed once: the catalog's when
+  // a split can use it, else the server's, which always can.
+  const systemByName = new Map();
+  found.forEach((property) => {
+    if (lowerCategory(property) === "system")
+      systemByName.set(nameKey(property), property);
+  });
+  const servers = SYSTEM_DIMS.filter(wanted).map((key) => ({
     id: key,
     name: SERVER_DIMS[key],
     category: "system",
     type: "string",
   }));
+  const extra = servers.filter((property) => {
+    const same = systemByName.get(nameKey(property));
+    return !same || !eligible(same);
+  });
+  const replaced = new Set(
+    extra.map((property) => systemByName.get(nameKey(property))),
+  );
+  const listed = found.filter((property) => !replaced.has(property));
   const lastSystem = listed.reduce(
     (last, property, index) => (property.category === "system" ? index : last),
     -1,

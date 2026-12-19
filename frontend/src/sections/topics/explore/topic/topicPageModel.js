@@ -1,5 +1,6 @@
 import { metric, shortDay } from "../exploreModel";
 import { MEASURES } from "../measures";
+import { chartMarks, releaseStep } from "../live/evalLinesModel";
 
 // The live topic page's rules, apart from its components: the order its
 // sections tell the topic's story in, the words of its No errors chip and
@@ -219,9 +220,11 @@ export function askCheck({ name, lens, rootCause = null, one = "session" }) {
       trackNames: own ? named : FOUND_NAMES,
     };
   }
+  // A voice project's person is the caller (ask.js questionFor).
+  const person = one === "call" ? "caller" : "user";
   if (lens === "want")
     return {
-      question: `Did the user get “${name}” done?`,
+      question: `Did the ${person} get “${name}” done?`,
       problem: "No",
       writtenFrom: "resolution",
       trackNames: DONE_NAMES,
@@ -229,7 +232,7 @@ export function askCheck({ name, lens, rootCause = null, one = "session" }) {
   if (lens === "feel")
     return {
       // A feeling can be good or bad: no answer is the problem one.
-      question: `Was the user ${String(name).toLowerCase()} by the end?`,
+      question: `Was the ${person} ${String(name).toLowerCase()} by the end?`,
       problem: null,
       writtenFrom: null,
       trackNames: FOUND_NAMES,
@@ -240,6 +243,19 @@ export function askCheck({ name, lens, rootCause = null, one = "session" }) {
     writtenFrom: null,
     trackNames: FOUND_NAMES,
   };
+}
+
+/**
+ * The release a topic page's "Did your evals notice?" answer ends on
+ * (explore.js t2Card: "Resolved 61% · eval 89% · since Prompt v2.4"): the
+ * one users stepped down on by 5+ points, as the chart marks it, when the
+ * eval missed what they got; null otherwise.
+ */
+export function evalsSince(lead, releases, evalChanged = null) {
+  if (lead?.chip !== "eval_missed") return null;
+  const series = lead.series ?? [];
+  const step = releaseStep(series, chartMarks(series, releases, evalChanged));
+  return step?.mark?.name || null;
 }
 
 /**
