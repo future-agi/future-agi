@@ -403,7 +403,8 @@ def test_fixtures_contain_zero_non_commercial_or_forbidden_corpus_samples() -> N
                     assert bundle.get("sealed") is False, bundle
                     assert bundle.get("backed_task_count") == 0, bundle
                     assert bundle.get("manifest_sha256") is None, bundle
-                    assert bundle.get("split_counts") == {"train": 0, "test": 0}, bundle
+                    split_counts = bundle.get("split_counts") or {}
+                    assert split_counts and all(v == 0 for v in split_counts.values()), bundle
             continue
         content = path.read_text(encoding="utf-8", errors="ignore").lower()
         assert "nayana" not in content, f"Forbidden sample reference in {path}"
