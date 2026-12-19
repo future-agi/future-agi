@@ -15,6 +15,7 @@ Covers every store sharing this key set across installed apps:
   - ``agentcc.AgentccAccountPoolOAuthConfig.encrypted_client_secret``
   - ``agentcc.AgentccAccountPoolRecord.encrypted_credentials``
   - ``agentcc.AgentccSIEMDestination.encrypted_secret``
+  - ``agentcc.AgentccWebhook.encrypted_headers`` and ``encrypted_secret``
   - ``agentcc.AgentccMCPCredential.encrypted_secret`` and ``encrypted_refresh``
   - ``agentcc.AgentccMCPConnectState.encrypted_verifier``
   - ``agentcc.AgentccMCPVendorBinding.encrypted_bearer``
@@ -84,6 +85,7 @@ from agentcc.models.mcp_vendor import (
 )
 from agentcc.models.provider_credential import AgentccProviderCredential
 from agentcc.models.siem import AgentccSIEMDestination
+from agentcc.models.webhook import AgentccWebhook
 from integrations.models import IntegrationConnection
 from integrations.services.credentials import (
     CredentialManager,
@@ -121,6 +123,7 @@ COLUMNS: tuple[tuple[type[models.Model], tuple[str, ...]], ...] = (
     (AgentccAccountPoolOAuthConfig, ("encrypted_client_secret",)),
     (AgentccAccountPoolRecord, ("encrypted_credentials",)),
     (AgentccSIEMDestination, ("encrypted_secret",)),
+    (AgentccWebhook, ("encrypted_headers", "encrypted_secret")),
     (AgentccMCPCredential, ("encrypted_secret", "encrypted_refresh")),
     (AgentccMCPOAuthSigningKey, ("encrypted_private",)),
     (AgentccMCPConnectState, ("encrypted_verifier",)),
