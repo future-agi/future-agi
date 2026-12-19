@@ -74,7 +74,12 @@ export default function InsightsHubPage() {
   // project's details, not once they and the page's code have loaded.
   const topicId =
     segment === HUB_TABS.TOPICS && below.length === 2 ? below[1] : null;
-  useEarlyTopicRead(observeId, topicId, searchParams, topicId ? below[0] : null);
+  useEarlyTopicRead(
+    observeId,
+    topicId,
+    searchParams,
+    topicId ? below[0] : null,
+  );
   // The full map (topics?view=map) starts its read now too.
   useEarlyMapRead(
     observeId,

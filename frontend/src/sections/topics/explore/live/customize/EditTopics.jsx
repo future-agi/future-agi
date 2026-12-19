@@ -669,11 +669,7 @@ export default function EditTopics({
                   gap={1}
                   sx={{ py: 0.5 }}
                 >
-                  <Typography
-                    variant="s1"
-                    sx={{ flex: 1, minWidth: 0 }}
-                    noWrap
-                  >
+                  <Typography variant="s1" sx={{ flex: 1, minWidth: 0 }} noWrap>
                     {hidden.name}
                   </Typography>
                   <Button

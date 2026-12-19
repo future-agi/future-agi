@@ -60,7 +60,9 @@ describe("a Sessions column's menu", () => {
     const gridMenu = show();
     openMenu();
     expect(gridMenu).not.toHaveBeenCalled();
-    const names = screen.getAllByRole("menuitem").map((item) => item.textContent);
+    const names = screen
+      .getAllByRole("menuitem")
+      .map((item) => item.textContent);
     expect(names).toEqual([
       "Sort ascending",
       "Sort descending",

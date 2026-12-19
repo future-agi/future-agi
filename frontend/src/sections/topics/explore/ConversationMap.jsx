@@ -83,7 +83,12 @@ import MapTranscript from "./live/MapTranscript";
 import MapGroupPanel from "./live/MapGroupPanel";
 import MapSelectionBar from "./live/MapSelectionBar";
 import MapScrubber from "./live/MapScrubber";
-import { WEEK, nextWindow, windowLabel, withoutIslands } from "./live/mapLayers";
+import {
+  WEEK,
+  nextWindow,
+  windowLabel,
+  withoutIslands,
+} from "./live/mapLayers";
 import { PanelFooter } from "./live/MapPanelActions";
 import { useMapHandoffs } from "./live/useMapHandoffs";
 import { joinSelection } from "./live/mapPanelModel";

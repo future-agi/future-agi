@@ -275,20 +275,11 @@ export default function NewGroupingDrawer({
       </Stack>
     );
   else if (!previewId)
+    // The heading's Preview is the next step: a preview reads a sample.
     shown = (
-      <Stack direction="row" alignItems="center" gap={1.5}>
-        <Button
-          size="small"
-          variant="outlined"
-          color="inherit"
-          onClick={() => runPreview()}
-        >
-          Preview
-        </Button>
-        <Typography variant="s1" color="text.secondary">
-          {`See the groups on a sample of ${PREVIEW_SAMPLE} ${units.many} before you create it.`}
-        </Typography>
-      </Stack>
+      <Typography variant="s1" color="text.secondary">
+        {`Preview to see the groups on a sample of ${PREVIEW_SAMPLE} ${units.many} before you create it.`}
+      </Typography>
     );
   else
     shown = (
