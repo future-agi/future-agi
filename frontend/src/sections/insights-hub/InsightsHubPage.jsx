@@ -1,4 +1,4 @@
-import React, { useEffect } from "react";
+import React, { useContext, useEffect } from "react";
 import {
   Navigate,
   Outlet,
@@ -6,6 +6,7 @@ import {
   useParams,
   useSearchParams,
 } from "react-router-dom";
+import { QueryClientContext } from "@tanstack/react-query";
 import { LoadingScreen } from "src/components/loading-screen";
 import ErrorState from "src/components/error-state";
 import TabErrorBoundary from "src/components/tab-error-boundary";
@@ -25,6 +26,7 @@ import {
 } from "../topics/explore/live/liveCohort";
 import { forgetProject, rememberProject } from "./hubContext";
 import { useTopicsTabFlag } from "src/sections/topics/topicsTabFlag";
+import { prefetchWhyLink } from "src/sections/topics/why/whyPrefetch";
 import {
   HUB_TABS,
   defaultHubTab,
@@ -68,6 +70,16 @@ export default function InsightsHubPage() {
   const preview = subPage ? null : searchParams.get("state");
   const { currentWorkspaceId } = useWorkspace();
   const { user } = useSafeAuthContext();
+  // The app's cache, when there is one (a page rendered on its own may have
+  // none).
+  const queryClient = useContext(QueryClientContext);
+  // A link to one explanation: its page's code and its read start beside
+  // the project check below instead of after it. A preview of the page's
+  // own states reads nothing.
+  const pagePreview = subPage ? searchParams.get("state") : null;
+  useEffect(() => {
+    if (!pagePreview) prefetchWhyLink(queryClient, pathname);
+  }, [queryClient, pathname, pagePreview]);
   // What the page showed last render: a switch to another project carries
   // its Topics filters along (in memory), and Topics keeps those the new
   // project has.
