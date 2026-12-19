@@ -154,3 +154,15 @@ def test_a_migration_blocked_on_a_lock_fails_within_the_limit(monkeypatch):
     assert (APP, migration.name) not in MigrationRecorder(
         connections["default"]
     ).applied_migrations()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_bad_limit_fails_before_the_migration_opens_a_transaction(monkeypatch):
+    monkeypatch.setenv(migration_timeouts.LOCK_TIMEOUT_ENV, "20s")
+    seen: dict[str, str] = {}
+
+    with pytest.raises(ImproperlyConfigured, match="whole number of milliseconds"):
+        _apply(_probe("0005_bad_limit", seen))
+
+    assert seen == {}
+    assert connections["default"].in_atomic_block is False

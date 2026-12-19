@@ -33,6 +33,7 @@ connection's settings, and databases other than PostgreSQL are left alone.
 from __future__ import annotations
 
 import os
+import sys
 import threading
 from contextvars import ContextVar
 from functools import wraps
@@ -46,8 +47,9 @@ DEFAULT_LOCK_TIMEOUT_MS = 20000
 DEFAULT_STATEMENT_TIMEOUT_MS = 0
 
 _MARK = "_bounded_by_migration_timeouts"
-_running_migration: ContextVar[bool] = ContextVar(
-    "migration_timeouts_running_migration", default=False
+# The limits of the migration being applied or unapplied, else None.
+_running_migration: ContextVar[dict[str, int] | None] = ContextVar(
+    "migration_timeouts_running_migration", default=None
 )
 _LOCK = threading.Lock()
 
@@ -74,7 +76,9 @@ def migration_timeouts() -> dict[str, int]:
     }
 
 
-def set_local_timeouts(schema_editor: Any) -> dict[str, int]:
+def set_local_timeouts(
+    schema_editor: Any, limits: dict[str, int] | None = None
+) -> dict[str, int]:
     """``SET LOCAL`` the limits inside the editor's open migration transaction.
 
     Returns what was set; nothing outside an atomic PostgreSQL migration.
@@ -87,7 +91,9 @@ def set_local_timeouts(schema_editor: Any) -> dict[str, int]:
         or not connection.in_atomic_block
     ):
         return {}
-    limits = {name: ms for name, ms in migration_timeouts().items() if ms}
+    if limits is None:
+        limits = migration_timeouts()
+    limits = {name: ms for name, ms in limits.items() if ms}
     if limits:
         with connection.cursor() as cursor:
             for name, ms in limits.items():
@@ -98,7 +104,8 @@ def set_local_timeouts(schema_editor: Any) -> dict[str, int]:
 def _during_migration(method: Any) -> Any:
     @wraps(method)
     def run(self: Any, *args: Any, **kwargs: Any) -> Any:
-        token = _running_migration.set(True)
+        # Read (and validate) the limits before the migration opens anything.
+        token = _running_migration.set(migration_timeouts())
         try:
             return method(self, *args, **kwargs)
         finally:
@@ -112,8 +119,16 @@ def _bounded_enter(enter: Any) -> Any:
     @wraps(enter)
     def run(self: Any) -> Any:
         editor = enter(self)
-        if _running_migration.get():
-            set_local_timeouts(self)
+        limits = _running_migration.get()
+        if limits is not None:
+            try:
+                set_local_timeouts(self, limits)
+            except BaseException:
+                # __exit__ never runs when __enter__ raises: close the
+                # migration's transaction here so the connection is not left
+                # inside it.
+                self.__exit__(*sys.exc_info())
+                raise
         return editor
 
     setattr(run, _MARK, True)
