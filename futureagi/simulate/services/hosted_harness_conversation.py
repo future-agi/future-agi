@@ -393,6 +393,10 @@ def recover_stalled_conversations(
                     Q(job__payload__metadata__provided_bundle__isnull=True)
                     | ~Q(job__payload__metadata__provided_bundle=True)
                 )
+                & (
+                    Q(job__payload__source__kind__isnull=True)
+                    | ~Q(job__payload__source__kind="website")
+                )
                 if session_builds
                 else Q(pk__in=[])
             )
@@ -432,6 +436,8 @@ def recover_stalled_conversations(
             and not ((candidate.job.payload or {}).get("metadata") or {}).get(
                 "provided_bundle"
             )
+            and ((candidate.job.payload or {}).get("source") or {}).get("kind")
+            != "website"
         )
         if not candidate.outstanding and not building:
             counts["settled"] += _settle_idle(candidate.id)

@@ -24,7 +24,6 @@ import { ShowComponent } from "../show";
 import {
   buttonStyles,
   createSortBySelectedProvider,
-  DIRECT_PROVIDER_CALL_NOTICE,
   filterAndSortProviders,
   getFilterOptions,
 } from "./KeysHelper";
@@ -190,14 +189,6 @@ const KeyConfigDrawerChild = ({
             >
               Configure your LLM API keys to run evals and prompts. All keys are
               encrypted and securely stored.
-            </Typography>
-            <Typography
-              typography="s2"
-              fontWeight={"fontWeightRegular"}
-              color="text.secondary"
-              data-testid="direct-provider-call-notice"
-            >
-              {DIRECT_PROVIDER_CALL_NOTICE}
             </Typography>
           </Box>
           <IconButton

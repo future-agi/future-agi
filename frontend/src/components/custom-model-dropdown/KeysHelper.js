@@ -222,12 +222,6 @@ export const getFilterOptions = ({
   ];
 };
 
-// Platform calls on a saved provider key go straight to the provider, not
-// through the AI Gateway, so the gateway's logs, budgets and guardrails do
-// not cover them. Say so wherever these keys are added.
-export const DIRECT_PROVIDER_CALL_NOTICE =
-  "Prompts, evals, dataset runs and experiments call the provider directly with these keys, so AI Gateway logs, budgets and guardrails do not apply to those calls.";
-
 export const emptyStateContent = {
   all: {
     title: "No Models Added",
