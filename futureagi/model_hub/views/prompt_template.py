@@ -3104,6 +3104,64 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 f"Failed to delete evaluation configuration: {str(e)}"
             )
 
+    @action(
+        detail=True,
+        methods=["post", "delete"],
+        url_path="bulk-delete-evaluation-configs",
+    )
+    def bulk_delete_evaluation_configs(self, request, pk=None):
+        """Soft-delete multiple evaluation configurations from a PromptTemplate in one transaction."""
+        try:
+            organization = (
+                getattr(request, "organization", None) or request.user.organization
+            )
+            template = PromptTemplate.objects.filter(
+                id=pk, organization=organization
+            ).first()
+            if not template:
+                return self._gm.not_found("Prompt template not found")
+
+            raw_ids = request.data.get("eval_ids")
+            if not isinstance(raw_ids, list) or len(raw_ids) == 0:
+                return self._gm.bad_request("eval_ids must be a non-empty list")
+
+            unique_ids = list(dict.fromkeys(str(eid) for eid in raw_ids if eid))
+            if not unique_ids:
+                return self._gm.bad_request("eval_ids must be a non-empty list")
+
+            existing = list(
+                PromptEvalConfig.objects.filter(
+                    id__in=unique_ids,
+                    prompt_template=template,
+                    deleted=False,
+                ).values_list("id", flat=True)
+            )
+            existing_set = {str(eid) for eid in existing}
+            deleted_ids = [eid for eid in unique_ids if eid in existing_set]
+            failed = [
+                {"id": eid, "error": "Evaluation configuration not found"}
+                for eid in unique_ids
+                if eid not in existing_set
+            ]
+
+            if existing:
+                now = timezone.now()
+                with transaction.atomic():
+                    PromptEvalConfig.objects.filter(
+                        id__in=existing,
+                        prompt_template=template,
+                        deleted=False,
+                    ).update(deleted=True, deleted_at=now)
+
+            return self._gm.success_response(
+                {"deleted_ids": deleted_ids, "failed": failed}
+            )
+        except Exception as e:
+            logger.exception(f"Error bulk deleting evaluation configs: {str(e)}")
+            return self._gm.bad_request(
+                f"Failed to delete evaluation configurations: {str(e)}"
+            )
+
     @action(detail=True, methods=["post"], url_path="run-evals-on-multiple-versions")
     def run_evals_on_multiple_versions(self, request, pk=None):
         try:

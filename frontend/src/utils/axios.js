@@ -1258,6 +1258,10 @@ export const endpoints = {
           "/model-hub/develops/{dataset_id}/delete_user_eval/{eval_id}/",
           { dataset_id: datasetId, eval_id: evalId },
         ),
+      bulkDeleteEvals: (datasetId) =>
+        apiPath("/model-hub/develops/{dataset_id}/bulk_delete_user_evals/", {
+          dataset_id: datasetId,
+        }),
       editEval: (datasetId, evalId) =>
         apiPath(
           "/model-hub/develops/{dataset_id}/edit_and_run_user_eval/{eval_id}/",
@@ -1485,6 +1489,11 @@ export const endpoints = {
             { id: promptTemplate },
           ),
           { id: evalId },
+        ),
+      bulkDeleteEvalConfigs: (promptTemplate) =>
+        apiPath(
+          "/model-hub/prompt-templates/{id}/bulk-delete-evaluation-configs/",
+          { id: promptTemplate },
         ),
       runEvalsOnMultipleVersions: (id) =>
         apiPath(
