@@ -607,3 +607,243 @@ def test_multiline_uv_request_error_with_dns_cause_is_environment():
     assert diagnosis["owner"] == "environment"
     assert "allowed_egress_domains" in diagnosis["action_hint"]
     assert "dns error" in (diagnosis["evidence_excerpt"] or "")
+
+
+def test_pip_recovered_retry_followed_by_version_pin_mismatch_stays_agent_code():
+    """A recovered pip retry followed by a version-pin error with available versions stays agent_code."""
+    diagnosis = diagnose_build_failure(
+        {
+            "domain": "environment",
+            "stage": "building",
+            "code": "dependency_install_failed",
+            "cause": "unknown",
+            "message": "Installing dependencies failed",
+            "details": {
+                "process_logs": (
+                    "WARNING: Retrying (Retry(total=4, connect=None)) after connection "
+                    "broken by 'NewConnectionError': Failed to establish a new connection "
+                    ": /simple/requests/\n"
+                    "ERROR: Could not find a version that satisfies the requirement "
+                    "foo==9.9 (from versions: 1.0, 2.0)\n"
+                    "ERROR: No matching distribution found for foo==9.9"
+                ),
+            },
+        }
+    )
+
+    assert diagnosis is not None
+    assert diagnosis["owner"] == "agent_code"
+
+
+def test_pip_retry_for_same_package_with_available_versions_stays_agent_code():
+    """Even for the same package, non-empty '(from versions: ...)' proves index reachability."""
+    diagnosis = diagnose_build_failure(
+        {
+            "domain": "environment",
+            "stage": "building",
+            "code": "dependency_install_failed",
+            "cause": "unknown",
+            "message": "Installing dependencies failed",
+            "details": {
+                "process_logs": (
+                    "WARNING: Retrying (Retry(total=4, connect=None)) after connection "
+                    "broken by 'NewConnectionError': Failed to establish a new connection "
+                    ": /simple/foo/\n"
+                    "ERROR: Could not find a version that satisfies the requirement "
+                    "foo==9.9 (from versions: 1.0, 2.0)\n"
+                    "ERROR: No matching distribution found for foo==9.9"
+                ),
+            },
+        }
+    )
+
+    assert diagnosis is not None
+    assert diagnosis["owner"] == "agent_code"
+
+
+def test_pnpm_recovered_retry_warn_followed_by_type_error_stays_agent_code():
+    """pnpm transient WARN ... Will retry is non-fatal when build later fails with TypeError."""
+    diagnosis = diagnose_build_failure(
+        {
+            "domain": "environment",
+            "stage": "building",
+            "code": "build_failed",
+            "cause": "unknown",
+            "message": "build/build_failed (agent): pnpm build failed",
+            "details": {
+                "process_logs": (
+                    " WARN  GET https://registry.npmjs.org/zod error (EAI_AGAIN). "
+                    "Will retry in 10 seconds.\n"
+                    "TypeError: Cannot read properties of undefined (reading 'parse')"
+                ),
+            },
+        }
+    )
+
+    assert diagnosis is not None
+    assert diagnosis["owner"] == "agent_code"
+
+
+def test_yarn_warning_followed_by_type_error_stays_agent_code():
+    """yarn warning lines are treated as non-fatal when build later fails with TypeError."""
+    diagnosis = diagnose_build_failure(
+        {
+            "domain": "environment",
+            "stage": "building",
+            "code": "build_failed",
+            "cause": "unknown",
+            "message": "build/build_failed (agent): yarn build failed",
+            "details": {
+                "process_logs": (
+                    'warning Request failed "https://registry.yarnpkg.com/zod" (EAI_AGAIN)\n'
+                    "TypeError: Cannot read properties of undefined (reading 'parse')"
+                ),
+            },
+        }
+    )
+
+    assert diagnosis is not None
+    assert diagnosis["owner"] == "agent_code"
+
+
+def test_reversed_scan_prefers_later_refusal_line_over_earlier_one():
+    """Reversed scan picks the final matching refusal line rather than an earlier one."""
+    diagnosis = diagnose_build_failure(
+        {
+            "domain": "environment",
+            "stage": "building",
+            "code": "dependency_install_failed",
+            "cause": "unknown",
+            "message": "Installing dependencies failed",
+            "details": {
+                "process_logs": (
+                    "npm ERR! network request to https://registry.npmjs.org/zod failed, "
+                    "reason: getaddrinfo ENOTFOUND registry.npmjs.org\n"
+                    "npm ERR! 403 Forbidden - GET https://registry.npmjs.org/@acme/pkg "
+                    "- Unable to authenticate, your authentication token seems to be invalid"
+                ),
+            },
+        }
+    )
+
+    assert diagnosis is not None
+    assert diagnosis["owner"] == "agent_config"
+    assert "authentication" in diagnosis["title"].lower()
+
+
+def test_infrastructure_domain_guard_does_not_classify_install_enotfound_as_egress():
+    """Guard at domain == 'infrastructure' prevents reclassifying infra failures as egress."""
+    diagnosis = diagnose_build_failure(
+        {
+            "domain": "infrastructure",
+            "stage": "building",
+            "code": "dependency_install_failed",
+            "cause": "unknown",
+            "message": "Installing dependencies failed",
+            "details": {
+                "process_logs": (
+                    "npm ERR! network request to https://registry.npmjs.org/zod failed, "
+                    "reason: getaddrinfo ENOTFOUND registry.npmjs.org"
+                ),
+            },
+        }
+    )
+
+    assert diagnosis is not None
+    assert diagnosis["owner"] != "environment"
+    assert diagnosis["title"] != "Package download blocked by sandbox network policy"
+
+
+def test_build_timeout_guard_does_not_classify_install_enotfound_as_egress():
+    """Guard on build timeout text prevents reclassifying timed-out builds as egress."""
+    diagnosis = diagnose_build_failure(
+        {
+            "domain": "environment",
+            "stage": "building",
+            "code": "dependency_install_failed",
+            "cause": "unknown",
+            "message": "The harness did not finish the build in time",
+            "details": {
+                "process_logs": (
+                    "npm ERR! network request to https://registry.npmjs.org/zod failed, "
+                    "reason: getaddrinfo ENOTFOUND registry.npmjs.org"
+                ),
+            },
+        }
+    )
+
+    assert diagnosis is not None
+    assert diagnosis["title"] != "Package download blocked by sandbox network policy"
+
+
+def test_harness_internal_guard_does_not_classify_install_enotfound_as_egress():
+    """Guard on harness_internal text prevents reclassifying internal crashes as egress."""
+    diagnosis = diagnose_build_failure(
+        {
+            "domain": "environment",
+            "stage": "building",
+            "code": "dependency_install_failed",
+            "cause": "unknown",
+            "message": "StoreError: no_world_role while preparing workspace",
+            "details": {
+                "process_logs": (
+                    "npm ERR! network request to https://registry.npmjs.org/zod failed, "
+                    "reason: getaddrinfo ENOTFOUND registry.npmjs.org"
+                ),
+            },
+        }
+    )
+
+    assert diagnosis is not None
+    assert diagnosis["owner"] != "environment"
+    assert diagnosis["title"] != "Package download blocked by sandbox network policy"
+
+
+def test_pip_successfully_installed_stops_backward_retry_scan():
+    """A 'Successfully installed' line stops backward scan so an earlier retry is ignored."""
+    diagnosis = diagnose_build_failure(
+        {
+            "domain": "environment",
+            "stage": "building",
+            "code": "dependency_install_failed",
+            "cause": "unknown",
+            "message": "Installing dependencies failed",
+            "details": {
+                "process_logs": (
+                    "WARNING: Retrying (Retry(total=4, connect=None)) after connection "
+                    "broken by 'NewConnectionError': Failed to establish a new connection "
+                    ": /simple/requests/\n"
+                    "Successfully installed requests-2.32.3\n"
+                    "ERROR: Could not find a version that satisfies the requirement requests (from versions: none)\n"
+                    "ERROR: No matching distribution found for requests"
+                ),
+            },
+        }
+    )
+
+    assert diagnosis is not None
+    assert diagnosis["owner"] == "agent_code"
+
+
+def test_public_registry_403_with_auth_wording_and_blocked_hosts_stays_agent_config():
+    """Explicit registry auth wording on a 403 stays agent_config even when blocked_hosts is set."""
+    diagnosis = diagnose_build_failure(
+        {
+            "domain": "environment",
+            "stage": "building",
+            "code": "dependency_install_failed",
+            "cause": "unknown",
+            "message": "Installing dependencies failed",
+            "details": {
+                "blocked_hosts": ["pypi.org"],
+                "process_logs": (
+                    "ERROR: 403 Forbidden - GET https://pypi.org/simple/private-pkg/ "
+                    "- Unable to authenticate, your authentication token seems to be invalid"
+                ),
+            },
+        }
+    )
+
+    assert diagnosis is not None
+    assert diagnosis["owner"] == "agent_config"
+    assert "authentication" in diagnosis["title"].lower()

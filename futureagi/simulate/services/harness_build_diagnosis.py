@@ -136,7 +136,10 @@ _TRANSIENT_INSTALL_RETRY_RE = re.compile(
     re.IGNORECASE,
 )
 
-_NON_FATAL_NPM_WARN_RE = re.compile(r"^\s*npm\s+warn\b", re.IGNORECASE)
+_NON_FATAL_NPM_WARN_RE = re.compile(
+    r"^\s*(?:npm\s+warn\b|warning\b|WARN\b.*\bWill retry\b)",
+    re.IGNORECASE,
+)
 
 _PIP_INSTALL_FAILED_RE = re.compile(
     r"(?:ERROR:\s*Could not find a version that satisfies the requirement|"
@@ -148,6 +151,18 @@ _PIP_INSTALL_SUCCEEDED_RE = re.compile(
     r"\bSuccessfully installed\b",
     re.IGNORECASE,
 )
+
+_PIP_FROM_VERSIONS_RE = re.compile(r"\(from versions:\s*([^)]+)\)", re.IGNORECASE)
+_PIP_FAILED_REQ_RE = re.compile(
+    r"(?:satisfies the requirement|No matching distribution found for)\s+([A-Za-z0-9._-]+)",
+    re.IGNORECASE,
+)
+_PIP_SIMPLE_PKG_RE = re.compile(r"/simple/([A-Za-z0-9._-]+)/", re.IGNORECASE)
+
+
+def _normalize_pip_pkg_name(name: str) -> str:
+    return re.sub(r"[-_.]+", "-", name).strip().lower()
+
 
 _UV_REQUEST_ERROR_RE = re.compile(
     r"(?:error sending request for url\s*\([^)]+\)|Failed to fetch:\s*`?https?://)",
@@ -486,6 +501,28 @@ def _extract_pip_multiline_refusal(
             break
     if failed_idx < 0:
         return None
+
+    # If pip reported available versions other than 'none' on a "Could not find a
+    # version" line for this failure, the index was reachable and the failure is a
+    # genuine version-pin mismatch rather than an egress/network refusal.
+    for check_idx in range(failed_idx, max(failed_idx - 3, -1), -1):
+        check_line = lines[check_idx]
+        if _PIP_INSTALL_SUCCEEDED_RE.search(check_line):
+            break
+        versions_match = _PIP_FROM_VERSIONS_RE.search(check_line)
+        if (
+            versions_match is not None
+            and versions_match.group(1).strip().lower() != "none"
+        ):
+            return None
+
+    failed_req_match = _PIP_FAILED_REQ_RE.search(lines[failed_idx])
+    failed_pkg = (
+        _normalize_pip_pkg_name(failed_req_match.group(1))
+        if failed_req_match is not None
+        else None
+    )
+
     for idx in range(failed_idx - 1, -1, -1):
         line = lines[idx]
         if _PIP_INSTALL_SUCCEEDED_RE.search(line):
@@ -496,6 +533,13 @@ def _extract_pip_multiline_refusal(
             continue
         is_explicit = bool(_EXPLICIT_EGRESS_REFUSAL_RE.search(line))
         if not is_explicit and _LOOPBACK_HOST_RE.search(line):
+            continue
+        simple_match = _PIP_SIMPLE_PKG_RE.search(line)
+        if (
+            failed_pkg is not None
+            and simple_match is not None
+            and _normalize_pip_pkg_name(simple_match.group(1)) != failed_pkg
+        ):
             continue
         is_pip_index = "/simple/" in line.lower() or bool(
             _PUBLIC_PACKAGE_REGISTRY_RE.search(line)
