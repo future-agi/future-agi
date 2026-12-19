@@ -1319,7 +1319,7 @@ def _after_move_validated(
             _record_activation(
                 move["agent_version_id"], {str(job.environment_id): result}
             )
-    elif result != "activated" and (tries == 1 or result == "failed" or by_hand):
+    elif result != "activated" and (tries == 1 or result == "failed"):
         # A move's own replayed steps record its activation.
         _record_activation(move["agent_version_id"], {str(job.environment_id): result})
     if environment and not by_hand and result in ("pair_failed", "validation_retry"):
