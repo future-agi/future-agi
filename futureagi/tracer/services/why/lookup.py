@@ -714,6 +714,9 @@ def _query(raw: object) -> dict | None:
         "start": start,
         "end": end,
         "new_topic": bool(raw.get("new_topic")),
+        # Answered from the saved explanations alone: a number that held
+        # can still have one (normal ups and downs), but no move to time.
+        "saved_only": raw.get("saved_only") is True,
     }
 
 
@@ -726,6 +729,9 @@ def _cache_key(project, query: dict) -> str:
         "end": _iso(_hour_floor(query["end"])),
         "new_topic": query["new_topic"],
     }
+    # A saved-only miss is not the timed answer of the same number.
+    if query.get("saved_only"):
+        asked["saved_only"] = True
     digest = hashlib.sha256(
         json.dumps(asked, sort_keys=True).encode("utf-8")
     ).hexdigest()
@@ -736,8 +742,8 @@ def _answer(
     project, queries: list[dict], now: datetime
 ) -> list[tuple[dict, list[str]]]:
     """Uncached answers, in order: a saved explanation first, else a fit by
-    timing. A topic id that is not one of the project's topics is never
-    clickable."""
+    timing (never for a saved-only query, which reads no series). A topic
+    id that is not one of the project's topics is never clickable."""
     saved = _saved(project, now)
     topics = _topics(
         project, [query["topic_id"] for query in queries if query["topic_id"]]
@@ -755,6 +761,8 @@ def _answer(
         found = _from_saved(query, saved, topic_ids)
         if found is not None:
             answers[index] = (found, [])
+        elif query.get("saved_only"):
+            answers[index] = (_ref(), [])
         else:
             timed.append(index)
     if timed:
@@ -770,8 +778,9 @@ def lookup(
     """{key: WhyRef} for every query with a key (see the module's doc).
 
     queries: ``[{"key", "metric": {"type": "topic_measure" | "system_metric" |
-    "eval_metric", "id"}, "topic_id", "lens", "start", "end", "new_topic"}]``,
-    times as datetimes or ISO strings. More than MAX_QUERIES raise
+    "eval_metric", "id"}, "topic_id", "lens", "start", "end", "new_topic",
+    "saved_only"}]``, times as datetimes or ISO strings; ``saved_only`` True
+    answers from saved explanations alone. More than MAX_QUERIES raise
     ValueError. Never calls a model; a read out of budget, or no analytics
     cluster, leaves a ref not clickable.
     """
