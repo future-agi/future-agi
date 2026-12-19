@@ -246,8 +246,10 @@ def _can_manage_connector_user(user, connector):
 
 def _oauth_redirect_uri(request, connector_id) -> str:
     """Build the OAuth callback URI, preserving https when BASE_URL serves this host over TLS."""
-    uri = request.build_absolute_uri(
-        f"/falcon-ai/mcp-connectors/{connector_id}/oauth/callback/"
+    uri = str(
+        request.build_absolute_uri(
+            f"/falcon-ai/mcp-connectors/{connector_id}/oauth/callback/"
+        )
     )
     parts = urlsplit(uri)
     if parts.scheme.lower() != "http":
@@ -261,7 +263,7 @@ def _oauth_redirect_uri(request, connector_id) -> str:
             if parts.port == 80 and base_parts.port is None
             else parts.netloc
         )
-        return urlunsplit(parts._replace(scheme="https", netloc=netloc))
+        return str(urlunsplit(parts._replace(scheme="https", netloc=netloc)))
     return uri
 
 
