@@ -3602,6 +3602,12 @@ def continue_customization(job: HostedHarnessJob) -> tuple[HostedHarnessJob, boo
         metadata.update(next_run_cycle(locked))
         payload["metadata"] = metadata
         locked.payload = payload
+        # A retry starts a new attempt: a lapse left by the old one must not hand it a place.
+        from simulate.services.sandbox_admission import (
+            fence_lapsed_hosted_job_slots,
+        )
+
+        fence_lapsed_hosted_job_slots(locked.id)
         locked.state = HostedHarnessJob.State.QUEUED
         locked.current_stage = HostedHarnessJob.State.QUEUED
         locked.failure = None

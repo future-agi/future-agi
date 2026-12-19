@@ -15,7 +15,7 @@ import time
 import tracemalloc
 import uuid
 import zlib
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from contextlib import nullcontext
 from datetime import timedelta
 from types import ModuleType, SimpleNamespace
@@ -1813,6 +1813,34 @@ def _source_tarball(files: dict[str, str]) -> bytes:
     return archive.getvalue()
 
 
+def _thread_seconds(scan: Callable[[], object]) -> tuple[float, object]:
+    """The scan's result and its CPU time on this thread, so neither other load on
+    the machine nor other threads in the process count."""
+    started = time.thread_time()
+    result = scan()
+    return time.thread_time() - started, result
+
+
+def _assert_scan_grows_linearly(
+    small: Callable[[], object], large: Callable[[], object], factor: int = 8
+) -> tuple[object, object]:
+    """``large`` scans an input ``factor`` times the size of ``small``'s. A linear
+    scan costs about ``factor`` times as much, a quadratic one about ``factor**2``
+    times; fail at three times linear. Small is timed at its best of three; large
+    passes at its first run under the limit, so a slow one runs at most three
+    times. Returns both scans' results."""
+    small_seconds, small_result = min(
+        (_thread_seconds(small) for _ in range(3)), key=lambda timed: timed[0]
+    )
+    assert small_seconds > 0, "the small scan is too fast to time"
+    limit = 3 * factor * small_seconds
+    for _ in range(3):
+        large_seconds, large_result = _thread_seconds(large)
+        if large_seconds < limit:
+            return small_result, large_result
+    raise AssertionError((small_seconds, large_seconds))
+
+
 def test_source_scan_reads_manifests_and_code_but_not_prose():
     detected, scanned = detect_source_connectors(
         _source_tarball(
@@ -1937,13 +1965,17 @@ def test_source_scan_does_not_detect_a_connector_from_a_lock_file(name, text):
 @pytest.mark.parametrize("token", ["ab-", " -"])
 @pytest.mark.parametrize("name", ["config.yaml", "requirements.txt", "feed.json"])
 def test_source_scan_reads_a_long_token_in_linear_time(name, token):
-    archive = _source_tarball({name: (token * 300_000)[: 512 * 1024]})
+    def archive(size):
+        return _source_tarball({name: (token * size)[:size]})
 
-    started = time.perf_counter()
-    connectors, _required, scanned = detect_source_credentials(archive)
+    small, large = archive(64 * 1024), archive(512 * 1024)
 
-    assert time.perf_counter() - started < 0.5
-    assert (connectors, scanned) == ([], 1)
+    results = _assert_scan_grows_linearly(
+        lambda: detect_source_credentials(small),
+        lambda: detect_source_credentials(large),
+    )
+    for connectors, _required, scanned in results:
+        assert (connectors, scanned) == ([], 1)
 
 
 def test_source_scan_detects_explicit_vertex_adc_requirement():
@@ -2629,21 +2661,34 @@ def test_source_scan_skips_a_settings_class_whose_env_prefix_is_too_long(
 
 
 def test_source_scan_reads_a_reversed_settings_chain_in_linear_time():
-    depth = 4_000
-    lines = [
-        "from pydantic_settings import BaseSettings",
-        f"class C{depth}(C{depth - 1}):",
-        "    openai_api_key: str",
-        *[f"class C{index}(C{index - 1}): 0" for index in range(depth - 1, 0, -1)],
-        "class C0(BaseSettings): 0",
-    ]
-    archive = _source_tarball({"config.py": "\n".join(lines) + "\n"})
+    from simulate.services.hosted_harness_gateway import (
+        _python_extra_api_key_reads_in,
+    )
 
-    started = time.perf_counter()
-    reads = detect_source_api_key_reads(archive)
+    def code(depth):
+        lines = [
+            "from pydantic_settings import BaseSettings",
+            f"class C{depth}(C{depth - 1}):",
+            "    openai_api_key: str",
+            *[f"class C{index}(C{index - 1}): 0" for index in range(depth - 1, 0, -1)],
+            "class C0(BaseSettings): 0",
+        ]
+        return "\n".join(lines) + "\n"
 
-    assert time.perf_counter() - started < 1.5
-    assert reads == (["OPENAI_API_KEY"], [], [])
+    small, large = code(500), code(4_000)
+
+    # The settings scanner alone, so the whole-file reads around it do not
+    # dilute its growth; the whole scan is checked once below.
+    results = _assert_scan_grows_linearly(
+        lambda: _python_extra_api_key_reads_in(small),
+        lambda: _python_extra_api_key_reads_in(large),
+    )
+    assert results == (({"OPENAI_API_KEY"}, set()), ({"OPENAI_API_KEY"}, set()))
+    assert detect_source_api_key_reads(_source_tarball({"config.py": large})) == (
+        ["OPENAI_API_KEY"],
+        [],
+        [],
+    )
 
 
 @pytest.mark.parametrize(
@@ -2684,16 +2729,28 @@ def test_source_scan_skips_only_the_settings_field_it_cannot_name(field, expecte
 
 
 def test_source_scan_reads_many_js_env_aliases_in_linear_time():
-    binds = "".join(f"a{index}=Bun.env;" for index in range(4_000))
-    tail = "const k = a0.OPENAI_API_KEY;\n"
-    code = binds + "a " * ((512 * 1024 - len(binds) - len(tail)) // 2) + tail
-    archive = _source_tarball({"agent.js": code})
+    from simulate.services.hosted_harness_gateway import _js_api_key_reads_in
 
-    started = time.perf_counter()
-    reads = detect_source_api_key_reads(archive)
+    def code(aliases, size):
+        binds = "".join(f"a{index}=Bun.env;" for index in range(aliases))
+        tail = "const k = a0.OPENAI_API_KEY;\n"
+        return binds + "a " * ((size - len(binds) - len(tail)) // 2) + tail
 
-    assert time.perf_counter() - started < 1.0
-    assert reads == (["OPENAI_API_KEY"], [], ["OPENAI_API_KEY"])
+    small, large = code(500, 64 * 1024), code(4_000, 512 * 1024)
+
+    # The JS scanner alone, so the whole-file reads around it do not dilute its
+    # growth; the whole scan is checked once below.
+    small_reads, large_reads = _assert_scan_grows_linearly(
+        lambda: _js_api_key_reads_in(small),
+        lambda: _js_api_key_reads_in(large),
+    )
+    assert small_reads == large_reads
+    assert "OPENAI_API_KEY" in set().union(*large_reads)
+    assert detect_source_api_key_reads(_source_tarball({"agent.js": large})) == (
+        ["OPENAI_API_KEY"],
+        [],
+        ["OPENAI_API_KEY"],
+    )
 
 
 def test_source_scan_checks_js_key_guards_without_a_regex_per_name():
@@ -3371,14 +3428,26 @@ def test_sdk_key_scan_reads_only_the_call_arguments():
     assert peak < 2_000_000
 
 
-def test_source_scan_reads_many_sdk_calls_in_linear_time():
+def test_source_scan_reads_many_sdk_calls_within_its_caps():
+    # 99,500 unclosed SDK calls: the scan looks at no more than _SDK_CALLS_MAX of
+    # them per SDK, and at no more than _CALL_ARGS_MAX_CHARS of each call's
+    # arguments, so its cost does not grow with the file.
+    from simulate.services import hosted_harness_gateway as gateway
+
     archive = _source_tarball({"agent.py": ("Groq(" * 199 + "api_key=k") * 500})
+    windows: list[int] = []
+    matching_close = gateway._matching_close
 
-    started = time.perf_counter()
-    reads = detect_source_api_key_reads(archive)
+    def tracking_close(code, start, limit):
+        windows.append(limit - start)
+        return matching_close(code, start, limit)
 
-    assert time.perf_counter() - started < 0.5
+    with patch.object(gateway, "_matching_close", side_effect=tracking_close):
+        reads = detect_source_api_key_reads(archive)
+
     assert reads == ([], [], [])
+    assert 0 < len(windows) <= 50
+    assert max(windows) <= 1000
 
 
 def test_a_branch_between_two_google_sdks_is_not_a_model_key_choice():

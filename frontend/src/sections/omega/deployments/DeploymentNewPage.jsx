@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef } from "react";
+import React, { useCallback, useEffect, useMemo } from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
@@ -87,7 +87,8 @@ function useRequestKey(bundle, settings, env) {
 function Wizard({ base, initialBundle = null }) {
   const navigate = useNavigate();
   const workspacePlan = useDeploymentPlan();
-  const scalingTouchedRef = useRef(false);
+  const scalingTouchedRef = useHubDraftRef("wizard.scalingTouched", false);
+  const hasSavedScaling = Boolean(base?.scaling || base?.scale);
   const [step, setStep] = useHubDraftState("wizard.step", 0);
   const [bundle, setBundle] = useHubDraftState("wizard.bundle", initialBundle);
   const [settings, setSettings] = useHubDraftState("wizard.settings", () => {
@@ -101,7 +102,10 @@ function Wizard({ base, initialBundle = null }) {
           : "",
       };
     }
-    const baseScaling = normalizeScaling(base.scaling);
+    const savedScaling = base.scaling || base.scale;
+    const baseScaling = savedScaling
+      ? normalizeScaling(savedScaling)
+      : defaultScalingForPlan(workspacePlan);
     const studio =
       typeof base.studio === "boolean"
         ? base.studio
@@ -125,16 +129,16 @@ function Wizard({ base, initialBundle = null }) {
       tracing: tracingFromBase(base),
     };
   });
-  // When the workspace plan resolves asynchronously to a lower-cap tier
-  // (e.g. developer cap 2 < DEFAULT_SCALING.maxReplicas 5), clamp untouched
-  // initial scaling so the wizard opens valid.
+  // When the workspace plan resolves asynchronously, sync untouched initial
+  // scaling for new deployments or redeploys without saved scaling so the
+  // wizard opens valid under the active (or fail-safe developer) plan cap.
   useEffect(() => {
-    if (base || scalingTouchedRef.current) return;
+    if (hasSavedScaling || scalingTouchedRef.current) return;
     const clamped = defaultScalingForPlan(workspacePlan);
     setSettings((s) => {
       const current = s.scaling || DEFAULT_SCALING;
       if (
-        current.maxReplicas <= clamped.maxReplicas &&
+        current.maxReplicas === clamped.maxReplicas &&
         current.minReplicas <= clamped.maxReplicas
       ) {
         return s;
@@ -148,7 +152,7 @@ function Wizard({ base, initialBundle = null }) {
         },
       };
     });
-  }, [base, workspacePlan, setSettings]);
+  }, [hasSavedScaling, workspacePlan, setSettings, scalingTouchedRef]);
   const [tracked, setTracked] = useHubDraftState("wizard.tracked", null);
   const canManage = useCanManageDeployments();
   const list = useDeploymentList();

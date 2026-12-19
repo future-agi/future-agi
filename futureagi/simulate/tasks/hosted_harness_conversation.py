@@ -120,6 +120,11 @@ def recover_hosted_harness_conversations() -> dict[str, int]:
             counts["reviewed_designs_dispatched"] = dispatched
     finally:
         close_old_connections()
-    if counts.get("restarted") or counts.get("settled") or counts.get("abandoned"):
+    if (
+        counts.get("restarted")
+        or counts.get("settled")
+        or counts.get("abandoned")
+        or counts.get("reaped")
+    ):
         logger.info("hosted_conversation_recovery", **counts)
     return counts
