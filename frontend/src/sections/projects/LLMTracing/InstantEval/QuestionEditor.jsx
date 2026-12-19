@@ -241,6 +241,8 @@ const answerTypeSx = {
   },
 };
 
+const BARE_INPUT_SX = { "& .MuiInputBase-root": { px: 1.5, py: 1 } };
+
 export default function QuestionEditor({
   index,
   value,
@@ -339,6 +341,9 @@ export default function QuestionEditor({
           maxLength: MAX_QUESTION_LENGTH,
           "aria-label": `Question ${index + 1}`,
         }}
+        // In the hub's panel the box keeps the inputs' own inner padding,
+        // so the text and its placeholder never sit on the border.
+        sx={bare ? BARE_INPUT_SX : undefined}
       />
       <Stack direction="row" alignItems="center" spacing={1.5}>
         {answerLabel && (

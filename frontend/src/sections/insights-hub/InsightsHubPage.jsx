@@ -26,6 +26,7 @@ import {
 import { forgetProject, rememberProject } from "./hubContext";
 import { useTopicsTabFlag } from "src/sections/topics/topicsTabFlag";
 import {
+  HUB_TABS,
   defaultHubTab,
   hubPath,
   hubTabsFor,
@@ -99,7 +100,11 @@ export default function InsightsHubPage() {
     error,
     isError,
     refetch,
-  } = useGetProjectDetails(observeId, Boolean(observeId));
+    // The page says itself when the project can't be read (its
+    // unavailable page), so no app-wide toast repeats it.
+  } = useGetProjectDetails(observeId, Boolean(observeId), false, {
+    errorHandled: true,
+  });
 
   // The legacy 400 can also mean a transient failure: keep cached content
   // then, but honour a definitive refusal even after a successful load. A
@@ -148,8 +153,14 @@ export default function InsightsHubPage() {
 
   if (!topicsKnown && (!requestedTab || requestedTab === "topics"))
     return <Loader />;
-  if (preview === "loading") return frame(shownTab, <Loader />);
-  if (preview === "error") {
+  // Once the project has loaded, Ask and Reports preview their own loading
+  // and error states (their rail's skeleton, their error panel); the hub's
+  // stand in for Topics and while the project loads.
+  const tabPreviews =
+    Boolean(project) &&
+    (requestedTab === HUB_TABS.ASK || requestedTab === HUB_TABS.REPORTS);
+  if (preview === "loading" && !tabPreviews) return frame(shownTab, <Loader />);
+  if (preview === "error" && !tabPreviews) {
     return frame(
       shownTab,
       <ErrorState title="Could not load this project" onRetry={refetch} />,

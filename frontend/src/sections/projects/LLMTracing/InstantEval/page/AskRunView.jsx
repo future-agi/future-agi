@@ -1889,8 +1889,19 @@ export default function AskRunView({
     }
   };
 
+  // While an answer is focused the selection bar floats at the bottom: the
+  // page keeps room under its last rows so the bar never covers them.
+  const barRoom = Boolean(filterLabel) && (tableTotal ?? 1) > 0;
   return (
-    <Box sx={{ px: 3, pt: 2.5, pb: 4, maxWidth: CONTENT_WIDTH, mx: "auto" }}>
+    <Box
+      sx={{
+        px: 3,
+        pt: 2.5,
+        pb: barRoom ? 12 : 4,
+        maxWidth: CONTENT_WIDTH,
+        mx: "auto",
+      }}
+    >
       <Stack spacing={2.5}>
         <Box>
           {/* Inside the hub the way back stays in the hub: a new question on

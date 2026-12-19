@@ -87,9 +87,58 @@ export const EXAMPLES = {
   ],
 };
 
+// The hub's examples for the traces of a project of its own kind: an
+// agent's runs and a voice project's calls, where the unit's support
+// questions would read wrong (a refund question for a coding agent).
+export const KIND_EXAMPLES = {
+  run: [
+    {
+      question: "Did the agent finish the task it was given?",
+      answerType: ANSWER_TYPES.YES_NO,
+      problemAnswer: "No",
+    },
+    {
+      question: "Did the agent run a command that failed and carry on?",
+      answerType: ANSWER_TYPES.YES_NO,
+      problemAnswer: "Yes",
+    },
+    {
+      question: "What kind of task was it?",
+      answerType: ANSWER_TYPES.CATEGORY,
+      categories: ["Bug fix", "New feature", "Refactor", "Question", "Other"],
+    },
+  ],
+  call: [
+    {
+      question: "Did the agent confirm the date back to the caller?",
+      answerType: ANSWER_TYPES.YES_NO,
+      problemAnswer: "No",
+    },
+    {
+      question: "Did the caller ask for a person?",
+      answerType: ANSWER_TYPES.YES_NO,
+      problemAnswer: "Yes",
+    },
+    {
+      question: "Why did the caller call?",
+      answerType: ANSWER_TYPES.CATEGORY,
+      categories: ["Booking", "Change", "Cancel", "Question", "Other"],
+    },
+  ],
+};
+
+/**
+ * The examples offered for a unit: a project's own kind's for its traces
+ * in the hub (`unitWord` "run" or "call"), else the unit's.
+ */
+export const examplesFor = (unit, unitWord) =>
+  (unit === "traces" && KIND_EXAMPLES[unitWord]) ||
+  EXAMPLES[unit] ||
+  EXAMPLES.traces;
+
 /** The labels a new Categories question starts from, for this unit. */
-export const presetLabels = (unit) =>
-  (EXAMPLES[unit] || EXAMPLES.traces).find(
+export const presetLabels = (unit, unitWord) =>
+  examplesFor(unit, unitWord).find(
     (example) => example.answerType === ANSWER_TYPES.CATEGORY,
   )?.categories || [];
 
@@ -101,7 +150,7 @@ const wording = (text) =>
 const sameLabels = (a, b) =>
   a.length === b.length && a.every((label, index) => label === b[index]);
 
-const NAMED = Object.values(EXAMPLES)
+const NAMED = [...Object.values(EXAMPLES), ...Object.values(KIND_EXAMPLES)]
   .flat()
   .filter((example) => example.problemAnswer);
 

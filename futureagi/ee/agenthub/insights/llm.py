@@ -170,6 +170,26 @@ def check_setup() -> None:
         raise InsightModelSetupError(_MANAGED_REFUSALS["ACTIVATION_FAILED"], LICENSE)
 
 
+def setup_refusal() -> InsightModelSetupError | None:
+    """What ``check_setup`` refuses that is known without asking Future AGI's
+    managed service: managed models on an install with no license key, which
+    can never reach them. None when the models are the deployment's own, or
+    a key is set (whether the service accepts it is learnt when a run asks).
+    Cheap and quiet, for a preflight before a run is offered."""
+    if not any(_managed(model_for(tier)) for tier in (FAST, THINKING)):
+        return None
+    from ee.licensing.activation_client import (
+        ManagedServiceError,
+        require_configured_license_key,
+    )
+
+    try:
+        require_configured_license_key()
+    except ManagedServiceError as exc:
+        return setup_error(exc, model_for(FAST))
+    return None
+
+
 def model_for(tier: str) -> str:
     name = _SETTINGS[tier]
     try:

@@ -32,6 +32,7 @@ import { PROJECT_SOURCE } from "src/utils/constants";
 import QuestionEditor from "../QuestionEditor";
 import {
   ANSWER_TYPES,
+  HUB_RUN_READS,
   MAX_QUESTIONS,
   PROJECT_KINDS,
   cleanCategories,
@@ -49,11 +50,15 @@ import {
   draftsFromQuestions,
   emptyDraft,
   formatCount,
+  hubUnitMeta,
   unitMeta,
 } from "../instantEvalUnits";
 import { useInstantEvals } from "../useInstantEval";
 import { useJevAvailability } from "../useJevAvailability";
-import { EXAMPLES, presetLabels as examplePresetLabels } from "./askExamples";
+import {
+  examplesFor,
+  presetLabels as examplePresetLabels,
+} from "./askExamples";
 import {
   MAX_HANDOVER,
   choiceCost,
@@ -76,8 +81,13 @@ import {
 import { sourceViewTitle } from "./askLinks";
 import { scopeWords } from "./askFormat";
 import { inAppHref } from "./askOrigin";
+import { splitWindow } from "src/sections/projects/observeScope";
 
 const asDraft = (entry) => draftsFromQuestions([entry])[0];
+
+// Whether a scope narrows by filters besides its date range.
+const scopeHasFilters = (scope) =>
+  splitWindow(scope?.filters).filters.length > 0;
 
 // The way back a hand-off carries (`{label, href, from}`, as a topic's
 // hand-offs build it), when it says where it came from and leads to a page
@@ -535,9 +545,12 @@ function ScopeCard({
   countPresets,
   projectName,
 }) {
-  const meta = unitMeta(unit);
+  // The hub names an agent's traces runs and a voice project's calls.
+  const { inHub, unitWord } = useInsightsHub();
+  const meta = inHub ? hubUnitMeta(unit, unitWord) : unitMeta(unit);
   const fixed = population.handedOver;
-  // Every unit of a topic, counted by the server in the date range alone.
+  // Every unit of a topic, counted by the server in the date range and
+  // narrowed by the scope's own filters.
   const { topic } = population;
   const words = fixed ? scopeWords(from) : "";
   const { estimate } = population;
@@ -590,7 +603,9 @@ function ScopeCard({
   const startedWords = startedFrom ? `, started from ${startedFrom}` : "";
   let about = `Counted with this date range and filters${startedWords}.`;
   if (topic)
-    about = `Every ${meta.noun} Topics put in this topic, in this date range.`;
+    about = scopeHasFilters(scope)
+      ? `Every ${meta.noun} Topics put in this topic that these filters keep, in this date range.`
+      : `Every ${meta.noun} Topics put in this topic, in this date range.`;
   else if (fixed) about = "Exactly the rows handed over.";
   // Where the count stands: said in words, in the hub too.
   let status = null;
@@ -628,8 +643,7 @@ function ScopeCard({
         />
       );
   } else if (allCost && !allCost.allowed) {
-    // A topic is narrowed by its date range alone.
-    everyNote = `Over the ${estimate.max_rows.toLocaleString()}-row limit for one run. Read a sample, or narrow the ${topic ? "date range" : "filters"}.`;
+    everyNote = `Over the ${estimate.max_rows.toLocaleString()}-row limit for one run. Read a sample, or narrow the ${topic ? "date range or filters" : "filters"}.`;
   } else if (allCost?.needsConfirm) {
     everyNote =
       allCost.credits != null
@@ -744,7 +758,6 @@ function ScopeCard({
                 unit={unit}
                 scope={scope}
                 onChange={onScopeChange}
-                dateOnly={Boolean(topic)}
                 presetCounts={presetsCounted ? presetCounts : undefined}
                 onDateMenuChange={countPresets ? setDateMenuOpen : undefined}
               />
@@ -1213,19 +1226,27 @@ export default function AskComposer({
   onServerConfirmCancel,
   onAsk,
 }) {
-  const meta = unitMeta(unit);
   const theme = useTheme();
   const phone = useMediaQuery(theme.breakpoints.down("sm"));
   const jev = useJevAvailability();
   const canRun = useCanStartRuns();
   // Inside the Insights hub: preset counts, label presets, a confirm drawer
   // and reads worded for the project's kind. Observe keeps its composer.
-  const { inHub } = useInsightsHub();
+  const { inHub, unitWord } = useInsightsHub();
+  // The hub names an agent's traces runs and a voice project's calls.
+  const meta = inHub ? hubUnitMeta(unit, unitWord) : unitMeta(unit);
   const { data: projectDetail } = useGetProjectDetails(projectId, inHub);
   const projectKind =
-    inHub && projectDetail?.source === PROJECT_SOURCE.SIMULATOR
+    inHub &&
+    (projectDetail?.source === PROJECT_SOURCE.SIMULATOR || unitWord === "call")
       ? PROJECT_KINDS.VOICE
       : undefined;
+  // What Jev reads, worded in the hub for the project's own unit (an
+  // agent's run read whole, a session's messages).
+  const hubWord = inHub ? unitWord : undefined;
+  const readWords = (value) => readOption(unit, value, projectKind, hubWord);
+  // The hub reads an agent's runs whole by default, as the design does.
+  const runReads = Boolean(inHub && unit === "traces" && unitWord === "run");
   // A sample size typed in, read before the scope's estimate is known so
   // the server can cost it too.
   const [customText, setCustomText] = useState("");
@@ -1244,7 +1265,10 @@ export default function AskComposer({
     (saved.items || []).find(
       (item) =>
         item.answerType === ANSWER_TYPES.CATEGORY && item.labels?.length >= 2,
-    )?.labels || examplePresetLabels(unit);
+    )?.labels || examplePresetLabels(unit, inHub ? unitWord : null);
+  // The examples a question starts from: in the hub, an agent's or a voice
+  // project's own for its runs or calls.
+  const examples = examplesFor(unit, inHub ? unitWord : null);
   // What was typed for another unit comes along when the unit changes.
   const [questions, setQuestions] = useState(() =>
     initialQuestions?.length
@@ -1256,7 +1280,14 @@ export default function AskComposer({
   useEffect(() => {
     onQuestionsChange?.(questions);
   }, [questions, onQuestionsChange]);
-  const [reads, setReads] = useState(() => defaultReads(unit));
+  const [reads, setReads] = useState(() =>
+    runReads ? HUB_RUN_READS[0] : defaultReads(unit),
+  );
+  // The project's kind can arrive after the composer opens: an agent's
+  // runs then start on the whole run.
+  useEffect(() => {
+    if (runReads) setReads(HUB_RUN_READS[0]);
+  }, [runReads]);
   // A sample of 1,000 above 1,000 rows, else every row, until one is picked.
   // The last sample size picked (or CUSTOM), offered again after a turn to
   // every row.
@@ -1268,7 +1299,7 @@ export default function AskComposer({
   const errors = questions.map((question) =>
     validateInstantEval(question, meta.noun),
   );
-  const readChoices = readsFor(unit);
+  const readChoices = runReads ? HUB_RUN_READS : readsFor(unit);
   const estimate = population.estimate;
   // Whether answers cost credits here; where they don't, no credit figure
   // or billing line is shown.
@@ -1764,9 +1795,9 @@ export default function AskComposer({
       placeholder={
         inHub && index > 0
           ? `Another question about the same ${meta.plural}`
-          : inHub && EXAMPLES[unit]?.[0]?.question
-            ? `For example: ${EXAMPLES[unit][0].question}`
-            : EXAMPLES[unit]?.[0]?.question
+          : inHub && examples[0]?.question
+            ? `For example: ${examples[0].question}`
+            : examples[0]?.question
       }
       error={touched ? errors[index] : null}
       onChange={(next) =>
@@ -1802,19 +1833,17 @@ export default function AskComposer({
     askLabel = `Ask Jev about ${askedSample}${asked.toLocaleString()} ${askedNoun}`;
   const addOne = () => setQuestions((prev) => [...prev, emptyDraft()]);
   const fullOfQuestions = questions.length >= MAX_QUESTIONS;
-  const readsTitle = (value) => readOption(unit, value, projectKind).label;
+  const readsTitle = (value) => readWords(value).label;
   const readsMenu = readChoices.map((value) => (
     <MenuItem key={value} value={value} sx={{ display: "block" }}>
-      <Typography variant="body2">
-        {readOption(unit, value, projectKind).label}
-      </Typography>
+      <Typography variant="body2">{readWords(value).label}</Typography>
       <Typography
         variant="caption"
         color="text.secondary"
         component="p"
         sx={{ whiteSpace: "normal" }}
       >
-        {readOption(unit, value, projectKind).hint}
+        {readWords(value).hint}
       </Typography>
     </MenuItem>
   ));
@@ -1873,7 +1902,7 @@ export default function AskComposer({
               show
               describeChild
               placement="top"
-              title={readOption(unit, value, projectKind).hint}
+              title={readWords(value).hint}
             >
               <span>{readsTitle(value)}</span>
             </CustomTooltip>
@@ -1994,7 +2023,7 @@ export default function AskComposer({
             Try one
           </Typography>
           <Stack direction="row" gap={0.75} flexWrap="wrap">
-            {(EXAMPLES[unit] || EXAMPLES.traces).map((example) => (
+            {examples.map((example) => (
               <Chip
                 key={example.question}
                 size="small"
@@ -2064,7 +2093,7 @@ export default function AskComposer({
             label="Jev reads"
             value={reads}
             onChange={(event) => setReads(event.target.value)}
-            helperText={readOption(unit, reads, projectKind).hint}
+            helperText={readWords(reads).hint}
             SelectProps={{ renderValue: readsTitle }}
           >
             {readsMenu}

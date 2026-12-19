@@ -29,6 +29,7 @@ import { useDeploymentMode } from "src/hooks/useDeploymentMode";
 import { useRouter } from "src/routes/hooks";
 import { paths } from "src/routes/paths";
 import { useInsightsHub } from "src/sections/insights-hub/hubContext";
+import { UNITS } from "src/sections/projects/observePopulation";
 import {
   VIEWER_CANT_RUN,
   useCanStartRuns,
@@ -37,6 +38,7 @@ import AskPanel from "./AskPanel";
 import CategoryExplorer from "./CategoryExplorer";
 import CategoryTable from "./CategoryTable";
 import ChangeCards from "./ChangeCards";
+import CompareGroups from "./CompareGroups";
 import EditDrawer from "./EditDrawer";
 import ExamplePanel from "./ExamplePanel";
 import Findings from "./Findings";
@@ -557,6 +559,12 @@ export function ReportBody({
       </Box>
       {categories.length > 0 && (
         <>
+          {/* A before/after report from a change explanation: each
+              category's share in either group. */}
+          <CompareGroups
+            run={run}
+            unitPlural={UNITS[run.unit]?.plural || "sessions"}
+          />
           <ChangeCards changes={result.changes} />
           <Highlights highlights={result.summary?.highlights} />
           <CategoryTable
@@ -703,6 +711,9 @@ export default function ReportPage({
       runId: run?.id,
       unit: run?.unit || config?.unit,
       openCategory,
+      // In the hub a category named on the page (a finding's chip, the
+      // share card) is focused in the table below, as the design does.
+      pickCategory,
       openExample,
     }),
     [
@@ -712,6 +723,7 @@ export default function ReportPage({
       run?.unit,
       config?.unit,
       openCategory,
+      pickCategory,
       openExample,
     ],
   );

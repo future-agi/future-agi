@@ -61,6 +61,11 @@ def topics_unit(project: Any, config: Any) -> str:
     return TopicUnit.SESSIONS.value
 
 
+def counted_unit(project: Any) -> str:
+    """The unit the project's Topics counts (see ``topics_unit``)."""
+    return topics_unit(project, store.config_for(project))
+
+
 def _not_found() -> TopicScopeError:
     return TopicScopeError(
         "That topic isn't in this project.", status=404, code="topic_not_found"

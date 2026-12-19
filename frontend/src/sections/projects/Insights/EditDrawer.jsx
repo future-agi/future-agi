@@ -92,6 +92,8 @@ export default function EditDrawer({
   const queryClient = useQueryClient();
   const { inHub } = useInsightsHub();
   const [draft, setDraft] = useState(() => fromConfig(config));
+  // The scope's date and filters, open for editing once asked for.
+  const [scopeOpen, setScopeOpen] = useState(false);
   const [result, setResult] = useState(null); // {missed: [...]}
   const saving = useCancellable("The report could not be saved.");
   const update = (patch) => {
@@ -248,7 +250,31 @@ export default function EditDrawer({
                 />
               )}
             </Stack>
-            {draft.scope && (
+            {draft.scope && !scopeOpen && (
+              // As the design: the scope reads as it is, with its date and
+              // filters a click away rather than open for editing.
+              <Box data-testid="edit-scope">
+                <Typography variant="subtitle2" sx={{ mb: 0.5 }}>
+                  Scope
+                </Typography>
+                <Stack direction="row" alignItems="center" gap={1}>
+                  <Typography variant="body2" color="text.secondary">
+                    {[scopeLabel || "All", scopeDateLabel(draft.scope)]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </Typography>
+                  <Button
+                    size="small"
+                    variant="text"
+                    onClick={() => setScopeOpen(true)}
+                    disabled={busy}
+                  >
+                    Change scope
+                  </Button>
+                </Stack>
+              </Box>
+            )}
+            {draft.scope && scopeOpen && (
               <Box>
                 <Typography variant="subtitle2" sx={{ mb: 0.75 }}>
                   Which data

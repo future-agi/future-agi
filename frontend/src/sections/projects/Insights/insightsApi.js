@@ -487,8 +487,22 @@ export const fetchScopeCount = async (
       : null,
     // What the run costs, and whether the credits left pay for it.
     credits: creditsFrom(data),
+    // Why no report can run on this install ({code, message}), or null.
+    setup: setupProblemFrom(data),
   };
 };
+
+/**
+ * Why the estimate says no report can run here until an administrator
+ * changes the setup (no license for the managed models): `{code,
+ * message}`, or null when a run can start.
+ */
+export function setupProblemFrom(data) {
+  const problem = data?.setup_problem;
+  if (!problem || typeof problem.message !== "string") return null;
+  const message = problem.message.trim();
+  return message ? { code: String(problem.code || ""), message } : null;
+}
 
 /** A count or cost the server didn't answer: another try may work. */
 export const COST_UNCHECKED =

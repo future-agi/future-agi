@@ -157,6 +157,48 @@ def normalize_scope(scope) -> dict:
     return scope
 
 
+def _group_time(value):
+    """An ISO time as an aware datetime (UTC when it names no zone), or
+    None when it can't be read."""
+    from datetime import UTC
+
+    from django.utils.dateparse import parse_datetime
+
+    try:
+        moment = parse_datetime(str(value).strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if moment is None:
+        return None
+    return moment if timezone.is_aware(moment) else moment.replace(tzinfo=UTC)
+
+
+class InsightCompareGroupSerializer(serializers.Serializer):
+    # "Prompt v2.4", "earlier versions", "After the change"…
+    label = serializers.CharField(max_length=80)
+    # The group's [start, end) as ISO times: a unit belongs to it by when it
+    # started.
+    window = serializers.ListField(
+        child=serializers.CharField(max_length=64), min_length=2, max_length=2
+    )
+
+    def validate_window(self, value):
+        start, end = (_group_time(item) for item in value)
+        if start is None or end is None:
+            raise serializers.ValidationError("Use ISO times for a group's days.")
+        if start >= end:
+            raise serializers.ValidationError("A group's days end before they start.")
+        return [start.isoformat(), end.isoformat()]
+
+
+class InsightCompareSerializer(serializers.Serializer):
+    """Two groups of a report's units it compares (a change explanation's
+    before/after report): the days after the change and the days before."""
+
+    a = InsightCompareGroupSerializer()
+    b = InsightCompareGroupSerializer()
+
+
 class InsightScopeSerializer(serializers.Serializer):
     filters = serializers.ListField(child=serializers.JSONField(), required=False)
     label = serializers.CharField(max_length=300, required=False, allow_blank=True)
@@ -167,6 +209,9 @@ class InsightScopeSerializer(serializers.Serializer):
     )
     # The Users view's search text, for a report on users.
     search = serializers.CharField(max_length=200, required=False, allow_blank=True)
+    # The two groups a before/after report compares; its page shows each
+    # category's share in either group.
+    compare = InsightCompareSerializer(required=False)
 
     def validate_preset(self, value):
         value = LEGACY_PRESETS.get(value, value)
@@ -463,6 +508,11 @@ class InsightDraftResponseSerializer(serializers.Serializer):
     result = InsightDraftResultSerializer()
 
 
+class InsightSetupProblemSerializer(serializers.Serializer):
+    code = serializers.CharField()
+    message = serializers.CharField()
+
+
 class InsightEstimateResultSerializer(serializers.Serializer):
     population = serializers.IntegerField()
     population_is_lower_bound = serializers.BooleanField()
@@ -486,6 +536,10 @@ class InsightEstimateResultSerializer(serializers.Serializer):
     # The largest sample (10 or more) the credits left pay for.
     credit_max_sample = serializers.IntegerField(allow_null=True)
     credit_message = serializers.CharField(allow_null=True)
+    # Why no report can run here until an administrator changes the setup
+    # (code "license" or "model_setup", and the reason); null when a run can
+    # start. A run started anyway is refused with the same reason.
+    setup_problem = InsightSetupProblemSerializer(allow_null=True, required=False)
 
 
 class InsightEstimateResponseSerializer(serializers.Serializer):
@@ -797,6 +851,17 @@ def _pipeline():
     except ImportError:
         return None
     return draft, pipeline, InsightModelError
+
+
+def _setup_problem() -> dict | None:
+    """Why no report can run on this install until an administrator changes
+    its setup (``ee_boundary.insights_setup_refusal``), or None. Never blocks
+    on its own failure: a preflight that can't tell lets the run try."""
+    try:
+        return ee_boundary.insights_setup_refusal()
+    except Exception:  # noqa: BLE001 - a preflight that can't tell lets the run try
+        logger.warning("insight_setup_preflight_failed", exc_info=True)
+        return None
 
 
 def _billing():
@@ -1500,6 +1565,8 @@ class InsightEstimateView(InsightsLicenseRequired, APIView):
                 }
             )
         unit = data["unit"]
+        # A run that can't start here says why before it is offered.
+        setup = {"setup_problem": _setup_problem()}
         if "population_size" in data:
             handed = data["population_size"]
             reads = min(data.get("sample_size") or DEFAULT_SAMPLE, handed)
@@ -1511,6 +1578,7 @@ class InsightEstimateView(InsightsLicenseRequired, APIView):
                     "window": None,
                     "sample_ids": [],
                     **_credit_estimate(_org(request), reads, unit, project),
+                    **setup,
                 }
             )
         scope = normalize_scope(data["scope"])
@@ -1543,6 +1611,7 @@ class InsightEstimateView(InsightsLicenseRequired, APIView):
                 "window": _window(population),
                 "sample_ids": [rid for rid, _ in first],
                 **_credit_estimate(_org(request), reads, unit, project),
+                **setup,
             }
         )
 
@@ -1570,6 +1639,15 @@ class InsightRunCreateView(InsightsLicenseRequired, APIView):
         denied = _gate(self._gm, org)
         if denied:
             return denied
+        # A run the install can't complete is refused before anything is
+        # saved, with the reason the run would have failed with.
+        setup = _setup_problem()
+        if setup is not None:
+            return self._gm.custom_error_response(
+                status.HTTP_503_SERVICE_UNAVAILABLE,
+                setup["message"],
+                code=setup["code"],
+            )
         scope = normalize_scope(data.get("scope"))
         config = None
         if data.get("config_id"):

@@ -218,6 +218,16 @@ import { serializeTraceFiltersForPersistence } from "./filter_persistence";
 import useProjectFilterField from "../UsersView/useProjectFilterField";
 import FilterChips from "./FilterChips";
 import TopicFilterBar from "src/sections/topics/explore/TopicFilterBar";
+import { useObserveTopicColumn } from "src/sections/topics/explore/observe/useObserveTopicColumn";
+import {
+  TOPIC_COLUMN_ID,
+  splitTopicVisibility,
+  topicColumnEntry,
+  withTopicOfList,
+  withoutTopicColumn,
+} from "src/sections/topics/explore/observe/observeTopicColumn";
+import { readTopicFilter } from "src/sections/topics/explore/topicSessionsLink";
+import { useTopicFilterMeta } from "src/sections/topics/explore/topicFilterStore";
 import {
   OBSERVE_SKILL_COPY,
   filtersSignature,
@@ -2247,6 +2257,31 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
     // updateProjectColumnVisibility(updatedData);
   };
 
+  // The Topic column (Insights › Topics) on the Trace list. A voice
+  // project's calls can't be narrowed to a topic, so it has none.
+  const traceTopicColumn = useObserveTopicColumn({
+    projectId: isSimulatorProject ? null : observeId,
+    list: "traces",
+  });
+  const listsTopicColumn =
+    traceTopicColumn.enabled && columnKey === "primary-trace";
+  // View columns lists the Topic column too; its choice is the viewer's own.
+  const handleColumnVisibility = (updatedData) => {
+    const { topic, rest } = splitTopicVisibility(updatedData);
+    if (topic !== undefined) {
+      traceTopicColumn.setVisible(topic);
+      const api = primaryTraceGridRef.current?.api;
+      if (isGridApiLive(api)) api.setColumnsVisible([TOPIC_COLUMN_ID], topic);
+    }
+    onColumnVisibilityChange(rest);
+  };
+  const configureColumns = listsTopicColumn
+    ? [
+        ...(columns[columnKey] || []),
+        topicColumnEntry(traceTopicColumn.visible),
+      ]
+    : columns[columnKey];
+
   // const { mutate: updateProjectColumnVisibility } = useMutation({
   //   mutationFn: (data) =>
   //     axios.post(endpoints.project.updateProjectColumnVisibility(), {
@@ -3295,15 +3330,31 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
       primarySpanDateFilter,
     ],
   );
-  // Evaluate → Ask a question: the Ask page, about the rows this tab shows.
+  // Evaluate → Ask a question: the Ask page, about the rows this tab shows,
+  // with the Trace list's topic filter when one is on.
   const openAsk = useCallback(() => {
+    const topicFilter =
+      selectedTab === "spans" || isUserMode || isSimulatorProject
+        ? null
+        : readTopicFilter(globalThis.location?.search);
+    const named = useTopicFilterMeta.getState().traces?.name;
     navigate(
       askLink(
         observeId,
-        selectedTab === "spans" ? spanViewSeed : traceViewSeed,
+        selectedTab === "spans"
+          ? spanViewSeed
+          : withTopicOfList(traceViewSeed, topicFilter, named),
       ),
     );
-  }, [selectedTab, spanViewSeed, traceViewSeed, observeId, navigate]);
+  }, [
+    selectedTab,
+    spanViewSeed,
+    traceViewSeed,
+    observeId,
+    navigate,
+    isUserMode,
+    isSimulatorProject,
+  ]);
   const openInsights = useCallback(() => {
     navigate(insightsReportLink(observeId, traceViewSeed));
   }, [observeId, traceViewSeed, navigate]);
@@ -5623,14 +5674,14 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                   setColumnConfigureAnchor(null);
                 }}
                 anchorEl={columnConfigureAnchor}
-                columns={columns[columnKey]}
-                onColumnVisibilityChange={onColumnVisibilityChange}
+                columns={configureColumns}
+                onColumnVisibilityChange={handleColumnVisibility}
                 useGrouping
                 placement="right"
                 setColumns={(updatedColumns) =>
                   setColumns((prev) => ({
                     ...prev,
-                    [columnKey]: updatedColumns,
+                    [columnKey]: withoutTopicColumn(updatedColumns),
                   }))
                 }
               />
@@ -5706,6 +5757,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                     sourceConfirmed={traceListProjectReady}
                     onSkillLinksExist={handleSkillLinksExist}
                     displayTemplate={displayTemplate}
+                    topicColumn={traceTopicColumn}
                   />
                 </Suspense>
               </Box>

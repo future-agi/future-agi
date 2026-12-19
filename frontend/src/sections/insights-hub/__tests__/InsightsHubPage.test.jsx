@@ -437,10 +437,25 @@ describe("InsightsHubPage", () => {
     },
   );
 
+  // Ask and Reports preview their own loading and error states (their
+  // rail's skeleton, their error panel), not the hub's.
+  it.each([
+    ["reports", "loading"],
+    ["reports", "error"],
+    ["ask", "loading"],
+    ["ask", "error"],
+  ])("leaves the %s tab's ?state=%s to the tab", (tab, preview) => {
+    renderHub(`/dashboard/insights/p1/${tab}?state=${preview}`);
+    expect(location()).toBe(`/dashboard/insights/p1/${tab}?state=${preview}`);
+    expect(state.mounted).toEqual([tab]);
+    expect(screen.queryByText("Could not load this project")).toBeNull();
+  });
+
   it.each([
     ["loading", "loading"],
     ["error", "Could not load this project"],
-  ])("previews the %s state with ?state=", (preview, text) => {
+  ])("previews the hub's %s state while the project loads", (preview, text) => {
+    state.details.p1 = { data: undefined, isLoading: true, isError: false };
     renderHub(`/dashboard/insights/p1/reports?state=${preview}`);
     expect(screen.getByText(text)).toBeInTheDocument();
     expect(state.mounted).toEqual([]);

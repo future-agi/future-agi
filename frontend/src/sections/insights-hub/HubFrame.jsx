@@ -727,6 +727,9 @@ const PILL_SX = {
   typography: "s1",
   fontWeight: 500,
 };
+// Either label fills the width of the live "Past 7D" pill, so the header
+// keeps its place from page to page.
+const DATE_PILL_SX = { ...PILL_SX, minWidth: 100 };
 
 // The changes list (/reports/why) reads this week against last; an
 // explanation below it (/reports/why/<id>) reads the change it explains.
@@ -752,7 +755,7 @@ function InactiveScope({ tab, projectId }) {
   return (
     <CustomTooltip show describeChild title={tip} arrow placement="bottom">
       <Box component="span" tabIndex={0} sx={{ display: "flex", gap: 1 }}>
-        <ButtonBase disabled aria-disabled="true" sx={PILL_SX}>
+        <ButtonBase disabled aria-disabled="true" sx={DATE_PILL_SX}>
           <Iconify
             icon="solar:calendar-linear"
             width={15}
@@ -952,8 +955,11 @@ export default function HubFrame({
       setProject,
       scopeActions,
       sourceActions,
+      // What one of the project's units is called: "session", "run" (an
+      // agent) or "call" (voice).
+      unitWord: unit,
     }),
-    [projectId, hasReports, setProject, scopeActions, sourceActions],
+    [projectId, hasReports, setProject, scopeActions, sourceActions, unit],
   );
 
   // Session Replay records the hub as an empty box, portals included.
@@ -991,7 +997,21 @@ export default function HubFrame({
               }
               actions={
                 <>
-                  {topicsOn && projectId && autoRefresh && <HubAutoRefresh />}
+                  {topicsOn &&
+                    (projectId && autoRefresh ? (
+                      <HubAutoRefresh />
+                    ) : (
+                      // Its place kept where it isn't offered (no project,
+                      // or one that can't be shown), so the picker and the
+                      // pills keep their place from page to page.
+                      <Box
+                        aria-hidden="true"
+                        data-testid="hub-auto-refresh-slot"
+                        sx={{ visibility: "hidden", pointerEvents: "none" }}
+                      >
+                        <HubAutoRefresh />
+                      </Box>
+                    ))}
                   <ProjectPicker
                     projectId={projectId}
                     activeTab={activeTab}

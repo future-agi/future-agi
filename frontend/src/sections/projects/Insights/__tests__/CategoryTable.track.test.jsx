@@ -197,6 +197,21 @@ describe("a report's category rows in the hub, with Topics live", () => {
   });
 });
 
+describe("the categories hint", () => {
+  const HINT = "Click a category to explore its sessions";
+
+  it("sits in an ⓘ beside the title in the hub, not in a caption", () => {
+    renderTable();
+    expect(screen.getByText("Refunds")).toBeInTheDocument();
+    expect(screen.queryByText(HINT)).toBeNull();
+  });
+
+  it("stays a caption on Observe", () => {
+    renderTable({ hub: false });
+    expect(screen.getByText(HINT)).toBeInTheDocument();
+  });
+});
+
 describe("a report's category rows without Topics", () => {
   it("have no ⋯ on Observe", () => {
     renderTable({ hub: false });

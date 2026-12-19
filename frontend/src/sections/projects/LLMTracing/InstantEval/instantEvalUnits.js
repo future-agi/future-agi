@@ -13,6 +13,18 @@ import {
 
 export const unitMeta = (unit) => UNITS[unit] || UNITS.traces;
 
+// The words the Insights hub uses for a project's traces: an agent's runs
+// and a voice project's calls, as the design names them ("Ask about these
+// runs"). `unitWord` is the hub's word for the project's unit ("session",
+// "run" or "call"); every other view and unit keeps its own words.
+const HUB_TRACE_WORDS = new Set(["run", "call"]);
+
+export function hubUnitMeta(unit, unitWord) {
+  const meta = unitMeta(unit);
+  if (meta.key !== "traces" || !HUB_TRACE_WORDS.has(unitWord)) return meta;
+  return { ...meta, noun: unitWord, plural: `${unitWord}s` };
+}
+
 export const defaultReads = (unit) => readsFor(unit)[0];
 
 // A read choice only applies to the view that offers it.

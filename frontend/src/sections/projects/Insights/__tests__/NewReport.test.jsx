@@ -8,6 +8,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
@@ -338,6 +339,110 @@ describe("NewReport in the Insights hub", () => {
     });
     await waitFor(() => expect(run).toBeEnabled());
     expect(screen.queryByText("Add a question to run the report")).toBeNull();
+  });
+
+  it("keeps Sessions and Users off on a project without sessions", async () => {
+    mocks.collect.mockImplementation(({ unit, limit }) =>
+      Promise.resolve({
+        items:
+          unit === "sessions"
+            ? []
+            : Array.from({ length: Math.min(limit, 5) }, (_, i) => ({
+                id: `t${i}`,
+              })),
+        total: unit === "sessions" ? 0 : 5,
+        totalIsLowerBound: false,
+        truncated: false,
+      }),
+    );
+    renderForm({ initialLens: "usage" });
+    const group = await screen.findByRole("group", { name: "Analyse each" });
+    await waitFor(() =>
+      expect(
+        within(group).getByRole("button", { name: "Sessions" }),
+      ).toBeDisabled(),
+    );
+    expect(within(group).getByRole("button", { name: "Users" })).toBeDisabled();
+    expect(
+      within(group).getByRole("button", { name: "Traces" }),
+    ).not.toBeDisabled();
+  });
+
+  it("reads users only for Personas", async () => {
+    renderForm({ initialLens: "personas" });
+    const group = await screen.findByRole("group", { name: "Analyse each" });
+    expect(
+      within(group).getByRole("button", { name: "Traces" }),
+    ).toBeDisabled();
+    expect(
+      within(group).getByRole("button", { name: "Sessions" }),
+    ).toBeDisabled();
+    expect(
+      within(group).getByRole("button", { name: "Users" }),
+    ).not.toBeDisabled();
+  });
+
+  it("runs a before/after report with the two groups it compares", async () => {
+    const compare = {
+      a: {
+        label: "Prompt v2.4",
+        window: ["2026-11-25T00:00:00.000Z", "2026-11-28T00:00:00.000Z"],
+      },
+      b: {
+        label: "earlier versions",
+        window: ["2026-11-22T00:00:00.000Z", "2026-11-25T00:00:00.000Z"],
+      },
+    };
+    renderForm({
+      seed: {
+        unit: "sessions",
+        source: "Change explanation",
+        title: "Why did Refund status drop?",
+        question:
+          "What do Prompt v2.4 sessions do differently from earlier versions?",
+        dateOption: "Custom",
+        window: ["2026-11-22T00:00:00.000Z", "2026-11-28T00:00:00.000Z"],
+        compare,
+      },
+    });
+    expect(await screen.findByTestId("report-groups")).toHaveTextContent(
+      /^Compares Prompt v2\.4 \(.+\) with earlier versions \(.+\)$/,
+    );
+    const run = screen.getByRole("button", { name: "Run report" });
+    await waitFor(() => expect(run).toBeEnabled());
+    fireEvent.click(run);
+    await waitFor(() =>
+      expect(postsTo("/tracer/insights/runs/")).toHaveLength(1),
+    );
+    const [[, body]] = postsTo("/tracer/insights/runs/");
+    expect(body.scope.compare).toEqual(compare);
+  });
+
+  it("keeps Run report off, saying why, where reports can't run", async () => {
+    const reason =
+      "Insights couldn't use Future AGI's managed models: they need an Enterprise license.";
+    mocks.post.mockImplementation((url, body) =>
+      url === "/tracer/insights/estimate/"
+        ? ok({
+            population: 108,
+            population_is_lower_bound: false,
+            sample_size: Math.min(body.sample_size || 300, 108),
+            setup_problem: { code: "license", message: reason },
+          })
+        : ok({ run_id: "run-1", config_id: "config-1" }),
+    );
+    renderForm();
+    expect(await screen.findByText(reason)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Run report" })).toBeDisabled();
+    // The reason stands even with the question cleared: it is what keeps
+    // Run report off.
+    fireEvent.change(screen.getByLabelText(/Question/), {
+      target: { value: "" },
+    });
+    expect(screen.getByText(reason)).toBeInTheDocument();
+    expect(screen.queryByText("Add a question to run the report")).toBeNull();
+    // No run was started.
+    expect(postsTo("/tracer/insights/runs/")).toHaveLength(0);
   });
 });
 

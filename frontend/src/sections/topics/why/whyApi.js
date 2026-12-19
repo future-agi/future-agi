@@ -3105,6 +3105,8 @@ export function changeWindows(explanation) {
 // The lanes whose changes split traces: the version or model each ran.
 const SPLIT_LANES = ["prompt", "model"];
 const OTHER_SIDE = { prompt: "other versions", model: "other models" };
+// The side a prompt version is compared with in a before/after report.
+const EARLIER_VERSIONS = "earlier versions";
 
 /**
  * The leading change against the rest, `{ lane, value, label }`, for an
@@ -3315,6 +3317,12 @@ export function askQuestions(explanation) {
 export function reportQuestion(explanation, unit = "traces") {
   const result = explanation?.result;
   const split = versionSplit(result);
+  // A prompt version is compared with the versions before it, as the
+  // design asks ("What do v2.4 sessions do differently from earlier
+  // versions?"); a model with the models its traffic ran on.
+  if (split?.lane === "prompt") {
+    return `What do ${split.label} ${unit} do differently from ${EARLIER_VERSIONS}?`;
+  }
   if (split) {
     const other = OTHER_SIDE[split.lane];
     return `What do ${unit} with ${split.label} do differently from ${other}?`;
@@ -3342,19 +3350,47 @@ function modelFilter(value) {
 }
 
 /**
- * What the hub's new report opens with: a starting question, and the
- * traffic after the change as its scope (the after window, or the whole
- * window without an onset), narrowed to the model when a model leads. The
- * Observe filters have no prompt version, so a version split keeps the
- * window alone. The windows and the split ride along; the report reads the
- * scope and the question.
+ * The two groups a before/after report compares, `{a, b}` each `{label,
+ * window}`: the days after the change against the days before. Named for
+ * the prompt version that leads ("Prompt v2.4" against "earlier
+ * versions"), else "After the change" against "Before the change". Null
+ * without both windows, and where a model leads: that report reads the
+ * model's own traffic after the change.
+ */
+export function reportGroups(seed) {
+  const before = seed?.windows?.before;
+  const after = seed?.windows?.after;
+  if (!before || !after || seed?.split?.lane === "model") return null;
+  const byPrompt = seed?.split?.lane === "prompt";
+  return {
+    a: {
+      label: byPrompt ? seed.split.label : "After the change",
+      window: after,
+    },
+    b: {
+      label: byPrompt ? EARLIER_VERSIONS : "Before the change",
+      window: before,
+    },
+  };
+}
+
+/**
+ * What the hub's new report opens with: a starting question, and its
+ * scope. With a change inside the window the report compares two groups
+ * (`compare`): the days after the change against the days before, both
+ * read, so its scope runs from the first to the last of them. A model that
+ * leads narrows the report to the model's traffic after the change
+ * instead; without an onset it reads the whole window. The windows and the
+ * split ride along.
  */
 export function reportSeed(explanation, options = {}) {
   const seed = scopeSeed(explanation, options);
   const after = seed.windows?.after ?? null;
   const byModel = seed.split?.lane === "model";
-  const days = after
-    ? windowLabel({ window: { start: after[0], end: after[1] } })
+  const compare = reportGroups(seed);
+  const read = compare ? [compare.b.window[0], compare.a.window[1]] : after;
+  const days = read
+    ? windowLabel({ window: { start: read[0], end: read[1] } })
     : windowLabel(explanation?.request);
   let scope = "Whole project";
   if (byModel) scope = seed.split.label;
@@ -3364,7 +3400,8 @@ export function reportSeed(explanation, options = {}) {
     filters: byModel
       ? [...seed.filters, modelFilter(seed.split.value)]
       : seed.filters,
-    ...(after ? { dateOption: "Custom", window: after } : {}),
+    ...(read ? { dateOption: "Custom", window: read } : {}),
+    ...(compare ? { compare } : {}),
     label: [scope, days].filter(Boolean).join(" · "),
     question: reportQuestion(explanation, seed.unit),
   };

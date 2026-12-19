@@ -24,7 +24,7 @@ import { isLiveRun, useInstantEvalHistory } from "../useInstantEval";
 import { answerText } from "../instantEvalAnswers";
 import { ANSWER_TYPES } from "../instantEvalPayloads";
 import { formatAgo } from "../instantEvalUnits";
-import { answerColor } from "../results/answerColors";
+import { answerColor, problemAnswerColor } from "../results/answerColors";
 import AskLiveGroup from "./AskLiveGroup";
 import { dayGroup, hubCardMeta } from "./askFormat";
 import { formatShare } from "./viz/askAnswers";
@@ -36,11 +36,19 @@ const ASK_RAIL_WIDTH = 320;
 const SEARCH_DEBOUNCE_MS = 250;
 // What the rail shows with nothing asked yet, as the `empty` preview.
 const NO_HISTORY = { runs: [], isLoading: false, isError: false };
+// The rail's own loading and error states, as the ?state= previews show.
+const PREVIEW_HISTORY = {
+  empty: NO_HISTORY,
+  loading: { runs: [], isLoading: true, isError: false },
+  error: { runs: [], isLoading: false, isError: true, error: null },
+};
 
 // The first question's answers as a thin bar, with the rows Jev couldn't
 // answer hatched in red at its end.
-function SplitBar({ item, counts }) {
+function SplitBar({ item, counts, hub = false }) {
   const theme = useTheme();
+  // In the hub the answer you want less of reads red and the other grey.
+  const colorOf = hub ? problemAnswerColor : answerColor;
   const { labels, answered, failed } = answeredSplit(item, counts);
   const total = answered + failed;
   if (!total) return null;
@@ -66,7 +74,7 @@ function SplitBar({ item, counts }) {
           key={entry.label}
           sx={{
             width: `${(entry.count / total) * 100}%`,
-            bgcolor: answerColor(item, entry.label, theme),
+            bgcolor: colorOf(item, entry.label, theme),
           }}
         />
       ))}
@@ -86,6 +94,7 @@ function SplitBar({ item, counts }) {
 SplitBar.propTypes = {
   item: PropTypes.object.isRequired,
   counts: PropTypes.object,
+  hub: PropTypes.bool,
 };
 
 // The answer a card leads with: a Yes/No question's Yes count ("25 Yes");
@@ -374,7 +383,11 @@ function RunCard({
       {item && runItem.counts?.[item.configId] && (
         <Stack direction="row" spacing={1} alignItems="center" sx={{ mt: 1 }}>
           <Box sx={{ flex: 1, minWidth: 0 }}>
-            <SplitBar item={item} counts={runItem.counts[item.configId]} />
+            <SplitBar
+              item={item}
+              counts={runItem.counts[item.configId]}
+              hub={inHub}
+            />
           </Box>
           <Typography
             variant="caption"
@@ -417,8 +430,11 @@ export default function AskRail({
   onRecreate,
   openProgress,
   empty = false,
+  preview = null,
 }) {
   const { inHub } = useInsightsHub();
+  // A ?state= preview shows the rail's own state instead of its history.
+  const previewed = PREVIEW_HISTORY[empty ? "empty" : preview] || null;
   const [search, setSearch] = useState("");
   // The hub's rail is titled Questions, and its toggle says so.
   const showLabel = inHub ? "Show questions" : "Show past questions";
@@ -429,10 +445,10 @@ export default function AskRail({
     return () => clearTimeout(timer);
   }, [search]);
   const fetched = useInstantEvalHistory(projectId, configsById, {
-    enabled: !collapsed && !empty,
+    enabled: !collapsed && !previewed,
     search: query,
   });
-  const history = empty ? NO_HISTORY : fetched;
+  const history = previewed || fetched;
   const now = useNow(history.runs.some(isLiveRun));
   const groups = useMemo(() => {
     const out = [];
@@ -711,4 +727,6 @@ AskRail.propTypes = {
   openProgress: PropTypes.object,
   // Shows the rail with nothing asked yet (the ?state=empty preview).
   empty: PropTypes.bool,
+  // The ?state=loading or ?state=error preview: the rail's own state.
+  preview: PropTypes.oneOf(["loading", "error", null]),
 };

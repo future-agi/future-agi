@@ -1,5 +1,6 @@
 import { format } from "date-fns";
 import { paths } from "src/routes/paths";
+import { compareGroups } from "./insightsCompare";
 
 // The banner over a hand-off into the hub's New report: where it came from
 // and the way back, as the design words each source:
@@ -72,17 +73,20 @@ export function comparesText(seed) {
 export function seedBanner(seed, projectId) {
   if (!seed) return null;
   if (seed.source === EXPLANATION_SOURCE) {
-    // The design adds "· compares <A> with <B>", for a report that reads
-    // the two sides as groups. Reports read one population for now, so the
-    // banner names the explanation alone rather than promise a comparison
-    // the report does not make (comparesText stays for that report).
+    // "· compares <A> with <B>", as the design words it, only for a report
+    // that reads the two sides as groups (the seed carries them); any other
+    // report from an explanation reads one population and promises none.
     const own = inApp(seed.back?.href) ? seed.back.href : "";
     const saved =
       seed.explanationId && projectId
         ? paths.dashboard.insightsHub.why(projectId, seed.explanationId)
         : "";
+    const groups = compareGroups(seed.compare);
+    const from = `From ${seed.title || "the explanation"}`;
     return {
-      text: `From ${seed.title || "the explanation"}`,
+      text: groups
+        ? `${from} · compares ${groups.a.label} with ${groups.b.label}`
+        : from,
       label: "Back to the explanation",
       href: own || saved,
     };

@@ -18,7 +18,13 @@ import {
 } from "src/sections/projects/observeHandoff";
 import { fetchTopicUnits } from "src/sections/topics/explore/api/topicApi";
 import { useTopicsConfig } from "src/sections/topics/explore/api/configApi";
-import { askQuestions, askSeed, explainedTopic, reportSeed } from "./whyApi";
+import {
+  askQuestions,
+  askSeed,
+  explainedTopic,
+  reportQuestion,
+  reportSeed,
+} from "./whyApi";
 
 // The last row of the page: one input to ask about this change, and a
 // quiet Report button. A typed question (Enter) or one of up to three
@@ -31,9 +37,9 @@ import { askQuestions, askSeed, explainedTopic, reportSeed } from "./whyApi";
 //
 // A live topic's explanation hands its topic over: Ask reads every unit
 // Topics put in it over the explanation's days, and a report reads the
-// topic's units after the change (the newest REPORT_UNITS), as the topic
-// page's own Report does. Topics' settings say whether those units are
-// sessions or traces.
+// topic's units over the days it compares, before and after the change (the
+// newest REPORT_UNITS), as the topic page's own Report does. Topics'
+// settings say whether those units are sessions or traces.
 
 // The most units a report from a topic reads, as the topic page sends.
 const REPORT_UNITS = 1000;
@@ -63,27 +69,49 @@ function AskRow({ explanation, projectId, unit = "sessions" }) {
     active.current = controller;
     setBusy(true);
     try {
-      const [start, end] = seed.window ?? [];
-      const selected = await fetchTopicUnits(
-        projectId,
-        topic.topicId,
-        { start, end, limit: REPORT_UNITS },
-        controller.signal,
+      // A before/after report reads as many units from either side of the
+      // change, so neither group is crowded out by the other's newest.
+      const windows = seed.compare
+        ? [seed.compare.a.window, seed.compare.b.window]
+        : [seed.window ?? []];
+      const limit = Math.floor(REPORT_UNITS / windows.length);
+      const reads = await Promise.all(
+        windows.map(([start, end]) =>
+          fetchTopicUnits(
+            projectId,
+            topic.topicId,
+            { start, end, limit },
+            controller.signal,
+          ),
+        ),
       );
       if (controller.signal.aborted) return;
-      const ids = Array.isArray(selected?.unit_ids) ? selected.unit_ids : [];
+      const selected = reads[0];
+      const ids = [
+        ...new Set(
+          reads.flatMap((read) =>
+            Array.isArray(read?.unit_ids) ? read.unit_ids : [],
+          ),
+        ),
+      ];
       if (!ids.length) {
         enqueueSnackbar(`No retained ${unit} in this topic to report on.`, {
           variant: "info",
         });
         return;
       }
+      // The question names the units the report reads.
+      const readUnit = selected?.unit === "traces" ? "traces" : seed.unit;
       navigate(
         insightsReportLink(
           projectId,
           {
             ...seed,
-            unit: selected.unit === "traces" ? "traces" : seed.unit,
+            unit: readUnit,
+            question:
+              readUnit === seed.unit
+                ? seed.question
+                : reportQuestion(explanation, readUnit),
             population: ids.map((id) => ({ id, time: "", user_id: "" })),
           },
           { target: "hub" },

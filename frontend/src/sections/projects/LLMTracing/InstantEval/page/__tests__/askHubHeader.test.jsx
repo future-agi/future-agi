@@ -1249,9 +1249,10 @@ describe("a hub Ask on a topic", () => {
     expect(every).toHaveAccessibleName("Every one of the 12,480");
     expect(sample).toHaveAccessibleName("A random sample of 1,000");
     expect(sample).toHaveAttribute("aria-checked", "true");
-    // The date stays editable; a topic is read by date only.
+    // The date and the filters stay editable: the scope's own Filter
+    // narrows the topic's sessions too.
     expect(screen.getByRole("button", { name: "Past 7D" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Filter" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Filter" })).toBeInTheDocument();
     fireEvent.mouseOver(screen.getByLabelText("What this counts"));
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
       "Every session Topics put in this topic, in this date range.",
@@ -1324,17 +1325,17 @@ describe("a hub Ask on a topic", () => {
     expect(screen.queryByText(/remove a filter/)).toBeNull();
   });
 
-  it("asks for a narrower date range when every one is past a run's limit", async () => {
+  // A topic's scope has its own Filter too, so either narrows it.
+  it("asks for a narrower date range or filters when every one is past a run's limit", async () => {
     fakes.estimate.mockResolvedValue({ ...TOPIC_ESTIMATE, max_rows: 10000 });
     render(
       wrapper()(composer({ scope: topicScope, initialQuestions: WRITTEN })),
     );
     expect(
       await screen.findByText(
-        "Over the 10,000-row limit for one run. Read a sample, or narrow the date range.",
+        "Over the 10,000-row limit for one run. Read a sample, or narrow the date range or filters.",
       ),
     ).toBeInTheDocument();
-    expect(screen.queryByText(/narrow the filters/)).toBeNull();
   });
 
   it("says why the server won't count the topic, in its words", async () => {

@@ -50,6 +50,23 @@ const NO_REPORTS = Object.freeze({
   isError: false,
   refetch: () => {},
 });
+// Each preview's list: no reports, one still loading, one that failed.
+const PREVIEW_REPORTS = Object.freeze({
+  empty: NO_REPORTS,
+  loading: Object.freeze({
+    data: undefined,
+    isLoading: true,
+    isError: false,
+    refetch: () => {},
+  }),
+  error: Object.freeze({
+    data: undefined,
+    isLoading: false,
+    isError: true,
+    error: null,
+    refetch: () => {},
+  }),
+});
 const REPORT_PARAM = "report";
 const RUN_PARAM = "run";
 const CATEGORY_PARAM = "category";
@@ -82,10 +99,13 @@ export default function InsightsView() {
   const categoryId = searchParams.get(CATEGORY_PARAM);
   const exampleId = searchParams.get(EXAMPLE_PARAM);
   const seed = useMemo(() => readHandoff(seedKey), [seedKey]);
-  // In the hub, ?state=empty previews a project with no reports yet.
-  const previewEmpty = inHub && searchParams.get(PREVIEW_PARAM) === "empty";
+  // In the hub, ?state=empty previews a project with no reports yet, and
+  // ?state=loading or ?state=error Reports' own skeleton and error panel.
+  const previewed = inHub
+    ? PREVIEW_REPORTS[searchParams.get(PREVIEW_PARAM)]
+    : null;
   const fetchedConfigs = useInsightsConfigs(observeId);
-  const configs = previewEmpty ? NO_REPORTS : fetchedConfigs;
+  const configs = previewed || fetchedConfigs;
   const [rerunConfig, setRerunConfig] = useState(null);
   // Read on the first render, so a wide screen never flashes a closed rail.
   const railFits = useMediaQuery(

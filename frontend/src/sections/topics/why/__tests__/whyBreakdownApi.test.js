@@ -1525,26 +1525,40 @@ describe("the hand-off seeds", () => {
     expect(scope.dateOption).toBe("Custom");
   });
 
-  it("seeds a new report with the traffic after the change and a question", () => {
+  // The design's before/after report: the version's traffic after the change
+  // against the earlier versions' before it, both read.
+  it("seeds a before/after report with its two groups and a question", () => {
     const seed = reportSeed(explanation());
     expect(seed).toMatchObject({
       unit: "traces",
       filters: [],
       dateOption: "Custom",
-      window: AFTER,
-      label: "Whole project · Nov 24 – Dec 1",
+      window: [BEFORE[0], AFTER[1]],
+      label: "Whole project · Nov 18 – Dec 1",
       source: "Change explanation",
       title: "Why did Task completion drop?",
       explanationId: "e1",
       split: SPLIT,
       windows: { before: BEFORE, after: AFTER },
+      compare: {
+        a: { label: "Prompt v2.4", window: AFTER },
+        b: { label: "earlier versions", window: BEFORE },
+      },
       question:
-        "What do traces with Prompt v2.4 do differently from other versions?",
+        "What do Prompt v2.4 traces do differently from earlier versions?",
     });
-    // The Observe filters have no prompt version: the window alone.
+    // The Observe filters have no prompt version: the groups are the days.
     const scope = scopeFromSeed(seed, "traces");
-    expect(scope.window).toEqual(AFTER);
+    expect(scope.window).toEqual([BEFORE[0], AFTER[1]]);
     expect(scope.filters).toEqual([]);
+  });
+
+  it("compares the days after the change with the days before without a version", () => {
+    const noLead = explanation({ result: { cause_event_id: null } });
+    expect(reportSeed(noLead).compare).toEqual({
+      a: { label: "After the change", window: AFTER },
+      b: { label: "Before the change", window: BEFORE },
+    });
   });
 
   it("keeps the whole window for a report when nothing moved inside it", () => {
@@ -1571,6 +1585,8 @@ describe("the hand-off seeds", () => {
     ]);
     expect(seed.window).toEqual(AFTER);
     expect(seed.label).toBe("claude-haiku-5-5 · Nov 24 – Dec 1");
+    // The model's own traffic after the change: no groups to compare.
+    expect(seed.compare).toBeUndefined();
     expect(scopeFromSeed(seed, "traces").filters).toEqual(seed.filters);
   });
 
@@ -1611,7 +1627,7 @@ describe("the hand-off seeds", () => {
 
   it("asks a report in the units it reads", () => {
     expect(reportQuestion(explanation(), "sessions")).toBe(
-      "What do sessions with Prompt v2.4 do differently from other versions?",
+      "What do Prompt v2.4 sessions do differently from earlier versions?",
     );
     // A topic's report reads the topic's sessions.
     const topic = explanation({
@@ -1628,7 +1644,7 @@ describe("the hand-off seeds", () => {
       },
     });
     expect(reportSeed(topic, { unit: "sessions" }).question).toMatch(
-      /^What do sessions with /,
+      /^What do Prompt v2\.4 sessions /,
     );
     expect(askQuestions(topic).map((item) => item.question)).toContain(
       "Which Prompt v2.4 sessions went wrong?",
@@ -1754,7 +1770,8 @@ describe("the hand-off seeds", () => {
     const seed = askSeed(asked, "Why?", { unit: "traces" });
     expect(seed.unit).toBe("traces");
     expect(seed.topic).toEqual(explainedTopic(asked));
-    expect(reportSeed(asked).label).toBe("Refund status · Nov 24 – Dec 1");
+    // A before/after report reads both groups' days.
+    expect(reportSeed(asked).label).toBe("Refund status · Nov 18 – Dec 1");
     // A report sample's topic lives in its run, which Ask does not read.
     const sample = explanation({
       request: {

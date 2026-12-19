@@ -1563,17 +1563,22 @@ describe("Ask about this change", () => {
     const { path, params, seed } = landing();
     expect(path).toBe("/dashboard/insights/p1/reports");
     expect(params.get("new")).toBe("1");
+    // A before/after report: both groups' days, compared as two groups.
     expect(seed).toMatchObject({
       unit: "traces",
       dateOption: "Custom",
-      window: AFTER,
-      label: "Whole project · Nov 24 – Dec 1",
+      window: WINDOW,
+      label: "Whole project · Nov 18 – Dec 1",
       source: "Change explanation",
       title: "Why did Task completion drop?",
       explanationId: "e1",
       question:
-        "What do traces with Prompt v2.4 do differently from other versions?",
+        "What do Prompt v2.4 traces do differently from earlier versions?",
       split: { lane: "prompt", label: "Prompt v2.4" },
+      compare: {
+        a: { label: "Prompt v2.4", window: AFTER },
+        b: { label: "earlier versions" },
+      },
     });
   });
 
@@ -1581,7 +1586,7 @@ describe("Ask about this change", () => {
     renderPage();
     fireEvent.mouseOver(screen.getByRole("button", { name: "Report" }));
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
-      "New report on Whole project · Nov 24 – Dec 1",
+      "New report on Whole project · Nov 18 – Dec 1",
     );
   });
 

@@ -101,6 +101,7 @@ from tracer.services.instant_eval_run import (
 )
 from tracer.services.instant_eval_topic_scope import (
     TopicScopeError,
+    counted_unit,
     resolve_topic_scope,
 )
 from tracer.services.user_filter_capabilities import (
@@ -304,8 +305,8 @@ class InstantEvalScopeSerializer(serializers.Serializer):
 
     @staticmethod
     def _validate_topic(attrs) -> None:
-        """A topic is read whole in a date window: no rows handed over, no
-        search and no filter but the window, as Topics counts it."""
+        """A topic is read in a date window, narrowed by the view's filters
+        when it has any: no rows handed over and no search."""
         if attrs.get("ids"):
             raise serializers.ValidationError(
                 {"ids": "Ask about a topic or about rows handed over, not both."}
@@ -317,10 +318,6 @@ class InstantEvalScopeSerializer(serializers.Serializer):
         if attrs["unit"] not in TOPIC_UNITS:
             raise serializers.ValidationError(
                 {"unit": "A topic is asked about by sessions or traces."}
-            )
-        if not all(_is_window_filter(item) for item in attrs.get("filters") or []):
-            raise serializers.ValidationError(
-                {"filters": "A topic's sessions are read by date only."}
             )
 
 
@@ -1038,6 +1035,83 @@ class ResolvedScope(NamedTuple):
     topic: dict[str, str] | None
 
 
+# A topic narrowed by the view's filters reads at most this many of its units,
+# as the Sessions and Trace lists narrow to a topic (their newest 10,000).
+TOPIC_VIEW_IDS = 10_000
+# An empty topic matches nothing rather than everything.
+_NO_UNIT = "00000000-0000-0000-0000-000000000000"
+
+
+def _topic_view(data, project) -> bool:
+    """Whether a topic is read as a view: the question has filters besides
+    its window, or asks about the traces of a topic of sessions (the Trace
+    list narrowed to a topic). Otherwise Topics counts it alone."""
+    if not all(_is_window_filter(item) for item in data.get("filters") or []):
+        return True
+    return data["unit"] == "traces" and counted_unit(project) == "sessions"
+
+
+def _resolve_topic_view(
+    request, data, project, *, window, pinned, topic_ids: bool
+) -> ResolvedScope:
+    """A topic narrowed by the view's filters: the view's rows among the
+    topic's units in the window (up to TOPIC_VIEW_IDS of them, a hash-ordered
+    sample when it holds more, which makes the count a lower bound). The
+    traces of a topic of sessions are those of its sessions. The rows that
+    match are handed over by id when a run starts, so a run reads exactly
+    what was counted."""
+    from tracer.services.filter_principal_context import (
+        bind_request_my_annotations_principal,
+    )
+
+    unit = data["unit"]
+    topic = data["topic"]
+    counted = counted_unit(project)
+    # The traces of a topic of sessions are read through their sessions. Any
+    # other unit Topics doesn't count is refused, in Topics' own words.
+    read_as = counted if unit == "traces" and counted == "sessions" else unit
+    scope = resolve_topic_scope(
+        request,
+        project,
+        read_as,
+        lens=topic["lens"],
+        topic_id=str(topic["topic_id"]),
+        window=window,
+        limit=TOPIC_VIEW_IDS,
+    )
+    id_filter = {
+        "column_id": "session_id" if read_as == "sessions" else "trace_id",
+        "filter_config": {
+            "filter_type": "text",
+            "filter_op": "in",
+            "filter_value": list(scope.unit_ids) or [_NO_UNIT],
+        },
+    }
+    filters = bind_request_my_annotations_principal(
+        request, list(data.get("filters") or [])
+    )
+    project_id = str(data["project_id"])
+    matched = users_service.count_view(project_id, unit, [*filters, id_filter])
+    ids: list[str] = []
+    if topic_ids and matched.count:
+        picked = users_service.pick_view(
+            project_id, unit, matched.filters, n=max_rows(), after=None
+        )
+        ids = [str(rid) for rid, _ in picked]
+    truncated = scope.count > len(scope.unit_ids)
+    return ResolvedScope(
+        rows_service.Population(
+            matched.count,
+            bool(matched.lower_bound or truncated),
+            window[0],
+            window[1],
+            pinned,
+        ),
+        ids,
+        scope.ref(),
+    )
+
+
 def _resolve_scope(
     request, data, project, *, finish: bool = False, topic_ids: bool = True
 ) -> ResolvedScope:
@@ -1055,6 +1129,15 @@ def _resolve_scope(
         window, since, until = rows_service._frozen_filters(
             list(data.get("filters") or []), rows_service.ROW_TYPE[unit]
         )
+        if _topic_view(data, project):
+            return _resolve_topic_view(
+                request,
+                data,
+                project,
+                window=(since, until),
+                pinned=window,
+                topic_ids=topic_ids,
+            )
         scope = resolve_topic_scope(
             request,
             project,

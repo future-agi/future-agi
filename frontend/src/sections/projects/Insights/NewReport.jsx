@@ -69,6 +69,7 @@ import {
   sampleSentence,
   sampleSizeOptions,
   scopeHeadline,
+  scopeRest,
   seedTopic,
   shownScopeLabel,
   spreadPick,
@@ -77,6 +78,7 @@ import {
   topicCostNote,
 } from "./insightsScope";
 import NewReportTune from "./NewReportTune";
+import { compareGroups, compareText, withCompare } from "./insightsCompare";
 import SampleSizePicker from "./SampleSizePicker";
 import { CreditLimit, ErrorText } from "./parts";
 import { useTopicsConfig } from "src/sections/topics/explore/api/configApi";
@@ -321,6 +323,9 @@ export default function NewReport({
     [seed],
   );
   const fixed = fixedPopulation.length > 0;
+  // A before/after report from a change explanation compares two groups of
+  // its units: the days after the change against the days before.
+  const compare = useMemo(() => compareGroups(seed?.compare), [seed]);
   const [draft, setDraft] = useState(() => initialDraft(seed, initialLens));
   const [touched, setTouched] = useState(() => ({
     unit: Boolean(UNITS[seed?.unit]),
@@ -333,9 +338,25 @@ export default function NewReport({
   const [startPhase, setStartPhase] = useState("");
   const update = (patch) => setDraft((current) => ({ ...current, ...patch }));
 
-  // Default unit: sessions when the project has them, else traces.
+  // Default unit: sessions when the project has them, else traces. In the
+  // hub the answer also keeps Sessions and Users off where there are none.
   const probing = !touched.unit && !lensFor(draft.lens).unit;
-  const hasSessions = useHasSessions(projectId, probing);
+  const hasSessions = useHasSessions(projectId, probing || (inHub && !fixed));
+  // Why a unit can't be picked, or "": a lens that reads one unit only
+  // (Personas reads users), or a project without sessions or users.
+  const lensUnit = lensFor(draft.lens).unit;
+  const unitLock = (unit) => {
+    if (fixed) return "";
+    if (lensUnit && unit !== lensUnit)
+      return `${lensFor(draft.lens).title} always reads ${UNITS[lensUnit].plural}`;
+    if (
+      inHub &&
+      hasSessions.data === false &&
+      (unit === "sessions" || unit === "users")
+    )
+      return "This project has no sessions or users";
+    return "";
+  };
   const defaultUnit = hasSessions.data === false ? "traces" : "sessions";
   // Until then, and until the effect below has moved the unit, the unit may
   // still change: counting sessions first would cost an estimate that is
@@ -560,15 +581,21 @@ export default function NewReport({
   const creditBlocker = creditLimited
     ? credits.message || "The credits left this month don't cover this report."
     : "";
-  const blocker = questionMissing
-    ? inHub
-      ? "Add a question to run the report"
-      : "Write the question this report should answer."
-    : attributeProblem
-      ? "Fix the attribute keys first."
-      : noData
-        ? `There are no ${UNITS[draft.unit].plural} in this scope.`
-        : creditBlocker;
+  // An install that can't run reports at all (no license for the managed
+  // models) says so before Run report, rather than failing the run.
+  const setupBlocker =
+    (fixed ? handedCost.data?.setup : count.data?.setup)?.message || "";
+  const blocker = setupBlocker
+    ? setupBlocker
+    : questionMissing
+      ? inHub
+        ? "Add a question to run the report"
+        : "Write the question this report should answer."
+      : attributeProblem
+        ? "Fix the attribute keys first."
+        : noData
+          ? `There are no ${UNITS[draft.unit].plural} in this scope.`
+          : creditBlocker;
 
   const runReport = () =>
     starting.run(async () => {
@@ -597,7 +624,8 @@ export default function NewReport({
         buildRunPayload({
           projectId,
           draft: { ...draft, name: draft.name.trim() || namePlaceholder },
-          scope,
+          // The report keeps the groups it compares with its scope.
+          scope: withCompare(scope, compare),
           population: rows,
         }),
       );
@@ -617,6 +645,9 @@ export default function NewReport({
   const estimate = Number.isFinite(shownTotal)
     ? estimateMinutes(effectiveSample(shownTotal, draft.sampleSize))
     : "";
+  // Outside the hub, what the handed-over label adds to its source, so a
+  // category's rows name their report once.
+  const seedRest = scopeRest(seed?.label, seed?.source);
   // Inside the hub the scope reads as one line, its count first.
   const headline = fixed
     ? scopeHeadline({
@@ -728,11 +759,26 @@ export default function NewReport({
                   aria-label={inHub ? "Analyse each" : "What each item is"}
                   disabled={fixed || busy}
                 >
-                  {UNIT_ORDER.map((unit) => (
-                    <ToggleButton key={unit} value={unit}>
-                      {UNITS[unit].title}
-                    </ToggleButton>
-                  ))}
+                  {UNIT_ORDER.map((unit) => {
+                    const lock = unitLock(unit);
+                    const button = (
+                      <ToggleButton
+                        key={unit}
+                        value={unit}
+                        disabled={Boolean(lock)}
+                      >
+                        {UNITS[unit].title}
+                      </ToggleButton>
+                    );
+                    // A unit that can't be read says why on hover.
+                    return lock ? (
+                      <Tooltip key={unit} title={lock} arrow describeChild>
+                        <span>{button}</span>
+                      </Tooltip>
+                    ) : (
+                      button
+                    );
+                  })}
                 </ToggleButtonGroup>
               </Tooltip>
               <Typography variant="body2" color="text.secondary">
@@ -745,6 +791,19 @@ export default function NewReport({
 
       <Step number={2} title="Which data">
         <Stack spacing={2}>
+          {compare && (
+            <Stack
+              direction="row"
+              alignItems="center"
+              gap={1}
+              data-testid="report-groups"
+            >
+              <Iconify icon="solar:transfer-horizontal-linear" width={18} />
+              <Typography variant="body2">
+                Compares {compareText(compare)}
+              </Typography>
+            </Stack>
+          )}
           {fixed ? (
             <Section
               variant="plain"
@@ -768,9 +827,7 @@ export default function NewReport({
                     {unitWord(draft.unit, fixedPopulation.length)}
                   </strong>
                   {seed?.source ? ` from ${seed.source}` : ""}
-                  {seed?.label && seed.label !== seed?.source
-                    ? ` · ${seed.label}`
-                    : ""}
+                  {seedRest ? ` · ${seedRest}` : ""}
                 </Typography>
               )}
             </Section>
@@ -1183,7 +1240,7 @@ export default function NewReport({
               <Typography
                 variant="body2"
                 color={
-                  inHub && canRun && questionMissing
+                  canRun && (setupBlocker || (inHub && questionMissing))
                     ? "status.danger.fg"
                     : "text.secondary"
                 }
