@@ -319,7 +319,7 @@ def decode_credential_file(secret_value: str) -> tuple[str, bytes] | None:
     import base64
     import json
 
-    from simulate.credential_validation import check_credential_values
+    from simulate.credential_validation import is_valid_stored_credential_alias
     from simulate.services.hosted_harness import HostedHarnessError
 
     if not secret_value.startswith(_CREDENTIAL_FILE_PREFIX):
@@ -327,7 +327,7 @@ def decode_credential_file(secret_value: str) -> tuple[str, bytes] | None:
     try:
         secret_document = json.loads(secret_value[len(_CREDENTIAL_FILE_PREFIX) :])
         alias = secret_document["name"]
-        if not isinstance(alias, str) or check_credential_values({alias: ""}):
+        if not is_valid_stored_credential_alias(alias):
             raise ValueError
         secret_content = base64.b64decode(secret_document["content"], validate=True)
     except (ValueError, KeyError, TypeError):

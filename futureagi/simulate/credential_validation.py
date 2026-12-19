@@ -198,6 +198,23 @@ def is_runner_reserved_environment(name: str) -> bool:
     )
 
 
+def is_valid_stored_credential_alias(name: object) -> bool:
+    """Structural and core runner-reserved check for already-stored credential envelopes.
+
+    Allows previously stored aliases (such as ``SSH_KEY`` or ``DOCKER_CONFIG``)
+    to keep decoding on read and adaptation paths when the write-time steering
+    denylist expands, while still rejecting malformed or runner/platform-owned names.
+    """
+    if not isinstance(name, str) or not name:
+        return False
+    if not name.replace("_", "").isalnum() or name[0].isdigit():
+        return False
+    key = name.strip().upper()
+    return key not in RUNNER_RESERVED_ENVIRONMENT and not key.startswith(
+        PLATFORM_MANAGED_ENVIRONMENT_PREFIXES
+    )
+
+
 def is_reserved_environment_name(name: object) -> bool:
     """Whether ``name`` is owned by the runner/platform and must never be asked from users."""
     if not isinstance(name, str):
@@ -261,18 +278,25 @@ def choice_label(names: Iterable[str]) -> str:
     return " or ".join(names)
 
 
-def check_variable_values(values: Mapping[str, object]) -> list[str]:
+def check_variable_values(
+    values: Mapping[str, object], *, allow_legacy_stored: bool = False
+) -> list[str]:
     """What is wrong with a map of variable values, by name; never a value."""
     if len(values) > 100:
         return ["at most 100 values may be stored at once"]
-    invalid = [
-        name
-        for name in values
-        if not name
-        or not name.replace("_", "").isalnum()
-        or name[0].isdigit()
-        or is_runner_reserved_environment(name)
-    ]
+    if allow_legacy_stored:
+        invalid = [
+            name for name in values if not is_valid_stored_credential_alias(name)
+        ]
+    else:
+        invalid = [
+            name
+            for name in values
+            if not name
+            or not name.replace("_", "").isalnum()
+            or name[0].isdigit()
+            or is_runner_reserved_environment(name)
+        ]
     if invalid:
         return [
             "invalid or runner-reserved environment names: "
@@ -290,9 +314,11 @@ def check_variable_values(values: Mapping[str, object]) -> list[str]:
     return []
 
 
-def check_credential_values(values: Mapping[str, object]) -> list[str]:
+def check_credential_values(
+    values: Mapping[str, object], *, allow_legacy_stored: bool = False
+) -> list[str]:
     """Credential input problems by name, without exposing any values."""
-    problems = check_variable_values(values)
+    problems = check_variable_values(values, allow_legacy_stored=allow_legacy_stored)
     reserved = sorted(
         name for name in values if str(name).strip().upper().startswith("SIMULATOR_")
     )

@@ -740,7 +740,9 @@ def admit_input_request(
         if not ENV_NAME_RE.fullmatch(subject):
             _reject(job, "invalid_env_var_name", question_id=qid, question_type=qtype)
             return None
-        if ENV_DENYLIST.fullmatch(subject):
+        from simulate.credential_validation import is_reserved_environment_name
+
+        if ENV_DENYLIST.fullmatch(subject) or is_reserved_environment_name(subject):
             _reject(job, "denylisted_env_var", question_id=qid, question_type=qtype)
             return None
         try:

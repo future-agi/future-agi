@@ -290,3 +290,54 @@ class CredentialValidationTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_stored_credential_alias_allows_legacy_steering_names_and_rejects_runner_owned():
+    from simulate.credential_validation import (
+        check_credential_values,
+        is_valid_stored_credential_alias,
+    )
+
+    for legacy in ("SSH_KEY", "DOCKER_CONFIG", "GIT_SSH_COMMAND"):
+        assert is_valid_stored_credential_alias(legacy) is True
+        assert check_credential_values({legacy: "val"}, allow_legacy_stored=True) == []
+        assert check_credential_values({legacy: "val"}) != []
+
+    for forbidden in (
+        "PATH",
+        "HOME",
+        "HARNESS_PLATFORM_API_KEY",
+        "SIMULATOR_TOKEN",
+        "ALK_MODE",
+        "1BAD",
+        "BAD-NAME",
+        "",
+    ):
+        assert is_valid_stored_credential_alias(forbidden) is False
+        assert (
+            check_credential_values({forbidden: "val"}, allow_legacy_stored=True) != []
+        )
+
+
+def test_prefix_precedence_for_proxy_names_and_build_question_alignment():
+    from simulate.credential_validation import is_reserved_environment_name
+
+    # GIT_ steering prefix takes precedence over *_PROXY
+    assert is_reserved_environment_name("GIT_HTTP_PROXY") is True
+    # Standalone proxy settings remain allowed
+    for allowed_proxy in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"):
+        assert is_reserved_environment_name(allowed_proxy) is False
+    # Build-question reserved steering names are covered by is_reserved_environment_name
+    for denied in (
+        "GIT_SSH_COMMAND",
+        "SSH_AUTH_SOCK",
+        "DOCKER_CONFIG",
+        "COMPOSE_FILE",
+        "BUILDKIT_PROGRESS",
+        "CLAUDE_CODE_USE_BEDROCK",
+        "XDG_CONFIG_HOME",
+        "OPENSSL_CONF",
+        "NODE_TLS_REJECT_UNAUTHORIZED",
+        "PYTHONWARNINGS",
+    ):
+        assert is_reserved_environment_name(denied) is True

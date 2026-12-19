@@ -30,6 +30,7 @@ from django.utils.dateparse import parse_datetime
 
 from simulate.credential_validation import (
     choice_label,
+    filter_user_environment_names,
     is_reserved_environment_name,
     user_env_choices,
 )
@@ -265,7 +266,9 @@ def missing_required_names(runtime: HarnessAgentVersionRuntime | None) -> list[s
     if runtime is None or runtime.required_variable_names is None:
         return []
     held = set(version_credential_names(runtime))
-    return sorted({str(name) for name in runtime.required_variable_names or []} - held)
+    return sorted(
+        set(filter_user_environment_names(runtime.required_variable_names or [])) - held
+    )
 
 
 def missing_required_choices(

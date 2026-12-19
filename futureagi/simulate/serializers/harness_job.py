@@ -33,6 +33,7 @@ from simulate.credential_validation import (
     has_encrypted_prefix,
     is_runner_reserved_environment,
     is_sensitive_environment_name,
+    is_valid_stored_credential_alias,
     usable_env_choices,
 )
 from simulate.models.harness_versioning import TaskSplit
@@ -655,7 +656,13 @@ class HarnessAgentSerializer(serializers.Serializer):
                 raise serializers.ValidationError(
                     "SIMULATOR_ aliases are reserved for platform-managed credentials"
                 )
-            if is_runner_reserved_environment(alias):
+            allow_legacy = bool(self.context.get("adaptation"))
+            reserved_alias = (
+                not is_valid_stored_credential_alias(alias)
+                if allow_legacy
+                else is_runner_reserved_environment(alias)
+            )
+            if reserved_alias:
                 raise serializers.ValidationError(
                     f"runner-reserved environment-variable alias: {alias!r}"
                 )
@@ -1076,7 +1083,9 @@ class HarnessJobCreateSerializer(serializers.Serializer):
             data.get("credential_values"), Mapping
         ):
             secret_values = data["credential_values"]
-            problems = check_credential_values(secret_values)
+            problems = check_credential_values(
+                secret_values, allow_legacy_stored=bool(self.context.get("adaptation"))
+            )
             if problems:
                 raise serializers.ValidationError({"credential_values": problems})
             agent = data.get("agent")
