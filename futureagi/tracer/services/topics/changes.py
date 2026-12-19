@@ -1456,6 +1456,12 @@ def _concentration_cards(
         value = (
             group.split(" = ", 1)[1] if " = " in group else group or item.get("label")
         )
+        # The card draws the group against the rest of its topic ("47% vs
+        # 80% for the rest"), as a peak draws its ask against all; without
+        # the group's own values it keeps the topic's.
+        group_value = item.get("group_value")
+        rest_value = item.get("rest_value")
+        compared = group_value is not None and rest_value is not None
         candidates["concentration"].append(
             {
                 "kind": "concentration",
@@ -1464,9 +1470,9 @@ def _concentration_cards(
                 "title": f"{by_id[tid]['name']}: worst on {value}",
                 "tooltip": why or item.get("gap_label") or "",
                 "value": {
-                    "now": by_id[tid]["measure"]["value"],
-                    "before": None,
-                    "unit": measures.PCT,
+                    "now": group_value if compared else by_id[tid]["measure"]["value"],
+                    "before": rest_value if compared else None,
+                    "unit": measures.unit_of(measure_id) if compared else measures.PCT,
                     "delta": item.get("gap"),
                 },
                 "volume": False,

@@ -967,24 +967,43 @@ DropLine.propTypes = {
   label: PropTypes.string,
 };
 
-// A peak's two bars: the share of that ask, then of everyone.
-function PeakBars({ peak }) {
+// A peak's two bars: the share of that ask, then of everyone (or a group's
+// value, then the rest of its topic's).
+function PeakBars({ peak, labels = ["That ask", "All"] }) {
   const rows = [
-    ["That ask", peak.now, "status.danger.solid"],
-    ["All", peak.before, "border.strong"],
+    [labels[0], peak.now, "status.danger.solid"],
+    [labels[1], peak.before, "border.strong"],
   ];
+  // A rate fills its share of the track; any other value its part of the
+  // larger of the two.
+  const top =
+    peak.unit && peak.unit !== "pct"
+      ? Math.max(Math.abs(peak.now) || 0, Math.abs(peak.before) || 0) || 1
+      : 1;
   return (
     <Stack gap={0.25} sx={{ width: "100%" }}>
       {rows.map(([label, value, color]) => (
         <Stack key={label} direction="row" alignItems="center" gap={0.75}>
-          <Box sx={{ ...caption, width: 52, flexShrink: 0 }}>{label}</Box>
+          <Box
+            title={label}
+            sx={{
+              ...caption,
+              width: 52,
+              flexShrink: 0,
+              overflow: "hidden",
+              textOverflow: "ellipsis",
+              whiteSpace: "nowrap",
+            }}
+          >
+            {label}
+          </Box>
           <Box sx={{ flex: 1, height: 6, bgcolor: "action.hover" }}>
             <Box
               sx={{
                 height: 6,
                 borderRadius: "2px",
                 bgcolor: color,
-                width: `${Math.min(100, 100 * (Number(value) || 0))}%`,
+                width: `${Math.min(100, (100 * Math.abs(Number(value) || 0)) / top)}%`,
               }}
             />
           </Box>
@@ -993,7 +1012,11 @@ function PeakBars({ peak }) {
     </Stack>
   );
 }
-PeakBars.propTypes = { peak: PropTypes.object.isRequired };
+PeakBars.propTypes = {
+  peak: PropTypes.object.isRequired,
+  // The two bars' names: the group, then what it is set against.
+  labels: PropTypes.arrayOf(PropTypes.string),
+};
 
 function CardMenu({ topic }) {
   const [anchor, setAnchor] = useState(null);
@@ -1140,7 +1163,24 @@ function Side({
   const dropDays = drop
     ? (topic.daily ?? []).filter((d) => Number.isFinite(d.value))
     : [];
-  const title = drop ? dropTitle(topic.name, drop) : topic.name;
+  // A concentration (one group worse than the rest of its topic) shows the
+  // comparison it exists for, as a peak does: the group's value against the
+  // rest's, under the server's title ("…: worst on Concierge 3.1").
+  const concentrated =
+    live &&
+    kind === "concentration" &&
+    Number.isFinite(topic.cardValue?.now) &&
+    Number.isFinite(topic.cardValue?.before)
+      ? topic.cardValue
+      : null;
+  const group = concentrated
+    ? String(topic.cardTitle ?? "").split(": worst on ")[1] || "This group"
+    : null;
+  const title = drop
+    ? dropTitle(topic.name, drop)
+    : concentrated && topic.cardTitle
+      ? topic.cardTitle
+      : topic.name;
   // What the big number is, for its tooltip.
   const period = topic.periodDays === 7 ? "this week" : "in this period";
   let figureTip = live
@@ -1153,6 +1193,14 @@ function Side({
     ];
     chart = <PeakBars peak={peak} />;
     figureTip = null;
+  } else if (concentrated) {
+    const unit = concentrated.unit || measure.unit;
+    figure = [
+      metric(concentrated.now, unit),
+      `vs ${metric(concentrated.before, unit)} for the rest`,
+    ];
+    figureTip = `${measure.label} · ${group} against the rest of ${topic.name}`;
+    chart = <PeakBars peak={concentrated} labels={[group, "Rest"]} />;
   } else if (drop) {
     figure = [metric(drop.now, drop.unit), "now"];
     figureTip = [

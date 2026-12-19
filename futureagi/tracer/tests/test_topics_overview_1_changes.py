@@ -322,6 +322,47 @@ def test_an_expected_handoff_is_never_concentrated_or_the_hero(
         assert result["hero_id"] == card["id"]
 
 
+def test_a_concentrated_card_draws_the_group_against_the_rest(
+    observe_project, monkeypatch
+):
+    # It showed only the topic's own rate and its week's change; the group
+    # against the rest of its topic is what it is about.
+    live(observe_project)
+    refunds = topic(observe_project, "Refund status")
+    refill = topic(observe_project, "Prescription refill")
+    booking = topic(observe_project, "Book an appointment")
+    many(observe_project, refunds, 100, 61)
+    many(observe_project, refunds, 100, 92, started_at=LAST_WEEK)
+    many(observe_project, refill, 100, 20)
+    many(observe_project, refill, 100, 20, started_at=LAST_WEEK)
+    many(observe_project, booking, 100, 95)
+    many(observe_project, booking, 100, 95, started_at=LAST_WEEK)
+    monkeypatch.setattr(
+        split,
+        "suggest",
+        lambda *args, **kwargs: [
+            {
+                "gap": -0.2,
+                "why": "Version = Concierge 3.1 is 20 points lower on Prescription refill",
+                "label": "Version",
+                "group_value": 0.1,
+                "rest_value": 0.3,
+            }
+        ],
+    )
+
+    result = cards(observe_project)
+    card = by_topic(result)[str(refill.id)]
+    assert card["kind"] == "concentration"
+    assert result["hero_id"] != card["id"]
+    assert card["value"] == {
+        "now": pytest.approx(0.1),
+        "before": pytest.approx(0.3),
+        "unit": "pct",
+        "delta": pytest.approx(-0.2),
+    }
+
+
 def test_the_catch_all_other_is_never_concentrated_or_the_hero(
     observe_project, monkeypatch
 ):

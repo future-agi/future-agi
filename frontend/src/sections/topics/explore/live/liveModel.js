@@ -584,8 +584,10 @@ export function liveRows(overview, changes, split, basic = false, days = 14) {
       live: true,
       // The server picked this card as the one worth fixing first.
       hero,
-      // The card's own number (a peak's share of one ask against all).
+      // The card's own number (a peak's share of one ask against all) and
+      // its title ("Billing question: worst on Concierge 3.1").
       cardValue: card?.value ?? null,
+      cardTitle: card?.title ?? null,
       countValue: countStory ? card.value : null,
       countGoal: countStory && Number.isFinite(card.goal) ? card.goal : null,
       basic,

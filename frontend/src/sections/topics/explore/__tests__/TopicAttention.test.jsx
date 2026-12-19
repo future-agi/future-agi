@@ -508,6 +508,34 @@ describe("Worth your attention on live Topics", () => {
     expect(within(card).getByText("vs 4% across all")).toBeVisible();
   });
 
+  // A concentration card showed only the topic's own rate and its week's
+  // change (a green rise on a card flagged Concentrated).
+  it("shows a concentration's group against the rest of its topic", () => {
+    const refill = {
+      ...address,
+      id: "refill",
+      name: "Prescription refill",
+      kind: "concentration",
+      chip: "concentrated",
+      action: { id: "open_topic", label: "Open topic" },
+      tooltip:
+        "Version = Concierge 3.1 is 33 points lower on Prescription refill",
+      cardTitle: "Prescription refill: worst on Concierge 3.1",
+      cardValue: { now: 0.47, before: 0.8, unit: "pct", delta: -0.33 },
+    };
+    renderCards({ ranked: [refund, refill] });
+    const card = screen.getByRole("button", {
+      name: "Open topic: Prescription refill",
+    });
+    expect(
+      within(card).getByText("Prescription refill: worst on Concierge 3.1"),
+    ).toBeVisible();
+    expect(within(card).getByTestId("card-number")).toHaveTextContent("47%");
+    expect(within(card).getByText("vs 80% for the rest")).toBeVisible();
+    expect(within(card).getByText("Concierge 3.1")).toBeVisible();
+    expect(within(card).getByText("Rest")).toBeVisible();
+  });
+
   // How users feel's generated drops (74% to 71%) showed only "71%
   // resolution rate" with an outcome bar: nothing said they dropped.
   it("shows a generated drop's fall: its title, the value now and what it was, and its line", async () => {
