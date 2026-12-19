@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
-from simulate.services.harness_provider import _sanitize_customer_receipt
+from simulate.services.harness_provider import (
+    _sanitize_customer_receipt,
+    serialize_job,
+)
 from simulate.services.hosted_harness_conversation import conversation_run_status
 
 
@@ -80,17 +84,21 @@ def test_conversation_run_status_returns_sanitized_receipts_for_customer():
     fake_qs = MagicMock()
     fake_qs.order_by.return_value = fake_qs
     fake_qs.values_list.return_value = [raw_receipt]
+    fake_job_mgr = MagicMock()
+    fake_job_mgr.get.return_value = fake_job
+    fake_receipt_mgr = MagicMock()
+    fake_receipt_mgr.filter.return_value = fake_qs
 
     with (
         patch(
-            "simulate.services.hosted_harness_conversation.HostedHarnessJob.no_workspace_objects"
-        ) as mock_job_mgr,
+            "simulate.services.hosted_harness_conversation.HostedHarnessJob",
+            SimpleNamespace(no_workspace_objects=fake_job_mgr),
+        ),
         patch(
-            "simulate.services.hosted_harness_conversation.HostedHarnessReceipt.no_workspace_objects"
-        ) as mock_receipt_mgr,
+            "simulate.services.hosted_harness_conversation.HostedHarnessReceipt",
+            SimpleNamespace(no_workspace_objects=fake_receipt_mgr),
+        ),
     ):
-        mock_job_mgr.get.return_value = fake_job
-        mock_receipt_mgr.filter.return_value = fake_qs
         status = conversation_run_status(fake_conv)
 
     receipt = status["receipts"][0]
@@ -99,17 +107,140 @@ def test_conversation_run_status_returns_sanitized_receipts_for_customer():
 
 
 def test_serialize_job_sanitizes_receipts_even_when_attribution_disabled():
-    import ast
-    from pathlib import Path
-
-    path = Path(__file__).resolve().parents[1] / "services" / "harness_provider.py"
-    source = path.read_text(encoding="utf-8")
-    tree = ast.parse(source)
-    func = next(
-        n
-        for n in tree.body
-        if isinstance(n, ast.FunctionDef) and n.name == "serialize_job"
+    now = datetime(2026, 12, 19, tzinfo=UTC)
+    raw_receipt = {
+        "scenario_key": "s1",
+        "stop_reason": "Traceback (most recent call last): /srv/app/fi/alk/runner.py",
+        "failure": {
+            "domain": "platform",
+            "stage": "running",
+            "code": "sandbox_lost",
+            "message": "Internal crash at /srv/app/fi/alk/runner.py",
+        },
+        "evaluations": [
+            {"name": "check", "reason": "fi.alk.harness.eval failed at /tmp/run.py"}
+        ],
+    }
+    attempts_qs = MagicMock()
+    attempts_qs.order_by.return_value.first.return_value = None
+    fake_job = SimpleNamespace(
+        id="job-1",
+        pk="job-1",
+        run_id="run-1",
+        state="failed",
+        current_stage="running",
+        completed_count=0,
+        failed_count=1,
+        scenario_count=1,
+        run_test_id=None,
+        test_execution_id=None,
+        stage_outputs=[],
+        payload={"source": {"kind": "prompt"}, "metadata": {}, "runtime": {}},
+        failure=None,
+        updated_at=now,
+        deadline_at=now,
+        cancel_requested_at=None,
+        cancel_confirmed_at=None,
+        cancel_confirmed_by="",
+        attempts=attempts_qs,
     )
-    segment = ast.get_source_segment(source, func) or ""
-    assert 'sanitize_receipts = audience != "staff"' in segment
-    assert "if sanitize_receipts" in segment
+
+    empty_qs = MagicMock()
+    empty_qs.order_by.return_value.__getitem__.return_value = []
+    empty_qs.select_related.return_value.order_by.return_value.__getitem__.return_value = []
+    empty_qs.values_list.return_value = []
+    empty_qs.first.return_value = None
+
+    receipt_row = SimpleNamespace(body=raw_receipt, attempt_number=1)
+    receipt_qs = MagicMock()
+    receipt_qs.order_by.return_value.__getitem__.return_value = [receipt_row]
+
+    empty_mgr = MagicMock()
+    empty_mgr.filter.return_value = empty_qs
+    receipt_mgr = MagicMock()
+    receipt_mgr.filter.return_value = receipt_qs
+
+    with (
+        patch(
+            "simulate.services.harness_failure_attribution.attribution_enabled",
+            return_value=False,
+        ),
+        patch(
+            "simulate.services.harness_provider.HostedHarnessStageOutput",
+            SimpleNamespace(no_workspace_objects=empty_mgr),
+        ),
+        patch(
+            "simulate.services.harness_provider.HostedHarnessScenario",
+            SimpleNamespace(no_workspace_objects=empty_mgr),
+        ),
+        patch(
+            "simulate.services.harness_provider.HostedHarnessReceipt",
+            SimpleNamespace(no_workspace_objects=receipt_mgr),
+        ),
+        patch(
+            "simulate.services.harness_provider.HostedHarnessExecution",
+            SimpleNamespace(no_workspace_objects=empty_mgr),
+        ),
+        patch(
+            "simulate.services.harness_provider.HostedHarnessConversation",
+            SimpleNamespace(no_workspace_objects=empty_mgr),
+        ),
+        patch(
+            "simulate.services.harness_provider._metadata_for_read",
+            return_value={},
+        ),
+        patch(
+            "simulate.services.harness_provider._source_for_read",
+            return_value={"kind": "prompt"},
+        ),
+        patch(
+            "simulate.services.harness_provider._retry_from",
+            return_value=None,
+        ),
+        patch(
+            "simulate.services.harness_provider._public_build_checkpoint",
+            return_value=None,
+        ),
+        patch(
+            "simulate.services.harness_provider._is_environment_build",
+            return_value=False,
+        ),
+        patch(
+            "simulate.services.harness_provider.run_cost_detail",
+            return_value={},
+        ),
+        patch(
+            "simulate.services.harness_environment.job_stage_for",
+            return_value="running",
+        ),
+        patch(
+            "simulate.services.harness_cancel.cancel_status",
+            return_value={},
+        ),
+        patch(
+            "simulate.services.harness_build_checkpoint.build_input_request_of",
+            return_value=None,
+        ),
+        patch(
+            "simulate.services.sandbox_admission.get_capacity_queue_summary",
+            return_value=None,
+        ),
+        patch(
+            "simulate.services.harness_usage.harness_consumption",
+            return_value={},
+        ),
+        patch(
+            "simulate.services.harness_versioning.read.versioning_flags",
+            return_value={},
+        ),
+    ):
+        customer_payload = serialize_job(
+            fake_job, audience="customer", source_review=None
+        )
+        staff_payload = serialize_job(fake_job, audience="staff", source_review=None)
+
+    customer_receipt = customer_payload["receipts"][0]
+    assert "/srv/app" not in customer_receipt["failure"]["message"]
+    assert "Traceback" not in customer_receipt["stop_reason"]
+    assert "fi.alk.harness" not in customer_receipt["evaluations"][0]["reason"]
+    assert staff_payload["receipts"][0] == raw_receipt
