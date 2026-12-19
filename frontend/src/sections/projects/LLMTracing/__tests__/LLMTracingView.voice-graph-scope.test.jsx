@@ -284,6 +284,11 @@ const renderView = (viewProps = {}) => {
   );
 };
 
+// The Voice list's primary call grid (the compare grid beside it has no
+// selection), as last rendered.
+const primaryCallGrid = () =>
+  harness.callLogsGridProps.filter((props) => props.onSelectionMeta).at(-1);
+
 const lastPrimaryGraphProps = async () => {
   await waitFor(() =>
     expect(harness.primaryGraphProps.length).toBeGreaterThan(0),
@@ -361,10 +366,10 @@ describe("LLMTracingView graph population", () => {
     window.history.replaceState({}, "", `/?topic=${topic}`);
     try {
       renderView();
-      await waitFor(() =>
-        expect(harness.callLogsGridProps.at(-1)?.params?.topic).toBe(topic),
-      );
-      const grid = harness.callLogsGridProps.at(-1);
+      await waitFor(() => expect(primaryCallGrid()?.params?.topic).toBe(topic));
+      // The compare grid lists the same topic's calls.
+      expect(harness.callLogsGridProps.at(-1).params.topic).toBe(topic);
+      const grid = primaryCallGrid();
       act(() =>
         grid.onPageLoaded({
           count: 324,
@@ -395,10 +400,8 @@ describe("LLMTracingView graph population", () => {
     harness.projectDetail = { source: "simulator" };
     renderView();
 
-    await waitFor(() =>
-      expect(harness.callLogsGridProps.length).toBeGreaterThan(0),
-    );
-    const grid = harness.callLogsGridProps.at(-1);
+    await waitFor(() => expect(primaryCallGrid()).toBeDefined());
+    const grid = primaryCallGrid();
     expect(grid.params).not.toHaveProperty("topic");
     expect(grid.onPageLoaded).toBeUndefined();
   });

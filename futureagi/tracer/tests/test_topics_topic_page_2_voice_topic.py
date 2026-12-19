@@ -122,9 +122,7 @@ def _call_list(project):
             trace_view.TraceView, "_list_voice_calls_clickhouse", list_clickhouse
         ),
         mock.patch("tracer.services.topics.gate.topics_enabled", return_value=True),
-        mock.patch(
-            "tracer.views.topics._common.scoped_project", return_value=project
-        ),
+        mock.patch("tracer.views.topics._common.scoped_project", return_value=project),
     ):
         yield trace_view, captured
 
