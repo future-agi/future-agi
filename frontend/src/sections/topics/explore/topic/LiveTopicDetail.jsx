@@ -101,6 +101,8 @@ const DRAWER_CLOSE_MS = 320;
 const nextHour = () => Math.ceil(Date.now() / HOUR) * HOUR;
 // The addresses an Explore view opens this page with.
 const EXPLORE_ACTIONS = ["explore", "evals"];
+// The states ?state= previews on this page.
+const TOPIC_PREVIEWS = ["loading", "error", "empty"];
 
 // What a change chip's tooltip compares against, when the server does not
 // name its compare window.
@@ -651,9 +653,40 @@ function ScopedTopic({
     paths.dashboard.insightsHub.overview(projectId) + "?" + backParams;
   const lensName =
     (config.data?.lenses ?? []).find((item) => item?.id === lens)?.name || lens;
+  // ?state=loading|error|empty previews the page's own states, as the hub's
+  // other pages do; Retry on the error preview leaves the preview.
+  const preview = TOPIC_PREVIEWS.includes(params.get("state"))
+    ? params.get("state")
+    : null;
+  const endPreview = () => {
+    const next = new URLSearchParams(params);
+    next.delete("state");
+    setParams(next, { replace: true });
+  };
+  if (preview === "error")
+    return (
+      <Stack sx={{ m: 3 }} gap={2}>
+        <Link component={RouterLink} to={back}>
+          Back to Topics
+        </Link>
+        <ErrorState title="This topic is unavailable" onRetry={endPreview} />
+      </Stack>
+    );
+  if (preview === "empty")
+    return (
+      <Stack spacing={2} sx={{ px: { xs: 1.5, sm: 3 }, py: 2 }}>
+        <Crumbs back={back} lensName={lensName} />
+        <EmptyState
+          variant="no-results"
+          icon="solar:widget-4-linear"
+          title="No sorted sessions in this time range"
+          description="Pick a longer time range, or check back once new sessions are sorted."
+        />
+      </Stack>
+    );
   // While the topic reads, the way back and its name (when an earlier read
   // knows it) show at once; only the numbers and sections wait.
-  if (query.isLoading) {
+  if (query.isLoading || preview === "loading") {
     const known = knownTopic(client, projectId, topicId);
     return (
       <Stack

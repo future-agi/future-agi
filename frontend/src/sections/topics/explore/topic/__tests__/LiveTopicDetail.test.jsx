@@ -307,9 +307,11 @@ function mount({
   lens = "want",
   topicId = "t1",
   measure = lens === "short" ? "ended_badly" : "resolution_rate",
+  state,
 } = {}) {
   const liveCohorts = store ?? createLiveCohorts("p1", "ws");
-  const url = liveTopicPath(
+  const preview = state ? `&state=${state}` : "";
+  const path = liveTopicPath(
     {
       project_id: "p1",
       lens,
@@ -323,6 +325,7 @@ function mount({
     action,
     example,
   );
+  const url = `${path}${preview}`;
   const page = (
     <ThemeProvider theme={createTheme({ palette: palette("light") })}>
       <MemoryRouter initialEntries={[url]}>
@@ -438,6 +441,34 @@ function clickUndo() {
   render(<>{options.action("snack-1")}</>);
   fireEvent.click(screen.getAllByRole("button", { name: "Undo" }).at(-1));
 }
+
+// ?state=loading|error|empty previews the page's own states, as the hub's
+// other pages do.
+describe("the topic page's state previews", () => {
+  it("previews its loading state", () => {
+    mount({ state: "loading" });
+    expect(screen.getByLabelText("Loading topic metrics")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Refund status" })).toBeNull();
+  });
+
+  it("previews its error state, and Retry leaves the preview", () => {
+    mount({ state: "error" });
+    expect(screen.getByText("This topic is unavailable")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(
+      screen.getByRole("heading", { name: "Refund status" }),
+    ).toBeVisible();
+  });
+
+  it("previews its empty state under the way back", () => {
+    mount({ state: "empty" });
+    expect(
+      screen.getByText("No sorted sessions in this time range"),
+    ).toBeVisible();
+    const crumb = screen.getByRole("navigation", { name: "Breadcrumb" });
+    expect(within(crumb).getByRole("link", { name: "Topics" })).toBeVisible();
+  });
+});
 
 describe("live topic page header", () => {
   it("shows the Topics / lens / topic crumb with both levels linked", () => {
