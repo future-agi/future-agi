@@ -851,6 +851,41 @@ export function useLiveTaskCount(taskId, { enabled = true } = {}) {
   return query.data ?? null;
 }
 
+// The most live questions whose answer split one read brings back.
+const LIVE_SPLIT_PAGE_SIZE = 50;
+
+/**
+ * The answer split of the project's live questions, by task id: each as
+ * History reads a run (its questions and per-question counts), for the
+ * Always on cards' bar and Yes count. One read for them all, which the
+ * server keeps for a minute; under the live task list's key, so a Stop
+ * reads it again too.
+ */
+export function useLiveSplits(projectId, { enabled = true } = {}) {
+  const query = useQuery({
+    queryKey: [LIVE_TASKS_KEY, projectId, "splits"],
+    enabled: Boolean(projectId) && enabled,
+    queryFn: async ({ signal }) => {
+      const response = await axios.get(endpoints.project.instantEvalRuns(), {
+        params: {
+          project_id: projectId,
+          live: true,
+          page_size: LIVE_SPLIT_PAGE_SIZE,
+        },
+        signal,
+      });
+      const runs = result(response)?.runs || [];
+      return Object.fromEntries(
+        runs.map((run) => [String(run.task_id), historyRun(run)]),
+      );
+    },
+    staleTime: LIVE_REFRESH_MS,
+    refetchInterval: enabled ? LIVE_REFRESH_MS : false,
+    meta: { errorHandled: true },
+  });
+  return query.data || {};
+}
+
 /** Stop a live task answering new rows. Its answers so far are kept. */
 export async function stopLiveTask(taskId) {
   // A body is required: a bodyless POST is dropped on the way out.

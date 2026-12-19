@@ -40,6 +40,8 @@ vi.mock("../../useInstantEval", async (importOriginal) => ({
   }),
   // Each live card's answer count.
   useLiveTaskCount: () => 312,
+  // Their answer splits: none here.
+  useLiveSplits: () => ({}),
 }));
 import { InsightsHubContext } from "src/sections/insights-hub/hubContext";
 import { setTopicsTabOverride } from "src/sections/topics/topicsTabFlag";
@@ -258,6 +260,36 @@ describe("the open run's card while it is answered", () => {
     expect(
       within(three).getByText(/4 of 49 done with all 3/),
     ).toBeInTheDocument();
+  });
+
+  // The bar fills with answers as they land; the rest stays grey.
+  it("leaves the rows not answered yet as the bar's grey remainder", () => {
+    history.runs = [
+      item({
+        taskId: "live-task",
+        status: "running",
+        unit: "sessions",
+        rows: 46,
+        answered: 5,
+        pending: 41,
+        counts: { q1: { Yes: 4, No: 1 } },
+      }),
+      item({
+        taskId: "done-task",
+        status: "completed",
+        unit: "sessions",
+        rows: 46,
+        answered: 46,
+        counts: { q1: { Yes: 40, No: 6 } },
+      }),
+    ];
+    renderRail(vi.fn(), {}, true);
+    const live = screen.getByRole("img", {
+      name: "Answers: Yes 4 · No 1 · not answered yet 41",
+    });
+    expect(within(live).getByTestId("rail-pending")).toBeInTheDocument();
+    const done = screen.getByRole("img", { name: "Answers: Yes 40 · No 6" });
+    expect(within(done).queryByTestId("rail-pending")).toBeNull();
   });
 
   it("keeps History's count for a run that isn't open", () => {

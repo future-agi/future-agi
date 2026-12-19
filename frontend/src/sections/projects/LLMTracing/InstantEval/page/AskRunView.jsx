@@ -1013,6 +1013,16 @@ SelectionBar.propTypes = {
 };
 
 /**
+ * The run a new question was made from, as that question's way back names
+ * it: "The run on 420 sessions".
+ */
+export function sourceRunLabel(run, meta) {
+  const rows = run?.total || 0;
+  if (!rows) return "The run";
+  return `The run on ${rows.toLocaleString()} ${rows === 1 ? meta.noun : meta.plural}`;
+}
+
+/**
  * One Instant eval run, full page: the question, where Jev is (with pause,
  * resume, cancel and retry), what a sample estimates for the whole view, the
  * charts drawn from the server's counts, and the rows themselves, paged from
@@ -1847,18 +1857,28 @@ export default function AskRunView({
     ...extra,
   });
   const here = `${globalThis.location?.pathname || ""}${globalThis.location?.search || ""}`;
-  const askOnSample = () =>
+  // The new question's way back names this run, and a toast says what was
+  // filled in, as the design does.
+  const askOnSample = () => {
     navigate(
       askLink(
         projectId,
         {
           ...hubSeed({ filters: [], topic: undefined }),
           check: "resolution",
-          origin: { kind: "ask", label: "The rows in view", href: here },
+          origin: {
+            kind: "ask",
+            label: sourceRunLabel(run, meta),
+            href: here,
+          },
         },
         { target: HUB_TARGET },
       ),
     );
+    enqueueSnackbar(
+      `Same question, on a random 1,000 of all ${meta.plural}. Check it and press Ask.`,
+    );
+  };
   let larger = null;
   if (resolutionInView && largerRun)
     larger = {
@@ -2491,6 +2511,7 @@ export default function AskRunView({
                 question={question}
                 origin={origin}
                 unit={unit}
+                runWindow={run.window}
               />
             )}
             <AskChartBoundary name="Timeline" resetKey={summary}>

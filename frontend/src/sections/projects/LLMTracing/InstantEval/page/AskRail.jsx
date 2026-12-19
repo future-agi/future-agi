@@ -13,7 +13,6 @@ import {
   Tooltip,
   Typography,
 } from "@mui/material";
-import { alpha, useTheme } from "@mui/material/styles";
 import { Link as RouterLink } from "react-router-dom";
 import EmptyState from "src/components/empty-state";
 import Iconify from "src/components/iconify";
@@ -21,16 +20,13 @@ import StatusBadge from "src/components/status-badge";
 import { unitWord } from "src/sections/projects/observePopulation";
 import { useInsightsHub } from "src/sections/insights-hub/hubContext";
 import { isLiveRun, useInstantEvalHistory } from "../useInstantEval";
-import { answerText } from "../instantEvalAnswers";
-import { ANSWER_TYPES } from "../instantEvalPayloads";
 import { formatAgo } from "../instantEvalUnits";
-import { answerColor, problemAnswerColor } from "../results/answerColors";
 import AskLiveGroup from "./AskLiveGroup";
+import { SplitBar, topAnswer } from "./AskSplitBar";
 import { dayGroup, hubCardMeta } from "./askFormat";
-import { formatShare } from "./viz/askAnswers";
 import { sourceViewTitle } from "./askLinks";
 import { displayQuestions, isNotFound } from "./useAskRun";
-import { answeredSplit, savedAnswerCount } from "./askFilter";
+import { savedAnswerCount } from "./askFilter";
 
 const ASK_RAIL_WIDTH = 320;
 const SEARCH_DEBOUNCE_MS = 250;
@@ -42,76 +38,6 @@ const PREVIEW_HISTORY = {
   loading: { runs: [], isLoading: true, isError: false },
   error: { runs: [], isLoading: false, isError: true, error: null },
 };
-
-// The first question's answers as a thin bar, with the rows Jev couldn't
-// answer hatched in red at its end.
-function SplitBar({ item, counts, hub = false }) {
-  const theme = useTheme();
-  // In the hub the answer you want less of reads red and the other grey.
-  const colorOf = hub ? problemAnswerColor : answerColor;
-  const { labels, answered, failed } = answeredSplit(item, counts);
-  const total = answered + failed;
-  if (!total) return null;
-  const text = [
-    ...labels.map((entry) => `${answerText(entry.label)} ${entry.count}`),
-    ...(failed ? [`couldn't answer ${failed}`] : []),
-  ].join(" · ");
-  return (
-    <Box
-      role="img"
-      aria-label={`Answers: ${text}`}
-      title={text}
-      sx={{
-        display: "flex",
-        height: 6,
-        borderRadius: 3,
-        overflow: "hidden",
-        bgcolor: alpha(theme.palette.text.disabled, 0.15),
-      }}
-    >
-      {labels.map((entry) => (
-        <Box
-          key={entry.label}
-          sx={{
-            width: `${(entry.count / total) * 100}%`,
-            bgcolor: colorOf(item, entry.label, theme),
-          }}
-        />
-      ))}
-      {failed > 0 && (
-        <Box
-          data-testid="rail-failed"
-          sx={{
-            width: `${(failed / total) * 100}%`,
-            backgroundImage: `repeating-linear-gradient(135deg, ${theme.palette.status.danger.solid} 0 2px, transparent 2px 4px)`,
-          }}
-        />
-      )}
-    </Box>
-  );
-}
-
-SplitBar.propTypes = {
-  item: PropTypes.object.isRequired,
-  counts: PropTypes.object,
-  hub: PropTypes.bool,
-};
-
-// The answer a card leads with: a Yes/No question's Yes count ("25 Yes");
-// a category question's top answer, as its share in the hub ("Refunds 34%")
-// and as its count on Observe.
-function topAnswer(item, counts, inHub = false) {
-  const split = answeredSplit(item, counts);
-  if (inHub && item.answerType !== ANSWER_TYPES.CATEGORY) {
-    const yes = split.labels.find((entry) => entry.label === "Yes");
-    if (yes) return `${yes.count.toLocaleString()} Yes`;
-  }
-  const top = [...split.labels].sort((a, b) => b.count - a.count)[0];
-  if (!top?.count) return "";
-  if (inHub && item.answerType === ANSWER_TYPES.CATEGORY)
-    return `${answerText(top.label)} ${formatShare(top.share)}`;
-  return `${top.count.toLocaleString()} ${answerText(top.label)}`;
-}
 
 // The open run's page states that are still being answered.
 const PAGE_LIVE = new Set(["running", "preparing", "pausing"]);
@@ -387,6 +313,8 @@ function RunCard({
               item={item}
               counts={runItem.counts[item.configId]}
               hub={inHub}
+              // While it answers, the rows still to come stay grey.
+              rows={state === "live" ? rows : null}
             />
           </Box>
           <Typography

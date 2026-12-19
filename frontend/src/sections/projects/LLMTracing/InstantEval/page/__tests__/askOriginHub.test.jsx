@@ -13,6 +13,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { palette } from "src/theme/palette";
 import { InsightsHubContext } from "src/sections/insights-hub/hubContext";
 import { readHandoff } from "src/sections/projects/observeHandoff";
+import { enqueueSnackbar } from "notistack";
 
 const http = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
 vi.mock("src/utils/axios", async (importOriginal) => ({
@@ -183,6 +184,13 @@ describe("a run seeded from a change explanation, in the hub", () => {
     ).toBeInTheDocument();
     // "Yes" is the problem answer here, and the newer version has more.
     expect(card.querySelector('[data-worse="newer"]')).not.toBeNull();
+    // Its ⓘ names the days both sides were read, as the design does.
+    expect(
+      within(card).getByLabelText("About Split by prompt version"),
+    ).toHaveAttribute(
+      "title",
+      expect.stringMatching(/, same days \(\w+ \d+ – \w+ \d+\) · 40% of /),
+    );
     const asked = http.get.mock.calls.find(([url]) =>
       url.includes("instant-eval/summary"),
     );
@@ -376,11 +384,16 @@ describe("the run's ⋯ menu in the hub", () => {
       "http://app.test",
     );
     const seed = readHandoff(where.searchParams.get("seed"));
+    // Its way back names the run it came from, and a toast says what was
+    // filled in, as the design does.
     expect(seed).toMatchObject({
       check: "resolution",
       filters: [],
-      origin: { kind: "ask", label: "The rows in view" },
+      origin: { kind: "ask", label: "The run on 1,000 sessions" },
     });
+    expect(enqueueSnackbar).toHaveBeenCalledWith(
+      "Same question, on a random 1,000 of all sessions. Check it and press Ask.",
+    );
   });
 
   it("opens the random 1,000 already asked", async () => {

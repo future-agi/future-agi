@@ -285,6 +285,8 @@ export default function AskPage() {
   const [pending, setPending] = useState(null);
   const [startError, setStartError] = useState(null);
   const [rerunning, setRerunning] = useState(false);
+  // The run just deleted (its id, lower case): its view is never shown again.
+  const [deletedRun, setDeletedRun] = useState(null);
   // The open run's counts, for its card in History.
   const [openProgress, setOpenProgress] = useState(null);
   // A Run again the server holds back until its credits are confirmed:
@@ -469,9 +471,12 @@ export default function AskPage() {
   // the page opens the newest one, which must not be the run just deleted.
   // Its reads still under way are cancelled and what was read of it (its
   // summary, squares and rows) leaves the cache, so it is never shown from
-  // there again. Its id is matched in any case, as the server reads it.
+  // there again. Its id is matched in any case, as the server reads it. Its
+  // view closes in the same render: still shown, it would read the run
+  // again (a 404) before the page moves on.
   const afterDelete = (taskId) => {
     const deleted = String(taskId).toLowerCase();
+    setDeletedRun(deleted);
     const readOfRun = runQueryFilter(observeId, taskId);
     queryClient.cancelQueries(readOfRun);
     queryClient.removeQueries(readOfRun);
@@ -779,7 +784,7 @@ export default function AskPage() {
     );
   } else if (composing) {
     content = null;
-  } else if (runId) {
+  } else if (runId && String(runId).toLowerCase() !== deletedRun) {
     content = (
       <RunPane
         key={runId}
@@ -804,6 +809,9 @@ export default function AskPage() {
         onLiveSaved={refreshLive}
       />
     );
+  } else if (runId) {
+    // The run just deleted, until the page opens the next one.
+    content = null;
   } else if (latest.isError) {
     content = (
       <Box sx={{ px: 3, pt: 2.5, maxWidth: 1180, mx: "auto" }}>

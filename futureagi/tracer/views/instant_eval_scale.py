@@ -1063,8 +1063,9 @@ def _resolve_topic_view(
     request, data, project, *, window, pinned, topic_ids: bool
 ) -> ResolvedScope:
     """A topic narrowed by the view's filters: the view's rows among the
-    topic's units in the window (up to TOPIC_VIEW_IDS of them, a hash-ordered
-    sample when it holds more, which makes the count a lower bound). The
+    topic's units in the window (up to TOPIC_VIEW_IDS of them, the newest
+    when it holds more, which makes the count a lower bound; a longer window
+    keeps every unit a shorter one does, so it never counts fewer). The
     traces of a topic of sessions are those of its sessions. The rows that
     match are handed over by id when a run starts, so a run reads exactly
     what was counted."""
@@ -1086,6 +1087,7 @@ def _resolve_topic_view(
         topic_id=str(topic["topic_id"]),
         window=window,
         limit=TOPIC_VIEW_IDS,
+        newest=True,
     )
     id_filter = {
         "column_id": "session_id" if read_as == "sessions" else "trace_id",

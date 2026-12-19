@@ -2488,6 +2488,10 @@ describe("a new question's date and filters", () => {
     expect(
       await screen.findByText(/209\+ users in the Users view/),
     ).toBeInTheDocument();
+    // The every-row choice keeps the count's "+" too.
+    expect(
+      screen.getAllByText(/^(Every one of the|All) 209\+$/).length,
+    ).toBeGreaterThan(0);
     expect(screen.getByText(/Still counting the users/)).toBeInTheDocument();
     expect(screen.getByRole("textbox", { name: "Search users" })).toHaveValue(
       "acme",
@@ -3366,6 +3370,52 @@ describe("a sample size typed in", () => {
         expect.objectContaining({ sampleSize: null }),
       );
     });
+  });
+});
+
+describe("deleting the open run in the hub", () => {
+  afterEach(() => {
+    axios.post.mockRestore();
+  });
+
+  // Still shown after its cache is cleared, the run would be read again
+  // and the server would answer 404.
+  it("closes the deleted run's view before the page moves on", async () => {
+    fakes.askRuns["task-sessions"] = runOf();
+    let deleted;
+    vi.spyOn(axios, "post").mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          deleted = resolve;
+        }),
+    );
+    renderAt(
+      `/dashboard/observe/${PROJECT}/ask?run=task-sessions&unit=sessions`,
+      { hub: true },
+    );
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: /^Delete/ }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Delete this run?",
+    });
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+    });
+    expect(axios.post).toHaveBeenCalledWith(
+      expect.stringContaining("mark_eval_tasks_deleted"),
+      { eval_task_ids: ["task-sessions"] },
+    );
+    const before = fakes.askRunArgs.length;
+    await act(async () => {
+      deleted({ data: { status: true, result: {} } });
+    });
+    await waitFor(() => expect(where().params.run).toBeUndefined());
+    // The deleted run's view rendered no more after the delete landed.
+    expect(
+      fakes.askRunArgs
+        .slice(before)
+        .some((args) => args.taskId === "task-sessions"),
+    ).toBe(false);
   });
 });
 

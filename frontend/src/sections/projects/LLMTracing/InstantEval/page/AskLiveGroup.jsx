@@ -16,32 +16,55 @@ import {
   VIEWER_CANT_RUN,
   useCanStartRuns,
 } from "src/sections/projects/runPermission";
-import { unitMeta } from "../instantEvalUnits";
+import { useInsightsHub } from "src/sections/insights-hub/hubContext";
+import { hubUnitMeta } from "../instantEvalUnits";
 import {
   LIVE_TASKS_KEY,
   stopLiveTask,
   useLiveQuestions,
+  useLiveSplits,
   useLiveTaskCount,
 } from "../useInstantEval";
+import { SplitBar, topAnswer } from "./AskSplitBar";
 
-// One live question: its pulsing dot, how many answers it has saved, and
-// Stop. The card opens the task, where its answers and logs are. A question
-// whose answers have an explanation offers "Why?" beside its Live line, as
-// the design does (only when one exists); it opens that explanation, whose
-// first crumb comes back here.
-function LiveCard({ task, onStop, stopping, canStop, why = null }) {
+// "Dec 12": the day a live question started answering.
+const startDay = (value) => {
+  const at = new Date(value || "");
+  return Number.isNaN(at.getTime())
+    ? null
+    : at.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+};
+
+/** The Live badge's tooltip, worded as the design does. */
+export function liveTip(noun, count, createdAt) {
+  const day = startDay(createdAt);
+  const since =
+    count != null && day ? ` · ${count.toLocaleString()} since ${day}` : "";
+  return `Answers every new ${noun} as it arrives${since}. Saved as an eval in Evals › Instant eval.`;
+}
+
+// One live question: its pulsing dot, how many answers it has saved, its
+// answers bar with the Yes count, and Stop. The card opens the task, where
+// its answers and logs are. A question whose answers have an explanation
+// offers "Why?" beside its Live line, as the design does (only when one
+// exists); it opens that explanation, whose first crumb comes back here.
+function LiveCard({ task, onStop, stopping, canStop, why = null, split }) {
   const navigate = useNavigate();
   const location = useLocation();
+  const { unitWord } = useInsightsHub();
   // Counted while it answers, and again every minute it stays shown.
   const count = useLiveTaskCount(task.taskId, {
     enabled: task.status === "running",
   });
-  const noun = unitMeta(task.unit).noun;
+  const noun = hubUnitMeta(task.unit, unitWord).noun;
   const running = task.status === "running";
   // One question: rows answered. Several: answers, a row giving one each.
   const word =
     task.questions > 1 ? (count === 1 ? "answer" : "answers") : "answered";
   const answered = count == null ? null : `${count.toLocaleString()} ${word}`;
+  // The first question's answers, as a History card shows them.
+  const item = split?.items?.[0];
+  const counts = item ? split.counts?.[item.configId] : null;
   const open = () => navigate(`/dashboard/tasks/${task.taskId}`);
   return (
     <Box
@@ -91,18 +114,25 @@ function LiveCard({ task, onStop, stopping, canStop, why = null }) {
       >
         <Stack direction="row" alignItems="center" spacing={0.75}>
           {/* Green and pulsing while it answers. */}
-          <StatusBadge
-            variant="dot"
-            status={running ? "running" : "pending"}
-            role={running ? "success" : undefined}
-            label={
-              running
-                ? ["Live", answered].filter(Boolean).join(" · ")
-                : "Starting"
-            }
-            title={`Answers every new ${noun} as it arrives`}
-            sx={{ fontVariantNumeric: "tabular-nums" }}
-          />
+          <Tooltip
+            title={liveTip(noun, count, task.createdAt)}
+            arrow
+            describeChild
+          >
+            <Box component="span" sx={{ display: "inline-flex" }}>
+              <StatusBadge
+                variant="dot"
+                status={running ? "running" : "pending"}
+                role={running ? "success" : undefined}
+                label={
+                  running
+                    ? ["Live", answered].filter(Boolean).join(" · ")
+                    : "Starting"
+                }
+                sx={{ fontVariantNumeric: "tabular-nums" }}
+              />
+            </Box>
+          </Tooltip>
           {why && (
             <Link
               component="button"
@@ -153,6 +183,20 @@ function LiveCard({ task, onStop, stopping, canStop, why = null }) {
           </span>
         </Tooltip>
       </Stack>
+      {item && counts && (
+        <Stack direction="row" spacing={1} alignItems="center" sx={{ mt: 1 }}>
+          <Box sx={{ flex: 1, minWidth: 0 }}>
+            <SplitBar item={item} counts={counts} hub />
+          </Box>
+          <Typography
+            variant="caption"
+            color="text.secondary"
+            sx={{ flexShrink: 0, fontVariantNumeric: "tabular-nums" }}
+          >
+            {topAnswer(item, counts, true)}
+          </Typography>
+        </Stack>
+      )}
     </Box>
   );
 }
@@ -164,6 +208,8 @@ LiveCard.propTypes = {
   canStop: PropTypes.bool,
   // The explanation of its answers to open: `{ path }`, or null.
   why: PropTypes.object,
+  // Its answer split, as History reads a run (useLiveSplits), or none yet.
+  split: PropTypes.object,
 };
 
 /**
@@ -198,6 +244,10 @@ export default function AskLiveGroup({ projectId, query = "" }) {
       ? { path: paths.dashboard.insightsHub.why(projectId, found.id) }
       : null;
   };
+  // Each card's answers bar and Yes count, read once for them all.
+  const splits = useLiveSplits(projectId, { enabled: tasks.length > 0 });
+  // The heading in the project's own unit ("session", "run" or "call").
+  const { unitWord } = useInsightsHub();
   // Hidden only once the whole list was read with nothing live on it: a list
   // that couldn't be read says so, and one that goes on offers Next.
   if (!live.isError && !tasks.length && !live.hasMore && page === 0)
@@ -225,7 +275,11 @@ export default function AskLiveGroup({ projectId, query = "" }) {
   return (
     <Box component="section" aria-label="Always on">
       {/* Worded as the design does; spaced like the rail's day headings. */}
-      <Tooltip title="Answers every new row" placement="right" describeChild>
+      <Tooltip
+        title={`Answers every new ${unitWord || "row"}`}
+        placement="right"
+        describeChild
+      >
         <Typography
           variant="s3"
           color="text.secondary"
@@ -277,6 +331,7 @@ export default function AskLiveGroup({ projectId, query = "" }) {
               stopping={stopping === task.taskId}
               canStop={canRun}
               why={whyOf(task)}
+              split={splits[task.taskId]}
             />
           ))}
         </Stack>

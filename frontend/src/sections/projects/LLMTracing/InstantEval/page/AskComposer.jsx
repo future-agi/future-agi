@@ -653,7 +653,11 @@ function ScopeCard({
   // Every row: "Every one of the N" in the hub (and on a view too small to
   // sample), "All N" beside a sample on Observe.
   const everyLead = sizes.length && !embedded ? "All " : "Every one of the ";
-  const everyTitle = `${everyLead}${count.toLocaleString()}`;
+  // A count that is only a lower bound keeps its "+", as the headline does.
+  const everyTitle = `${everyLead}${formatCount(
+    count,
+    estimate?.population_is_lower_bound,
+  )}`;
   const everyChoice = (
     <ChoiceCard
       key="every"

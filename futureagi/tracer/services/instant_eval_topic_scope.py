@@ -81,12 +81,16 @@ def resolve_topic_scope(
     topic_id: str,
     window: tuple[datetime, datetime],
     limit: int,
+    newest: bool = False,
 ) -> TopicScope:
     """The topic's units that started in ``window``: how many, and up to
     ``limit`` of their ids (none read when ``limit`` is 0). When the topic
     holds more than ``limit``, the ids kept are the first ``limit`` in order of
     a hash of the unit id, not the newest, so a sample drawn from them spreads
-    over the whole window.
+    over the whole window. ``newest`` keeps the newest ``limit`` instead, as
+    the Sessions and Trace lists narrow to a topic: a longer window then
+    keeps every unit a shorter one ending at the same time keeps, so its
+    count is never the smaller.
 
     Refused with ``TopicScopeError``: 404 while Topics is off for the
     organization or when the topic isn't the project's, 400 when the question
@@ -120,7 +124,7 @@ def resolve_topic_scope(
     )
     count = assigned.count()
     unit_ids: list[str] = []
-    if limit > 0 and count > limit:
+    if limit > 0 and count > limit and not newest:
         # More units than a run keeps: keep those first in order of a stable
         # hash of the unit id, which does not follow when a unit started.
         kept = (
