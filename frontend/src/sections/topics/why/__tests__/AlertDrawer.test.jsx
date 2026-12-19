@@ -535,9 +535,35 @@ describe("Alerts from an explanation", () => {
     expect(createButton(second)).toBeEnabled();
   });
 
+  // Cost has Alerts' daily cost: a rise is watched for a repeat once it has
+  // recovered, and not while it still stands, when the alert would fire at
+  // once.
+  it("offers a repeat of a rise in cost only once it has recovered", async () => {
+    const cost = { type: "system_metric", id: "cost" };
+    const change = withChange({ direction: "up", delta: 4 });
+    state.query = loaded(withMetric(cost, { change }));
+    const { unmount } = renderPage();
+    openMenu();
+    expect(
+      screen.getByRole("menuitem", { name: "Mark a change" }),
+    ).toBeInTheDocument();
+    expect(alertItems()).toHaveLength(0);
+    unmount();
+
+    state.query = loaded({
+      ...withMetric(cost, { change }),
+      truth_status: "recovered",
+    });
+    renderPage();
+    const drawer = await openAlert("Alert on repeat");
+    expect(within(drawer).getByTestId("why-alert-name")).toHaveTextContent(
+      "Cost averaging above $96 an hour",
+    );
+    expect(evalReads()).toHaveLength(0);
+  });
+
   it.each([
     ["error rate", { type: "system_metric", id: "error_rate" }],
-    ["cost", { type: "system_metric", id: "cost" }],
     ["span count", { type: "system_metric", id: "span_count" }],
   ])("offers no alert for %s, which no alert type watches", (_, metric) => {
     const change = withChange({ direction: "up", delta: 4 });
