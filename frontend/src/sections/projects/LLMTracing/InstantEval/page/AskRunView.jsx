@@ -1674,6 +1674,13 @@ export default function AskRunView({
     unit === "sessions"
       ? `Jev will answer ${keepAsks} for each session that matches this view's filters the next time it has activity, including sessions that started earlier. Each session is answered once; later turns don't change its answer.${keepBill}`
       : `Jev will answer ${keepAsks} for every new ${meta.noun} that matches this view's filters.${keepBill}`;
+  // A live question answers with Jev, so it waits for the organization's
+  // own AI key, as Run again does.
+  const keepBlocked =
+    !jev.isLoading && !jev.available
+      ? jev.reason ||
+        "Jev runs on your own AI key: add it in Settings › AI Providers to start."
+      : null;
   const startKeep = async () => {
     setKeepBusy(true);
     try {
@@ -2090,6 +2097,7 @@ export default function AskRunView({
                           plural: meta.plural,
                           what: keepWhat,
                           disabled: !canRun || keepBusy || liveTask.isLoading,
+                          blocked: keepBlocked,
                           onStart: startKeep,
                           onStop: stopKeep,
                         }

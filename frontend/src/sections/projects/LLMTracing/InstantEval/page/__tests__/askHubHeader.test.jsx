@@ -24,6 +24,8 @@ const fakes = vi.hoisted(() => ({
   snackbar: vi.fn(),
   // The project's saved questions, which Observe offers as chips.
   saved: [],
+  // Whether Jev can run here (the organization's own AI key).
+  jev: { available: true, isLoading: false },
 }));
 
 vi.mock("notistack", async (importOriginal) => ({
@@ -42,7 +44,7 @@ vi.mock("src/sections/projects/LLMTracing/TraceFilterPanel", () => ({
   default: () => null,
 }));
 vi.mock("../../useJevAvailability", () => ({
-  useJevAvailability: () => ({ available: true, isLoading: false }),
+  useJevAvailability: () => fakes.jev,
 }));
 vi.mock("../../useInstantEval", async (importOriginal) => ({
   ...(await importOriginal()),
@@ -213,6 +215,7 @@ beforeEach(() => {
   fakes.createTask.mockReset();
   fakes.snackbar.mockReset();
   fakes.saved = [];
+  fakes.jev = { available: true, isLoading: false };
 });
 
 describe("a hub Ask run's header", () => {
@@ -421,6 +424,29 @@ describe("a hub Ask run's Live dot", () => {
     expect(fakes.findTask).not.toHaveBeenCalledWith(
       expect.objectContaining({ userId: "user-1" }),
     );
+    expect(fakes.createTask).not.toHaveBeenCalled();
+  });
+
+  it("says Keep answering needs an AI key, and starts nothing without one", async () => {
+    fakes.jev = {
+      available: false,
+      isLoading: false,
+      reason:
+        "Jev runs on your own TypeSafe key. Add it in Settings → AI Providers to start.",
+    };
+    render(wrapper()(runView(doneRun())));
+    await waitFor(() => expect(fakes.findTask).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Keep answering" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: /^Keep answering new/,
+    });
+    expect(dialog).toHaveTextContent(
+      "Jev runs on your own TypeSafe key. Add it in Settings → AI Providers to start.",
+    );
+    expect(
+      within(dialog).getByRole("button", { name: "Keep answering" }),
+    ).toBeDisabled();
     expect(fakes.createTask).not.toHaveBeenCalled();
   });
 

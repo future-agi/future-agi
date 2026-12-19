@@ -509,7 +509,10 @@ def test_a_session_cut_short_at_the_end_is_never_shorter_than_its_turns():
 
 # ── Every unit ──────────────────────────────────────────────────────────────
 INSERT_INTO = re.compile(r"^INSERT INTO (\w+) ")
-SPAN_OF_TIME = re.compile(r"^SELECT min\((\w+)\), max\(\w+\), count\(\) FROM (\w+) ")
+BUCKETS_OF_TIME = re.compile(
+    r"^SELECT toUnixTimestamp\(toStartOfTenMinutes\((\w+)\)\) AS bucket, "
+    r"count\(\) FROM (\w+) "
+)
 
 
 class EveryClickHouse(FakeClickHouse):
@@ -532,17 +535,18 @@ class EveryClickHouse(FakeClickHouse):
             return SimpleNamespace(
                 result_rows=[(len(self._mine("spans", params["project"])),)]
             )
-        found = SPAN_OF_TIME.match(sql)
+        found = BUCKETS_OF_TIME.match(sql)
         if found:
             self.queries.append((sql, params))
             column, table = found.group(1), found.group(2)
-            times = [
-                row[column]
-                for row in self._mine(table, params["project"], live=False)
-            ]
-            if not times:
-                return SimpleNamespace(result_rows=[(None, None, 0)])
-            return SimpleNamespace(result_rows=[(min(times), max(times), len(times))])
+            buckets: dict[int, int] = defaultdict(int)
+            for row in self._mine(table, params["project"], live=False):
+                if row.get("is_deleted"):
+                    continue
+                at = row[column].astimezone(UTC)
+                start = at.replace(minute=at.minute - at.minute % 10, second=0)
+                buckets[int(start.replace(microsecond=0).timestamp())] += 1
+            return SimpleNamespace(result_rows=sorted(buckets.items()))
         return super().query(sql, parameters)
 
     def command(self, sql, parameters=None, settings=None):

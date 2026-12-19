@@ -953,15 +953,18 @@ EVERY_INSERT = 2_000
 EVERY_PAUSE = 0.2
 
 
-# Each table's time column and how much of the project's time one burial
-# statement reads, so each statement stays small whatever the run's size
-# (the live stack gives ClickHouse 3 GiB).
+# Each table's time column. A burial statement takes the rows of whole
+# ten-minute buckets of it, at most about BURY_ROWS rows: a row written to
+# spans costs ClickHouse about 50 KB while it goes in (its materialized
+# views and projections), and the live stack gives ClickHouse 3 GiB.
 BURY_SLICES = {
-    "spans": ("start_time", timedelta(hours=6)),
-    "traces": ("created_at", timedelta(hours=12)),
-    "trace_sessions": ("first_seen", timedelta(days=1)),
-    "end_users": ("first_seen", timedelta(days=7)),
+    "spans": "start_time",
+    "traces": "created_at",
+    "trace_sessions": "first_seen",
+    "end_users": "first_seen",
 }
+BURY_ROWS = 3_000
+BURY_BUCKET = timedelta(minutes=10)
 
 
 def _bury_sql(table: str, columns: tuple[str, ...]) -> str:
@@ -972,7 +975,7 @@ def _bury_sql(table: str, columns: tuple[str, ...]) -> str:
     tombstone twice, which the table keeps once. ``table`` and ``columns``
     come only from this module and the writers' own lists."""
     version = "_version" if "_version" in columns else "version"
-    since = BURY_SLICES[table][0]
+    since = BURY_SLICES[table]
     picks = []
     for column in columns:
         if column == "is_deleted":
@@ -994,28 +997,42 @@ def _bury_sql(table: str, columns: tuple[str, ...]) -> str:
     )
 
 
-def _bury_range(client, table: str, project_id: str) -> tuple | None:
-    """The first and last time of the project's rows in ``table``, live or
-    not (no FINAL, so it reads the key range alone); None with no rows."""
-    since = BURY_SLICES[table][0]
-    rows = client.query(
-        f"SELECT min({since}), max({since}), count() FROM {table} "
-        "WHERE project_id = {project:UUID}",
+def _bury_windows(client, table: str, project_id: str) -> list[tuple]:
+    """``[(start, end)]``: the project's not-deleted rows of ``table`` in
+    windows of whole ten-minute buckets of about ``BURY_ROWS`` rows each,
+    from one count a bucket (no FINAL). A bucket larger than that is a
+    window of its own."""
+    since = BURY_SLICES[table]
+    buckets = client.query(
+        f"SELECT toUnixTimestamp(toStartOfTenMinutes({since})) AS bucket, count() "
+        f"FROM {table} WHERE project_id = {{project:UUID}} AND is_deleted = 0 "
+        "GROUP BY bucket ORDER BY bucket",
         parameters={"project": project_id},
     ).result_rows
-    if not rows or not rows[0][2]:
-        return None
-    low, high = rows[0][0], rows[0][1]
-    return _aware(low), _aware(high)
+    windows: list[tuple] = []
+    low = high = None
+    rows = 0
+    for bucket, count in buckets:
+        start = datetime.fromtimestamp(int(bucket), UTC)
+        if low is not None and rows + int(count) > BURY_ROWS:
+            windows.append((low, high))
+            low, rows = None, 0
+        if low is None:
+            low = start
+        high = start + BURY_BUCKET
+        rows += int(count)
+    if low is not None:
+        windows.append((low, high))
+    return windows
 
 
 def bury_project(client, project_id: str) -> int:
     """Writes every live span, trace, session and end user of the seeded
     project again deleted, in ClickHouse itself: an INSERT ... SELECT for
-    each slice of time a table's rows cover (``BURY_SLICES``), scoped to the
-    project, so a whole run's millions of rows go in a minute or two with
-    little memory. Inserts only, as the app's tombstone helper writes; no
-    DELETE or ALTER. Returns the spans buried."""
+    each window of about ``BURY_ROWS`` rows a table holds
+    (``_bury_windows``), scoped to the project, so each statement stays
+    small. Inserts only, as the app's tombstone helper writes; no DELETE or
+    ALTER. Returns the spans buried."""
     from tracer.services.clickhouse.v2.adapter import CH_INSERT_COLUMNS
     from tracer.services.clickhouse.v2.curated_writer import (
         _END_USER_COLUMNS,
@@ -1036,24 +1053,19 @@ def bury_project(client, project_id: str) -> int:
         ("end_users", _END_USER_COLUMNS),
     )
     for table, columns in tables:
-        span = _bury_range(client, table, project_id)
-        if span is None:
-            continue
-        sql, step = _bury_sql(table, columns), BURY_SLICES[table][1]
-        at, last = span
-        while at <= last:
+        sql = _bury_sql(table, columns)
+        for low, high in _bury_windows(client, table, project_id):
             client.command(
                 sql,
                 parameters={
                     "project": project_id,
                     "now": now,
                     "now_us": now // 1000,
-                    "lo": _micros(at),
-                    "hi": _micros(at + step),
+                    "lo": _micros(low),
+                    "hi": _micros(high),
                 },
                 settings=BURY_SETTINGS,
             )
-            at += step
     return int(found[0][0]) if found else 0
 
 
