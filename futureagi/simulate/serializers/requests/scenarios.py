@@ -64,6 +64,44 @@ class ScenarioFilterSerializer(serializers.Serializer):
     limit = serializers.IntegerField(required=False, min_value=1)
 
 
+MAX_JSON_ARRAY_QUERY_ITEMS = 100
+
+
+def parse_json_list_query_param(
+    value,
+    *,
+    allow_empty: bool = True,
+    parse_uuid: bool = False,
+    max_items: int | None = MAX_JSON_ARRAY_QUERY_ITEMS,
+    invalid_json_message: str = "Must be a valid JSON array.",
+    not_array_message: str = "Must be a JSON array.",
+    empty_message: str = "Must not be empty.",
+    max_items_message: str | None = None,
+):
+    """Parse a JSON-encoded list query parameter with optional UUID validation and size cap."""
+    try:
+        parsed = json.loads(value)
+    except (json.JSONDecodeError, TypeError) as exc:
+        raise serializers.ValidationError(invalid_json_message) from exc
+    if not isinstance(parsed, list):
+        raise serializers.ValidationError(not_array_message)
+    if not allow_empty and not parsed:
+        raise serializers.ValidationError(empty_message)
+    if max_items is not None and len(parsed) > max_items:
+        raise serializers.ValidationError(
+            max_items_message or f"Cannot specify more than {max_items} items."
+        )
+    if not parse_uuid:
+        return parsed
+    validated_ids = []
+    for item in parsed:
+        try:
+            validated_ids.append(uuid.UUID(str(item)))
+        except (ValueError, AttributeError) as exc:
+            raise serializers.ValidationError(f"Invalid UUID: {item}") from exc
+    return validated_ids
+
+
 class ScenarioMultiDatasetFilterSerializer(serializers.Serializer):
     """Validates GET /scenarios/get-columns/ query parameter.
 
@@ -75,21 +113,13 @@ class ScenarioMultiDatasetFilterSerializer(serializers.Serializer):
     )
 
     def validate_scenarios(self, value):
-        try:
-            parsed = json.loads(value)
-        except (json.JSONDecodeError, TypeError) as exc:
-            raise serializers.ValidationError(
-                "Must be a valid JSON array of scenario UUIDs."
-            ) from exc
-        if not isinstance(parsed, list):
-            raise serializers.ValidationError("Must be a JSON array.")
-        validated_ids = []
-        for item in parsed:
-            try:
-                validated_ids.append(uuid.UUID(str(item)))
-            except (ValueError, AttributeError) as exc:
-                raise serializers.ValidationError(f"Invalid UUID: {item}") from exc
-        return validated_ids
+        return parse_json_list_query_param(
+            value,
+            allow_empty=True,
+            parse_uuid=True,
+            invalid_json_message="Must be a valid JSON array of scenario UUIDs.",
+            not_array_message="Must be a JSON array.",
+        )
 
 
 class ScenarioCreateRequestSerializer(serializers.Serializer):

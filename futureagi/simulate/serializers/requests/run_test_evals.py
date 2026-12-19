@@ -1,5 +1,3 @@
-import json
-
 from rest_framework import serializers
 
 from tracer.serializers.filters import (
@@ -172,17 +170,19 @@ class EvalSummaryComparisonFilterSerializer(StrictInputSerializer):
 
     def validate_execution_ids(self, value):
         """Parse JSON string and validate the resulting list is non-empty."""
-        try:
-            parsed = json.loads(value)
-        except (json.JSONDecodeError, TypeError) as exc:
-            raise serializers.ValidationError(
-                "execution_ids must be valid JSON"
-            ) from exc
-        if not isinstance(parsed, list):
-            raise serializers.ValidationError("execution_ids must be a JSON array")
-        if not parsed:
-            raise serializers.ValidationError("execution_ids list is required")
-        return parsed
+        from simulate.serializers.requests.scenarios import (
+            parse_json_list_query_param,
+        )
+
+        return parse_json_list_query_param(
+            value,
+            allow_empty=False,
+            parse_uuid=False,
+            invalid_json_message="execution_ids must be valid JSON",
+            not_array_message="execution_ids must be a JSON array",
+            empty_message="execution_ids list is required",
+            max_items_message="execution_ids cannot exceed 100 items",
+        )
 
 
 class RunNewEvalsOnTestExecutionSerializer(serializers.Serializer):

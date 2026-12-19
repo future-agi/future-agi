@@ -808,9 +808,11 @@ def create_optimiser_run_for_test_execution(
     """
     # Imported here: the rule's run-results queries import simulate.tasks, which
     # imports this module.
+    from tfc.routers import force_primary
     from tracer.services.simulation_investigation import debug_failures_refusal
 
-    refusal = debug_failures_refusal(test_execution)
+    with force_primary():
+        refusal = debug_failures_refusal(test_execution)
     if refusal is not None:
         raise refusal
 

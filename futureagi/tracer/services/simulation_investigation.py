@@ -278,7 +278,10 @@ def ensure_simulation_investigation(
             .select_for_update(of=("self",))
             .select_related("current_report")
         )
-        refusal = debug_failures_refusal(execution)
+        from tfc.routers import force_primary
+
+        with force_primary():
+            refusal = debug_failures_refusal(execution)
         # The rule stops new spend, not a diagnosis already made: that one stays
         # readable as it is, with no call read again. One with no call read or
         # in flight has nothing to show, so it is refused like a new one.

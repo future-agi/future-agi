@@ -2,7 +2,7 @@
 test split on a locked default pair, and verify an agent version on them in a run the
 user's reads never show."""
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import replace
 from hashlib import sha256
 from uuid import UUID, uuid4
@@ -79,7 +79,17 @@ def _stored(
         before = held_back(locked)
         chosen = _next(locked, before, _pair_lock(locked), shown, read=read)
         if chosen is not None and chosen != before:
-            metadata = dict(locked.payload.get("metadata") or {})
+            raw_payload = locked.payload
+            raw_metadata = (
+                raw_payload.get("metadata")
+                if isinstance(raw_payload, Mapping)
+                else None
+            )
+            if not isinstance(raw_payload, Mapping) or (
+                raw_metadata is not None and not isinstance(raw_metadata, Mapping)
+            ):
+                return before
+            metadata = dict(raw_metadata or {})
             metadata[HELD_BACK_METADATA_KEY] = {
                 "suite_version_id": str(chosen.suite_version_id),
                 "scenario_keys": list(chosen.scenario_keys),
