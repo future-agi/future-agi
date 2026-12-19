@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 )
 
@@ -23,6 +24,55 @@ const (
 	DefaultCodexOriginator = "futureagi-gateway"
 	codexOpenAIBetaHeader  = "responses=experimental"
 )
+
+// CodexSubscriptionEnabled reports whether OpenAI Codex subscription OAuth and
+// routing are explicitly enabled via AGENTCC_CODEX_SUBSCRIPTION_ENABLED (default false).
+func CodexSubscriptionEnabled() bool {
+	v := strings.ToLower(strings.TrimSpace(os.Getenv("AGENTCC_CODEX_SUBSCRIPTION_ENABLED")))
+	switch v {
+	case "1", "true", "yes", "on":
+		return true
+	default:
+		return false
+	}
+}
+
+// IsExplicitCodexProvider reports whether provider or oauthProvider names a
+// ChatGPT / Codex subscription provider (codex, openai-codex, chatgpt, openai-oidc).
+func IsExplicitCodexProvider(provider, oauthProvider string) bool {
+	for _, raw := range []string{provider, oauthProvider} {
+		switch strings.ToLower(strings.TrimSpace(raw)) {
+		case "codex", "openai-codex", "chatgpt", "openai-oidc":
+			return true
+		}
+	}
+	return false
+}
+
+// IsCodexProvider reports whether a (provider, oauthProvider) pair resolves to
+// OpenAI Codex OAuth, matching IsCodexOAuthAccount / IsCodexOAuthProvider.
+func IsCodexProvider(provider, oauthProvider string) bool {
+	if IsExplicitCodexProvider(provider, oauthProvider) {
+		return true
+	}
+	p := strings.ToLower(strings.TrimSpace(provider))
+	op := strings.ToLower(strings.TrimSpace(oauthProvider))
+	return p == "openai" && op == ""
+}
+
+// IsCodexAccount reports whether acct is a ChatGPT / OpenAI Codex subscription account.
+// It is a superset of IsCodexOAuthAccount(acct, CredentialMaterial{}), ensuring every
+// account routed to the ChatGPT Codex backend is governed by the Codex switch and
+// personal-only scope/RBAC gates.
+func IsCodexAccount(acct *Account) bool {
+	if acct == nil {
+		return false
+	}
+	if IsExplicitCodexProvider(acct.Provider, acct.OAuthProvider) || strings.TrimSpace(acct.ChatGPTAccountID) != "" {
+		return true
+	}
+	return IsCodexOAuthAccount(acct, CredentialMaterial{})
+}
 
 // DefaultCodexScopes returns the default OAuth scopes for Codex accounts.
 func DefaultCodexScopes() []string {
@@ -101,6 +151,7 @@ func BuildCodexAuthorizeURL(p CodexAuthorizeParams) (string, error) {
 	q.Set("code_challenge", strings.TrimSpace(p.CodeChallenge))
 	q.Set("code_challenge_method", "S256")
 	q.Set("id_token_add_organizations", "true")
+	q.Set("originator", DefaultCodexOriginator)
 	if p.SimplifiedFlow {
 		q.Set("codex_cli_simplified_flow", "true")
 	}

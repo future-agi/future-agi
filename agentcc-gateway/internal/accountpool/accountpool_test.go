@@ -99,8 +99,8 @@ func TestFileStorePersistenceAndNoPlaintextOnDisk(t *testing.T) {
 	caller := Caller{WorkspaceID: "ws-1", UserID: "alice", IsAdmin: true}
 	rawSecret := "oa-" + "test-fixture-value-9f2a"
 	view, err := mgr.CreateAccount(caller, CreateAccountRequest{
-		Provider:         "openai",
-		Label:            "OpenAI Primary",
+		Provider:         "azure",
+		Label:            "Azure Primary",
 		AuthType:         AuthTypeOAuth2,
 		Scope:            ScopeWorkspacePool,
 		OAuthAccessToken: rawSecret,
@@ -164,8 +164,8 @@ func TestPersonalVsWorkspaceRBACIsolation(t *testing.T) {
 	}
 
 	wsAcct, err := mgr.CreateAccount(admin, CreateAccountRequest{
-		Provider:         "openai",
-		Label:            "Acme Shared OpenAI",
+		Provider:         "azure",
+		Label:            "Acme Shared Azure",
 		AuthType:         AuthTypeOAuth2,
 		Scope:            ScopeWorkspacePool,
 		OAuthAccessToken: "oa-openai-shared-2222",
@@ -297,7 +297,7 @@ func TestConcurrent100Goroutine429Failover(t *testing.T) {
 	caller := Caller{WorkspaceID: "ws-load", UserID: "ops", IsAdmin: true}
 
 	badAcct, err := mgr.CreateAccount(caller, CreateAccountRequest{
-		Provider:         "openai",
+		Provider:         "azure",
 		Label:            "Rate-Limited Primary",
 		AuthType:         AuthTypeOAuth2,
 		Scope:            ScopeWorkspacePool,
@@ -310,7 +310,7 @@ func TestConcurrent100Goroutine429Failover(t *testing.T) {
 		t.Fatalf("create badAcct: %v", err)
 	}
 	goodAcct, err := mgr.CreateAccount(caller, CreateAccountRequest{
-		Provider:         "openai",
+		Provider:         "azure",
 		Label:            "Healthy Secondary",
 		AuthType:         AuthTypeOAuth2,
 		Scope:            ScopeWorkspacePool,
@@ -381,10 +381,10 @@ func TestRoutingStrategiesAndPrefixSticky(t *testing.T) {
 	caller := Caller{WorkspaceID: "ws-strat", UserID: "dev", IsAdmin: true}
 
 	a1, _ := mgr.CreateAccount(caller, CreateAccountRequest{
-		Provider: "openai", Label: "A1", AuthType: AuthTypeOAuth2, Scope: ScopeWorkspacePool, OAuthAccessToken: "oa-a1-1111111111", Models: []string{"gpt-4o"}, Priority: 2,
+		Provider: "azure", Label: "A1", AuthType: AuthTypeOAuth2, Scope: ScopeWorkspacePool, OAuthAccessToken: "oa-a1-1111111111", Models: []string{"gpt-4o"}, Priority: 2,
 	})
 	a2, _ := mgr.CreateAccount(caller, CreateAccountRequest{
-		Provider: "openai", Label: "A2", AuthType: AuthTypeOAuth2, Scope: ScopeWorkspacePool, OAuthAccessToken: "oa-a2-2222222222", Models: []string{"gpt-4o"}, Priority: 1,
+		Provider: "azure", Label: "A2", AuthType: AuthTypeOAuth2, Scope: ScopeWorkspacePool, OAuthAccessToken: "oa-a2-2222222222", Models: []string{"gpt-4o"}, Priority: 1,
 	})
 
 	// Least utilized picks higher headroom
