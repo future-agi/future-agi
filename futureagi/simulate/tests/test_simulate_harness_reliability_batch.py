@@ -404,7 +404,11 @@ class TestOutsideAttemptStagedTreeCleanup:
                     source_run,
                     change=submitted_body,
                     summary="try fix",
+                    sent_base_commit="",
+                    locked_paths=[],
+                    budget_credits=None,
                     user=SimpleNamespace(id=uuid.uuid4()),
+                    reader=None,
                 )
 
         mock_store.assert_called_once()
