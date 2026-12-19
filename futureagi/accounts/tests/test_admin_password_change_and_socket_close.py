@@ -261,6 +261,7 @@ def test_simulation_consumer_forward_epoch_event_stops_when_socket_closed() -> N
         closed=False, ensure_member=AsyncMock(return_value=True)
     )
     consumer.workspace_id = None
+    consumer.environment_id = None
     consumer.fix_run_id = None
     consumer.send_json = AsyncMock()
 
@@ -283,6 +284,7 @@ def test_simulation_consumer_forward_epoch_event_stops_when_socket_closed() -> N
         closed=False, ensure_member=AsyncMock(side_effect=close_during_member_check)
     )
     consumer2.workspace_id = None
+    consumer2.environment_id = None
     consumer2.fix_run_id = None
     consumer2.send_json = AsyncMock()
 
