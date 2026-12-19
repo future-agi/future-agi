@@ -200,7 +200,7 @@ class ChoiceScoreOverrideError(ValueError):
 
 
 def _template_choice_labels(eval_template) -> list[str]:
-    labels = []  # type: ignore[var-annotated]
+    labels: list[str] = []
     template_scores = getattr(eval_template, "choice_scores", None)
     if isinstance(template_scores, dict):
         labels.extend(str(label) for label in template_scores)

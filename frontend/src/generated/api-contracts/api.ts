@@ -906,6 +906,7 @@ import type {
   ExperimentTagsResponseApi,
   ExperimentTrendResponseApi,
   ExperimentUpdateV2Api,
+  ExperimentUpdateV2ResponseApi,
   ExperimentV2DetailResponseApi,
   ExperimentWorkflowResponseApi,
   ExperimentsTableApi,
@@ -64186,7 +64187,7 @@ export const modelHubExperimentsV2Read = async (
 };
 
 export type modelHubExperimentsV2UpdateResponse200 = {
-  data: ExperimentV2DetailResponseApi;
+  data: ExperimentUpdateV2ResponseApi;
   status: 200;
 };
 
@@ -64243,15 +64244,6 @@ export const getModelHubExperimentsV2UpdateUrl = (experimentId: string) => {
   return `/model-hub/experiments/v2/${experimentId}/`;
 };
 
-/**
- * Editable fields: column_id, prompt_config, user_eval_metrics.
-Re-run triggers (determined by fingerprint diffs, not field presence):
-- prompt_config has new/modified entries → re-run those configs + ALL dependent evals
-- user_eval_metrics has new/modified entries → re-run only those evals
-- column_id changed → delete old base eval columns, re-run base evals
-- If FE sends unchanged data, diffs return empty → no re-run
- * @summary Update a V2 experiment with diff-based selective re-run.
- */
 export const modelHubExperimentsV2Update = async (
   experimentId: string,
   experimentUpdateV2Api: ExperimentUpdateV2Api,
@@ -67086,6 +67078,11 @@ export type modelHubExperimentsV2StopCreateResponse200 = {
   status: 200;
 };
 
+export type modelHubExperimentsV2StopCreateResponse202 = {
+  data: ExperimentRunControlResponseApi;
+  status: 202;
+};
+
 export type modelHubExperimentsV2StopCreateResponse400 = {
   data: ModelHubErrorResponseApi;
   status: 400;
@@ -67113,13 +67110,15 @@ export type modelHubExperimentsV2StopCreateResponse500 = {
 
 export type modelHubExperimentsV2StopCreateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+  status: Exclude<HTTPStatusCodes, 200 | 202 | 400 | 403 | 404 | 409 | 500>;
 };
 
-export type modelHubExperimentsV2StopCreateResponseSuccess =
-  modelHubExperimentsV2StopCreateResponse200 & {
-    headers: ApiResponseHeaders;
-  };
+export type modelHubExperimentsV2StopCreateResponseSuccess = (
+  | modelHubExperimentsV2StopCreateResponse200
+  | modelHubExperimentsV2StopCreateResponse202
+) & {
+  headers: ApiResponseHeaders;
+};
 export type modelHubExperimentsV2StopCreateResponseError = (
   | modelHubExperimentsV2StopCreateResponse400
   | modelHubExperimentsV2StopCreateResponse403
@@ -67140,15 +67139,11 @@ export const getModelHubExperimentsV2StopCreateUrl = (experimentId: string) => {
 };
 
 /**
- * Cancels all Temporal workflows (main + reruns). DB cleanup (marking
-RUNNING cells as ERROR, columns/EDTs as FAILED, experiment as CANCELLED)
-is handled by each workflow's CancelledError handler via the
-stop_experiment_cleanup_activity.
- * @summary Stop a running V2 experiment.
+ * Stop selected variants cooperatively without discarding completed cells.
  */
 export const modelHubExperimentsV2StopCreate = async (
   experimentId: string,
-  modelHubEmptyRequestApi: ModelHubEmptyRequestApi,
+  experimentRunSelectionApi: ExperimentRunSelectionApi,
   options?: RequestInit,
 ): Promise<modelHubExperimentsV2StopCreateResponse> => {
   return apiMutator<modelHubExperimentsV2StopCreateResponse>(
@@ -67157,7 +67152,7 @@ export const modelHubExperimentsV2StopCreate = async (
       ...options,
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
-      body: JSON.stringify(modelHubEmptyRequestApi),
+      body: JSON.stringify(experimentRunSelectionApi),
     },
   );
 };
