@@ -514,3 +514,10 @@ def turing_oss_gate_response(model_name: object) -> Response | None:
         ),
         status=402,
     )
+
+
+def get_entitlement_service():
+    """Return the EE Entitlements service class, or raise ImportError on OSS."""
+    from ee.usage.services.entitlements import Entitlements
+
+    return Entitlements

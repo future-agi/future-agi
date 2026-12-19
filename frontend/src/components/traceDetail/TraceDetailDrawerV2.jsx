@@ -2161,17 +2161,35 @@ const TraceDetailDrawerV2 = ({
         )}
 
         {/* Add to Annotation Queue Dialog */}
-        <AddToQueueDialog
-          anchorEl={queueAnchorEl}
-          onClose={() => setQueueAnchorEl(null)}
-          sourceType={selectedSpanId ? "observation_span" : "trace"}
-          sourceIds={
-            selectedSpanId ? [selectedSpanId] : traceId ? [traceId] : []
-          }
-          itemName={
-            selectedSpanData ? getSpan(selectedSpanData)?.name : "Trace"
-          }
-        />
+        {(() => {
+          const isTraceQueueTarget =
+            Boolean(traceId) &&
+            (!selectedSpanId ||
+              (selectedSpanId === rootSpanId && !initialSpanId));
+          const spanName = selectedSpanData
+            ? getSpan(selectedSpanData)?.name
+            : null;
+          return (
+            <AddToQueueDialog
+              anchorEl={queueAnchorEl}
+              onClose={() => setQueueAnchorEl(null)}
+              sourceType={isTraceQueueTarget ? "trace" : "observation_span"}
+              sourceIds={
+                isTraceQueueTarget
+                  ? [traceId]
+                  : selectedSpanId
+                    ? [selectedSpanId]
+                    : []
+              }
+              itemName={
+                isTraceQueueTarget
+                  ? data?.trace?.name || spanName || "Trace"
+                  : spanName || "Trace"
+              }
+              projectId={projectId}
+            />
+          );
+        })()}
 
         {/* Move to Dataset Drawer */}
         <AddDataset

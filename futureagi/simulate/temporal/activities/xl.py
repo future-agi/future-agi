@@ -545,16 +545,27 @@ def _build_transcript_data(call_execution):
             assistant_chat_transcript_text = []
 
             # Add context information for evaluation agent
+            from simulate.services.call_metadata_prompts import (
+                resolve_call_metadata_prompt,
+            )
+
             context_info = []
             call_metadata = call_execution.call_metadata or {}
-            if call_metadata.get("agent_description"):
-                context_info.append(
-                    f"AGENT PROMPT: {call_metadata.get('agent_description')}"
-                )
-            if call_metadata.get("dynamic_prompt"):
-                context_info.append(
-                    f"SIMULATOR AGENT PROMPT USED: {call_metadata.get('dynamic_prompt')}"
-                )
+            exec_meta = (
+                getattr(call_execution.test_execution, "execution_metadata", None)
+                if getattr(call_execution, "test_execution_id", None)
+                else None
+            )
+            agent_desc = resolve_call_metadata_prompt(
+                call_metadata, "agent_description", execution_metadata=exec_meta
+            )
+            if agent_desc:
+                context_info.append(f"AGENT PROMPT: {agent_desc}")
+            dyn_prompt = resolve_call_metadata_prompt(
+                call_metadata, "dynamic_prompt", execution_metadata=exec_meta
+            )
+            if dyn_prompt:
+                context_info.append(f"SIMULATOR AGENT PROMPT USED: {dyn_prompt}")
             if call_metadata.get("language"):
                 context_info.append(
                     f"LANGUAGE REQUESTED: {call_metadata.get('language')}"
@@ -3160,13 +3171,13 @@ def _run_tool_evaluation_standalone(
                 )
                 merged_tool_outputs.update(phase2_tool_outputs)
                 locked.tool_outputs = merged_tool_outputs
-                locked.save(update_fields=["tool_outputs"])
+                locked.save(update_fields=["tool_outputs", "updated_at"])
             call_execution.tool_outputs = merged_tool_outputs
         else:
             if cancel_event is not None and cancel_event.is_set():
                 return
             call_execution.tool_outputs = dict(phase2_tool_outputs)
-            call_execution.save(update_fields=["tool_outputs"])
+            call_execution.save(update_fields=["tool_outputs", "updated_at"])
         logger.info(
             f"Successfully completed tool evaluation for call {call_execution.id} "
             f"- evaluated {len(tool_calls_data)} tool call(s)"

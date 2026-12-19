@@ -1,5 +1,6 @@
 """A dataset's baseline pin (SRV-4)."""
 
+from typing import cast
 from uuid import UUID
 
 from rest_framework.permissions import IsAuthenticated
@@ -12,12 +13,16 @@ from model_hub.serializers.dataset_runs import (
     DatasetBaselinePinRequestSerializer,
     DatasetBaselineResponseSerializer,
     DatasetBaselineSerializer,
+    DatasetRunsQuerySerializer,
+    DatasetRunsResponseSerializer,
+    DatasetRunsResultSerializer,
 )
 from model_hub.services.dataset_runs import (
     BaselineRunNotEligible,
     BaselineRunNotFound,
     baseline_payload,
     get_baseline,
+    list_dataset_runs,
     pin_baseline,
     unpin_baseline,
 )
@@ -47,6 +52,54 @@ def _write_denied(request: Request) -> Response | None:
             status=403,
         )
     return None
+
+
+class DatasetExperimentRunsView(APIView):
+    """List a dataset's experiment runs for the Experiments UI and the SDK."""
+
+    permission_classes = [IsAuthenticated]
+
+    @validated_request(
+        query_serializer=DatasetRunsQuerySerializer,
+        responses={
+            200: DatasetRunsResponseSerializer,
+            **MODEL_HUB_ERROR_RESPONSES,
+        },
+        reject_unknown_fields=True,
+        operation_id="dataset_experiment_runs_list",
+        operation_description="List the experiment runs on one dataset visible in the caller's organization and workspace, newest first. Each run has its ordinal and label (#N: 1, 2, 3 ... per dataset in creation order, never reused), metadata.name, status, task kind, dataset version, item counts per status with not_started, final (false when the caller marked the run non_final, as the SDK does for a sample of the rows), is_baseline, and app_url (a link to the run in the app: the dataset's Experiments tab, built from the deployment's frontend URL, whose run= parameter opens the run's panel with its traces, joined by run id; null when no frontend URL is set). The response also carries the dataset's baseline pin. status filters by a comma-separated set of run statuses; dataset_version_id by one version. limit is 1-200 (default 50). Runs that are deleted or on a deleted version are not listed. A dataset outside the caller's organization or workspace, or deleted, is a 404. Performs no writes.",
+    )
+    @primary_required
+    def get(self, request: Request, dataset_id: UUID) -> Response:
+        dataset = _dataset(request, dataset_id)
+        if dataset is None:
+            return cast(Response, _gm.not_found("Dataset not found"))
+        query = request.validated_query_data
+        pin = get_baseline(dataset)
+        page = list_dataset_runs(
+            dataset,
+            statuses=query["status"],
+            dataset_version_id=query["dataset_version_id"],
+            limit=query["limit"],
+            offset=query["offset"],
+            baseline_run_id=pin.run_id if pin else None,
+        )
+        return cast(
+            Response,
+            _gm.success_response(
+                DatasetRunsResultSerializer(
+                    {
+                        "dataset_id": dataset.id,
+                        "baseline": baseline_payload(pin),
+                        "runs": page.runs,
+                        "total": page.total,
+                        "limit": page.limit,
+                        "offset": page.offset,
+                        "has_more": page.has_more,
+                    }
+                ).data
+            ),
+        )
 
 
 class DatasetBaselineJSONParser(BoundedJSONParser):

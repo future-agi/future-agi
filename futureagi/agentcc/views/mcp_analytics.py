@@ -53,7 +53,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.utils import get_user_organization
-from agentcc.models import AgentccOrgConfig, AgentccToolCall
+from agentcc.models import AgentccMCPCredential, AgentccOrgConfig, AgentccToolCall
 from agentcc.permissions import may_change_gateway
 from agentcc.serializers.mcp_analytics import (
     MCPAnalyticsErrorResponseSerializer,
@@ -288,49 +288,77 @@ def _load_org_mcp_hints(org, filter_gateway_id: str) -> tuple[set[str], set[str]
             .values_list("mcp", flat=True)
             .first()
         )
-        if not isinstance(mcp, dict):
-            return match_ids, personal_servers
+        if isinstance(mcp, dict):
+            if filter_gateway_id:
+                vservers = mcp.get("virtual_servers")
+                if isinstance(vservers, dict):
+                    for slug, spec in vservers.items():
+                        vs_id = (
+                            str(spec.get("id") or "").strip()
+                            if isinstance(spec, dict)
+                            else ""
+                        )
+                        if filter_gateway_id == slug or (
+                            vs_id and filter_gateway_id == vs_id
+                        ):
+                            match_ids.add(slug)
+                            if vs_id:
+                                match_ids.add(vs_id)
 
-        if filter_gateway_id:
-            vservers = mcp.get("virtual_servers")
-            if isinstance(vservers, dict):
-                for slug, spec in vservers.items():
-                    vs_id = (
-                        str(spec.get("id") or "").strip()
-                        if isinstance(spec, dict)
-                        else ""
+            servers = mcp.get("servers")
+            if isinstance(servers, dict):
+                for sid, spec in servers.items():
+                    if not isinstance(spec, dict):
+                        continue
+                    raw_scope = (
+                        str(
+                            spec.get("credential_scope")
+                            or spec.get("auth_scope")
+                            or spec.get("scope")
+                            or ""
+                        )
+                        .strip()
+                        .lower()
                     )
-                    if filter_gateway_id == slug or (
-                        vs_id and filter_gateway_id == vs_id
-                    ):
-                        match_ids.add(slug)
-                        if vs_id:
-                            match_ids.add(vs_id)
-
-        servers = mcp.get("servers")
-        if isinstance(servers, dict):
-            for sid, spec in servers.items():
-                if not isinstance(spec, dict):
-                    continue
-                raw_scope = (
-                    str(
-                        spec.get("credential_scope")
-                        or spec.get("auth_scope")
-                        or spec.get("scope")
-                        or ""
-                    )
-                    .strip()
-                    .lower()
-                )
-                if raw_scope in _PERSONAL_SCOPE_HINTS:
-                    personal_servers.add(str(sid))
+                    if raw_scope in _PERSONAL_SCOPE_HINTS:
+                        personal_servers.add(str(sid))
     except Exception as exc:  # noqa: BLE001 - boundary exception handling
         logger.warning(
             "mcp_analytics_org_config_read_failed",
             organization_id=str(getattr(org, "id", "")),
             error_type=type(exc).__name__,
         )
+    # Fall back to stored MCP credential scopes when a server has only user /
+    # end_user credentials (no shared credential) and no explicit org-config scope.
+    for sid, scope in _credential_scopes_for_org(org.id).items():
+        if scope in (
+            AgentccMCPCredential.Scope.USER,
+            AgentccMCPCredential.Scope.END_USER,
+        ):
+            personal_servers.add(sid)
     return match_ids, personal_servers
+
+
+def _credential_scopes_for_org(org_id) -> dict[str, str]:
+    """Resolve per-server credential scope from stored MCP credentials.
+
+    If any shared credential exists for a server, prefer shared/workspace;
+    otherwise classify servers with user or end_user credentials as personal.
+    """
+    try:
+        rows = AgentccMCPCredential.objects.filter(organization_id=org_id).values(
+            "server_id", "scope"
+        )
+        scopes: dict[str, str] = {}
+        for row in rows:
+            sid = str(row["server_id"] or "").strip()
+            if not sid:
+                continue
+            if sid not in scopes or row["scope"] == AgentccMCPCredential.Scope.SHARED:
+                scopes[sid] = row["scope"]
+        return scopes
+    except Exception:  # noqa: BLE001 - boundary exception handling
+        return {}
 
 
 def _txt_val(value: str) -> Value:

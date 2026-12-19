@@ -324,6 +324,36 @@ def test_compacted_row_in_scope_without_items_fails_not_preview_match(
     assert typed.retryable is (created_at is None)
 
 
+@pytest.mark.parametrize("op", ["contains", "not_contains"])
+def test_inline_scope_guard_ignores_compacted_rows_of_other_projects(ch, op):
+    """The guard fails a statement only on a compacted row of the statement's
+    own scope: another project's compacted row, written in the same part and
+    granule, never fails a read of an inline project."""
+    _database, http, native = ch
+    inline_project, other_project = str(uuid.uuid4()), str(uuid.uuid4())
+    payload = next(
+        p for p in PAYLOADS if p["case"] == "long_history_over_preview_limit"
+    )
+    old = _compact_copy(payload, other_project)
+    fresh = {**_compact_copy(payload, other_project), "id": "f" + old["id"][1:]}
+    fresh.pop("created_at")
+    inline = _inline_copy(payload, inline_project)
+    _insert(http, "spans", [old, fresh, inline])
+    with (
+        pinned_read_state(TrajectoryReadState.READY),
+        trajectory_sql.pinned_compacted_scope(False),
+    ):
+        where, params = ClickHouseFilterBuilderV2(
+            project_id=inline_project,
+            query_mode=ClickHouseFilterBuilderV2.QUERY_MODE_SPAN,
+        ).translate([_content_filter("input", op, PREVIEW)])
+    rows = native.execute(
+        f"SELECT id FROM spans WHERE project_id = %(project_id)s AND {where}",
+        {**params, "project_id": inline_project},
+    )
+    assert {r[0] for r in rows} == (set() if op == "contains" else {inline["id"]})
+
+
 def _broken_copy(payload: dict, project_id: str, how: str) -> dict:
     """A compacted copy whose input side cannot be rebuilt: its checksum does
     not match, or its envelope is a version this reader does not know."""
@@ -762,6 +792,66 @@ def test_trace_list_builder_runs_the_inline_scope_guard(ch):
     rows, columns = native.execute(sql, params, with_column_types=True)
     position = [name for name, _type in columns].index("trace_id")
     assert {row[position] for row in rows} == expected
+
+
+@pytest.mark.parametrize("builder_name", ["span_list", "trace_list"])
+def test_list_builders_run_the_system_metric_content_guard(ch, builder_name):
+    """The input system-metric filter in a scope the gate found without items
+    runs under the inline-scope guard (in trace mode inside the trace
+    subquery) and selects what the dev SQL selects."""
+    from tracer.services.clickhouse.v2.query_builders.span_list import (
+        SpanListQueryBuilderV2,
+    )
+    from tracer.services.clickhouse.v2.query_builders.trace_list import (
+        TraceListQueryBuilderV2,
+    )
+
+    _database, _http, native = ch
+    builder_class = (
+        SpanListQueryBuilderV2
+        if builder_name == "span_list"
+        else TraceListQueryBuilderV2
+    )
+    key = "trace_id" if builder_name == "trace_list" else None
+    payload = next(
+        p for p in PAYLOADS if p["case"] == "long_history_over_preview_limit"
+    )
+    text = payload["input"]
+    item = {
+        "column_id": "input",
+        "filter_config": {
+            "col_type": "SYSTEM_METRIC",
+            "filter_type": "text",
+            "filter_op": "contains",
+            "filter_value": text[len(text) // 2 : len(text) // 2 + 10],
+        },
+    }
+
+    def ids(state):
+        with (
+            pinned_read_state(state),
+            trajectory_sql.pinned_compacted_scope(False),
+        ):
+            sql, params = builder_class(
+                project_id=INLINE,
+                page_number=0,
+                page_size=50,
+                filters=[_WINDOW, item],
+                sort_params=[],
+                eval_config_ids=[],
+                annotation_label_ids=[],
+            ).build()
+        assert (trajectory_sql.LOGICAL_CONTENT_NOT_YET_VISIBLE in sql) is (
+            state is TrajectoryReadState.READY
+        )
+        rows, columns = native.execute(sql, params, with_column_types=True)
+        names = [name for name, _type in columns]
+        position = names.index(key or ("span_id" if "span_id" in names else "id"))
+        return {row[position] for row in rows}
+
+    dev = ids(TrajectoryReadState.NOT_READY)
+    assert dev
+    assert ids(TrajectoryReadState.READY) == dev
 
 
 # --------------------------------------------------------------------------- #

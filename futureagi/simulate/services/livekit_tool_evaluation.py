@@ -169,7 +169,7 @@ def store_livekit_tools(
         update,
         update_fields=["tool_outputs", "evaluation_data"]
         if running is None
-        else ["tool_outputs"],
+        else ["tool_outputs", "updated_at"],
         expected_reset=expected_reset,
     )
     return saved is not None

@@ -547,6 +547,42 @@ describe("Universal MCP search-mode, filtered, unknown, and Omega CLI exposure",
       />,
     );
     expect(screen.queryByTestId("universal-mcp-auth-oauth")).toBeNull();
-    expect(screen.getByTestId("universal-mcp-auth-token")).toBeTruthy();
+    expect(screen.getByTestId("universal-mcp-auth-token")).toHaveTextContent(
+      "API Key / Scoped Token (Recommended)",
+    );
+  });
+
+  it("selects OAuth by default when clientOAuthEnabled is true", () => {
+    renderMcp(
+      <UniversalMcpModal
+        open
+        onClose={() => {}}
+        baseUrl="https://gw.example.com"
+        mcpConfig={CATALOG_MCP_CONFIG}
+        connectedApps={CONNECTED_APPS}
+        clientOAuthEnabled={true}
+      />,
+    );
+    const oauthOption = screen.getByTestId("universal-mcp-auth-oauth");
+    expect(oauthOption).toHaveTextContent("Sign in with OAuth (Recommended)");
+    expect(oauthOption.querySelector("input[type='radio']")).toBeChecked();
+  });
+
+  it("disables Copy URL and Copy snippet when the gateway URL is a placeholder", () => {
+    renderMcp(
+      <UniversalMcpModal
+        open
+        onClose={() => {}}
+        baseUrl={{ url: "https://YOUR_GATEWAY_URL/v1", isPlaceholder: true }}
+        mcpConfig={CATALOG_MCP_CONFIG}
+        connectedApps={CONNECTED_APPS}
+        clientOAuthEnabled={false}
+      />,
+    );
+    expect(screen.getByTestId("copy-universal-mcp-url-btn")).toBeDisabled();
+    expect(screen.getByTestId("copy-universal-mcp-snippet-btn")).toBeDisabled();
+    expect(
+      screen.getByTestId("universal-mcp-placeholder-notice"),
+    ).toBeInTheDocument();
   });
 });

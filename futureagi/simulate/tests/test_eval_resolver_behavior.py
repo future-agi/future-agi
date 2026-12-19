@@ -4274,3 +4274,109 @@ def test_livekit_prepare_only_recovers_unregistered_legacy_rows(
     )
     call_execution.refresh_from_db()
     assert call_execution.tool_outputs == active.tool_outputs
+
+
+@pytest.mark.requires_ee
+@pytest.mark.parametrize("case", ["denied", "error", "abort", "reclaimed", "reset"])
+def test_livekit_incremental_tool_outputs(
+    call_execution, test_execution, run_test, case, request
+):
+    from django.db.models.signals import pre_save
+
+    from simulate.models import CallExecutionSnapshot
+    from tfc.constants.api_calls import APICallStatusChoices
+
+    run_test.enable_tool_evaluation = True
+    run_test.save(update_fields=["enable_tool_evaluation"])
+    call_execution.call_metadata = {"hosted_target_provider": "livekit"}
+    call_execution.provider_call_data = {
+        "livekit": {
+            "tool_calls": [
+                {"name": "lookup", "tool_call_id": str(i), "result": "done"}
+                for i in range(3)
+            ]
+        }
+    }
+    call_execution.tool_outputs = {}
+    call_execution.save()
+    snapshots = []
+
+    def interrupt_failed_write(sender, instance, update_fields, **kwargs):
+        if instance.pk == call_execution.pk and "tool_outputs" in (update_fields or ()):
+            pre_save.disconnect(interrupt_failed_write, sender=CallExecution)
+            raise RuntimeError("failed to persist second tool")
+
+    def bill(**kwargs):
+        current = CallExecution.objects.get(pk=call_execution.pk)
+        snapshots.append(current.tool_outputs)
+        if len(snapshots) == 2:
+            if case == "denied":
+                return None
+            if case == "abort":
+                # Fail the per-item error write once, forcing outer cleanup.
+                pre_save.connect(interrupt_failed_write, sender=CallExecution)
+                request.addfinalizer(
+                    lambda: pre_save.disconnect(
+                        interrupt_failed_write, sender=CallExecution
+                    )
+                )
+            if case in ("error", "abort"):
+                raise RuntimeError("billing unavailable")
+            if case == "reclaimed":
+                current.tool_outputs = {
+                    key: {**row, "claim_id": "replacement"}
+                    for key, row in current.tool_outputs.items()
+                }
+                current.save(update_fields=["tool_outputs"])
+            if case == "reset":
+                CallExecutionSnapshot.objects.create(
+                    call_execution=current,
+                    rerun_type=CallExecutionSnapshot.RerunType.CALL_AND_EVAL,
+                    status=current.status,
+                )
+        return SimpleNamespace(status=APICallStatusChoices.PROCESSING.value)
+
+    executor = TestExecutor(initialize_voice_service=False)
+    with (
+        patch("ee.agenthub.tool_eval_agent.tool_eval_agent.LLM") as model,
+        patch(
+            "simulate.services.test_executor.log_and_deduct_cost_for_api_request",
+            side_effect=bill,
+        ),
+        patch("ee.usage.services.emitter.emit"),
+        patch(
+            "ee.usage.services.metering.check_usage",
+            return_value=SimpleNamespace(allowed=True),
+        ),
+    ):
+        model.return_value.model_name = "test-judge"
+        model.return_value.cost = {}
+        model.return_value._get_completion_content.return_value = (
+            '{"result":true,"summary":"matched"}'
+        )
+        executor._run_tool_evaluation(call_execution, test_execution)
+        call_execution.refresh_from_db()
+        executor._run_tool_evaluation(call_execution, test_execution)
+    call_execution.refresh_from_db()
+    keys = [col["id"] for col in call_execution.evaluation_data["tool_column_order"]]
+    outputs = call_execution.tool_outputs
+    assert snapshots[1][keys[0]]["status"] == "completed"
+    assert snapshots[1][keys[1]]["claim_id"] == snapshots[0][keys[1]]["claim_id"]
+    if case == "abort":
+        assert len(snapshots) == 2
+        assert outputs[keys[0]] == snapshots[1][keys[0]]
+        assert [outputs[key]["status"] for key in keys[1:]] == ["failed", "failed"]
+    elif case in ("reclaimed", "reset"):
+        assert len(snapshots) == 2
+        if case == "reclaimed":
+            assert all(row["claim_id"] == "replacement" for row in outputs.values())
+        else:
+            assert outputs == snapshots[1]
+    else:
+        assert len(snapshots) == 3
+        assert snapshots[2][keys[1]]["status"] == "failed"
+        assert [outputs[key]["status"] for key in keys] == [
+            "completed",
+            "failed",
+            "completed",
+        ]
