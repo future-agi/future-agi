@@ -184,8 +184,12 @@ function rootCrumb(from, observeId, back = null) {
   }
   if (from === "ask") {
     const askTab = paths.dashboard.insightsHub.tab(observeId, "ask");
+    // A run is the tab with ?run=<task>, or a page below the tab.
     const ownAsk =
-      isText(back) && (back === askTab || back.startsWith(`${askTab}/`));
+      isText(back) &&
+      (back === askTab ||
+        back.startsWith(`${askTab}/`) ||
+        back.startsWith(`${askTab}?`));
     return { key: "ask", label: "Ask", to: ownAsk ? back : askTab };
   }
   return {

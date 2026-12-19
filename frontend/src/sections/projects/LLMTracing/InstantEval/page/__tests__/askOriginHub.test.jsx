@@ -102,14 +102,18 @@ const SAMPLE = {
 };
 const ok = (result) => Promise.resolve({ data: { result } });
 
+// The last place the router went to, with its state.
+const placed = { current: null };
+
 function Where() {
   const location = useLocation();
+  placed.current = location;
   return (
     <output data-testid="where">{location.pathname + location.search}</output>
   );
 }
 
-function renderRun(run) {
+function renderRun(run, at = "/") {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
@@ -117,7 +121,7 @@ function renderRun(run) {
     <InsightsHubContext.Provider value={HUB}>
       <QueryClientProvider client={client}>
         <ThemeProvider theme={theme}>
-          <MemoryRouter>
+          <MemoryRouter initialEntries={[at]}>
             <AskRunView projectId="project-1" run={run} unit={run.unit} />
             <Where />
           </MemoryRouter>
@@ -186,6 +190,15 @@ describe("a run seeded from a change explanation, in the hub", () => {
       by: "prompt_version",
       value: "v-24",
     });
+  });
+
+  it("hands the explanation its way back to this run (its Ask crumb)", async () => {
+    serve({ split: { by: "prompt_version", available: false } });
+    const here = "/dashboard/insights/project-1/ask?run=task-1";
+    renderRun(runOf({ origin }), here);
+    fireEvent.click(screen.getByRole("link", { name: "The explanation" }));
+    expect(placed.current.pathname).toBe(WHY_PAGE);
+    expect(placed.current.state).toEqual({ from: "ask", back: here });
   });
 
   it("draws no split the run can't make", async () => {

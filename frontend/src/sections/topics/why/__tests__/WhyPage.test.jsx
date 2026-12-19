@@ -1901,6 +1901,17 @@ describe("The breadcrumb", () => {
     );
   });
 
+  it("goes back to the Ask run that opened it (?run=)", () => {
+    renderPage({
+      pathname: URL,
+      state: { from: "ask", back: "/dashboard/insights/p1/ask?run=t-9" },
+    });
+    expect(screen.getByRole("link", { name: "Ask" })).toHaveAttribute(
+      "href",
+      "/dashboard/insights/p1/ask?run=t-9",
+    );
+  });
+
   it.each([
     "/dashboard/insights/p2/ask/run-7",
     "/dashboard/observe",
