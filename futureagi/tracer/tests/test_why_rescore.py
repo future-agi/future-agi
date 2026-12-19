@@ -22,7 +22,8 @@ from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.eval_task import EvalTask, EvalTaskStatus, RowType, RunType
-from tracer.models.instant_eval import InstantEvalAnswer, InstantEvalRow, InstantEvalRun
+from tracer.models.instant_eval import InstantEvalRow, InstantEvalRun
+from tracer.models.observation_span import EvalLogger
 from tracer.models.project import Project
 from tracer.models.why import (
     COMPLETED,
@@ -1215,54 +1216,72 @@ def test_the_migration_creates_one_new_table_only():
 
 
 # ─── What a re-score found ───────────────────────────────────────────────────
-def answer_rows(made, scored):
-    """The run's rows and each version's answers: ``scored`` maps a row id to
-    ``(time, old label, new label)``; a label of None is not answered yet."""
+def scored_by(made, config_id, row_id, passed, **fields):
+    """One settled result of a pinned copy for a session row, as the eval
+    writes it: a pass/fail eval's verdict in ``output_bool``."""
+    return EvalLogger.objects.create(
+        eval_task_id=str(made.eval_task_id),
+        target_type="session",
+        trace_session_id=uuid.UUID(row_id),
+        custom_eval_config_id=config_id,
+        output_bool=passed,
+        status="completed",
+        **fields,
+    )
+
+
+def score_rows(made, scored):
+    """The run's rows and each version's results: ``scored`` maps a row id
+    to ``(time, old verdict, new verdict)``; None is not scored yet."""
     for rank, (row_id, (at, old, new)) in enumerate(scored.items()):
-        row = InstantEvalRow.objects.create(
+        InstantEvalRow.objects.create(
             task_id=made.eval_task_id,
             row_id=row_id,
-            unit="traces",
+            unit="sessions",
             sample_rank=rank,
             time=at,
         )
-        for config_id, label in ((made.old_config_id, old), (made.new_config_id, new)):
-            if label is not None:
-                InstantEvalAnswer.objects.create(
-                    task_id=made.eval_task_id,
-                    row=row,
-                    config_id=config_id,
-                    label=label,
-                    time=at,
-                )
+        for config_id, passed in ((made.old_config_id, old), (made.new_config_id, new)):
+            if passed is not None:
+                scored_by(made, config_id, row_id, passed)
+
+
+def session_ids(n):
+    return [str(uuid.uuid4()) for _ in range(n)]
 
 
 @pytest.fixture
 def rescored(tone, billed, started, user):
-    """A re-score of four rows a side: Tone v3 passes 3 of 4 on both sides,
-    Tone v4 passes 1 of 4 after the onset; one row after is not answered
-    by v4 yet."""
-    before, after = row_ids(4), row_ids(4, "a")
+    """A re-score of four sessions a side: Tone v3 passes 3 of 4 on both
+    sides, Tone v4 passes 2 of 4 before and 1 of 3 after the onset; one
+    session after is not scored by v4 yet."""
+    before, after = session_ids(4), session_ids(4)
     made = rescore.start(
         tone.explanation,
         tone.v3,
         tone.v4,
         confirmed_rows=8,
         user=user,
-        run=reads(before, after),
+        run=reads(before, after, targets=("session",)),
     )
     day_before, day_after = ONSET - DAY + timedelta(hours=3), ONSET + timedelta(hours=3)
+    verdicts = [
+        (True, True),
+        (True, True),
+        (True, False),
+        (False, False),
+        (True, True),
+        (True, False),
+        (False, False),
+        (True, None),
+    ]
+    times = [day_before] * 4 + [day_after] * 4
     scored = {
-        "b0000": (day_before, "Passed", "Passed"),
-        "b0001": (day_before, "Passed", "Passed"),
-        "b0002": (day_before, "Passed", "Failed"),
-        "b0003": (day_before, "Failed", "Failed"),
-        "a0000": (day_after, "Passed", "Passed"),
-        "a0001": (day_after, "Passed", "Failed"),
-        "a0002": (day_after, "Failed", "Failed"),
-        "a0003": (day_after, "Passed", None),
+        row_id: (at, old, new)
+        for row_id, at, (old, new) in zip(before + after, times, verdicts, strict=True)
     }
-    answer_rows(made, scored)
+    score_rows(made, scored)
+    made.after_ids = after
     return made
 
 
@@ -1296,15 +1315,22 @@ def test_answers_land_as_scores_per_side_and_day_and_a_split(tone, rescored):
 
 
 @pytest.mark.django_db
+def test_errors_and_results_still_running_carry_no_score(rescored):
+    last = rescored.after_ids[-1]
+    # The new version's result for the last session: first an error, then
+    # one still running; neither scores it.
+    scored_by(rescored, rescored.new_config_id, last, None, error=True)
+    running = scored_by(rescored, rescored.new_config_id, last, True)
+    EvalLogger.objects.filter(id=running.id).update(status="running")
+    assert rescore_results.read(rescored, "PASS_FAIL")["answered"] == 7
+
+
+@pytest.mark.django_db
 def test_a_rescore_is_done_when_its_run_is_or_every_row_is_answered(rescored):
-    InstantEvalAnswer.objects.create(
-        task_id=rescored.eval_task_id,
-        row=InstantEvalRow.objects.get(task_id=rescored.eval_task_id, row_id="a0003"),
-        config_id=rescored.new_config_id,
-        label="Failed",
-    )
+    last = rescored.after_ids[-1]
+    scored = scored_by(rescored, rescored.new_config_id, last, False)
     assert rescore_results.read(rescored, "PASS_FAIL")["status"] == COMPLETED
-    InstantEvalAnswer.objects.filter(row__row_id="a0003").delete()
+    EvalLogger.objects.filter(id=scored.id).delete()
     EvalTask.no_workspace_objects.filter(id=rescored.eval_task_id).update(
         status=EvalTaskStatus.COMPLETED
     )
@@ -1320,19 +1346,20 @@ def test_a_rescore_is_done_when_its_run_is_or_every_row_is_answered(rescored):
 
 
 @pytest.mark.parametrize(
-    "label, output, value",
+    "output_bool, output_float, output, value",
     [
-        ("Passed", "PASS_FAIL", 100.0),
-        ("fail", "PASS_FAIL", 0.0),
-        ("maybe", "PASS_FAIL", None),
-        ("__error__", "PASS_FAIL", None),
-        ("0.8", "SCORE", 80.0),
-        ("nan", "SCORE", None),
-        ("", "SCORE", None),
+        (True, None, "PASS_FAIL", 100.0),
+        (False, None, "PASS_FAIL", 0.0),
+        (None, 0.4, "PASS_FAIL", None),
+        (None, 0.8, "SCORE", 80.0),
+        (None, math.nan, "SCORE", None),
+        (True, None, "SCORE", None),
     ],
 )
-def test_an_answer_reads_as_the_series_reads_the_eval(label, output, value):
-    assert rescore_results.value_of(label, output) == value
+def test_a_result_reads_as_the_series_reads_the_eval(
+    output_bool, output_float, output, value
+):
+    assert rescore_results.value_of(output_bool, output_float, output) == value
 
 
 @pytest.mark.django_db

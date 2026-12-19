@@ -74,7 +74,7 @@ describe("The Checked strip's not-connected chips", () => {
     );
     // Other lanes keep their names.
     expect(chipOf("agent")).toHaveAccessibleName(
-      "Agent (Agent versions), Not connected",
+      "Agent versions, Not connected",
     );
   });
 

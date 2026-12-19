@@ -688,6 +688,34 @@ def test_a_factor_two_changes_could_move_or_one_that_barely_moved_is_unnamed():
     assert named(found)[decompose.COST_PER_TOKEN] == ("model:haiku", "model")
 
 
+@pytest.mark.django_db
+def test_the_verdict_of_changes_that_landed_together_saves_the_named_factors(
+    observe_project, monkeypatch
+):
+    from tracer.models.why import WhyExplanation
+    from tracer.services.why import explain, explanations
+
+    def overlap(*args, **kwargs):
+        return {"verdict": {"kind": explain.OVERLAP}, "waterfall": JOINT}
+
+    monkeypatch.setattr(explain, "explain", overlap)
+    explanation = WhyExplanation.no_workspace_objects.create(
+        project=observe_project,
+        organization_id=observe_project.organization_id,
+        workspace_id=observe_project.workspace_id,
+        request=explanations.request_for(
+            COST, "Cost", T0, T0 + timedelta(days=11), "day"
+        ),
+        result={"decompose": cost_split()},
+    )
+    explanations.decide(str(explanation.id))
+    explanation.refresh_from_db()
+    assert named(explanation.result["decompose"]) == {
+        decompose.TOKENS_PER_TRACE: ("prompt:v24", "prompt"),
+        decompose.COST_PER_TOKEN: ("model:haiku", "model"),
+    }
+
+
 def test_without_changes_that_landed_together_or_a_cost_split_nothing_is_named():
     one = [{"kind": "step", "event_id": "prompt:v24", "source": "prompt", "d": 1}]
     assert decompose.attribute_factors(cost_split(), one) is None

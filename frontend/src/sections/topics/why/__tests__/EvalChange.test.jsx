@@ -98,7 +98,7 @@ describe("An eval change's rubric diff", () => {
   it("draws What changed in the eval, with the rubric's lines", () => {
     render(
       <ThemeProvider theme={theme}>
-        <EvalChange result={measured()} />
+        <EvalChange explanation={{ result: measured() }} />
       </ThemeProvider>,
     );
     const block = screen.getByTestId("why-eval-diff");
@@ -118,7 +118,9 @@ describe("An eval change's rubric diff", () => {
   it("draws nothing when the eval change saved no rubric diff", () => {
     render(
       <ThemeProvider theme={theme}>
-        <EvalChange result={measured(toneV4({ rubric: undefined }))} />
+        <EvalChange
+          explanation={{ result: measured(toneV4({ rubric: undefined })) }}
+        />
       </ThemeProvider>,
     );
     expect(screen.queryByTestId("why-eval-change")).toBeNull();

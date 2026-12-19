@@ -2,9 +2,12 @@
 scored with the version before its change and the version after.
 
 It is read with the explanation, never saved into its snapshot: the run's
-answers land as they come, so the page sees them grow until the run is done.
-Two reads, bounded by the re-score's sample (``rescore.SAMPLE_PER_WINDOW``
-rows a side, one answer a row from each version).
+scores land as they come, so the page sees them grow until the run is done.
+Each score is read from the eval's own result, as the explanation's series
+reads the eval (``output_bool`` for a pass/fail eval, ``output_float`` for a
+score), not from the run's answer labels, which hold a choice. Two reads,
+bounded by the re-score's sample (``rescore.SAMPLE_PER_WINDOW`` rows a side,
+one result a row from each version).
 
 - ``scores``: each side's mean under each version, over the rows both
   versions answered, so the two read the same rows.
@@ -21,38 +24,70 @@ from __future__ import annotations
 import math
 from datetime import datetime
 
+from django.db import connection
+
 from tracer.models.eval_task import EvalTaskStatus
-from tracer.models.instant_eval import InstantEvalAnswer
+from tracer.models.instant_eval import InstantEvalRow
 from tracer.models.why import COMPLETED, FAILED, RUNNING, WhyRescore
 from tracer.services.why import lanes, rescore
 
 PASS_FAIL = "PASS_FAIL"
 SCORE = "SCORE"
-# The labels a pass/fail eval answers with, either way, in any case.
-PASS_LABELS = frozenset({"passed", "pass", "true", "yes", "1"})
-FAIL_LABELS = frozenset({"failed", "fail", "false", "no", "0"})
 UNNAMED = "Eval"
 
+# Each of the run's settled results for the two pinned copies, the newest
+# per row and copy, with the row id its unit names (as the run's rows do).
+# Errors, skips and results still running carry no score.
+_SCORES = """
+SELECT DISTINCT ON (row_id, config_id) row_id, config_id, output_bool, output_float
+FROM (
+  SELECT CASE l.target_type
+           WHEN 'session' THEN l.trace_session_id::text
+           WHEN 'trace' THEN l.trace_id::text
+           ELSE l.observation_span_id::text END AS row_id,
+         l.custom_eval_config_id AS config_id,
+         l.output_bool, l.output_float, l.updated_at
+  FROM tracer_eval_logger l
+  WHERE l.eval_task_id = %(task)s
+    AND l.custom_eval_config_id = ANY(%(configs)s::uuid[])
+    AND l.deleted = false
+    AND l.error = false
+    AND COALESCE(l.skipped_reason, '') = ''
+    AND l.status NOT IN ('pending', 'running')
+) s
+ORDER BY row_id, config_id, updated_at DESC
+"""
 
-def value_of(label, output) -> float | None:
-    """An answer as the explanation's series reads the eval: 100 for a pass
+
+def value_of(output_bool, output_float, output) -> float | None:
+    """A result as the explanation's series reads the eval: 100 for a pass
     and 0 for a fail, or a score in percent (a score of 0.8 is 80). None for
-    no answer (an error, a skip, a row still pending) or one it cannot read."""
-    text = str(label or "").strip()
-    if not text or text.startswith("__"):
-        return None
+    a result with no value of that kind."""
     if output == PASS_FAIL:
-        low = text.casefold()
-        if low in PASS_LABELS:
-            return 100.0
-        if low in FAIL_LABELS:
-            return 0.0
+        if output_bool is None:
+            return None
+        return 100.0 if output_bool else 0.0
+    if output_float is None:
         return None
-    try:
-        found = float(text)
-    except ValueError:
-        return None
+    found = float(output_float)
     return found * 100 if math.isfinite(found) else None
+
+
+def _scores(rescore_row: WhyRescore, output) -> list[tuple[str, str, float]]:
+    """``(row id, config id, value)`` for each settled result of the run's
+    two copies."""
+    configs = [str(rescore_row.old_config_id), str(rescore_row.new_config_id)]
+    with connection.cursor() as cur:
+        cur.execute(
+            _SCORES, {"task": str(rescore_row.eval_task_id), "configs": configs}
+        )
+        rows = cur.fetchall()
+    found = []
+    for row_id, config_id, output_bool, output_float in rows:
+        value = value_of(output_bool, output_float, output)
+        if value is not None:
+            found.append((str(row_id), str(config_id), value))
+    return found
 
 
 def _mean(values: list[float]) -> float | None:
@@ -99,17 +134,14 @@ def read(rescore_row: WhyRescore, output) -> dict:
     }
     found: dict[str, dict] = {}
     if rescore_row.eval_task_id and rescore_row.old_config_id:
-        answers = InstantEvalAnswer.objects.filter(
-            task_id=rescore_row.eval_task_id,
-            config_id__in=[rescore_row.old_config_id, rescore_row.new_config_id],
-        ).values_list("row__row_id", "row__time", "config_id", "label")
-        for row_id, at, config_id, label in answers:
-            copy = copies.get(str(config_id))
-            side = side_of.get(str(row_id))
-            value = value_of(label, output)
-            if copy is None or side is None or value is None:
+        rows_read = InstantEvalRow.objects.filter(task_id=rescore_row.eval_task_id)
+        times = dict(rows_read.values_list("row_id", "time"))
+        for row_id, config_id, value in _scores(rescore_row, output):
+            copy = copies.get(config_id)
+            side = side_of.get(row_id)
+            if copy is None or side is None:
                 continue
-            entry = found.setdefault(str(row_id), {"side": side, "at": at})
+            entry = found.setdefault(row_id, {"side": side, "at": times.get(row_id)})
             entry[copy] = value
     both = [e for e in found.values() if rescore.OLD in e and rescore.NEW in e]
     expected = sum(rows.values())
