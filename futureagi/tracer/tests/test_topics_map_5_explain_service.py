@@ -1052,8 +1052,8 @@ def test_a_failing_part_keeps_the_value_on_all_of_it(observe_project, explain):
 
 def test_repeated_summaries_still_fill_typical_and_edge_rows(observe_project, explain):
     """Summaries from one template read the same: the next dots that read
-    differently (another outcome or day) fill three typical rows and two
-    edge cases, and no two rows read alike."""
+    differently (another outcome's dot, another reason) fill three typical
+    rows and two edge cases, and no two rows read alike."""
     project = observe_project
     refund = topic(project, "Refund status")
     billing = topic(project, "Billing")
@@ -1108,12 +1108,18 @@ def test_repeated_summaries_still_fill_typical_and_edge_rows(observe_project, ex
     model = model_of(pts, clusters, total=430, story_key=None)
     result = explain({"model": model, "project": project}, {"cluster_id": R})
     typical, edges = result["typical"], result["edge_cases"]
-    assert len(typical) == 3
-    assert typical[0]["unit_id"] == "t15"
+    assert [row["unit_id"] for row in typical] == ["t15", "t14", "t16"]
+    assert {row["outcome"] for row in typical} == {
+        "resolved",
+        "escalated",
+        "unresolved",
+    }
     assert len(edges) == 2
-    assert all(e["unit_id"].startswith("e") and e["reason"] for e in edges)
-    reads = {(r["summary"], r["outcome"], r["day"]) for r in typical + edges}
-    assert len(reads) == 5
+    assert all(e["unit_id"].startswith("e") for e in edges)
+    assert {e["reason"] for e in edges} == {
+        "Sits nearer Billing",
+        "Far from the centre",
+    }
 
 
 # ─── A selection ─────────────────────────────────────────────────────────────

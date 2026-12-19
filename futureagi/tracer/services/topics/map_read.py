@@ -203,6 +203,15 @@ def _day(at: datetime) -> str:
     return f"{at:%b} {at.day}"
 
 
+def day_names(day0: datetime) -> list[str]:
+    """The map's 14 days (ISO dates). Each is the 24 hours from ``day0 + i``
+    and is named by the calendar day (UTC) that holds most of it, the day
+    its sessions started on: a day that runs from 20:00 is the next date's,
+    one that runs from 10:00 its own. Half and half keeps the first."""
+    middle = timedelta(hours=12) - timedelta(microseconds=1)
+    return [(day0 + timedelta(days=i) + middle).date().isoformat() for i in range(DAYS)]
+
+
 def _day_index(at, day0: datetime) -> int | None:
     if at is None:
         return None
@@ -1060,7 +1069,7 @@ def map_model(
     start, end = window
     day0 = end - timedelta(days=DAYS)
     this_start = end - timedelta(days=WEEK)
-    days = [(day0 + timedelta(days=i)).date().isoformat() for i in range(DAYS)]
+    days = day_names(day0)
     meta = _meta(project, lens, unit, days)
 
     layout = latest_layout(project, lens)
@@ -1122,6 +1131,12 @@ def _thin(model: dict, max_points: int) -> dict:
     this = {c["id"]: c["size"] for c in clusters if not c["flags"].get("merged")}
     last = {c["id"]: c["prev_size"] for c in clusters if not c["flags"].get("merged")}
     spp, q_this, q_last = plan_dots(this, last, max_points)
+    if sum(q_this.values()) + sum(q_last.values()) > max_points:
+        q_this, q_last = _cap_quotas(q_this, q_last, max_points)
+        # Capped past the last step, a dot stands for more than it says.
+        shown = sum(q_this.values())
+        if shown and sum(this.values()) > spp * shown:
+            spp = -(-sum(this.values()) // shown)
     kept: list[dict] = []
     taken: Counter = Counter()
     for point in model["points"]:
@@ -1149,6 +1164,36 @@ def _thin(model: dict, max_points: int) -> dict:
             for c in clusters
         ],
     }
+
+
+def _cap_quotas(
+    q_this: dict[str, int], q_last: dict[str, int], max_points: int
+) -> tuple[dict[str, int], dict[str, int]]:
+    """Quotas that fit in ``max_points`` even past the last dot size, where
+    every group's floor alone can add up to more (a tile asks for 100 dots
+    of a map with 30 groups). This week keeps one dot per group it has any
+    in; last week's dots go first. Within that, each group keeps its share."""
+    drawn = sum(q_this.values()) + sum(q_last.values())
+    if drawn <= max_points:
+        return q_this, q_last
+    keep_this = sum(1 for n in q_this.values() if n > 0)
+    room = max(max_points, keep_this)
+    this_total = sum(q_this.values())
+    # One dot per group first, then the rest of the room by each group's
+    # share of the dots past its first.
+    extra = min(this_total, room) - keep_this
+    spare = this_total - keep_this
+    capped_this = {
+        key: (1 + ((n - 1) * extra // spare if spare else 0) if n > 0 else 0)
+        for key, n in q_this.items()
+    }
+    last_room = max(0, room - sum(capped_this.values()))
+    last_total = sum(q_last.values())
+    capped_last = {
+        key: (n * last_room // last_total if last_total else 0)
+        for key, n in q_last.items()
+    }
+    return capped_this, capped_last
 
 
 def _focus(project, lens, model: dict, topic_id: str, this_start, end) -> dict:
@@ -1517,10 +1562,10 @@ def _aware(at):
 
 def since_label(at, day0: datetime, days: list[str] | None) -> str | None:
     """The day a group started, as the map names its days: each of the 14
-    days is the 24 hours from ``day0 + i`` and is named by the date it
-    starts on, so a group's "since" falls on the day of its first dots (and
-    of the Per day bar that first counts it). Outside the 14 days, the
-    calendar date."""
+    days is the 24 hours from ``day0 + i``, named by the date that holds
+    most of it (``day_names``), so a group's "since" falls on the day of its
+    first dots (and of the Per day bar that first counts it). Outside the 14
+    days, the calendar date."""
     at = _aware(at)
     if not isinstance(at, datetime):
         return None

@@ -422,8 +422,9 @@ describe("live conversation map", () => {
     );
   });
 
-  it("offers only Add as topic, Merge into and Ignore on a suggestion", () => {
-    view();
+  it("offers the three decisions, with Review under More actions", () => {
+    const onOpenTopic = vi.fn();
+    view({ onOpenTopic });
     fireEvent.click(
       screen.getByRole("button", { name: /Price match request, 1,180/ }),
     );
@@ -435,6 +436,16 @@ describe("live conversation map", () => {
     expect(
       within(panel).queryByRole("button", { name: "Open in Review" }),
     ).toBeNull();
+    fireEvent.click(
+      within(panel).getByRole("button", { name: "More actions" }),
+    );
+    fireEvent.click(screen.getByRole("menuitem", { name: "Open in Review" }));
+    // LiveMap opens Review focused on an emerging topic's review item.
+    expect(onOpenTopic).toHaveBeenCalledWith(
+      expect.objectContaining({
+        emerging: expect.objectContaining({ review_id: "r1" }),
+      }),
+    );
   });
 
   it("ignores a suggestion with an Undo that reopens it", async () => {

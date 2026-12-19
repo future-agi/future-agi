@@ -15,6 +15,11 @@ const EDGE = 4;
 const NAME_PX = 6.8;
 const COUNT_PX = 6.2;
 const HEIGHT = 18;
+// How far out a label moves from its halo: near first, then further for
+// a label that must show, then over the crowd on a leader.
+const NEAR_GAPS = [10, 26, 46, 70];
+const FAR_GAPS = [100, 140, 190];
+const LOOSE_GAPS = [26, 46, 70, 100, 140, 190];
 
 const near = (r, x, y) => {
   const dx = Math.max(r[0] - x, 0, x - r[2]);
@@ -88,9 +93,9 @@ export function placeLabels(candidates, obstacles, width, height, memo) {
       return gap < o.r * (lead ? 1 : 0.78);
     });
   };
-  // Out to the side, on a thin leader that crosses no other label.
-  const aside = (c, w, h, R, loose = false) => {
-    const gaps = loose ? [10, 26, 46, 70, 100, 140, 190] : [10, 26, 46, 70];
+  // Out to the side, on a thin leader that crosses no other label. A
+  // `loose` spot may sit over other groups' dots, so it always gets one.
+  const aside = (c, w, h, R, gaps = NEAR_GAPS, loose = false) => {
     for (const gap of gaps) {
       for (const angle of [-90, 0, 180, 90, -45, -135, 45, 135]) {
         const ux = Math.cos((angle * Math.PI) / 180);
@@ -111,7 +116,7 @@ export function placeLabels(candidates, obstacles, width, height, memo) {
           ty,
         ];
         if (placed.some((p) => segmentHits(line, p))) continue;
-        return { rect: spot, lead: gap > 10 ? line : null };
+        return { rect: spot, lead: loose || gap > 10 ? line : null };
       }
     }
     return null;
@@ -144,11 +149,13 @@ export function placeLabels(candidates, obstacles, width, height, memo) {
       }
     }
     if (!rect) {
-      // A label the map always shows (one of the biggest groups) moves out
-      // past the other groups' dots on a leader rather than going missing,
-      // so the labelled set never depends on the projection.
-      const found =
-        aside(c, w, h, R) || (c.keep ? aside(c, w, h, R, true) : null);
+      // A label the map always shows (one of the biggest groups) moves
+      // further out, then, with no clean spot left, over the crowd on a
+      // leader, rather than going missing: the labelled set never depends
+      // on the projection.
+      let found = aside(c, w, h, R);
+      if (!found && c.keep) found = aside(c, w, h, R, FAR_GAPS);
+      if (!found && c.keep) found = aside(c, w, h, R, LOOSE_GAPS, true);
       if (found) {
         rect = found.rect;
         lead = found.lead;

@@ -809,12 +809,13 @@ def _row(ctx: _Context, point: dict) -> dict:
     }
 
 
-def _seen_as(point: dict) -> tuple:
-    """What a member's row shows: its summary, outcome and day. Two dots
-    that agree on all three would read as the same row twice."""
+def _seen_as(point: dict, why: str | None = None) -> tuple:
+    """What a member's row shows: its summary, its outcome's dot and, for an
+    edge case, its reason (the day is only in its tooltip). Two dots that
+    agree on these would read as the same row twice."""
     outcome = point.get("outcome") if point.get("outcome") in OUTCOMES else "unclear"
     summary = str(point.get("summary") or "")[:SUMMARY_KEY_CHARS]
-    return summary, outcome, _day_of(point)
+    return summary, outcome, why
 
 
 def _quote_rows(ctx: _Context, quotes) -> list[dict]:
@@ -907,8 +908,8 @@ def _examples(
             break
         take(point)
     # Summaries written from one template repeat word for word: then the
-    # next nearest dots that still read differently (another outcome or
-    # day) fill the rows, rather than leaving one.
+    # next nearest dots that still read differently (another outcome) fill
+    # the rows, rather than leaving one.
     shown = {_seen_as(p) for p in typical}
     for _, _, point in core:
         if len(typical) >= TYPICAL_N:
@@ -1009,19 +1010,18 @@ def _examples(
         told.add(said)
         add_edge(index, point, closer, why)
     # When the summaries repeat, the next odd dots that still read
-    # differently fill the rows: another reason first, then another outcome
-    # or day.
+    # differently fill the rows: another reason first, then another outcome.
     shown = {_seen_as(p) for p in typical}
-    shown.update(_seen_as(candidates[i][4]) for i in taken)
+    shown.update(_seen_as(candidates[i][4], candidates[i][6]) for i in taken)
     for new_reason in (True, False):
         for index, (_, _, _, _, point, closer, why) in enumerate(candidates):
             if len(edge) >= EDGE_N:
                 break
-            if index in taken or _seen_as(point) in shown:
+            if index in taken or _seen_as(point, why) in shown:
                 continue
             if new_reason and any(row["reason"] == why for row in edge):
                 continue
-            shown.add(_seen_as(point))
+            shown.add(_seen_as(point, why))
             add_edge(index, point, closer, why)
 
     rows = [_row(ctx, p) for p in typical]

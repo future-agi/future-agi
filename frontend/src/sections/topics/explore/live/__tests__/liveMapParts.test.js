@@ -317,6 +317,8 @@ describe("labels and marks", () => {
     expect(dropped).toEqual([]);
     const [moved] = placeLabels([label(true)], crowd, 600, 400, new Map());
     expect(moved).toBeDefined();
+    // Over the crowd, a leader says whose label it is.
+    expect(moved.lead).toHaveLength(4);
     expect(moved.left).toBeGreaterThanOrEqual(4);
     expect(moved.left + moved.w).toBeLessThanOrEqual(596);
   });
