@@ -807,6 +807,10 @@ const CATEGORIES = [
   },
   { key: "attribute", label: "Attributes", icon: "solar:code-linear" },
 ];
+// How many catalog pages the designed All reads on its own to list the
+// evals, annotations and attributes its rail counts; later ones wait for a
+// scroll, as elsewhere.
+const ALL_FILL_MAX_PAGES = 10;
 // Added while the skillTraces flag is on (SKILL-TRACES §7.1).
 const SKILLS_CATEGORY = {
   key: "skills",
@@ -3337,6 +3341,57 @@ export function PropertyPicker({
     properties,
     propertyFilter,
     search,
+  ]);
+  // The designed All lists every category at once, its System fields from
+  // their own complete read. The catalog's first pages hold mostly System
+  // fields, so the evals, annotations and attributes the rail counts would
+  // wait for a scroll that reads more pages (the coding hub's All listed
+  // 37 of 41). While the pages read hold fewer of them than the counts,
+  // the next page is read, a bounded few.
+  const allFillPages = useRef(0);
+  const catalogRowsListed = properties.filter(
+    (property) =>
+      ["eval", "annotation", "attribute"].includes(property.category) &&
+      !property.catalogSearchFallback,
+  ).length;
+  const catalogRowsCounted =
+    catalogCategoryCountsExact && catalogCategoryCounts
+      ? (catalogCategoryCounts.eval_metric || 0) +
+        (catalogCategoryCounts.annotation_metric || 0) +
+        (catalogCategoryCounts.custom_attribute || 0)
+      : 0;
+  useEffect(() => {
+    if (!open) allFillPages.current = 0;
+  }, [open]);
+  useEffect(() => {
+    if (
+      !open ||
+      !designed ||
+      !currentCatalogActive ||
+      category !== "all" ||
+      trimmedSearch ||
+      !hasNextCatalogPage ||
+      isFetchingNextCatalogPage ||
+      catalogNextPageError ||
+      typeof loadNextCatalogPage !== "function" ||
+      catalogRowsListed >= catalogRowsCounted ||
+      allFillPages.current >= ALL_FILL_MAX_PAGES
+    )
+      return;
+    allFillPages.current += 1;
+    loadNextCatalogPage();
+  }, [
+    open,
+    designed,
+    currentCatalogActive,
+    category,
+    trimmedSearch,
+    hasNextCatalogPage,
+    isFetchingNextCatalogPage,
+    catalogNextPageError,
+    loadNextCatalogPage,
+    catalogRowsListed,
+    catalogRowsCounted,
   ]);
   // The designed rail's totals: the counts read with no search, kept while
   // a search narrows the list.

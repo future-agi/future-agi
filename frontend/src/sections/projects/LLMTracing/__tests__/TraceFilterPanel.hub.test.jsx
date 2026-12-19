@@ -197,6 +197,41 @@ describe("the Skills fields", () => {
   });
 });
 
+// The coding hub's All listed 37 of 41: its catalog's first page held only
+// System fields, so its evals and attributes waited for a scroll.
+describe("the designed All", () => {
+  it("reads the catalog pages that hold the evals it counts", async () => {
+    const system = Array.from({ length: 22 }, (_, i) => ({
+      name: `field_${i}`,
+      display_name: `Field ${i}`,
+      category: "system_metric",
+      source: "traces",
+      type: "string",
+      property_id: `system_attribute:traces:field_${i}`,
+    }));
+    const fetchNextPage = vi.fn();
+    propertyCatalogMock.mockImplementation(({ category = "" }) => ({
+      ...idle,
+      metrics: category === "system_metric" ? system : system.slice(0, 20),
+      categoryCounts: {
+        all: 23,
+        system_metric: 22,
+        eval_metric: 1,
+        annotation_metric: 0,
+        custom_attribute: 0,
+        custom_column: 0,
+      },
+      categoryCountsExact: true,
+      queryProvenance: "current_property_catalog",
+      hasNextPage: category !== "system_metric",
+      fetchNextPage,
+    }));
+    panel({ properties: undefined, designedPicker: true });
+    fireEvent.click(screen.getByRole("button", { name: "Property" }));
+    await waitFor(() => expect(fetchNextPage).toHaveBeenCalled());
+  });
+});
+
 // Stands in for a value list that remembers it was opened.
 function RemembersOpening({ propertyId }) {
   const [opened, setOpened] = React.useState(false);
