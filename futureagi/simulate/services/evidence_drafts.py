@@ -809,7 +809,10 @@ def start_drafting(
             ]
         )
     return start_next_batch(
-        str(locked.id), user=user, endpoint_base_url=endpoint_base_url
+        str(locked.id),
+        user=user,
+        endpoint_base_url=endpoint_base_url,
+        max_batches=1,
     )
 
 
@@ -854,8 +857,25 @@ def _stop_for_production_disabled(evidence_import_id) -> None:
     )
 
 
+def _schedule_next_batch_continuation(evidence_import_id: str) -> None:
+    """Schedule the background sweep to pick up remaining queued batches."""
+    from simulate.tasks.evidence_drafts import sweep_stale_evidence_drafts
+
+    try:
+        sweep_stale_evidence_drafts.delay()
+    except Exception:  # noqa: BLE001 - periodic sweep recovers stalled imports
+        logger.exception(
+            "evidence_next_batch_schedule_failed",
+            evidence_import=evidence_import_id,
+        )
+
+
 def start_next_batch(
-    evidence_import_id: str, *, user=None, endpoint_base_url: str | None = None
+    evidence_import_id: str,
+    *,
+    user=None,
+    endpoint_base_url: str | None = None,
+    max_batches: int | None = None,
 ) -> HostedHarnessConversation | None:
     """Start the import's next batch when none drafts and it is not stopped. Its
     sources are read first (outside any lock: a read takes seconds), then, under
@@ -878,6 +898,7 @@ def start_next_batch(
         schedule_conversation_runtime,
     )
 
+    batches_attempted = 0
     while True:
         evidence_import = (
             EvidenceImport.no_workspace_objects.filter(
@@ -965,7 +986,19 @@ def start_next_batch(
                 # No source records its starting state yet, so every case is held.
                 _block(ready, NO_STARTING_STATE)
                 ready = []
+            batches_attempted += 1
             if not ready:
+                if max_batches is not None and batches_attempted >= max_batches:
+                    if locked.cases.filter(
+                        status=EvidenceImportCase.Status.QUEUED
+                    ).exists():
+                        locked_id = str(locked.id)
+
+                        def _continue(target_id: str = locked_id) -> None:
+                            _schedule_next_batch_continuation(target_id)
+
+                        transaction.on_commit(_continue)
+                    return None
                 continue
             # Each batch is a builder turn the organization pays for. A refusal
             # stops drafting: its cases wait again, and the review says why.
