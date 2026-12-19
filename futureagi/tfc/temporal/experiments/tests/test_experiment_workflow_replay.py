@@ -25,14 +25,25 @@ from temporalio.exceptions import ApplicationError
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Replayer, UnsandboxedWorkflowRunner, Worker
 
+from tfc.temporal.agent_playground.types import (
+    ExecuteGraphInput as GraphInput,
+)
+from tfc.temporal.agent_playground.types import (
+    ExecuteGraphOutput,
+    OutputSinkConfig,
+)
 from tfc.temporal.experiments import workflows as wf
 from tfc.temporal.experiments.types import (
+    AnalyzeDependenciesInput,
     CheckStatusInput,
     CleanupRunningCellsInput,
+    CreateErrorAgentCellsInput,
     CreateErrorEvalCellsInput,
-    AnalyzeDependenciesInput,
     GetEvalTemplatesInput,
     MarkExperimentRunningInput,
+    PrepareAgentRowInput,
+    ProcessAgentWorkflowInput,
+    ProcessAgentWorkflowOutput,
     ProcessBatchEvalInput,
     ProcessPromptInput,
     ProcessPromptV2WorkflowInput,
@@ -46,6 +57,7 @@ from tfc.temporal.experiments.types import (
     RunEvaluationInput,
     RunExperimentInput,
     RunExperimentOutput,
+    SetupAgentInput,
     SetupExperimentInput,
     SetupPromptV2Input,
 )
@@ -56,6 +68,7 @@ TASK_QUEUE = "experiment-replay"
 ROW_BATCHING_MARKER = "experiment-row-batching-v1"
 CLEANUP_MARKER = "experiment-child-failure-cleanup-v1"
 NATIVE_ADMISSION_MARKER = "native-admission-ack-v1"
+AGENT_ROW_SETTLEMENT_MARKER = "agent-row-settlement-v1"
 FAILED_ROW = "row-1"
 V1_ROWS = ["r-0", "r-1", "r-2"]
 V2_ROWS = ["row-0", "row-1", "row-2", "row-3"]
@@ -1319,4 +1332,301 @@ async def test_rerun_cells_v2_plan_bound_new_history_runs_admission_and_replays(
     assert admission_call["admission_only"] is True
     assert _has_marker(history, NATIVE_ADMISSION_MARKER)
     replay = await _replay(wf.RerunCellsV2Workflow, history)
+    assert replay.replay_failure is None
+
+
+@workflow.defn(name="GraphExecutionWorkflow")
+class _SucceedingGraphChild:
+    """A graph child that completes normally."""
+
+    @workflow.run
+    async def run(self, input: GraphInput) -> ExecuteGraphOutput:
+        return ExecuteGraphOutput(
+            graph_execution_id=input.graph_execution_id,
+            status="SUCCESS",
+        )
+
+
+@workflow.defn(name="ProcessAgentWorkflow")
+class _AgentBeforeRowSettlement:
+    """ProcessAgentWorkflow's dev command sequence before row settlement.
+
+    Before agent row settlement, preparation returning non-READY returned
+    FAILED without scheduling create_error_agent_cells_activity, uncaught row
+    exceptions were swallowed by asyncio.gather(return_exceptions=True), and
+    only a non-SUCCESS graph result scheduled create_error_agent_cells_activity.
+    """
+
+    @workflow.run
+    async def run(self, input: ProcessAgentWorkflowInput) -> ProcessAgentWorkflowOutput:
+        setup = await _step(
+            "setup_agent_activity",
+            SetupAgentInput(
+                experiment_id=input.experiment_id,
+                dataset_id=input.dataset_id,
+                experiment_agent_config_id=input.experiment_agent_config_id,
+                rerun_row_ids=input.rerun_row_ids,
+                failed_only=input.failed_only,
+            ),
+            timeout=timedelta(minutes=5),
+            policy=wf.SETUP_RETRY_POLICY,
+        )
+        if wf.get_result_field(setup, "status") == "FAILED":
+            return ProcessAgentWorkflowOutput(
+                experiment_id=input.experiment_id,
+                experiment_agent_config_id=input.experiment_agent_config_id,
+                total_rows=0,
+                completed_rows=0,
+                failed_rows=0,
+                status="FAILED",
+            )
+
+        experiment_dataset_id = wf.get_result_field(setup, "experiment_dataset_id")
+        graph_version_id = wf.get_result_field(setup, "graph_version_id")
+        node_column_mapping = wf.get_result_field(setup, "node_column_mapping", {})
+        row_ids = wf.get_result_field(setup, "row_ids", [])
+        total_rows = len(row_ids)
+        if total_rows == 0:
+            return ProcessAgentWorkflowOutput(
+                experiment_id=input.experiment_id,
+                experiment_agent_config_id=input.experiment_agent_config_id,
+                total_rows=0,
+                completed_rows=0,
+                failed_rows=0,
+                status="COMPLETED",
+            )
+
+        completed_count = 0
+        failed_count = 0
+        batch_size = input.max_concurrent_rows
+        for batch_start in range(0, total_rows, batch_size):
+            batch_row_ids = row_ids[batch_start : batch_start + batch_size]
+            tasks = [
+                self._process_row(
+                    row_id=row_id,
+                    dataset_id=input.dataset_id,
+                    experiment_id=input.experiment_id,
+                    graph_version_id=graph_version_id,
+                    node_column_mapping=node_column_mapping,
+                    task_queue=input.task_queue,
+                    experiment_agent_config_id=input.experiment_agent_config_id,
+                )
+                for row_id in batch_row_ids
+            ]
+            batch_results = await asyncio.gather(*tasks, return_exceptions=True)
+            for result in batch_results:
+                if not isinstance(result, Exception) and result == "COMPLETED":
+                    completed_count += 1
+                else:
+                    failed_count += 1
+
+        for col_id in node_column_mapping.values():
+            await _step(
+                "check_column_status_activity",
+                CheckStatusInput(entity_type="column", entity_id=str(col_id)),
+                timeout=timedelta(minutes=5),
+                policy=wf.STATUS_CHECK_RETRY_POLICY,
+            )
+
+        if experiment_dataset_id:
+            await _step(
+                "check_experiment_dataset_status_activity",
+                CheckStatusInput(
+                    entity_type="experiment_dataset",
+                    entity_id=experiment_dataset_id,
+                ),
+                timeout=timedelta(minutes=5),
+                policy=wf.STATUS_CHECK_RETRY_POLICY,
+            )
+
+        return ProcessAgentWorkflowOutput(
+            experiment_id=input.experiment_id,
+            experiment_agent_config_id=input.experiment_agent_config_id,
+            total_rows=total_rows,
+            completed_rows=completed_count,
+            failed_rows=failed_count,
+            status="COMPLETED" if failed_count == 0 else "PARTIAL",
+        )
+
+    async def _process_row(
+        self,
+        *,
+        row_id: str,
+        dataset_id: str,
+        experiment_id: str,
+        graph_version_id: str,
+        node_column_mapping: dict[str, str],
+        task_queue: str,
+        experiment_agent_config_id: str,
+    ) -> str:
+        prep = await _step(
+            "prepare_agent_row_activity",
+            PrepareAgentRowInput(
+                row_id=row_id,
+                dataset_id=dataset_id,
+                experiment_id=experiment_id,
+                graph_version_id=graph_version_id,
+            ),
+            timeout=timedelta(minutes=5),
+            policy=wf.SETUP_RETRY_POLICY,
+        )
+        if wf.get_result_field(prep, "status") != "READY":
+            return "FAILED"
+
+        node_sink_overrides = {
+            node_id: [
+                OutputSinkConfig(
+                    name="cell",
+                    config={
+                        "dataset_id": dataset_id,
+                        "column_id": col_id,
+                        "row_id": row_id,
+                        "experiment_id": experiment_id,
+                    },
+                )
+            ]
+            for node_id, col_id in node_column_mapping.items()
+        }
+        graph_result = await workflow.execute_child_workflow(
+            "GraphExecutionWorkflow",
+            GraphInput(
+                graph_execution_id=wf.get_result_field(prep, "graph_execution_id"),
+                graph_version_id=graph_version_id,
+                input_payload=wf.get_result_field(prep, "input_payload"),
+                task_queue=task_queue,
+                node_sink_overrides=node_sink_overrides,
+            ),
+            id=(
+                f"graph-exec-{experiment_id[:8]}-{row_id[:8]}-"
+                f"{experiment_agent_config_id[:8]}"
+            ),
+            task_queue=task_queue,
+        )
+        if wf.get_result_field(graph_result, "status") != "SUCCESS":
+            await _step(
+                "create_error_agent_cells_activity",
+                CreateErrorAgentCellsInput(
+                    row_id=row_id,
+                    dataset_id=dataset_id,
+                    experiment_id=experiment_id,
+                    node_column_mapping=node_column_mapping,
+                    error_message=wf.get_result_field(
+                        graph_result, "error", "Agent execution failed"
+                    ),
+                ),
+                timeout=timedelta(minutes=2),
+                policy=wf.SETUP_RETRY_POLICY,
+            )
+            return "FAILED"
+        return "COMPLETED"
+
+
+def _agent_activities(*, prep_failure: str) -> list[Callable[..., Awaitable[Any]]]:
+    @activity.defn(name="prepare_agent_row_activity")
+    async def prepare_agent_row(arg: dict[str, Any]) -> dict[str, Any]:
+        row_id = arg["row_id"]
+        if row_id == "row-1":
+            if prep_failure == "raises":
+                raise ApplicationError("prep failed", non_retryable=True)
+            return {"status": "FAILED", "error": "prep failed"}
+        return {
+            "status": "READY",
+            "graph_execution_id": f"ge-{row_id}",
+            "input_payload": {"row": row_id},
+        }
+
+    return [
+        _reply("bind_experiment_run_activity", status="OK"),
+        _reply("persist_experiment_run_state_activity", status="OK"),
+        _reply(
+            "setup_agent_activity",
+            status="READY",
+            experiment_dataset_id="edt-agent-1",
+            graph_version_id="gv-1",
+            node_column_mapping={"node-1": "col-agent-1"},
+            terminal_column_ids=["col-agent-1"],
+            row_ids=["row-1", "row-2"],
+        ),
+        prepare_agent_row,
+        _reply(
+            "create_error_agent_cells_activity",
+            status="SUCCESS",
+            row_status="FAILED",
+        ),
+        _reply("check_column_status_activity", status="COMPLETED"),
+        _reply("check_experiment_dataset_status_activity", status="COMPLETED"),
+    ]
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+@pytest.mark.parametrize("prep_failure", ["non_ready", "raises"])
+async def test_agent_prep_failed_dev_history_replays(
+    temporal_test_server_options: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+    prep_failure: str,
+) -> None:
+    result, history, _last_run = await _record(
+        temporal_test_server_options,
+        _AgentBeforeRowSettlement,
+        ProcessAgentWorkflowInput(
+            experiment_id="exp-agent-dev",
+            dataset_id="ds-1",
+            experiment_agent_config_id="eac-1",
+            task_queue=TASK_QUEUE,
+        ),
+        activities=_agent_activities(prep_failure=prep_failure),
+        workflow_id=f"process-agent-dev-{prep_failure}",
+        children=(_SucceedingGraphChild,),
+    )
+
+    assert result.completed_rows == 1
+    assert result.failed_rows == 1
+    assert result.status == "PARTIAL"
+    assert "create_error_agent_cells_activity" not in _scheduled(history)
+    assert _markers(history) == []
+
+    replay = await _replay(wf.ProcessAgentWorkflow, history)
+    assert replay.replay_failure is None
+    with monkeypatch.context() as m:
+        m.setattr(
+            wf.workflow,
+            "patched",
+            lambda patch_id: patch_id == AGENT_ROW_SETTLEMENT_MARKER,
+        )
+        replay = await _replay(wf.ProcessAgentWorkflow, history)
+        assert replay.replay_failure is not None
+        assert "TMPRL1100" in str(replay.replay_failure)
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+@pytest.mark.parametrize("prep_failure", ["non_ready", "raises"])
+async def test_agent_new_history_settles_prep_failure_and_replays(
+    temporal_test_server_options: dict[str, str],
+    prep_failure: str,
+) -> None:
+    result, history, _last_run = await _record(
+        temporal_test_server_options,
+        wf.ProcessAgentWorkflow,
+        ProcessAgentWorkflowInput(
+            experiment_id="exp-agent-new",
+            dataset_id="ds-1",
+            experiment_agent_config_id="eac-1",
+            task_queue=TASK_QUEUE,
+        ),
+        activities=_agent_activities(prep_failure=prep_failure),
+        workflow_id=f"process-agent-new-{prep_failure}",
+        children=(_SucceedingGraphChild,),
+    )
+
+    assert result.completed_rows == 1
+    assert result.failed_rows == 1
+    assert result.status == "PARTIAL"
+    assert _scheduled(history).count("create_error_agent_cells_activity") == 1
+    (settled_call,) = _inputs(history, "create_error_agent_cells_activity")
+    assert settled_call["row_id"] == "row-1"
+    assert _has_marker(history, AGENT_ROW_SETTLEMENT_MARKER)
+
+    replay = await _replay(wf.ProcessAgentWorkflow, history)
     assert replay.replay_failure is None

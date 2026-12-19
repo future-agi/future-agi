@@ -319,6 +319,12 @@ _CHILD_FAILURE_CLEANUP_PATCH = "experiment-child-failure-cleanup-v1"
 # histories can already carry plan_id in input.native_runs, so replaying
 # them without this marker preserves their recorded command sequence.
 _NATIVE_ADMISSION_ACK_PATCH = "native-admission-ack-v1"
+# ProcessAgentWorkflow now settles preparation failures and exceptions via
+# create_error_agent_cells_activity and fails the batch if settlement does not
+# finish. Pre-patch dev histories do not schedule that activity on preparation
+# failures or raise on uncaught row exceptions, so replaying them without this
+# marker preserves their recorded command sequence.
+_AGENT_ROW_SETTLEMENT_PATCH = "agent-row-settlement-v1"
 
 
 def _should_continue_as_new(batches: int, threshold: int | None) -> bool:
@@ -1635,6 +1641,12 @@ class ProcessAgentWorkflow(ControlledRun):
         if not terminal_column_ids and node_column_mapping:
             terminal_column_ids = [list(node_column_mapping.values())[-1]]
 
+        use_row_settlement = (
+            workflow.patched(_AGENT_ROW_SETTLEMENT_PATCH)
+            if workflow.in_workflow()
+            else True
+        )
+
         for batch_start in range(0, total_rows, batch_size):
             await self.control_checkpoint(eval_handles)
             batch_end = min(batch_start + batch_size, total_rows)
@@ -1652,17 +1664,19 @@ class ProcessAgentWorkflow(ControlledRun):
                         task_queue=input.task_queue,
                         experiment_agent_config_id=input.experiment_agent_config_id,
                         native_context=input.native_context,
+                        use_row_settlement=use_row_settlement,
                     )
                 )
 
             batch_results = await asyncio.gather(*agent_tasks, return_exceptions=True)
-            # Ordinary execution failures return only after output settlement.
-            # Remaining exceptions are persistence/authorization failures.
-            for result in batch_results:
-                if isinstance(result, BaseException):
-                    raise RuntimeError(
-                        "Agent output settlement did not finish"
-                    ) from result
+            if use_row_settlement:
+                # Ordinary execution failures return only after output settlement.
+                # Remaining exceptions are persistence/authorization failures.
+                for result in batch_results:
+                    if isinstance(result, BaseException):
+                        raise RuntimeError(
+                            "Agent output settlement did not finish"
+                        ) from result
 
             # Schedule evals for each row:
             # - Completed rows: run eval normally against each terminal column
@@ -1756,6 +1770,8 @@ class ProcessAgentWorkflow(ControlledRun):
         task_queue: str = "tasks_l",
         experiment_agent_config_id: str = "",
         native_context: dict | None = None,
+        *,
+        legacy_graph_failure_only: bool = False,
     ) -> str:
         """Prepare and execute graph for a single row. Returns 'COMPLETED' or 'FAILED'."""
 
@@ -1829,11 +1845,26 @@ class ProcessAgentWorkflow(ControlledRun):
             task_queue=task_queue,
         )
 
-        return (
-            "COMPLETED"
-            if get_result_field(graph_result, "status") == "SUCCESS"
-            else "FAILED"
-        )
+        graph_status = get_result_field(graph_result, "status")
+        if graph_status != "SUCCESS":
+            if legacy_graph_failure_only:
+                # Write error cells for agent output columns still in RUNNING state
+                await workflow.execute_activity(
+                    "create_error_agent_cells_activity",
+                    CreateErrorAgentCellsInput(
+                        row_id=row_id,
+                        dataset_id=dataset_id,
+                        experiment_id=experiment_id,
+                        node_column_mapping=node_column_mapping,
+                        error_message=get_result_field(
+                            graph_result, "error", "Agent execution failed"
+                        ),
+                    ),
+                    start_to_close_timeout=timedelta(minutes=2),
+                    retry_policy=SETUP_RETRY_POLICY,
+                )
+            return "FAILED"
+        return "COMPLETED"
 
     async def _process_agent_for_row(
         self,
@@ -1846,12 +1877,31 @@ class ProcessAgentWorkflow(ControlledRun):
         task_queue="tasks_l",
         experiment_agent_config_id="",
         native_context=None,
+        use_row_settlement=None,
     ):
         """Preparation and child transport refusals share output settlement.
 
         Cancellation is a BaseException and is not converted into failure here.
         Stop retains ownership of its markers and cleanup.
         """
+        if use_row_settlement is None:
+            use_row_settlement = (
+                workflow.patched(_AGENT_ROW_SETTLEMENT_PATCH)
+                if workflow.in_workflow()
+                else True
+            )
+        if not use_row_settlement:
+            return await self._execute_agent_for_row(
+                row_id=row_id,
+                dataset_id=dataset_id,
+                experiment_id=experiment_id,
+                graph_version_id=graph_version_id,
+                node_column_mapping=node_column_mapping,
+                task_queue=task_queue,
+                experiment_agent_config_id=experiment_agent_config_id,
+                native_context=native_context,
+                legacy_graph_failure_only=True,
+            )
         try:
             result = await self._execute_agent_for_row(
                 row_id=row_id,
