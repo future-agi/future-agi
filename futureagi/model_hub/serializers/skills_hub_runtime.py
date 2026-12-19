@@ -248,6 +248,9 @@ class RuntimeComparisonResult(_RuntimeFields):
     totals_note = serializers.CharField()
     # The settled outcome the scheduled job recorded for this move, if any.
     consequence = serializers.DictField(allow_null=True, required=False)
+    # Skill moves only: which other skills loaded in the same traces. Null for a
+    # context; absent from older backends.
+    attribution = serializers.DictField(allow_null=True, required=False)
 
 
 class LatestLoadQuery(serializers.Serializer):
