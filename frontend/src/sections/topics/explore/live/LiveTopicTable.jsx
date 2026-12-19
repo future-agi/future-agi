@@ -17,7 +17,11 @@ import {
   formatCount,
   formatPercent,
 } from "src/sections/projects/Insights/insightsFormat";
-import { refOpens, seeWhyTip } from "src/sections/topics/why/whyEntry";
+import {
+  filteredWhyTip,
+  refOpens,
+  seeWhyTip,
+} from "src/sections/topics/why/whyEntry";
 import OutcomeBar from "../OutcomeBars";
 import TopicRowMenu, { ROW_MENU_CLASS } from "../TopicRowMenu";
 import TopicTrend from "../TopicTrend";
@@ -105,13 +109,14 @@ export default function LiveTopicTable({
     { key: null, label: "Trend", align: "right" },
   ];
   // A change chip opens its explanation, as on the bars, where one is saved
-  // or a change fits by timing.
+  // or a change fits by timing. Under filters a saved one opens unfiltered,
+  // and its tooltip says so.
   const whyOf = (topic) =>
     handoffs.whyOn && refOpens(topic.why)
       ? {
           onWhy: () => handoffs.explain(topic),
           whyTip: handoffs.filtered
-            ? `Explain this change for the filtered ${units}`
+            ? filteredWhyTip(topic.why, units)
             : seeWhyTip(topic.why),
         }
       : {};

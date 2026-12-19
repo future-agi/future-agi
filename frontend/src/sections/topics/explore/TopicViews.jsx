@@ -16,7 +16,11 @@ import {
   formatCount,
   formatPercent,
 } from "src/sections/projects/Insights/insightsFormat";
-import { refOpens, seeWhyTip } from "src/sections/topics/why/whyEntry";
+import {
+  filteredWhyTip,
+  refOpens,
+  seeWhyTip,
+} from "src/sections/topics/why/whyEntry";
 import OutcomeBar, { OutcomeLegend } from "./OutcomeBars";
 import LiveTopicTable from "./live/LiveTopicTable";
 import LiveTimeGrid from "./live/LiveTimeGrid";
@@ -454,14 +458,15 @@ function TopicGrid({
               ...(sorting ? ["sorting"] : []),
             ]);
             // The chip opens the explainer where a change is explained or
-            // fits by timing; with filters on it explains the filtered
-            // units, so it names no cause found for all of them.
+            // fits by timing. With filters on, a saved explanation opens
+            // unfiltered and says so; with none saved it explains the
+            // filtered units.
             const why =
               live && handoffs.whyOn && refOpens(topic.why)
                 ? {
                     onWhy: () => handoffs.explain(topic),
                     whyTip: handoffs.filtered
-                      ? `Explain this change for the filtered ${model.unit_label?.many || "sessions"}`
+                      ? filteredWhyTip(topic.why, model.unit_label?.many)
                       : seeWhyTip(topic.why),
                   }
                 : {};
