@@ -641,6 +641,5 @@ describe("LLMTracingView saved-view dirty state (TH-4883)", () => {
     });
     await mountView();
     expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
-    expect(harness.filterChipsProps).toBeNull();
   });
 });

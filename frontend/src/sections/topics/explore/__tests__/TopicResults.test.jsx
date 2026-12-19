@@ -244,11 +244,16 @@ describe("live topics table", () => {
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
       "Wants to cancel · 7% of all Sessions",
     );
-    fireEvent.mouseLeave(screen.getByTestId("topic-row-name"));
+  });
+
+  it("shows a row's full count in the design-system tooltip", async () => {
+    renderTable({ source: "live" }, [
+      row("cancel", "Cancel subscription", 7200, 0.29, 0.29),
+    ]);
     fireEvent.mouseOver(screen.getByTestId("topic-row-count"));
-    expect(
-      await screen.findByRole("tooltip", { name: "7,200 Sessions" }),
-    ).toBeInTheDocument();
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "7,200 Sessions",
+    );
   });
 
   it("draws Over time as small charts, the changed ones first", () => {
