@@ -558,14 +558,14 @@ def tool_step_at(timeline) -> datetime:
 def tool_call_ms(project_key: str, index: int, at: datetime, step_at) -> int:
     """How long one unit's refund tool call took, from a hash of its place:
     most calls well under the slowest 1 in 20, which is ``TOOL_P95``'s
-    before ``step_at`` and after it, and the slowest up to three times
-    that."""
+    before ``step_at`` and after it, and the slowest up to 1.6 times that
+    (a gentle tail, so a read of the 95th percentile lands near it)."""
     p95 = TOOL_P95[1] if at >= step_at else TOOL_P95[0]
     u = draw(project_key, index, "tool-ms")
     if u < 0.95:
         share = 0.25 + 0.75 * (u / 0.95) ** 2
     else:
-        share = 1.0 + 2.0 * (u - 0.95) / 0.05
+        share = 1.0 + 0.6 * (u - 0.95) / 0.05
     return round(p95 * share)
 
 
