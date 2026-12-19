@@ -212,6 +212,81 @@ class CredentialValidationTests(unittest.TestCase):
         ):
             self.assertNotIn(reserved, merged)
 
+    def test_client_steering_names_refused_and_tool_credentials_allowed(self):
+        for name in (
+            "GIT_SSH_COMMAND",
+            "git_config_global",
+            "GIT_ASKPASS",
+            "SSH_ASKPASS",
+            "ssh_auth_sock",
+            "DOCKER_CONFIG",
+            "COMPOSE_FILE",
+            "BUILDKIT_PROGRESS",
+            "BUILDX_BUILDER",
+            "DYLD_INSERT_LIBRARIES",
+            "CLAUDE_CODE_USE_VERTEX",
+            "CLAUDE_CONFIG_DIR",
+            "XDG_CONFIG_HOME",
+            "PYTHONSTARTUP",
+            "PYTHONINSPECT",
+            "PYTHONWARNINGS",
+            "PYTHONUSERBASE",
+            "PYTHONBREAKPOINT",
+            "PYTHONPLATLIBDIR",
+            "NODE_PATH",
+            "NODE_REPL_EXTERNAL_MODULE",
+            "NODE_TLS_REJECT_UNAUTHORIZED",
+            "OPENSSL_CONF",
+            "OPENSSL_ENGINES",
+            "OPENSSL_MODULES",
+            "SSLKEYLOGFILE",
+            "GODEBUG",
+            "GLIBC_TUNABLES",
+            "GCONV_PATH",
+            "HOSTALIASES",
+            "LOCALDOMAIN",
+            "LOCPATH",
+            "NLSPATH",
+            "RES_OPTIONS",
+            "ENV",
+            "BROWSER",
+            "PERL5OPT",
+            "PERL5LIB",
+            "RUBYOPT",
+            "RUBYLIB",
+        ):
+            with self.subTest(reserved=name):
+                self.assertTrue(is_reserved_environment_name(name))
+                self.assertTrue(check_variable_values({name: "value"}))
+                self.assertTrue(check_credential_values({name: "value"}))
+
+        for name in (
+            "GIT_TOKEN",
+            "GIT_USERNAME",
+            "GIT_PASSWORD",
+            "GIT_USER",
+            "GIT_PRIVATE_KEY",
+            "SSH_PRIVATE_KEY",
+            "SSH_TOKEN",
+            "DOCKER_PASSWORD",
+            "DOCKER_USERNAME",
+            "DOCKER_TOKEN",
+            "HTTP_PROXY",
+            "HTTPS_PROXY",
+            "NO_PROXY",
+            "REQUESTS_CA_BUNDLE",
+            "CURL_CA_BUNDLE",
+            "SSL_CERT_FILE",
+            "SSL_CERT_DIR",
+            "NODE_EXTRA_CA_CERTS",
+            "LANG",
+            "LC_ALL",
+        ):
+            with self.subTest(allowed=name):
+                self.assertFalse(is_reserved_environment_name(name))
+                self.assertEqual(check_variable_values({name: "value"}), [])
+                self.assertEqual(check_credential_values({name: "value"}), [])
+
 
 if __name__ == "__main__":
     unittest.main()

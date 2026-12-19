@@ -26,16 +26,63 @@ RUNNER_RESERVED_ENVIRONMENT = frozenset(
 RUNTIME_STEERING_ENVIRONMENT = frozenset(
     {
         "BASH_ENV",
+        "BROWSER",
+        "CLAUDE_CONFIG_DIR",
+        "ENV",
+        "GCONV_PATH",
+        "GLIBC_TUNABLES",
+        "GODEBUG",
+        "HOSTALIASES",
+        "LOCALDOMAIN",
+        "LOCPATH",
+        "NLSPATH",
         "NODE_OPTIONS",
+        "NODE_PATH",
+        "NODE_REPL_EXTERNAL_MODULE",
+        "NODE_TLS_REJECT_UNAUTHORIZED",
+        "OPENSSL_CONF",
+        "OPENSSL_ENGINES",
+        "OPENSSL_MODULES",
+        "PERL5LIB",
+        "PERL5OPT",
         "PWD",
+        "PYTHONBREAKPOINT",
         "PYTHONHOME",
+        "PYTHONINSPECT",
+        "PYTHONPLATLIBDIR",
+        "PYTHONSTARTUP",
+        "PYTHONUSERBASE",
+        "PYTHONWARNINGS",
+        "RES_OPTIONS",
+        "RUBYLIB",
+        "RUBYOPT",
         "SHELL",
+        "SSLKEYLOGFILE",
         "TMPDIR",
         "USER",
         "VIRTUAL_ENV",
     }
 )
-RUNTIME_STEERING_ENVIRONMENT_PREFIXES = ("LD_",)
+RUNTIME_STEERING_ENVIRONMENT_PREFIXES = (
+    "BUILDKIT_",
+    "BUILDX_",
+    "CLAUDE_CODE_",
+    "COMPOSE_",
+    "DOCKER_",
+    "DYLD_",
+    "GIT_",
+    "LD_",
+    "SSH_",
+    "XDG_",
+)
+TOOL_CREDENTIAL_PREFIXES = ("DOCKER_", "GIT_", "SSH_")
+TOOL_CREDENTIAL_SUFFIXES = (
+    "_PASSWORD",
+    "_PRIVATE_KEY",
+    "_TOKEN",
+    "_USER",
+    "_USERNAME",
+)
 PLATFORM_MANAGED_ENVIRONMENT_PREFIXES = ("SIMULATOR_", "ALK_")
 MAX_AGENT_ENV_NAMES = 200
 MAX_ENV_CHOICES = 8
@@ -131,14 +178,23 @@ def is_sensitive_environment_name(name: object) -> bool:
     return False
 
 
+def is_tool_credential_name(name: str) -> bool:
+    """True for customer credentials under GIT_*, SSH_*, or DOCKER_* prefixes."""
+    key = str(name).strip().upper()
+    return key.startswith(TOOL_CREDENTIAL_PREFIXES) and key.endswith(
+        TOOL_CREDENTIAL_SUFFIXES
+    )
+
+
 def is_runner_reserved_environment(name: str) -> bool:
     """True for runner-owned, runtime-steering, or ALK_* env names, case-insensitively."""
     key = str(name).strip().upper()
-    return (
-        key in RUNNER_RESERVED_ENVIRONMENT
-        or key in RUNTIME_STEERING_ENVIRONMENT
-        or key.startswith("ALK_")
-        or key.startswith(RUNTIME_STEERING_ENVIRONMENT_PREFIXES)
+    if key in RUNNER_RESERVED_ENVIRONMENT or key.startswith("ALK_"):
+        return True
+    if is_tool_credential_name(key):
+        return False
+    return key in RUNTIME_STEERING_ENVIRONMENT or key.startswith(
+        RUNTIME_STEERING_ENVIRONMENT_PREFIXES
     )
 
 
