@@ -226,6 +226,7 @@ class MeasureTests(unittest.TestCase):
             here = Path(directory)
             target = here / "times.json"
             target.write_bytes(old)
+            target.chmod(0o640)
             good = here / "good.log"
             good.write_text(
                 log(
@@ -277,6 +278,8 @@ class MeasureTests(unittest.TestCase):
                 {"test_update_one": 0.0, "test_update_two": 3.0},
             )
             self.assertTrue(target.read_text(encoding="utf-8").endswith("\n"))
+            # The new file keeps the old file's permissions.
+            self.assertEqual(target.stat().st_mode & 0o777, 0o640)
             # No temporary file is left beside it.
             self.assertEqual(sorted(p.name for p in here.iterdir()), before)
 

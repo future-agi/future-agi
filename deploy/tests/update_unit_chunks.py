@@ -15,23 +15,31 @@ unbalances the chunks and one leg runs past the job's time limit. Refresh them
 from the logs of finished unit legs (each Update CI run has six or eight):
 
   gh run view <run> --job <job> --log > leg.log      # once per leg, Python 3.9
-  python deploy/tests/update_unit_chunks.py --measure leg1.log leg2.log ...
+  python deploy/tests/update_unit_chunks.py --measure \\
+      --output deploy/tests/update_unit_durations.json leg1.log leg2.log ...
 
---measure prints, as JSON, the mean seconds each module took across the logs
-(the gap between two finished tests is charged to the later test's module; the
-first one is charged from the "Chunk K/N" line). It prints nothing and exits
-non-zero when no log is given, a log cannot be read, a log holds no
+--measure computes the mean seconds each module took across the logs (the gap
+between two finished tests is charged to the later test's module; the first one
+is charged from the "Chunk K/N" line). It fails, with a reason on stderr and a
+non-zero exit, when no log is given, a log cannot be read, a log holds no
 test_update_* result (the wrong job, a truncated log), or a time goes backwards
-(a log of several jobs): redirecting its output over the times file is then
-safe.
+(a log of several jobs).
+
+Always write the times with --output PATH. It writes a temporary file beside
+PATH and renames it over PATH only once every log has been read, so a failure
+leaves the old file untouched. Do not use a shell redirect onto the times file:
+the shell empties the file before this script runs, so a failing run still
+empties it. Without --output the JSON goes to stdout (to look at it only).
 """
 
 from __future__ import annotations
 
 import json
 import math
+import os
 import re
 import sys
+import tempfile
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -124,25 +132,51 @@ def measure(logs: list[str]) -> dict[str, float]:
     return {name: round(sum(v) / len(v), 1) for name, v in sorted(seen.items())}
 
 
+def write_replacing(path: Path, text: str) -> None:
+    """Write text to path through a temporary file beside it, then rename over it."""
+    handle, name = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".", suffix=".tmp")
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8") as stream:
+            stream.write(text)
+        # mkstemp makes the file private (0600); keep the old file's mode.
+        os.chmod(name, path.stat().st_mode & 0o777 if path.exists() else 0o644)
+        os.replace(name, path)
+    except BaseException:
+        if os.path.exists(name):
+            os.unlink(name)
+        raise
+
+
 def main(argv: list[str]) -> int:
     usage = (
         "usage: update_unit_chunks.py K/N (1 <= K <= N)\n"
-        "       update_unit_chunks.py --measure LOG [LOG ...]"
+        "       update_unit_chunks.py --measure [--output PATH] LOG [LOG ...]"
     )
     if argv[:1] == ["--measure"]:
-        if len(argv) < 2:
+        rest = argv[1:]
+        output = None
+        if "--output" in rest:
+            at = rest.index("--output")
+            if at + 1 >= len(rest):
+                print(f"--output needs a path\n{usage}", file=sys.stderr)
+                return 2
+            output = Path(rest[at + 1])
+            rest = rest[:at] + rest[at + 2 :]
+        if not rest:
             print(f"--measure needs at least one log file\n{usage}", file=sys.stderr)
             return 2
         try:
             logs = [
-                Path(path).read_text(encoding="utf-8", errors="replace")
-                for path in argv[1:]
+                Path(path).read_text(encoding="utf-8", errors="replace") for path in rest
             ]
-            times = measure(logs)
+            text = json.dumps(measure(logs), indent=2) + "\n"
+            if output is None:
+                sys.stdout.write(text)
+            else:
+                write_replacing(output, text)
         except (OSError, ValueError) as error:
             print(f"error: {error}", file=sys.stderr)
             return 1
-        print(json.dumps(times, indent=2))
         return 0
     match = re.fullmatch(r"([1-9][0-9]*)/([1-9][0-9]*)", argv[0] if len(argv) == 1 else "")
     if not match or int(match.group(1)) > int(match.group(2)):
