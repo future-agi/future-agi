@@ -655,6 +655,58 @@ def reward(
     return REWARDS.get(status), None
 
 
+def receipt_reward(
+    receipt: Any,
+    *,
+    call_metadata: Mapping[str, Any] | None = None,
+) -> tuple[float | None, str | None]:
+    """Score a sealed receipt using the same graded outcome as run results.
+
+    Unmeasured or proof-withheld trials earn no reward (``no_score`` /
+    ``inconclusive``); agent-domain errored trials earn ``0.0``; platform-domain
+    errored trials remain ungraded (``None``).
+    """
+    from simulate.services.hosted_harness_ingestion import (
+        graded_call_receipt,
+        receipt_outcome_status,
+    )
+
+    raw_body = getattr(receipt, "body", None) or {}
+    graded_body = (
+        graded_call_receipt(call_metadata)
+        if isinstance(call_metadata, Mapping)
+        and isinstance(call_metadata.get("hosted_harness_receipt"), Mapping)
+        else raw_body
+    )
+    if not isinstance(graded_body, Mapping):
+        graded_body = raw_body
+    call = graded_body.get("call") if isinstance(graded_body, Mapping) else None
+    call = call if isinstance(call, Mapping) else {}
+    failure = graded_body.get("failure") if isinstance(graded_body, Mapping) else None
+    failure = failure if isinstance(failure, Mapping) else {}
+
+    policy_calls = call.get("policy_calls")
+    reward_definition = call.get("reward_definition")
+    if (
+        reward_definition is not None
+        and reward_definition not in KNOWN_REWARD_DEFINITIONS
+    ):
+        return None, REWARD_DEFINITION_MISMATCH
+
+    outcome = (
+        receipt_outcome_status(dict(graded_body))
+        if isinstance(graded_body, Mapping) and "status" in graded_body
+        else str(getattr(receipt, "status", "") or "")
+    )
+    if outcome in ("no_score", "inconclusive"):
+        return None, outcome
+    if outcome == "errored" and failure.get("domain") == "agent":
+        if not policy_calls:
+            return None, POLICY_NOT_CALLED
+        return 0.0, None
+    return reward(outcome, policy_calls, reward_definition)
+
+
 def _provenance(run: HostedHarnessJob, task: str) -> dict[str, Any]:
     """What was scored: the locked environment and suite versions, by content hash."""
     lock = _locked(run)
@@ -742,7 +794,10 @@ def _episode(
     )
     policy_calls = call.get("policy_calls")
     reward_definition = call.get("reward_definition")
-    value, code = reward(receipt.status, policy_calls, reward_definition)
+    call_metadata = getattr(
+        getattr(execution, "call_execution", None), "call_metadata", None
+    )
+    value, code = receipt_reward(receipt, call_metadata=call_metadata)
     episode.update(
         attempt_number=attempt_number,
         attempt_id=attempt_id,
@@ -1282,11 +1337,12 @@ def _attempt_status(
 
     receipt = getattr(execution, "receipt", None)
     value = None
+    code = None
     if receipt is not None:
-        call = (receipt.body or {}).get("call") or {}
-        value, _ = reward(
-            receipt.status, call.get("policy_calls"), call.get("reward_definition")
+        call_metadata = getattr(
+            getattr(execution, "call_execution", None), "call_metadata", None
         )
+        value, code = receipt_reward(receipt, call_metadata=call_metadata)
     if value is not None:
         return "complete", value, None
     # A cancelled run's unfinished episodes also get a receipt with no reward: the cancel,
@@ -1297,7 +1353,9 @@ def _attempt_status(
     ):
         return "cancelled", None, (run.cancel_reason or run.state)
     if receipt is not None:
-        return "grading_error", None, None
+        if code in ("no_score", "inconclusive"):
+            return code, None, code
+        return "grading_error", None, code
     if run.state in TERMINAL_JOB_STATES:
         return "cancelled", None, (run.cancel_reason or run.state)
     return "running", None, None
@@ -1328,7 +1386,7 @@ def attempt_rows(
             Prefetch(
                 "scenario_executions",
                 queryset=HostedHarnessExecution.no_workspace_objects.select_related(
-                    "source_scenario", "receipt"
+                    "source_scenario", "receipt", "call_execution"
                 ).order_by("source_scenario__scenario_key", "trial_index"),
             )
         )

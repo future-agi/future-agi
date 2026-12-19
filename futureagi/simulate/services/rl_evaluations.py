@@ -826,7 +826,7 @@ def _hosted_counts(evaluation: RlEvaluation) -> Counts:
     live = run.state not in TERMINAL_JOB_STATES
     played: set[str] = set()
     for execution in run.scenario_executions.select_related(
-        "source_scenario", "receipt"
+        "source_scenario", "receipt", "call_execution"
     ):
         task_key = execution.source_scenario.scenario_key
         played.add(task_key)
@@ -842,16 +842,16 @@ def _hosted_counts(evaluation: RlEvaluation) -> Counts:
                 )
             continue
         body = receipt.body or {}
-        call = body.get("call") or {}
         failure = body.get("failure") or {}
         if failure.get("domain") in PLATFORM_FAILURE_DOMAINS:
             if not live:
                 counts.add(None, "sandbox_failed", task_key=task_key)
             # While live, the platform lost this attempt and the run will play it again.
             continue
-        value, code = rl_runs.reward(
-            receipt.status, call.get("policy_calls"), call.get("reward_definition")
+        call_metadata = getattr(
+            getattr(execution, "call_execution", None), "call_metadata", None
         )
+        value, code = rl_runs.receipt_reward(receipt, call_metadata=call_metadata)
         counts.add(value, code, task_key=task_key)
     if played or not live:
         left_out = max(0, evaluation.test_tasks - len(played)) * evaluation.trials
