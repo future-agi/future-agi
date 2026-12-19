@@ -535,6 +535,113 @@ class TestHostedHarnessStageOutputRegistrationGate:
         ]
         assert "SECRET-BUNDLE-PROMPT-501" in raw_after
 
+    def test_persist_bundle_stage_outputs_overwrites_draft_rows_without_duplicating(
+        self, organization, workspace, tmp_path, settings
+    ):
+        """Verified bundle stage outputs replace earlier draft rows in place."""
+        settings.ALK_HOSTED_BUNDLE_DIR = str(tmp_path)
+        job = _create_job(
+            organization,
+            workspace,
+            "stage-gate-bundle-overwrite",
+            scenario_count=1,
+        )
+        HostedHarnessStageOutput.no_workspace_objects.bulk_create(
+            [
+                HostedHarnessStageOutput(
+                    job=job,
+                    title="Environment",
+                    summary="draft",
+                    kind="environment",
+                    data={
+                        "runtime": {"kind": "compose"},
+                        "services": [],
+                        "readiness": [],
+                        "configuration_names": [],
+                        "capabilities": {},
+                    },
+                ),
+                HostedHarnessStageOutput(
+                    job=job,
+                    title="Contract",
+                    summary="draft contract",
+                    kind="contract",
+                    data={"one_liner": "draft contract"},
+                ),
+                HostedHarnessStageOutput(
+                    job=job,
+                    title="Scenarios",
+                    summary="0 draft scenarios",
+                    kind="scenarios",
+                    data=[],
+                ),
+            ]
+        )
+
+        bundle_root = tmp_path / "future-agi__reference-agent"
+        scenario_dir = bundle_root / "scenarios" / "verified-case-1"
+        scenario_dir.mkdir(parents=True)
+        (bundle_root / "contract.json").write_text(
+            json.dumps({"one_liner": "Verified agent contract"}), encoding="utf-8"
+        )
+        (scenario_dir / "scenario.json").write_text(
+            json.dumps(
+                {
+                    "scenario_key": "verified-case-1",
+                    "name": "Verified case one",
+                    "instruction": "Handle verified flow",
+                }
+            ),
+            encoding="utf-8",
+        )
+        manifest = {
+            "name": "verified-bundle",
+            "runtime": {"kind": "process", "control_service": "agent"},
+            "processes": [{"name": "world-db"}, {"name": "agent"}],
+            "readiness": [{"name": "world_db"}],
+            "capabilities": {
+                "livekit": {
+                    "configuration_name": "LIVEKIT_URL",
+                    "protocol": "wss",
+                }
+            },
+        }
+
+        _persist_bundle_stage_outputs(job, manifest)
+        _persist_bundle_stage_outputs(job, manifest)
+
+        env_rows = list(
+            HostedHarnessStageOutput.no_workspace_objects.filter(
+                job=job, kind="environment"
+            )
+        )
+        assert len(env_rows) == 1
+        assert env_rows[0].data["runtime"] == {
+            "kind": "process",
+            "control_service": "agent",
+        }
+        assert env_rows[0].data["services"] == ["world-db", "agent"]
+        assert env_rows[0].data["readiness"] == [{"name": "world_db"}]
+        assert env_rows[0].data["configuration_names"] == ["LIVEKIT_URL"]
+
+        contract_rows = list(
+            HostedHarnessStageOutput.no_workspace_objects.filter(
+                job=job, kind="contract"
+            )
+        )
+        assert len(contract_rows) == 1
+        assert contract_rows[0].data == {"one_liner": "Verified agent contract"}
+
+        scenario_rows = list(
+            HostedHarnessStageOutput.no_workspace_objects.filter(
+                job=job, kind="scenarios"
+            )
+        )
+        assert len(scenario_rows) == 1
+        assert [doc["scenario_key"] for doc in scenario_rows[0].data] == [
+            "verified-case-1"
+        ]
+
     def test_store_authoring_archive_gates_scenario_stage_outputs_on_indexing(
         self, organization, workspace, user
     ):
