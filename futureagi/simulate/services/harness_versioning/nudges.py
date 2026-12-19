@@ -658,7 +658,7 @@ def _compare(
             credential=credential,
             purpose="compare",
         )
-    if response.status == "rate_limited":
+    if response.status in ("rate_limited", "org_rate_limited"):
         return "rate_limited", None
     if response.status == "not_connected":
         return "not_connected", None
