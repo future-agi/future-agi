@@ -1694,6 +1694,7 @@ export default function WhyPage() {
           // lists the same changes What changed this week counts.
           changesOf={elsewhere ? null : projectId}
           actions={heroActions}
+          voice={workspace?.project?.source === SIMULATOR_SOURCE}
         />
         <Box className="transition-details">
           <ChangeJourney
@@ -1768,6 +1769,12 @@ export default function WhyPage() {
         projectId={projectId}
         workspaceId={currentWorkspaceId ?? undefined}
         showCi={markerFrom === "chip"}
+        projectName={
+          typeof workspace?.project?.name === "string"
+            ? workspace.project.name
+            : undefined
+        }
+        voice={workspace?.project?.source === SIMULATOR_SOURCE}
       />
       {/* Closing keeps the plan, so the drawer slides shut with it. */}
       <AlertDrawer

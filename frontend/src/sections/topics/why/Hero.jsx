@@ -138,6 +138,7 @@ export default function Hero({
   releases,
   changesOf = null,
   actions = null,
+  voice = false,
 }) {
   const wide = useMediaQuery("(min-width: 1800px)");
   // The project's changes of the last two weeks, read once an answer shows.
@@ -222,6 +223,7 @@ export default function Hero({
               openLane={openLane}
               onOpen={onOpenChip}
               onFocusLead={onFocusLead}
+              voice={voice}
             />
           </Box>
         </Box>
@@ -311,4 +313,6 @@ Hero.propTypes = {
    * ⋯ menu), on the right of the headline's row.
    */
   actions: PropTypes.node,
+  /** A voice project: the strip names its model lane for speech too. */
+  voice: PropTypes.bool,
 };

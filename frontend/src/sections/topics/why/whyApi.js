@@ -204,7 +204,10 @@ export const STATE_ORDER = [
   STATE.NOT_CONNECTED,
 ];
 
-/** The word in front of a state's group of chips; no-change has none. */
+/**
+ * The word in front of a state's group of chips. No change has none, and
+ * neither has not connected: each of those chips says "Connect" itself.
+ */
 export const GROUP_LABEL = {
   [STATE.CAUSE]: "Cause",
   [STATE.PARTLY]: "Part cause",
@@ -212,8 +215,11 @@ export const GROUP_LABEL = {
   [STATE.AFTER]: "Came after",
   [STATE.NOT_TESTED]: "Not checked",
   [STATE.NO_CHANGE]: null,
-  [STATE.NOT_CONNECTED]: "Connect",
+  [STATE.NOT_CONNECTED]: null,
 };
+
+/** The word a not-connected chip ends with: what clicking it does. */
+export const CONNECT_WORD = "Connect";
 
 /** The state in words, for the popover and screen readers. */
 export const STATE_WORD = {
@@ -232,11 +238,12 @@ const isNumber = (value) => typeof value === "number" && Number.isFinite(value);
 /**
  * A chip's accessible name: the word it shows first (so a voice command
  * that says it matches), the lane's full name when that is not the same
- * word, then the state, e.g. "KB (Knowledge base), Not connected".
+ * word, then the state, e.g. "KB (Knowledge base), Not connected". A voice
+ * project's model lane is named for its speech models too.
  */
-export function chipName(lane, state) {
+export function chipName(lane, state, voice = false) {
   const word = LANE_WORD[lane] ?? String(lane);
-  const label = LANE_LABEL[lane] ?? word;
+  const label = laneLabelFor(lane, voice) || word;
   const name = label.startsWith(word) ? label : `${word} (${label})`;
   return STATE_WORD[state] ? `${name}, ${STATE_WORD[state]}` : name;
 }
@@ -5005,10 +5012,22 @@ export const MARKER_DEPLOYMENT_KINDS = Object.freeze([
  * strip names it. The saved explanations whose window holds it read their
  * recorded lanes again when it is added (and removed).
  */
-export function markerAddedMessage(name, kind) {
+export function markerAddedMessage(name, kind, voice = false) {
   const lane = MARKER_DEPLOYMENT_KINDS.includes(kind) ? "agent" : kind;
-  const where = LANE_LABEL[lane] ? ` to the ${LANE_LABEL[lane]} lane` : "";
+  const label = laneLabelFor(lane, voice);
+  const where = label ? ` to the ${label} lane` : "";
   return `Marker "${name}" added${where}. Explanations re-check it within a minute.`;
+}
+
+/**
+ * The lane a recorded change shows in, as the Checked strip names it: a
+ * deployment of any kind is the Agent lane's. Another kind of change has
+ * none ("Other").
+ */
+export function markerLaneLabel(marker, voice = false) {
+  const kind = marker?.kind;
+  const lane = MARKER_DEPLOYMENT_KINDS.includes(kind) ? "agent" : kind;
+  return laneLabelFor(lane, voice) || MARKER_KIND_TITLE.other;
 }
 
 /**

@@ -317,11 +317,16 @@ describe("The Checked strip", () => {
     });
   });
 
+  // The design puts "Connect" on each not-connected chip, with no word in
+  // front of the group.
   it("shows a lane with no data source as Connect, never as no change", () => {
     renderPage();
     const group = strip().querySelector('[data-state="not_connected"]');
-    expect(within(group).getByText("Connect")).toBeInTheDocument();
     expect(within(group).getAllByRole("button")).toHaveLength(6);
+    expect(within(group).getAllByTestId("why-connect-word")).toHaveLength(6);
+    expect(within(group).queryByTestId("why-group-label")).toBeNull();
+    expect(chipOf("kb")).toHaveTextContent("KBConnect");
+    expect(chipOf("prompt")).not.toHaveTextContent("Connect");
     expect(
       screen.getByRole("button", {
         name: "KB (Knowledge base), Not connected",
@@ -334,12 +339,13 @@ describe("The Checked strip", () => {
     ).toBeInTheDocument();
   });
 
-  it("does not put the link colour on Connect, which is not a control", () => {
+  // "Connect" sits inside the chip, which is the control that opens the way
+  // to connect the lane, so it takes the link colour as the design's does.
+  it("writes Connect in the link colour inside each not-connected chip", () => {
     renderPage();
-    const group = strip().querySelector('[data-state="not_connected"]');
-    const word = within(group).getByText("Connect");
-    expect(word).toHaveStyle({ color: theme.palette.text.tertiary });
-    expect(word).not.toHaveStyle({ color: theme.palette.text.link });
+    const word = within(chipOf("gateway")).getByTestId("why-connect-word");
+    expect(word).toHaveTextContent("Connect");
+    expect(word).toHaveStyle({ color: theme.palette.text.link });
   });
 
   it("names each chip starting with the word it shows", () => {
@@ -448,7 +454,7 @@ describe("The Checked strip", () => {
       "Came after",
       "Not checked",
       null,
-      "Connect",
+      null,
     ]);
   });
 
