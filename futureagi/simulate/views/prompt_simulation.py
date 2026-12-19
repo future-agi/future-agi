@@ -359,6 +359,8 @@ class PromptSimulationListCreateView(APIView):
                     _run_test_response_data(run_test), status=status.HTTP_201_CREATED
                 )
 
+        except Http404:
+            return self.gm.not_found("Prompt template or related resource not found")
         except Exception as e:
             logger.exception("Error creating prompt simulation", error=str(e))
             return self.gm.internal_server_error_response("Failed to create simulation")
@@ -559,6 +561,8 @@ class PromptSimulationDetailView(APIView):
 
             return self.gm.success_response("Simulation run deleted successfully")
 
+        except Http404:
+            return self.gm.not_found("Simulation not found")
         except Exception as e:
             logger.exception("Error deleting prompt simulation", error=str(e))
             return self.gm.internal_server_error_response("Failed to delete simulation")
@@ -708,6 +712,8 @@ class ExecutePromptSimulationView(APIView):
             else:
                 return self.gm.bad_request(result["error"])
 
+        except Http404:
+            return self.gm.not_found("Simulation not found")
         except Exception as e:
             logger.exception("Error executing prompt simulation", error=str(e))
             return self.gm.internal_server_error_response(
