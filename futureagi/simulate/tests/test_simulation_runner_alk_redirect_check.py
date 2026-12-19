@@ -233,6 +233,7 @@ def test_checker_enforces_failures_under_python_optimize() -> None:
                 "check_http_wrapper_source('import httpx; httpx.Client()')"
             ),
         ],
+        check=False,
         env=env,
         capture_output=True,
         text=True,
@@ -241,20 +242,9 @@ def test_checker_enforces_failures_under_python_optimize() -> None:
     assert "follow_redirects=False" in proc.stderr
 
 
-def test_verify_installed_alk_when_package_is_present(
+def test_verify_installed_alk_fails_closed_when_absent_and_passes_with_valid_modules(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    try:
-        has_alk = (
-            importlib.util.find_spec("fi.simulate.agent.wrappers.http") is not None
-            and importlib.util.find_spec("fi.simulate.endpoints.vapi") is not None
-        )
-    except ModuleNotFoundError:
-        has_alk = False
-    if has_alk:
-        verify_installed_alk()
-        return
-
     with pytest.raises(ModuleNotFoundError):
         verify_installed_alk()
 
