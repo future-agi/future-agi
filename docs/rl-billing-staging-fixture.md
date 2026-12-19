@@ -12,13 +12,17 @@ RL environment billing settlement and low-balance admission refusals.
   checks, and delta arithmetic** (it does not exercise live server billing).
 - Live staging verification (`--mode live`) reads real organization credit
   balances from `GET /usage/ledger/v1/balance/`, runs one real train-split
-  episode against a staging deployment (always closing the session via
-  `delete_session` in `try/finally`), verifies a real positive ledger debit on
-  the funded organization, and verifies HTTP `402` with unchanged real ledger
-  balance on the low-balance organization. It **must only be run manually** by
-  an operator with staging credentials and explicit paid-API authorization.
-  Never run `--mode live` in CI or against production (`--mode live` enforces
-  `CLOUD_DEPLOYMENT=DEV` and refuses `US`/`EU`).
+  episode (`create_session` -> `tasks` -> `create` -> `prompt` -> bounded
+  `call` steps -> `delete` -> `delete_session` in `try/finally`) against a
+  staging deployment, polls `GET /usage/ledger/v1/balance/` and
+  `GET /usage/ledger/v1/entries/` across the delayed model-usage settlement
+  window (`120s` / `240s` retry) plus sandbox delete billing, reconciles the
+  real balance drawdown against the session's settled ledger entries, and
+  verifies HTTP `402` with unchanged real ledger balance on the low-balance
+  organization. It **must only be run manually** by an operator with staging
+  credentials and explicit paid-API authorization. Never run `--mode live` in
+  CI or against production (`--mode live` enforces `CLOUD_DEPLOYMENT=DEV` and
+  refuses `US`/`EU`).
 
 ## Staging Fixture Requirements
 
@@ -41,15 +45,35 @@ live smoke:
    organizations via `ee.usage.services.managed_credits.grant(...)`:
    - **Funded org:** Seed sufficient credits (for example `25_000_000` micros =
      `$25.00`) using a deterministic `idempotency_key`.
-   - **Low-balance org:** Create with `_skip_signup_credit = True` and `$0.00`
-     (or below-floor) balance so admission returns HTTP `402` without a
-     one-time signup grant masking the refusal.
+   - **Low-balance org:** Configure **one** of the following refusal-enforcing
+     profiles so RL admission actually returns HTTP `402` (per
+     `ee/usage/services/balance_cache.py`, zero-balance ledger admission only
+     refuses non-gateway event types when the org is `funding="prepaid_only"`
+     and `billing_path="ledger"`, unless the legacy plan allowance itself is
+     exhausted):
+     - **Ledger prepaid-only profile (recommended):** Create the org with
+       `_skip_signup_credit = True`, `$0.00` balance, and a
+       `ManagedCreditAccount` row with `funding="prepaid_only"` and
+       `billing_path="ledger"` (then refresh the balance cache so
+       `admission_refusal` sees mode `"lp"` and `balance <= 0`).
+     - **Legacy exhausted-allowance profile:** Keep `billing_path="legacy"` and
+       exhaust the organization's RL/simulation plan allowance so
+       `metering.check_usage` refuses with HTTP `402` (`usage_limit` /
+       `out_of_credits`).
 
-> **Sandbox runtime billing note:** Any positive active runtime (`active_sec > 0`)
-> is billable. `SANDBOX_FINAL_TICK_GRACE_SECONDS = 120` in
-> `simulate/services/harness_usage.py` is the final-tick grace cap added to
+> **Sandbox runtime & delayed model-usage settlement note:** Any positive active
+> runtime (`active_sec > 0`) is billable. `SANDBOX_FINAL_TICK_GRACE_SECONDS = 120`
+> in `simulate/services/harness_usage.py` is the final-tick grace cap added to
 > `last_alive_at` when computing `effective_end` for sandbox shutdowns; it is
-> **not** a minimum episode runtime.
+> **not** a minimum episode runtime. Sandbox runtime events
+> (`sandbox_vcpu_seconds`, `sandbox_ram_gib_seconds`) are emitted when the
+> sandbox is deleted (`simulate/services/rl_sessions.py`), while metered
+> model-usage settlement runs on a `120s` delay with a `240s` retry
+> (`DEFAULT_SETTLE_DELAY_SECONDS = 120`, `delay * attempt` in
+> `simulate/services/rl_gateway_metering.py`). The live lane therefore defaults
+> `--settle-timeout-sec` to `300` seconds and waits for both sandbox and
+> model/episode debit entries to appear in `GET /usage/ledger/v1/entries/`
+> rather than stopping on the first balance drop.
 
 ## Step 1 — Preflight Check
 
@@ -62,11 +86,12 @@ python manage.py rl_billing_preflight
 Confirm the JSON report prints `"deployment_mode": "cloud"`,
 `"billing_active": true`, `"callback_ready": true`, and `"ready": true`.
 
-## Step 2 — Seed Ledger Credits (Staging Shell)
+## Step 2 — Seed Ledger Credits & Configure Low-Balance Profile (Staging Shell)
 
 ```python
 from accounts.models.organization import Organization
-from ee.usage.services import managed_credits
+from ee.usage.models.managed_credits import ManagedCreditAccount
+from ee.usage.services import balance_cache, managed_credits
 
 funded_org = Organization(name="rl-billing-staging-funded")
 funded_org._skip_signup_credit = True
@@ -82,6 +107,22 @@ managed_credits.grant(
 low_balance_org = Organization(name="rl-billing-staging-low-balance")
 low_balance_org._skip_signup_credit = True
 low_balance_org.save()
+
+# Configure prepaid_only + billing_path=ledger so balance_cache.admission_refusal
+# enforces HTTP 402 at zero balance across all RL event types (alternatively,
+# exhaust the org's legacy subscription allowance).
+low_account, _ = ManagedCreditAccount.objects.get_or_create(
+    organization=low_balance_org
+)
+low_account.funding = "prepaid_only"
+low_account.billing_path = "ledger"
+low_account.save(update_fields=["funding", "billing_path"])
+balance_cache.write(
+    str(low_balance_org.pk),
+    balance_micros=0,
+    entry_seq=low_account.entry_seq,
+    mode=balance_cache.MODE_LEDGER_PREPAID,
+)
 ```
 
 ## Step 3 — Run Deterministic Dry-Run Verification ($0 Spend)
@@ -119,12 +160,13 @@ export RL_SANDBOX_RATE_PER_SEC="<catalog-sandbox-rate-per-second>"
 python3 scripts/rl_billing_staging_lane.py --mode live
 ```
 
-> **API key scopes:** `GET /usage/ledger/v1/balance/` requires an organization
-> Admin API key (`Level.ADMIN`), which also works on `/simulate/api/rl/v1/*`.
+> **API key scopes:** `GET /usage/ledger/v1/balance/` and
+> `GET /usage/ledger/v1/entries/` require an organization Admin API key
+> (`Level.ADMIN`), which also works on `/simulate/api/rl/v1/*`.
 > If you prefer scoped `rl_trainer` keys in `FI_RL_*` (accepted only on RL
 > endpoints), also export organization Admin keys in `FI_LEDGER_API_KEY` /
 > `FI_LEDGER_SECRET_KEY` and `FI_LOW_BALANCE_LEDGER_API_KEY` /
-> `FI_LOW_BALANCE_LEDGER_SECRET_KEY` for the ledger balance reads.
+> `FI_LOW_BALANCE_LEDGER_SECRET_KEY` for the ledger balance and entries reads.
 
 The live lane executes both end-to-end checks automatically (no manual balance
 flags required):
@@ -133,11 +175,14 @@ flags required):
    from `GET /usage/ledger/v1/balance/`, opens an RL session
    (`POST /simulate/api/rl/v1/create_session`), runs one train-split episode
    (`tasks` -> `create` with `503 session_starting` boot polling -> `prompt` ->
-   `delete`), always closes the session
+   bounded `call` steps via `POST /simulate/api/rl/v1/call` capped by
+   `--max-call-steps` -> `delete`), always closes the session
    (`POST /simulate/api/rl/v1/delete_session`) in `try/finally`, polls
-   `GET /usage/ledger/v1/balance/` until settlement lands, and verifies a real
-   positive credit drawdown (`observed_delta > 0`, meeting the sandbox compute
-   floor, or exact formula match if `--model-credits` is passed).
+   `GET /usage/ledger/v1/balance/` and `GET /usage/ledger/v1/entries/` up to
+   `--settle-timeout-sec` (default `300s`, covering the `120s` / `240s`
+   model-usage settlement window plus sandbox delete billing), and verifies
+   that both sandbox runtime and model/episode debit entries settled and match
+   the observed ledger balance drawdown within tolerance.
 2. **Low-balance refusal (`402`):** Reads real low-balance org balance before
    from `GET /usage/ledger/v1/balance/`, attempts `create_session` with the
    low-balance organization credentials, reads real low-balance org balance
