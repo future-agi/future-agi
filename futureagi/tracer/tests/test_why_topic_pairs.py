@@ -490,6 +490,44 @@ def test_restoring_reaches_the_other_topics_the_version_ran_in(pairs_story):
     assert topic_compare.elsewhere(project, cost, DAY, NEXT, kind, got, other) == []
 
 
+def test_a_topics_cost_per_session_splits_into_tokens_and_price(pairs_story):
+    project, topic = pairs_story["project"], pairs_story["topic"]
+    # The day before: 1,000 tokens for a cent. After: the same tokens a
+    # quarter dearer. The story's own sessions record no tokens and stay out.
+    for i in range(10):
+        for at, cost in ((DAY - timedelta(hours=12), 0.01), (NEXT, 0.0125)):
+            unit_id = str(uuid4())
+            fact = TopicSessionFact.no_workspace_objects.create(
+                project=project,
+                unit_id=unit_id,
+                started_at=at + timedelta(minutes=i),
+                outcome="resolved",
+                attrs={},
+                metrics={"cost_usd": cost, "tokens": 1000},
+            )
+            TopicAssignment.no_workspace_objects.create(
+                project=project,
+                lens="want",
+                fact=fact,
+                unit_id=unit_id,
+                started_at=fact.started_at,
+                topic=topic,
+            )
+    cost = {**pairs_story["metric"], "id": "cost_per_session"}
+    before = (DAY - timedelta(days=1), DAY)
+    after = (DAY, NEXT + timedelta(days=1))
+    found = topic_compare.cost_factors(project, cost, before, after)
+    assert found["before"] == pytest.approx(0.01)
+    assert found["after"] == pytest.approx(0.0125)
+    tokens = found["factors"]["tokens_per_trace"]
+    price = found["factors"]["cost_per_token"]
+    assert tokens["change"] == pytest.approx(0.0)
+    assert price["change"] == pytest.approx(0.25)
+    # With no session on one side there is no split.
+    empty = (DAY - timedelta(days=9), DAY - timedelta(days=8))
+    assert topic_compare.cost_factors(project, cost, empty, before) is None
+
+
 def test_which_reading_fails():
     assert topic_pairs.outcome_of({"id": "resolution_rate"}) is True
     assert topic_pairs.outcome_of({"id": "escalation_rate"}) is False

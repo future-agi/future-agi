@@ -2985,8 +2985,13 @@ export const COST_FACTORS = [
 
 const PER_MILLION = 1e6;
 
+// A topic's cost per session splits into the same two factors, read over
+// its own sessions.
+const TOPIC_COST = "cost_per_session";
+
 function isCostMetric(explanation) {
   const metric = explanation?.request?.metric ?? explanation?.metric;
+  if (metric?.type === "topic_measure") return metric?.id === TOPIC_COST;
   return metric?.type !== "eval_metric" && metric?.id === COST_METRIC;
 }
 
@@ -3043,7 +3048,11 @@ export function costFactorsModel(explanation) {
   if (result?.verdict?.kind !== OVERLAP || !isCostMetric(explanation)) {
     return null;
   }
-  const split = isRow(result?.decompose?.split) ? result.decompose.split : null;
+  // The whole project's cost keeps its factors as its split; a topic's,
+  // beside its split by attribute (`decompose.factors`).
+  const saved = result?.decompose;
+  let split = isRow(saved?.split) ? saved.split : null;
+  if (isRow(saved?.factors)) split = saved.factors;
   const factors = isRow(split?.factors) ? split.factors : null;
   if (!factors) return null;
   const read = COST_FACTORS.map((item) => ({

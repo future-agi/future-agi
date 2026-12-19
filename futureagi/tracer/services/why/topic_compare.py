@@ -482,6 +482,48 @@ def split_by(project, metric, before, after, key) -> dict | None:
     return {**found, "unit": topic_series.unit_of(metric)}
 
 
+def cost_factors(project, metric, before, after) -> dict | None:
+    """A topic's change in cost per session split into the two factors that
+    multiply into it, tokens per session and price per token, as the whole
+    project's cost splits (``decompose.cost_factors``): ``{factors, before,
+    after}``, cost per session on each side. Only the sessions that record
+    both their cost and their tokens are read. None when a side has none,
+    or the change does not split."""
+    from tracer.services.why import decompose
+
+    at = before[1]
+    rows = (
+        topic_series._facts(project, metric, before[0], after[1])
+        .annotate(
+            cost=measures._json_number("cost_usd", "metrics"),
+            tokens=measures._json_number("tokens", "metrics"),
+            side=Case(
+                When(started_at__lt=at, then=Value(0)),
+                default=Value(1),
+                output_field=IntegerField(),
+            ),
+        )
+        .filter(cost__isnull=False, tokens__isnull=False)
+        .values("side")
+        .annotate(n=Count("pk"), k=Sum("tokens"), s=Sum("cost"))
+        .order_by()
+    )
+    row: dict = {}
+    for found in rows:
+        side = int(found["side"])
+        row[f"n{side}"] = int(found["n"] or 0)
+        row[f"k{side}"] = float(found["k"] or 0.0)
+        row[f"s{side}"] = float(found["s"] or 0.0)
+    factors = decompose.cost_factors(row)
+    if factors is None:
+        return None
+    return {
+        "factors": factors,
+        "before": row["s0"] / row["n0"],
+        "after": row["s1"] / row["n1"],
+    }
+
+
 def _values(split: dict) -> int:
     return sum(1 for row in split.get("segments") or [] if row["kind"] == "value")
 

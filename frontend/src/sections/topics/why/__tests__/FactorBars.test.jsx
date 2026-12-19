@@ -175,6 +175,35 @@ describe("costFactorsModel", () => {
     expect(model.totalText).toBe("+22%");
   });
 
+  it("reads a topic's cost per session from the factors beside its split", () => {
+    const base = costOverlapExplanation();
+    const { split } = costSplit();
+    const topic = costOverlapExplanation({
+      request: {
+        ...base.request,
+        metric: { type: "topic_measure", id: "cost_per_session" },
+      },
+      result: {
+        decompose: {
+          segment_key: "attr:channel",
+          split: { delta: split.delta, segments: [] },
+          factors: { factors: split.factors, before: 0.046, after: 0.0561568 },
+        },
+      },
+    });
+    const model = costFactorsModel(topic);
+    expect(model.rows.map((row) => row.changeText)).toEqual(["+9%", "+12%"]);
+    expect(model.totalText).toBe("+22%");
+    // Another of a topic's measures has no cost split.
+    const rate = costOverlapExplanation({
+      request: {
+        ...base.request,
+        metric: { type: "topic_measure", id: "resolution_rate" },
+      },
+    });
+    expect(costFactorsModel(rate)).toBeNull();
+  });
+
   it("names no change as a factor's source: the split measures none per change", () => {
     // A prompt change and a gateway route: the price can fall from more,
     // cheaper input tokens at unchanged rates, so the route is not named.

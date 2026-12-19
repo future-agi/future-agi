@@ -1032,9 +1032,18 @@ def _topic_split(explanation, metric, change, onset, bucket) -> dict:
             skip |= topic_compare.OWN_KEYS.get(event["kind"], frozenset())
     topic = _topic_metric(explanation, metric)
     try:
-        return topic_compare.auto_split(
+        found = topic_compare.auto_split(
             explanation.project, topic, before, after, frozenset(skip)
         )
+        if metric["id"] == topic_compare.COST:
+            # Cost per session also splits into tokens per session and price
+            # per token, as the whole project's cost does.
+            factors = topic_compare.cost_factors(
+                explanation.project, topic, before, after
+            )
+            if factors is not None:
+                found["factors"] = factors
+        return found
     except ValueError:
         # A filtered topic whose sessions could not all be resolved.
         return {**empty, "reason": UNAVAILABLE}
