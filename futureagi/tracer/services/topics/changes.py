@@ -725,6 +725,9 @@ def _cards_body(
         "config": config,
         "stamp": stamp,
         "matched": totals["matched"],
+        # Where AI falls short: silent failures against every unit of the
+        # window, as the Topics list reads them.
+        "base_rates": analytics.window_signal_rates(totals, lens),
     }
     rows = analytics.topic_rows(
         project,
@@ -760,7 +763,7 @@ def _cards_body(
         prev_days = max(
             1.0, (compared["end"] - compared["start"]).total_seconds() / 86400
         )
-    project_rates = analytics.project_rates(now)
+    project_rates = context.get("base_rates") or analytics.project_rates(now)
     # The level a goal goes back to, as its tooltip names it: before the
     # release the changes are measured against, else the period before.
     compared_marker = compared.get("marker") if isinstance(compared, dict) else None

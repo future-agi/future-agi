@@ -457,13 +457,11 @@ def _previous(window, compare: str) -> dict:
 
 def _held_scale(project, config, compared: dict, window) -> dict:
     """``prev30`` set against a shorter window scales the 30 days' counts by
-    the window's share of them. A baseline that holds data for no longer
-    than the window itself (plus a day for the hour it starts on: a project
-    sorted for about a week) is scaled by the days it holds instead, from
-    its first unit to its end, so that one week's volume never reads as
+    the window's share of them. A baseline that holds data on fewer days (a
+    project sorted for a week or two) is scaled by the days it holds
+    instead, from its first unit to its end, so its volume never reads as
     growth on every topic, and ``days_with_data`` says how many days it
-    holds. A longer-held baseline keeps the 30-day scale (a quiet stretch
-    is real data). The compare as it was when the baseline is empty."""
+    holds. The compare as it was when the baseline is full or empty."""
     days = timedelta(days=1)
     facts = _store().facts(
         project, unit=_unit(config), window=(compared["start"], compared["end"])
@@ -471,11 +469,12 @@ def _held_scale(project, config, compared: dict, window) -> dict:
     first = facts.aggregate(first=Min("started_at"))["first"]
     if first is None:
         return compared
-    length = window[1] - window[0]
+    span = compared["end"] - compared["start"]
     held = compared["end"] - max(compared["start"], first)
     held_days = max(1, -((-held) // days))
-    if held_days * days > length + days:
+    if held_days * days >= span:
         return compared
+    length = window[1] - window[0]
     return {
         **compared,
         "scale": length / (held_days * days),
@@ -1571,11 +1570,12 @@ def _fact_totals(facts, agg_measure: str | None, lens: str) -> dict:
     }
 
 
-def _window_signal_rates(totals: dict, lens: str) -> dict | None:
+def window_signal_rates(totals: dict, lens: str) -> dict | None:
     """Each signal's rate over every unit of the window, from
     ``_fact_totals``: the silent-failure baseline on Where AI falls short,
-    whose topics hold only the units that fell short. None on other lenses,
-    or for a kept copy read before the totals carried the signals."""
+    whose topics hold only the units that fell short (the list's rows and
+    the change cards both read it). None on other lenses, or for a kept
+    copy read before the totals carried the signals."""
     signals = totals.get("signals") if lens == "short" else None
     units = int(totals.get("matched") or 0)
     if not signals or not units:
@@ -1823,7 +1823,7 @@ def _overview_body(
         "matched": matched,
         "daily_measure": bool(daily_measure),
         "stamp": stamp,
-        "base_rates": _window_signal_rates(totals, lens),
+        "base_rates": window_signal_rates(totals, lens),
     }
     rows = topic_rows(
         project,
