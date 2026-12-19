@@ -15,14 +15,19 @@ from tracer.services.why import explain, lookup
 
 
 class _Cache:
+    """The lookup's cache, counting its round trips."""
+
     def __init__(self):
         self.kept = {}
+        self.trips = 0
 
-    def get(self, key):
-        return self.kept.get(key)
+    def get_many(self, keys):
+        self.trips += 1
+        return {key: self.kept[key] for key in keys if key in self.kept}
 
-    def set(self, key, value, _timeout=None):
-        self.kept[key] = value
+    def set_many(self, values, _timeout=None):
+        self.trips += 1
+        self.kept.update(values)
 
 
 @pytest.fixture
@@ -47,9 +52,15 @@ def timed(monkeypatch):
         )
         return [(dict(ref), ["event"]) for _ in queries]
 
-    monkeypatch.setattr(lookup, "cache", _Cache())
     monkeypatch.setattr(lookup, "_by_timing", by_timing)
     return asked
+
+
+@pytest.fixture(autouse=True)
+def kept(monkeypatch):
+    found = _Cache()
+    monkeypatch.setattr(lookup, "cache", found)
+    return found
 
 
 def _noise(metric, window):
@@ -84,7 +95,7 @@ def test_a_number_that_held_opens_its_saved_normal_ups_and_downs(
 
 
 def test_a_saved_only_miss_reads_no_series_and_never_hides_the_timed_answer(
-    monkeypatch, timed, window
+    monkeypatch, timed, kept, window
 ):
     metric = {"type": "system_metric", "id": "error_rate"}
     monkeypatch.setattr(lookup, "_saved", lambda *_: [])
@@ -99,11 +110,13 @@ def test_a_saved_only_miss_reads_no_series_and_never_hides_the_timed_answer(
     ref = lookup.lookup(project, [moved])["moved"]
     assert ref["clickable"] is True and ref["fits"] == 1
     assert timed == ["moved"]
-    # Asked again, each reads its own kept answer.
+    # Asked again, each reads its own kept answer, in one cache read.
+    trips = kept.trips
     again = lookup.lookup(project, [held, moved])
     assert again["held"]["clickable"] is False
     assert again["moved"]["clickable"] is True
     assert timed == ["moved"]
+    assert kept.trips == trips + 1
 
 
 def test_why_refs_looks_up_moved_rows_in_full_then_held_rows_saved_only(

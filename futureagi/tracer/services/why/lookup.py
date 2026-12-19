@@ -789,7 +789,7 @@ def lookup(
         raise ValueError(f"At most {MAX_QUERIES} queries.")
     now = lanes.utc(now) if now is not None else datetime.now(UTC)
     out: dict[str, dict] = {}
-    pending: list[tuple[dict, str]] = []
+    asked: list[tuple[dict, str]] = []
     for raw in queries:
         key = str((raw or {}).get("key") or "") if isinstance(raw, dict) else ""
         if not key:
@@ -798,18 +798,25 @@ def lookup(
         if query is None:
             out[key] = _ref()
             continue
-        cache_key = _cache_key(project, query)
-        cached = cache.get(cache_key)
+        asked.append((query, _cache_key(project, query)))
+    # One cache read for every number asked and one write for the answers:
+    # the Topics list asks for up to MAX_QUERIES rows at once.
+    kept = cache.get_many([cache_key for _, cache_key in asked]) if asked else {}
+    pending: list[tuple[dict, str]] = []
+    for query, cache_key in asked:
+        cached = kept.get(cache_key)
         if isinstance(cached, dict):
-            out[key] = dict(cached)
-            continue
-        pending.append((query, cache_key))
+            out[query["key"]] = dict(cached)
+        else:
+            pending.append((query, cache_key))
     if not pending:
         return out
     answers = _answer(project, [query for query, _ in pending], now)
+    fresh: dict[str, dict] = {}
     for (query, cache_key), (ref, _fit_ids) in zip(pending, answers, strict=True):
-        cache.set(cache_key, ref, LOOKUP_CACHE_S)
+        fresh[cache_key] = ref
         out[query["key"]] = dict(ref)
+    cache.set_many(fresh, LOOKUP_CACHE_S)
     return out
 
 
