@@ -1,5 +1,11 @@
 import React from "react";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { palette } from "src/theme/palette";
@@ -43,6 +49,7 @@ import {
   questionKey,
   readyText,
   sortingPct,
+  useLensReady,
 } from "../lensModel";
 
 const theme = createTheme({ palette: palette("light"), typography });
@@ -369,5 +376,42 @@ describe("lensModel", () => {
       "“Plan” is ready: 4 topics. Pick it in Group by.",
     );
     expect(readyText("Plan")).toBe("“Plan” is ready. Pick it in Group by.");
+  });
+  it("says once when a new grouping is ready, with Show it", () => {
+    const onShow = vi.fn();
+    const sorting = {
+      lenses: [{ id: "lang", name: "Language", sorting: { pct: 0.4 } }],
+    };
+    const { rerender } = renderHook(
+      ({ config }) => useLensReady(config, onShow),
+      { initialProps: { config: sorting } },
+    );
+    expect(h.snack).not.toHaveBeenCalled();
+    const ready = {
+      lenses: [{ id: "lang", name: "Language" }],
+      topics_per_lens: { lang: 3 },
+    };
+    rerender({ config: ready });
+    rerender({ config: ready });
+    expect(h.snack).toHaveBeenCalledTimes(1);
+    const [text, options] = h.snack.mock.calls[0];
+    expect(text).toBe("“Language” is ready: 3 topics. Pick it in Group by.");
+    expect(options.variant).toBe("success");
+    render(options.action("snack-1"));
+    fireEvent.click(screen.getByRole("button", { name: "Show it" }));
+    expect(onShow).toHaveBeenCalledWith("lang");
+  });
+  it("says when a new grouping's first sort failed", () => {
+    const { rerender } = renderHook(({ config }) => useLensReady(config), {
+      initialProps: {
+        config: { lenses: [{ id: "lang", name: "Language", sorting: {} }] },
+      },
+    });
+    rerender({
+      config: { lenses: [{ id: "lang", name: "Language", failed: true }] },
+    });
+    expect(h.snack).toHaveBeenCalledWith(failedText("Language"), {
+      variant: "error",
+    });
   });
 });
