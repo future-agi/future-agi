@@ -28,7 +28,7 @@ func (s *spanSink) Export(spans []*otelpkg.Span) error {
 
 func (*spanSink) Shutdown() error { return nil }
 
-// TH-15426: the request's SERVER span exports the status the request log
+// The request's SERVER span exports the status the request log
 // records, from the one derivation (models.ResponseStatus), in the cases
 // where the two used to disagree (a non-streamed client abort, a timeout
 // before the provider call) and the ordinary ones.

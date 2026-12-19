@@ -137,4 +137,4 @@ class, whatever its metric. The alert's webhook payload carries the rule's
 `filters`, and its Slack message ends with a `Filter:` line.
 
 Organization alert rules run in the gateway's `alerting` plugin, which must be
-loaded (`alerting.enabled` in the gateway config, see TH-15424).
+loaded (`alerting.enabled` in the gateway config).

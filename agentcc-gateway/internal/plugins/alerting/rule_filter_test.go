@@ -9,7 +9,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
-// TH-15429: an org rule with filters counts only the requests of its keys,
+// An org rule with filters counts only the requests of its keys,
 // metadata and status classes, so each team's rule reaches its own channel.
 // The org config is read from the JSON the platform pushes.
 func routedOrgAlerting(t *testing.T, checkoutURL, billingURL string) *tenant.OrgConfig {

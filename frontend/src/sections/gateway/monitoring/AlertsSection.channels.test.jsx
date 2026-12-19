@@ -1,4 +1,4 @@
-// TH-15428: a notification channel can be edited in place and sent a test
+// A notification channel can be edited in place and sent a test
 // notification from its row; the page shows what the destination answered.
 import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";

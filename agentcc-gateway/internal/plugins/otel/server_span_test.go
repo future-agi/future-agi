@@ -15,7 +15,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 )
 
-// TH-15426: a SERVER span per request with its HTTP status, a CLIENT child
+// A SERVER span per request with its HTTP status, a CLIENT child
 // per upstream attempt, a span for requests refused before tracing ran, span
 // names by call type, and a per-span cache-hit attribute.
 

@@ -277,7 +277,7 @@ func TestOTelTracesAuthorizedCacheHitsBeforeCacheLookup(t *testing.T) {
 	}
 
 	// 3. Unauthenticated request (401): refused before tracing, it still
-	// exports a SERVER span with its status (TH-15426).
+	// exports a SERVER span with its status.
 	unauthStatus, _, _ := postChatWithTraceparent(t, h.gateway.URL, invalidKey, "00-"+unauthTrace+"-"+unauthParent+"-01", body)
 	if unauthStatus != http.StatusUnauthorized {
 		t.Fatalf("invalid key status = %d, want 401", unauthStatus)
@@ -407,7 +407,7 @@ func TestOTelTracesAuthorizedCacheHitsBeforeCacheLookup(t *testing.T) {
 }
 
 // An IP-blocked request never reaches the pipeline, but it still exports a
-// SERVER span with its 403, nested under the caller's span (TH-15426).
+// SERVER span with its 403, nested under the caller's span.
 func TestOTelTracesIPACLBlockedRequests(t *testing.T) {
 	h := newOTelCacheTraceHarness(t, config.IPACLConfig{
 		Enabled: true,

@@ -8,7 +8,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
-// TH-15426: trace spans read the matched route pattern, never the raw path,
+// Trace spans read the matched route pattern, never the raw path,
 // so a path parameter never becomes a span attribute.
 func TestRouterAttachesMatchedRouteToContext(t *testing.T) {
 	var got models.HTTPRoute

@@ -3,7 +3,7 @@ import { POLL } from '../../lib/state-probe';
 import { flowAnnotation } from '../../lib/flow-meta';
 
 // agentcc/urls.py and AgentccEmailAlertViewSet; filters from
-// agentcc/services/notification_filters.py (TH-15429).
+// agentcc/services/notification_filters.py.
 const ALERTS = '/agentcc/email-alerts/';
 // routes/paths.js gateway.settings; General (no tab) holds EmailAlertsCard.
 const SETTINGS_ROUTE = '/dashboard/gateway/settings';

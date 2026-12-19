@@ -1,4 +1,4 @@
-"""TH-15429: gateway webhooks and email alerts filter by API key, request
+"""Gateway webhooks and email alerts filter by API key, request
 metadata and status class, and their payloads say whose request it was."""
 
 from unittest.mock import patch

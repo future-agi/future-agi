@@ -1,4 +1,4 @@
-"""Editing and test-sending one alert channel (TH-15428).
+"""Editing and test-sending one alert channel.
 
 Gateway > Monitoring > Channels edits a channel in place: its name, type, URL
 and headers. A URL or header value sent back masked keeps the stored one, and

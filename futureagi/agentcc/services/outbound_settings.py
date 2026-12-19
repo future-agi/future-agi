@@ -825,7 +825,7 @@ def alerting_settings_error(value, path="alerting", lookups=None):
 
 
 def _alert_rule_filters_error(value, path):
-    """Reason a rule's filters (TH-15429) may not be saved, or None."""
+    """Reason a rule's filters may not be saved, or None."""
     from agentcc.services.notification_filters import FilterError, normalize_filters
 
     rules = value.get("rules") if isinstance(value, dict) else None

@@ -14,7 +14,7 @@ vi.mock("../../logs/hooks/useMetadataValues", () => ({
   default: () => ({ data: { application: ["checkout"], service: [] } }),
 }));
 
-// TH-15429: a webhook routes only the keys, metadata and status classes its
+// A webhook routes only the keys, metadata and status classes its
 // filters name.
 describe("Webhook dialog: filters", () => {
   it("sends the filter with a new webhook", async () => {

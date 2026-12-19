@@ -1,4 +1,4 @@
-// TH-15428: the channel dialog in edit mode. The same fields as create; a
+// The channel dialog in edit mode. The same fields as create; a
 // URL or header value stored as a credential reads back masked and is kept
 // unless the user replaces it.
 import React from "react";

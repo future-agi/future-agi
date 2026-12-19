@@ -22,7 +22,7 @@ func (o *recordingGateObserver) ObserveGateRefusal(r *http.Request, traceID stri
 	o.seen = append(o.seen, gateRefusal{r.Method, r.URL.Path, traceID, models.GetRequestID(r.Context()), err.Status, err.Code})
 }
 
-// TH-15426: the key gate's refusals never reach the pipeline, so the gate
+// The key gate's refusals never reach the pipeline, so the gate
 // tells an observer about each one, with the status it answered.
 func TestKeyGateRefusalsReachObserver(t *testing.T) {
 	keyStore := auth.NewKeyStore(config.AuthConfig{Keys: []config.AuthKeyConfig{

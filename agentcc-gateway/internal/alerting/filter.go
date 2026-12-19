@@ -1,6 +1,6 @@
 package alerting
 
-// Status classes a rule filter may name (TH-15429). A request's class is set
+// Status classes a rule filter may name. A request's class is set
 // only when it failed: a provider's own error (or a provider that answered
 // badly or not at all) is "provider", whatever its status; any other 4xx is
 // "4xx" and anything else is "5xx".

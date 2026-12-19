@@ -7,7 +7,7 @@ import (
 	tracepb "go.opentelemetry.io/proto/otlp/trace/v1"
 )
 
-// TH-15426: the gateway's SERVER span and its CLIENT child for an upstream
+// The gateway's SERVER span and its CLIENT child for an upstream
 // attempt land on one OTLP trace, the child under the parent, each with its
 // HTTP status and its own span status.
 func TestEncodeServerSpanWithClientChild(t *testing.T) {

@@ -19,7 +19,7 @@ vi.mock("../logs/hooks/useMetadataValues", () => ({
   default: () => ({ data: { application: [], service: ["cart"] } }),
 }));
 
-// TH-15429: an email alert emails only about the requests its filters name.
+// An email alert emails only about the requests its filters name.
 describe("EmailAlertDialog: filters", () => {
   it("sends the alert's filter on save", async () => {
     const user = userEvent.setup();

@@ -117,7 +117,7 @@ class TestGatewayAlertingNormalization:
 
     @patch("agentcc.services.config_push._assemble_providers", return_value={})
     def test_build_payload_carries_a_rule_filter(self, _mock_providers):
-        # TH-15429: the gateway narrows a rule by its filter, so the filter
+        # The gateway narrows a rule by its filter, so the filter
         # must survive the projection onto the contract, keys and all.
         rule_filter = {
             "api_keys": ["gw-checkout-prod", "checkout-prod"],

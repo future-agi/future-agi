@@ -10,7 +10,7 @@ import (
 // GateRefusalObserver is told about each request the key gate (KeyAuth)
 // refuses: an IP ACL denial, a missing or unknown key, a key's allowed_ips
 // or scope, an org mismatch. Those requests never reach the router or the
-// pipeline, so this is the only place they can be traced (TH-15426).
+// pipeline, so this is the only place they can be traced.
 // traceID is the x-agentcc-trace-id the response carries.
 type GateRefusalObserver interface {
 	ObserveGateRefusal(r *http.Request, traceID string, err *models.APIError)

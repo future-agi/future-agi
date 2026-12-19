@@ -1,5 +1,5 @@
 """Notification filters: which gateway requests a webhook, an email alert or
-an alert rule hears about (TH-15429).
+an alert rule hears about.
 
 A filter has three optional parts. ``api_keys`` lists gateway key ids (the
 log's ``auth_key_id``, ``AgentccAPIKey.gateway_key_id``): the identity the

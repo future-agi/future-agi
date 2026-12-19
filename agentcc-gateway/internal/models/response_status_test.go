@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// TH-15426: ResponseStatus is the one derivation of the status the gateway
+// ResponseStatus is the one derivation of the status the gateway
 // answered with, read by the request log and the request's SERVER span.
 func TestResponseStatus(t *testing.T) {
 	cases := []struct {

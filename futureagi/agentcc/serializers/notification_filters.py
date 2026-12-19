@@ -1,5 +1,5 @@
 """The notification filter of a webhook or an email alert, typed for the API
-contract (TH-15429).
+contract.
 
 The fields give the OpenAPI schema the filter's real shape, the same one the
 gateway contract types as ``AlertRuleFilter``. Validation and normalization

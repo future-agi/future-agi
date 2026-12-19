@@ -1,4 +1,4 @@
-// Notification filters (TH-15429): which gateway requests a webhook, an email
+// Notification filters: which gateway requests a webhook, an email
 // alert or an alert rule hears about. The server keeps the same shape
 // (futureagi/agentcc/services/notification_filters.py and the gateway's
 // AlertRuleFilter): api_keys, metadata and status_classes, each optional.
@@ -30,7 +30,7 @@ export const STATUS_CLASSES = [
   },
 ];
 
-// The metadata keys the request logs already filter by (TH-8004).
+// The metadata keys the request logs already filter by.
 export const NAMED_METADATA_KEYS = ["application", "service"];
 
 function cleanList(values) {

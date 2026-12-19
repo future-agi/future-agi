@@ -26,7 +26,7 @@ vi.mock("../logs/hooks/useMetadataValues", () => ({
   default: () => ({ data: { application: [], service: [] } }),
 }));
 
-// TH-15429: an alert rule counts only the requests its filters name, so each
+// An alert rule counts only the requests its filters name, so each
 // team's rule notifies its own channel.
 describe("CreateAlertRuleDialog: filters", () => {
   beforeEach(() => mockUpdateMutate.mockReset());

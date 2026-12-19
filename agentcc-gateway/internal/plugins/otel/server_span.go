@@ -14,7 +14,7 @@ import (
 	otelpkg "github.com/futureagi/agentcc-gateway/internal/otel"
 )
 
-// Span layout (TH-15426):
+// Span layout:
 //
 //   - One SERVER span per inbound request: the gateway's own handling, with
 //     the HTTP method, the matched route and the status the gateway answered.

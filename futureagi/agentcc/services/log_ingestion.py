@@ -175,7 +175,7 @@ def _dispatch_webhook_events(org, logs, keys=None):
 
         for event_type in _event_types(entry):
             for webhook in webhooks_by_event.get(event_type, []):
-                # TH-15429: a webhook hears only the keys, metadata and
+                # A webhook hears only the keys, metadata and
                 # status classes its filters name, and its payload says whose
                 # request it was.
                 if not matches(webhook.filters, entry, event_type, key):
@@ -246,7 +246,7 @@ def _send_email_alerts(org, logs, keys=None):
     keys = keys or _EntryKeys(org, logs)
     for alert in alerts:
         wanted = set(alert.events or [])
-        # TH-15429: an alert emails only about the keys, metadata and status
+        # An alert emails only about the keys, metadata and status
         # classes its filters name.
         fired = next(
             (
