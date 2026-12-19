@@ -52,6 +52,7 @@ from simulate.models import (
     HostedHarnessJob,
     HostedHarnessScenario,
 )
+from simulate.services.connected_agent_config import is_http_url
 from simulate.services.harness_storage import put_private
 from simulate.services.harness_versioning.world_sqlite import (
     UnquotableNameError,
@@ -68,6 +69,7 @@ from simulate.services.hosted_harness import (
     next_run_cycle,
 )
 from simulate.services.hosted_harness_validation import validate_jsonb_strings
+from simulate.services.hosted_runner import TARGET_API_KEY_ENV
 from tfc.settings.settings import UPLOAD_BUCKET_NAME
 from tfc.utils.evaluation_denials import EvaluationDenied
 from tfc.utils.storage_client import get_storage_client
@@ -95,6 +97,7 @@ HOSTED_AGENT = "hosted_agent"
 MCP_CLIENT = "mcp_client"
 CODE_AGENT = "code_agent"
 HTTP_CHAT_CONNECTORS = frozenset({"http", "chat_endpoint"})
+ADAPTATION_TARGET_KEY_ENV = "API_KEY"
 COMPOSABLE = {
     ("retell_chat", "provider_import"),
     ("retell", "provider_import"),
@@ -1918,13 +1921,49 @@ def adaptation_of(job: HostedHarnessJob) -> dict[str, Any] | None:
     return value if isinstance(value, dict) else None
 
 
+def chat_endpoint_config(agent_version: AgentVersion) -> dict[str, Any] | None:
+    """The config a run reaches a version's HTTP chat endpoint with: the URL and model its
+    runtime pins, each falling back to the agent's, and the agent's prompt. A version that
+    pins an HTTP chat connector is a chat endpoint whatever its agent now says; one that
+    pins none is when its agent is an "others" text agent. None for any other version. The
+    URL is returned as found, unchecked."""
+    definition = agent_version.agent_definition
+    runtime = (
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_version_id=agent_version.id
+        )
+        .only("agent_payload")
+        .first()
+    )
+    payload = (runtime.agent_payload or {}) if runtime is not None else {}
+    if payload.get("connector") in HTTP_CHAT_CONNECTORS:
+        pinned = payload.get("config") or {}
+    elif (
+        str(definition.provider or "").strip().lower() == "others"
+        and str(definition.agent_type or "").strip().lower() == "text"
+    ):
+        pinned = {}
+    else:
+        return None
+    config: dict[str, Any] = {
+        "url": str(pinned.get("url") or definition.websocket_url or "").strip()
+    }
+    model_name = str(pinned.get("model") or definition.model or "").strip()
+    if model_name:
+        config["model"] = model_name
+    prompt_text = str(definition.description or "").strip()
+    if prompt_text:
+        config["target_system_prompt"] = prompt_text
+    return config
+
+
 def connected_agent_connection(
     organization, agent_version: AgentVersion
 ) -> tuple[dict[str, Any], dict[str, str]]:
     """How a run reaches the hosted agent of a version connected on the Agents page: an
-    adaptation's `agent` (the provider and its agent id from the definition), and the provider
-    key from the version's stored credentials, stored as a secret only once a job is made.
-    Only Retell and Vapi agents are adapted (contract §7.5)."""
+    adaptation's `agent`, and the key from the version's stored credentials, stored as a
+    secret only once a job is made. A chat endpoint is reached with `chat_endpoint_config`;
+    Retell and Vapi agents by the definition's provider agent id (contract §7.5)."""
     from simulate.services.harness_agent_versions import (
         _own_provider_row,
         _row_values,
@@ -1934,25 +1973,18 @@ def connected_agent_connection(
     definition = agent_version.agent_definition
     provider = str(definition.provider or "").strip().lower()
     agent_type = str(definition.agent_type or "").strip().lower()
-    if provider == "others" and agent_type == "text":
-        endpoint_url = str(getattr(definition, "websocket_url", "") or "").strip()
-        if not endpoint_url.startswith(("http://", "https://")):
+    config = chat_endpoint_config(agent_version)
+    if config is not None:
+        if not is_http_url(config["url"]):
             raise _error(
                 "adaptation_agent_unsupported",
                 "the chat endpoint agent needs an http:// or https:// endpoint URL; reconnect it on the Agents page",
                 409,
             )
-        config: dict[str, Any] = {"url": endpoint_url}
-        model_name = str(getattr(definition, "model", "") or "").strip()
-        if model_name:
-            config["model"] = model_name
-        prompt_text = str(getattr(definition, "description", "") or "").strip()
-        if prompt_text:
-            config["target_system_prompt"] = prompt_text
         secret_values: dict[str, str] = {}
         stored = _version_values(organization.id, agent_version.id) or {}
         api_key = str(
-            stored.get("ALK_RUNNER_TARGET_API_KEY")
+            stored.get(TARGET_API_KEY_ENV)
             or stored.get("API_KEY")
             or stored.get("api_key")
             or ""
@@ -1973,7 +2005,7 @@ def connected_agent_connection(
             ):
                 row_values = _row_values(row)
                 api_key = str(
-                    row_values.get("ALK_RUNNER_TARGET_API_KEY")
+                    row_values.get(TARGET_API_KEY_ENV)
                     or row_values.get("API_KEY")
                     or row_values.get("api_key")
                     or row_values.get("VAPI_API_KEY")
@@ -1982,7 +2014,7 @@ def connected_agent_connection(
         if not api_key:
             api_key = str(getattr(definition, "api_key", "") or "").strip()
         if api_key:
-            secret_values["ALK_RUNNER_TARGET_API_KEY"] = api_key
+            secret_values[ADAPTATION_TARGET_KEY_ENV] = api_key
         return (
             {"connector": "http", "mode": "connect_only", "config": config},
             secret_values,
