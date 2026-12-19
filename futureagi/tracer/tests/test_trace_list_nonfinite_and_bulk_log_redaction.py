@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import uuid
 from datetime import UTC, datetime
@@ -217,6 +218,9 @@ def test_bulk_create_observation_span_task_pii_retry_omits_exception_message(
 
     with (
         mock.patch("ee.usage.deployment.DeploymentMode.is_oss", return_value=True),
+        mock.patch.object(
+            trace_ingestion.transaction, "atomic", contextlib.nullcontext
+        ),
         mock.patch.object(
             trace_ingestion.payload_storage,
             "retrieve",
