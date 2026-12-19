@@ -1013,11 +1013,33 @@ jobs:
           { echo "digest=$EXPECTED_DIGEST"; echo "source_sha=$SOURCE_SHA"; } >> "$GITHUB_OUTPUT"
 
   dispatch-docs:
-    needs: [guard, approve, backend_tests, build, backend, code-executor]
+    needs: [guard, approve, backend_tests, build, backend, code-executor, update-manifest]
     if: ${{ !cancelled() && !failure() && needs.approve.result == 'success' && needs.backend_tests.result == 'success' && contains(needs.guard.outputs.components, '"docs"') }}
     runs-on: ubuntu-latest
     continue-on-error: true
     steps:
+      - name: Checkout promotion gate verifier
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            .github/actions/setup-helm-tools
+            deploy/update
+            scripts
+          persist-credentials: false
+      - name: Install manifest signature verifier
+        uses: ./.github/actions/setup-helm-tools
+        with:
+          cosign: "true"
+      - name: Verify signed update manifest before promotion
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.guard.outputs.version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -I scripts/verify_release_update_manifest.py \
+            --version "$VERSION" \
+            --repository "$GITHUB_REPOSITORY"
       - uses: actions/create-github-app-token@v2
         id: app-token
         with:
@@ -1341,7 +1363,7 @@ jobs:
     # the condition below. Whether a missing agent image fails the bump is the
     # "Pin the Insights agent per region" step's decision, and that step runs
     # only while vars.INSIGHTS_AGENT_RELEASE_REF is set.
-    needs: [guard, backend_tests, dispatch-ee, resolve-sdk, simulation-runner, release-worker, release-insights-agent]
+    needs: [guard, backend_tests, dispatch-ee, resolve-sdk, simulation-runner, release-worker, release-insights-agent, update-manifest]
     if: >-
       always() &&
       needs.guard.result == 'success' &&
@@ -1349,7 +1371,7 @@ jobs:
       needs.release-worker.result == 'success' &&
       (
         github.event_name == 'workflow_dispatch' ||
-        (needs.dispatch-ee.result == 'success' && needs.simulation-runner.result == 'success')
+        (needs.dispatch-ee.result == 'success' && needs.simulation-runner.result == 'success' && needs.update-manifest.result == 'success')
       )
     runs-on: ubuntu-latest
     env:
@@ -1394,7 +1416,10 @@ jobs:
         uses: actions/checkout@v4
         with:
           path: platform
-          sparse-checkout: scripts
+          sparse-checkout: |
+            .github/actions/setup-helm-tools
+            deploy/update
+            scripts
       - name: Install yq
         run: sudo wget -qO /usr/local/bin/yq https://github.com/mikefarah/yq/releases/download/v4.44.3/yq_linux_amd64 && sudo chmod +x /usr/local/bin/yq
       - name: Checkout release workflow for offline regression
@@ -1410,6 +1435,19 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Install manifest signature verifier
+        uses: ./platform/.github/actions/setup-helm-tools
+        with:
+          cosign: "true"
+      - name: Verify signed update manifest before promotion
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -I platform/scripts/verify_release_update_manifest.py \
+            --version "$VERSION" \
+            --repository "$GITHUB_REPOSITORY"
       - name: Verify release scripts against deployment charts
         env:
           RELEASE_WORKFLOW: ${{ github.workspace }}/.release-source/.github/workflows/release-images.yml

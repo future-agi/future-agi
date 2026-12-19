@@ -143,11 +143,19 @@ import {
   getSystemMetricFilterDefinition,
 } from "src/utils/prototypeObserveUtils";
 import { useObserveHeader } from "src/sections/project/context/ObserveHeaderContext";
+import {
+  displayTemplatesEqual,
+  normalizeDisplayTemplate,
+} from "./traceDisplayTemplate";
 import { useParams, useNavigate } from "react-router";
 import axios, { endpoints } from "src/utils/axios";
 
 import { PROJECT_SOURCE } from "src/utils/constants";
 import { OBSERVE_LIST_REFRESH_EVENT } from "../observeEvents";
+import TraceCompareDrawer, {
+  parseCompareTraces,
+  serializeCompareTraces,
+} from "./TraceCompareDrawer";
 import { askLink, insightsReportLink } from "../observeHandoff";
 import { viewSeed } from "../observeScope";
 import { useLLMTracingFilters } from "./useLLMTracingFilters";
@@ -208,7 +216,10 @@ import { getObservePaneTabLabel } from "./observePaneTabLabels";
 import SelectAllBanner from "./SelectAllBanner";
 import { getSelectionCountState } from "./listTotalMetadata";
 import { spanSourceIdsFromPhysicalRowIds } from "./spanPhysicalIdentity";
-import { traceIdsFromGridRowIds } from "./traceGridRowId";
+import {
+  traceIdsFromGridRowIds,
+  traceRefsFromGridRowIds,
+} from "./traceGridRowId";
 import { normalizeVoiceCallSavedFilters } from "./voiceCallFilterFields";
 import { serializeTraceFiltersForPersistence } from "./filter_persistence";
 import useProjectFilterField from "../UsersView/useProjectFilterField";
@@ -800,6 +811,9 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
     false,
   );
   const [showCompare, setShowCompare] = useUrlState("showCompare", false);
+  const [compareTracesParam, setCompareTracesParam, removeCompareTracesParam] =
+    useUrlState("compareTraces", "");
+  const isTraceCompareOpen = Boolean(compareTracesParam);
   const [excludeSimulationCalls, setExcludeSimulationCalls] = useUrlState(
     "remove_simulation_calls",
   );
@@ -1150,6 +1164,14 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
     () => traceIdsFromGridRowIds(selectedTraces),
     [selectedTraces],
   );
+  const selectedTraceRefs = useMemo(
+    () => traceRefsFromGridRowIds(selectedTraces, observeId),
+    [selectedTraces, observeId],
+  );
+  const compareTraces = useMemo(
+    () => parseCompareTraces(compareTracesParam, observeId),
+    [compareTracesParam, observeId],
+  );
 
   const {
     openReplaySessionDrawer,
@@ -1288,6 +1310,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
     setActiveViewConfig,
     registerGetViewConfig,
   } = useObserveHeader();
+  const [displayTemplate, setDisplayTemplate] = useState(null);
 
   // keepPrevious: hold `source` across refetch so projectSource doesn't flicker
   // undefined mid-switch (would drop the voice saved-view custom columns).
@@ -1337,7 +1360,8 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
   useEffect(() => {
     if (projectSource !== PROJECT_SOURCE.SIMULATOR) return undefined;
 
-    const refreshSimulatorRows = () => {
+    const refreshSimulatorRows = (event) => {
+      if (event?.detail?.passive) return;
       const activeGridRef =
         selectedGraph === "compare"
           ? compareCallLogsGridRef
@@ -2340,6 +2364,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
       // reset explicitly; AG Grid columnState also needs an imperative reset.
       setExtraFilters((prev) => (prev.length === 0 ? prev : []));
       setViewMode(DEFAULT_DISPLAY_CONFIG.viewMode);
+      setDisplayTemplate(null);
       pendingColumnStateRef.current = null;
       pendingSavedColsRef.current = null;
       appliedIdSetKeyRef.current = null;
@@ -2482,6 +2507,9 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
     queryClient.invalidateQueries({ queryKey: ["primary-graph"] });
 
     // Apply display settings
+    setDisplayTemplate(
+      normalizeDisplayTemplate(activeViewConfig.display_template),
+    );
     const display = activeViewConfig.display || {};
     if (display.viewMode) setViewMode(display.viewMode);
     if (display.cellHeight) setCellHeight(display.cellHeight);
@@ -3099,6 +3127,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
         selectedTab === "trace" ? primaryTraceFilters : primarySpanFilters,
       ),
       extra_filters: serializeTraceFiltersForPersistence(extraFilters),
+      ...(displayTemplate ? { display_template: displayTemplate } : {}),
     };
     if (showCompare) {
       config.compare_filters = serializeTraceFiltersForPersistence(
@@ -3135,6 +3164,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
     isPhone,
     columns,
     columnKey,
+    displayTemplate,
   ]);
 
   useEffect(() => {
@@ -3579,9 +3609,15 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
         if (!baselineIds.has(col?.id)) return true;
       }
     }
+    if (
+      !displayTemplatesEqual(displayTemplate, activeViewConfig.display_template)
+    ) {
+      return true;
+    }
     return false;
   }, [
     activeViewConfig,
+    displayTemplate,
     hydrateProjectFilterList,
     extraFilters,
     selectedTab,
@@ -4814,8 +4850,19 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                 // Annotate requires a span — hide on trace tab. A test is
                 // made from whole conversations: first on the trace tab, and
                 // off on the spans tab, with the reason.
+                const compareAction = {
+                  id: "compare",
+                  label: "Compare traces",
+                  icon: "solar:columns-2-linear",
+                  requiresExactCount: 2,
+                  prominent: true,
+                };
                 return selectedTab === "trace"
-                  ? [evidenceAction, ...all.filter((a) => a.id !== "annotate")]
+                  ? [
+                      evidenceAction,
+                      compareAction,
+                      ...all.filter((a) => a.id !== "annotate"),
+                    ]
                   : [
                       {
                         ...evidenceAction,
@@ -4949,6 +4996,18 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                 }
                 if (actionId === EVIDENCE_ACTION_ID) {
                   setEvidenceAnchor(anchor);
+                  return;
+                }
+                if (actionId === "compare") {
+                  if (
+                    selectedTab === "trace" &&
+                    !filterSelectionMode &&
+                    selectedTraceRefs.length === 2
+                  ) {
+                    setCompareTracesParam(
+                      serializeCompareTraces(selectedTraceRefs),
+                    );
+                  }
                   return;
                 }
                 const isSelectAll =
@@ -5682,6 +5741,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                     }
                     sourceConfirmed={traceListProjectReady}
                     onSkillLinksExist={handleSkillLinksExist}
+                    displayTemplate={displayTemplate}
                   />
                 </Suspense>
               </Box>
@@ -5929,6 +5989,19 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
           </Box>
         </Box>
       </Box>
+      <TraceCompareDrawer
+        open={isTraceCompareOpen}
+        traces={compareTraces}
+        projectId={observeId}
+        onClose={() => removeCompareTracesParam()}
+        onSwap={() => {
+          if (compareTraces.length === 2) {
+            setCompareTracesParam(
+              serializeCompareTraces([compareTraces[1], compareTraces[0]]),
+            );
+          }
+        }}
+      />
       {/* Old LLMFiltersDrawer removed — replaced by FilterPanel in ObserveToolbar */}
     </Box>
   );

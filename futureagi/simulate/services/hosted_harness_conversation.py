@@ -1811,8 +1811,17 @@ def ingest_conversation_events(
                 sequence__lte=acknowledged_through,
                 state=HostedHarnessConversationMessage.State.QUEUED,
             ).update(state=HostedHarnessConversationMessage.State.DELIVERED)
+        pending_messages: dict[str, HostedHarnessConversationMessage] = {}
         for event in events:
-            _ingest_event(conversation, event, chat_only=lease.attempt_id is None)
+            if event.get("kind") not in {"assistant_delta", "assistant_message"}:
+                _flush_pending_messages(pending_messages)
+            _ingest_event(
+                conversation,
+                event,
+                chat_only=lease.attempt_id is None,
+                pending_messages=pending_messages,
+            )
+        _flush_pending_messages(pending_messages)
         lease.command_watermark = max(
             lease.command_watermark, conversation.command_acked_through
         )
@@ -1846,11 +1855,22 @@ def ingest_conversation_events(
     return {"acked_through_sequence": conversation.event_acked_through}
 
 
+def _flush_pending_messages(
+    pending_messages: dict[str, HostedHarnessConversationMessage],
+) -> None:
+    if not pending_messages:
+        return
+    for message in pending_messages.values():
+        message.save(update_fields=["content", "state", "updated_at"])
+    pending_messages.clear()
+
+
 def _ingest_event(
     conversation: HostedHarnessConversation,
     event: dict[str, Any],
     *,
     chat_only: bool = False,
+    pending_messages: dict[str, HostedHarnessConversationMessage] | None = None,
 ) -> None:
     canonical = {key: value for key, value in event.items() if key != "digest"}
     if canonical_digest(canonical) != event["digest"]:
@@ -1931,7 +1951,7 @@ def _ingest_event(
         transaction.on_commit(
             partial(bill_builder_turn, str(conversation.id), event.get("payload") or {})
         )
-    _project_event(conversation, event)
+    _project_event(conversation, event, pending_messages=pending_messages)
 
 
 # Why an answer was not taken: the builder asked its question again, to be answered with one of its options.
@@ -2319,7 +2339,10 @@ def _close_taken_answers(conversation: HostedHarnessConversation) -> None:
 
 
 def _project_event(
-    conversation: HostedHarnessConversation, event: dict[str, Any]
+    conversation: HostedHarnessConversation,
+    event: dict[str, Any],
+    *,
+    pending_messages: dict[str, HostedHarnessConversationMessage] | None = None,
 ) -> None:
     kind = event["kind"]
     payload = event.get("payload") or {}
@@ -2353,7 +2376,12 @@ def _project_event(
                 f"{kind} requires message_id",
                 status_code=422,
             )
-        message = conversation.messages.filter(id=message_id).first()
+        message_key = str(message_id)
+        message = (
+            pending_messages.get(message_key) if pending_messages is not None else None
+        )
+        if message is None:
+            message = conversation.messages.filter(id=message_id).first()
         if message is None:
             message = HostedHarnessConversationMessage.no_workspace_objects.create(
                 id=message_id,
@@ -2374,7 +2402,10 @@ def _project_event(
         else:
             message.content = text or message.content
             message.state = HostedHarnessConversationMessage.State.COMPLETED
-        message.save(update_fields=["content", "state", "updated_at"])
+        if pending_messages is not None:
+            pending_messages[message_key] = message
+        else:
+            message.save(update_fields=["content", "state", "updated_at"])
         return
     if kind in {"question_requested", "confirmation_requested"}:
         _project_question(

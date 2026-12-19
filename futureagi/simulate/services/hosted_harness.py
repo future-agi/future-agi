@@ -5303,6 +5303,11 @@ def request_cancellation(job: HostedHarnessJob, reason: str) -> HostedHarnessJob
             HostedHarnessJob.State.CANCELED,
         }:
             return locked
+        if (
+            locked.state == HostedHarnessJob.State.CLEANING_UP
+            and locked.cancel_requested_at is not None
+        ):
+            return locked
         from simulate.services.harness_design_review import close_open_review
         from simulate.services.harness_held_builds import is_held
 
@@ -6362,7 +6367,12 @@ def begin_scenarios(
                 execution.execution_metadata, HOSTED_HARNESS_RESULT_SINK
             )
             execution.save(
-                update_fields=["scenario_ids", "total_scenarios", "execution_metadata"]
+                update_fields=[
+                    "scenario_ids",
+                    "total_scenarios",
+                    "execution_metadata",
+                    "updated_at",
+                ]
             )
         try:
             batch = create_alk_sim_call_execution_batch(execution, count=len(unlinked))

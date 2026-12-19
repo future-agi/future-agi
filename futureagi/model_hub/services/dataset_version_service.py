@@ -27,7 +27,20 @@ from tfc.routers import force_primary
 JsonPrimitive: TypeAlias = None | bool | int | float | str
 JsonValue: TypeAlias = JsonPrimitive | list["JsonValue"] | dict[str, "JsonValue"]
 JsonObject: TypeAlias = dict[str, JsonValue]
-_MAX_ITEMS = 10_000
+_MAX_ITEMS = 100_000
+_QUERY_ID_CHUNK_SIZE = 10_000
+
+
+def _max_items() -> int:
+    from django.conf import settings
+
+    return int(getattr(settings, "DATASET_SNAPSHOT_MAX_ROWS", _MAX_ITEMS))
+
+
+def _chunked(values, size: int = _QUERY_ID_CHUNK_SIZE):
+    items = list(values)
+    for idx in range(0, len(items), size):
+        yield items[idx : idx + size]
 
 
 @dataclass(frozen=True)
@@ -151,9 +164,10 @@ def create_dataset_version(
 
     if not dataset.pk:
         raise _error("dataset", "Dataset must be persisted.")
-    if not isinstance(items, (list, tuple)) or len(items) > _MAX_ITEMS:
+    max_items = _max_items()
+    if not isinstance(items, (list, tuple)) or len(items) > max_items:
         raise _error(
-            "items", f"Items must be a bounded list of at most {_MAX_ITEMS} entries."
+            "items", f"Items must be a bounded list of at most {max_items} entries."
         )
     if not all(isinstance(item, DatasetVersionItemInput) for item in items):
         raise _error("items", "Every item must be a DatasetVersionItemInput.")
@@ -256,26 +270,24 @@ def create_dataset_version(
     ):
         raise _error("items", "Legacy row IDs must be UUIDs.")
     legacy_ids = {item.legacy_row_id for item in items if item.legacy_row_id}
-    legacy_rows = {
-        row.id: row
+    legacy_rows: dict[uuid.UUID, Row] = {}
+    for id_chunk in _chunked(legacy_ids):
         for row in Row.no_workspace_objects.filter(
-            id__in=legacy_ids, dataset=dataset, deleted=False
-        )
-    }
+            id__in=id_chunk, dataset=dataset, deleted=False
+        ):
+            legacy_rows[row.id] = row
     # Only an exact member of this explicitly authorized parent can carry
     # inactive source lineage forward. New references still require live rows.
-    inherited_members = (
-        {
-            (member.example_id, member.legacy_row_id): member
+    inherited_members: dict[tuple[uuid.UUID, uuid.UUID | None], DatasetVersionItem] = {}
+    if parent is not None:
+        missing_legacy_ids = legacy_ids - legacy_rows.keys()
+        for id_chunk in _chunked(missing_legacy_ids):
             for member in DatasetVersionItem.no_workspace_objects.filter(
                 dataset_version=parent,
-                legacy_row_id__in=legacy_ids - legacy_rows.keys(),
+                legacy_row_id__in=id_chunk,
                 deleted=False,
-            )
-        }
-        if parent is not None
-        else {}
-    )
+            ):
+                inherited_members[(member.example_id, member.legacy_row_id)] = member
 
     seen_examples: set[uuid.UUID] = set()
     seen_external_ids: set[str] = set()

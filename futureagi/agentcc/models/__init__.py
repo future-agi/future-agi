@@ -18,9 +18,17 @@ from agentcc.models.cap_activation import (
 from agentcc.models.checkout_binding import AgentccCheckoutBinding
 from agentcc.models.console_run_signer_key import AgentccConsoleRunSignerKey
 from agentcc.models.custom_property import AgentccCustomPropertySchema
+from agentcc.models.deployment_grant import AgentccDeploymentGrant
+from agentcc.models.ee_agent_key_mint import AgentccEEAgentKeyMintRecord
+from agentcc.models.ee_agent_key_policy import AgentccEEWorkspacePolicy
 from agentcc.models.email_alert import AgentccEmailAlert
 from agentcc.models.guardrail_feedback import AgentccGuardrailFeedback
 from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
+from agentcc.models.hosted_connect import (
+    AgentccEndUser,
+    AgentccEndUserConnectLink,
+    AgentccHostedConnectSettings,
+)
 from agentcc.models.managed_tool_price_rate import ManagedToolPriceRate
 from agentcc.models.mcp_approval import AgentccMCPApproval
 from agentcc.models.mcp_cleanup_receipt import AgentccMCPCleanupReceipt
@@ -37,6 +45,11 @@ from agentcc.models.mcp_oauth import (
     AgentccMCPRegistrationHost,
 )
 from agentcc.models.mcp_registry import AgentccMCPRegistryEntry
+from agentcc.models.mcp_service_provisioning import (
+    AgentccEEAgentKey,
+    AgentccEEServiceCredential,
+    AgentccEEVirtualServer,
+)
 from agentcc.models.mcp_tool_call import AgentccToolCall
 from agentcc.models.mcp_tool_revision import AgentccMCPToolRevision
 from agentcc.models.mcp_upstream_oauth import (
@@ -62,6 +75,7 @@ from agentcc.models.session import AgentccSession
 from agentcc.models.shadow_experiment import AgentccShadowExperiment
 from agentcc.models.shadow_result import AgentccShadowResult
 from agentcc.models.siem import AgentccSIEMDelivery, AgentccSIEMDestination
+from agentcc.models.used_assertion import AgentccUsedAssertion
 from agentcc.models.webhook import AgentccWebhook, AgentccWebhookEvent
 
 __all__ = [
@@ -74,6 +88,9 @@ __all__ = [
     "AgentccRequestMetricBucket",
     "AgentccOrgConfig",
     "AgentccGuardrailPolicy",
+    "AgentccEndUser",
+    "AgentccEndUserConnectLink",
+    "AgentccHostedConnectSettings",
     "AgentccMCPCleanupReceipt",
     "AgentccMCPApproval",
     "AgentccMCPConnectGeneration",
@@ -118,4 +135,11 @@ __all__ = [
     "AgentccAutoReloadIntent",
     "AgentccCheckoutBinding",
     "AgentccConsoleRunSignerKey",
+    "AgentccDeploymentGrant",
+    "AgentccEEAgentKey",
+    "AgentccEEAgentKeyMintRecord",
+    "AgentccEEServiceCredential",
+    "AgentccEEVirtualServer",
+    "AgentccEEWorkspacePolicy",
+    "AgentccUsedAssertion",
 ]
