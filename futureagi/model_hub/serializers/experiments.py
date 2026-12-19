@@ -1618,7 +1618,7 @@ class ExperimentCreateV2Serializer(
 class ExperimentCarryOverPreviewSerializer(ExperimentCreateV2Serializer):
     """The create body without a name: what carrying over would copy, nothing written."""
 
-    name = serializers.CharField(max_length=255, required=False, allow_blank=True)
+    name = serializers.CharField(max_length=255, required=False, allow_blank=True)  # type: ignore[assignment]
     dataset_version_id = serializers.UUIDField(
         required=False,
         allow_null=True,

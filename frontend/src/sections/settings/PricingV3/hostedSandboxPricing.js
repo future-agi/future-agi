@@ -3,7 +3,7 @@
  *
  * - Single 4-plan $0/seat ladder: Developer ($0), Team ($29/mo min, $26/mo yr),
  *   Business ($150/mo min, $135/mo yr, optional $250/mo Security Pack),
- *   Enterprise ($30K/yr floor).
+ *   Enterprise (Custom).
  * - One-time credits only: 10 credits ($10) at signup + 10 ($10) on card verify
  *   (1 credit = $1; zero recurring monthly credit grants).
  * - Active-only Sandbox/Deployment compute ($0.048/vCPU-h + $0.015/GiB-h;
@@ -175,9 +175,9 @@ export const UNIFIED_PLANS = Object.freeze({
     monthlyMinUsd: 2500,
     annualMonthlyEquivUsd: 2500,
     annualTotalUsd: 30000,
-    priceLabel: "$30K/yr",
-    annualPriceLabel: "$30K/yr",
-    billingNote: "Annual contract ($30,000/yr floor; AWS/GCP Marketplace eligible). Security Pack + SLA included.",
+    priceLabel: "Custom",
+    annualPriceLabel: "Custom",
+    billingNote: "Custom annual contract (AWS/GCP Marketplace eligible). Security Pack + SLA included.",
     defaultHardCapLabel: "Contract cap + custom alerts",
     workspacesLabel: "Unlimited workspaces",
     concurrencyLabel: "10,000+ concurrent sandboxes (dedicated/BYOC)",
@@ -778,7 +778,7 @@ function cents(value) {
  *
  * Minimums are floors that usage draws down 100% (never fees on top), so a
  * plan costs max(minimum, usage). Team wins until usage reaches Business's
- * minimum; Enterprise is suggested once usage reaches the $30K/yr floor.
+ * minimum; Enterprise (Custom) is suggested once usage reaches $2,500/mo.
  */
 export function estimateMonthlySpend({
   vcpuHours = 0,
