@@ -196,6 +196,7 @@ from simulate.services.hosted_sandbox import (
     read_file_head,
     renew_active_sandbox_lease,
 )
+from simulate.services.hosted_sandbox.base import SandboxProviderRetryableError
 from simulate.services.hosted_sandbox.guest_files import (
     AUTHORING_ARCHIVE_MAX_BYTES,
     capped_file_head,
@@ -6894,6 +6895,17 @@ def _save_launch_payload(job: HostedHarnessJob, payload: dict[str, Any]) -> None
     job.updated_at = locked.updated_at
 
 
+def _is_provider_control_plane_throttle_or_5xx(exc: SandboxProviderError) -> bool:
+    """Return True when a provider error reflects API rate limiting (429) or a
+    transient 5xx control-plane fault rather than a dead sandbox."""
+    if isinstance(exc, SandboxProviderRetryableError):
+        return True
+    status_code = getattr(exc, "status_code", None)
+    return isinstance(status_code, int) and (
+        status_code == 429 or 500 <= status_code < 600
+    )
+
+
 class HostedHarnessGateway:
     # Set instead of a client when none is configured: raised on first sandbox use.
     _provider_error: HostedHarnessError | None = None
@@ -13071,6 +13083,14 @@ class HostedHarnessGateway:
             last_seen = attempt.heartbeat_at or attempt.created_at
             # An expired unconfirmed dispatch already had its own grace (inspect).
             dispatch_lost = isinstance(exc, _DispatchUnconfirmedError)
+            if not dispatch_lost and _is_provider_control_plane_throttle_or_5xx(exc):
+                logger.warning(
+                    "hosted sandbox control-plane throttled or unavailable; keeping run alive attempt=%s provider_ref=%s status_code=%s",
+                    attempt.id,
+                    attempt.provider_ref,
+                    getattr(exc, "status_code", None),
+                )
+                return None
             if (
                 not dispatch_lost
                 and last_seen
