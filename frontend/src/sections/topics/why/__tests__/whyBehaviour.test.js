@@ -143,6 +143,16 @@ describe("rowsOf", () => {
     expect(still.some((row) => row.hot)).toBe(false);
   });
 
+  it("leaves out a row whose two sides read the same", () => {
+    const rows = rowsOf([
+      { label: "LLM calls", a: 1, b: 1, change: 0.4 },
+      { label: "Spans", a: 2.2181, b: 2.2183, change: 0.2 },
+      { label: "Tokens per call", a: 250, b: 255, change: 0.1 },
+    ]);
+    expect(rows.map((row) => row.label)).toEqual(["Tokens per call"]);
+    expect(rows[0].hot).toBe(true);
+  });
+
   it("drops rows with no label or no values, and keeps one missing side", () => {
     const rows = rowsOf([
       null,

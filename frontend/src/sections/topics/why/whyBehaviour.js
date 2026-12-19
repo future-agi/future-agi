@@ -127,6 +127,13 @@ export function rowTitle(row) {
 
 const size = (row) => (row.change === null ? -1 : Math.abs(row.change));
 
+// Both sides known and written alike, at the most decimals a row gets.
+function readsSame(row) {
+  if (!isNumber(row.a) || !isNumber(row.b)) return false;
+  const { a, b } = rowValues(row);
+  return a === b;
+}
+
 /**
  * The rows, largest standardised change first (rows with none last, ties in
  * the snapshot's order). The first is the one coloured row (`hot`), so it is
@@ -136,6 +143,9 @@ export function rowsOf(rows) {
   const kept = (Array.isArray(rows) ? rows : [])
     .map(rowOf)
     .filter(Boolean)
+    // A row whose two sides read the same ("LLM calls 1 → 1") says nothing
+    // the agent does differently.
+    .filter((row) => !readsSame(row))
     .map((row, index) => ({ row, index }))
     .sort((x, y) => size(y.row) - size(x.row) || x.index - y.index)
     .map(({ row }) => ({ ...row, hot: false }));
