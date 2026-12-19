@@ -9376,6 +9376,24 @@ def _same_field_value(document: dict[str, Any], field: str, value: Any) -> bool:
     return held == json.dumps(value, sort_keys=True, default=str)
 
 
+SCENARIO_MAX_TURNS_MIN = 2
+SCENARIO_MAX_TURNS_MAX = 20
+SCENARIO_BACKGROUND_NOISE_BEDS = frozenset(
+    {
+        "street",
+        "vehicle",
+        "transit",
+        "airport",
+        "retail",
+        "office",
+        "home",
+        "hospital",
+        "outdoors",
+        "crowd",
+    }
+)
+
+
 def _scenario_value_problem(field: str, value: Any) -> str | None:
     """Why a scenario field cannot take this value, or None when it can.
 
@@ -9383,16 +9401,26 @@ def _scenario_value_problem(field: str, value: Any) -> str | None:
     web backend, and a document the runner cannot load must not be saved.
     """
     if field == "max_turns":
-        if isinstance(value, bool) or not isinstance(value, int) or value < 1:
-            return "max_turns must be a whole number of at least 1"
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, int)
+            or not (SCENARIO_MAX_TURNS_MIN <= value <= SCENARIO_MAX_TURNS_MAX)
+        ):
+            return (
+                f"max_turns must be a whole number between "
+                f"{SCENARIO_MAX_TURNS_MIN} and {SCENARIO_MAX_TURNS_MAX}"
+            )
     elif field == "keywords":
         if not isinstance(value, list) or not all(
             isinstance(one, str) for one in value
         ):
             return "keywords must be a list of words"
     elif field == "background_noise":
-        if not isinstance(value, bool | str):
-            return "background_noise must be a sound bed name, or on or off"
+        if isinstance(value, bool):
+            return None
+        if not isinstance(value, str) or value not in SCENARIO_BACKGROUND_NOISE_BEDS:
+            beds = ", ".join(sorted(SCENARIO_BACKGROUND_NOISE_BEDS))
+            return f"background_noise must be a boolean or one of: {beds}"
     elif field == "tests":
         if not isinstance(value, str) or not value.strip():
             return "tests must say what the scenario checks"

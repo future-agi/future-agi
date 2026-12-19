@@ -1252,14 +1252,23 @@ export default function ScenariosStep({
     });
   };
 
+  const pickLiveSuiteScenarioKey = (row) => {
+    const key = runnableScenarioKey(row);
+    if (!key || row?.draft_change === "dropped" || isArchived(row)) {
+      return null;
+    }
+    return key;
+  };
+
   const handleCreateSuiteFromBar = async (suiteName) => {
     if (!env?.id) return;
     let scenarioKeys = [];
+    const fromSelectionOrFilter = sel.count > 0 || hasSearchOrFilters;
     if (sel.count > 0) {
       try {
-        scenarioKeys = (await resolveSelection(runnableScenarioKey)).filter(
-          Boolean,
-        );
+        scenarioKeys = (
+          await resolveSelection(pickLiveSuiteScenarioKey)
+        ).filter(Boolean);
       } catch {
         enqueueSnackbar("Couldn't read selected scenarios. Try again", {
           variant: "error",
@@ -1273,7 +1282,7 @@ export default function ScenariosStep({
             search: debouncedQuery,
             filters: listFilters,
             mode: "all",
-            pick: runnableScenarioKey,
+            pick: pickLiveSuiteScenarioKey,
           })
         ).filter(Boolean);
       } catch {
@@ -1282,6 +1291,13 @@ export default function ScenariosStep({
         });
         return;
       }
+    }
+    if (fromSelectionOrFilter && scenarioKeys.length === 0) {
+      enqueueSnackbar(
+        "Only saved, non-archived scenarios can be added to a suite.",
+        { variant: "info" },
+      );
+      return;
     }
     createNamedSuite.mutate(
       { name: suiteName, scenario_keys: scenarioKeys },

@@ -373,10 +373,20 @@ class FalconLLMClient:
         return self.api_key or ""
 
     def _openai_chat_completions_url(self) -> str:
-        base = (self.api_url or "").rstrip("/")
-        if base.endswith(("/openapi", "/openai")):
+        base = (self.api_url or "").strip().rstrip("/")
+        if base.endswith("/chat/completions"):
+            return base
+        if base.endswith(("/openapi", "/openai", "/v1")):
             return f"{base}/chat/completions"
         return f"{base}/v1/chat/completions"
+
+    def _anthropic_messages_url(self) -> str:
+        base = (self.api_url or "").strip().rstrip("/")
+        if base.endswith("/messages"):
+            return base
+        if base.endswith("/v1"):
+            return f"{base}/messages"
+        return f"{base}/v1/messages"
 
     async def stream_completion(self, messages, tools=None):
         """Yield streaming chunks in OpenAI format (normalized from any provider)."""
@@ -749,7 +759,7 @@ class FalconLLMClient:
         ) as client:
             async with client.stream(
                 "POST",
-                f"{self.api_url}/v1/messages",
+                self._anthropic_messages_url(),
                 json=payload,
                 headers=headers,
             ) as response:
@@ -949,6 +959,14 @@ class FalconLLMClient:
                         await response.aread()
                     except httpx.HTTPError:
                         pass
+                    if response.status_code == 404:
+                        logger.warning(
+                            "llm_client_endpoint_or_model_not_found",
+                            provider=self.provider,
+                            model=self.model,
+                            status_code=404,
+                            category="not_found",
+                        )
                 response.raise_for_status()
                 last_usage = None
                 async for line in response.aiter_lines():
@@ -1265,7 +1283,7 @@ class FalconLLMClient:
                 timeout=timeout, **_model_client_options()
             ) as client:
                 resp = await client.post(
-                    f"{self.api_url}/v1/messages", json=payload, headers=headers
+                    self._anthropic_messages_url(), json=payload, headers=headers
                 )
                 resp.raise_for_status()
                 data = resp.json()

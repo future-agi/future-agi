@@ -34,6 +34,7 @@ import { canonicalEntries } from "src/utils/utils";
 import { useDebounce } from "src/hooks/use-debounce";
 import CellMarkdown from "src/sections/common/CellMarkdown";
 import EvalResultDisplay from "./EvalResultDisplay";
+import DatasetPreviewRankNotice from "./DatasetPreviewRankNotice";
 import { buildCompositeRuntimeConfig } from "../Helpers/compositeRuntimeConfig";
 import useErrorLocalizerPoll from "../hooks/useErrorLocalizerPoll";
 import { useExecuteCompositeEvalAdhoc } from "../hooks/useCompositeEval";
@@ -752,6 +753,7 @@ const DatasetTestMode = React.forwardRef(
       onTestResult,
       onColumnsLoaded,
       initialDatasetId = "",
+      onDatasetSelect,
       onReadyChange,
       onClearResult,
       contextOptions = ["variables_only"],
@@ -762,6 +764,9 @@ const DatasetTestMode = React.forwardRef(
       sourceColumns,
       extraColumns,
       useWorkingCopy = false,
+      customEvalConfigId,
+      projectId,
+      onPromoteToRankedRun,
     },
     ref,
   ) => {
@@ -1483,6 +1488,49 @@ const DatasetTestMode = React.forwardRef(
       sourceNameToField,
       extraNameToField,
     ]);
+    // Mapping with dataset column display names (never backend column UUIDs)
+    // for dataset-source task promotion (`/tracer/eval-task/dataset-source/`),
+    // where the backend scorer looks up row values by column name.
+    const columnNameMapping = useMemo(() => {
+      const idToName = {};
+      (columns || []).forEach((c) => {
+        if (!c?.id || !c?.name) return;
+        idToName[c.id] = c.name;
+        const paths = jsonSchemas?.[c.id]?.keys || [];
+        paths.forEach((p) => {
+          const sep = p.startsWith("[") ? "" : ".";
+          idToName[`${c.id}${sep}${p}`] = `${c.name}${sep}${p}`;
+        });
+      });
+      const m = {};
+      Object.entries(mapping || {}).forEach(([variable, rawCol]) => {
+        if (!variable || typeof rawCol !== "string") return;
+        const trimmed = rawCol.trim();
+        if (!trimmed) return;
+        if (idToName[trimmed]) {
+          m[variable] = idToName[trimmed];
+          return;
+        }
+        const dot = trimmed.indexOf(".");
+        const bracket = trimmed.indexOf("[");
+        const split =
+          dot > 0 && (bracket < 0 || dot < bracket)
+            ? dot
+            : bracket > 0
+              ? bracket
+              : -1;
+        if (split > 0) {
+          const base = trimmed.substring(0, split);
+          if (idToName[base]) {
+            m[variable] = `${idToName[base]}${trimmed.substring(split)}`;
+            return;
+          }
+        }
+        m[variable] = trimmed;
+      });
+      return m;
+    }, [mapping, columns, jsonSchemas]);
+
     const isReady = (!!selectedDatasetId || isWorkbenchMode) && allMapped;
 
     useEffect(() => {
@@ -1503,8 +1551,14 @@ const DatasetTestMode = React.forwardRef(
         get mapping() {
           return mapping;
         },
+        get selectedDatasetId() {
+          return selectedDatasetId;
+        },
+        get selectedDatasetName() {
+          return selectedDataset?.name || "";
+        },
       }),
-      [handleRunTest, selectedDatasetId, allMapped, mapping],
+      [handleRunTest, selectedDatasetId, selectedDataset, allMapped, mapping],
     );
 
     return (
@@ -1534,10 +1588,15 @@ const DatasetTestMode = React.forwardRef(
               onClose={() => setDatasetOpen(false)}
               value={selectedDataset}
               onChange={(_, newValue) => {
+                const nextId = newValue?.id || "";
+                const nextName = newValue?.name || "";
                 setSelectedDataset(newValue);
-                setSelectedDatasetId(newValue?.id || "");
+                setSelectedDatasetId(nextId);
                 setMapping({});
                 setColumns([]);
+                onDatasetSelect?.(
+                  nextId ? { id: nextId, name: nextName } : null,
+                );
               }}
               onInputChange={(_, newInput, reason) => {
                 if (reason === "input") setDatasetSearch(newInput);
@@ -2006,6 +2065,21 @@ const DatasetTestMode = React.forwardRef(
           />
         )}
 
+        {/* Non-rankable preview notice & promote-to-ranked-run path */}
+        {!isWorkbenchMode && selectedDatasetId && (
+          <DatasetPreviewRankNotice
+            datasetId={selectedDatasetId}
+            datasetName={selectedDataset?.name || ""}
+            templateId={templateId}
+            customEvalConfigId={customEvalConfigId}
+            projectId={projectId}
+            result={!isRunning ? result : null}
+            mapping={columnNameMapping}
+            columns={columns}
+            onPromoteToRankedRun={onPromoteToRankedRun}
+          />
+        )}
+
         {/* Error */}
         {error && !isRunning && (
           <Box
@@ -2045,6 +2119,9 @@ DatasetTestMode.propTypes = {
   isComposite: PropTypes.bool,
   compositeAdhocConfig: PropTypes.object,
   useWorkingCopy: PropTypes.bool,
+  customEvalConfigId: PropTypes.string,
+  projectId: PropTypes.string,
+  onPromoteToRankedRun: PropTypes.func,
 };
 
 export default DatasetTestMode;

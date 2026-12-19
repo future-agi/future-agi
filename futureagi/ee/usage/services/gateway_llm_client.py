@@ -172,6 +172,13 @@ def _is_license_denial(exc: BaseException) -> bool:
     return isinstance(exc, ManagedServiceError) and exc.code == "NO_ENTERPRISE_LICENSE"
 
 
+def _openai_v1_base_url(base_url: str) -> str:
+    base = (base_url or "").strip().rstrip("/")
+    if base.endswith("/v1"):
+        return base
+    return f"{base}/v1"
+
+
 def get_gateway_client(force_new: bool = False):
     global _client
 
@@ -223,8 +230,14 @@ def get_gateway_client(force_new: bool = False):
             }
         else:
             license_bound = {"api_key": api_key}
+        normalized_base = (base_url or "").strip().rstrip("/")
+        openai_base_url = (
+            normalized_base
+            if normalized_base.endswith("/v1")
+            else f"{normalized_base}/v1"
+        )
         client = OpenAI(
-            base_url=f"{base_url.rstrip('/')}/v1",
+            base_url=openai_base_url,
             timeout=300.0,
             max_retries=2,
             **license_bound,
@@ -403,8 +416,14 @@ def get_async_gateway_client(force_new: bool = False):
             if mode == "ee"
             else {"api_key": api_key}
         )
+        normalized_base = (base_url or "").strip().rstrip("/")
+        openai_base_url = (
+            normalized_base
+            if normalized_base.endswith("/v1")
+            else f"{normalized_base}/v1"
+        )
         client = AsyncOpenAI(
-            base_url=f"{base_url.rstrip('/')}/v1",
+            base_url=openai_base_url,
             timeout=300.0,
             max_retries=2,
             **license_bound,

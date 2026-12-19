@@ -964,10 +964,23 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             except ValueError as e:
                 return self._gm.bad_request(f"Invalid date parameter: {e}")
 
+            bucket_seconds_raw = request.query_params.get("bucket_seconds")
+            bucket_seconds = None
+            if bucket_seconds_raw is not None and bucket_seconds_raw != "":
+                try:
+                    bucket_seconds = int(bucket_seconds_raw)
+                except (TypeError, ValueError):
+                    return self._gm.bad_request("Invalid bucket_seconds parameter")
+                if bucket_seconds <= 0:
+                    return self._gm.bad_request(
+                        "bucket_seconds must be a positive integer"
+                    )
+
             graph_data = get_graph_data(
                 monitor=monitor,
                 time_window_start=start_time,
                 time_window_end=end_time,
+                bucket_seconds=bucket_seconds,
                 deadline=deadline,
             )
 
@@ -1036,10 +1049,23 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 return self._gm.bad_request(f"Invalid date parameter: {e}")
 
             # Call the graphing utility function to get the bucketed data.
+            bucket_seconds_raw = request.query_params.get("bucket_seconds")
+            bucket_seconds = None
+            if bucket_seconds_raw is not None and bucket_seconds_raw != "":
+                try:
+                    bucket_seconds = int(bucket_seconds_raw)
+                except (TypeError, ValueError):
+                    return self._gm.bad_request("Invalid bucket_seconds parameter")
+                if bucket_seconds <= 0:
+                    return self._gm.bad_request(
+                        "bucket_seconds must be a positive integer"
+                    )
+
             graph_data = get_graph_data(
                 monitor=monitor,
                 time_window_start=start_time,
                 time_window_end=end_time,
+                bucket_seconds=bucket_seconds,
                 deadline=deadline,
             )
 
