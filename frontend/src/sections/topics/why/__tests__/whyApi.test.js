@@ -11,6 +11,8 @@ import {
   ACTION,
   BUILT_ACTIONS,
   COMPARE_AFTER_MS,
+  FIRST_POLLS,
+  FIRST_POLL_MS,
   LANES,
   POLL_MS,
   SYSTEM_MEASURES,
@@ -923,6 +925,20 @@ describe("the read's polling and retries", () => {
 
   it.each(["pending", "running"])("polls a %s run", (runStatus) => {
     expect(pollInterval(query("success", runStatus))).toBe(POLL_MS);
+  });
+
+  it("reads a fresh run sooner at first, then every POLL_MS", () => {
+    const read = (count) => ({
+      state: {
+        status: "success",
+        data: { status: "running" },
+        dataUpdateCount: count,
+      },
+    });
+    expect(pollInterval(read(1))).toBe(FIRST_POLL_MS);
+    expect(pollInterval(read(FIRST_POLLS))).toBe(FIRST_POLL_MS);
+    expect(pollInterval(read(FIRST_POLLS + 1))).toBe(POLL_MS);
+    expect(FIRST_POLL_MS).toBeLessThan(POLL_MS);
   });
 
   it.each(["completed", "failed", undefined])(
@@ -2083,6 +2099,24 @@ describe("Previous 7 days on a window that ends mid-day", () => {
     expect(previousDaysWindows(asked)).toEqual({
       before: "Dec 3–9",
       after: "Dec 10–16",
+    });
+  });
+
+  it("names only the days the series has points on", () => {
+    // The series starts Dec 5 and ends Dec 15: the 7 + 7 days are read
+    // where it has points, as the numbers are.
+    const points = ["05", "08", "09", "10", "15"].map((day, i) => ({
+      t: `2026-12-${day}T00:00:00+00:00`,
+      value: i < 3 ? 90 : 60,
+      n: 100,
+    }));
+    const asked = {
+      request: { metric: body.metric, window: body },
+      result: { series: { unit: "%", points } },
+    };
+    expect(previousDaysWindows(asked)).toEqual({
+      before: "Dec 5–9",
+      after: "Dec 10–15",
     });
   });
 

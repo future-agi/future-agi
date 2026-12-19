@@ -51,6 +51,7 @@ import {
   openedFiltered,
   recentMarkers,
   scopeFilters,
+  shownPreviousDays,
 } from "../whyApi";
 import {
   RELEASE_COMPARE,
@@ -440,40 +441,59 @@ describe("Previous 7 days", () => {
     expect(auto).toHaveTextContent(
       "When it startedFound for you · Before Nov 18–24 · After Nov 25–Dec 1",
     );
+    // The series' points run Nov 23–26: each side names the days it reads.
     const previous = screen.getByTestId("why-compare-previous");
     expect(previous).toHaveTextContent(
-      "Previous 7 daysBefore Nov 18–24 · After Nov 25–Dec 1",
+      "Previous 7 daysBefore Nov 23–24 · After Nov 25–26",
     );
     expect(previous).not.toHaveClass("Mui-selected");
   });
 
-  it("asks the last 7 days against the 7 before them, and says so", async () => {
+  it("reads the last 7 days in place, keeping the answer, and goes back", async () => {
     vi.mocked(axios.get).mockResolvedValue({
       data: { result: { markers: [] } },
-    });
-    vi.mocked(axios.post).mockResolvedValue({
-      data: { result: { id: "e2", status: "pending" } },
     });
     renderMenu();
     fireEvent.click(compareButton());
     fireEvent.click(await screen.findByTestId("why-compare-previous"));
-    await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(1));
-    expect(axios.post).toHaveBeenCalledWith("/tracer/why/explanations/", {
-      project_id: "p1",
-      metric: {
-        type: "eval_metric",
-        id: "7d9f3c1e-0000-4000-8000-000000000001",
-      },
-      start: "2026-11-18T00:00:00.000Z",
-      end: "2026-12-02T00:00:00+00:00",
-      bucket: "hour",
-      split_at: "2026-11-25T00:00:00.000Z",
-    });
-    expect(await screen.findByText("opened e2")).toBeInTheDocument();
+    // No new explanation: the same answer, read over other days at once.
+    await settle(() => {});
+    expect(axios.post).not.toHaveBeenCalled();
+    expect(compareButton()).toHaveTextContent(/^Compare Previous 7 days$/);
     expect(enqueueSnackbar).toHaveBeenCalledWith(
-      "Comparing the last 7 days with the 7 days before them: Before Nov 18–24 · After Nov 25–Dec 1.",
+      "Comparing the last 7 days with the 7 before: Before Nov 23–24 · After Nov 25–26. The explanation still uses the day it started, Nov 25.",
       { variant: "info" },
     );
+    fireEvent.click(compareButton());
+    expect(await screen.findByTestId("why-compare-previous")).toHaveClass(
+      "Mui-selected",
+    );
+    // Back to the change found: still nothing starts.
+    fireEvent.click(screen.getByTestId("why-compare-auto"));
+    await settle(() => {});
+    expect(axios.post).not.toHaveBeenCalled();
+    expect(compareButton()).toHaveTextContent(
+      /^Compare When it started: Nov 25$/,
+    );
+    expect(enqueueSnackbar).toHaveBeenLastCalledWith(
+      "Comparing from the day it started, Nov 25.",
+      { variant: "info" },
+    );
+  });
+
+  it("reads the last 7 days in place from the page's address", () => {
+    const saved = explanation();
+    const shown = shownPreviousDays(saved, "previous");
+    expect(shown).toMatchObject({ before: 91.5, after: 62.5, delta: -29 });
+    expect(shown.windows).toEqual({ before: "Nov 23–24", after: "Nov 25–26" });
+    expect(compareValue(saved, "previous")).toBe("Previous 7 days");
+    expect(compareValue(saved)).toBe("When it started: Nov 25");
+    expect(compareTip(saved, "previous")).toBe(
+      "Before Nov 23–24 · After Nov 25–26 · Explained from when it started, Nov 25",
+    );
+    // Not a change found in the series: nothing to read in place.
+    expect(shownPreviousDays(noiseExplanation(), "previous")).toBeNull();
+    expect(shownPreviousDays(saved, "other")).toBeNull();
   });
 
   it("names what a last-7-days explanation compares, and goes back to when it started", async () => {

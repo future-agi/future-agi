@@ -711,6 +711,16 @@ describe("The verdict", () => {
     ).toHaveAttribute("href", paths.dashboard.insightsHub.whyList("p1"));
   });
 
+  it("reads the title's numbers over the last 7 days when Compare asks", () => {
+    renderPage(`${URL}?compare=previous`);
+    // Before Nov 23–24 (92, 91) against Nov 25–26 (64, 61): the same
+    // answer, the numbers of the two stretches.
+    expect(screen.getByTestId("why-delta")).toHaveTextContent(/^63%↓29$/);
+    expect(
+      screen.getByRole("button", { name: /^Compare Previous 7 days$/ }),
+    ).toBeInTheDocument();
+  });
+
   it("says when its numbers are from, and when the change recovered", () => {
     state.query = loaded(
       explanation({

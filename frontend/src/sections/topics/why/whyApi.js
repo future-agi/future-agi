@@ -36,6 +36,10 @@ export const whyKeys = {
 // A run still working: the page polls until it completes or fails.
 export const OPEN_STATUSES = ["pending", "running"];
 export const POLL_MS = 2000;
+// A run mostly finishes within a few seconds: its first reads come sooner,
+// so the answer shows when it is ready, not up to POLL_MS later.
+export const FIRST_POLL_MS = 700;
+export const FIRST_POLLS = 8;
 // Refusals that a retry does not change.
 const FINAL_ERRORS = new Set([400, 401, 402, 403, 404]);
 
@@ -59,15 +63,22 @@ export function isAccessRefusal(error) {
 }
 
 /**
- * The read's refetchInterval: every POLL_MS while the run is still
- * working, and not at all once the read has failed (the page then offers a
- * retry instead).
+ * The read's refetchInterval while the run is still working: every
+ * FIRST_POLL_MS for its first FIRST_POLLS reads, then every POLL_MS; not at
+ * all once the read has failed (the page then offers a retry instead).
  */
-export const pollInterval = (query) =>
-  query?.state?.status !== "error" &&
-  OPEN_STATUSES.includes(query?.state?.data?.status)
-    ? POLL_MS
-    : false;
+export const pollInterval = (query) => {
+  if (
+    query?.state?.status === "error" ||
+    !OPEN_STATUSES.includes(query?.state?.data?.status)
+  ) {
+    return false;
+  }
+  const reads = query.state.dataUpdateCount;
+  return Number.isFinite(reads) && reads <= FIRST_POLLS
+    ? FIRST_POLL_MS
+    : POLL_MS;
+};
 
 /** The read's retry: twice, except for a refusal a retry does not change. */
 export const shouldRetry = (count, error) =>
@@ -3753,26 +3764,108 @@ export function comparesPreviousDays(explanation) {
   return split !== null && end !== null && end - split === PREVIOUS_MS;
 }
 
-/**
- * The days either side for "Previous 7 days", as its menu item and toast
- * name them: `{ before, after }` ("Nov 18–24", "Nov 25–Dec 1"), from the
- * explanation's window end; null without one, and for an Ask answer, whose
- * rows hold only its run's own days.
- */
-export function previousDaysWindows(explanation) {
+// The last PREVIOUS_DAYS days against the days before them, from the
+// explanation's window end: `{ start, split, end }` in ms, the window's end
+// held to a whole bucket, as previousDaysRequest asks them; null without
+// an end, and for an Ask answer, whose rows hold only its run's own days.
+function previousDaysSpan(explanation) {
   const request = explanation?.request ?? {};
   if ((request.metric ?? explanation?.metric)?.type === ASK_ANSWER) {
     return null;
   }
   const raw = timeOf(request.window?.end);
   if (raw === null) return null;
-  // As previousDaysRequest asks them: whole days either side, none in both.
+  // Whole days either side, none in both.
   const end = wholeBucketEnd(raw, request.window?.bucket);
   const split = end - PREVIOUS_MS;
+  return { start: split - PREVIOUS_MS, split, end };
+}
+
+// The series' points with a time and a value, in time order.
+function readPoints(explanation) {
+  const points = explanation?.result?.series?.points;
+  return (Array.isArray(points) ? points : [])
+    .map((point) => ({ t: timeOf(point?.t), value: point?.value }))
+    .filter((point) => point.t !== null && isNumber(point.value))
+    .sort((a, b) => a.t - b.t);
+}
+
+// The UTC midnight a time falls on, and the last moment of its day.
+const dayStartOf = (t) => Math.floor(t / DAY_SPAN_MS) * DAY_SPAN_MS;
+const dayEndOf = (t) => dayStartOf(t) + DAY_SPAN_MS - 1;
+
+/**
+ * The days either side for "Previous 7 days", as its menu item and toast
+ * name them: `{ before, after }` ("Nov 18–24", "Nov 25–Dec 1"), from the
+ * explanation's window end. Each side keeps only the days its series has
+ * points on, so a series that starts later than the 14 days names the days
+ * it reads ("Before Dec 5–9", not "Dec 3–9"). Null without an end, and for
+ * an Ask answer.
+ */
+export function previousDaysWindows(explanation) {
+  const span = previousDaysSpan(explanation);
+  if (!span) return null;
+  const points = readPoints(explanation);
+  const first = points.length ? dayStartOf(points[0].t) : span.start;
+  const last = points.length ? dayEndOf(points.at(-1).t) : span.end - 1;
   return {
-    before: dayRange(split - PREVIOUS_MS, split - 1),
-    after: dayRange(split, end - 1),
+    before: dayRange(Math.max(span.start, first), span.split - 1),
+    after: dayRange(span.split, Math.min(span.end - 1, last)),
   };
+}
+
+// The page's address says when the explanation is read over the last 7
+// days against the 7 before them (`?compare=previous`).
+export const COMPARE_VIEW_PARAM = "compare";
+export const PREVIOUS_VIEW = "previous";
+
+/**
+ * "Previous 7 days" read on the explanation itself, as the design's
+ * Compare does it: the explanation still uses the day the change started,
+ * and only the two stretches its numbers are read over move, to the last
+ * PREVIOUS_DAYS days against the days before them, from the points it
+ * drew. Each side's level is the mean of its points, as the change found
+ * reads its own. `{ before, after, delta, windows }`, or null when either
+ * side has no point.
+ */
+export function previousDaysView(explanation) {
+  const span = previousDaysSpan(explanation);
+  if (!span) return null;
+  const points = readPoints(explanation);
+  const side = (lo, hi) => points.filter((p) => p.t >= lo && p.t < hi);
+  const before = side(span.start, span.split);
+  const after = side(span.split, span.end);
+  if (!before.length || !after.length) return null;
+  const mean = (list) =>
+    list.reduce((sum, p) => sum + p.value, 0) / list.length;
+  const level = { before: mean(before), after: mean(after) };
+  return {
+    ...level,
+    delta: level.after - level.before,
+    windows: previousDaysWindows(explanation),
+  };
+}
+
+/**
+ * Whether "Previous 7 days" is read on this explanation in place: a change
+ * found in its series, not one asked around a release or across a day of
+ * its own, and with points on both sides.
+ */
+export function previousDaysInPlace(explanation) {
+  if (!changeOf(explanation?.result)) return false;
+  const request = explanation?.request ?? {};
+  if (request.split_at || comparedRelease(explanation)) return false;
+  return previousDaysView(explanation) !== null;
+}
+
+/**
+ * What the page shows for its address's `compare` value: the last 7 days
+ * read in place (previousDaysView) when it asks for them and the
+ * explanation can be read that way, else null.
+ */
+export function shownPreviousDays(explanation, view) {
+  if (view !== PREVIOUS_VIEW || !previousDaysInPlace(explanation)) return null;
+  return previousDaysView(explanation);
 }
 
 /** The release a saved explanation was compared against, or null. */
