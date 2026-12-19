@@ -176,12 +176,7 @@ export function RulersLegend({ model, result }) {
         data-testid="why-rulers-legend"
       >
         {lines.map((line) => (
-          <Stack
-            key={line.name}
-            direction="row"
-            alignItems="center"
-            gap={0.75}
-          >
+          <Stack key={line.name} direction="row" alignItems="center" gap={0.75}>
             <Box
               aria-hidden
               sx={{

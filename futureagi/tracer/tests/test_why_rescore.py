@@ -1319,10 +1319,14 @@ def test_errors_and_results_still_running_carry_no_score(rescored):
     last = rescored.after_ids[-1]
     # The new version's result for the last session: first an error, then
     # one still running; neither scores it.
-    scored_by(rescored, rescored.new_config_id, last, None, error=True)
-    running = scored_by(rescored, rescored.new_config_id, last, True)
-    EvalLogger.objects.filter(id=running.id).update(status="running")
+    entry = scored_by(rescored, rescored.new_config_id, last, None, error=True)
     assert rescore_results.read(rescored, "PASS_FAIL")["answered"] == 7
+    EvalLogger.objects.filter(id=entry.id).update(
+        error=False, output_bool=True, status="running"
+    )
+    assert rescore_results.read(rescored, "PASS_FAIL")["answered"] == 7
+    EvalLogger.objects.filter(id=entry.id).update(status="completed")
+    assert rescore_results.read(rescored, "PASS_FAIL")["answered"] == 8
 
 
 @pytest.mark.django_db
@@ -1403,7 +1407,8 @@ def why_editor(organization, workspace, monkeypatch, settings):
 
 
 def measured(tone):
-    """The Tone explanation, its verdict the eval's own change to v4."""
+    """An explanation of Tone whose verdict is the eval's own change to v4.
+    A completed snapshot is final, so it is made completed with it."""
     event = {
         "id": "eval:tone4",
         "kind": "eval",
@@ -1417,16 +1422,20 @@ def measured(tone):
             "old_version": 3,
         },
     }
-    WhyExplanation.no_workspace_objects.filter(id=tone.explanation.id).update(
+    project = tone.explanation.project
+    return WhyExplanation.no_workspace_objects.create(
+        project=project,
+        organization_id=project.organization_id,
+        workspace_id=project.workspace_id,
+        status=COMPLETED,
+        request=tone.explanation.request,
         result={
             **tone.explanation.result,
             "family": "measurement",
             "cause_event_id": "eval:tone4",
             "events": [event],
-        }
+        },
     )
-    tone.explanation.refresh_from_db()
-    return tone.explanation
 
 
 @pytest.mark.django_db

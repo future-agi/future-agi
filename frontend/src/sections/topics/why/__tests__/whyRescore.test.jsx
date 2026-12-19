@@ -230,9 +230,7 @@ describe("What the re-score found", () => {
         split: null,
       },
     });
-    const { unmount } = render(
-      withTheme(<RescoreFindings model={running} />),
-    );
+    const { unmount } = render(withTheme(<RescoreFindings model={running} />));
     expect(screen.getByRole("status")).toHaveTextContent(
       "Re-scoring: 150 of 400 sessions scored by both versions",
     );

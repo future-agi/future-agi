@@ -127,7 +127,7 @@ def read(rescore_row: WhyRescore, output) -> dict:
     for side in rescore.SIDES:
         ids = [str(i) for i in (windows.get(side) or {}).get("row_ids") or []]
         rows[side] = len(ids)
-        side_of.update({row_id: side for row_id in ids})
+        side_of.update(dict.fromkeys(ids, side))
     copies = {
         str(rescore_row.old_config_id): rescore.OLD,
         str(rescore_row.new_config_id): rescore.NEW,
