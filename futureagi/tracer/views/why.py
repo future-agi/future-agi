@@ -1987,15 +1987,17 @@ class WhyMarkersQuerySerializer(serializers.Serializer):
     # before the limit, so newer releases never crowd out an older chart's.
     start = serializers.DateTimeField(required=False)
     end = serializers.DateTimeField(required=False)
-    # The kinds listed, comma separated, or "all" for every kind a person can
-    # record; releases only by default, as Compare reads them.
+    # The kinds listed, comma separated, or "all" for every kind: what a
+    # person can record and the changes marked as expected, which charts
+    # draw as breaks. Releases only by default, as Compare reads them.
     kinds = serializers.CharField(required=False, default=RELEASE, max_length=200)
 
     def validate_kinds(self, value):
+        listed = [*SENT_KINDS, EXPECTED]
         if str(value).strip().lower() == "all":
-            return list(SENT_KINDS)
+            return listed
         kinds = [kind.strip() for kind in str(value).split(",") if kind.strip()]
-        if not kinds or set(kinds) - set(SENT_KINDS):
+        if not kinds or set(kinds) - set(listed):
             raise serializers.ValidationError("Unknown kind.")
         return list(dict.fromkeys(kinds))
 
@@ -2009,7 +2011,9 @@ class WhyMarkersQuerySerializer(serializers.Serializer):
 class WhyMarkerSerializer(serializers.Serializer):
     id = serializers.UUIDField()
     project_id = serializers.UUIDField()
-    kind = serializers.ChoiceField(choices=list(SENT_KINDS))
+    # What was sent, or "expected" for a change marked as expected, which
+    # only a list reads.
+    kind = serializers.ChoiceField(choices=[*SENT_KINDS, EXPECTED])
     name = serializers.CharField()
     at = serializers.DateTimeField()
     # "api" when recorded with an API key, "ui" when signed in.

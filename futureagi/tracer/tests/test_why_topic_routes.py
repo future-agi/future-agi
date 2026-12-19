@@ -6,7 +6,7 @@ from uuid import uuid4
 import pytest
 from django.utils import timezone
 
-from tracer.models.why import COMPLETED, WhyExplanation
+from tracer.models.why import COMPLETED, ChangeMarker, WhyExplanation
 from tracer.services.why import events, gate, lanes
 from tracer.tests.test_why_markers import EDITOR, _member, _session
 
@@ -59,7 +59,25 @@ def test_marker_kinds_round_trip_without_changing_default_release_menu(
         editor.post(path, {**body, "kind": "expected"}, format="json").status_code
         == 400
     )
-    assert editor.get(path, {**query, "kinds": "expected"}).status_code == 400
+    # A change marked as expected is never sent, but charts read it as a
+    # break, alone or with every other kind.
+    expected = ChangeMarker.no_workspace_objects.create(
+        project=observe_project,
+        organization_id=observe_project.organization_id,
+        workspace_id=observe_project.workspace_id,
+        kind="expected",
+        name="Tone v4",
+        at=at,
+        source="ui",
+        metadata={"event_key": "k1", "display_name": "Tone v4"},
+    )
+    only = editor.get(path, {**query, "kinds": "expected"})
+    assert only.status_code == 200, only.content
+    assert [m["id"] for m in only.json()["result"]["markers"]] == [str(expected.id)]
+    assert only.json()["result"]["markers"][0]["kind"] == "expected"
+    listed = editor.get(path, {**query, "kinds": "all"}).json()["result"]["markers"]
+    assert {m["kind"] for m in listed} == {"prompt", "expected"}
+    assert editor.get(path, {**query, "kinds": "nope"}).status_code == 400
     assert editor.delete(f"{path}{row['id']}/").status_code == 200
 
 

@@ -1625,6 +1625,37 @@ describe("live topic chart", () => {
     expect(h.chart.mock.calls.at(-1)[0].marker).toBeNull();
   });
 
+  it("draws a change marked as expected as a named break", () => {
+    h.detail.mockReturnValue({
+      data: detail({
+        markers: [
+          {
+            id: "m1",
+            name: "Prompt v2.4",
+            at: "2026-11-24T10:00:00+00:00",
+            kind: "release",
+            attributed: false,
+          },
+          {
+            id: "x1",
+            name: "Tone v4",
+            at: "2026-11-24T10:00:00+00:00",
+            kind: "expected",
+            attributed: false,
+          },
+        ],
+      }),
+    });
+    mount();
+    const { cohorts } = h.chart.mock.calls.at(-1)[0].marker;
+    expect(cohorts.map((cohort) => cohort.label)).toEqual([
+      "Before",
+      "Tone v4 · marked as expected",
+    ]);
+    // A mark opens no explanation of its own.
+    expect(cohorts[1].onOpen).toBeUndefined();
+  });
+
   it("orders the sections by the topic's story", () => {
     const concentration = [
       {
