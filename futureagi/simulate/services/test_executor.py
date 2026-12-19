@@ -4156,6 +4156,17 @@ class TestExecutor:
                         float(cost_breakdown.get("vapi", 0)) * 100
                     )
 
+                from simulate.services.voice_billing import (
+                    SYSTEM_ENGINE_COSTS_METADATA_KEY,
+                )
+
+                cost_meta = dict(call_execution.call_metadata or {})
+                if not is_outbound:
+                    cost_meta[SYSTEM_ENGINE_COSTS_METADATA_KEY] = True
+                else:
+                    cost_meta.pop(SYSTEM_ENGINE_COSTS_METADATA_KEY, None)
+                call_execution.call_metadata = cost_meta
+
                 # Store analysis and evaluation data
                 if call_data.analysis_data.get(self.system_voice_provider):
                     # Extract performance metrics from analysis
@@ -4754,6 +4765,7 @@ class TestExecutor:
                 from simulate.services.voice_billing import (
                     billable_voice_sim_minutes,
                     billable_voice_sim_seconds,
+                    emit_native_voice_model_usage,
                 )
 
                 billable_secs = billable_voice_sim_seconds(
@@ -4762,7 +4774,13 @@ class TestExecutor:
                 billable_mins = billable_voice_sim_minutes(
                     call_execution.duration_seconds
                 )
-                if billable_secs > 0 and billable_mins > 0:
+                if (
+                    billable_secs > 0
+                    and billable_mins > 0
+                    and emit is not None
+                    and UsageEvent is not None
+                    and BillingEventType is not None
+                ):
                     emit(
                         UsageEvent(
                             event_id=voice_call_usage_event_id(call_execution),
@@ -4779,6 +4797,23 @@ class TestExecutor:
                             },
                         )
                     )
+                if billable_secs > 0:
+                    try:
+                        model_usage_emitted = emit_native_voice_model_usage(
+                            call_execution,
+                            org_id=str(organization.id),
+                        )
+                        if not model_usage_emitted:
+                            logger.warning(
+                                "native_voice_model_usage_not_emitted",
+                                call_execution_id=str(call_execution.id),
+                                org_id=str(organization.id),
+                            )
+                    except Exception:
+                        logger.exception(
+                            "native_voice_model_usage_emit_failed",
+                            call_execution_id=str(call_execution.id),
+                        )
             except Exception:
                 pass
 
