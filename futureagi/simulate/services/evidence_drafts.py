@@ -809,7 +809,10 @@ def start_drafting(
             ]
         )
     return start_next_batch(
-        str(locked.id), user=user, endpoint_base_url=endpoint_base_url
+        str(locked.id),
+        user=user,
+        endpoint_base_url=endpoint_base_url,
+        max_batches=1,
     )
 
 
@@ -855,7 +858,11 @@ def _stop_for_production_disabled(evidence_import_id) -> None:
 
 
 def start_next_batch(
-    evidence_import_id: str, *, user=None, endpoint_base_url: str | None = None
+    evidence_import_id: str,
+    *,
+    user=None,
+    endpoint_base_url: str | None = None,
+    max_batches: int | None = None,
 ) -> HostedHarnessConversation | None:
     """Start the import's next batch when none drafts and it is not stopped. Its
     sources are read first (outside any lock: a read takes seconds), then, under
@@ -878,6 +885,7 @@ def start_next_batch(
         schedule_conversation_runtime,
     )
 
+    batches_processed = 0
     while True:
         evidence_import = (
             EvidenceImport.no_workspace_objects.filter(
@@ -962,10 +970,33 @@ def start_next_batch(
             read_batch(locked, cases, evidence, reads=repeat_reads)
             ready = [c for c in cases if c.status == EvidenceImportCase.Status.QUEUED]
             if locked.starting_data == EvidenceImport.StartingData.BLOCKED:
-                # No source records its starting state yet, so every case is held.
+                # No source records its starting state yet, so every queued case is held
+                # in one pass instead of walking subsequent batches synchronously.
                 _block(ready, NO_STARTING_STATE)
+                locked.cases.filter(status=EvidenceImportCase.Status.QUEUED).update(
+                    status=EvidenceImportCase.Status.BLOCKED,
+                    reason=NO_STARTING_STATE[:REASON_LENGTH],
+                    reason_code=REASON_CODES.get(
+                        NO_STARTING_STATE, EvidenceImportCase.ReasonCode.NONE
+                    ),
+                    updated_at=timezone.now(),
+                )
                 ready = []
             if not ready:
+                batches_processed += 1
+                if max_batches is not None and batches_processed >= max_batches:
+                    if locked.cases.filter(
+                        status=EvidenceImportCase.Status.QUEUED
+                    ).exists():
+                        import_id_str = str(locked.id)
+
+                        def _schedule_continuation(
+                            eid: str = import_id_str,
+                        ) -> None:
+                            _continue_later(eid)
+
+                        transaction.on_commit(_schedule_continuation)
+                    return None
                 continue
             # Each batch is a builder turn the organization pays for. A refusal
             # stops drafting: its cases wait again, and the review says why.
@@ -1172,6 +1203,19 @@ def turn_ended(conversation_id: str, command_id: str, outcome: str) -> None:
         import_id = str(payload.get("_evidence_import_id") or "")
         job_id = str(command.conversation.job_id)
         transaction.on_commit(lambda: forget_later(import_id, job_id))
+
+
+def _continue_later(evidence_import_id: str) -> None:
+    """Schedule background batch continuation; the sweep catches any enqueue miss."""
+    from simulate.tasks.evidence_drafts import schedule_next_batch
+
+    try:
+        schedule_next_batch(evidence_import_id)
+    except Exception:  # noqa: BLE001 - the sweep picks up queued batches
+        logger.exception(
+            "evidence_next_batch_schedule_failed",
+            evidence_import=evidence_import_id,
+        )
 
 
 def forget_later(evidence_import_id: str, drafting_job_id: str) -> None:

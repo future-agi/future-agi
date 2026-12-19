@@ -4,7 +4,11 @@ from django.db import close_old_connections
 
 from tfc.temporal.drop_in import temporal_activity
 
-__all__ = ["forget_evidence_drafting", "sweep_stale_evidence_drafts"]
+__all__ = [
+    "continue_evidence_drafting",
+    "forget_evidence_drafting",
+    "sweep_stale_evidence_drafts",
+]
 
 
 @temporal_activity(time_limit=300, max_retries=3, queue="default")
@@ -49,5 +53,28 @@ def schedule_forget(evidence_import_id: str, drafting_job_id: str):
     return forget_evidence_drafting.apply_async(
         args=[evidence_import_id, drafting_job_id],
         task_id=f"evidence-forget-{drafting_job_id}",
+        id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
+    )
+
+
+@temporal_activity(time_limit=300, max_retries=0, queue="default")
+def continue_evidence_drafting(evidence_import_id: str) -> str:
+    """Advance queued evidence import batches in the background."""
+    from simulate.services.evidence_drafts import _next_batch
+
+    close_old_connections()
+    try:
+        _next_batch(evidence_import_id, settled=False)
+        return "continued"
+    finally:
+        close_old_connections()
+
+
+def schedule_next_batch(evidence_import_id: str):
+    from temporalio.common import WorkflowIDConflictPolicy
+
+    return continue_evidence_drafting.apply_async(
+        args=[evidence_import_id],
+        task_id=f"evidence-next-batch-{evidence_import_id}",
         id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
     )
