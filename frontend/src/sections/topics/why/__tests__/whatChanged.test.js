@@ -961,7 +961,16 @@ describe("sparkModel", () => {
         is_noise: false,
       },
     });
-    expect(model.from).toBe(2);
+    // The line breaks over the missing days (a vertex with no value), so
+    // nothing slopes across them; the stretch starts at Dec 16, 03:00.
+    expect(model.points.map((p) => p.y === null)).toEqual([
+      false,
+      false,
+      true,
+      false,
+      false,
+    ]);
+    expect(model.from).toBe(3);
     expect(model.points[model.from].x).toBeGreaterThanOrEqual(model.onsetX);
   });
 

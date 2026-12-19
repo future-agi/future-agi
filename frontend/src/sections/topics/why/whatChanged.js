@@ -640,7 +640,14 @@ export function sparkModel(result) {
   // Where each point's own vertices start in the line as drawn.
   const starts = [];
   const scaled = [];
+  // Points that are not days are missing between two more than two of the
+  // series' own steps apart: the line breaks there, as a missing day does,
+  // rather than drawing a slope across the gap.
+  const step = daily ? DAY_MS : stepOf(points);
   points.forEach((p, index) => {
+    if (!daily && index > 0 && p.t - points[index - 1].t > 2 * step) {
+      scaled.push({ x: xOf((points[index - 1].t + p.t) / 2), y: null });
+    }
     if (daily && index > 0) {
       // Each whole day with no point since the last one's end: a gap.
       const previousEnd = points[index - 1].t + DAY_MS;
