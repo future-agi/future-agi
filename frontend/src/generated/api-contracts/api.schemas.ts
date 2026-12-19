@@ -76376,6 +76376,28 @@ export interface ProjectDetailResponseApi {
   result: ProjectDetailResultApi;
 }
 
+/**
+ * Any valid JSON value.
+ */
+export type ProjectTagsUpdateApiTags = { [key: string]: unknown };
+
+/**
+ * Any valid JSON value.
+ */
+export type ProjectTagsUpdateApiAddItem = { [key: string]: unknown };
+
+/**
+ * Any valid JSON value.
+ */
+export type ProjectTagsUpdateApiRemoveItem = { [key: string]: unknown };
+
+export interface ProjectTagsUpdateApi {
+  /** Any valid JSON value. */
+  tags?: ProjectTagsUpdateApiTags;
+  add?: ProjectTagsUpdateApiAddItem[];
+  remove?: ProjectTagsUpdateApiRemoveItem[];
+}
+
 export interface OtlpForwardingReadApi {
   /** @minLength 1 */
   endpoint_url: string;
