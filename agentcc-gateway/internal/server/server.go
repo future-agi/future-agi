@@ -78,6 +78,7 @@ type Server struct {
 	orgHandlers          *OrgConfigHandlers // the per-org config admin handlers
 	metricsRegistry      *metrics.Registry
 	logFlusherDroppedFn  func() int64
+	otelDroppedFn        func() int64
 	batchProcessor       *batch.Processor
 	delegated            *auth.EnvelopeVerifier
 	clusterMgr           *cluster.Manager
@@ -2485,18 +2486,29 @@ func (s *Server) SetTelemetryDropSources(logFlusherDropped func() int64) {
 	s.logFlusherDroppedFn = logFlusherDropped
 }
 
+// SetOTelDropSource wires the trace exporter's dropped-span counter into
+// /-/telemetry-drops, so spans the exporter could not deliver (collector busy,
+// queue full, retries exhausted, shutdown) are visible outside the logs.
+func (s *Server) SetOTelDropSource(otelDropped func() int64) {
+	s.otelDroppedFn = otelDropped
+}
+
 func (s *Server) telemetryDropsHandler(w http.ResponseWriter, r *http.Request) {
 	if !s.checkAdminAuth(w, r) {
 		return
 	}
-	var logDropped int64
+	var logDropped, otelDropped int64
 	if s.logFlusherDroppedFn != nil {
 		logDropped = s.logFlusherDroppedFn()
+	}
+	if s.otelDroppedFn != nil {
+		otelDropped = s.otelDroppedFn()
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	_ = json.NewEncoder(w).Encode(map[string]int64{
 		"log_flusher_dropped_records": logDropped,
+		"otel_spans_dropped":          otelDropped,
 	})
 }
 
