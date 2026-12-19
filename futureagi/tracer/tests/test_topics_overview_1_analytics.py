@@ -589,6 +589,80 @@ def test_no_problem_share_on_short(observe_project):
     assert result["measure"]["higher_is_better"] is False
 
 
+def test_a_30_day_baseline_holding_one_week_is_no_growth(observe_project):
+    """Previous 30 days set against a week, on a project whose data starts
+    a week before the window: the baseline's counts are scaled by the days
+    it holds, so the same volume reads as no change, not as Grew."""
+    live(observe_project)
+    refunds = topic(observe_project, "Refunds")
+    many(observe_project, refunds, 42, 30)
+    for day in range(8, 15):
+        many(
+            observe_project,
+            refunds,
+            6,
+            4,
+            started_at=NOW - timedelta(days=day, hours=1),
+        )
+    row = rows_by_id(observe_project, compare="prev30")[str(refunds.id)]
+    assert "grew" not in row["chips"]
+    assert "fewer" not in row["chips"]
+
+
+def test_a_silent_failure_on_short_is_read_against_every_session(observe_project):
+    """Falls short's topics hold only sessions that fell short, so a topic
+    users keep re-asking on with no errors logged is flagged against the
+    rate over every session of the window, not the lens's own."""
+    live(observe_project)
+    quiet = topic(observe_project, "Repeated the same answer", lens="short")
+    loud = topic(observe_project, "Said done, tool failed", lens="short")
+    reading = {"short": {"answer": "broke", "label": "broke"}}
+    many(
+        observe_project,
+        quiet,
+        40,
+        10,
+        lens="short",
+        lens_readings=reading,
+        signals={"reasked": 1},
+        metrics={"error_count": 0},
+    )
+    many(
+        observe_project,
+        loud,
+        40,
+        10,
+        lens="short",
+        lens_readings=reading,
+        signals={"reasked": 1},
+        metrics={"error_count": 1},
+    )
+    # The sessions that went fine: on the window, not in the lens.
+    many(
+        observe_project,
+        None,
+        320,
+        320,
+        lens_readings={"short": {"answer": "", "label": ""}},
+        signals={"reasked": 0},
+    )
+    result = overview(
+        observe_project, lens="short", measure_id="ended_badly", compare="none"
+    )
+    rows = {row["id"]: row for row in result["topics"]}
+    assert "silent_failure" in rows[str(quiet.id)]["chips"]
+    silent = rows[str(quiet.id)]["silent"]
+    assert silent["signal"] == "reasked"
+    assert silent["project_rate"] == pytest.approx(80 / 400)
+    # Errors were logged on the other: no chip.
+    assert rows[str(loud.id)]["silent"] is None
+    # The lens's own rate (every topic re-asked) would have flagged none.
+    lens_only = rows_by_id(
+        observe_project, lens="short", measure_id="ended_badly", compare="none"
+    )
+    assert lens_only[str(quiet.id)]["silent"] is None
+
+
 def test_feelings_on_feel(observe_project):
     live(observe_project)
     calm = topic(observe_project, "Calm", lens="feel")
