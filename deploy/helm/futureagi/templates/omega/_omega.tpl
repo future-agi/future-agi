@@ -388,6 +388,14 @@ non-loopback upstreams, signatures checked, limits in Redis. */}}
 {{- if not (hasKey $overrides "OMEGA_GATEWAY_RATE_LIMIT_REDIS_URL") }}
 {{ include "futureagi.secretEnv" (dict "name" "OMEGA_GATEWAY_RATE_LIMIT_REDIS_URL" "secret" $g.rateLimitRedis.existingSecret "key" $g.rateLimitRedis.key) }}
 {{- end }}
+{{- $revRedis := $g.authRevocationRedis | default dict }}
+{{- if not (hasKey $overrides "OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL") }}
+{{- if $revRedis.existingSecret }}
+{{ include "futureagi.secretEnv" (dict "name" "OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL" "secret" $revRedis.existingSecret "key" ($revRedis.key | default "url")) }}
+{{- else if eq (include "futureagi.redis.auth" $root) "true" }}
+{{ include "futureagi.redis.passwordEnv" (dict "root" $root "name" "REDIS_PASSWORD") }}
+{{- end }}
+{{- end }}
 {{- $plain := dict
       "OMEGA_GATEWAY_MODE" "cloud"
       "HOST" "0.0.0.0"
@@ -428,9 +436,15 @@ non-loopback upstreams, signatures checked, limits in Redis. */}}
 {{- $_ := set $plain "OMEGA_GATEWAY_OTLP_CREDENTIALS_FILE" (include "futureagi.omega.gateway.otlpPath" $root) -}}
 {{- end -}}
 {{- end -}}
-{{- $plain = mergeOverwrite $plain (include "futureagi.env.platform" (dict "root" $root "kind" "omega-gateway") | fromYaml) (omit $overrides "OMEGA_GATEWAY_RATE_LIMIT_REDIS_URL") -}}
+{{- if and (not (hasKey $overrides "OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL")) (not $revRedis.existingSecret) -}}
+{{- $_ := set $plain "OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL" (include "futureagi.redis.url" (dict "root" $root "db" 0)) -}}
+{{- end -}}
+{{- $plain = mergeOverwrite $plain (include "futureagi.env.platform" (dict "root" $root "kind" "omega-gateway") | fromYaml) (omit $overrides "OMEGA_GATEWAY_RATE_LIMIT_REDIS_URL" "OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL") -}}
 {{- if hasKey $overrides "OMEGA_GATEWAY_RATE_LIMIT_REDIS_URL" -}}
 {{- $_ := set $plain "OMEGA_GATEWAY_RATE_LIMIT_REDIS_URL" (get $overrides "OMEGA_GATEWAY_RATE_LIMIT_REDIS_URL") -}}
+{{- end -}}
+{{- if hasKey $overrides "OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL" -}}
+{{- $_ := set $plain "OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL" (get $overrides "OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL") -}}
 {{- end -}}
 {{- range $name := keys $plain | sortAlpha }}
 - name: {{ $name | quote }}

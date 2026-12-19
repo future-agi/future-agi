@@ -2163,6 +2163,8 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `omega.gateway.jwks.key` | `"jwks.json"` | Key of the JWKS in the ConfigMap or Secret. |
 | `omega.gateway.rateLimitRedis.existingSecret` | `""` | Existing Secret with the rate-limit store's URL, `redis://` or `rediss://` with a database 0-15 [OMEGA_GATEWAY_RATE_LIMIT_REDIS_URL]. Required: limits must hold across replicas. If Redis fails, reads fall back to per-replica limits and writes and model starts are refused (owner decision OD-07). |
 | `omega.gateway.rateLimitRedis.key` | `"url"` | Key of the URL in `existingSecret`. |
+| `omega.gateway.authRevocationRedis.existingSecret` | `""` | Optional existing Secret with Django's revocation Redis URL, `rediss://` (or `redis://` when TLS is disabled) [OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL]. Empty: defaults to the stack Redis DB 0 URL (`futureagi.redis.url`). Set `extraEnv.OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL: ""` to disable assertion pooling explicitly. |
+| `omega.gateway.authRevocationRedis.key` | `"url"` | Key of the URL in `existingSecret`. |
 | `omega.gateway.allowedOrigins` | `[]` | [OMEGA_ALLOWED_ORIGINS] HTTPS browser origins allowed to call the gateway. Empty: the UI's URL (`urls.app`, else the ingress or Gateway API host). |
 | `omega.gateway.trustedProxyHops` | `1` | [OMEGA_GATEWAY_TRUSTED_PROXY_HOPS] Proxies in front of the gateway whose X-Forwarded-For entries are believed, 0-5 (an ingress controller in front is 1; add one per load balancer that appends to it). |
 | `omega.gateway.maxBodyBytes` | `1048576` | [OMEGA_MAX_BODY_BYTES] Largest JSON request body, in bytes. |

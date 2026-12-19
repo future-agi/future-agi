@@ -1466,6 +1466,11 @@ omega:
       existingSecret: ""
       # -- Key of the URL in `existingSecret`.
       key: url
+    authRevocationRedis:
+      # -- Optional existing Secret with Django's revocation Redis URL, `rediss://` (or `redis://` when TLS is disabled) [OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL]. Empty: defaults to the stack Redis DB 0 URL (`futureagi.redis.url`). Set `extraEnv.OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL: ""` to disable assertion pooling explicitly.
+      existingSecret: ""
+      # -- Key of the URL in `existingSecret`.
+      key: url
     # -- [OMEGA_ALLOWED_ORIGINS] HTTPS browser origins allowed to call the gateway. Empty: the UI's URL (`urls.app`, else the ingress or Gateway API host).
     allowedOrigins: []
     # -- [OMEGA_GATEWAY_TRUSTED_PROXY_HOPS] Proxies in front of the gateway whose X-Forwarded-For entries are believed, 0-5 (an ingress controller in front is 1; add one per load balancer that appends to it).

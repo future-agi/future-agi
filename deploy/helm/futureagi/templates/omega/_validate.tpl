@@ -69,6 +69,10 @@ under a prefix; a bare EE base URL such as omega.gateway.ee.url would deliver no
 {{- if not $g.rateLimitRedis.existingSecret -}}
 {{- $errors = append $errors "omega.gateway.rateLimitRedis.existingSecret is required with omega.enabled: the Secret with the rate-limit Redis URL, so limits hold across replicas" -}}
 {{- end -}}
+{{- $revRedis := $g.authRevocationRedis | default dict -}}
+{{- if and ($revRedis.existingSecret | default "" | toString | trim) (not ($revRedis.key | default "" | toString | trim)) -}}
+{{- $errors = append $errors "omega.gateway.authRevocationRedis.key is required when omega.gateway.authRevocationRedis.existingSecret is set" -}}
+{{- end -}}
 {{- if and $g.upstreamCa.existingSecret $g.upstreamCa.existingConfigMap -}}
 {{- $errors = append $errors "omega.gateway.upstreamCa: set existingSecret or existingConfigMap, not both" -}}
 {{- end -}}
