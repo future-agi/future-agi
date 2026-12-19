@@ -510,6 +510,7 @@ async def execute_test_attempt(*, scope: SkillScope, attempt_id: UUID) -> dict:
                     messages=messages,
                     tools=tools,
                     timeout_ms=int(remaining * 1000),
+                    priced_at=snapshot.get("priced_at"),
                 )
             finally:
                 # Only tool results actually included in a transmitted next request count as delivered.

@@ -315,7 +315,7 @@ def assist_connection(
     monkeypatch.setattr(
         model_calls,
         "_model_spec",
-        lambda model_id: {
+        lambda model_id, at=None: {
             "provider": "openai",
             "context_limit": 128000,
             "input_price": Decimal("0.000001"),

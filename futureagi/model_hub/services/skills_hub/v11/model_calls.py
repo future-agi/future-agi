@@ -6,6 +6,7 @@ import asyncio
 import logging
 import time
 from dataclasses import dataclass, field
+from datetime import datetime
 from decimal import Decimal
 from typing import TYPE_CHECKING
 
@@ -54,7 +55,7 @@ class ResolvedConnection:
         }
 
 
-def _model_spec(model_id: str) -> dict:
+def _model_spec(model_id: str, at: datetime | None = None) -> dict:
     import litellm
 
     from agentic_eval.core_evals.run_prompt.available_models import OSS_AVAILABLE_MODELS
@@ -98,8 +99,9 @@ def _model_spec(model_id: str) -> dict:
             "Verified context and token pricing are required.",
             status=422,
         )
-    # A dated schedule row in force now replaces the package's token rates.
-    rates = scheduled_rates(model_id)
+    # A dated schedule row in force at ``at`` (the clock when None) replaces
+    # the package's token rates.
+    rates = scheduled_rates(model_id, at=at)
     if rates is not None:
         prices = [rates["input_cost_per_token"], rates["output_cost_per_token"]]
     return {
@@ -112,7 +114,11 @@ def _model_spec(model_id: str) -> dict:
     }
 
 
-def resolve_test_connection(*, scope: SkillScope, model_id: str) -> ResolvedConnection:
+def resolve_test_connection(
+    *, scope: SkillScope, model_id: str, at: datetime | None = None
+) -> ResolvedConnection:
+    """The workspace's connection for ``model_id``, priced at ``at`` (the
+    pricing clock when None)."""
     from accounts.models.workspace import Workspace
     from model_hub.models.api_key import ApiKey
 
@@ -124,7 +130,7 @@ def resolve_test_connection(*, scope: SkillScope, model_id: str) -> ResolvedConn
             "An active organization workspace is required.",
             status=403,
         )
-    spec = _model_spec(model_id)
+    spec = _model_spec(model_id, at=at)
     key = (
         ApiKey.no_workspace_objects.filter(
             organization_id=scope.organization_id,

@@ -396,11 +396,19 @@ def _plan(
             raise SkillsHubError(
                 "resource_not_found", "Parent run not found.", status=404
             )
+    # One read of the pricing clock prices both connections. The job's calls
+    # resolve them again at this instant, so a job that crosses a price change
+    # runs at the price that was accepted.
+    from agentic_eval.core_evals.run_prompt.model_pricing import pricing_now
+
+    priced_at = pricing_now()
     task_connection = resolve_test_connection(
-        scope=scope, model_id=config["model"]["model_id"]
+        scope=scope, model_id=config["model"]["model_id"], at=priced_at
     )
     judge_connection = (
-        resolve_test_connection(scope=scope, model_id=config["judge"]["model_id"])
+        resolve_test_connection(
+            scope=scope, model_id=config["judge"]["model_id"], at=priced_at
+        )
         if config["judge"]
         else None
     )
@@ -488,6 +496,9 @@ def _plan(
         }
     )
     snapshot["plan_fingerprint"] = plan_fingerprint
+    # Kept out of the fingerprint: accept plans again at its own instant and
+    # must match the preview while the prices are the same.
+    snapshot["priced_at"] = priced_at.isoformat()
     snapshot["outbound_findings"] = bind_findings(
         inventory["outbound_findings"], plan_fingerprint
     )

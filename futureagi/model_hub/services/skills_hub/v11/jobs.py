@@ -610,6 +610,7 @@ async def perform_model_call(
     messages: list[dict],
     tools: list[dict],
     timeout_ms: int,
+    priced_at: str | None = None,
 ) -> CompletionResult:
     from asgiref.sync import sync_to_async
 
@@ -625,8 +626,12 @@ async def perform_model_call(
         workspace_id=scope.workspace_id,
     )
     await sync_to_async(check_job_running)(job)
+    # Priced at the plan's instant; a plan from before it was kept resolves at
+    # the clock.
     connection = await sync_to_async(resolve_test_connection)(
-        scope=scope, model_id=configuration["model_id"]
+        scope=scope,
+        model_id=configuration["model_id"],
+        at=datetime.fromisoformat(priced_at) if priced_at else None,
     )
     if connection.identity() != frozen_connection:
         raise SkillsHubError(

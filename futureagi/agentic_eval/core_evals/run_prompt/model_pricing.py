@@ -630,6 +630,12 @@ def _utcnow() -> datetime:
     return datetime.now(UTC)
 
 
+def pricing_now() -> datetime:
+    """The pricing clock's current instant, for a caller that keeps the
+    instant its prices were read at and reads them there again later."""
+    return _utcnow()
+
+
 def _pricing_instant(at: datetime | None) -> datetime:
     if at is None:
         return _utcnow()
