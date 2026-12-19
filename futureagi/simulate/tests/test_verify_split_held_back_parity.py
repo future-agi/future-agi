@@ -2,24 +2,19 @@
 
 from __future__ import annotations
 
-import ast
-import importlib
 import types
-from contextlib import suppress
 from dataclasses import dataclass
-from pathlib import Path
-from typing import Any, NamedTuple
+from typing import Any
 from unittest.mock import MagicMock, patch
 from uuid import UUID, uuid4
 
-_REPO_ROOT = Path(__file__).resolve().parents[2]
-_VERIFY_SELECTOR_PATH = _REPO_ROOT / "simulate" / "selectors" / "agent_fix_verify.py"
+from simulate.selectors import agent_fix_verify as mod
 
 
 @dataclass(frozen=True)
 class _StubScenarioResult:
     key: str
-    trial_outcomes: tuple[bool, ...]
+    trial_outcomes: tuple[str, ...]
     failing_sub_goals: list[str]
 
 
@@ -36,20 +31,6 @@ class _StubHeldBack:
 class _StubSplitHistory:
     carried: frozenset[str] = frozenset()
     searched: frozenset[str] = frozenset()
-
-
-class _StubVerifySplit(NamedTuple):
-    total_count: int
-    target_keys: list[str]
-    held_back_keys: list[str]
-    protected_keys: list[str]
-    failing_sub_goals: list[str]
-    locked_version_id: UUID | None
-    flaky_only: bool = False
-
-
-def _stub_majority_passed(outcomes: tuple[bool, ...]) -> bool:
-    return bool(outcomes) and sum(1 for item in outcomes if item) > len(outcomes) / 2
 
 
 def _run_compute_verify_split(
@@ -80,72 +61,21 @@ def _run_compute_verify_split(
             else lambda *_a, **_kw: []
         ),
         "split_seed": MagicMock(side_effect=lambda run: f"env:{run.environment_id}"),
-        "split_held_back": MagicMock(return_value=[]),
     }
 
-    with suppress(Exception):
-        from django.conf import settings
-
-        if settings.configured:
-            mod = importlib.import_module("simulate.selectors.agent_fix_verify")
-            with (
-                patch.object(mod, "scenario_results", mocks["scenario_results"]),
-                patch.object(mod, "run_locked_version", mocks["run_locked_version"]),
-                patch.object(
-                    mod,
-                    "preview_held_back",
-                    mocks["preview_held_back"],
-                    create=True,
-                ),
-                patch.object(
-                    mod,
-                    "environment_split_history",
-                    mocks["environment_split_history"],
-                    create=True,
-                ),
-                patch.object(mod, "held_back_keys", mocks["held_back_keys"]),
-                patch.object(mod, "pick_held_back", mocks["pick_held_back"]),
-                patch.object(mod, "split_seed", mocks["split_seed"], create=True),
-                patch.object(
-                    mod, "split_held_back", mocks["split_held_back"], create=True
-                ),
-                patch.object(
-                    mod.settings, "AGENT_FIX_MIN_FAILING_CASES", min_failing_cases
-                ),
-            ):
-                return mod.compute_verify_split(source_run), mocks
-
-    tree = ast.parse(_VERIFY_SELECTOR_PATH.read_text(encoding="utf-8"))
-    target = next(
-        (
-            node
-            for node in tree.body
-            if isinstance(node, ast.FunctionDef) and node.name == "compute_verify_split"
+    with (
+        patch.object(mod, "scenario_results", mocks["scenario_results"]),
+        patch.object(mod, "run_locked_version", mocks["run_locked_version"]),
+        patch.object(mod, "preview_held_back", mocks["preview_held_back"]),
+        patch.object(
+            mod, "environment_split_history", mocks["environment_split_history"]
         ),
-        None,
-    )
-    assert target is not None, "compute_verify_split not found in agent_fix_verify.py"
-    mod_ast = ast.Module(
-        body=[
-            ast.ImportFrom(
-                module="__future__", names=[ast.alias(name="annotations")], level=0
-            ),
-            target,
-        ],
-        type_ignores=[],
-    )
-    ast.fix_missing_locations(mod_ast)
-    ns: dict[str, Any] = {
-        "HostedHarnessJob": Any,
-        "VerifySplit": _StubVerifySplit,
-        "majority_passed": _stub_majority_passed,
-        "settings": types.SimpleNamespace(
-            AGENT_FIX_MIN_FAILING_CASES=min_failing_cases
-        ),
-        **mocks,
-    }
-    exec(compile(mod_ast, str(_VERIFY_SELECTOR_PATH), "exec"), ns)  # noqa: S102
-    return ns["compute_verify_split"](source_run), mocks
+        patch.object(mod, "held_back_keys", mocks["held_back_keys"]),
+        patch.object(mod, "pick_held_back", mocks["pick_held_back"]),
+        patch.object(mod, "split_seed", mocks["split_seed"]),
+        patch.object(mod.settings, "AGENT_FIX_MIN_FAILING_CASES", min_failing_cases),
+    ):
+        return mod.compute_verify_split(source_run), mocks
 
 
 def test_unlocked_verify_split_reuses_coding_agent_held_back_and_excludes_seen() -> (
@@ -157,10 +87,10 @@ def test_unlocked_verify_split_reuses_coding_agent_held_back_and_excludes_seen()
         id=uuid4(), environment_id=env_id, environment=env
     )
     ran = [
-        _StubScenarioResult("k1", (True, True, False), ["g1"]),
-        _StubScenarioResult("k2", (True, True, False), ["g1"]),
-        _StubScenarioResult("k3", (True, True, False), ["g1"]),
-        _StubScenarioResult("k4", (True, True, False), ["g1"]),
+        _StubScenarioResult("k1", ("passed", "passed", "failed"), ["g1"]),
+        _StubScenarioResult("k2", ("passed", "passed", "failed"), ["g1"]),
+        _StubScenarioResult("k3", ("passed", "passed", "failed"), ["g1"]),
+        _StubScenarioResult("k4", ("passed", "passed", "failed"), ["g1"]),
     ]
     chosen = _StubHeldBack(
         suite_version_id=uuid4(),
@@ -191,9 +121,9 @@ def test_unlocked_verify_split_never_holds_back_case_already_read_by_coding_agen
         id=uuid4(), environment_id=env_id, environment=env
     )
     ran = [
-        _StubScenarioResult("k1", (True, True, False), ["g1"]),
-        _StubScenarioResult("k2", (True, True, False), ["g1"]),
-        _StubScenarioResult("k3", (True, True, False), ["g1"]),
+        _StubScenarioResult("k1", ("passed", "passed", "failed"), ["g1"]),
+        _StubScenarioResult("k2", ("passed", "passed", "failed"), ["g1"]),
+        _StubScenarioResult("k3", ("passed", "passed", "failed"), ["g1"]),
     ]
     chosen = _StubHeldBack(
         suite_version_id=uuid4(),
@@ -211,6 +141,47 @@ def test_unlocked_verify_split_never_holds_back_case_already_read_by_coding_agen
     assert split.held_back_keys == ["k2"]
 
 
+def test_unlocked_verify_split_excludes_epoch_searched_keys_and_falls_back_when_empty() -> (
+    None
+):
+    env_id = uuid4()
+    env = types.SimpleNamespace(id=env_id)
+    source_run = types.SimpleNamespace(
+        id=uuid4(), environment_id=env_id, environment=env
+    )
+    ran = [
+        _StubScenarioResult("k1", ("passed", "passed", "failed"), ["g1"]),
+        _StubScenarioResult("k2", ("passed", "passed", "failed"), ["g1"]),
+        _StubScenarioResult("k3", ("passed", "passed", "failed"), ["g1"]),
+        _StubScenarioResult("k4", ("passed", "passed", "failed"), ["g1"]),
+    ]
+    chosen = _StubHeldBack(
+        suite_version_id=uuid4(),
+        scenario_keys=("k1",),
+        seen_keys=(),
+        read_keys=(),
+    )
+    history = _StubSplitHistory(searched=frozenset({"k1"}))
+    captured: list[tuple[str, list[str]]] = []
+
+    def fake_pick(seed: str, keys: list[str]) -> list[str]:
+        captured.append((seed, list(keys)))
+        return [keys[-1]]
+
+    split, mocks = _run_compute_verify_split(
+        source_run,
+        ran=ran,
+        preview_held_back_val=chosen,
+        split_history=history,
+        pick_held_back_fn=fake_pick,
+        min_failing_cases=10,
+    )
+
+    assert captured == [(f"env:{env_id}", ["k2", "k3", "k4"])]
+    assert split.held_back_keys == ["k4"]
+    mocks["environment_split_history"].assert_called_once_with(env_id)
+
+
 def test_unlocked_verify_split_without_suite_held_back_uses_env_history_and_seed() -> (
     None
 ):
@@ -220,10 +191,10 @@ def test_unlocked_verify_split_without_suite_held_back_uses_env_history_and_seed
         id=uuid4(), environment_id=env_id, environment=env
     )
     ran = [
-        _StubScenarioResult("k1", (True, True, False), ["g1"]),
-        _StubScenarioResult("k2", (True, True, False), ["g1"]),
-        _StubScenarioResult("k3", (True, True, False), ["g1"]),
-        _StubScenarioResult("k4", (True, True, False), ["g1"]),
+        _StubScenarioResult("k1", ("passed", "passed", "failed"), ["g1"]),
+        _StubScenarioResult("k2", ("passed", "passed", "failed"), ["g1"]),
+        _StubScenarioResult("k3", ("passed", "passed", "failed"), ["g1"]),
+        _StubScenarioResult("k4", ("passed", "passed", "failed"), ["g1"]),
     ]
     history = _StubSplitHistory(
         carried=frozenset({"k4"}),
@@ -244,7 +215,6 @@ def test_unlocked_verify_split_without_suite_held_back_uses_env_history_and_seed
     assert split.held_back_keys == ["k4"]
     mocks["environment_split_history"].assert_called_once_with(env_id)
     mocks["held_back_keys"].assert_called_once()
-    mocks["split_held_back"].assert_not_called()
 
 
 def test_unlocked_fallback_pick_held_back_uses_env_seed_and_excludes_searched() -> None:
@@ -254,10 +224,10 @@ def test_unlocked_fallback_pick_held_back_uses_env_seed_and_excludes_searched() 
         id=uuid4(), environment_id=env_id, environment=env
     )
     ran = [
-        _StubScenarioResult("k1", (True, True, False), ["g1"]),
-        _StubScenarioResult("k2", (True, True, False), ["g1"]),
-        _StubScenarioResult("k3", (True, True, False), ["g1"]),
-        _StubScenarioResult("k4", (True, True, False), ["g1"]),
+        _StubScenarioResult("k1", ("passed", "passed", "failed"), ["g1"]),
+        _StubScenarioResult("k2", ("passed", "passed", "failed"), ["g1"]),
+        _StubScenarioResult("k3", ("passed", "passed", "failed"), ["g1"]),
+        _StubScenarioResult("k4", ("passed", "passed", "failed"), ["g1"]),
     ]
     history = _StubSplitHistory(searched=frozenset({"k1"}))
     captured: list[tuple[str, list[str]]] = []
@@ -286,8 +256,8 @@ def test_locked_version_verify_split_keeps_locked_test_split_behavior() -> None:
         id=uuid4(), environment_id=env_id, environment=types.SimpleNamespace(id=env_id)
     )
     ran = [
-        _StubScenarioResult("k1", (False, False, False), ["g1"]),
-        _StubScenarioResult("k2", (True, True, False), ["g1"]),
+        _StubScenarioResult("k1", ("failed", "failed", "failed"), ["g1"]),
+        _StubScenarioResult("k2", ("passed", "passed", "failed"), ["g1"]),
     ]
     locked = types.SimpleNamespace(id=locked_id, test_keys=frozenset({"k2"}))
 

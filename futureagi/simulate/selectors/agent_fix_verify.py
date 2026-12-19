@@ -302,17 +302,22 @@ def compute_verify_split(source_run: HostedHarnessJob) -> VerifySplit:
         )
     else:
         environment = source_run.environment
+        history = environment_split_history(source_run.environment_id)
         chosen = preview_held_back(environment) if environment is not None else None
+        held_back = []
         if chosen is not None:
             chosen_held = frozenset(chosen.scenario_keys)
-            chosen_seen = frozenset(chosen.seen_keys) | frozenset(chosen.read_keys)
+            chosen_seen = (
+                frozenset(chosen.seen_keys)
+                | frozenset(chosen.read_keys)
+                | frozenset(history.searched)
+            )
             held_back = [
                 key
                 for key in target_keys
                 if key in chosen_held and key not in chosen_seen
             ]
-        else:
-            history = environment_split_history(source_run.environment_id)
+        if not held_back:
             held_back = (
                 held_back_keys(
                     source_run,
