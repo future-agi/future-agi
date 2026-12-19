@@ -23,6 +23,7 @@ from simulate.tests.test_evidence_drafts import _certifies, _landed
 from simulate.tests.test_evidence_drafts import cases as cases
 from simulate.tests.test_evidence_drafts import environment as environment
 from simulate.tests.test_evidence_drafts import storage as storage
+from simulate.tests.test_evidence_drafts import versioning_on as versioning_on
 
 
 def test_advance_reproduce_cancels_active_runs_when_import_deleted() -> None:
@@ -535,10 +536,8 @@ def test_evidence_import_clears_inflight_reproduction_on_all_case_transitions() 
 
 @pytest.mark.django_db
 def test_add_to_suite_clears_pending_reproduction_and_preserves_settled_in_db(
-    environment, cases, storage, user, settings
+    environment, cases, storage, user
 ) -> None:
-    settings.HARNESS_VERSIONING_ENABLED = True
-    settings.HARNESS_BUNDLE_CERTIFY_ENABLED = False
     drafted, other = _landed(environment, cases, storage)
     EvidenceImportCase.objects.filter(id=drafted.id).update(
         reproduction={"status": "running", "trials": 3, "run_id": "run-inflight"}
@@ -573,10 +572,8 @@ def test_add_to_suite_clears_pending_reproduction_and_preserves_settled_in_db(
 
 @pytest.mark.django_db
 def test_cancel_unreject_relaunches_with_fresh_idempotency_key_in_db(
-    environment, cases, storage, settings
+    environment, cases, storage
 ) -> None:
-    settings.HARNESS_VERSIONING_ENABLED = True
-    settings.HARNESS_BUNDLE_CERTIFY_ENABLED = False
     drafted, other = _landed(environment, cases, storage)
     imp = drafted.evidence_import
     imp.reproduce_trials = 1
