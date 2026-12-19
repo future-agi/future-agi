@@ -1102,13 +1102,19 @@ class _RecalculateLeftNoResult(Exception):
     ``HANDED_TO_TASK`` (the task's engine took the recompute over).
     """
 
-    def __init__(self, outcome: str = RESTORED):
+    def __init__(self, outcome: str = RESTORED, *, detail: str | None = None):
         super().__init__()
         self.outcome = outcome
+        self.detail = detail
 
     @property
     def message(self) -> str:
-        return _LEFT_NO_RESULT_MESSAGES[self.outcome]
+        base = _LEFT_NO_RESULT_MESSAGES[self.outcome]
+        if not self.detail:
+            return base
+        if self.outcome == LEFT_RETIRED:
+            return f"{base} {self.detail}"
+        return self.detail
 
 
 _LEFT_NO_RESULT_MESSAGES = {
@@ -1152,7 +1158,10 @@ def _recompute_task_result(previous, entry, feedback_id, *, accepted=None):
 
     See ``tracer.services.eval_tasks.recalculate``.
     """
-    from tracer.services.eval_tasks.run_entry import run_entry
+    from tracer.services.eval_tasks.run_entry import (
+        run_entry,
+        usage_limit_refusal_message,
+    )
 
     try:
         if accepted is not None:
@@ -1176,6 +1185,15 @@ def _recompute_task_result(previous, entry, feedback_id, *, accepted=None):
             eval_task_id=str(previous.eval_task_id),
             status=str(status),
         )
+        usage_message: str | None = None
+        if status == EvalEntryStatus.SKIPPED:
+            skipped_reason = (
+                EvalLogger.objects.using("default")
+                .filter(pk=entry.pk)
+                .values_list("skipped_reason", flat=True)
+                .first()
+            )
+            usage_message = usage_limit_refusal_message(skipped_reason)
         outcome = abandon_recalculation(
             entry,
             previous,
@@ -1186,7 +1204,10 @@ def _recompute_task_result(previous, entry, feedback_id, *, accepted=None):
             if status in (EvalEntryStatus.ERRORED, EvalEntryStatus.SKIPPED)
             else (EvalEntryStatus.RUNNING if status == "deleted" else None),
         )
-        raise _RecalculateLeftNoResult(outcome)
+        raise _RecalculateLeftNoResult(
+            outcome,
+            detail=usage_message if outcome in (RESTORED, LEFT_RETIRED) else None,
+        )
     keep_replacement(entry, previous)
     return True
 
