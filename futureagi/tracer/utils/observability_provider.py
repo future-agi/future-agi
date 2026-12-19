@@ -492,6 +492,7 @@ def _record_provider_sync_error(
     provider, error_code: str, *, now: datetime | None = None
 ) -> dict[str, Any]:
     current = now if now is not None else timezone.now()
+    fingerprint = _credential_fingerprint(provider)
 
     def _build_error(health: dict[str, Any]) -> dict[str, Any]:
         previous_failures = health.get("consecutive_failures")
@@ -516,7 +517,7 @@ def _record_provider_sync_error(
             "last_success_at": health.get("last_success_at"),
             "consecutive_failures": consecutive,
             "next_retry_at": next_retry_at,
-            "credential_fingerprint": _credential_fingerprint(provider),
+            "credential_fingerprint": fingerprint,
         }
 
     persisted = _update_sync_health(provider.id, _build_error)
@@ -534,6 +535,7 @@ def _record_provider_sync_success(
     provider, *, now: datetime | None = None
 ) -> dict[str, Any]:
     current = now if now is not None else timezone.now()
+    fingerprint = _credential_fingerprint(provider)
 
     def _build_success(_health: dict[str, Any]) -> dict[str, Any]:
         return {
@@ -543,7 +545,7 @@ def _record_provider_sync_success(
             "last_success_at": current.isoformat(),
             "consecutive_failures": 0,
             "next_retry_at": None,
-            "credential_fingerprint": _credential_fingerprint(provider),
+            "credential_fingerprint": fingerprint,
         }
 
     persisted = _update_sync_health(provider.id, _build_success)

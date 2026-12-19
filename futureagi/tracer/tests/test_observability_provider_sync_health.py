@@ -60,6 +60,9 @@ class _FakeRows:
 def test_record_sync_error_increments_failures_and_sets_exponential_backoff(
     monkeypatch,
 ):
+    monkeypatch.setattr(
+        ObservabilityService, "_get_agent_definition", staticmethod(lambda _p: None)
+    )
     provider_id = uuid.uuid4()
     store = {str(provider_id): {"retell": {"watermark": "2026-12-01T00:00:00Z"}}}
     monkeypatch.setattr(
@@ -107,6 +110,9 @@ def test_record_sync_error_increments_failures_and_sets_exponential_backoff(
 def test_record_sync_success_resets_error_and_backoff_preserving_retell_state(
     monkeypatch,
 ):
+    monkeypatch.setattr(
+        ObservabilityService, "_get_agent_definition", staticmethod(lambda _p: None)
+    )
     provider_id = uuid.uuid4()
     t0 = datetime(2026, 12, 19, 12, 0, 0, tzinfo=UTC)
     store = {
@@ -453,6 +459,9 @@ def test_serializer_exposes_sync_health_and_clears_backoff_on_update(
 def test_record_sync_error_reads_fresh_db_state_inside_cas_loop(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setattr(
+        ObservabilityService, "_get_agent_definition", staticmethod(lambda _p: None)
+    )
     """A stale in-memory provider row must not overwrite a concurrent DB backoff reset."""
     provider_id = "prov-cas-fresh"
     store = {
@@ -573,6 +582,7 @@ def test_set_enabled_clears_sync_backoff_and_serializer_keeps_fields_read_only()
 
 
 def test_retell_backoff_skip_does_not_record_sync_success(monkeypatch) -> None:
+    monkeypatch.setattr(provider_utils, "collector_grants_enabled", lambda: False)
     provider_id = uuid.uuid4()
     now = datetime(2026, 12, 19, 12, 0, 0, tzinfo=UTC)
     provider = SimpleNamespace(
@@ -625,6 +635,7 @@ def test_retell_backoff_skip_does_not_record_sync_success(monkeypatch) -> None:
 
 
 def test_manual_sync_records_key_validation_error_instead_of_ok(monkeypatch) -> None:
+    monkeypatch.setattr(provider_utils, "collector_grants_enabled", lambda: False)
     provider_id = uuid.uuid4()
     provider = SimpleNamespace(
         id=provider_id,
