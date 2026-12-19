@@ -193,8 +193,8 @@ def test_lock_export_scope_rows_locks_all_scope_rows_in_order():
     assert lock_order == [
         "dataset",
         "project",
-        "workspace",
         "org_membership",
+        "workspace",
         "ws_membership",
     ]
 
