@@ -55,6 +55,14 @@ from tracer.utils.parsers import deserialize_trace_payload
 from tracer.utils.pii_scrubber import PIIScrubError, ScrubCache, scrub_pii_in_span_batch
 from tracer.utils.pii_settings import get_pii_settings_for_projects
 from tracer.utils.semantic_conventions import AttributeAliases, get_attribute
+from tracer.utils.skill_files_read import (
+    DROPPED_COUNT_KEY,
+    MAX_ENTRIES,
+    ORDINAL_KEY,
+    UNMANAGED_COUNT_KEY,
+    reserved,
+    sanitize_skill_files_read,
+)
 from tracer.utils.usage_emit import emit_span_ingestion_usage
 
 logger = structlog.get_logger(__name__)
@@ -98,11 +106,17 @@ def _convert_attribute_items(
     *,
     int_values: bool = False,
     double_values: bool = False,
+    span: bool = False,
 ) -> dict[str, Any]:
+    """Unless *span* is set, keys of the ``fi.skill.files_read`` namespace are
+    left out (``_convert_attributes``)."""
     return {
         item["key"]: _attribute_value(item["value"], int_values, double_values)
         for item in items
-        if isinstance(item.get("key"), str) and "value" in item and item["value"]
+        if isinstance(item.get("key"), str)
+        and "value" in item
+        and item["value"]
+        and (span or not reserved(item["key"]))
     }
 
 
@@ -111,6 +125,7 @@ def _convert_attributes(
     *,
     int_values: bool = False,
     double_values: bool = False,
+    span: bool = False,
 ) -> dict[str, Any]:
     """Convert a list of OTLP key-value pairs to a Python dictionary.
 
@@ -119,12 +134,14 @@ def _convert_attributes(
     With *double_values*, a ``double_value`` that is not finite comes back as
     a float: ``MessageToDict`` and OTLP/JSON give it as the text "NaN",
     "Infinity" or "-Infinity".
+    Unless *span* is set, keys of the ``fi.skill.files_read`` namespace are
+    left out; span attributes keep them for ``sanitize_skill_files_read``.
     """
     items = _dict_items(attributes)
     if not items:
         return {}
     return _convert_attribute_items(
-        items, int_values=int_values, double_values=double_values
+        items, int_values=int_values, double_values=double_values, span=span
     )
 
 
@@ -175,6 +192,16 @@ def _attribute_value(
     return raw
 
 
+def _file_read_int(value):
+    if (
+        isinstance(value, dict)
+        and len(value) == 1
+        and next(iter(value)) in _INT_VALUE_FIELDS
+    ):
+        return _attribute_value(value, int_values=True)
+    return None
+
+
 # The attributes that carry a tool call's arguments, which ``_tool_arguments``
 # reads.
 _TOOL_ARGUMENT_KEYS = frozenset(
@@ -199,6 +226,10 @@ def _tool_arguments(value: Any) -> Any:
     for entry in entries:
         if not isinstance(entry, dict) or not isinstance(entry.get("key"), str):
             return None
+        if reserved(entry["key"]):
+            # File-read evidence belongs on the span itself. Nested here it is
+            # dropped, as ``_convert_attributes`` drops it below the span.
+            continue
         child = entry.get("value", {})
         if not isinstance(child, dict):
             return None
@@ -273,9 +304,34 @@ def _convert_span_attributes(attributes: Any) -> dict[str, Any]:
     read it as changed. Tool argument maps (``_TOOL_ARGUMENT_KEYS``) expose
     their named entries. Every other value keeps the form
     ``_convert_attributes`` gives it.
+
+    File evidence also preserves its OTLP integer type (including array items),
+    and the result keeps only the bounded ordinals and counts of the
+    ``fi.skill.files_read`` namespace (``sanitize_skill_files_read``). As for
+    every other key, the last usable entry of a repeated file evidence key
+    wins; an invalid last entry drops the key rather than reviving an earlier
+    one.
     """
     items = _dict_items(attributes)
-    converted = _convert_attribute_items(items, double_values=True)
+    converted = _convert_attribute_items(items, double_values=True, span=True)
+    for item in items:
+        key, value = item.get("key"), item.get("value")
+        if not value:
+            continue
+        if key == ORDINAL_KEY:
+            array = (
+                value.get("arrayValue", value.get("array_value"))
+                if isinstance(value, dict)
+                else None
+            )
+            values = array.get("values", []) if isinstance(array, dict) else None
+            converted[key] = (
+                [_file_read_int(v) for v in values]
+                if isinstance(values, list) and len(values) <= MAX_ENTRIES
+                else None
+            )
+        elif key in (UNMANAGED_COUNT_KEY, DROPPED_COUNT_KEY):
+            converted[key] = _file_read_int(value)
     # The dict comprehension keeps the last usable entry for a repeated key.
     seen: set[str] = set()
     for item in reversed(items):
@@ -308,7 +364,7 @@ def _convert_span_attributes(attributes: Any) -> dict[str, Any]:
         key = item.get("key")
         if isinstance(key, str) and key in _TOOL_ARGUMENT_KEYS and item.get("value"):
             converted[key] = _tool_arguments(item["value"])
-    return converted
+    return sanitize_skill_files_read(converted)
 
 
 def _format_id(id_str: str) -> str:
