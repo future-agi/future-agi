@@ -35,6 +35,7 @@ from scripts.update_rehearsal_eval_task_reference import (
 from scripts.update_rehearsal_usage_reference import (
     USAGE_REFERENCE_MODELS, seed_usage_reference, verify_usage_reference,
 )
+from scripts.update_rehearsal_inventory import SHAPE_CHECK, check_shapes
 from scripts.update_rehearsal_investigation_reference import (
     INVESTIGATION_REFERENCE_MODELS, INVESTIGATION_REFERENCE_SHARED_TABLES, seed_investigation_reference_family,
 )
@@ -353,7 +354,54 @@ def error_feed_reference_plan(scale):
             'unclustered_passing_logs': 500 * scale})
 
 
-_ERROR_FEED_REFERENCE_COMMON = DJANGO_PREFIX + """
+# Reviewed field shapes per model, labelled by the first release with each
+# shape; the last is dev's (scripts/update_rehearsal_inventory.py). The seed
+# writes only the fields every shape shares.
+ERROR_FEED_REFERENCE_INVENTORY = check_shapes({
+    'TraceErrorGroup': {
+        'v1.66.0': (
+            'id', 'created_at', 'updated_at', 'deleted', 'deleted_at', 'redirect_to', 'project',
+            'source', 'eval_target_type', 'target_type', 'test_execution', 'issue_group',
+            'issue_category', 'fix_layer', 'title', 'status', 'eval_config', 'success_trace',
+            'cluster_id', 'error_type', 'total_events', 'unique_traces', 'unique_users',
+            'first_seen', 'last_seen', 'error_ids', 'combined_impact', 'combined_description',
+            'error_count', 'assignee', 'priority', 'severity_assessment_status', 'severity_source',
+            'severity_reason', 'external_issue_url', 'external_issue_id', 'rca_synthesis',
+            'rca_fix', 'rca_confidence', 'rca_evidence_trace_ids', 'rca_at', 'rca_failures_at_run',
+            'rca_trace', 'trace_impact', 'status_origin', 'status_changed_at', 'status_changed_by',
+            'status_revision', 'escalation_state', 'escalation_next_evaluation_at',
+        ),
+    },
+    'ErrorClusterTraces': {
+        'v1.66.0': (
+            'id', 'created_at', 'updated_at', 'deleted', 'deleted_at', 'trace', 'span',
+            'trace_session', 'cluster', 'scan_issue', 'finding', 'eval_logger', 'occurred_at',
+            'occurrence_time_source',
+        ),
+    },
+    'EvalLogger': {
+        'v1.66.0': (
+            'id', 'created_at', 'updated_at', 'deleted', 'deleted_at', 'trace', 'observation_span',
+            'trace_session', 'target_type', 'eval_type_id', 'output_metadata', 'results_tags',
+            'results_explanation', 'eval_tags', 'eval_explanation', 'output_bool', 'output_float',
+            'output_str', 'output_str_list', 'eval_id', 'eval_task_id', 'custom_eval_config',
+            'error', 'error_message', 'skipped_reason', 'status', 'config_hash', 'attempts',
+        ),
+        # v1.68.0 adds next_attempt_at and upstream_wait (both nullable).
+        'v1.68.0': (
+            'id', 'created_at', 'updated_at', 'deleted', 'deleted_at', 'trace', 'observation_span',
+            'trace_session', 'target_type', 'eval_type_id', 'output_metadata', 'results_tags',
+            'results_explanation', 'eval_tags', 'eval_explanation', 'output_bool', 'output_float',
+            'output_str', 'output_str_list', 'eval_id', 'eval_task_id', 'custom_eval_config',
+            'error', 'error_message', 'skipped_reason', 'status', 'config_hash', 'attempts',
+            'next_attempt_at', 'upstream_wait',
+        ),
+    },
+})
+
+
+_ERROR_FEED_REFERENCE_COMMON = DJANGO_PREFIX + SHAPE_CHECK + (
+    '\nINVENTORY = ' + repr(ERROR_FEED_REFERENCE_INVENTORY) + '\n') + """
 import uuid, hashlib
 from datetime import datetime, timedelta
 from django.apps import apps
@@ -395,23 +443,10 @@ def seeded_counts(context):
 ERROR_FEED_REFERENCE_PREPARE = _ERROR_FEED_REFERENCE_COMMON + """
 # Fail closed on source-model drift before inserting any supporting context.
 assert connection.vendor=='postgresql', 'error_feed_reference: PostgreSQL required'
-expected_fields={
-    Group: 'id created_at updated_at deleted deleted_at redirect_to project source eval_target_type '
-        'target_type test_execution issue_group issue_category fix_layer title status eval_config '
-        'success_trace cluster_id error_type total_events unique_traces unique_users first_seen last_seen '
-        'error_ids combined_impact combined_description error_count assignee priority '
-        'severity_assessment_status severity_source severity_reason external_issue_url external_issue_id '
-        'rca_synthesis rca_fix rca_confidence rca_evidence_trace_ids rca_at rca_failures_at_run rca_trace trace_impact',
-    Member: 'id created_at updated_at deleted deleted_at trace span trace_session cluster scan_issue finding eval_logger',
-    Log: 'id created_at updated_at deleted deleted_at trace observation_span trace_session target_type '
-        'eval_type_id output_metadata results_tags results_explanation eval_tags eval_explanation output_bool '
-        'output_float output_str output_str_list eval_id eval_task_id custom_eval_config error error_message '
-        'skipped_reason status config_hash attempts',
-}
 expected_tables={Group:'tracer_trace_error_group',Member:'tracer_error_cluster_traces',Log:'tracer_eval_logger'}
-for model,names in expected_fields.items():
+for model in (Group,Member,Log):
     assert model._meta.managed and model._meta.db_table==expected_tables[model], 'error_feed_reference: table/managed drift'
-    assert {f.name for f in model._meta.concrete_fields}==set(names.split()), 'error_feed_reference: field inventory drift '+model.__name__
+    inventory_shape(model,INVENTORY[model.__name__],'error_feed')
     assert model._meta.pk.get_internal_type()=='UUIDField', 'error_feed_reference: UUID pk required'
     assert not any(f.unique and not f.primary_key for f in model._meta.concrete_fields), 'error_feed_reference: unexpected unique field'
     for name,kind in [('deleted','BooleanField'),('deleted_at','DateTimeField'),('created_at','DateTimeField'),('updated_at','DateTimeField')]:

@@ -628,3 +628,16 @@ class CallExecutionReferenceTests(unittest.TestCase):
         ):
             self.seed(driver)
         self.assertEqual(driver.calls, [])
+
+
+class ExecutionInventoryTests(unittest.TestCase):
+    def test_every_seedable_release_and_dev_is_a_reviewed_shape(self):
+        from deploy.tests.reference_inventory_sources import inventory_mismatches
+
+        for inventory in (
+            reference.TEST_EXECUTION_INVENTORY,
+            reference.CALL_EXECUTION_INVENTORY,
+        ):
+            models = {name: ("simulate", name) for name in inventory}
+            problems = inventory_mismatches(inventory, models)
+            self.assertFalse(problems, "\n".join(problems))

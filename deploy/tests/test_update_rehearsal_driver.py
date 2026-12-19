@@ -1,8 +1,11 @@
 """Daemon-free driver safety, explicitly NOT product-image qualification."""
+import ast
+import collections
 import copy
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import hashlib
+import itertools
 import json
 import os
 from pathlib import Path
@@ -313,6 +316,11 @@ class RehearsalDriverTests(unittest.TestCase):
         driver.seed_model_hub_row_reference = order.row
         driver.seed_model_hub_queueitem_reference = order.queueitem
         driver.seed_model_hub_score_reference = order.score
+        driver.seed_model_hub_cell_reference = order.cell
+        cell = next(r for r in registry if r['database'] == 'postgres' and r.get('table') == 'model_hub_cell')
+        driver.seed_reference_table(cell, 100000)
+        self.assertEqual(order.mock_calls, [mock.call.row(100000), mock.call.cell(100000)])
+        order.reset_mock()
         driver.seed_reference_table(score, 100000)
         self.assertEqual(order.mock_calls, [mock.call.row(100000), mock.call.score(100000)])
         order.reset_mock()
@@ -325,6 +333,8 @@ class RehearsalDriverTests(unittest.TestCase):
             (row, dict(row, database='clickhouse', app_label=None, model=None)),
             (queueitem, dict(queueitem, model='Row')),
             (score, dict(score, table='model_hub_row')),
+            (cell, dict(cell, model='Row')),
+            (cell, dict(cell, database='clickhouse', app_label=None, model=None)),
         ):
             with self.subTest(table=entry['table']), self.assertRaisesRegex(
                 rehearsal.ManualRelease, 'high_volume_reference_unavailable'
@@ -333,16 +343,19 @@ class RehearsalDriverTests(unittest.TestCase):
 
     def test_model_hub_fixtures_never_write_an_already_measured_table(self):
         registry = rehearsal.load_high_volume_registry()
-        entries = tuple(
-            next(r for r in registry if r['database'] == 'postgres' and r.get('table') == t)
-            for t in ('model_hub_score', 'model_hub_queueitem', 'model_hub_row')
-        )
+        tables = ('model_hub_cell', 'model_hub_score', 'model_hub_queueitem', 'model_hub_row')
+        # In registry order, whatever it is.
+        entries = tuple(r for r in registry if r['database'] == 'postgres' and r.get('table') in tables)
+        self.assertEqual(sorted(r['table'] for r in entries), sorted(tables))
         writes = {
             'seed_model_hub_row_reference': {'model_hub_row'},
             'seed_model_hub_queueitem_reference': {'model_hub_queueitem'},
             'seed_model_hub_score_reference': {'model_hub_score'},
+            'seed_model_hub_cell_reference': {'model_hub_cell'},
         }
-        for subset in (entries, entries[:2], (entries[0], entries[2]), (entries[1], entries[2])):
+        subsets = [subset for size in range(1, len(entries) + 1)
+                   for subset in itertools.combinations(entries, size)]
+        for subset in subsets:
             driver = object.__new__(shipping.ShippingRehearsal)
             measured, seeded = [], set()
             def make_seed(name):
@@ -379,7 +392,28 @@ class RehearsalDriverTests(unittest.TestCase):
             for token in ('write_chunk(', 'bulk_create', 'bulk_update', '.save(', '.create(', '.update(', '.delete('):
                 self.assertNotIn(token, verify)
 
-    def test_model_hub_seeders_run_prepare_chunks_verify_and_idempotent_reverify(self):
+    def test_shipping_rehearsal_defines_each_name_once(self):
+        # A second definition silently replaces the first, as a second import
+        # of a name does at module level.
+        tree = ast.parse(Path(shipping.__file__).read_text())
+        [cls] = [n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'ShippingRehearsal']
+        def bindings(body):
+            bound = collections.Counter()
+            for node in body:
+                if isinstance(node, (ast.Import, ast.ImportFrom)):
+                    bound.update(alias.asname or alias.name.split('.')[0] for alias in node.names)
+                elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                    bound[node.name] += 1
+                elif isinstance(node, (ast.Assign, ast.AnnAssign)):
+                    targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+                    for target in targets:
+                        bound.update(n.id for n in ast.walk(target) if isinstance(n, ast.Name))
+            return sorted(name for name, count in bound.items() if count > 1)
+        self.assertEqual(bindings(cls.body), [])
+        self.assertEqual(bindings(tree.body), [])
+
+    def _model_hub_driver(self):
+        """A driver whose product answers every model_hub fixture program."""
         driver = object.__new__(shipping.ShippingRehearsal)
         driver.corpus = {}
         driver.witnesses = SimpleNamespace(
@@ -390,6 +424,7 @@ class RehearsalDriverTests(unittest.TestCase):
             shipping.DJANGO_PREFIX + shipping.MODEL_HUB_ROW_REFERENCE_VERIFY: shipping.model_hub_row_reference_plan,
             shipping.DJANGO_PREFIX + shipping.MODEL_HUB_QUEUEITEM_REFERENCE_VERIFY: shipping.model_hub_queueitem_reference_plan,
             shipping.DJANGO_PREFIX + shipping.MODEL_HUB_SCORE_REFERENCE_VERIFY: shipping.model_hub_score_reference_plan,
+            shipping.DJANGO_PREFIX + shipping.MODEL_HUB_CELL_REFERENCE_VERIFY: shipping.model_hub_cell_reference_plan,
         }
         def fake_app_python(program, arguments):
             calls.append((program, dict(arguments)))
@@ -403,6 +438,28 @@ class RehearsalDriverTests(unittest.TestCase):
                 return {'ready': True}
             return {'skipped': False}
         driver.app_python = fake_app_python
+        return driver, calls
+
+    def test_model_hub_cell_seeds_its_row_parents_in_registry_order(self):
+        # The Cell fixture hangs off the Row fixture's rows, so the walk seeds
+        # Row before Cell, whichever the registry lists first, rather than
+        # refuse the whole rehearsal.
+        driver, _calls = self._model_hub_driver()
+        tables = ('model_hub_cell', 'model_hub_score', 'model_hub_queueitem', 'model_hub_row')
+        registry = [r for r in rehearsal.load_high_volume_registry()
+                    if r['database'] == 'postgres' and r.get('table') in tables]
+        self.assertEqual(sorted(r['table'] for r in registry), sorted(tables))
+        def measure(entry):
+            return {'engine': 'postgres', 'table': 'public.' + entry['table'], 'rows': 100002, 'bytes': 1}
+        rehearsal.seed_reference_tables(registry, driver.seed_reference_table, measure,
+                                        reference_rows=100002)
+        seeded = [op['table'] for op in driver.corpus['reference_seed_operations']]
+        self.assertEqual(sorted(seeded), sorted(tables))
+        self.assertLess(seeded.index('model_hub_row'), seeded.index('model_hub_cell'))
+        self.assertEqual(driver.verify_model_hub_cell_reference(), shipping.model_hub_cell_reference_plan(100002))
+
+    def test_model_hub_seeders_run_prepare_chunks_verify_and_idempotent_reverify(self):
+        driver, calls = self._model_hub_driver()
         driver.reference_registry = tuple(
             next(r for r in rehearsal.load_high_volume_registry() if r['database'] == 'postgres' and r.get('table') == t)
             for t in ('model_hub_score', 'model_hub_queueitem', 'model_hub_row')
@@ -511,6 +568,8 @@ class RehearsalDriverTests(unittest.TestCase):
         self.assertEqual(inventory['scripts/update_rehearsal_model_hub_reference.py'],hashlib.sha256(Path(model_hub_reference.__file__).read_bytes()).hexdigest())
         from scripts import update_rehearsal_model_hub_cell_reference as model_hub_cell_reference
         self.assertEqual(inventory['scripts/update_rehearsal_model_hub_cell_reference.py'],hashlib.sha256(Path(model_hub_cell_reference.__file__).read_bytes()).hexdigest())
+        from scripts import update_rehearsal_inventory as reference_inventory
+        self.assertEqual(inventory['scripts/update_rehearsal_inventory.py'],hashlib.sha256(Path(reference_inventory.__file__).read_bytes()).hexdigest())
 
     def test_failure_counts_are_only_completed_assertions_not_an_adapter_verdict(self):
         class IncompleteExecutor:

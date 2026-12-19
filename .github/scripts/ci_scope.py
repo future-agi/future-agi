@@ -188,13 +188,28 @@ UPDATE_CI_PR_PATHS = tuple(
     "futureagi/.ci/released_migrations.py",
     # test_update_usage_pending_scope.py reads every migration.
     "futureagi/**/migrations/*.py",
-    # Product files the update tests read from the checkout.
+    # Product files the update tests read from the checkout: the seeded models
+    # (deploy/tests/reference_inventory_sources.py MODEL_FILES) and the files
+    # test_execution.py imports, which this list's derivation follows.
     "futureagi/ee/usage/models/usage.py",
+    "futureagi/model_hub/models/annotation_queues.py",
+    "futureagi/model_hub/models/develop_annotations.py",
     "futureagi/model_hub/models/develop_dataset.py",
+    "futureagi/model_hub/models/evals_metric.py",
+    "futureagi/model_hub/models/score.py",
+    "futureagi/simulate/models/agent_definition.py",
+    "futureagi/simulate/models/scenarios.py",
+    "futureagi/simulate/models/simulator_agent.py",
+    "futureagi/simulate/models/test_execution.py",
     "futureagi/tfc/host_updates/status.py",
+    "futureagi/tfc/utils/base_model.py",
+    "futureagi/tracer/models/custom_eval_config.py",
+    "futureagi/tracer/models/eval_task.py",
     "futureagi/tracer/models/observation_span.py",
     "futureagi/tracer/models/project.py",
     "futureagi/tracer/models/trace.py",
+    "futureagi/tracer/models/trace_error_analysis.py",
+    "futureagi/tracer/models/trace_investigation.py",
     "futureagi/tracer/models/trace_session.py",
 )
 

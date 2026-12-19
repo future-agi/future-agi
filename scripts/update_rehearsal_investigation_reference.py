@@ -16,10 +16,11 @@ one of two paths. With 0118 pending, the backfill fixture below runs with all
 of its source checks and the target check. A source that already ran 0117/0118
 has no backfill to rehearse; when another pending migration selects these
 tables (0152 adds finding columns), the plain path seeds the same job, attempt,
-report and finding chain without issues or memberships. Its checks read the
-source's own models and physical columns at runtime: every payload column must
-exist there, every other source column must be nullable, have a default or be
-filled on insert, and replays compare the payload columns. On that path 0118 writes nothing on the
+report and finding chain without issues or memberships. Each of its four
+models must match one reviewed field shape (INVESTIGATION_REFERENCE_INVENTORY);
+every payload column must exist on the source's model and table, every other
+source column must be nullable, have a default or be filled on insert, and
+replays compare the payload columns. On that path 0118 writes nothing on the
 target, so the target check reads nothing.
 
 Per 100k-job block, every job has one completed attempt, one current Omega
@@ -73,6 +74,14 @@ Host code is stdlib; the fixed programs below run in the app container.
 from __future__ import annotations
 
 import time
+
+import runpy
+from pathlib import Path
+
+# By path, not as scripts.update_rehearsal_inventory: Backend CI runs this file
+# with runpy from futureagi/, where `scripts` is futureagi/scripts.
+_INVENTORY = runpy.run_path(str(Path(__file__).resolve().with_name('update_rehearsal_inventory.py')))
+SHAPE_CHECK, check_shapes = _INVENTORY['SHAPE_CHECK'], _INVENTORY['check_shapes']
 
 
 INVESTIGATION_REFERENCE_MODELS = {
@@ -591,15 +600,28 @@ print(json.dumps(dict(cohorts=cohorts)))
 """
 
 # Plain path: a source that already ran 0118. The same chain, identities and
-# chunks as the backfill fixture, without issue or membership rows. The
-# source's own models and physical columns define the shape, so a newer source
-# may carry more columns than the payload; those keep their source defaults.
+# chunks as the backfill fixture, without issue or membership rows. Each model
+# must match one reviewed shape in INVESTIGATION_REFERENCE_INVENTORY; columns
+# outside the payload are nullable or defaulted and keep their source defaults.
 PLAIN_TABLES = {
     'Job': 'tracer_trace_investigation_job',
     'Attempt': 'tracer_trace_investigation_attempt',
     'Report': 'tracer_trace_investigation_report',
     'Finding': 'tracer_trace_investigation_finding',
 }
+# Reviewed field shapes of the four plain-path models, keyed by model class name
+# (scripts/update_rehearsal_inventory.py). Every source on the plain path has
+# already run 0118, so these are the shapes of the seedable releases and dev.
+# Labels are the first release with each shape (measured). The payload writes
+# only the fields every shape shares, the pre-0117 set kept in SOURCE_FIELDS;
+# 0152 added three nullable finding fields in v1.68.0. A dev change adds a shape.
+INVESTIGATION_REFERENCE_INVENTORY = check_shapes({
+    'TraceInvestigationJob': {'v1.42.0': tuple(SOURCE_FIELDS['Job'].split())},
+    'TraceInvestigationAttempt': {'v1.40.0': tuple(SOURCE_FIELDS['Attempt'].split())},
+    'TraceInvestigationReport': {'v1.51.0': tuple(SOURCE_FIELDS['Report'].split())},
+    'TraceInvestigationFinding': {'v1.40.0': tuple(SOURCE_FIELDS['Finding'].split()),
+        'v1.68.0': tuple(SOURCE_FIELDS['Finding'].split()) + ('severity', 'title', 'rca')},
+})
 PLAIN = '\nPLAIN_TABLES = ' + repr(PLAIN_TABLES) + '\n' + """
 def plain_models():
     # Insertion order follows the foreign keys.
@@ -640,7 +662,7 @@ def plain_matching(model,rows):
     assert actual==expected, 'investigation_reference: incompatible existing '+model.__name__
 """
 
-PLAIN_SCHEMA_CHECK = """
+PLAIN_SCHEMA_CHECK = SHAPE_CHECK + ('\nINVENTORY = ' + repr(INVESTIGATION_REFERENCE_INVENTORY) + '\n') + """
 # Fail closed before any write, on the source's own models.
 assert connection.vendor=='postgresql', 'investigation_reference: PostgreSQL required'
 for name,model in plain_models():
@@ -652,6 +674,8 @@ for name,model in plain_models():
             ('created_at','DateTimeField'),('updated_at','DateTimeField')]:
         assert model._meta.get_field(field).get_internal_type()==kind, (
             'investigation_reference: history field drift')
+    # Exactly one reviewed shape; fields outside the shared set are nullable or defaulted.
+    inventory_shape(model,INVENTORY[model.__name__],'investigation')
 # The chain the chunks write, including the job's current report link.
 for model,name,target in [(Finding,'report',Report),(Report,'job',Job),
         (Report,'attempt',Attempt),(Attempt,'job',Job),(Job,'current_report',Report),

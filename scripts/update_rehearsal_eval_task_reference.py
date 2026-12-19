@@ -1,9 +1,12 @@
 """Source-only EvalTask relation-coverage fixture (not a task backfill).
 
-Reviewed source objects: v1.56.1 6840e44914cf7c85cd0ae65d98761f7728b8afcc,
-v1.58.0 28e729aab169d75a2ca856fb4ed67fd1dda5901a. Task, Project,
-CustomEvalConfig, EvalTemplate and BaseModel declarations are identical there.
-The source inventory deliberately excludes target-only analysis_source_generation.
+Reviewed source shapes: EVAL_TASK_REFERENCE_INVENTORY keeps, per model, the
+exact field specs of each distinct shape among the seedable releases, main and
+dev (scripts/update_rehearsal_inventory.py). PREPARE accepts an exact match
+with any one shape and checks that shape's specs. The seed writes only
+EVAL_TASK_REFERENCE_WRITTEN, a subset of the fields every shape shares; every
+other field must be nullable or have a default (Project's
+analysis_source_generation, for one, is left to its model default).
 
 Per 100k actual tasks: 50k completed historical, 20k failed historical, 20k
 paused continuous, 10k soft-deleted/delete-status historical. No entries, run
@@ -26,6 +29,14 @@ from __future__ import annotations
 
 import time
 
+import runpy
+from pathlib import Path
+
+# By path, not as scripts.update_rehearsal_inventory: Backend CI runs this file
+# with runpy from futureagi/, where `scripts` is futureagi/scripts.
+_INVENTORY = runpy.run_path(str(Path(__file__).resolve().with_name('update_rehearsal_inventory.py')))
+SHAPE_CHECK, check_shapes, common_fields = _INVENTORY['SHAPE_CHECK'], _INVENTORY['check_shapes'], _INVENTORY['common_fields']
+
 
 EVAL_TASK_REFERENCE_MODELS = {('tracer', 'EvalTask'): 'tracer_eval_task'}
 CHUNK_TASKS = 2500
@@ -39,96 +50,215 @@ def eval_task_reference_plan(scale):
         memberships=150000 * scale)
 
 
-# Reviewed source-field contracts: type, nullability, max_length, FK label.
-# Kept literal, not derived from the running (possibly drifted) model.
-SOURCE_FIELDS = {'EvalTask': {'created_at': ('DateTimeField', False, None, None),
-              'updated_at': ('DateTimeField', False, None, None),
-              'deleted': ('BooleanField', False, None, None),
-              'deleted_at': ('DateTimeField', True, None, None),
-              'id': ('UUIDField', False, 32, None),
-              'project': ('ForeignKey', False, None, 'tracer.Project'),
-              'name': ('CharField', True, 255, None),
-              'filters': ('JSONField', True, None, None),
-              'sampling_rate': ('FloatField', True, None, None),
-              'last_run': ('DateTimeField', True, None, None),
-              'spans_limit': ('IntegerField', True, None, None),
-              'run_type': ('CharField', True, 255, None),
-              'status': ('CharField', True, 255, None),
-              'start_time': ('DateTimeField', True, None, None),
-              'end_time': ('DateTimeField', True, None, None),
-              'continuous_cursor': ('DateTimeField', True, None, None),
-              'reclassified_evals_revision': ('CharField', True, 64, None),
-              'evals_details': ('JSONField', True, None, None),
-              'failed_spans': ('JSONField', True, None, None),
-              'row_type': ('CharField', False, 32, None)},
- 'Project': {'created_at': ('DateTimeField', False, None, None),
-             'updated_at': ('DateTimeField', False, None, None),
-             'deleted': ('BooleanField', False, None, None),
-             'deleted_at': ('DateTimeField', True, None, None),
-             'id': ('UUIDField', False, 32, None),
-             'organization': ('ForeignKey', False, None, 'accounts.Organization'),
-             'workspace': ('ForeignKey', True, None, 'accounts.Workspace'),
-             'model_type': ('CharField', False, 50, None),
-             'name': ('CharField', False, 255, None),
-             'trace_type': ('CharField', False, 20, None),
-             'metadata': ('JSONField', True, None, None),
-             'config': ('JSONField', True, None, None),
-             'session_config': ('JSONField', True, None, None),
-             'user': ('ForeignKey', True, None, 'accounts.User'),
-             'source': ('CharField', False, 20, None),
-             'tags': ('JSONField', False, None, None),
-             'simulation_agent': ('OneToOneField', True, None, 'simulate.AgentDefinition')},
- 'CustomEvalConfig': {'created_at': ('DateTimeField', False, None, None),
-                      'updated_at': ('DateTimeField', False, None, None),
-                      'deleted': ('BooleanField', False, None, None),
-                      'deleted_at': ('DateTimeField', True, None, None),
-                      'id': ('UUIDField', False, 32, None),
-                      'eval_template': ('ForeignKey', False, None, 'model_hub.EvalTemplate'),
-                      'name': ('CharField', True, 255, None),
-                      'config': ('JSONField', True, None, None),
-                      'mapping': ('JSONField', True, None, None),
-                      'project': ('ForeignKey', False, None, 'tracer.Project'),
-                      'filters': ('JSONField', True, None, None),
-                      'error_localizer': ('BooleanField', False, None, None),
-                      'kb_id': ('ForeignKey', True, None, 'model_hub.KnowledgeBaseFile'),
-                      'model': ('CharField', True, 255, None),
-                      'eval_group': ('ForeignKey', True, None, 'model_hub.EvalGroup')},
- 'EvalTemplate': {'created_at': ('DateTimeField', False, None, None),
-                  'updated_at': ('DateTimeField', False, None, None),
-                  'deleted': ('BooleanField', False, None, None),
-                  'deleted_at': ('DateTimeField', True, None, None),
-                  'id': ('UUIDField', False, 32, None),
-                  'name': ('CharField', False, 2000, None),
-                  'description': ('CharField', True, 1000, None),
-                  'organization': ('ForeignKey', True, None, 'accounts.Organization'),
-                  'workspace': ('ForeignKey', True, None, 'accounts.Workspace'),
-                  'owner': ('CharField', False, 50, None),
-                  'eval_tags': ('ArrayField', False, None, None),
-                  'config': ('JSONField', False, None, None),
-                  'eval_id': ('IntegerField', False, None, None),
-                  'criteria': ('CharField', True, 100000, None),
-                  'choices': ('JSONField', True, None, None),
-                  'multi_choice': ('BooleanField', True, None, None),
-                  'model': ('CharField', True, 255, None),
-                  'visible_ui': ('BooleanField', False, None, None),
-                  'proxy_agi': ('BooleanField', False, None, None),
-                  'evaluator_id': ('UUIDField', True, 32, None),
-                  'template_type': ('CharField', False, 20, None),
-                  'eval_type': ('CharField', False, 10, None),
-                  'allow_edit': ('BooleanField', False, None, None),
-                  'allow_copy': ('BooleanField', False, None, None),
-                  'output_type_normalized': ('CharField', True, 20, None),
-                  'pass_threshold': ('FloatField', True, None, None),
-                  'choice_scores': ('JSONField', True, None, None),
-                  'error_localizer_enabled': ('BooleanField', False, None, None),
-                  'aggregation_enabled': ('BooleanField', False, None, None),
-                  'aggregation_function': ('CharField', False, 20, None),
-                  'composite_child_axis': ('CharField', False, 20, None)},
- 'EvalTask_evals': {'id': ('BigAutoField', False, None, None),
-                    'evaltask': ('ForeignKey', False, None, 'tracer.EvalTask'),
-                    'customevalconfig': ('ForeignKey', False, None, 'tracer.CustomEvalConfig')}}
+# Reviewed source shapes, per model: label -> {field: (internal type, null,
+# max_length, FK label)}. Labelled by the first seedable release with the
+# shape (the oldest ones date from v1.59.0 or earlier), or 'dev' while
+# unreleased; the last is dev's. Kept literal, not derived from the
+# running (possibly drifted) model. A shape a release matches is never edited:
+# a model change adds a shape. EvalTask_evals is the auto-created through table
+# of EvalTask.evals; source AST cannot read it, so it keeps one fixed shape.
+def _checked(inventory):
+    check_shapes({model: {label: tuple(specs) for label, specs in shapes.items()}
+                  for model, shapes in inventory.items()})
+    return inventory
 
-ROWS = '\nSOURCE_FIELDS = ' + repr(SOURCE_FIELDS) + '\n' + """
+
+EVAL_TASK_REFERENCE_INVENTORY = _checked({
+    'EvalTask': {
+        'v1.66.0': {
+            'created_at': ('DateTimeField', False, None, None),
+            'updated_at': ('DateTimeField', False, None, None),
+            'deleted': ('BooleanField', False, None, None),
+            'deleted_at': ('DateTimeField', True, None, None),
+            'id': ('UUIDField', False, 32, None),
+            'project': ('ForeignKey', False, None, 'tracer.Project'),
+            'name': ('CharField', True, 255, None),
+            'filters': ('JSONField', True, None, None),
+            'sampling_rate': ('FloatField', True, None, None),
+            'sampling_policy': ('JSONField', True, None, None),
+            'last_run': ('DateTimeField', True, None, None),
+            'spans_limit': ('IntegerField', True, None, None),
+            'run_type': ('CharField', True, 255, None),
+            'status': ('CharField', True, 255, None),
+            'start_time': ('DateTimeField', True, None, None),
+            'end_time': ('DateTimeField', True, None, None),
+            'continuous_cursor': ('DateTimeField', True, None, None),
+            'reclassified_evals_revision': ('CharField', True, 64, None),
+            'evals_details': ('JSONField', True, None, None),
+            'failed_spans': ('JSONField', True, None, None),
+            'row_type': ('CharField', False, 32, None),
+        },
+        # Adds run_condition, weekly_spend_limit_usd, webhook_url, webhook_condition (all nullable or defaulted).
+        'v1.68.0': {
+            'created_at': ('DateTimeField', False, None, None),
+            'updated_at': ('DateTimeField', False, None, None),
+            'deleted': ('BooleanField', False, None, None),
+            'deleted_at': ('DateTimeField', True, None, None),
+            'id': ('UUIDField', False, 32, None),
+            'project': ('ForeignKey', False, None, 'tracer.Project'),
+            'name': ('CharField', True, 255, None),
+            'filters': ('JSONField', True, None, None),
+            'sampling_rate': ('FloatField', True, None, None),
+            'sampling_policy': ('JSONField', True, None, None),
+            'run_condition': ('JSONField', True, None, None),
+            'weekly_spend_limit_usd': ('DecimalField', True, None, None),
+            'webhook_url': ('CharField', False, 2048, None),
+            'webhook_condition': ('JSONField', True, None, None),
+            'last_run': ('DateTimeField', True, None, None),
+            'spans_limit': ('IntegerField', True, None, None),
+            'run_type': ('CharField', True, 255, None),
+            'status': ('CharField', True, 255, None),
+            'start_time': ('DateTimeField', True, None, None),
+            'end_time': ('DateTimeField', True, None, None),
+            'continuous_cursor': ('DateTimeField', True, None, None),
+            'reclassified_evals_revision': ('CharField', True, 64, None),
+            'evals_details': ('JSONField', True, None, None),
+            'failed_spans': ('JSONField', True, None, None),
+            'row_type': ('CharField', False, 32, None),
+        },
+    },
+    'Project': {
+        'v1.66.0': {
+            'created_at': ('DateTimeField', False, None, None),
+            'updated_at': ('DateTimeField', False, None, None),
+            'deleted': ('BooleanField', False, None, None),
+            'deleted_at': ('DateTimeField', True, None, None),
+            'id': ('UUIDField', False, 32, None),
+            'organization': ('ForeignKey', False, None, 'accounts.Organization'),
+            'workspace': ('ForeignKey', True, None, 'accounts.Workspace'),
+            'model_type': ('CharField', False, 50, None),
+            'name': ('CharField', False, 255, None),
+            'trace_type': ('CharField', False, 20, None),
+            'metadata': ('JSONField', True, None, None),
+            'analysis_source_generation': ('PositiveBigIntegerField', False, None, None),
+            'config': ('JSONField', True, None, None),
+            'session_config': ('JSONField', True, None, None),
+            'sampling_contact_attribute': ('CharField', False, 200, None),
+            'user': ('ForeignKey', True, None, 'accounts.User'),
+            'source': ('CharField', False, 20, None),
+            'tags': ('JSONField', False, None, None),
+            'simulation_agent': ('OneToOneField', True, None, 'simulate.AgentDefinition'),
+        },
+    },
+    'CustomEvalConfig': {
+        'v1.66.0': {
+            'created_at': ('DateTimeField', False, None, None),
+            'updated_at': ('DateTimeField', False, None, None),
+            'deleted': ('BooleanField', False, None, None),
+            'deleted_at': ('DateTimeField', True, None, None),
+            'id': ('UUIDField', False, 32, None),
+            'eval_template': ('ForeignKey', False, None, 'model_hub.EvalTemplate'),
+            'name': ('CharField', True, 255, None),
+            'config': ('JSONField', True, None, None),
+            'mapping': ('JSONField', True, None, None),
+            'project': ('ForeignKey', False, None, 'tracer.Project'),
+            'filters': ('JSONField', True, None, None),
+            'error_localizer': ('BooleanField', False, None, None),
+            'kb_id': ('ForeignKey', True, None, 'model_hub.KnowledgeBaseFile'),
+            'model': ('CharField', True, 255, None),
+            'eval_group': ('ForeignKey', True, None, 'model_hub.EvalGroup'),
+        },
+        # Adds pinned_version (nullable, SET_NULL); unreleased.
+        'dev': {
+            'created_at': ('DateTimeField', False, None, None),
+            'updated_at': ('DateTimeField', False, None, None),
+            'deleted': ('BooleanField', False, None, None),
+            'deleted_at': ('DateTimeField', True, None, None),
+            'id': ('UUIDField', False, 32, None),
+            'eval_template': ('ForeignKey', False, None, 'model_hub.EvalTemplate'),
+            'name': ('CharField', True, 255, None),
+            'config': ('JSONField', True, None, None),
+            'mapping': ('JSONField', True, None, None),
+            'project': ('ForeignKey', False, None, 'tracer.Project'),
+            'filters': ('JSONField', True, None, None),
+            'error_localizer': ('BooleanField', False, None, None),
+            'kb_id': ('ForeignKey', True, None, 'model_hub.KnowledgeBaseFile'),
+            'model': ('CharField', True, 255, None),
+            'eval_group': ('ForeignKey', True, None, 'model_hub.EvalGroup'),
+            'pinned_version': ('ForeignKey', True, None, 'model_hub.EvalTemplateVersion'),
+        },
+    },
+    'EvalTemplate': {
+        'v1.66.0': {
+            'created_at': ('DateTimeField', False, None, None),
+            'updated_at': ('DateTimeField', False, None, None),
+            'deleted': ('BooleanField', False, None, None),
+            'deleted_at': ('DateTimeField', True, None, None),
+            'id': ('UUIDField', False, 32, None),
+            'name': ('CharField', False, 2000, None),
+            'description': ('CharField', True, 1000, None),
+            'organization': ('ForeignKey', True, None, 'accounts.Organization'),
+            'workspace': ('ForeignKey', True, None, 'accounts.Workspace'),
+            'owner': ('CharField', False, 50, None),
+            'eval_tags': ('ArrayField', False, None, None),
+            'config': ('JSONField', False, None, None),
+            'eval_id': ('IntegerField', False, None, None),
+            'criteria': ('CharField', True, 100000, None),
+            'choices': ('JSONField', True, None, None),
+            'multi_choice': ('BooleanField', True, None, None),
+            'model': ('CharField', True, 255, None),
+            'visible_ui': ('BooleanField', False, None, None),
+            'proxy_agi': ('BooleanField', False, None, None),
+            'evaluator_id': ('UUIDField', True, 32, None),
+            'template_type': ('CharField', False, 20, None),
+            'eval_type': ('CharField', False, 10, None),
+            'allow_edit': ('BooleanField', False, None, None),
+            'allow_copy': ('BooleanField', False, None, None),
+            'output_type_normalized': ('CharField', True, 20, None),
+            'pass_threshold': ('FloatField', True, None, None),
+            'choice_scores': ('JSONField', True, None, None),
+            'error_localizer_enabled': ('BooleanField', False, None, None),
+            'aggregation_enabled': ('BooleanField', False, None, None),
+            'aggregation_function': ('CharField', False, 20, None),
+            'composite_child_axis': ('CharField', False, 20, None),
+        },
+    },
+    'EvalTask_evals': {
+        'v1.66.0': {
+            'id': ('BigAutoField', False, None, None),
+            'evaltask': ('ForeignKey', False, None, 'tracer.EvalTask'),
+            'customevalconfig': ('ForeignKey', False, None, 'tracer.CustomEvalConfig'),
+        },
+    },
+})
+
+# The fields the payloads write and replay compares: a reviewed subset of the
+# fields every shape shares. Every other field of the matched shape must be
+# nullable or have a default; PREPARE checks it before inserting anything.
+EVAL_TASK_REFERENCE_WRITTEN = {
+    'EvalTask': (
+        'created_at', 'updated_at', 'deleted', 'deleted_at', 'id', 'project', 'name', 'filters',
+        'sampling_rate', 'last_run', 'spans_limit', 'run_type', 'status', 'start_time', 'end_time',
+        'continuous_cursor', 'reclassified_evals_revision', 'evals_details', 'failed_spans', 'row_type',
+    ),
+    'Project': (
+        'created_at', 'updated_at', 'deleted', 'deleted_at', 'id', 'organization', 'workspace',
+        'model_type', 'name', 'trace_type', 'metadata', 'config', 'session_config', 'user', 'source',
+        'tags', 'simulation_agent',
+    ),
+    'CustomEvalConfig': (
+        'created_at', 'updated_at', 'deleted', 'deleted_at', 'id', 'eval_template', 'name', 'config',
+        'mapping', 'project', 'filters', 'error_localizer', 'kb_id', 'model', 'eval_group',
+    ),
+    'EvalTemplate': (
+        'created_at', 'updated_at', 'deleted', 'deleted_at', 'id', 'name', 'description',
+        'organization', 'workspace', 'owner', 'eval_tags', 'config', 'eval_id', 'criteria', 'choices',
+        'multi_choice', 'model', 'visible_ui', 'proxy_agi', 'evaluator_id', 'template_type',
+        'eval_type', 'allow_edit', 'allow_copy', 'output_type_normalized', 'pass_threshold',
+        'choice_scores', 'error_localizer_enabled', 'aggregation_enabled', 'aggregation_function',
+        'composite_child_axis',
+    ),
+    # Through-table ids are sequence-assigned, outside the preservation claim.
+    'EvalTask_evals': ('evaltask', 'customevalconfig'),
+}
+if set(EVAL_TASK_REFERENCE_WRITTEN) != set(EVAL_TASK_REFERENCE_INVENTORY) or not all(
+        set(names) <= common_fields({label: tuple(specs) for label, specs in
+                                     EVAL_TASK_REFERENCE_INVENTORY[model].items()})
+        for model, names in EVAL_TASK_REFERENCE_WRITTEN.items()):
+    raise ValueError('eval_task_reference: a written field is not common to every reviewed shape')
+
+ROWS = ('\nINVENTORY = ' + repr(EVAL_TASK_REFERENCE_INVENTORY)
+        + '\nWRITTEN = ' + repr(EVAL_TASK_REFERENCE_WRITTEN) + '\n') + """
 import uuid
 from datetime import datetime, timedelta
 NAMESPACE=uuid.uuid5(uuid.NAMESPACE_URL,'futureagi-qualification-eval-task-reference:'+a['namespace'])
@@ -216,8 +346,8 @@ Membership=Task._meta.get_field('evals').remote_field.through
 def objects(model,rows):
     return [model(**row) for row in rows]
 def matching(model,rows):
-    # Only the reviewed source columns: target-added columns are not history.
-    fields=[model._meta.get_field(name).attname for name in SOURCE_FIELDS[model._meta.object_name]]
+    # Only the written source columns: target-added columns are not history.
+    fields=[model._meta.get_field(name).attname for name in WRITTEN[model._meta.object_name]]
     expected={str(row['id']):tuple(row[key] for key in fields) for row in rows}
     actual={str(row[fields.index('id')]):row for row in
         model.all_objects.filter(pk__in=[row['id'] for row in rows]).values_list(*fields)}
@@ -246,7 +376,10 @@ def observation():
         memberships=Membership.objects.filter(evaltask_id__in=tasks.values('id')).count())
 """
 
-SCHEMA_CHECK = """
+# Reviewed nullable relations that are not CASCADE: unwritten by the seed.
+SET_NULL_RELATIONS = (('CustomEvalConfig', 'pinned_version'),)
+
+SCHEMA_CHECK = SHAPE_CHECK + '\nSET_NULL_RELATIONS = ' + repr(SET_NULL_RELATIONS) + '\n' + """
 assert connection.vendor=='postgresql', 'eval_task_reference: PostgreSQL required'
 expected_tables={Project:'tracer_project',Template:'model_hub_evaltemplate',
     Config:'tracer_custom_eval_config',Task:'tracer_eval_task',Membership:'tracer_eval_task_evals'}
@@ -254,21 +387,27 @@ unique={Project:[models.UniqueConstraint(fields=['name','trace_type','organizati
     condition=Q(deleted=False),name='unique_project_per_org_type')],
     Config:[models.UniqueConstraint(fields=['name','project'],condition=Q(deleted=False),name='unique_name_project_idx')]}
 for model in (Project,Template,Config,Task,Membership):
-    specs=SOURCE_FIELDS[model._meta.object_name]
+    name=model._meta.object_name
     assert model._meta.managed and model._meta.db_table==expected_tables[model], 'eval_task_reference: table/managed drift'
-    assert {f.name for f in model._meta.concrete_fields}==set(specs), 'eval_task_reference: field inventory drift'
+    label=inventory_shape(model,{key:tuple(shape) for key,shape in INVENTORY[name].items()},'eval_task')
+    specs=INVENTORY[name][label]
+    for field in model._meta.concrete_fields:
+        # Common fields the seed leaves to the model too: nullable, defaulted or sequence-assigned.
+        if field.name in WRITTEN[name]: continue
+        assert field.null or field.has_default() or (field.primary_key and field.get_internal_type()=='BigAutoField'), 'eval_task_reference: unwritten field without default '+name+'.'+field.name
     assert model._meta.constraints==unique.get(model,[]), 'eval_task_reference: constraints drift'
     expected_unique={('evaltask','customevalconfig')} if model==Membership else set()
     assert {tuple(fields) for fields in model._meta.unique_together}==expected_unique, 'eval_task_reference: membership uniqueness drift'
     assert {f.name for f in model._meta.concrete_fields if f.unique and not f.primary_key}==({'simulation_agent'} if model==Project else set()), 'eval_task_reference: unique field drift'
     assert model._meta.pk.name=='id', 'eval_task_reference: pk drift'
-    for name,(kind,nullable,length,target) in specs.items():
-        field=model._meta.get_field(name)
-        assert (field.get_internal_type(),field.null,field.max_length)==(kind,nullable,length), 'eval_task_reference: field type drift '+name
+    for key,(kind,nullable,length,target) in specs.items():
+        field=model._meta.get_field(key)
+        assert (field.get_internal_type(),field.null,field.max_length)==(kind,nullable,length), 'eval_task_reference: field type drift '+key
         if target:
-            assert field.remote_field.model._meta.label==target and field.db_constraint, 'eval_task_reference: FK drift '+name
+            assert field.remote_field.model._meta.label==target and field.db_constraint, 'eval_task_reference: FK drift '+key
             assert field.target_field.name=='id' and field.target_field.get_internal_type()=='UUIDField', 'eval_task_reference: FK identity drift'
-            assert field.remote_field.on_delete==models.CASCADE, 'eval_task_reference: FK deletion drift'
+            deletion=models.SET_NULL if (name,key) in SET_NULL_RELATIONS else models.CASCADE
+            assert field.remote_field.on_delete==deletion, 'eval_task_reference: FK deletion drift'
     with connection.cursor() as cursor:
         columns=connection.introspection.get_table_description(cursor,model._meta.db_table)
         assert {f.column for f in model._meta.concrete_fields}=={c.name for c in columns}, 'eval_task_reference: physical columns drift'
@@ -279,7 +418,9 @@ for model in (Project,Template,Config,Task,Membership):
     if model==Project: allowed_unique.add(('simulation_agent_id',))
     if model==Membership: allowed_unique.add(('evaltask_id','customevalconfig_id'))
     assert {tuple(c['columns']) for c in actual.values() if c.get('unique') and not c.get('primary_key')}==allowed_unique, 'eval_task_reference: physical uniqueness drift'
-    assert not any(c.get('check') for c in actual.values()), 'eval_task_reference: unexpected physical check'
+    # Only the column checks Django derives itself (a PositiveBigIntegerField's >= 0).
+    expected_checks={(f.column,) for f in model._meta.concrete_fields if f.db_check(connection)}
+    assert {tuple(c.get('columns') or ()) for c in actual.values() if c.get('check')}==expected_checks, 'eval_task_reference: unexpected physical check'
     for constraint in unique.get(model,[]):
         assert actual.get(constraint.name,{}).get('unique'), 'eval_task_reference: named unique missing'
     expected_fk={}

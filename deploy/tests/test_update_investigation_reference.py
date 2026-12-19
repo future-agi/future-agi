@@ -1102,7 +1102,7 @@ def run_with_model_doubles(program, args, group_fields):
 class InvestigationReferencePathTests(unittest.TestCase):
     """The measured pending plan picks the backfill fixture or the plain seed."""
 
-    def test_source_that_ran_0118_takes_the_plain_path_without_the_reviewed_inventory(self):
+    def test_source_that_ran_0118_takes_the_plain_path_without_the_backfill_inventory(self):
         # 0152 declares the finding table, so it alone selects that registered table.
         migration = ROOT/'futureagi/tracer/migrations/0152_traceinvestigationfinding_omega_rca.py'
         self.assertIn('postgres:tracer_trace_investigation_finding', migration.read_text())
@@ -1134,9 +1134,13 @@ class InvestigationReferencePathTests(unittest.TestCase):
         # None of the plain programs carries the reviewed pre-0118 inventories
         # or the membership checks, or iterates the six backfill models.
         for program in PLAIN_PROGRAMS:
-            for text in ('SOURCE_FIELDS', 'SOURCE_CONSTRAINTS', 'field inventory drift',
+            for text in ('SOURCE_FIELDS', 'SOURCE_CONSTRAINTS', "field inventory drift '+name",
                     'TARGET_ONLY_MEMBER_COLUMNS', 'membership uniqueness drift', 'in models_in_order()'):
                 self.assertNotIn(text, program)
+        # Only the plain PREPARE checks the plain models' reviewed shapes.
+        self.assertIn("inventory_shape(model,INVENTORY[model.__name__],'investigation')", PLAIN_PROGRAMS[0])
+        for program in PLAIN_PROGRAMS[1:]:
+            self.assertNotIn('inventory_shape(', program)
         # 0118 does not run on this target, so the target check reads nothing.
         calls = len(fake.calls)
         m.verify_investigation_backfill(driver, prefix=s.DJANGO_PREFIX, producer=p)
@@ -1244,6 +1248,51 @@ class InvestigationReferencePathTests(unittest.TestCase):
                 'missing physical column', 'non-null source column', 'relation drift', 'UUID pk required'):
             self.assertLess(m.PLAIN_PREPARE.index(text), first_write)
 
+    def test_plain_prepare_accepts_only_a_reviewed_shape_before_any_write(self):
+        inventory = m.INVESTIGATION_REFERENCE_INVENTORY
+        self.assertEqual(set(inventory), {'TraceInvestigationJob', 'TraceInvestigationAttempt',
+            'TraceInvestigationReport', 'TraceInvestigationFinding'})
+        first_write = m.PLAIN_PREPARE.index('transaction.atomic()')
+        self.assertLess(m.PLAIN_PREPARE.index("inventory_shape(model,INVENTORY[model.__name__],'investigation')"),
+            first_write)
+        env = {}
+        not_provided = object()
+        fields_module = SimpleNamespace(NOT_PROVIDED=not_provided)
+        execute(env, m.PLAIN_SCHEMA_CHECK[:m.PLAIN_SCHEMA_CHECK.index('# Fail closed before any write')])
+        self.assertEqual(env['INVENTORY'], inventory)
+
+        def model(name, names, null=()):
+            fields = [SimpleNamespace(name=field, null=field in null, has_default=lambda: False,
+                db_default=not_provided) for field in names]
+            return type(name, (), {'_meta': SimpleNamespace(concrete_fields=fields)})
+        with mock.patch.dict('sys.modules', {'django.db.models.fields': fields_module}):
+            for name, shapes in inventory.items():
+                common = set.intersection(*(set(names) for names in shapes.values()))
+                for label, names in shapes.items():
+                    with self.subTest(model=name, shape=label):
+                        self.assertEqual(env['inventory_shape'](model(name, names, set(names) - common),
+                            shapes, 'investigation'), label)
+                last = list(shapes.values())[-1]
+                with self.assertRaisesRegex(AssertionError,
+                        'investigation_reference: field inventory drift '+name+'$'):
+                    env['inventory_shape'](model(name, last + ('unreviewed',)), shapes, 'investigation')
+            # A shape-only field that is required on the source refuses as well.
+            shapes = inventory['TraceInvestigationFinding']
+            if len(shapes) > 1:
+                last = list(shapes.values())[-1]
+                with self.assertRaisesRegex(AssertionError, 'unwritten field without default'):
+                    env['inventory_shape'](model('TraceInvestigationFinding', last), shapes, 'investigation')
+        # The payload writes only fields every shape shares.
+        env = payload_env()
+        rows = env['payloads'](fixture_context(env), 0, m.GROUP_SIZE)
+        classes = {'Job': 'TraceInvestigationJob', 'Attempt': 'TraceInvestigationAttempt',
+            'Report': 'TraceInvestigationReport', 'Finding': 'TraceInvestigationFinding'}
+        for alias, name in classes.items():
+            common = set.intersection(*(set(names) for names in inventory[name].values()))
+            # Payload keys are attnames: a foreign key's field name drops '_id'.
+            names = {key if key in common or not key.endswith('_id') else key[:-3] for key in rows[alias][0]}
+            self.assertLessEqual(names, common, alias)
+
     def test_pending_0118_keeps_the_backfill_fixture_and_every_source_check(self):
         # 0118 decides, wherever it sits among the other pending migrations.
         for plan in (BACKFILL_PLAN, BACKFILL_PLAN + PLAIN_PLAN):
@@ -1309,6 +1358,14 @@ class InvestigationReferencePathTests(unittest.TestCase):
         executed, message = run(PLAIN_PLAN, reviewed + sorted(added))
         self.assertEqual(executed, [PLAIN_PROGRAMS[0]])
         self.assertEqual(message, 'investigation_reference: UUID pk required')
+
+
+class InvestigationInventoryTests(unittest.TestCase):
+    def test_every_seedable_release_main_and_dev_is_a_reviewed_shape(self):
+        from deploy.tests.reference_inventory_sources import inventory_mismatches
+        models = {name: ('tracer', name) for name in m.INVESTIGATION_REFERENCE_INVENTORY}
+        problems = inventory_mismatches(m.INVESTIGATION_REFERENCE_INVENTORY, models)
+        self.assertFalse(problems, '\n'.join(problems))
 
 
 if __name__ == '__main__':

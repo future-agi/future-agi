@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 import io
 import json
 from pathlib import Path
+import subprocess
 from types import SimpleNamespace
 import unittest
 from unittest import mock
@@ -21,6 +22,7 @@ from scripts import rehearse_update_compatibility as p
 from scripts import update_rehearsal_shipping as s
 from scripts import update_rehearsal_qualification as q
 from scripts import update_rehearsal_trace_reference as t
+from deploy.tests.reference_inventory_sources import ROOT, inventory_mismatches, source_revisions
 
 
 TABLES = tuple(t.TRACE_REFERENCE_MODELS.values())
@@ -202,6 +204,13 @@ def execute(env, source):
     return json.loads(output.getvalue()) if output.getvalue() else None
 
 
+def exec_schema_check(env):
+    # inventory_shape imports Django's NOT_PROVIDED marker; the host has no Django.
+    fields = SimpleNamespace(NOT_PROVIDED=object())
+    with mock.patch.dict('sys.modules', {'django.db.models.fields': fields}):
+        exec(t.SCHEMA_CHECK, env)
+
+
 def schema_env():
     """Metadata double from real checked-out model declarations, without Django.
 
@@ -221,11 +230,8 @@ def schema_env():
         definitions[name]=[]
         for declaration in node.body:
             if not isinstance(declaration,ast.Assign) or not isinstance(declaration.value,ast.Call): continue
-            # This double represents v1.56.1/v1.58.0, not the target model.
-            # 0127 and 0117_cohort_sampling add these only on the target.
-            # The exact source/target comparison below guards this projection.
-            if name=='Project' and declaration.targets[0].id in (
-                    'analysis_source_generation', 'sampling_contact_attribute'): continue
+            # This double stands for every seedable release and main: the
+            # declaration comparison below guards that projection.
             function=declaration.value.func
             if (isinstance(function,ast.Attribute) and isinstance(function.value,ast.Name)
                     and function.value.id=='models' and (function.attr.endswith('Field') or function.attr=='ForeignKey')):
@@ -278,6 +284,9 @@ def schema_env():
                         field.remote_field.model._meta.db_table,field.target_field.column))
             if field.unique and not field.primary_key:
                 actual['unique_'+field.column]=dict(unique=True,columns=[field.column])
+            if field.get_internal_type().startswith('Positive'):
+                # Django declares "column" >= 0 inline; PostgreSQL names it <table>_<column>_check.
+                actual[model._meta.db_table+'_'+field.column+'_check']={'check':True,'columns':[field.column]}
         if name=='Project':
             actual['unique_project_per_org_type']=dict(unique=True,columns=['name','trace_type','organization_id','workspace_id'])
         constraints[model._meta.db_table]=actual
@@ -334,10 +343,10 @@ class TraceReferenceTests(unittest.TestCase):
         db.transaction.atomic.assert_not_called()
         db.connection.cursor.assert_not_called()
 
-    def test_source_schema_projection_matches_both_releases_and_exact_target_delta(self):
-        # Import here: usage's ORM double also reuses this module's Query.
-        from deploy.tests.test_update_usage_reference import ROOT, REVISIONS, source
-
+    def test_schema_double_declarations_match_every_source_revision(self):
+        # The double is built from this checkout. A field it shares with a
+        # seedable source release or main must be declared the same there, so the
+        # double stands for every source; which fields exist is the inventory's.
         def fields(raw, cls):
             node=next(node for node in ast.parse(raw).body
                 if isinstance(node,ast.ClassDef) and node.name==cls)
@@ -347,25 +356,18 @@ class TraceReferenceTests(unittest.TestCase):
                 and isinstance(node.value.func.value,ast.Name) and node.value.func.value.id=='models'
                 and (node.value.func.attr.endswith('Field') or node.value.func.attr=='ForeignKey')}
 
-        target_only={
-            'analysis_source_generation': 'models.PositiveBigIntegerField(default=0, db_default=0, editable=False)',
-            'sampling_contact_attribute': 'models.CharField(max_length=200, default="", db_default="", blank=True)',
-        }
         env,_,_=schema_env()
-        inherited={'created_at','updated_at','deleted','deleted_at'}
-        for revision in REVISIONS:
-            for name,filename,cls in [('Project','project.py','Project'),('Session','trace_session.py','TraceSession'),
-                    ('Trace','trace.py','Trace'),('Span','observation_span.py','ObservationSpan')]:
+        for name,filename,cls in [('Project','project.py','Project'),('Session','trace_session.py','TraceSession'),
+                ('Trace','trace.py','Trace'),('Span','observation_span.py','ObservationSpan')]:
+            path='futureagi/tracer/models/'+filename
+            current=fields((ROOT/path).read_text(),cls)
+            self.assertIn({field.name for field in env[name]._meta.concrete_fields},
+                [set(shape) for shape in t.TRACE_REFERENCE_INVENTORY[cls].values()])
+            for revision in source_revisions():
                 with self.subTest(revision=revision,model=name):
-                    path='tracer/models/'+filename
-                    released=fields(source(revision,path),cls)
-                    current=fields((ROOT/'futureagi'/path).read_text(),cls)
-                    additions={key:ast.dump(ast.parse(value,mode='eval').body,include_attributes=False)
-                        for key,value in target_only.items()} if name=='Project' else {}
-                    self.assertTrue(set(released).isdisjoint(additions))
-                    self.assertEqual(current,dict(released,**additions))
-                    self.assertEqual({field.name for field in env[name]._meta.concrete_fields},
-                        set(released)|inherited)
+                    released=fields(subprocess.check_output(['git','-C',str(ROOT),'show',revision+':'+path],text=True),cls)
+                    shared=set(released)&set(current)
+                    self.assertEqual({key:released[key] for key in shared},{key:current[key] for key in shared})
 
     def test_unexpected_model_field_is_not_dropped_by_source_schema_fixture(self):
         path=Path(__file__).resolve().parents[2]/'futureagi/tracer/models/project.py'
@@ -379,24 +381,28 @@ class TraceReferenceTests(unittest.TestCase):
         with mock.patch.object(Path,'read_text',read_text):
             env,_,_=schema_env()
         self.assertIn('unexpected_field',{field.name for field in env['Project']._meta.concrete_fields})
-        with self.assertRaisesRegex(AssertionError,'field inventory drift'):
-            exec(t.SCHEMA_CHECK,env)
+        with self.assertRaisesRegex(AssertionError,'field inventory drift Project'):
+            exec_schema_check(env)
 
     def test_actual_schema_checks_require_reviewed_columns_and_constraints(self):
         env,columns,constraints=schema_env()
-        exec(t.SCHEMA_CHECK,env)
+        exec_schema_check(env)
         cases=[('column',lambda env,cols,cons:cols['tracer_observation_span'].pop()),
             ('pk',lambda env,cols,cons:cons['tracer_trace'].pop('pk')),
             ('unique',lambda env,cols,cons:cons['tracer_project'].pop('unique_project_per_org_type')),
             ('simulation unique',lambda env,cols,cons:cons['tracer_project'].pop('unique_simulation_agent_id')),
             ('FK',lambda env,cols,cons:cons['trace_session'].pop('fk_project_id')),
             ('unexpected check',lambda env,cols,cons:cons['tracer_trace'].update(extra={'check':True})),
+            ('check on a non-positive column',lambda env,cols,cons:cons['tracer_project'].update(
+                extra={'check':True,'columns':['name']})),
+            ('other check on a positive column',lambda env,cols,cons:cons['tracer_project'].update(
+                extra={'check':True,'columns':['analysis_source_generation']})),
             ('wrong field type',lambda env,cols,cons:setattr(env['Span']._meta.get_field('org_id'),'get_internal_type',lambda:'CharField')),
             ('wrong engine',lambda env,cols,cons:setattr(env['connection'],'vendor','sqlite'))]
         for label,change in cases:
             env,columns,constraints=schema_env()
             change(env,columns,constraints)
-            with self.subTest(label=label),self.assertRaises(AssertionError): exec(t.SCHEMA_CHECK,env)
+            with self.subTest(label=label),self.assertRaises(AssertionError): exec_schema_check(env)
 
     def test_actual_prepare_uses_existing_user_workspace_and_rejects_changed_plan(self):
         env=orm_env()
@@ -651,6 +657,14 @@ class TraceReferenceTests(unittest.TestCase):
         self.assertEqual(len(driver.corpus['reference_seed_operations']),2)
         self.assertNotEqual(uuid.uuid5(uuid.NAMESPACE_URL,'futureagi-qualification-reference:'+ARGS['namespace']),
                             payload_env()['NAMESPACE'])
+
+
+class TraceInventoryTests(unittest.TestCase):
+    def test_every_seedable_release_and_dev_is_a_reviewed_shape(self):
+        models = {name: ('tracer', name) for name in ('Project', 'TraceSession', 'Trace', 'ObservationSpan')}
+        self.assertEqual(set(models), set(t.TRACE_REFERENCE_INVENTORY))
+        problems = inventory_mismatches(t.TRACE_REFERENCE_INVENTORY, models)
+        self.assertFalse(problems, '\n'.join(problems))
 
 
 if __name__ == '__main__':
