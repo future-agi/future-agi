@@ -1525,8 +1525,8 @@ describe("the hand-off seeds", () => {
     expect(scope.dateOption).toBe("Custom");
   });
 
-  // The design's before/after report: the version's traffic after the change
-  // against the earlier versions' before it, both read.
+  // The design's before/after report: the traces that ran the version
+  // against the ones that ran an earlier version, over both sides' days.
   it("seeds a before/after report with its two groups and a question", () => {
     const seed = reportSeed(explanation());
     expect(seed).toMatchObject({
@@ -1540,14 +1540,16 @@ describe("the hand-off seeds", () => {
       explanationId: "e1",
       split: SPLIT,
       windows: { before: BEFORE, after: AFTER },
+      // The server puts each trace in its group by the version its LLM
+      // spans ran, so the groups are a real split, not the days.
       compare: {
-        a: { label: "Prompt v2.4", window: AFTER },
-        b: { label: "earlier versions", window: BEFORE },
+        a: { label: "Prompt v2.4" },
+        b: { label: "earlier versions" },
+        split: { lane: "prompt", value: SPLIT.value },
       },
       question:
         "What do Prompt v2.4 traces do differently from earlier versions?",
     });
-    // The Observe filters have no prompt version: the groups are the days.
     const scope = scopeFromSeed(seed, "traces");
     expect(scope.window).toEqual([BEFORE[0], AFTER[1]]);
     expect(scope.filters).toEqual([]);
@@ -1568,29 +1570,22 @@ describe("the hand-off seeds", () => {
     expect(seed.label).toBe("Whole project · Nov 18 – Dec 1");
   });
 
-  it("narrows a report to the model when a model leads", () => {
+  it("compares the model's traces with other models' when a model leads", () => {
     const modelLeads = explanation({ result: { cause_event_id: MODEL_EVENT } });
     const seed = reportSeed(modelLeads);
-    expect(seed.filters).toEqual([
-      {
-        column_id: "model",
-        display_name: "Model",
-        filter_config: {
-          col_type: "SYSTEM_METRIC",
-          filter_type: "text",
-          filter_op: "in",
-          filter_value: ["claude-haiku-5-5"],
-        },
-      },
-    ]);
-    expect(seed.window).toEqual(AFTER);
-    expect(seed.label).toBe("claude-haiku-5-5 · Nov 24 – Dec 1");
-    // The model's own traffic after the change: no groups to compare.
-    expect(seed.compare).toBeUndefined();
-    expect(scopeFromSeed(seed, "traces").filters).toEqual(seed.filters);
+    // No filter narrows it: both groups are read, each trace in the group
+    // of the model its LLM spans ran.
+    expect(seed.filters).toEqual([]);
+    expect(seed.window).toEqual([BEFORE[0], AFTER[1]]);
+    expect(seed.label).toBe("Whole project · Nov 18 – Dec 1");
+    expect(seed.compare).toEqual({
+      a: { label: "claude-haiku-5-5" },
+      b: { label: "other models" },
+      split: { lane: "model", value: "claude-haiku-5-5" },
+    });
   });
 
-  it("matches a provider-named model by its bare name too", () => {
+  it("splits by the model as the explanation names it", () => {
     const named = explanation({
       result: {
         cause_event_id: MODEL_EVENT,
@@ -1601,10 +1596,12 @@ describe("the hand-off seeds", () => {
         ),
       },
     });
-    expect(reportSeed(named).filters[0].filter_config.filter_value).toEqual([
-      "anthropic/claude-haiku-5-5",
-      "claude-haiku-5-5",
-    ]);
+    // The server's split names a model "provider/model", as the
+    // explanation's model lane does.
+    expect(reportSeed(named).compare.split).toEqual({
+      lane: "model",
+      value: "anthropic/claude-haiku-5-5",
+    });
   });
 
   it("splits by the model when a model leads, and not by other lanes", () => {

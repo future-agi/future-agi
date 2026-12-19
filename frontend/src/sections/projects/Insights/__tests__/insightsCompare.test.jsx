@@ -155,3 +155,125 @@ describe("the report's comparison", () => {
     expect(screen.getAllByRole("row")).toHaveLength(9);
   });
 });
+
+// A report split by the prompt version each session ran: the server drew
+// half its sample from each group and its contrast stage wrote what differs
+// (ee/agenthub/insights/contrast.py), with sessions of both groups cited.
+const SPLIT = {
+  a: { label: "Prompt v2.4" },
+  b: { label: "earlier versions" },
+  split: { lane: "prompt", value: "v24" },
+};
+const CONTRAST = {
+  groups: {
+    a: { label: "Prompt v2.4", n: 20 },
+    b: { label: "earlier versions", n: 20 },
+  },
+  split: { lane: "prompt", value: "v24" },
+  rows: [
+    {
+      id: "refund",
+      name: "Refund status",
+      parent_id: null,
+      a: { k: 12, n: 20, value: 0.6 },
+      b: { k: 6, n: 20, value: 0.3 },
+      delta: 0.3,
+    },
+    {
+      id: "refund-1",
+      name: "Refund not done",
+      parent_id: "refund",
+      a: { k: 10, n: 20, value: 0.5 },
+      b: { k: 1, n: 20, value: 0.05 },
+      delta: 0.45,
+    },
+    {
+      id: "track",
+      name: "Track order",
+      parent_id: null,
+      a: { k: 8, n: 20, value: 0.4 },
+      b: { k: 14, n: 20, value: 0.7 },
+      delta: -0.3,
+    },
+  ],
+  differences: [{ id: "unresolved:refund", notable: true }],
+  statements: [
+    {
+      difference_id: "unresolved:refund",
+      headline:
+        "Refund status: 83% of Prompt v2.4 sessions end unresolved, against 17% in earlier versions",
+      detail:
+        "In Refund status, 10 of 12 Prompt v2.4 sessions end unresolved, against 1 of 6 in earlier versions.",
+      refs_a: ["s0", "s1"],
+      refs_b: ["s21"],
+    },
+  ],
+  status: "written",
+};
+const splitRun = (contrast = CONTRAST) => ({
+  unit: "sessions",
+  scope: { label: "Refund status", compare: SPLIT },
+  result: { categories: [], ...(contrast ? { contrast } : {}) },
+});
+
+describe("a report split by version", () => {
+  it("reads two groups with no days when a split tells them apart", () => {
+    expect(compareGroups(SPLIT)).toEqual(SPLIT);
+    expect(compareText(SPLIT)).toBe("Prompt v2.4 with earlier versions");
+    expect(withCompare({ label: "x" }, SPLIT)).toEqual({
+      label: "x",
+      compare: SPLIT,
+    });
+    // A split by anything but a version or a model is no split.
+    expect(
+      compareGroups({ ...SPLIT, split: { lane: "tool", value: "x" } }),
+    ).toBeNull();
+    expect(compareGroups({ ...SPLIT, split: { lane: "prompt" } })).toBeNull();
+  });
+
+  it("reads the run's contrast: the groups, the top categories and what differs", () => {
+    const model = compareModel(splitRun());
+    expect(model.a).toEqual({ label: "Prompt v2.4", n: 20 });
+    expect(model.b).toEqual({ label: "earlier versions", n: 20 });
+    expect(model.rows.map((row) => row.id)).toEqual(["refund", "track"]);
+    expect(model.rows[0]).toMatchObject({ a: 12, b: 6, shareA: 0.6 });
+    expect(model.statements).toEqual([
+      {
+        id: "unresolved:refund",
+        headline: CONTRAST.statements[0].headline,
+        detail: CONTRAST.statements[0].detail,
+        refsA: ["s0", "s1"],
+        refsB: ["s21"],
+        notable: true,
+      },
+    ]);
+    // A split run with no contrast yet shows nothing rather than guess.
+    expect(compareModel(splitRun(null))).toBeNull();
+  });
+
+  it("says what differs with sessions of both groups, then the shares", () => {
+    render(
+      <ThemeProvider theme={theme}>
+        <CompareGroups run={splitRun()} unitPlural="sessions" />
+      </ThemeProvider>,
+    );
+    const list = screen.getByRole("list", { name: "What differs" });
+    const [item] = within(list).getAllByRole("listitem");
+    expect(item).toHaveTextContent(CONTRAST.statements[0].headline);
+    expect(item).toHaveTextContent(CONTRAST.statements[0].detail);
+    // Two v2.4 sessions and one earlier one, numbered in turn.
+    expect(
+      within(item)
+        .getAllByRole("button")
+        .map((chip) => chip.getAttribute("aria-label")),
+    ).toEqual(["Open example 1", "Open example 2", "Open example 3"]);
+    expect(within(item).getByText("Prompt v2.4")).toBeInTheDocument();
+    expect(within(item).getByText("earlier versions")).toBeInTheDocument();
+    const table = screen.getByRole("table", {
+      name: "Prompt v2.4 vs earlier versions",
+    });
+    const rows = within(table).getAllByRole("row");
+    expect(rows).toHaveLength(3);
+    expect(rows[1]).toHaveTextContent("Refund status60%30%+30 pts");
+  });
+});

@@ -39,6 +39,15 @@ describe("the hub's New report banner", () => {
     expect(seedBanner(explanation({ compare }), "p1").text).toBe(
       "From Why did Refund status drop? · compares Prompt v2.4 with earlier versions",
     );
+    // Groups split by the version each unit ran need no days.
+    const split = {
+      a: { label: "Prompt v2.4" },
+      b: { label: "earlier versions" },
+      split: { lane: "prompt", value: "v2.4-id" },
+    };
+    expect(seedBanner(explanation({ compare: split }), "p1").text).toBe(
+      "From Why did Refund status drop? · compares Prompt v2.4 with earlier versions",
+    );
   });
 
   it("compares the days after the change with the days before without a split", () => {

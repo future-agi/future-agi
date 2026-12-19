@@ -1336,7 +1336,6 @@ describe("Where it dropped", () => {
 
 describe("Ask about this change", () => {
   const WINDOW = ["2026-11-18T00:00:00.000Z", "2026-12-02T00:00:00.000Z"];
-  const AFTER = ["2026-11-24T22:00:00.000Z", "2026-12-02T00:00:00.000Z"];
   const input = () =>
     screen.getByRole("textbox", { name: "Ask about this change" });
 
@@ -1563,7 +1562,8 @@ describe("Ask about this change", () => {
     const { path, params, seed } = landing();
     expect(path).toBe("/dashboard/insights/p1/reports");
     expect(params.get("new")).toBe("1");
-    // A before/after report: both groups' days, compared as two groups.
+    // A before/after report over both groups' days, its groups split by the
+    // prompt version each trace ran.
     expect(seed).toMatchObject({
       unit: "traces",
       dateOption: "Custom",
@@ -1576,10 +1576,12 @@ describe("Ask about this change", () => {
         "What do Prompt v2.4 traces do differently from earlier versions?",
       split: { lane: "prompt", label: "Prompt v2.4" },
       compare: {
-        a: { label: "Prompt v2.4", window: AFTER },
+        a: { label: "Prompt v2.4" },
         b: { label: "earlier versions" },
+        split: { lane: "prompt" },
       },
     });
+    expect(seed.compare.a.window).toBeUndefined();
   });
 
   it("names the report's scope in the button's tooltip", async () => {
