@@ -66,6 +66,9 @@ TEMPORAL_ACTIVITY_MODULES = [
     "tracer.tasks",
     "tracer.tasks.trace_scanner",
     "tracer.tasks.eval_task_sweeper",
+    "tracer.tasks.eval_block_alerts",
+    # ClickHouse span tombstones of Postgres trace, session and version deletes
+    "tracer.tasks.span_tombstones",
     # Attachment recording imports/derivatives/sweeps (no-op when disabled)
     "tracer.tasks.attachment_recordings",
     "tracer.services.feed_escalation",
@@ -978,6 +981,7 @@ def _ensure_activities_registered() -> None:
         from simulate.temporal.activities.agent_fix import (
             advance_agent_fix_issue,
             advance_agent_fix_variations,
+            close_agent_fix_issue,
             close_agent_fix_run,
             launch_agent_fix_sandbox,
             release_agent_fix_sandbox,
@@ -1039,6 +1043,7 @@ def _ensure_activities_registered() -> None:
             cancel_hosted_harness_attempt,
             advance_agent_fix_variations,
             advance_agent_fix_issue,
+            close_agent_fix_issue,
             advance_agent_fix_verify,
             prepare_agent_fix_recheck,
             launch_agent_fix_sandbox,
@@ -1205,6 +1210,7 @@ def _ensure_activities_registered() -> None:
         from simulate.temporal.activities.test_execution import (
             cancel_pending_calls,
             create_call_execution_records,
+            create_call_execution_records_bounded,
             finalize_test_execution,
             get_unlaunched_call_ids,
             setup_test_execution,
@@ -1216,6 +1222,7 @@ def _ensure_activities_registered() -> None:
             activities=[
                 setup_test_execution,
                 create_call_execution_records,
+                create_call_execution_records_bounded,
                 get_unlaunched_call_ids,
                 finalize_test_execution,
                 cancel_pending_calls,

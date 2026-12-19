@@ -602,6 +602,13 @@ services:
     environment:
       FUTURE_AGI_TELEMETRY_DISABLED: "true"
       FUTURE_AGI_TELEMETRY_URL: http://127.0.0.1:9
+  post-rollout-reconcile:
+    environment:
+      FUTURE_AGI_TELEMETRY_DISABLED: "true"
+      FUTURE_AGI_TELEMETRY_URL: http://127.0.0.1:9
+      # The key the backend and workers above use, so the credentials this job
+      # encrypts stay readable to them.
+      INTEGRATION_ENCRYPTION_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
 
   # Dedicated executor selection/fallback policy reuses the executor harness.
   # Its only networks are internal: no default route to real destinations.

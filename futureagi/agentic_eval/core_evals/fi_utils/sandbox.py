@@ -111,6 +111,17 @@ EXECUTOR_TOKEN_UNCONFIGURED_MESSAGE = (
     "restart them."
 )
 
+# Shared constants expected by code_sandbox_cause.py
+EXECUTOR_TOKEN_UNSET_CODE = "API_TOKEN_UNSET"
+EXECUTOR_TOKEN_UNSET_MESSAGE = EXECUTOR_TOKEN_UNCONFIGURED_MESSAGE
+EXECUTOR_TOKEN_REFUSED = EXECUTOR_TOKEN_INVALID_MESSAGE
+EXECUTOR_TOKEN_SHORT_MESSAGE = (
+    "This app's CODE_EXECUTOR_API_TOKEN is under 32 characters, so code evals are "
+    "not sent to the code executor. Set the code-executor service's token, at least "
+    "32 characters, on every backend service. See INSTALLATION.md, Code evals and "
+    "the sandbox."
+)
+
 SETUP_ERROR_MESSAGES = frozenset(
     {
         EXECUTOR_UNAVAILABLE_MESSAGE,
@@ -121,6 +132,7 @@ SETUP_ERROR_MESSAGES = frozenset(
         LOCAL_NO_NODE_MESSAGE,
         EXECUTOR_TOKEN_INVALID_MESSAGE,
         EXECUTOR_TOKEN_UNCONFIGURED_MESSAGE,
+        EXECUTOR_TOKEN_SHORT_MESSAGE,
     }
 )
 

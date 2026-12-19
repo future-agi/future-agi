@@ -1,0 +1,85 @@
+{% extends "billing/base_billing.html" %}
+{% block title %}{{ subject }}{% endblock %}
+{% block preheader %}{{ preheader }}{% endblock %}
+{% block txid %}◦ EVALS / {% if cause == "rate_limit" %}RATE LIMIT{% else %}CREDITS{% endif %}{% endblock %}
+{% block content %}
+  <span class="eyebrow" style="display:inline-block; font-family:'JetBrains Mono','SF Mono',Menlo,Consolas,monospace; font-size:10px; font-weight:500; letter-spacing:0.14em; text-transform:uppercase; color:{% if cause == 'rate_limit' %}#fcd34d{% else %}#fca5a5{% endif %}; background:{% if cause == 'rate_limit' %}rgba(245,158,11,0.08){% else %}rgba(239,68,68,0.08){% endif %}; border:1px solid {% if cause == 'rate_limit' %}rgba(245,158,11,0.3){% else %}rgba(239,68,68,0.3){% endif %}; padding:5px 10px; border-radius:999px; margin-bottom:20px;">
+    <span style="display:inline-block; width:5px; height:5px; border-radius:50%; background:{% if cause == 'rate_limit' %}#f59e0b{% else %}#ef4444{% endif %}; margin-right:8px; vertical-align:middle;"></span>{% if cause == "rate_limit" %}Rate Limit Reached{% else %}Out of Credits{% endif %}
+  </span>
+
+  <h1 class="hx" style="font-family:'Inter',sans-serif; font-size:26px; line-height:1.22; font-weight:600; color:#fafafa; letter-spacing:-0.015em; margin:16px 0 14px 0;">
+    {% if cause == "rate_limit" %}
+      Continuous evals in {{ workspace_name }} are paused
+    {% else %}
+      Continuous evals in {{ workspace_name }} stopped
+    {% endif %}
+  </h1>
+
+  <p class="px" style="font-family:'Inter',sans-serif; font-size:15px; line-height:1.65; color:#d4d4d8; margin:0 0 16px 0;">
+    {% if cause == "rate_limit" %}
+      Continuous evaluations in <strong style="color:#fafafa;">{{ workspace_name }}</strong> were blocked by your plan's rate limit ({{ total_blocked }} blocked eval{% if total_blocked != 1 %}s{% endif %}).
+    {% else %}
+      Continuous evaluations in <strong style="color:#fafafa;">{{ workspace_name }}</strong> were blocked due to insufficient credits ({{ total_blocked }} blocked eval{% if total_blocked != 1 %}s{% endif %}).
+    {% endif %}
+  </p>
+
+  {% if limit_summary %}
+  <p class="px" style="font-family:'Inter',sans-serif; font-size:15px; line-height:1.65; color:#d4d4d8; margin:0 0 16px 0;">
+    Current limit: <strong style="color:#fafafa; font-family:'JetBrains Mono',monospace;">{{ limit_summary }}</strong>.
+  </p>
+  {% endif %}
+
+  <div class="log" style="background-color:#0a0a0a; border:1px solid #27272a; border-radius:10px; padding:20px 22px; margin:22px 0; font-family:'Inter',sans-serif; color:#c7c7cc;">
+    <p class="log-hdr" style="margin:0 0 14px 0; font-family:'JetBrains Mono',monospace; font-size:10px; font-weight:600; letter-spacing:0.14em; text-transform:uppercase; color:#a1a1aa;">
+      <span style="display:inline-block; width:6px; height:6px; border-radius:50%; margin-right:10px; vertical-align:middle; background:{% if cause == 'rate_limit' %}#f59e0b{% else %}#ef4444{% endif %};"></span>Affected Continuous Eval Tasks
+    </p>
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+      {% for task in tasks %}
+      <tr>
+        <td style="padding:10px 0; {% if not forloop.first %}border-top:1px solid #1a1a1d;{% endif %}">
+          <div style="font-family:'Inter',sans-serif; font-size:14px; font-weight:600; color:#fafafa;">
+            <a href="{{ task.task_url }}" target="_blank" style="color:#fafafa; text-decoration:none;">{{ task.task_name }}</a>
+          </div>
+          <div style="font-family:'Inter',sans-serif; font-size:12px; color:#a1a1aa; margin-top:2px;">
+            Project: {{ task.project_name }}
+          </div>
+          <div style="font-family:'JetBrains Mono',monospace; font-size:11px; color:#8a8a92; margin-top:4px;">
+            First blocked: {{ task.first_blocked_str }} &nbsp;·&nbsp; Latest: {{ task.latest_blocked_str }}
+          </div>
+        </td>
+        <td align="right" valign="top" style="padding:10px 0 10px 12px; {% if not forloop.first %}border-top:1px solid #1a1a1d;{% endif %} font-family:'JetBrains Mono',monospace; font-size:13px; color:#fafafa; font-weight:600; white-space:nowrap;">
+          {{ task.blocked_count }} blocked
+        </td>
+      </tr>
+      {% endfor %}
+    </table>
+  </div>
+
+  <p class="px" style="font-family:'Inter',sans-serif; font-size:14px; line-height:1.65; color:#a1a1aa; margin:0 0 20px 0;">
+    Blocked evals were not run and will not be retried automatically.
+  </p>
+
+  <div style="margin: 8px 0 16px 0;">
+    {% if cause == "rate_limit" %}
+      {% include "billing/_button.html" with url=pricing_url text="Upgrade plan" variant="primary" %}
+    {% else %}
+      {% include "billing/_button.html" with url=pricing_url text="Add credits or upgrade" variant="primary" %}
+    {% endif %}
+  </div>
+
+  <p class="px" style="font-family:'Inter',sans-serif; font-size:13px; line-height:1.6; color:#a1a1aa; margin:16px 0 0 0;">
+    Need higher limits? Talk to sales at <a href="mailto:sales@futureagi.com" style="color:#fafafa; text-decoration:underline;">sales@futureagi.com</a>
+  </p>
+
+  {% if tasks %}
+  <div style="margin-top:24px; padding-top:16px; border-top:1px solid #27272a; font-family:'Inter',sans-serif; font-size:12px; color:#8a8a92;">
+    <div style="margin-bottom:6px; font-family:'JetBrains Mono',monospace; font-size:10px; letter-spacing:0.1em; text-transform:uppercase; color:#71717a;">Affected tasks</div>
+    {% for task in tasks %}
+      <div style="margin:4px 0;">
+        <a href="{{ task.task_url }}" target="_blank" style="color:#d4d4d8; text-decoration:underline;">{{ task.task_name }}</a>
+        <span style="color:#71717a;">({{ task.project_name }})</span>
+      </div>
+    {% endfor %}
+  </div>
+  {% endif %}
+{% endblock %}

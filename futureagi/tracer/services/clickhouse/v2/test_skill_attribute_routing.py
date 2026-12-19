@@ -120,6 +120,28 @@ def test_failed_load_keeps_scope_without_fabricating_verified_identity(via, erro
         assert key not in overflow
 
 
+def test_files_read_ordinals_overflow_and_counts_are_numbers():
+    ordinals = [2, 0]
+    row = _span(
+        {
+            "fi.skill.version_id": VERSION,
+            "fi.skill.files_read.ordinal": ordinals,
+            "fi.skill.files_read.unmanaged_count": 1,
+            "fi.skill.files_read.dropped_count": 0,
+        }
+    )
+    overflow = json.loads(row.attributes_extra)
+    assert overflow["fi.skill.files_read.ordinal"] == ordinals
+    assert row.attrs_number == {
+        "fi.skill.files_read.unmanaged_count": 1.0,
+        "fi.skill.files_read.dropped_count": 0.0,
+    }
+    assert row.attrs_string == {"fi.skill.version_id": VERSION}
+    # The ClickHouse readers find each array by its exact quoted key.
+    wire = dict(zip(CH_INSERT_COLUMNS, row_to_tuple(row), strict=True))
+    assert '"fi.skill.files_read.ordinal"' in wire["attributes_extra"]
+
+
 def test_adapter_tombstone_retains_full_load_row():
     attrs = {"fi.skill.version_id": VERSION, "fi.skill.name": "policy"}
     row = _span(attrs, deleted=True)

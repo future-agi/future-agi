@@ -43,17 +43,141 @@ export const getChartData = (values, applySort = false) => {
   return { graphLabels, graphData };
 };
 
+const toFiniteNumber = (value) => {
+  if (value === null || value === undefined || value === "") return null;
+  const num = Number(value);
+  return Number.isFinite(num) ? num : null;
+};
+
+const resolvePassFailStatus = ({
+  status,
+  totalCells,
+  errorCount,
+  errorRate,
+  unknownCount,
+  unknownRate,
+  passRate,
+}) => {
+  if (status === "error" || status === "unknown" || status === "ok") {
+    return status;
+  }
+  if (errorCount > 0 || (errorRate ?? 0) > 0) {
+    return "error";
+  }
+  if (
+    totalCells === 0 ||
+    unknownCount > 0 ||
+    (unknownRate ?? 0) > 0 ||
+    passRate == null
+  ) {
+    return "unknown";
+  }
+  return "ok";
+};
+
+export const summarizePassFailEval = (item) => {
+  const results = Array.isArray(item?.result) ? item.result : [];
+  const totals = results.reduce(
+    (acc, entry) => {
+      const output = entry?.output || {};
+      acc.totalCells += toFiniteNumber(entry?.total_cells) ?? 0;
+      acc.passCount += toFiniteNumber(output.pass_count) ?? 0;
+      acc.failCount += toFiniteNumber(output.fail_count) ?? 0;
+      acc.errorCount += toFiniteNumber(output.error_count) ?? 0;
+      acc.unknownCount += toFiniteNumber(output.unknown_count) ?? 0;
+      return acc;
+    },
+    {
+      totalCells: 0,
+      passCount: 0,
+      failCount: 0,
+      errorCount: 0,
+      unknownCount: 0,
+    },
+  );
+
+  const passRate = toFiniteNumber(item?.total_pass_rate);
+  const failRate = toFiniteNumber(item?.total_fail_rate);
+  const errorCount =
+    toFiniteNumber(item?.total_error_count) ?? totals.errorCount;
+  const unknownCount =
+    toFiniteNumber(item?.total_unknown_count) ?? totals.unknownCount;
+  const errorRate =
+    toFiniteNumber(item?.total_error_rate) ??
+    (totals.totalCells > 0 && errorCount > 0
+      ? Number(((errorCount / totals.totalCells) * 100).toFixed(2))
+      : 0);
+  const unknownRate =
+    toFiniteNumber(item?.total_unknown_rate) ??
+    (totals.totalCells > 0 && unknownCount > 0
+      ? Number(((unknownCount / totals.totalCells) * 100).toFixed(2))
+      : 0);
+  const isEmpty =
+    results.length === 0 || (totals.totalCells === 0 && passRate == null);
+  const status = resolvePassFailStatus({
+    status: item?.status,
+    totalCells: isEmpty ? 0 : totals.totalCells,
+    errorCount,
+    errorRate,
+    unknownCount,
+    unknownRate,
+    passRate,
+  });
+
+  return {
+    average: passRate,
+    passRate,
+    failRate,
+    errorRate,
+    unknownRate,
+    passCount: totals.passCount,
+    failCount: totals.failCount,
+    errorCount,
+    unknownCount,
+    totalCells: totals.totalCells,
+    status,
+    isEmpty,
+  };
+};
+
 export const getPassFailChartData = (values) => {
   const graphLabels = [];
   const graphData = [];
 
   values?.forEach((item) => {
+    const output = item?.output || {};
+    const pass = toFiniteNumber(output.pass) ?? 0;
+    const fail = toFiniteNumber(output.fail) ?? 0;
+    const error = toFiniteNumber(output.error) ?? 0;
+    const unknown = toFiniteNumber(output.unknown) ?? 0;
+    const passCount = toFiniteNumber(output.pass_count) ?? 0;
+    const failCount = toFiniteNumber(output.fail_count) ?? 0;
+    const errorCount = toFiniteNumber(output.error_count) ?? 0;
+    const unknownCount = toFiniteNumber(output.unknown_count) ?? 0;
+    const totalCells = toFiniteNumber(item?.total_cells) ?? 0;
+    const status = resolvePassFailStatus({
+      status: output.status,
+      totalCells,
+      errorCount,
+      errorRate: error,
+      unknownCount,
+      unknownRate: unknown,
+      passRate: toFiniteNumber(output.pass),
+    });
+
     graphLabels.push(item.name);
     const newData = {
       ...item,
       name: item.name || "",
       id: item.id,
-      value: [item.output.pass ?? 0, item.output.fail ?? 0],
+      value: [pass, fail, error, unknown],
+      counts: {
+        pass: passCount,
+        fail: failCount,
+        error: errorCount,
+        unknown: unknownCount,
+      },
+      status,
     };
     graphData.push(newData);
   });

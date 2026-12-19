@@ -3,6 +3,7 @@ F162 and the grid half of F163)."""
 
 from __future__ import annotations
 
+import json
 import uuid
 from datetime import UTC, datetime, timedelta
 
@@ -201,6 +202,24 @@ def test_prop_of_accepts_dicts_and_bare_keys():
         )["label"]
         == "Plan"
     )
+
+
+def test_a_fact_value_never_holds_skill_file_read_evidence():
+    path = "/srv/skills/pdf-tools/SKILL.md"
+    attrs = {
+        "fi.skill": json.dumps({"name": "pdf-tools"}),
+        "fi.skill.files_read.used": True,
+        "agent.fi.skill": json.dumps(
+            {"name": "pdf-tools", "files_read": {"path": path}}
+        ),
+        "plan": "business",
+    }
+
+    assert hurt_grid.raw_value(prop_of("plan"), attrs, {}) == "business"
+    assert hurt_grid.raw_value(prop_of("fi.skill"), attrs, {}) is None
+    cleaned = hurt_grid.raw_value(prop_of("agent.fi.skill"), attrs, {})
+    assert cleaned == '{"name": "pdf-tools"}'
+    assert hurt_grid.hit_of("attr:fi.skill.files_read.used", "", {}, {}, attrs) is None
 
 
 # ---------------------------------------------------------------- the grid

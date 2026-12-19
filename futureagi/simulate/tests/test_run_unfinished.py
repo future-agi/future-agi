@@ -772,6 +772,9 @@ def test_constant_query_count_and_payload_not_loaded(
     assert len(selector_many) == 2
     assert sum(1 for s in many_summaries.values() if s is not None) == 4
 
+    # Warm up watermark-keyed caches after adding runs so both measurements
+    # compare warm-cache query counts.
+    assert auth_client.get(url).status_code == 200
     with CaptureQueriesContext(connection) as endpoint_many:
         resp_many = auth_client.get(url)
     assert resp_many.status_code == 200

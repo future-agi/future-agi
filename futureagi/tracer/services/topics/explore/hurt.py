@@ -54,6 +54,11 @@ from tracer.services.topics.explore.moved import (
     rows_lens,
 )
 from tracer.services.topics.split import MIN_CELL, WORSE_POINTS
+from tracer.utils.skill_files_read import (
+    nonspan_attributes,
+    reserved_value_key,
+    stored_attribute_value,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -237,17 +242,30 @@ def catalog_from_sample(sample, eval_items=()) -> list[dict]:
     return catalog
 
 
+def _reserved_prop(prop: dict) -> bool:
+    """Whether a property's values are stored under a key whose values are
+    never read back (skill file-read evidence and its containers). Only a
+    property read from the span attributes under its key can be: an eval is
+    read from the fact's evals and an annotation from its own
+    ``annotation.`` keys (split's ``_read_spec``), so neither is refused
+    here."""
+    key = str(prop.get("key") or "")
+    kind = str(prop.get("type") or "attribute").lower()
+    return kind not in ("eval", "annotation") and reserved_value_key(key)
+
+
 def default_keys(catalog: list[dict]) -> list[str]:
     """Fields with 12 values or fewer and number fields, seen on 5% or more
-    of the sample; never evals, annotations, results, user ids or a field
-    that repeats another (explore.js:857, tip :1048)."""
+    of the sample; never evals, annotations, results, user ids, a field that
+    repeats another (explore.js:857, tip :1048) or a key whose values are
+    never read back (``reserved_value_key``)."""
     present = {c["key"] for c in catalog}
     keep = []
     for c in catalog:
         key = c["key"]
         if c["category"] not in ("system", "attribute"):
             continue
-        if key == "user_id" or outcome_like(key):
+        if key == "user_id" or outcome_like(key) or reserved_value_key(key):
             continue
         if MIRRORS.get(key) in present:
             continue
@@ -691,9 +709,12 @@ def load_topics(project, row_lens: str, topic_id: str | None) -> dict:
 
 def build_catalog(project, config, row_lens, window, unit_ids) -> list[dict]:
     facts = store.facts(project, unit=_unit(config), window=window, unit_ids=unit_ids)
-    sample = list(
-        facts.order_by("-started_at").values_list("attrs", flat=True)[:SAMPLE]
-    )
+    rows = facts.order_by("-started_at").values_list("attrs", flat=True)[:SAMPLE]
+    # Each fact's attributes without skill file-read evidence.
+    sample = [
+        nonspan_attributes(attrs) if isinstance(attrs, dict) else attrs
+        for attrs in rows
+    ]
     try:
         groups = (measures.catalog(project, row_lens) or {}).get("groups") or []
     except (ValueError, LookupError):
@@ -712,12 +733,18 @@ def count_units(project, config, window, unit_ids) -> int:
 def value_totals(project, config, window, unit_ids, prop, res) -> tuple[dict, int]:
     """Units per group across every topic, for the falls-short ratio: a
     grouped count on the attribute; number groups count their cut. Other is
-    what is left after the listed groups and the unset ones."""
+    what is left after the listed groups and the unset ones. A key whose
+    values are never read back (``reserved_value_key``) has no groups, and a
+    value that reads empty without skill file-read evidence is not set, as
+    split reads it."""
     facts = store.facts(project, unit=_unit(config), window=window, unit_ids=unit_ids)
     total = facts.count()
     key = prop["key"]
+    if reserved_value_key(key):
+        return {}, total
     values = res.get("values") or []
     totals: dict = {}
+    emptied = 0
     bucketed = (res.get("property") or {}).get("kind") == "buckets"
     if bucketed:
         typed = facts.annotate(
@@ -755,11 +782,18 @@ def value_totals(project, config, window, unit_ids, prop, res) -> tuple[dict, in
         )
         for row in rows.annotate(n=Count("id")):
             if row["hurt_val"] is not None:
-                counts[str(row["hurt_val"])] = row["n"]
+                # A value is grouped as split reads it, without skill
+                # file-read evidence; values that read the same add up, and
+                # one that reads empty is not set (split's _norm).
+                text = stored_attribute_value(str(row["hurt_val"]), key=key)
+                if not text:
+                    emptied += row["n"]
+                    continue
+                counts[text] = counts.get(text, 0) + row["n"]
         for val in values:
             if not (val.get("is_other") or val.get("is_unset")):
                 totals[vkey(val.get("v"))] = counts.get(vkey(val.get("v")), 0)
-    unset = facts.exclude(attrs__has_key=key).count()
+    unset = facts.exclude(attrs__has_key=key).count() + emptied
     listed = sum(totals.values())
     for val in values:
         if val.get("is_unset"):
@@ -980,10 +1014,17 @@ def _compute(
     if locked_prop is not None:
         props = [locked_prop]
     elif params.get("attributes"):
-        picked = [k for k in params["attributes"] if k in catalog_by][:CHECK_MAX]
+        picked = [
+            k
+            for k in params["attributes"]
+            if k in catalog_by and not reserved_value_key(k)
+        ][:CHECK_MAX]
         props = [prop_for(k, catalog_by) for k in picked]
     else:
         props = [prop_for(k, catalog_by) for k in defaults]
+    # A key whose values are never read back is not checked, even as the
+    # Split by attribute.
+    props = [p for p in props if not _reserved_prop(p)]
     locked = locked_prop is not None
     title = (
         f"Who is hit · by {cut_text(locked_prop['label'], 24)}"
