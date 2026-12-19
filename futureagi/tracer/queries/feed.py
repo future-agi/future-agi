@@ -1936,12 +1936,22 @@ def _passing_baseline_trace_ids(
     if cached is not None:
         return cached
 
-    # Lazy import: scan_clustering pulls the ClickHouse + embedding stack,
-    # which shouldn't load on every feed-query import.
-    from tracer.queries.scan_clustering import (
-        find_success_trace_baseline,
-        get_cluster_trace_embeddings,
-    )
+    # Lazy import: scan_clustering pulls the ClickHouse vector client,
+    # which shouldn't load on every feed-query import; fail open on overview reads
+    # if optional vector dependencies are unavailable.
+    try:
+        from tracer.queries.scan_clustering import (
+            find_success_trace_baseline,
+            get_cluster_trace_embeddings,
+        )
+    except ImportError:
+        logger.warning(
+            "feed_passing_baseline_import_failed",
+            cluster_id=cluster_id,
+            project_id=project_id,
+            exc_info=True,
+        )
+        return []
 
     rep = get_cluster_trace_embeddings(cluster_id, project_id)
     if not rep:

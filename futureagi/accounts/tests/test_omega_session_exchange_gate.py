@@ -6,7 +6,10 @@ checked by its status and its code, not the status alone.
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import importlib
+import time
 from datetime import timedelta
 from unittest.mock import patch
 
@@ -443,6 +446,179 @@ class TestApiKey:
             **key_headers(key),
         )
         assert response.status_code == 400
+
+    @staticmethod
+    def _configure_gateway_batch_secret(tmp_path, monkeypatch, *, key_id="gw-1"):
+        secret = b"s" * 48
+        secret_file = tmp_path / "omega-host-events.secret"
+        secret_file.write_bytes(secret)
+        secret_file.chmod(0o600)
+        monkeypatch.setenv("OMEGA_HOST_EVENTS_KEY_ID", key_id)
+        monkeypatch.setenv("OMEGA_HOST_EVENTS_SECRET_FILE", str(secret_file))
+        return key_id, secret
+
+    @staticmethod
+    def _gateway_batch_sig(
+        secret: bytes,
+        key_id: str,
+        api_key: str,
+        count: int,
+        *,
+        audience: str = AUDIENCE,
+        timestamp: int | None = None,
+    ) -> str:
+        ts = int(time.time()) if timestamp is None else timestamp
+        api_key_sha = hashlib.sha256(api_key.encode("utf-8")).hexdigest()
+        msg = f"omega-gateway-api-key-batch/v1\n{ts}.{audience}.{count}.{api_key_sha}".encode(
+            "ascii"
+        )
+        digest = hmac.new(secret, msg, hashlib.sha256).hexdigest()
+        return f"t={ts},kid={key_id},v1={digest}"
+
+    def test_gateway_authenticated_api_key_can_batch_within_max_batch(
+        self, client, user, workspace, signer, rollout, tmp_path, monkeypatch
+    ):
+        key_id, secret = self._configure_gateway_batch_secret(tmp_path, monkeypatch)
+        key = make_key(user, user.organization, workspace)
+        sig = self._gateway_batch_sig(secret, key_id, key.api_key, 3)
+        response = exchange(
+            client,
+            user.organization,
+            workspace,
+            {"audience": AUDIENCE, "count": 3},
+            HTTP_X_OMEGA_GATEWAY_BATCH_SIGNATURE=sig,
+            **key_headers(key),
+        )
+        assert response.status_code == 200, response.content
+        tokens = response.json()["accessTokens"]
+        assert len(tokens) == 3 and tokens[0] == response.json()["accessToken"]
+        assert len({claims_of(t)["jti"] for t in tokens}) == 3
+        assert len({claims_of(t)["nonce"] for t in tokens}) == 3
+        assert all(claims_of(t)["auth_method"] == "api_key" for t in tokens)
+
+        too_many_sig = self._gateway_batch_sig(secret, key_id, key.api_key, 9)
+        too_many = exchange(
+            client,
+            user.organization,
+            workspace,
+            {"audience": AUDIENCE, "count": 9},
+            HTTP_X_OMEGA_GATEWAY_BATCH_SIGNATURE=too_many_sig,
+            **key_headers(key),
+        )
+        assert too_many.status_code == 400
+
+    def test_key_batch_with_invalid_gateway_signature_is_refused(
+        self, client, user, workspace, signer, rollout, tmp_path, monkeypatch
+    ):
+        key_id, secret = self._configure_gateway_batch_secret(tmp_path, monkeypatch)
+        key = make_key(user, user.organization, workspace)
+        other_key = make_key(user, user.organization, workspace)
+
+        bad_headers = [
+            {},
+            {"HTTP_X_OMEGA_GATEWAY_BATCH_SIGNATURE": "not-a-valid-header"},
+            {
+                "HTTP_X_OMEGA_GATEWAY_BATCH_SIGNATURE": self._gateway_batch_sig(
+                    b"x" * 48, key_id, key.api_key, 3
+                )
+            },
+            {
+                "HTTP_X_OMEGA_GATEWAY_BATCH_SIGNATURE": self._gateway_batch_sig(
+                    secret, "wrong-kid", key.api_key, 3
+                )
+            },
+            {
+                "HTTP_X_OMEGA_GATEWAY_BATCH_SIGNATURE": self._gateway_batch_sig(
+                    secret,
+                    key_id,
+                    key.api_key,
+                    3,
+                    timestamp=int(time.time()) - 120,
+                )
+            },
+            {
+                "HTTP_X_OMEGA_GATEWAY_BATCH_SIGNATURE": self._gateway_batch_sig(
+                    secret, key_id, key.api_key, 2
+                )
+            },
+            {
+                "HTTP_X_OMEGA_GATEWAY_BATCH_SIGNATURE": self._gateway_batch_sig(
+                    secret, key_id, other_key.api_key, 3
+                )
+            },
+        ]
+        for extra in bad_headers:
+            response = exchange(
+                client,
+                user.organization,
+                workspace,
+                {"audience": AUDIENCE, "count": 3},
+                **extra,
+                **key_headers(key),
+            )
+            assert response.status_code == 400
+
+    def test_api_key_exchange_publishes_signed_revocation_feed_heartbeat(
+        self, client, user, workspace, signer, rollout, tmp_path, monkeypatch
+    ):
+        from unittest.mock import MagicMock
+
+        from accounts import key_cache
+
+        key_cache._last_heartbeat_at.clear()
+        key_id, secret = self._configure_gateway_batch_secret(tmp_path, monkeypatch)
+        key = make_key(user, user.organization, workspace)
+        fake_conn = MagicMock()
+        fake_conn.__enter__.return_value = fake_conn
+        fake_conn.connection_pool.connection_kwargs = {}
+
+        with patch("accounts.key_cache.redis.Redis.from_url", return_value=fake_conn):
+            response = exchange(
+                client,
+                user.organization,
+                workspace,
+                {"audience": AUDIENCE},
+                **key_headers(key),
+            )
+        assert response.status_code == 200, response.content
+        fake_conn.set.assert_called_once()
+        hb_key, hb_val = fake_conn.set.call_args.args
+        assert hb_key == key_cache.FI_AUTH_REVOKE_HEARTBEAT_KEY
+        assert fake_conn.set.call_args.kwargs.get("ex") == (
+            key_cache.FI_AUTH_REVOKE_HEARTBEAT_TTL_SECONDS
+        )
+        parts = dict(part.split("=", 1) for part in hb_val.split(","))
+        assert parts["kid"] == key_id
+        expected_v1 = hmac.new(
+            secret,
+            f"{key_cache.FI_AUTH_REVOKE_HEARTBEAT_DOMAIN}{parts['t']}".encode("ascii"),
+            hashlib.sha256,
+        ).hexdigest()
+        assert hmac.compare_digest(parts["v1"], expected_v1)
+
+    def test_near_expiring_api_key_clamps_gateway_batch_to_single_token(
+        self, client, user, workspace, signer, rollout, tmp_path, monkeypatch
+    ):
+        from django.utils import timezone
+
+        key_id, secret = self._configure_gateway_batch_secret(tmp_path, monkeypatch)
+        key = make_key(
+            user,
+            user.organization,
+            workspace,
+            expires_at=timezone.now() + timedelta(seconds=30),
+        )
+        sig = self._gateway_batch_sig(secret, key_id, key.api_key, 3)
+        response = exchange(
+            client,
+            user.organization,
+            workspace,
+            {"audience": AUDIENCE, "count": 3},
+            HTTP_X_OMEGA_GATEWAY_BATCH_SIGNATURE=sig,
+            **key_headers(key),
+        )
+        assert response.status_code == 200, response.content
+        assert len(response.json()["accessTokens"]) == 1
 
     def test_browser_token_and_key_together_are_refused(
         self, client, user, workspace, signer, rollout

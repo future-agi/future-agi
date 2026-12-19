@@ -419,6 +419,47 @@ class RehearsalDriverTests(unittest.TestCase):
         self.assertEqual(driver.verify_model_hub_queueitem_reference(), shipping.model_hub_queueitem_reference_plan(100002))
         self.assertEqual(driver.verify_model_hub_score_reference(), shipping.model_hub_score_reference_plan(100002))
 
+    def test_seed_reference_table_seeds_model_hub_row_before_cell(self):
+        driver = object.__new__(shipping.ShippingRehearsal)
+        driver.corpus = {}
+        driver.witnesses = SimpleNamespace(
+            namespaces={
+                'source': {
+                    'namespace': 'ns-mh-cell',
+                    'headers': {'X-Organization-Id': 'org', 'X-Workspace-Id': 'ws'},
+                }
+            }
+        )
+        plans = {
+            shipping.DJANGO_PREFIX + shipping.MODEL_HUB_ROW_REFERENCE_VERIFY: shipping.model_hub_row_reference_plan,
+            shipping.DJANGO_PREFIX + shipping.MODEL_HUB_CELL_REFERENCE_VERIFY: shipping.model_hub_cell_reference_plan,
+        }
+        def fake_app_python(program, arguments):
+            if program in plans:
+                start, stop = arguments['start'], arguments['stop']
+                plan_fn = plans[program]
+                hi = plan_fn(stop)
+                lo = plan_fn(start)
+                return {'cohorts': {k: hi[k] - lo.get(k, 0) for k in hi if hi[k] - lo.get(k, 0) > 0}}
+            if 'start' not in arguments:
+                return {'ready': True}
+            return {'skipped': False}
+        driver.app_python = fake_app_python
+        cell_entry = next(
+            r
+            for r in rehearsal.load_high_volume_registry()
+            if r['database'] == 'postgres' and r.get('table') == 'model_hub_cell'
+        )
+        driver.reference_registry = (cell_entry,)
+        driver.seed_reference_table(copy.deepcopy(cell_entry), 100002)
+        ops = driver.corpus['reference_seed_operations']
+        self.assertEqual([op['table'] for op in ops], ['model_hub_row', 'model_hub_cell'])
+        self.assertTrue(all(op['chunks'] == 41 for op in ops))
+        self.assertEqual(
+            driver.verify_model_hub_cell_reference(),
+            shipping.model_hub_cell_reference_plan(100002),
+        )
+
     def test_missing_reference_workload_cannot_seed_arbitrary_defaults(self):
         driver=object.__new__(shipping.ShippingRehearsal)
         driver.app_python=mock.Mock()

@@ -774,8 +774,8 @@
     },
     {
       "path": "futureagi/tracer/queries/scan_clustering.py",
-      "before_sha256": "98667ae3e2d38f4f4da4c8068521a1e52b36083ab4e2a7b005ce91324fa0a336",
-      "after_sha256": "3a8db236fe0c2983196697a356717ea000f2da71213ad4eee3c334245b53f357",
+      "before_sha256": "3a8db236fe0c2983196697a356717ea000f2da71213ad4eee3c334245b53f357",
+      "after_sha256": "8c0eb9e5ce45df7abd0f0ef9d72cd4a17a341ec7816754c74f115dde4d9ad307",
       "declaration": {
         "schema_version": 1,
         "risk_classes": [
@@ -784,9 +784,9 @@
         "tables": [
           "clickhouse:cluster_centroids"
         ],
-        "mitigation": "QA review under owner delegation 12-14. No ClickHouse statement is added, removed or edited: the only ClickHouse statement in this file is still the pre-existing ALTER TABLE cluster_centroids DELETE in delete_cluster_centroid. This change only filters TraceScanResult to COMPLETED rows (Postgres) and stops embedding a root input that is only a stored preview (the exact attribute is still used; skipped traces are logged). No stored data changes; nothing to roll back beyond the code.",
-        "review": "https://github.com/future-agi/future-agi/pull/9905#discussion_r4910023665",
+        "mitigation": "No ClickHouse statement, schema, or query is added, removed, or modified: the only ClickHouse statement in this file remains the pre-existing ALTER TABLE cluster_centroids DELETE in delete_cluster_centroid. This change only defers importing model_manager from agentic_eval.core.embeddings.embedding_manager into embed_texts() so read-only vector lookup imports do not eagerly load the embedding stack. No stored data or ClickHouse behavior changes; rollback is code-only.",
         "reviewer": "nik13",
+        "review": "https://github.com/future-agi/future-agi/pull/12978#discussion_r4977535819",
         "large_volume_rehearsal": true
       }
     },

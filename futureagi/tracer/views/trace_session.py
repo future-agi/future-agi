@@ -4135,6 +4135,14 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                     state=read_state,
                     surface="session_csv" if export else "session_list",
                     csv=bool(export),
+                    project_id=(
+                        None
+                        if org_scope
+                        else (str(project_id) if project_id is not None else "")
+                    ),
+                    project_ids=(
+                        [str(p) for p in org_project_ids] if org_scope else None
+                    ),
                 )
                 for row in hydration_rows:
                     sides = row.pop(SESSION_MESSAGES_UNAVAILABLE_KEY, None)
