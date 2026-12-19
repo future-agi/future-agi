@@ -10,7 +10,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
     dependencies = [
         ("accounts", "0050_merge_r13_accounts"),
-        ("prism", "0047_org_config_sections_and_webhook_encrypted_credentials"),
+        ("prism", "0049_org_config_sections_and_webhook_encrypted_credentials"),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]
 

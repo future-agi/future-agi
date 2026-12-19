@@ -101,6 +101,7 @@ def membership_role(membership: OrganizationMembership) -> str:
     return {
         Level.OWNER: OrganizationRoles.OWNER,
         Level.ADMIN: OrganizationRoles.ADMIN,
+        Level.OPERATOR: OrganizationRoles.OPERATOR,
         Level.MEMBER: OrganizationRoles.MEMBER,
         Level.VIEWER: OrganizationRoles.MEMBER_VIEW_ONLY,
     }.get(membership.level, OrganizationRoles.MEMBER_VIEW_ONLY)

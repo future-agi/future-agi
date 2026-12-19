@@ -6,7 +6,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("accounts", "0050_merge_r13_accounts"),
+        ("accounts", "0051_add_operator_role_choices"),
     ]
 
     operations = [
