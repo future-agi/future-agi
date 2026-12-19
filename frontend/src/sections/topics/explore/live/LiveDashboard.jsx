@@ -58,7 +58,7 @@ import { useTopicsRefetchInterval } from "../useTopicsRefetchInterval";
 import TopicAttention, { titleStyle } from "../TopicAttention";
 import { Results } from "../TopicViews";
 import { VIEWS, highlights } from "../exploreModel";
-import { useLiveRead } from "./liveApi";
+import { liveReadKey, prefetchLiveRead, useLiveRead } from "./liveApi";
 import {
   periodChoices,
   periodDays,
@@ -141,6 +141,8 @@ const loading = (
 const fields = (config) => config.lenses?.some((l) => l.map_only);
 // The groupings the map draws: the built-in ones (tracer map view).
 const MAPPED_LENSES = new Set(["want", "short", "feel"]);
+// The built-in groupings, read ahead once one of them has settled.
+const BUILT_IN = MAPPED_LENSES;
 const selected = (list, id) => list.find((i) => i.id === id) ?? list[0];
 const asNumber = (n) => (Number.isFinite(n) ? formatCount(n) : "–");
 const COMPACT = [0, 1].map(
@@ -954,6 +956,46 @@ function ReadyDashboard({
   const heldChanges = useHeld(changes, sameScope, () =>
     cachedRead(client, "changes", scope),
   );
+  // Once this grouping's list and cards have landed, the other built-in
+  // groupings' first reads (their measures, list and cards) start in the
+  // background, so switching Group by finds them read rather than paying a
+  // cold read of several seconds (How users feel's cards on a large
+  // project); the server keeps its copy for the next viewer too. Only the
+  // unfiltered scope, read once per scope.
+  const settled =
+    Boolean(source) && !overview.isFetching && !changes.isFetching;
+  useEffect(() => {
+    if (!settled || map || filters.length > 0 || cohort || basic)
+      return undefined;
+    let gone = false;
+    lenses
+      .filter((other) => other.id !== lensId && BUILT_IN.has(other.id))
+      .forEach(async (other) => {
+        const ask = { project_id: projectId, lens: other.id };
+        await prefetchLiveRead(client, "measures", ask);
+        if (gone) return;
+        const read = client.getQueryData(liveReadKey("measures", ask));
+        const otherScope = scopeParams({
+          projectId,
+          lens: other.id,
+          range: date,
+          measure: read?.default || defaultMeasureId(other.id),
+          filters,
+          compare: compare.id,
+        });
+        prefetchLiveRead(client, "overview", {
+          ...otherScope,
+          sort: sort?.id,
+          with_why: why.on ? 1 : 0,
+        });
+        prefetchLiveRead(client, "changes", otherScope);
+      });
+    return () => {
+      gone = true;
+    };
+    // Once per scope this grouping settles on.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [settled, sameScope]);
   // What Simulate found when it tried each topic's fix: a card with a result
   // says it and offers the topic's fix plan. Without one (none run, or the
   // read failed) the cards stay as they are.

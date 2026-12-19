@@ -1235,14 +1235,43 @@ describe("How users feel, by request", () => {
       screen.getByRole("button", { name: "Measure: Frustrated share" }),
     ).toBeVisible();
     // The requests are read with the feeling's share, highest first.
-    const [, asked] = state.get.mock.calls.find(
-      ([url, config]) =>
-        url.endsWith("/overview/") && config?.params?.lens === "want",
+    expect(
+      state.get.mock.calls.some(
+        ([url, config]) =>
+          url.endsWith("/overview/") &&
+          config?.params?.lens === "want" &&
+          config.params.measure === "frustrated_share" &&
+          config.params.sort === "measure",
+      ),
+    ).toBe(true);
+  });
+
+  it("reads the other built-in groupings ahead once this one has landed", async () => {
+    answerFeel();
+    setup({ entry: "/?lens=feel", config: feelConfig });
+    await screen.findByRole(
+      "region",
+      { name: "How users feel, by request" },
+      { timeout: 8000 },
     );
-    expect(asked.params).toMatchObject({
-      measure: "frustrated_share",
-      sort: "measure",
-    });
+    // What users want's own list and cards, with its default measure, so
+    // switching Group by finds them read.
+    await waitFor(() =>
+      expect(
+        state.get.mock.calls.some(
+          ([url, config]) =>
+            url.endsWith("/changes/") && config?.params?.lens === "want",
+        ),
+      ).toBe(true),
+    );
+    expect(
+      state.get.mock.calls.some(
+        ([url, config]) =>
+          url.endsWith("/overview/") &&
+          config?.params?.lens === "want" &&
+          config.params.measure === "resolution_rate",
+      ),
+    ).toBe(true);
   });
 
   it("re-reads the requests by the share picked in Measure", async () => {
