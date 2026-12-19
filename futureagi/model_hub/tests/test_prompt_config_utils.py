@@ -123,7 +123,9 @@ class TestEditRunPromptConfig:
 
     def test_explicit_null_format_is_a_clear_not_a_carry(self):
         stored = {"template_format": "mustache"}
-        merged = edit_run_prompt_config(stored, {"modelType": "llm", "template_format": None})
+        merged = edit_run_prompt_config(
+            stored, {"modelType": "llm", "template_format": None}
+        )
         assert merged == {"modelType": "llm", "template_format": None}
 
     def test_empty_patch_is_an_explicit_clear(self):
@@ -136,7 +138,9 @@ class TestEditRunPromptConfig:
         assert merged == {"modelType": "llm", "template_format": "mustache"}
 
     def test_saved_format_read_from_the_current_nested_key(self):
-        stored = {"run_prompt_config": {"template_format": "mustache", "voice": "alloy"}}
+        stored = {
+            "run_prompt_config": {"template_format": "mustache", "voice": "alloy"}
+        }
         merged = edit_run_prompt_config(stored, {"modelType": "llm"})
         assert merged == {"modelType": "llm", "template_format": "mustache"}
 
