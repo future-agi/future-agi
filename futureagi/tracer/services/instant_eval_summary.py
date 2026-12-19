@@ -39,6 +39,11 @@ from tracer.services.clickhouse.v2.trajectory_hydration import (
     CONTENT_UNAVAILABLE_KEY,
     CSV_UNAVAILABLE_PREFIX,
 )
+from tracer.utils.skill_files_read import (
+    RESERVED_KEY_MESSAGE,
+    reserved_value_key,
+    stored_attribute_value,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -880,6 +885,7 @@ kv AS (
   FROM rf CROSS JOIN LATERAL jsonb_each_text(rf.attrs) e
   WHERE e.value IS NOT NULL AND e.value <> '' AND e.key <> ALL(%(skip)s)
     AND jsonb_typeof(rf.attrs -> e.key) IN ('string', 'number', 'boolean')
+    AND NOT {reserved}
 ),
 keys AS (
   SELECT key FROM kv GROUP BY key
@@ -1025,8 +1031,23 @@ def topic_groups(view: RunView) -> dict[str, list[dict]]:
         _TOPIC_GROUPS.format(labels=labels, joins=joins, group=group), params
     )
     attr_group = ", ".join(str(i) for i in range(1, k + 3))
+    reserved_params: dict = {}
+
+    def bind(value) -> str:
+        name = f"reserved{len(reserved_params)}"
+        reserved_params[name] = value
+        return f"%({name})s"
+
+    from tracer.services.topics.split import reserved_key_sql
+
+    # A key whose values are never read back (skill file-read evidence and
+    # its containers) is left out of the read.
+    reserved, _ = reserved_key_sql("e.key", bind)
     by_attr = _rows(
-        _ATTR_GROUPS.format(labels=labels, joins=joins, group=attr_group), params
+        _ATTR_GROUPS.format(
+            labels=labels, joins=joins, group=attr_group, reserved=reserved
+        ),
+        {**params, **reserved_params},
     )
 
     cfgs = view.config_ids
@@ -1039,7 +1060,15 @@ def topic_groups(view: RunView) -> dict[str, list[dict]]:
 
     values: dict[str, dict[str, dict]] = defaultdict(dict)
     for rec in by_attr:
-        name, value = str(rec[0]), str(rec[1])
+        name = str(rec[0])
+        if reserved_value_key(name):
+            continue
+        # Each grouped value is read without skill file-read evidence:
+        # values that read the same are one group, and one that reads empty
+        # is not set, so it is no group.
+        value = stored_attribute_value(str(rec[1]), key=name)
+        if not value:
+            continue
         entry = values[name].setdefault(
             value,
             {
@@ -1090,6 +1119,9 @@ def _attr_condition(view: RunView, key: str, p: _Params) -> str:
     name, sep, value = key.partition("|")
     if not view.project_id or not sep or not name:
         raise BadFilter(f"Unreadable group: attr:{key}")
+    # A key whose values are never read back is never matched on.
+    if reserved_value_key(name):
+        raise BadFilter(RESERVED_KEY_MESSAGE)
     return (
         "EXISTS (SELECT 1 FROM tracer_topic_session_fact f "
         f"WHERE f.project_id = {p(view.project_id)}::uuid "

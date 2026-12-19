@@ -2022,30 +2022,62 @@ def _blank_chars() -> str:
     return "".join(c for c in map(chr, range(0x3001)) if c.isspace())
 
 
-def reserved_key_sql(column: str) -> tuple[str, list]:
+def reserved_key_sql(column: str, bind=None) -> tuple[str, list]:
     """SQL that is true where ``column``, a stored attribute key, is one
     ``reserved_value_key`` refuses: the skill file-read evidence namespace
     as whole segments, and the ``fi`` and ``fi.skill`` containers. A jsonb
-    key holds no NUL character, so none is removed first."""
+    key holds no NUL character, so none is removed first.
+
+    Each value is a ``%s`` placeholder, the values returned in order; or,
+    given ``bind``, the placeholder ``bind(value)`` returns (a named one),
+    and no values are returned."""
+    values: list = []
+
+    def placeholder(value) -> str:
+        if bind is not None:
+            return str(bind(value))
+        values.append(value)
+        return "%s"
+
     namespace = PREFIX[:-1]
     sql = (
-        f"({column} = ANY(%s) OR left({column}, %s) = %s "
-        f"OR strpos({column}, %s) > 0 OR right({column}, %s) = %s)"
+        f"({column} = ANY({placeholder([namespace, *CONTAINER_KEYS])}) "
+        f"OR left({column}, {placeholder(len(PREFIX))}) = {placeholder(PREFIX)} "
+        f"OR strpos({column}, {placeholder(f'.{PREFIX}')}) > 0 "
+        f"OR right({column}, {placeholder(len(namespace) + 1)}) "
+        f"= {placeholder(f'.{namespace}')})"
     )
-    params = [
-        [namespace, *CONTAINER_KEYS],
-        len(PREFIX),
-        PREFIX,
-        f".{PREFIX}",
-        len(namespace) + 1,
-        f".{namespace}",
-    ]
-    return sql, params
+    return sql, values
 
 
 # Text holding this may hold skill file-read evidence (or a backslash escape
 # that spells it): such a value is read in Python, as split reads it.
 EVIDENCE_MARK = "files_read"
+
+
+def may_hold_evidence_sql(value: str) -> tuple[str, list]:
+    """SQL that is true where the jsonb ``value`` may read otherwise without
+    skill file-read evidence (``stored_attribute_value``), so it is read in
+    Python; false where it reads as stored. Text does when it holds
+    ``EVIDENCE_MARK`` or a backslash (an escape may spell it); a map or a
+    list when its JSON text holds either, or a ``fi`` or ``fi.skill`` key
+    (a container, read as one at any depth)."""
+    text = f"({value} #>> '{{}}')"
+    json_text = f"({value})::text"
+    containers = " ".join(f"OR strpos({json_text}, %s) > 0" for _ in CONTAINER_KEYS)
+    sql = (
+        f"((jsonb_typeof({value}) = 'string' AND (strpos({text}, %s) > 0 "
+        f"OR strpos({text}, chr(92)) > 0)) "
+        f"OR (jsonb_typeof({value}) IN ('object', 'array') "
+        f"AND (strpos({json_text}, %s) > 0 OR strpos({json_text}, chr(92)) > 0 "
+        f"{containers})))"
+    )
+    params = [
+        EVIDENCE_MARK,
+        EVIDENCE_MARK,
+        *(json.dumps(key) for key in CONTAINER_KEYS),
+    ]
+    return sql, params
 
 
 def _covered(key: str, stored: str):
@@ -2065,11 +2097,10 @@ def _key_coverage(
     distinct stored values. One grouped read of the units' stored keys.
 
     A key whose values are never read back (``reserved_value_key``) is left
-    out of the read. A value that may hold skill file-read evidence (text
-    naming ``EVIDENCE_MARK`` or holding a backslash, or a map or a list)
-    comes back on a row of its own and is read here without the evidence
-    (``_covered``): one that reads as nothing holds no value. Each such value
-    counts as a distinct value of its own."""
+    out of the read. A value that may hold skill file-read evidence
+    (``may_hold_evidence_sql``) comes back on a row of its own and is read
+    here without the evidence (``_covered``): one that reads as nothing holds
+    no value. Each such value counts as a distinct value of its own."""
     from django.db import connections
     from django.db.models import F
 
@@ -2092,15 +2123,12 @@ def _key_coverage(
     inner = facts.order_by().values(g_id=F("id"), g_attrs=F("attrs"))
     inner_sql, params = inner.query.sql_with_params()
     reserved_sql, reserved_params = reserved_key_sql("e.key")
+    suspect_sql, suspect_params = may_hold_evidence_sql("e.value")
     # Each key's stored values, but JSON null and text that trims to nothing
     # (as ``_norm`` reads them); a value that may hold evidence on its own.
     sql = (
         "SELECT e.key, jsonb_typeof(e.value), COUNT(*), COUNT(DISTINCT e.value), "
-        "(CASE WHEN jsonb_typeof(e.value) IN ('object', 'array') "
-        "OR (jsonb_typeof(e.value) = 'string' "
-        "AND (strpos(e.value #>> '{}', %s) > 0 "
-        "OR strpos(e.value #>> '{}', chr(92)) > 0)) "
-        "THEN e.value END)::text "
+        f"(CASE WHEN {suspect_sql} THEN e.value END)::text "
         f"FROM ({inner_sql}) AS u CROSS JOIN LATERAL jsonb_each("
         """CASE WHEN jsonb_typeof(u."g_attrs") = 'object' THEN u."g_attrs" """
         "ELSE '{}'::jsonb END) AS e "
@@ -2114,7 +2142,7 @@ def _key_coverage(
         cursor.execute(
             sql,
             [
-                EVIDENCE_MARK,
+                *suspect_params,
                 *params,
                 list(fact_topic),
                 VALUE_MAX_CHARS,

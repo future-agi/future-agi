@@ -679,9 +679,7 @@ def test_grid_for_reads_no_skill_file_read_evidence(observe_project):
         {
             "topic_id": str(refund.id),
             "hit": hurt_grid.hit_of("resolution_rate", f.outcome, {}, {}, f.attrs),
-            "values": {
-                p["key"]: hurt_grid.raw_value(p, f.attrs, {}) for p in readable
-            },
+            "values": {p["key"]: hurt_grid.raw_value(p, f.attrs, {}) for p in readable},
         }
         for f in stored
     ]

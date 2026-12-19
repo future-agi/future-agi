@@ -33,6 +33,8 @@ import structlog
 from django.utils import timezone
 from django.utils.dateparse import parse_date, parse_datetime
 
+from tracer.utils.skill_files_read import reserved_value_key
+
 if TYPE_CHECKING:
     from tracer.models.topics import Topic
 
@@ -76,7 +78,10 @@ def parse_topic_slice(param) -> dict:
             found["signal"] = value
         elif key.startswith(ATTR_PREFIX):
             name = key[len(ATTR_PREFIX) :]
-            if ATTR_KEY.match(name) and "__" not in name:
+            # A key whose values are never read back (skill file-read
+            # evidence and its containers) is never matched on.
+            readable = not reserved_value_key(name)
+            if ATTR_KEY.match(name) and "__" not in name and readable:
                 found.setdefault("attrs", {})[name] = value
     return found
 

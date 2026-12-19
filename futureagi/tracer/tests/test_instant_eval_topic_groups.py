@@ -6,6 +6,7 @@ endpoint filters by them as it does by any other group."""
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
 
@@ -165,6 +166,48 @@ def test_the_rows_endpoint_filters_by_topic_and_attribute(
             },
         )
         assert response.status_code == 400, bad
+
+
+def test_attribute_groups_hold_no_skill_file_read_evidence(
+    auth_client, observe_project, sorted_run
+):
+    """A key whose values are never read back is no group and no filter, and
+    each value is read without the evidence: one that reads as nothing is
+    no group."""
+    from tracer.models.topics import TopicSessionFact
+
+    task, ids, refund, billing = sorted_run
+    path = "/srv/skills/pdf-tools/SKILL.md"
+    # Cut short, so nothing of it can be shown free of evidence.
+    cut_short = '{"files_read": {"path": "' + path + '"'
+    named = json.dumps({"name": "pdf-tools", "files_read": {"path": path}})
+    for i, unit_id in enumerate(ids):
+        fact = TopicSessionFact.no_workspace_objects.get(
+            project=observe_project, unit="sessions", unit_id=unit_id
+        )
+        fact.attrs = {
+            **fact.attrs,
+            "fi.skill": "pdf-tools" if i % 2 else "csv-tools",
+            "agent.fi.skill": named if i % 2 else cut_short,
+        }
+        fact.save(update_fields=["attrs"])
+
+    s = _summary(auth_client, observe_project, task)
+
+    attrs = {g["key"]: g for g in s["groups"]["attr"]}
+    skill = 'agent.fi.skill|{"name": "pdf-tools"}'
+    assert set(attrs) == {"channel|chat", "channel|email", skill}
+    assert attrs[skill]["n"] == 6
+    assert path not in json.dumps(s["groups"])
+    response = auth_client.get(
+        ROWS,
+        {
+            "project_id": str(observe_project.id),
+            "eval_task_id": str(task.id),
+            "group": "attr:fi.skill|pdf-tools",
+        },
+    )
+    assert response.status_code == 400
 
 
 def test_no_topic_groups_while_answering_or_with_topics_off(

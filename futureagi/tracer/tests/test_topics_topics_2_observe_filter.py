@@ -50,6 +50,9 @@ def test_parse_topic_slice():
     # Anything else in a slice is left out.
     bad = f"want:{TOPIC_ID};outcome=sideways;signal=x;attr.a__in=1;attr.=2;model"
     assert observe_filter.parse_topic_slice(bad) == {}
+    # A key whose values are never read back is never matched on.
+    reserved = f"want:{TOPIC_ID};attr.fi.skill=x;attr.fi.skill.files_read.path=y"
+    assert observe_filter.parse_topic_slice(reserved) == {}
     assert observe_filter.parse_topic_slice(f"want:{TOPIC_ID}") == {}
 
 
