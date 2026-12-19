@@ -241,7 +241,9 @@ def test_checker_enforces_failures_under_python_optimize() -> None:
     assert "follow_redirects=False" in proc.stderr
 
 
-def test_verify_installed_alk_when_package_is_present() -> None:
+def test_verify_installed_alk_when_package_is_present(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     try:
         has_alk = (
             importlib.util.find_spec("fi.simulate.agent.wrappers.http") is not None
@@ -249,6 +251,31 @@ def test_verify_installed_alk_when_package_is_present() -> None:
         )
     except ModuleNotFoundError:
         has_alk = False
-    if not has_alk:
-        pytest.skip("agent-learning-kit is not installed in this environment")
+    if has_alk:
+        verify_installed_alk()
+        return
+
+    with pytest.raises(ModuleNotFoundError):
+        verify_installed_alk()
+
+    http_path = tmp_path / "alk_http_mod.py"
+    vapi_path = tmp_path / "alk_vapi_mod.py"
+    http_path.write_text(VALID_HTTP_SOURCE, encoding="utf-8")
+    vapi_path.write_text(VALID_VAPI_SOURCE, encoding="utf-8")
+
+    def _load(name: str, path: Path):
+        spec = importlib.util.spec_from_file_location(name, path)
+        assert spec is not None and spec.loader is not None
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+
+    modules = {
+        "fi.simulate.agent.wrappers.http": _load("alk_http_mod", http_path),
+        "fi.simulate.endpoints.vapi": _load("alk_vapi_mod", vapi_path),
+    }
+    monkeypatch.setattr(
+        "simulate.alk_redirect_check.importlib.import_module",
+        lambda name: modules[name],
+    )
     verify_installed_alk()
