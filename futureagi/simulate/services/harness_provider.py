@@ -4667,16 +4667,39 @@ def _rerun_keys(
     return keys
 
 
-def _should_dispatch_run_replay(created: bool, requeued: Any, child: Any) -> bool:
+def _should_dispatch_run_replay(
+    created: bool,
+    requeued: Any,
+    child: Any,
+    *,
+    is_workflow_running: Callable[[str], bool] | None = None,
+) -> bool:
     """Return True when a run POST should start or join the gateway workflow.
 
-    A same-key replay of a ``QUEUED`` run also dispatches: if a web worker
-    exited after committing the row and before starting Temporal, the
-    deterministic workflow ID makes start-or-join safe and recovers the run.
+    A same-key replay of a ``QUEUED`` run re-dispatches only when Temporal
+    confirms the workflow is not running (e.g. a web worker exited after
+    committing the row and before starting Temporal). If the workflow is still
+    alive or Temporal cannot be queried, return False so we never blindly
+    re-dispatch an active run.
     """
     if created or requeued is not None:
         return True
-    return getattr(child, "state", None) == HostedHarnessJob.State.QUEUED
+    if getattr(child, "state", None) != HostedHarnessJob.State.QUEUED:
+        return False
+    check_running = is_workflow_running
+    if check_running is None:
+        from simulate.temporal.client import hosted_harness_gateway_workflow_running
+
+        check_running = hosted_harness_gateway_workflow_running
+    try:
+        return not bool(check_running(str(child.id)))
+    except Exception:  # noqa: BLE001 - fail safe: avoid blind re-dispatch when Temporal is unreachable
+        logger.warning(
+            "hosted harness replay workflow liveness check failed job=%s",
+            getattr(child, "id", None),
+            exc_info=True,
+        )
+        return False
 
 
 class HostedHarnessProvider:

@@ -6895,15 +6895,20 @@ def _save_launch_payload(job: HostedHarnessJob, payload: dict[str, Any]) -> None
     job.updated_at = locked.updated_at
 
 
+_CONTROL_PLANE_FAULT_GRACE_SECONDS = 600
+_CONTROL_PLANE_TRANSIENT_STATUS_CODES = frozenset({429, 502, 503, 504})
+
+
 def _is_provider_control_plane_throttle_or_5xx(exc: SandboxProviderError) -> bool:
     """Return True when a provider error reflects API rate limiting (429) or a
-    transient 5xx control-plane fault rather than a dead sandbox."""
-    if isinstance(exc, SandboxProviderRetryableError):
-        return True
+    transient 502/503/504 control-plane fault rather than an inside-sandbox
+    toolbox outage or a generic 500 failure."""
+    if "toolbox" in str(exc).lower():
+        return False
     status_code = getattr(exc, "status_code", None)
-    return isinstance(status_code, int) and (
-        status_code == 429 or 500 <= status_code < 600
-    )
+    if isinstance(status_code, int):
+        return status_code in _CONTROL_PLANE_TRANSIENT_STATUS_CODES
+    return isinstance(exc, SandboxProviderRetryableError)
 
 
 class HostedHarnessGateway:
@@ -13083,7 +13088,23 @@ class HostedHarnessGateway:
             last_seen = attempt.heartbeat_at or attempt.created_at
             # An expired unconfirmed dispatch already had its own grace (inspect).
             dispatch_lost = isinstance(exc, _DispatchUnconfirmedError)
-            if not dispatch_lost and _is_provider_control_plane_throttle_or_5xx(exc):
+            control_plane_grace_seconds = max(
+                grace_seconds,
+                int(
+                    getattr(
+                        settings,
+                        "ALK_HOSTED_CONTROL_PLANE_FAULT_GRACE_SECONDS",
+                        _CONTROL_PLANE_FAULT_GRACE_SECONDS,
+                    )
+                ),
+            )
+            if (
+                not dispatch_lost
+                and last_seen
+                and _is_provider_control_plane_throttle_or_5xx(exc)
+                and (timezone.now() - last_seen).total_seconds()
+                < control_plane_grace_seconds
+            ):
                 logger.warning(
                     "hosted sandbox control-plane throttled or unavailable; keeping run alive attempt=%s provider_ref=%s status_code=%s",
                     attempt.id,
