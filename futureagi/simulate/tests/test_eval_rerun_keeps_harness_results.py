@@ -531,6 +531,8 @@ def test_test_detail_refuses_editing_and_rerunning_unflagged_uuid5_harness_eval(
     task.apply_async.assert_not_called()
     unflagged.refresh_from_db()
     assert unflagged.name == "Harness Judge"
+    call.refresh_from_db()
+    assert call.eval_outputs[str(unflagged.id)] == HARNESS
 
 
 @pytest.mark.integration
