@@ -39,8 +39,9 @@ from tracer.services.clickhouse.v2.query_builders.why_events import (
 PROMPT = "prompt"
 MODEL = "model"
 KINDS = (PROMPT, MODEL)
-# A path is the names of the root span's direct children in start order, up to
-# this many. One more is read so a run with more children is marked truncated.
+# A path is the names of the root span's direct children and the tool spans
+# under them, in start order, up to this many. One more is read so a run with
+# more steps is marked truncated.
 MAX_STEPS = 8
 # The measures read returns a map of tool span names per day and side, which
 # the shared row cap does not bound; this caps the bytes of each result.
@@ -103,7 +104,7 @@ _MEASURES = """toFloat64(countIf(observation_type = 'llm')) AS llm_calls,
             toFloat64(countIf(status = 'ERROR') > 0) AS errored,
             sumMapIf([name], [toUInt64(1)], observation_type = 'tool') AS tools"""
 # The earliest live span of each trace with no parent: the root whose direct
-# children make the trace's path.
+# children, with the tool spans under them, make the trace's path.
 _ROOTS = f"""
                     SELECT trace_id, argMin(id, start_time)
                     FROM {_NEWEST}
@@ -188,11 +189,13 @@ def measures_query(project_id, start, end, candidate) -> tuple[str, dict]:
 def path_query(project_id, start, end, candidate, days) -> tuple[str, dict]:
     """Each side's most common path on ``days`` (UTC dates, YYYY-MM-DD), its
     traces and whether it is ``truncated``. A path is the names of the
-    trace's root span's direct children in start order, its first
-    ``MAX_STEPS``; it is truncated when the root has more children, and runs
-    group by path and that flag, so a run of exactly ``MAX_STEPS`` steps never
-    pools with a longer one. A trace whose root started before the window, or
-    whose root has no child, has none.
+    trace's root span's direct children and of every tool span under them,
+    however deep (a tool an LLM call ran), in start order, its first
+    ``MAX_STEPS``: the steps a run took, tool calls included. It is truncated
+    when the run has more steps, and runs group by path and that flag, so a
+    run of exactly ``MAX_STEPS`` steps never pools with a longer one. A trace
+    whose root started before the window, or with no step under its root,
+    has none.
 
     ``step_ms`` is each step's median ``latency_ms`` over the path's runs, in
     step order (the upper middle value of an even count; 0 where the spans
@@ -210,14 +213,17 @@ def path_query(project_id, start, end, candidate, days) -> tuple[str, dict]:
             groupArraySortedIf({MAX_STEPS + 1})(
                 (start_time, name, latency_ms),
                 (trace_id, parent_span_id) IN ({_ROOTS}
-                )) AS children,
+                )
+                OR (observation_type = 'tool' AND parent_span_id != '')
+            ) AS children,
             arrayMap(step -> step.2, children) AS steps,
-            arrayMap(step -> step.3, children) AS durations
+            arrayMap(step -> step.3, children) AS durations,
+            countIf(parent_span_id = '') > 0 AS rooted
         FROM {newest}
         WHERE is_deleted = 0
         GROUP BY trace_id
     )
-    WHERE {member} AND notEmpty(steps)
+    WHERE {member} AND rooted AND notEmpty(steps)
       AND has(CAST(%(days)s, 'Array(String)'), toString(toDate(day)))
     GROUP BY had, path, truncated
     ORDER BY traces DESC, path, truncated

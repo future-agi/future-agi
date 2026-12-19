@@ -4,8 +4,9 @@ candidate's side; its tool calls, spans, errors, LLM calls and output tokens
 add up per side; another project's spans, spans outside the window and
 soft-deleted spans stay out; a span stored twice counts once, by its newest
 copy, and a span deleted after it was stored live stays out; each side's path
-is its root span's direct children in start order, cut past the step cap and
-marked truncated, each step with its median time; the result row cap holds
+is its root span's direct children and the tool calls under them in start
+order, cut past the step cap and marked truncated, each step with its median
+time; the result row cap holds
 the rows a statement returns, not its per-trace rows; runs pair only within
 one day and cell, by the hash of their trace ids; an eval flips a run on each
 target's newest score, however late it came; a copy moved across a
@@ -538,13 +539,15 @@ def test_each_path_step_carries_its_median_time(ch):
     }
 
 
-def test_each_sides_path_is_its_root_spans_children_in_start_order(ch):
+def test_each_sides_path_is_its_root_spans_children_and_tool_calls_in_order(ch):
     query = why_behaviour.path_query(PROJECT, *WINDOW, prompt([OLD]), [DAY])
     rows = {row["had"]: (row["path"], row["traces"]) for row in run(ch, query)}
     # t1 and t4 have one run each; the tie goes to the first path in order.
-    # t3's root has no child, so the old version's path is t2's.
+    # t1's fetch, a tool its LLM call ran, is a step of its path too, as the
+    # design's path shows each tool call. t3's root has no child, so the old
+    # version's path is t2's.
     assert rows == {
-        1: (["search", "think", "search", "reply"], 1),
+        1: (["search", "think", "fetch", "search", "reply"], 1),
         0: (["search", "think", "reminder", "reply"], 1),
     }
     other_day = why_behaviour.path_query(PROJECT, *WINDOW, prompt([OLD]), [DAY_BEFORE])
