@@ -66,6 +66,9 @@ from simulate.services.canonical_json import (  # noqa: F401 - re-exported
     canonical_digest,
     canonical_json_bytes,
 )
+from simulate.services.hosted_harness_key_retirement import (
+    schedule_job_sandbox_key_retirement,
+)
 from simulate.services.regrade_snapshot import (
     GRADING_SNAPSHOT_KEY,
     build_grading_snapshot,
@@ -3337,6 +3340,7 @@ def _launch_hosted_rerun_workflow(job: HostedHarnessJob, base_url: str) -> None:
                     "updated_at",
                 ]
             )
+            schedule_job_sandbox_key_retirement(locked.id)
             project_terminal_job_onto_run(locked, now)
         raise HostedHarnessError(
             "scheduler_unavailable",
@@ -4936,6 +4940,7 @@ def _close_unstarted(job: HostedHarnessJob, reason: str) -> None:
             "updated_at",
         ]
     )
+    schedule_job_sandbox_key_retirement(job.id)
     _hide_run_test(job)
 
 
@@ -5351,6 +5356,7 @@ def request_cancellation(job: HostedHarnessJob, reason: str) -> HostedHarnessJob
                     *(["payload"] if closed_review else []),
                 ]
             )
+            schedule_job_sandbox_key_retirement(locked.id)
             return locked
         cleared_parked = False
         canceled_parked = False
@@ -5420,6 +5426,7 @@ def request_cancellation(job: HostedHarnessJob, reason: str) -> HostedHarnessJob
                         *(["payload"] if (closed_review or cleared_parked) else []),
                     ]
                 )
+                schedule_job_sandbox_key_retirement(locked.id)
                 HostedHarnessConversation.no_workspace_objects.filter(
                     job=locked
                 ).update(
@@ -5496,6 +5503,7 @@ def request_cancellation(job: HostedHarnessJob, reason: str) -> HostedHarnessJob
                         *(["payload"] if closed_review else []),
                     ]
                 )
+                schedule_job_sandbox_key_retirement(locked.id)
                 project_terminal_job_onto_run(locked, now)
                 return locked
         if not canceled_parked:
@@ -6813,6 +6821,7 @@ def _settle_job(
             )
         )
     )
+    schedule_job_sandbox_key_retirement(job.id)
     if (
         was_failed
         and job.state == HostedHarnessJob.State.COMPLETED
@@ -6917,6 +6926,11 @@ def _ask_builder_to_check(job_id: str, attempt_id: str) -> None:
             conversation__job_id=job_id, client_request_id=f"build-{attempt_id}"
         ).exists():
             return
+        if HostedHarnessConversationMessage.no_workspace_objects.filter(
+            conversation__job__id=job_id, client_request_id=f"check-{attempt_id}"
+        ).exists():
+            # send_to_harness still wakes the runtime on deduped messages; skip retries.
+            return
         send_to_harness(
             HostedHarnessJob.no_workspace_objects.get(id=job_id),
             content="The environment is validated and sealed. Check it against the agent.",
@@ -6947,6 +6961,8 @@ def fail_unscheduled(
             "message": message,
         },
     )
+    if marked:
+        schedule_job_sandbox_key_retirement(job.id)
     return now if marked else None
 
 

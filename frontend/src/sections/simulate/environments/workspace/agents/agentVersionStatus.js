@@ -4,10 +4,10 @@ import {
 } from "../workspace.constants";
 
 // A version as it reads wherever it is listed, picked or saved: its number, then its name when it has one.
+export const numbered = (version) => version?.label || VERSIONS_COPY.unlabelled;
+
 export const named = (version) =>
-  [version?.label || VERSIONS_COPY.unlabelled, version?.name]
-    .filter(Boolean)
-    .join(" · ");
+  [numbered(version), version?.name].filter(Boolean).join(" · ");
 
 // Why a version whose check passed is not this environment's default.
 export const activationText = (version) => {

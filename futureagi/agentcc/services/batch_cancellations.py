@@ -3,13 +3,10 @@
 import time
 from datetime import timedelta
 
-try:
-    from accounts.models.service_grant import BatchCancellationIntent
-except ImportError:
-    from agentcc._compat.external import BatchCancellationIntent
 from django.db.models import F
 from django.utils import timezone
 
+from accounts.models.service_grant import BatchCancellationIntent
 from agentcc.models.batch_job import AgentccBatchJob
 from agentcc.services.gateway_client import GatewayClientError
 
@@ -35,7 +32,12 @@ def retry_cancellations(client, *, limit=100, deadline=None, now=None):
         ).update(
             attempts=F("attempts") + 1, next_attempt_at=now + timedelta(seconds=30)
         )
-        job = AgentccBatchJob.objects.filter(pk=intent.grant.batch_ref).first()
+        batch_ref = intent.grant.batch_ref
+        job = (
+            AgentccBatchJob.objects.filter(pk=batch_ref).first()
+            if batch_ref is not None
+            else None
+        )
         batch_id = intent.gateway_batch_id
         if not batch_id and job and not job.gateway_batch_id.startswith("pending-"):
             batch_id = job.gateway_batch_id

@@ -901,6 +901,7 @@ def _register(
         output / "environment",
         output / "suite",
         organization=job.organization,
+        workspace=job.workspace,
         expected_design=_expected_design(job, result),
     )
     return {
@@ -1047,6 +1048,11 @@ def complete_design(attempt, output: Path | None) -> HostedHarnessJob:
             "updated_at",
         ]
     )
+    from simulate.services.hosted_harness_key_retirement import (
+        schedule_job_sandbox_key_retirement,
+    )
+
+    schedule_job_sandbox_key_retirement(job.id)
     if design_result and (design_result.get("suite") or {}).get("id"):
         from simulate.models import HarnessSuiteRelease
 

@@ -106,12 +106,26 @@ export interface RecoveryCodesRegenerateResponseApi {
   recovery_codes: string[];
 }
 
-export type TwoFactorStatusApiMethods = { [key: string]: string };
+export interface TOTPStatusApi {
+  enabled: boolean;
+  confirmed_at: string | null;
+}
+
+export interface PasskeyStatusApi {
+  enabled: boolean;
+  /** @minimum 0 */
+  count: number;
+}
+
+export interface TwoFactorMethodsApi {
+  totp: TOTPStatusApi;
+  passkey: PasskeyStatusApi;
+}
 
 export interface TwoFactorStatusApi {
   two_factor_enabled: boolean;
-  methods: TwoFactorStatusApiMethods;
-  recovery_codes_remaining: number;
+  methods: TwoFactorMethodsApi;
+  recovery_codes_remaining: number | null;
 }
 
 export interface TOTPDisableApi {
@@ -599,6 +613,15 @@ export const CreateSecretKeyApiType = {
   rl_trainer: "rl_trainer",
 } as const;
 
+export type CreateSecretKeyApiScope =
+  (typeof CreateSecretKeyApiScope)[keyof typeof CreateSecretKeyApiScope];
+
+export const CreateSecretKeyApiScope = {
+  full: "full",
+  "observe:read": "observe:read",
+  "evaluations:run": "evaluations:run",
+} as const;
+
 export interface CreateSecretKeyApi {
   /**
    * @minLength 1
@@ -608,6 +631,7 @@ export interface CreateSecretKeyApi {
   /** Optional expiry. Omit or send null for a key that never expires. */
   expires_at?: string | null;
   type?: CreateSecretKeyApiType;
+  scope?: CreateSecretKeyApiScope;
   simulation_environment_id?: string;
 }
 
@@ -624,6 +648,8 @@ export interface SecretKeyCreateResultApi {
   /** @minLength 1 */
   masked_secret_key: string;
   expires_at: string | null;
+  /** @minLength 1 */
+  scope?: string;
 }
 
 export interface SecretKeyCreateResponseApi {
@@ -654,6 +680,9 @@ export interface SecretKeyListItemApi {
   can_switch: boolean;
   expires_at: string | null;
   is_expired: boolean;
+  /** @minLength 1 */
+  scope?: string;
+  retired_at?: string;
 }
 
 export interface SecretKeyListResultApi {
@@ -3874,6 +3903,29 @@ export const AgentccEmailAlertApiProvider = {
   smtp: "smtp",
 } as const;
 
+export type NotificationFiltersApiStatusClassesItem =
+  (typeof NotificationFiltersApiStatusClassesItem)[keyof typeof NotificationFiltersApiStatusClassesItem];
+
+export const NotificationFiltersApiStatusClassesItem = {
+  "4xx": "4xx",
+  "5xx": "5xx",
+  provider: "provider",
+} as const;
+
+/**
+ * x-agentcc-metadata key (application, service, featureId ...) to the values that match. Exact and case-sensitive.
+ */
+export type NotificationFiltersApiMetadata = { [key: string]: string[] };
+
+export interface NotificationFiltersApi {
+  /** Gateway key ids (gateway_key_id). A key name also matches, but is not unique and stops matching when the key is renamed. Exact and case-sensitive. */
+  api_keys?: string[];
+  /** x-agentcc-metadata key (application, service, featureId ...) to the values that match. Exact and case-sensitive. */
+  metadata?: NotificationFiltersApiMetadata;
+  /** 4xx, 5xx or provider. Narrows error.occurred only. */
+  status_classes?: NotificationFiltersApiStatusClassesItem[];
+}
+
 export interface AgentccEmailAlertApi {
   readonly id?: string;
   readonly organization?: string;
@@ -3893,6 +3945,7 @@ export interface AgentccEmailAlertApi {
    * @maximum 2147483647
    */
   cooldown_minutes?: number;
+  filters?: NotificationFiltersApi;
   readonly last_triggered_at?: string;
   /** @minLength 1 */
   readonly last_error?: string;
@@ -4564,6 +4617,29 @@ export interface GatewayBatchSubmitResponseApi {
   result: GatewayBatchSubmitResultApi;
 }
 
+export interface GatewayAlertChannelTestRequestApi {
+  /** @minLength 1 */
+  name: string;
+}
+
+export interface GatewayAlertChannelTestResultApi {
+  /** @minLength 1 */
+  channel: string;
+  type: string;
+  delivered: boolean;
+  /** HTTP status the destination answered; 0 when none came. */
+  status_code: number;
+  /** The gateway's egress guard refused the destination's address. */
+  refused: boolean;
+  error: string;
+  response_body: string;
+}
+
+export interface GatewayAlertChannelTestResponseApi {
+  status: boolean;
+  result: GatewayAlertChannelTestResultApi;
+}
+
 export type GatewayMCPToolTestRequestApiArguments = {
   [key: string]: { [key: string]: unknown };
 };
@@ -4673,6 +4749,37 @@ export interface GatewayToggleGuardrailRequestApi {
   /** @minLength 1 */
   name: string;
   enabled: boolean;
+}
+
+export type GatewayAlertChannelFieldsApiType =
+  (typeof GatewayAlertChannelFieldsApiType)[keyof typeof GatewayAlertChannelFieldsApiType];
+
+export const GatewayAlertChannelFieldsApiType = {
+  webhook: "webhook",
+  slack: "slack",
+  log: "log",
+} as const;
+
+export type GatewayAlertChannelFieldsApiHeaders = { [key: string]: string };
+
+/**
+ * The channel's new fields. A URL or header value sent back as a read shows it keeps the stored value while the type and URL stay as stored.
+ */
+export interface GatewayAlertChannelFieldsApi {
+  /** @minLength 1 */
+  name: string;
+  type: GatewayAlertChannelFieldsApiType;
+  url?: string;
+  headers?: GatewayAlertChannelFieldsApiHeaders;
+}
+
+export interface GatewayAlertChannelUpdateRequestApi {
+  /**
+   * The channel's current name, as rules refer to it.
+   * @minLength 1
+   */
+  name: string;
+  channel: GatewayAlertChannelFieldsApi;
 }
 
 export type GatewayConfigPatchRequestApiGuardrails = {
@@ -7635,6 +7742,12 @@ export type AgentccOrgConfigApiModelDatabase = { [key: string]: unknown };
 
 export type AgentccOrgConfigApiModelMap = { [key: string]: unknown };
 
+export type AgentccOrgConfigApiManagedModels = { [key: string]: unknown };
+
+export type AgentccOrgConfigApiTools = { [key: string]: unknown };
+
+export type AgentccOrgConfigApiIdentity = { [key: string]: unknown };
+
 export interface AgentccOrgConfigApi {
   readonly id?: string;
   readonly organization?: string;
@@ -7654,6 +7767,9 @@ export interface AgentccOrgConfigApi {
   audit?: AgentccOrgConfigApiAudit;
   model_database?: AgentccOrgConfigApiModelDatabase;
   model_map?: AgentccOrgConfigApiModelMap;
+  managed_models?: AgentccOrgConfigApiManagedModels;
+  tools?: AgentccOrgConfigApiTools;
+  identity?: AgentccOrgConfigApiIdentity;
   readonly is_active?: boolean;
   readonly created_by?: string;
   change_description?: string;
@@ -8403,6 +8519,7 @@ export interface AgentccWebhookApi {
   is_active?: boolean;
   headers?: AgentccWebhookApiHeaders;
   description?: string;
+  filters?: NotificationFiltersApi;
   readonly created_at?: string;
   readonly updated_at?: string;
 }
@@ -16587,6 +16704,58 @@ export interface DatasetRunsResponseApi {
   result: DatasetRunsResultApi;
 }
 
+export type DatasetPreviewPromoteRequestApiColumnMapping = {
+  [key: string]: string;
+};
+
+export interface DatasetPreviewPromoteRequestApi {
+  /** @maxLength 255 */
+  name?: string;
+  eval_template_id?: string;
+  custom_eval_config_id?: string;
+  dataset_version_id?: string;
+  column_mapping?: DatasetPreviewPromoteRequestApiColumnMapping;
+  /** @maxItems 500 */
+  row_ids?: string[];
+  run_id?: string;
+}
+
+export interface DatasetPreviewPromoteProgressApi {
+  /** @minLength 1 */
+  status: string;
+  total_rows: number;
+  scored_rows: number;
+  failed_rows: number;
+  pending_rows: number;
+  percent_complete: number;
+}
+
+export interface DatasetPreviewPromoteResultApi {
+  id: string;
+  run_id: string;
+  ordinal: number;
+  /** @minLength 1 */
+  label: string;
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  status: string;
+  dataset_id: string;
+  dataset_version_id: string;
+  evaluator_metric_id: string;
+  evaluator_version_id: string;
+  metric_key: string;
+  /** @minLength 1 */
+  app_url: string;
+  persisted_score: number;
+  progress: DatasetPreviewPromoteProgressApi;
+}
+
+export interface DatasetPreviewPromoteResponseApi {
+  status: boolean;
+  result: DatasetPreviewPromoteResultApi;
+}
+
 export interface ExperimentTrendRunApi {
   run_id: string;
   /** @minLength 1 */
@@ -19609,14 +19778,14 @@ export interface DatasetCreationProgressResultApi {
   is_processing: boolean;
   is_completed: boolean;
   is_failed: boolean;
-  original_filename?: string;
-  estimated_rows?: number;
-  estimated_columns?: number;
-  queued_at?: string;
-  started_at?: string;
-  completed_at?: string;
-  failed_at?: string;
-  error_message?: string;
+  original_filename?: string | null;
+  estimated_rows?: number | null;
+  estimated_columns?: number | null;
+  queued_at?: string | null;
+  started_at?: string | null;
+  completed_at?: string | null;
+  failed_at?: string | null;
+  error_message?: string | null;
 }
 
 export interface DatasetCreationProgressResponseApi {
@@ -20348,20 +20517,16 @@ export interface DatasetTableColumnApi {
   /** @minLength 1 */
   id: string;
   name: string;
-  /** @minLength 1 */
-  data_type: string;
+  data_type: string | null;
   is_visible: boolean;
-  is_frozen: boolean;
+  is_frozen: boolean | null;
   /** @minLength 1 */
   source_type: string;
-  /** @minLength 1 */
-  origin_type: string;
-  /** @minLength 1 */
-  source_id: string;
+  origin_type: string | null;
+  source_id: string | null;
   order_index: number;
-  /** @minLength 1 */
-  status: string;
-  average_score: number;
+  status: string | null;
+  average_score: number | null;
   reason_column: boolean;
   is_numeric_eval: boolean;
   is_numeric_eval_percentage: boolean;
@@ -24718,6 +24883,12 @@ export const ExperimentDetailV2ApiStatus = {
   Cancelled: "Cancelled",
 } as const;
 
+export interface RunsAvailabilityApi {
+  available: boolean;
+  status: number;
+  reason: string;
+}
+
 export interface ExperimentDetailV2Api {
   readonly id?: string;
   /**
@@ -24735,6 +24906,11 @@ export interface ExperimentDetailV2Api {
   readonly agent_configs?: string;
   readonly user_eval_metrics?: string;
   readonly created_at?: string;
+  readonly runs?: readonly CanonicalRunApi[];
+  readonly runs_total?: number;
+  readonly runs_has_more?: boolean;
+  readonly runs_next?: number;
+  runs_availability?: RunsAvailabilityApi;
 }
 
 export interface ExperimentV2DetailResponseApi {
@@ -38135,10 +38311,37 @@ export interface VersionEvaluationCreatedApi {
   evaluatorDigest: string;
 }
 
-export type VersionEvaluationErrorApiError = { [key: string]: string };
+export type VersionEvaluationErrorApiType =
+  (typeof VersionEvaluationErrorApiType)[keyof typeof VersionEvaluationErrorApiType];
+
+export const VersionEvaluationErrorApiType = {
+  validation_error: "validation_error",
+  authentication_error: "authentication_error",
+  payment_required: "payment_required",
+  entitlement_error: "entitlement_error",
+  permission_error: "permission_error",
+  not_found: "not_found",
+  conflict: "conflict",
+  client_error: "client_error",
+  rate_limit: "rate_limit",
+  server_error: "server_error",
+  service_unavailable: "service_unavailable",
+  timeout: "timeout",
+  api_error: "api_error",
+} as const;
+
+export type VersionEvaluationErrorApiDetails = { [key: string]: string[] };
 
 export interface VersionEvaluationErrorApi {
-  error: VersionEvaluationErrorApiError;
+  status?: boolean;
+  type?: VersionEvaluationErrorApiType;
+  code?: string;
+  detail?: string;
+  result?: string;
+  message?: string;
+  error?: string;
+  attr?: string;
+  details?: VersionEvaluationErrorApiDetails;
 }
 
 export interface VersionEvaluationEndpointOriginApi {
@@ -40440,6 +40643,7 @@ export interface AgentVersionSkillAttachItemApi {
 
 export interface AgentVersionChangeRequestApi {
   kind: AgentVersionChangeRequestApiKind;
+  source_version_id?: string;
   archive_artifact_id?: string;
   /**
    * @minLength 1
@@ -46069,6 +46273,14 @@ export const HarnessBenchmarkParityReportApiDeterminism = {
   pinned_nondeterministic: "pinned_nondeterministic",
 } as const;
 
+export type HarnessBenchmarkParityReportApiUnadaptedTasksItem = {
+  [key: string]: unknown;
+};
+
+export type HarnessBenchmarkParityReportApiGraderSubstitutionsItem = {
+  [key: string]: unknown;
+};
+
 export interface HarnessBenchmarkParityReportApi {
   /** @minLength 1 */
   benchmark_id: string;
@@ -46097,6 +46309,8 @@ export interface HarnessBenchmarkParityReportApi {
   llm_judged_checks: string[];
   determinism_note: string;
   non_deterministic_pinning: HarnessBenchmarkNonDeterministicPinningApi;
+  unadapted_tasks?: HarnessBenchmarkParityReportApiUnadaptedTasksItem[];
+  grader_substitutions?: HarnessBenchmarkParityReportApiGraderSubstitutionsItem[];
 }
 
 export interface HarnessBenchmarkJobFailureApi {
@@ -46126,6 +46340,22 @@ export interface HarnessBenchmarkLockedReleaseRefApi {
   environment_id: string;
   /** @minLength 1 */
   locked_at: string;
+}
+
+export interface HarnessBenchmarkUnadaptedTaskApi {
+  /** @minLength 1 */
+  task: string;
+  /** @minLength 1 */
+  reason: string;
+}
+
+export interface HarnessBenchmarkGraderSubstitutionApi {
+  /** @minLength 1 */
+  original: string;
+  /** @minLength 1 */
+  used: string;
+  /** @minLength 1 */
+  reason: string;
 }
 
 export interface HarnessBenchmarkImportApi {
@@ -46196,6 +46426,8 @@ export interface HarnessBenchmarkImportApi {
   created_at: string;
   source_mode?: string;
   world_runtime?: string;
+  unadapted_tasks?: HarnessBenchmarkUnadaptedTaskApi[];
+  grader_substitutions?: HarnessBenchmarkGraderSubstitutionApi[];
 }
 
 export type HarnessBenchmarkImportForbiddenApiType =
@@ -48581,12 +48813,15 @@ export interface HarnessActorApi {
   max_lines: number;
   /** Scenarios that include the actor. */
   scenarios: number;
+  /** The keys of the scenarios that include the actor; `scenarios` counts them. */
+  scenario_names: string[];
   /** The decision taken on the actor in the draft's change review; null when none holds. */
   review_decision?: HarnessActorApiReviewDecision;
   /** Scenarios that bring the actor in by their own trigger, with when it comes in there. */
   arrival_overrides: HarnessActorArrivalOverrideApi[];
   provenance: HarnessActorProvenanceApi;
   removable: boolean;
+  /** Why the actor cannot be removed. When it is in any scenario, the first reason says so. */
   removal_blocked_by: string[];
   locked_fields: HarnessActorLockedFieldApi[];
   reaches: string[];
@@ -75575,11 +75810,191 @@ export interface ObserveFilterValueCountsResponseApi {
   result: ObserveFilterValueCountsResultApi;
 }
 
-export interface OmegaDeploymentObserveRequestApi {
+export type OmegaAgentCurveWindowApiTimezone =
+  (typeof OmegaAgentCurveWindowApiTimezone)[keyof typeof OmegaAgentCurveWindowApiTimezone];
+
+export const OmegaAgentCurveWindowApiTimezone = {
+  UTC: "UTC",
+} as const;
+
+export interface OmegaAgentCurveWindowApi {
+  startDate: string;
+  endDate: string;
+  timezone: OmegaAgentCurveWindowApiTimezone;
+}
+
+export type OmegaAgentCurveMetricApiReason =
+  (typeof OmegaAgentCurveMetricApiReason)[keyof typeof OmegaAgentCurveMetricApiReason];
+
+export const OmegaAgentCurveMetricApiReason = {
+  no_runs: "no_runs",
+  no_priced_runs: "no_priced_runs",
+  no_model_calls: "no_model_calls",
+  charged_nothing: "charged_nothing",
+  no_completed_runs: "no_completed_runs",
+  under_one_millisecond: "under_one_millisecond",
+  too_few_runs: "too_few_runs",
+  no_previous_version: "no_previous_version",
+} as const;
+
+export interface OmegaAgentCurveMetricApi {
+  value: number;
+  /** @minimum 0 */
+  n: number;
+  reason: OmegaAgentCurveMetricApiReason;
+}
+
+export interface OmegaAgentCurveSummaryApi {
+  /** @minimum 0 */
+  n: number;
+  /** @minimum 0 */
+  completed: number;
+  /** @minimum 0 */
+  failed: number;
+  /** @minimum 0 */
+  unfinished: number;
+  /** @minimum 0 */
+  pricedRuns: number;
+  /** @minimum 0 */
+  unpricedRuns: number;
+  /** @minimum 0 */
+  approvalWaitExcludedMs: number;
+  outcomeSuccessRate: OmegaAgentCurveMetricApi;
+  totalCostUsd: OmegaAgentCurveMetricApi;
+  costPerRunUsd: OmegaAgentCurveMetricApi;
+  costPer1kRunsUsd: OmegaAgentCurveMetricApi;
+  p50LatencyMs: OmegaAgentCurveMetricApi;
+  p95LatencyMs: OmegaAgentCurveMetricApi;
+}
+
+export interface OmegaAgentCurveVersionApi {
+  /** @minimum 0 */
+  n: number;
+  /** @minimum 0 */
+  completed: number;
+  /** @minimum 0 */
+  failed: number;
+  /** @minimum 0 */
+  unfinished: number;
+  /** @minimum 0 */
+  pricedRuns: number;
+  /** @minimum 0 */
+  unpricedRuns: number;
+  /** @minimum 0 */
+  approvalWaitExcludedMs: number;
+  outcomeSuccessRate: OmegaAgentCurveMetricApi;
+  totalCostUsd: OmegaAgentCurveMetricApi;
+  costPerRunUsd: OmegaAgentCurveMetricApi;
+  costPer1kRunsUsd: OmegaAgentCurveMetricApi;
+  p50LatencyMs: OmegaAgentCurveMetricApi;
+  p95LatencyMs: OmegaAgentCurveMetricApi;
+  version: number;
+  firstDay: string;
+  lastDay: string;
+}
+
+export interface OmegaAgentCurvePointApi {
+  /** @minimum 0 */
+  n: number;
+  /** @minimum 0 */
+  completed: number;
+  /** @minimum 0 */
+  failed: number;
+  /** @minimum 0 */
+  unfinished: number;
+  /** @minimum 0 */
+  pricedRuns: number;
+  /** @minimum 0 */
+  unpricedRuns: number;
+  /** @minimum 0 */
+  approvalWaitExcludedMs: number;
+  outcomeSuccessRate: OmegaAgentCurveMetricApi;
+  totalCostUsd: OmegaAgentCurveMetricApi;
+  costPerRunUsd: OmegaAgentCurveMetricApi;
+  costPer1kRunsUsd: OmegaAgentCurveMetricApi;
+  p50LatencyMs: OmegaAgentCurveMetricApi;
+  p95LatencyMs: OmegaAgentCurveMetricApi;
+  day: string;
+  version: number;
+}
+
+export type OmegaAgentCurveTileApiReason =
+  (typeof OmegaAgentCurveTileApiReason)[keyof typeof OmegaAgentCurveTileApiReason];
+
+export const OmegaAgentCurveTileApiReason = {
+  no_runs: "no_runs",
+  no_priced_runs: "no_priced_runs",
+  no_model_calls: "no_model_calls",
+  charged_nothing: "charged_nothing",
+  no_completed_runs: "no_completed_runs",
+  under_one_millisecond: "under_one_millisecond",
+  too_few_runs: "too_few_runs",
+  no_previous_version: "no_previous_version",
+} as const;
+
+export type OmegaAgentCurveTileApiDeltaReason =
+  (typeof OmegaAgentCurveTileApiDeltaReason)[keyof typeof OmegaAgentCurveTileApiDeltaReason];
+
+export const OmegaAgentCurveTileApiDeltaReason = {
+  no_runs: "no_runs",
+  no_priced_runs: "no_priced_runs",
+  no_model_calls: "no_model_calls",
+  charged_nothing: "charged_nothing",
+  no_completed_runs: "no_completed_runs",
+  under_one_millisecond: "under_one_millisecond",
+  too_few_runs: "too_few_runs",
+  no_previous_version: "no_previous_version",
+} as const;
+
+export interface OmegaAgentCurveTileApi {
+  value: number;
+  /** @minimum 0 */
+  n: number;
+  reason: OmegaAgentCurveTileApiReason;
+  previousValue: number;
+  /** @minimum 0 */
+  previousN: number;
+  delta: number;
+  deltaReason: OmegaAgentCurveTileApiDeltaReason;
+}
+
+export interface OmegaAgentCurveTilesApi {
+  costPer1kRunsUsd: OmegaAgentCurveTileApi;
+  p50LatencyMs: OmegaAgentCurveTileApi;
+  outcomeSuccessRate: OmegaAgentCurveTileApi;
+}
+
+export interface OmegaAgentCurveOverviewApi {
+  version: number;
+  previousVersion: number;
+  tiles: OmegaAgentCurveTilesApi;
+}
+
+export interface OmegaAgentCurvesResultApi {
   /**
    * @minLength 1
-   * @maxLength 40
-   * @pattern ^[a-z][a-z0-9-]{0,39}$
+   * @maxLength 255
+   */
+  agentId: string;
+  projectId: string;
+  window: OmegaAgentCurveWindowApi;
+  /** @minimum 1 */
+  minimumN: number;
+  totals: OmegaAgentCurveSummaryApi;
+  versions: OmegaAgentCurveVersionApi[];
+  points: OmegaAgentCurvePointApi[];
+  overview: OmegaAgentCurveOverviewApi;
+}
+
+export interface OmegaAgentCurvesResponseApi {
+  status?: boolean;
+  result: OmegaAgentCurvesResultApi;
+}
+
+export interface OmegaAgentObserveRequestApi {
+  /**
+   * @minLength 1
+   * @maxLength 200
    */
   name: string;
 }
@@ -75626,6 +76041,72 @@ export interface OmegaDeploymentObserveAlertsDeferredApi {
   /** @minimum 0 */
   currentUsage: number;
   upgradeCta: OmegaDeploymentObserveUpgradeCtaApi;
+}
+
+export type OmegaAgentObserveMistakesApiStatus =
+  (typeof OmegaAgentObserveMistakesApiStatus)[keyof typeof OmegaAgentObserveMistakesApiStatus];
+
+export const OmegaAgentObserveMistakesApiStatus = {
+  on: "on",
+  off: "off",
+} as const;
+
+export type OmegaAgentObserveMistakesApiReason =
+  (typeof OmegaAgentObserveMistakesApiReason)[keyof typeof OmegaAgentObserveMistakesApiReason];
+
+export const OmegaAgentObserveMistakesApiReason = {
+  not_on_plan: "not_on_plan",
+  turned_off: "turned_off",
+} as const;
+
+export interface OmegaAgentObserveMistakesApi {
+  status: OmegaAgentObserveMistakesApiStatus;
+  samplingRate: number;
+  reason: OmegaAgentObserveMistakesApiReason;
+  /** @minLength 1 */
+  reasonCode: string;
+  /** @minLength 1 */
+  message: string;
+}
+
+export interface OmegaAgentObserveResultApi {
+  projectId: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  projectName: string;
+  /**
+   * @minLength 1
+   * @maxLength 200
+   */
+  agentName: string;
+  alerts: OmegaDeploymentObserveAlertApi[];
+  alertsDeferred: OmegaDeploymentObserveAlertsDeferredApi;
+  mistakes: OmegaAgentObserveMistakesApi;
+}
+
+export interface OmegaAgentObserveResponseApi {
+  status?: boolean;
+  result: OmegaAgentObserveResultApi;
+}
+
+export interface OmegaAgentObserveUnlinkResultApi {
+  unlinked: boolean;
+}
+
+export interface OmegaAgentObserveUnlinkResponseApi {
+  status?: boolean;
+  result: OmegaAgentObserveUnlinkResultApi;
+}
+
+export interface OmegaDeploymentObserveRequestApi {
+  /**
+   * @minLength 1
+   * @maxLength 40
+   * @pattern ^[a-z][a-z0-9-]{0,39}$
+   */
+  name: string;
 }
 
 export interface OmegaDeploymentObserveResultApi {
@@ -76318,6 +76799,1411 @@ export interface TracerRunSummaryResponseApi {
   result: TracerRunSummaryApi;
 }
 
+export interface TraceUiDeleteRequestApi {
+  /**
+   * Ids of the project's traces to delete (1 to 1000 distinct ids; a repeated id counts once).
+   * @minItems 1
+   */
+  trace_ids: string[];
+  /**
+   * The number of distinct trace ids the person confirmed. The request is refused unless it equals the number of distinct ids sent.
+   * @minimum 1
+   */
+  confirm_count: number;
+}
+
+export interface TraceUiDeleteResponseApi {
+  /** Traces deleted by this call. */
+  deleted_count: number;
+  /** Trace ids deleted by this call. */
+  deleted: string[];
+  /** Requested ids that are not live traces of the project (absent, already deleted or in another project). */
+  not_found: string[];
+  /** Only on a 207: ids whose ClickHouse tombstones could not be written; retry with just these ids. Ids in `deleted` are done. */
+  failed?: string[];
+}
+
+export interface PublicModelPriceEntryApi {
+  id: string;
+  effective_from: string;
+  input_price_per_million: number;
+  output_price_per_million: number;
+  cache_read_price_per_million: number;
+  cache_write_price_per_million: number;
+  reasoning_price_per_million: number;
+  created_at: string;
+}
+
+export interface PublicModelPriceApi {
+  id: string;
+  /** @minLength 1 */
+  model_name: string;
+  match_pattern: string;
+  match_priority: number;
+  /** @minLength 1 */
+  provider: string;
+  input_price_per_million: number;
+  output_price_per_million: number;
+  cache_read_price_per_million: number;
+  cache_write_price_per_million: number;
+  reasoning_price_per_million: number;
+  effective_from: string;
+  created_at: string;
+  history: PublicModelPriceEntryApi[];
+}
+
+export interface PublicModelPriceListResponseApi {
+  data: PublicModelPriceApi[];
+}
+
+export interface PublicModelPriceWriteApi {
+  /**
+   * The custom model's name, matched exactly.
+   * @minLength 1
+   */
+  model_name: string;
+  input_price_per_million: number;
+  output_price_per_million: number;
+  cache_read_price_per_million?: number;
+  cache_write_price_per_million?: number;
+  reasoning_price_per_million?: number;
+  /** Defaults to now. A price dated more than a few minutes in the past is refused unless late_spans_only is true. */
+  effective_from?: string;
+  late_spans_only?: boolean;
+}
+
+export interface PublicModelPriceEntryResponseApi {
+  data: PublicModelPriceEntryApi;
+}
+
+export interface PublicModelPriceResponseApi {
+  data: PublicModelPriceApi;
+}
+
+export interface PublicProjectApi {
+  /** Project id, as used in the project routes. */
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  /**
+   * Project type: observe or experiment.
+   * @minLength 1
+   */
+  trace_type: string;
+  /** When the project was created (UTC). */
+  created_at: string;
+}
+
+export interface PublicProjectListResponseApi {
+  /**
+   * Pass as cursor= to fetch the next page.
+   * @minLength 1
+   */
+  next_cursor: string;
+  has_more: boolean;
+  data: PublicProjectApi[];
+}
+
+export type PublicAnnotationQueueApiStatus =
+  (typeof PublicAnnotationQueueApiStatus)[keyof typeof PublicAnnotationQueueApiStatus];
+
+export const PublicAnnotationQueueApiStatus = {
+  draft: "draft",
+  active: "active",
+  paused: "paused",
+  completed: "completed",
+} as const;
+
+export interface PublicQueueItemCountsApi {
+  pending: number;
+  in_progress: number;
+  completed: number;
+  skipped: number;
+}
+
+export interface PublicAnnotationQueueApi {
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  description: string;
+  status: PublicAnnotationQueueApiStatus;
+  item_counts: PublicQueueItemCountsApi;
+  created_at: string;
+}
+
+export interface PublicAnnotationQueueListResponseApi {
+  /**
+   * Pass as cursor= to fetch the next page.
+   * @minLength 1
+   */
+  next_cursor: string;
+  has_more: boolean;
+  data: PublicAnnotationQueueApi[];
+}
+
+export type PublicQueueItemApiObjectType =
+  (typeof PublicQueueItemApiObjectType)[keyof typeof PublicQueueItemApiObjectType];
+
+export const PublicQueueItemApiObjectType = {
+  trace: "trace",
+  span: "span",
+  session: "session",
+} as const;
+
+export type PublicQueueItemApiStatus =
+  (typeof PublicQueueItemApiStatus)[keyof typeof PublicQueueItemApiStatus];
+
+export const PublicQueueItemApiStatus = {
+  pending: "pending",
+  in_progress: "in_progress",
+  completed: "completed",
+  skipped: "skipped",
+} as const;
+
+export interface PublicQueueItemApi {
+  /** @minLength 1 */
+  id: string;
+  object_type: PublicQueueItemApiObjectType;
+  /** @minLength 1 */
+  object_id: string;
+  status: PublicQueueItemApiStatus;
+  created_at: string;
+}
+
+export interface PublicQueueItemListResponseApi {
+  /**
+   * Pass as cursor= to fetch the next page.
+   * @minLength 1
+   */
+  next_cursor: string;
+  has_more: boolean;
+  data: PublicQueueItemApi[];
+}
+
+export type PublicQueueItemRefApiObjectType =
+  (typeof PublicQueueItemRefApiObjectType)[keyof typeof PublicQueueItemRefApiObjectType];
+
+export const PublicQueueItemRefApiObjectType = {
+  trace: "trace",
+  span: "span",
+  session: "session",
+} as const;
+
+export interface PublicQueueItemRefApi {
+  object_type: PublicQueueItemRefApiObjectType;
+  /**
+   * A trace or session UUID, or a span id.
+   * @minLength 1
+   * @maxLength 255
+   */
+  object_id: string;
+}
+
+export interface PublicQueueItemsAddRequestApi {
+  /**
+   * Objects of the project to queue (1 to 500, or the deployment's lower add limit).
+   * @minItems 1
+   * @maxItems 500
+   */
+  items: PublicQueueItemRefApi[];
+}
+
+export type PublicQueueItemUnavailableApiObjectType =
+  (typeof PublicQueueItemUnavailableApiObjectType)[keyof typeof PublicQueueItemUnavailableApiObjectType];
+
+export const PublicQueueItemUnavailableApiObjectType = {
+  trace: "trace",
+  span: "span",
+  session: "session",
+} as const;
+
+/**
+ * Objects that exist but cannot be queued yet, and why.
+ */
+export interface PublicQueueItemUnavailableApi {
+  object_type: PublicQueueItemUnavailableApiObjectType;
+  /** @minLength 1 */
+  object_id: string;
+  /** @minLength 1 */
+  reason: string;
+}
+
+export interface PublicQueueItemsAddResponseApi {
+  /** Items newly queued. */
+  added: number;
+  /** Objects already in the queue. */
+  unchanged: number;
+  /** Objects that are not in this project; none of them was added. */
+  not_found: PublicQueueItemRefApi[];
+  /** Objects that exist but cannot be queued yet, and why. */
+  unavailable: PublicQueueItemUnavailableApi[];
+}
+
+export interface PublicQueueItemCompleteRequestApi {
+  [key: string]: unknown;
+}
+
+export type PublicQueueItemCompleteResponseApiStatus =
+  (typeof PublicQueueItemCompleteResponseApiStatus)[keyof typeof PublicQueueItemCompleteResponseApiStatus];
+
+export const PublicQueueItemCompleteResponseApiStatus = {
+  pending: "pending",
+  in_progress: "in_progress",
+  completed: "completed",
+  skipped: "skipped",
+} as const;
+
+export interface PublicQueueItemCompleteResponseApi {
+  /** @minLength 1 */
+  id: string;
+  status: PublicQueueItemCompleteResponseApiStatus;
+  /** @minLength 1 */
+  review_status: string;
+}
+
+/**
+ * Where matching items go. A webhook's URL and signing secret are never returned.
+ */
+export type PublicAutomationRuleApiDestination =
+  (typeof PublicAutomationRuleApiDestination)[keyof typeof PublicAutomationRuleApiDestination];
+
+export const PublicAutomationRuleApiDestination = {
+  queue: "queue",
+  dataset: "dataset",
+  webhook: "webhook",
+  add_tags: "add_tags",
+} as const;
+
+/**
+ * The rule's filter and source scope, as the app stores it.
+ */
+export type PublicAutomationRuleApiConditions = { [key: string]: unknown };
+
+/**
+ * For a dataset rule, which dataset column takes the span's input or output; empty otherwise.
+ */
+export type PublicAutomationRuleApiColumnSpanMapping = {
+  [key: string]: unknown;
+};
+
+export interface PublicAutomationRuleApi {
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  /** Where matching items go. A webhook's URL and signing secret are never returned. */
+  destination: PublicAutomationRuleApiDestination;
+  /** The annotation queue, for a queue rule. */
+  queue_id: string;
+  /** The dataset, for a dataset rule. */
+  dataset_id: string;
+  /** The rule's filter and source scope, as the app stores it. */
+  conditions: PublicAutomationRuleApiConditions;
+  /** Share of matching items routed, in percent (0-100). */
+  sampling_rate: number;
+  /**
+   * trace or observation_span.
+   * @minLength 1
+   */
+  source_type: string;
+  enabled: boolean;
+  /**
+   * How often the rule runs (manual, hourly, daily, ...).
+   * @minLength 1
+   */
+  trigger_frequency: string;
+  /** For a dataset rule, which dataset column takes the span's input or output; empty otherwise. */
+  column_span_mapping: PublicAutomationRuleApiColumnSpanMapping;
+  created_at: string;
+}
+
+export interface PublicAutomationRuleListResponseApi {
+  data: PublicAutomationRuleApi[];
+  /** @minLength 1 */
+  next_cursor: string;
+  has_more: boolean;
+}
+
+export interface PublicAutomationRuleResponseApi {
+  data: PublicAutomationRuleApi;
+}
+
+export interface PublicAutomationRuleDisableRequestApi {
+  [key: string]: unknown;
+}
+
+export interface PublicAutomationRuleEnableRequestApi {
+  [key: string]: unknown;
+}
+
+/**
+ * What the comment is on; the matching id field is set.
+ */
+export type PublicCommentApiTargetType =
+  (typeof PublicCommentApiTargetType)[keyof typeof PublicCommentApiTargetType];
+
+export const PublicCommentApiTargetType = {
+  span: "span",
+  trace: "trace",
+  session: "session",
+} as const;
+
+export interface PublicCommentUserApi {
+  id: string;
+  name?: string;
+}
+
+export interface PublicCommentApi {
+  /** Comment id. */
+  id: string;
+  /** What the comment is on; the matching id field is set. */
+  target_type: PublicCommentApiTargetType;
+  /** Trace the comment is on, if any. */
+  trace_id?: string;
+  /** Span (run) the comment is on, if any. */
+  span_id?: string;
+  /** Thread (session) the comment is on, if any. */
+  session_id?: string;
+  /**
+   * The comment (Markdown).
+   * @minLength 1
+   */
+  body: string;
+  author: PublicCommentUserApi;
+  mentioned_users: PublicCommentUserApi[];
+  /** When the comment was made (UTC). */
+  created_at: string;
+}
+
+export interface PublicCommentListResponseApi {
+  /**
+   * Pass as cursor= to fetch the next page.
+   * @minLength 1
+   */
+  next_cursor: string;
+  has_more: boolean;
+  data: PublicCommentApi[];
+}
+
+export interface PublicCommentCreateRequestApi {
+  /** Comment on this trace. */
+  trace_id?: string;
+  /**
+   * Comment on this span (run).
+   * @minLength 1
+   * @maxLength 255
+   */
+  span_id?: string;
+  /** Comment on this thread (session). */
+  session_id?: string;
+  /**
+   * The comment (Markdown), up to 10000 characters.
+   * @minLength 1
+   * @maxLength 10000
+   */
+  body: string;
+  /**
+   * Ids of people to mention and notify by email (at most 50); each must be able to open the project's workspace.
+   * @maxItems 50
+   */
+  mentioned_user_ids?: string[];
+}
+
+export interface PublicCommentResponseApi {
+  data: PublicCommentApi;
+}
+
+export interface PublicDatasetItemMappingApi {
+  /**
+   * Name of an existing column of the dataset.
+   * @minLength 1
+   * @maxLength 255
+   */
+  col_name: string;
+  /**
+   * Span field copied into the column, such as `input` or `output`. Omitted, the column name is the field.
+   * @minLength 1
+   * @maxLength 255
+   */
+  span_field?: string;
+}
+
+export interface PublicDatasetItemsRequestApi {
+  /**
+   * Ids of the project's traces (1 to 1000); each adds a row from its root span. Send this or `span_ids`, not both.
+   * @minItems 1
+   * @maxItems 1000
+   */
+  trace_ids?: string[];
+  /**
+   * Ids of the project's spans (1 to 1000); each adds a row. Send this or `trace_ids`, not both.
+   * @minItems 1
+   * @maxItems 1000
+   */
+  span_ids?: string[];
+  /**
+   * Which span field fills which existing column. Omitted, every column named after a span field (such as `input`) takes that field and the other columns are left blank.
+   * @minItems 1
+   * @maxItems 200
+   */
+  mapping?: PublicDatasetItemMappingApi[];
+}
+
+export interface PublicDatasetItemsResponseApi {
+  /** Requested ids that this call added to the dataset. */
+  added: string[];
+  /** Requested ids that already have an import receipt in this dataset (from this route or a bounded import); no second row is made. */
+  unchanged: string[];
+  /** Requested ids that are not traces or spans of the project. */
+  not_found: string[];
+  /** Only on a 207: requested ids not added because a later part of the request could not be written; retry with just these ids. Ids in `added` are done. */
+  failed?: string[];
+}
+
+/**
+ * Attributes the sample is stratified by (keys only).
+ */
+export interface PublicEvalTaskSamplingAttributeApi {
+  /**
+   * span, resource or metadata.
+   * @minLength 1
+   */
+  source: string;
+  /**
+   * The attribute key.
+   * @minLength 1
+   */
+  key: string;
+}
+
+/**
+ * A summary of the task's sampling policy, null when it has none. Stratum names, filter values, panels and cell quotas are never returned.
+ */
+export interface PublicEvalTaskSamplingPolicyApi {
+  /**
+   * closed (a fixed past window) or live; null if unrecognised.
+   * @minLength 1
+   */
+  mode: string;
+  /**
+   * What one sample is: span, trace, session, user or attribute; null if unrecognised.
+   * @minLength 1
+   */
+  sampling_unit: string;
+  /** Percentage (0-100) sampled outside every stratum; null when the default stratum uses a target count instead. */
+  default_rate: number;
+  /** Attributes the sample is stratified by (keys only). */
+  group_by: PublicEvalTaskSamplingAttributeApi[];
+  /** Number of named strata. Their names and filters are not shown. */
+  strata_count: number;
+}
+
+export interface PublicEvalTaskSamplingApi {
+  sampling_rate: number;
+  sampling_policy: PublicEvalTaskSamplingPolicyApi;
+}
+
+export interface PublicEvalTaskApi {
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  status: string;
+  /** @minLength 1 */
+  run_type: string;
+  sampling: PublicEvalTaskSamplingApi;
+  /**
+   * The weekly cap in USD; null when there is none.
+   * @minLength 1
+   */
+  weekly_spend_limit_usd: string;
+  /**
+   * Evaluator USD recorded since Monday 00:00 UTC, the figure the spend gate uses; null when any charge of the week is unknown.
+   * @minLength 1
+   */
+  spend_this_week_usd: string;
+  /** True when the spend gate would stop the task now. */
+  spend_limit_reached: boolean;
+  has_run_condition: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PublicEvalTaskListResponseApi {
+  data: PublicEvalTaskApi[];
+  /** @minLength 1 */
+  next_cursor: string;
+  has_more: boolean;
+}
+
+/**
+ * Which rows the task evaluates, in the app's eval task filter format. The task is always limited to this project.
+ */
+export type PublicEvalTaskCreateRequestApiFilters = { [key: string]: unknown };
+
+/**
+ * continuous evaluates new rows as they arrive; historical evaluates past rows and needs a row limit, which this route does not take.
+ */
+export type PublicEvalTaskCreateRequestApiRunType =
+  (typeof PublicEvalTaskCreateRequestApiRunType)[keyof typeof PublicEvalTaskCreateRequestApiRunType];
+
+export const PublicEvalTaskCreateRequestApiRunType = {
+  continuous: "continuous",
+  historical: "historical",
+} as const;
+
+export interface PublicEvalTaskCreateRequestApi {
+  /**
+   * The task's name, 1-255 characters.
+   * @minLength 1
+   */
+  name: string;
+  /** Eval configs of this project to run; at least one. */
+  eval_config_ids: string[];
+  /** Which rows the task evaluates, in the app's eval task filter format. The task is always limited to this project. */
+  filters?: PublicEvalTaskCreateRequestApiFilters;
+  /** Percentage (1-100) of matching rows evaluated. */
+  sampling_rate: number;
+  /** continuous evaluates new rows as they arrive; historical evaluates past rows and needs a row limit, which this route does not take. */
+  run_type: PublicEvalTaskCreateRequestApiRunType;
+  /** Soft weekly spend limit in USD; null or absent means no limit. Resets Monday 00:00 UTC. */
+  weekly_spend_limit_usd?: string;
+}
+
+export interface PublicEvalTaskTransitionResponseApi {
+  /** @minLength 1 */
+  message: string;
+  task: PublicEvalTaskApi;
+}
+
+export interface PublicExportDestinationApi {
+  /** @minLength 1 */
+  provider: string;
+  /** @minLength 1 */
+  bucket: string;
+  /** @minLength 1 */
+  prefix: string;
+}
+
+export interface PublicExportScheduleApi {
+  id: string;
+  /** @minLength 1 */
+  row_type: string;
+  /** @minLength 1 */
+  format: string;
+  /** @minLength 1 */
+  compression: string;
+  /** @minLength 1 */
+  cadence: string;
+  enabled: boolean;
+  destination: PublicExportDestinationApi;
+  last_run_at: string;
+  /** @minLength 1 */
+  last_status: string;
+  next_run_at: string;
+  created_at: string;
+}
+
+export interface PublicExportScheduleListApi {
+  results: PublicExportScheduleApi[];
+}
+
+export type PublicExportScheduleRunApiErrorClass =
+  (typeof PublicExportScheduleRunApiErrorClass)[keyof typeof PublicExportScheduleRunApiErrorClass];
+
+export const PublicExportScheduleRunApiErrorClass = {
+  timeout: "timeout",
+  queue_expired: "queue_expired",
+  failed: "failed",
+} as const;
+
+export interface PublicExportScheduleRunApi {
+  started_at: string;
+  finished_at: string;
+  /** @minLength 1 */
+  status: string;
+  row_count: number;
+  error_class: PublicExportScheduleRunApiErrorClass;
+}
+
+export interface PublicExportScheduleDetailApi {
+  id: string;
+  /** @minLength 1 */
+  row_type: string;
+  /** @minLength 1 */
+  format: string;
+  /** @minLength 1 */
+  compression: string;
+  /** @minLength 1 */
+  cadence: string;
+  enabled: boolean;
+  destination: PublicExportDestinationApi;
+  last_run_at: string;
+  /** @minLength 1 */
+  last_status: string;
+  next_run_at: string;
+  created_at: string;
+  runs: PublicExportScheduleRunApi[];
+}
+
+export interface PublicExportScheduleActionRequestApi {
+  [key: string]: unknown;
+}
+
+/**
+ * File format of the export.
+ */
+export type PublicExportRequestApiFormat =
+  (typeof PublicExportRequestApiFormat)[keyof typeof PublicExportRequestApiFormat];
+
+export const PublicExportRequestApiFormat = {
+  csv: "csv",
+  parquet: "parquet",
+} as const;
+
+/**
+ * Compression of the exported file: `gzip` wraps the whole file. A `parquet` export carries its own column compression, so it takes `none` only.
+ */
+export type PublicExportRequestApiCompression =
+  (typeof PublicExportRequestApiCompression)[keyof typeof PublicExportRequestApiCompression];
+
+export const PublicExportRequestApiCompression = {
+  none: "none",
+  gzip: "gzip",
+} as const;
+
+export interface PublicExportRequestApi {
+  /** Inclusive start of the window on the trace's start time, the start time of its root span (UTC). Required. */
+  from: string;
+  /** Exclusive end of the window on the root span's start time (UTC). Required. The window may span at most 31 days. */
+  to: string;
+  /** File format of the export. */
+  format?: PublicExportRequestApiFormat;
+  /**
+   * Columns to export, by the ids the Observe export offers; every column when left out or empty.
+   * @maxItems 1000
+   */
+  fields?: string[];
+  /** Compression of the exported file: `gzip` wraps the whole file. A `parquet` export carries its own column compression, so it takes `none` only. */
+  compression?: PublicExportRequestApiCompression;
+}
+
+export type PublicExportStartResponseApiStatus =
+  (typeof PublicExportStartResponseApiStatus)[keyof typeof PublicExportStartResponseApiStatus];
+
+export const PublicExportStartResponseApiStatus = {
+  queued: "queued",
+  running: "running",
+  completed: "completed",
+  failed: "failed",
+} as const;
+
+export interface PublicExportStartResponseApi {
+  /** Id of the export; poll it with this. */
+  id: string;
+  status: PublicExportStartResponseApiStatus;
+}
+
+export type PublicExportStatusApiStatus =
+  (typeof PublicExportStatusApiStatus)[keyof typeof PublicExportStatusApiStatus];
+
+export const PublicExportStatusApiStatus = {
+  queued: "queued",
+  running: "running",
+  completed: "completed",
+  failed: "failed",
+} as const;
+
+/**
+ * The compression the export was started with.
+ */
+export type PublicExportStatusApiCompression =
+  (typeof PublicExportStatusApiCompression)[keyof typeof PublicExportStatusApiCompression];
+
+export const PublicExportStatusApiCompression = {
+  none: "none",
+  gzip: "gzip",
+} as const;
+
+export interface PublicExportStatusApi {
+  id: string;
+  status: PublicExportStatusApiStatus;
+  /** When the export was started. */
+  created_at: string;
+  finished_at: string;
+  /** Rows written so far (final when completed). */
+  row_count: number;
+  /**
+   * Short-lived URL of the file; only when completed.
+   * @minLength 1
+   */
+  download_url: string;
+  /**
+   * A fixed message; when the export failed, or when it completed and its file is unavailable (start a new export).
+   * @minLength 1
+   */
+  error: string;
+  /** The columns the export was started with; empty means every column. */
+  fields: string[];
+  /** The compression the export was started with. */
+  compression: PublicExportStatusApiCompression;
+}
+
+export interface PublicMediaApi {
+  id: string;
+  /** @minLength 1 */
+  content_type: string;
+  size_bytes: number;
+  created_at: string;
+  /** @minLength 1 */
+  download_url: string;
+  expires_at: string;
+}
+
+export interface PublicMetricsPointApi {
+  /** UTC start of the bucket; null when interval is `none`. */
+  t: string;
+  /** Distinct traces with runs in this group and bucket. A trace can count in several buckets, so the points do not add up to the window's trace count. */
+  trace_count?: number;
+  span_count?: number;
+  /** Share of runs with status ERROR, 0 to 1. */
+  error_rate?: number;
+  total_cost?: number;
+  input_tokens?: number;
+  output_tokens?: number;
+  /** Median run latency in ms (exact rank, no interpolation). Group latency covers every run in the group, unlike metrics/daily, whose latency is the traces' root runs. */
+  p50_latency_ms?: number;
+  /** 95th percentile run latency in ms (exact rank), over every run in the group like p50_latency_ms. */
+  p95_latency_ms?: number;
+}
+
+export interface PublicMetricsSeriesApi {
+  /**
+   * Group value; null for runs without one.
+   * @minLength 1
+   */
+  group: string;
+  points: PublicMetricsPointApi[];
+}
+
+export interface PublicMetricsResponseApi {
+  data: PublicMetricsSeriesApi[];
+  /** True when more groups exist than limit. */
+  has_more: boolean;
+}
+
+/**
+ * Usage by model, highest cost first.
+ */
+export interface PublicDailyModelUsageApi {
+  /**
+   * Model name reported by the runs.
+   * @minLength 1
+   */
+  model: string;
+  /** Runs that used the model. */
+  count: number;
+  cost: number;
+  input_tokens: number;
+  output_tokens: number;
+}
+
+export interface PublicDailyMetricsApi {
+  /**
+   * UTC calendar day, YYYY-MM-DD.
+   * @minLength 1
+   */
+  date: string;
+  trace_count: number;
+  /** Runs (spans) of the matching traces, bucketed by their own start day. Filtered or not, the population is the same: runs of traces whose root run starts in the window (a run whose trace root is outside the window, or that has no root, is not counted). */
+  observation_count: number;
+  total_cost: number;
+  input_tokens: number;
+  output_tokens: number;
+  /** Median trace (root run) latency in ms. Percentiles are exact ranks without interpolation: the value at position floor(level * n) of the sorted latencies, so the median of [1000, 3000] is 3000. */
+  latency_p50: number;
+  /** 95th percentile trace latency in ms (exact rank, as latency_p50). */
+  latency_p95: number;
+  /** Usage by model, highest cost first. */
+  usage: PublicDailyModelUsageApi[];
+}
+
+export interface PublicDailyMetricsResponseApi {
+  data: PublicDailyMetricsApi[];
+  page: number;
+  limit: number;
+  /** Days in the whole window. */
+  total_days: number;
+  has_more: boolean;
+}
+
+export interface PublicMonitorThresholdApi {
+  /**
+   * greater_than or less_than.
+   * @minLength 1
+   */
+  operator: string;
+  /**
+   * static, percentage_change or anomaly_detection.
+   * @minLength 1
+   */
+  type: string;
+  critical: number;
+  warning: number;
+  /** How often the monitor is checked, in minutes. */
+  alert_frequency_minutes: number;
+  /**
+   * For an eval with choices or a categorical feedback label, the choice whose share is watched; null otherwise.
+   * @minLength 1
+   */
+  metric_value: string;
+}
+
+export type PublicMonitorApiChannelsItem =
+  (typeof PublicMonitorApiChannelsItem)[keyof typeof PublicMonitorApiChannelsItem];
+
+export const PublicMonitorApiChannelsItem = {
+  email: "email",
+  slack: "slack",
+  webhook: "webhook",
+  pagerduty: "pagerduty",
+  dynatrace: "dynatrace",
+} as const;
+
+export interface PublicMonitorApi {
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  metric_type: string;
+  /**
+   * Evaluation or label id, for monitors on one.
+   * @minLength 1
+   */
+  metric: string;
+  threshold: PublicMonitorThresholdApi;
+  /** True while the monitor is switched off: not checked, sends nothing. */
+  muted: boolean;
+  /** Kinds of delivery channel set up. Addresses, URLs and keys are never returned. */
+  channels: PublicMonitorApiChannelsItem[];
+  /** When the monitor last raised an alert (UTC). */
+  last_triggered_at: string;
+  created_at: string;
+}
+
+export interface PublicMonitorListResponseApi {
+  /**
+   * Pass as cursor= to fetch the next page.
+   * @minLength 1
+   */
+  next_cursor: string;
+  has_more: boolean;
+  data: PublicMonitorApi[];
+}
+
+export type PublicMonitorDetailApiChannelsItem =
+  (typeof PublicMonitorDetailApiChannelsItem)[keyof typeof PublicMonitorDetailApiChannelsItem];
+
+export const PublicMonitorDetailApiChannelsItem = {
+  email: "email",
+  slack: "slack",
+  webhook: "webhook",
+  pagerduty: "pagerduty",
+  dynatrace: "dynatrace",
+} as const;
+
+export type PublicMonitorEventApiSeverity =
+  (typeof PublicMonitorEventApiSeverity)[keyof typeof PublicMonitorEventApiSeverity];
+
+export const PublicMonitorEventApiSeverity = {
+  critical: "critical",
+  warning: "warning",
+} as const;
+
+/**
+ * The latest 20 alert events, newest first.
+ */
+export interface PublicMonitorEventApi {
+  id: string;
+  triggered_at: string;
+  resolved_at: string;
+  severity: PublicMonitorEventApiSeverity;
+  resolved: boolean;
+}
+
+export interface PublicMonitorDetailApi {
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  metric_type: string;
+  /**
+   * Evaluation or label id, for monitors on one.
+   * @minLength 1
+   */
+  metric: string;
+  threshold: PublicMonitorThresholdApi;
+  /** True while the monitor is switched off: not checked, sends nothing. */
+  muted: boolean;
+  /** Kinds of delivery channel set up. Addresses, URLs and keys are never returned. */
+  channels: PublicMonitorDetailApiChannelsItem[];
+  /** When the monitor last raised an alert (UTC). */
+  last_triggered_at: string;
+  created_at: string;
+  /** The latest 20 alert events, newest first. */
+  events: PublicMonitorEventApi[];
+}
+
+export interface PublicMonitorDetailResponseApi {
+  data: PublicMonitorDetailApi;
+}
+
+export interface PublicMonitorMuteRequestApi {
+  [key: string]: unknown;
+}
+
+export interface PublicMonitorResponseApi {
+  data: PublicMonitorApi;
+}
+
+export interface PublicMonitorUnmuteRequestApi {
+  [key: string]: unknown;
+}
+
+/**
+ * Any valid JSON value.
+ */
+export type PublicRunApiTagsItem = { [key: string]: unknown };
+
+/**
+ * Any valid JSON value.
+ */
+export type PublicRunApiInputs = { [key: string]: unknown };
+
+/**
+ * Any valid JSON value.
+ */
+export type PublicRunApiOutputs = { [key: string]: unknown };
+
+/**
+ * Span attributes.
+ */
+export type PublicRunApiAttributes = {
+  [key: string]: { [key: string]: unknown };
+};
+
+export interface PublicRunApi {
+  /** Thread (session) id, when the run has one. */
+  session_id?: string;
+  project_id?: string;
+  name?: string;
+  /** Observation type, for example llm, chain, tool. */
+  run_type?: string;
+  status?: string;
+  status_message?: string;
+  error?: boolean;
+  /**
+   * ISO-8601 UTC timestamp.
+   * @minLength 1
+   */
+  start_time?: string;
+  /**
+   * ISO-8601 UTC timestamp.
+   * @minLength 1
+   */
+  end_time?: string;
+  latency_ms?: number;
+  model?: string;
+  provider?: string;
+  prompt_tokens?: number;
+  completion_tokens?: number;
+  total_tokens?: number;
+  cost?: number;
+  tags?: PublicRunApiTagsItem[];
+  /** Any valid JSON value. */
+  inputs?: PublicRunApiInputs;
+  /** Any valid JSON value. */
+  outputs?: PublicRunApiOutputs;
+  /**
+   * Span id.
+   * @minLength 1
+   */
+  id: string;
+  trace_id?: string;
+  parent_run_id?: string;
+  /** Span attributes. */
+  attributes?: PublicRunApiAttributes;
+}
+
+export interface PublicRunListResponseApi {
+  /**
+   * Pass as cursor= to fetch the next page.
+   * @minLength 1
+   */
+  next_cursor: string;
+  has_more: boolean;
+  data: PublicRunApi[];
+}
+
+export interface PublicRunDetailResponseApi {
+  data: PublicRunApi;
+}
+
+/**
+ * The label's type, which sets the shape of value.
+ */
+export type PublicScoreApiDataType =
+  (typeof PublicScoreApiDataType)[keyof typeof PublicScoreApiDataType];
+
+export const PublicScoreApiDataType = {
+  text: "text",
+  numeric: "numeric",
+  categorical: "categorical",
+  star: "star",
+  thumbs_up_down: "thumbs_up_down",
+} as const;
+
+export type PublicScoreApiSource =
+  (typeof PublicScoreApiSource)[keyof typeof PublicScoreApiSource];
+
+export const PublicScoreApiSource = {
+  human: "human",
+  api: "api",
+  auto: "auto",
+  imported: "imported",
+} as const;
+
+/**
+ * Any valid JSON value.
+ */
+export type PublicScoreApiValue = { [key: string]: unknown };
+
+export interface PublicScoreApi {
+  /**
+   * Score id.
+   * @minLength 1
+   */
+  id: string;
+  /** Name of the score's label. */
+  name?: string;
+  /** Id of the score's label. */
+  label_id: string;
+  /** The label's type, which sets the shape of value. */
+  data_type: PublicScoreApiDataType;
+  /** Any valid JSON value. */
+  value: PublicScoreApiValue;
+  source: PublicScoreApiSource;
+  /** Trace the score was given on, if any. */
+  trace_id?: string;
+  /** Span (run) the score was given on, if any. */
+  span_id?: string;
+  /** Thread (session) the score was given on, if any. */
+  session_id?: string;
+  /** The note left with the score. */
+  comment?: string;
+  /**
+   * ISO-8601 UTC timestamp.
+   * @minLength 1
+   */
+  created_at?: string;
+  /** When the score was last changed (UTC). */
+  updated_at: string;
+  /** True when the score was deleted (listed only with window_on=updated_at); its value and comment are then null. */
+  deleted: boolean;
+}
+
+export interface PublicScoreListResponseApi {
+  /**
+   * Pass as cursor= to fetch the next page.
+   * @minLength 1
+   */
+  next_cursor: string;
+  has_more: boolean;
+  data: PublicScoreApi[];
+}
+
+export interface PublicThreadApi {
+  /**
+   * Thread (session) id.
+   * @minLength 1
+   */
+  id: string;
+  /** The session id the application reported. */
+  name?: string;
+  project_id?: string;
+  /**
+   * ISO-8601 UTC timestamp.
+   * @minLength 1
+   */
+  start_time?: string;
+  /**
+   * ISO-8601 UTC timestamp.
+   * @minLength 1
+   */
+  end_time?: string;
+  latency_ms?: number;
+  trace_count?: number;
+  run_count?: number;
+  error_count?: number;
+  prompt_tokens?: number;
+  completion_tokens?: number;
+  total_tokens?: number;
+  cost?: number;
+}
+
+export interface PublicThreadListResponseApi {
+  /**
+   * Pass as cursor= to fetch the next page.
+   * @minLength 1
+   */
+  next_cursor: string;
+  has_more: boolean;
+  data: PublicThreadApi[];
+}
+
+export interface PublicThreadDetailResponseApi {
+  data: PublicThreadApi;
+}
+
+export interface PublicSessionDeleteRequestApi {
+  /** Must be true. Deleting a whole session cannot be undone, so the call is refused unless it says so. */
+  confirm: boolean;
+}
+
+export interface PublicSessionDeleteResponseApi {
+  /** Number of the session's traces deleted by this call. */
+  deleted: number;
+  /** Trace ids whose ClickHouse tombstones could not be written; they are still live. Retry the call to delete them. */
+  failed: string[];
+}
+
+/**
+ * Any valid JSON value.
+ */
+export type PublicTraceApiTagsItem = { [key: string]: unknown };
+
+/**
+ * Any valid JSON value.
+ */
+export type PublicTraceApiInputs = { [key: string]: unknown };
+
+/**
+ * Any valid JSON value.
+ */
+export type PublicTraceApiOutputs = { [key: string]: unknown };
+
+export interface PublicTraceApi {
+  /** Thread (session) id, when the run has one. */
+  session_id?: string;
+  project_id?: string;
+  name?: string;
+  /** Observation type, for example llm, chain, tool. */
+  run_type?: string;
+  status?: string;
+  status_message?: string;
+  error?: boolean;
+  /**
+   * ISO-8601 UTC timestamp.
+   * @minLength 1
+   */
+  start_time?: string;
+  /**
+   * ISO-8601 UTC timestamp.
+   * @minLength 1
+   */
+  end_time?: string;
+  latency_ms?: number;
+  model?: string;
+  provider?: string;
+  prompt_tokens?: number;
+  completion_tokens?: number;
+  total_tokens?: number;
+  cost?: number;
+  tags?: PublicTraceApiTagsItem[];
+  /** Any valid JSON value. */
+  inputs?: PublicTraceApiInputs;
+  /** Any valid JSON value. */
+  outputs?: PublicTraceApiOutputs;
+  /**
+   * Trace id.
+   * @minLength 1
+   */
+  id: string;
+  root_run_id?: string;
+}
+
+export interface PublicTraceListResponseApi {
+  /**
+   * Pass as cursor= to fetch the next page.
+   * @minLength 1
+   */
+  next_cursor: string;
+  has_more: boolean;
+  data: PublicTraceApi[];
+}
+
+export interface PublicTraceBulkDeleteRequestApi {
+  /**
+   * Ids of the project's traces to delete (1 to 1000).
+   * @minItems 1
+   * @maxItems 1000
+   */
+  trace_ids: string[];
+}
+
+export interface PublicTraceBulkDeleteResponseApi {
+  /** Trace ids deleted by this call. */
+  deleted: string[];
+  /** Requested ids that are not live traces of the project (absent, already deleted or in another project). */
+  not_found: string[];
+  /** Only on a 207: ids whose ClickHouse tombstones could not be written; retry with just these ids. Ids in `deleted` are done. */
+  failed?: string[];
+}
+
+export interface PublicTraceTagsRequestApi {
+  /**
+   * Ids of the project's traces to tag (1 to 1000 distinct ids; more answers 413).
+   * @minItems 1
+   */
+  trace_ids: string[];
+  /** Tags to add to every listed trace. */
+  add?: string[];
+  /** Tags to remove from every listed trace. */
+  remove?: string[];
+}
+
+export interface PublicTraceTagsResponseApi {
+  /** Trace ids whose tags changed. */
+  updated: string[];
+  /** Trace ids whose tags were already as asked. */
+  unchanged: string[];
+  /** Requested ids that are not live traces of the project (absent, deleted or in another project). */
+  not_found: string[];
+  /** Only on a 207: ids whose ClickHouse tag write could not be done; retry with just these ids. */
+  failed?: string[];
+}
+
+export interface PublicTraceDetailResponseApi {
+  data: PublicTraceApi;
+}
+
+export interface PublicUserApi {
+  /** Id of the end user within this project. */
+  id?: string;
+  /** The external user id your SDK sends. */
+  user_id?: string;
+  /** Kind of user id, for example email. */
+  user_id_type?: string;
+  /**
+   * ISO-8601 UTC timestamp. The user's lifetime first sighting in the project, so it may be before `from`.
+   * @minLength 1
+   */
+  first_active?: string;
+  /**
+   * ISO-8601 UTC timestamp. The latest end of the user's runs that started in the window, so it may be slightly after `to`.
+   * @minLength 1
+   */
+  last_active?: string;
+  trace_count?: number;
+  session_count?: number;
+  error_trace_count?: number;
+  llm_call_count?: number;
+  guardrails_triggered?: number;
+  active_days?: number;
+  total_cost?: number;
+  cost_coverage?: CostCoverageApi;
+  input_tokens?: number;
+  output_tokens?: number;
+  total_tokens?: number;
+  /** Average trace latency in ms. */
+  avg_trace_latency_ms?: number;
+  /** Average session duration in seconds. */
+  avg_session_duration_s?: number;
+  /** Percent (0-100) of the user's boolean eval results that passed. */
+  eval_pass_rate?: number;
+}
+
+export interface PublicUserListResponseApi {
+  /**
+   * Pass as cursor= to fetch the next page.
+   * @minLength 1
+   */
+  next_cursor: string;
+  has_more: boolean;
+  data: PublicUserApi[];
+  /** True when the read was cut short: the users shown are exact and in order, but the page may hold fewer than `limit` while `has_more` is true. */
+  degraded: boolean;
+}
+
+export type PublicScoreConfigApiType =
+  (typeof PublicScoreConfigApiType)[keyof typeof PublicScoreConfigApiType];
+
+export const PublicScoreConfigApiType = {
+  text: "text",
+  numeric: "numeric",
+  categorical: "categorical",
+  star: "star",
+  thumbs_up_down: "thumbs_up_down",
+} as const;
+
+export type PublicScoreConfigApiSettings = { [key: string]: string };
+
+export interface PublicScoreConfigApi {
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  type: PublicScoreConfigApiType;
+  /** @minLength 1 */
+  description: string;
+  settings: PublicScoreConfigApiSettings;
+  allow_notes: boolean;
+  project_id: string;
+  created_at: string;
+}
+
+export interface PublicScoreConfigListResponseApi {
+  data: PublicScoreConfigApi[];
+  /** @minLength 1 */
+  next_cursor: string;
+  has_more: boolean;
+}
+
+export type PublicScoreConfigWriteApiType =
+  (typeof PublicScoreConfigWriteApiType)[keyof typeof PublicScoreConfigWriteApiType];
+
+export const PublicScoreConfigWriteApiType = {
+  text: "text",
+  numeric: "numeric",
+  categorical: "categorical",
+  star: "star",
+  thumbs_up_down: "thumbs_up_down",
+} as const;
+
+/**
+ * Type-specific settings: categories, min/max, stars, text limits.
+ */
+export type PublicScoreConfigWriteApiSettings = { [key: string]: string };
+
+export interface PublicScoreConfigWriteApi {
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  name: string;
+  type: PublicScoreConfigWriteApiType;
+  /** Type-specific settings: categories, min/max, stars, text limits. */
+  settings?: PublicScoreConfigWriteApiSettings;
+  description?: string;
+  allow_notes?: boolean;
+  /** Limit the label to one project of the caller. */
+  project?: string;
+}
+
+export interface PublicScoreConfigResponseApi {
+  data: PublicScoreConfigApi;
+}
+
 export type ReplaySessionListApiReplayType =
   (typeof ReplaySessionListApiReplayType)[keyof typeof ReplaySessionListApiReplayType];
 
@@ -76728,6 +78614,117 @@ export interface SavedViewMessageResultApi {
 export interface SavedViewMessageResponseApi {
   status?: boolean;
   result: SavedViewMessageResultApi;
+}
+
+export interface ScoreAnalyticsLabelApi {
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  type: string;
+}
+
+export interface ScoreAnalyticsWindowApi {
+  start: string;
+  end: string;
+}
+
+export type ScoreAnalyticsDistributionApiKind =
+  (typeof ScoreAnalyticsDistributionApiKind)[keyof typeof ScoreAnalyticsDistributionApiKind];
+
+export const ScoreAnalyticsDistributionApiKind = {
+  numeric: "numeric",
+  categorical: "categorical",
+  text: "text",
+} as const;
+
+export interface ScoreAnalyticsBucketApi {
+  lower: number;
+  upper: number;
+  count: number;
+}
+
+export interface ScoreAnalyticsCategoryApi {
+  /** @minLength 1 */
+  value: string;
+  count: number;
+}
+
+export interface ScoreAnalyticsDistributionApi {
+  label: ScoreAnalyticsLabelApi;
+  kind: ScoreAnalyticsDistributionApiKind;
+  n: number;
+  mean: number;
+  min: number;
+  max: number;
+  buckets: ScoreAnalyticsBucketApi[];
+  categories: ScoreAnalyticsCategoryApi[];
+  categories_truncated: boolean;
+}
+
+export interface ScoreAnalyticsRatioApi {
+  /** @minLength 1 */
+  value: string;
+  ratio: number;
+}
+
+export interface ScoreAnalyticsTrendPointApi {
+  date: string;
+  n: number;
+  mean: number;
+  ratios: ScoreAnalyticsRatioApi[];
+}
+
+export type ScoreAnalyticsAgreementApiKind =
+  (typeof ScoreAnalyticsAgreementApiKind)[keyof typeof ScoreAnalyticsAgreementApiKind];
+
+export const ScoreAnalyticsAgreementApiKind = {
+  numeric: "numeric",
+  categorical: "categorical",
+  incompatible: "incompatible",
+} as const;
+
+export type ScoreAnalyticsAgreementApiStatus =
+  (typeof ScoreAnalyticsAgreementApiStatus)[keyof typeof ScoreAnalyticsAgreementApiStatus];
+
+export const ScoreAnalyticsAgreementApiStatus = {
+  ok: "ok",
+  insufficient_overlap: "insufficient_overlap",
+  incompatible: "incompatible",
+} as const;
+
+export interface ScoreAnalyticsPointApi {
+  x: number;
+  y: number;
+  /** @minLength 1 */
+  trace_id: string;
+  /** @minLength 1 */
+  span_id: string;
+}
+
+export interface ScoreAnalyticsAgreementApi {
+  label: ScoreAnalyticsLabelApi;
+  kind: ScoreAnalyticsAgreementApiKind;
+  status: ScoreAnalyticsAgreementApiStatus;
+  n: number;
+  min_overlap: number;
+  pearson: number;
+  spearman: number;
+  kappa: number;
+  accuracy: number;
+  labels: string[];
+  matrix: number[][];
+  points: ScoreAnalyticsPointApi[];
+  points_truncated: boolean;
+}
+
+export interface ScoreAnalyticsResponseApi {
+  labels: ScoreAnalyticsLabelApi[];
+  labels_truncated: boolean;
+  window: ScoreAnalyticsWindowApi;
+  distribution: ScoreAnalyticsDistributionApi;
+  trend: ScoreAnalyticsTrendPointApi[];
+  agreement: ScoreAnalyticsAgreementApi;
 }
 
 export type SharedLinkListApiResourceType =
@@ -81489,6 +83486,7 @@ export interface TraceSessionListMetadataApi {
   total_rows: number;
   total_rows_exact?: number | null;
   total_rows_is_lower_bound?: boolean;
+  bookmark_filter_truncated?: boolean;
   has_more?: boolean;
   /** @minLength 1 */
   next_cursor?: string | null;
@@ -82076,6 +84074,7 @@ export interface TraceObserveListMetadataApi {
   total_rows: number;
   total_rows_exact?: number | null;
   total_rows_is_lower_bound?: boolean;
+  bookmark_filter_truncated?: boolean;
   has_more?: boolean;
   /** @minLength 1 */
   next_cursor?: string | null;
@@ -82201,6 +84200,8 @@ export interface TraceObserveListTopicQueryApi {
   project_id?: string;
   project_version_id?: string;
   session_id?: string;
+  /** true lists only traces bookmarked in the project, false only non-bookmarked traces; omit for all traces. */
+  bookmarked?: boolean;
   /**
    * JSON-encoded canonical filter list. On trace, span, session, graph, and eval-task bounded reads, created_at/start_time datetime filters support equals, greater_than, greater_than_or_equal, less_than, less_than_or_equal, between, not_equals, not_between, is_null, and is_not_null. Missing bounds retain the finite default window: 30 days ago for the lower bound and request-time now for the upper bound. Between and not_between use half-open [start, end) ranges; not_equals excludes one DateTime64(6) microsecond. Because the physical created_at/start_time field is non-null, is_null returns an exact empty result without a ClickHouse read and is_not_null preserves the base window. Valid contradictions also return an exact empty result.
    * @minLength 1
@@ -82661,6 +84662,21 @@ export interface TraceVoiceCallDetailResultApi {
 export interface TraceVoiceCallDetailResponseApi {
   status: boolean;
   result: TraceVoiceCallDetailResultApi;
+}
+
+export interface TraceBookmarkUpdateApi {
+  bookmarked: boolean;
+}
+
+export interface TraceBookmarkResultApi {
+  id: string;
+  project_id: string;
+  bookmarked: boolean;
+}
+
+export interface TraceBookmarkResponseApi {
+  status: boolean;
+  result: TraceBookmarkResultApi;
 }
 
 /**
@@ -91733,6 +93749,19 @@ export type ModelHubExperimentsV2ListList200 = {
   results: ExperimentListV2Api[];
 };
 
+export type ModelHubExperimentsV2ReadParams = {
+  /**
+   * @minimum 1
+   * @maximum 500
+   */
+  limit?: number;
+  /**
+   * @minimum 0
+   * @maximum 1000000
+   */
+  offset?: number;
+};
+
 export type ExperimentCiSummaryParams = {
   run_id: string;
   /**
@@ -95989,6 +98018,14 @@ export type SimulateApiHarnessJobsScenariosParams = {
    */
   suite_version_id?: string;
   /**
+   * Only scenarios whose Tag is one of these values.
+   */
+  tags?: string[];
+  /**
+   * Only scenarios whose Tag is not one of these values.
+   */
+  tags_not?: string[];
+  /**
    * Only scenarios whose Scenario is one of these values.
    */
   name?: string[];
@@ -95996,6 +98033,18 @@ export type SimulateApiHarnessJobsScenariosParams = {
    * Only scenarios whose Scenario is not one of these values.
    */
   name_not?: string[];
+  /**
+   * Only scenarios whose Scenario contains one of these values.
+   */
+  name__contains?: string[];
+  /**
+   * Only scenarios whose Scenario not contains one of these values.
+   */
+  name__not_contains?: string[];
+  /**
+   * Only scenarios whose Scenario starts with one of these values.
+   */
+  name__starts_with?: string[];
   /**
    * Only scenarios whose Use case is one of these values.
    */
@@ -96012,6 +98061,18 @@ export type SimulateApiHarnessJobsScenariosParams = {
    * Only scenarios whose Situation is not one of these values.
    */
   instruction_not?: string[];
+  /**
+   * Only scenarios whose Situation contains one of these values.
+   */
+  instruction__contains?: string[];
+  /**
+   * Only scenarios whose Situation not contains one of these values.
+   */
+  instruction__not_contains?: string[];
+  /**
+   * Only scenarios whose Situation starts with one of these values.
+   */
+  instruction__starts_with?: string[];
   /**
    * Only scenarios whose Name is one of these values.
    */
@@ -98486,6 +100547,107 @@ export const ObserveCommentsCountsTargetType = {
   session: "session",
 } as const;
 
+export type TracerOmegaAgentsCurvesReadParams = {
+  /**
+   * The Observe project the agent's runs are traced to.
+   */
+  project_id: string;
+  /**
+   * First UTC day of the window (inclusive).
+   */
+  start_date?: string;
+  /**
+   * Last UTC day of the window (inclusive); today at most.
+   */
+  end_date?: string;
+};
+
+export type TracerOmegaDeploymentsRunEventsCreateBodyProtocol =
+  (typeof TracerOmegaDeploymentsRunEventsCreateBodyProtocol)[keyof typeof TracerOmegaDeploymentsRunEventsCreateBodyProtocol];
+
+export const TracerOmegaDeploymentsRunEventsCreateBodyProtocol = {
+  "omega-deploy-run-event/v1": "omega-deploy-run-event/v1",
+} as const;
+
+export type TracerOmegaDeploymentsRunEventsCreateBodyEvent =
+  (typeof TracerOmegaDeploymentsRunEventsCreateBodyEvent)[keyof typeof TracerOmegaDeploymentsRunEventsCreateBodyEvent];
+
+export const TracerOmegaDeploymentsRunEventsCreateBodyEvent = {
+  runcompleted: "run.completed",
+  runfailed: "run.failed",
+} as const;
+
+/**
+ * The finished run, as notice.v1.schema.json defines it.
+ */
+export type TracerOmegaDeploymentsRunEventsCreateBodyRun = {
+  [key: string]: unknown;
+};
+
+/**
+ * Token counts the runtime reported, or null.
+ */
+export type TracerOmegaDeploymentsRunEventsCreateBodyUsage = {
+  [key: string]: unknown;
+};
+
+/**
+ * A raw B8 run notice (omega-deploy-run-event/v1), validated byte for byte against conformance/schemas/b8/notice.v1.schema.json after the ownership check and the 64 KiB cap. It names no organization, workspace or project.
+ */
+export type TracerOmegaDeploymentsRunEventsCreateBody = {
+  protocol: TracerOmegaDeploymentsRunEventsCreateBodyProtocol;
+  /** A UUIDv7, equal to the Idempotency-Key header. */
+  notice_id: string;
+  event: TracerOmegaDeploymentsRunEventsCreateBodyEvent;
+  /** The finished run, as notice.v1.schema.json defines it. */
+  run: TracerOmegaDeploymentsRunEventsCreateBodyRun;
+  /** Token counts the runtime reported, or null. */
+  usage: TracerOmegaDeploymentsRunEventsCreateBodyUsage;
+};
+
+export type TracerOmegaDeploymentsRunEventsCreate201Protocol =
+  (typeof TracerOmegaDeploymentsRunEventsCreate201Protocol)[keyof typeof TracerOmegaDeploymentsRunEventsCreate201Protocol];
+
+export const TracerOmegaDeploymentsRunEventsCreate201Protocol = {
+  "omega-deploy-run-event/v1": "omega-deploy-run-event/v1",
+} as const;
+
+export type TracerOmegaDeploymentsRunEventsCreate201Event =
+  (typeof TracerOmegaDeploymentsRunEventsCreate201Event)[keyof typeof TracerOmegaDeploymentsRunEventsCreate201Event];
+
+export const TracerOmegaDeploymentsRunEventsCreate201Event = {
+  runcompleted: "run.completed",
+  runfailed: "run.failed",
+} as const;
+
+/**
+ * The finished run, as notice.v1.schema.json defines it.
+ */
+export type TracerOmegaDeploymentsRunEventsCreate201Run = {
+  [key: string]: unknown;
+};
+
+/**
+ * Token counts the runtime reported, or null.
+ */
+export type TracerOmegaDeploymentsRunEventsCreate201Usage = {
+  [key: string]: unknown;
+};
+
+/**
+ * A raw B8 run notice (omega-deploy-run-event/v1), validated byte for byte against conformance/schemas/b8/notice.v1.schema.json after the ownership check and the 64 KiB cap. It names no organization, workspace or project.
+ */
+export type TracerOmegaDeploymentsRunEventsCreate201 = {
+  protocol: TracerOmegaDeploymentsRunEventsCreate201Protocol;
+  /** A UUIDv7, equal to the Idempotency-Key header. */
+  notice_id: string;
+  event: TracerOmegaDeploymentsRunEventsCreate201Event;
+  /** The finished run, as notice.v1.schema.json defines it. */
+  run: TracerOmegaDeploymentsRunEventsCreate201Run;
+  /** Token counts the runtime reported, or null. */
+  usage: TracerOmegaDeploymentsRunEventsCreate201Usage;
+};
+
 export type TracerProjectVersionListParams = {
   /**
    * A page number within the paginated result set.
@@ -98729,6 +100891,546 @@ export type TracerProjectRunSummaryReadParams = {
   window?: string;
 };
 
+export type TracerPublicV1ProjectsListParams = {
+  /**
+   * Page size (1-100).
+   * @minimum 1
+   * @maximum 100
+   */
+  limit?: number;
+  /**
+   * Opaque next_cursor from the previous page of the same query.
+   * @minLength 1
+   * @maxLength 8192
+   */
+  cursor?: string;
+};
+
+export type TracerPublicV1AnnotationQueuesListParams = {
+  /**
+   * Rows per page (1 to 100).
+   * @minimum 1
+   * @maximum 100
+   */
+  limit?: number;
+  /**
+   * The next_cursor of the previous page.
+   * @minLength 1
+   * @maxLength 4096
+   */
+  cursor?: string;
+};
+
+export type TracerPublicV1AnnotationQueueItemsListParams = {
+  /**
+   * Rows per page (1 to 100).
+   * @minimum 1
+   * @maximum 100
+   */
+  limit?: number;
+  /**
+   * The next_cursor of the previous page.
+   * @minLength 1
+   * @maxLength 4096
+   */
+  cursor?: string;
+  /**
+   * Only items in this status.
+   */
+  status?: TracerPublicV1AnnotationQueueItemsListStatus;
+};
+
+export type TracerPublicV1AnnotationQueueItemsListStatus =
+  (typeof TracerPublicV1AnnotationQueueItemsListStatus)[keyof typeof TracerPublicV1AnnotationQueueItemsListStatus];
+
+export const TracerPublicV1AnnotationQueueItemsListStatus = {
+  pending: "pending",
+  in_progress: "in_progress",
+  completed: "completed",
+  skipped: "skipped",
+} as const;
+
+export type TracerPublicV1AutomationRulesListParams = {
+  /**
+   * Page size (1-100).
+   * @minimum 1
+   * @maximum 100
+   */
+  limit?: number;
+  /**
+   * Opaque next_cursor from the previous page of the same query.
+   * @minLength 1
+   * @maxLength 8192
+   */
+  cursor?: string;
+};
+
+export type TracerPublicV1CommentsListParams = {
+  /**
+   * Inclusive start of the window on the comment's creation time (UTC). Required.
+   */
+  from: string;
+  /**
+   * Exclusive end of the window (UTC). Required. The window may span at most 90 days.
+   */
+  to: string;
+  /**
+   * Only comments on this trace.
+   */
+  trace_id?: string;
+  /**
+   * Only comments on this span (run).
+   * @minLength 1
+   * @maxLength 255
+   */
+  span_id?: string;
+  /**
+   * Only comments on this thread (session).
+   */
+  session_id?: string;
+  /**
+   * Page size (1-100).
+   * @minimum 1
+   * @maximum 100
+   */
+  limit?: number;
+  /**
+   * Opaque next_cursor from the previous page of the same query.
+   * @minLength 1
+   * @maxLength 8192
+   */
+  cursor?: string;
+};
+
+export type TracerPublicV1EvalTasksListParams = {
+  /**
+   * Tasks per page, at most 100.
+   * @minimum 1
+   * @maximum 100
+   */
+  limit?: number;
+  /**
+   * `next_cursor` of the previous page.
+   * @minLength 1
+   * @maxLength 512
+   */
+  cursor?: string;
+};
+
+export type TracerPublicV1MetricsQueryParams = {
+  /**
+   * Inclusive start of the window on the runs' start time (UTC). Required.
+   */
+  from: string;
+  /**
+   * Exclusive end of the window (UTC). Required. The window may span at most 90 days.
+   */
+  to: string;
+  /**
+   * Width of a point: `hour` or `day` (UTC buckets), or `none` for one point over the whole window (`t` is null). Buckets without runs are left out, not filled with zeros.
+   */
+  interval?: TracerPublicV1MetricsQueryInterval;
+  /**
+   * Split the series by `model`, `end_user` (the external user id your SDK sends), `environment`, `release`, or `attribute:<key>` for the value of one span attribute (key of at most 128 characters). A run without a value is in the group `null`. Without group_by there is one series with group `null`. `environment` has no `null` group: a run without an environment reads as `default`. An end user missing from the end-user directory is labelled by its internal id.
+   */
+  group_by?: string;
+  /**
+   * Comma-separated metrics to return (default: all): trace_count, span_count, error_rate, total_cost, input_tokens, output_tokens, p50_latency_ms, p95_latency_ms.
+   */
+  metrics?: string;
+  /**
+   * Groups to return (1-100), highest total cost first, then by group key.
+   * @minimum 1
+   * @maximum 100
+   */
+  limit?: number;
+};
+
+export type TracerPublicV1MetricsQueryInterval =
+  (typeof TracerPublicV1MetricsQueryInterval)[keyof typeof TracerPublicV1MetricsQueryInterval];
+
+export const TracerPublicV1MetricsQueryInterval = {
+  hour: "hour",
+  day: "day",
+  none: "none",
+} as const;
+
+export type TracerPublicV1MetricsDailyParams = {
+  /**
+   * Inclusive start of the window (UTC; default: 30 days before `to`). Days are UTC calendar days.
+   */
+  from?: string;
+  /**
+   * Exclusive end of the window (UTC; default: now). The window may span at most 90 days.
+   */
+  to?: string;
+  /**
+   * Only traces whose root run has this name (whole-name match, ignoring case).
+   * @minLength 1
+   * @maxLength 512
+   */
+  name?: string;
+  /**
+   * Only traces of this end user, by the external user id your SDK sends (the id the Observe Users view lists, for example `alice`). A trace matches when any of its runs carries the user.
+   * @minLength 1
+   * @maxLength 512
+   */
+  user_id?: string;
+  /**
+   * Comma-separated tags; only traces carrying any of them.
+   */
+  tags?: string;
+  /**
+   * Only traces in any of these environments: a comma-separated list (`environment=production,staging`) and/or a repeated parameter, at most 20. A trace matches when any of its runs carries the environment, as in the Observe environment picker; runs without one are in `default`. An unknown environment matches no traces (zero rows), it is not an error.
+   */
+  environment?: string;
+  /**
+   * Days per page (1-90).
+   * @minimum 1
+   * @maximum 90
+   */
+  limit?: number;
+  /**
+   * 1-based page of days, newest days first.
+   * @minimum 1
+   */
+  page?: number;
+};
+
+export type TracerPublicV1MonitorsListParams = {
+  /**
+   * Page size (1-100).
+   * @minimum 1
+   * @maximum 100
+   */
+  limit?: number;
+  /**
+   * Opaque next_cursor from the previous page of the same query.
+   * @minLength 1
+   * @maxLength 8192
+   */
+  cursor?: string;
+};
+
+export type TracerPublicV1RunsListParams = {
+  /**
+   * Page size (1-100).
+   * @minimum 1
+   * @maximum 100
+   */
+  limit?: number;
+  /**
+   * Opaque next_cursor from the previous page of the same query.
+   * @minLength 1
+   * @maxLength 8192
+   */
+  cursor?: string;
+  /**
+   * Inclusive lower bound on start_time (default: 30 days ago).
+   */
+  start_time?: string;
+  /**
+   * Exclusive upper bound on start_time (default: now).
+   */
+  end_time?: string;
+  /**
+   * Filter expression, for example and(eq(run_type, "llm"), gt(latency, 1000), contains(name, "chat"), in(status, ["ERROR", "OK"]), eq(metadata.customer, "acme"), gte(start_time, "2026-11-01T00:00:00Z")). Operators: eq, neq, gt, gte, lt, lte, in, contains; and(...) combines conditions (or/not are not supported). Run fields: name, run_type (span_kind), status, error, latency (ms), tokens (total_tokens), prompt_tokens, completion_tokens, cost, tags, model, provider, trace_id, session_id, start_time, end_time, metadata.<key>, attributes.<key>.
+   * @maxLength 4096
+   */
+  filter?: string;
+  /**
+   * Comma-separated response fields; id is always returned. Default: all of id, trace_id, parent_run_id, session_id, project_id, name, run_type, status, status_message, error, start_time, end_time, latency_ms, model, provider, prompt_tokens, completion_tokens, total_tokens, cost, tags, attributes, inputs, outputs.
+   * @maxLength 2048
+   */
+  select?: string;
+  /**
+   * Sort order; a leading '-' sorts descending.
+   */
+  order?: TracerPublicV1RunsListOrder;
+};
+
+export type TracerPublicV1RunsListOrder =
+  (typeof TracerPublicV1RunsListOrder)[keyof typeof TracerPublicV1RunsListOrder];
+
+export const TracerPublicV1RunsListOrder = {
+  cost: "cost",
+  "-cost": "-cost",
+  latency: "latency",
+  "-latency": "-latency",
+  latency_ms: "latency_ms",
+  "-latency_ms": "-latency_ms",
+  name: "name",
+  "-name": "-name",
+  start_time: "start_time",
+  "-start_time": "-start_time",
+  tokens: "tokens",
+  "-tokens": "-tokens",
+  total_tokens: "total_tokens",
+  "-total_tokens": "-total_tokens",
+} as const;
+
+export type TracerPublicV1RunsReadParams = {
+  /**
+   * Comma-separated response fields; id is always returned. Default: all of id, trace_id, parent_run_id, session_id, project_id, name, run_type, status, status_message, error, start_time, end_time, latency_ms, model, provider, prompt_tokens, completion_tokens, total_tokens, cost, tags, attributes, inputs, outputs.
+   * @maxLength 2048
+   */
+  select?: string;
+};
+
+export type TracerPublicV1ScoresListParams = {
+  /**
+   * Inclusive start of the window (UTC), on the time window_on names. Required.
+   */
+  from: string;
+  /**
+   * Exclusive end of the window (UTC). Required. The window may span at most 90 days.
+   */
+  to: string;
+  /**
+   * Only scores of the label with this name (exact match).
+   * @minLength 1
+   * @maxLength 255
+   */
+  name?: string;
+  /**
+   * Only scores from this source: human (annotators), api, auto, imported or end_user (feedback from your users). Every source is listed when it is left out.
+   */
+  source?: TracerPublicV1ScoresListSource;
+  /**
+   * Only scores given on this trace (scores given on one of its spans carry span_id instead).
+   */
+  trace_id?: string;
+  /**
+   * Only scores given on this span (run).
+   * @minLength 1
+   * @maxLength 255
+   */
+  span_id?: string;
+  /**
+   * Only scores given on this thread (session).
+   */
+  session_id?: string;
+  /**
+   * Page size (1-100).
+   * @minimum 1
+   * @maximum 100
+   */
+  limit?: number;
+  /**
+   * Opaque next_cursor from the previous page of the same query.
+   * @minLength 1
+   * @maxLength 8192
+   */
+  cursor?: string;
+  /**
+   * The time the window and the order are on. created_at (the default): live scores by creation time. updated_at: scores by the time they last changed, deleted ones included with deleted true and a null value and comment, so a copy kept in sync sees edits and deletes. A cursor works only in the mode that returned it.
+   */
+  window_on?: TracerPublicV1ScoresListWindowOn;
+};
+
+export type TracerPublicV1ScoresListSource =
+  (typeof TracerPublicV1ScoresListSource)[keyof typeof TracerPublicV1ScoresListSource];
+
+export const TracerPublicV1ScoresListSource = {
+  human: "human",
+  api: "api",
+  auto: "auto",
+  imported: "imported",
+} as const;
+
+export type TracerPublicV1ScoresListWindowOn =
+  (typeof TracerPublicV1ScoresListWindowOn)[keyof typeof TracerPublicV1ScoresListWindowOn];
+
+export const TracerPublicV1ScoresListWindowOn = {
+  created_at: "created_at",
+  updated_at: "updated_at",
+} as const;
+
+export type TracerPublicV1ThreadsListParams = {
+  /**
+   * Page size (1-100).
+   * @minimum 1
+   * @maximum 100
+   */
+  limit?: number;
+  /**
+   * Opaque next_cursor from the previous page of the same query.
+   * @minLength 1
+   * @maxLength 8192
+   */
+  cursor?: string;
+  /**
+   * Inclusive lower bound on start_time (default: 30 days ago).
+   */
+  start_time?: string;
+  /**
+   * Exclusive upper bound on start_time (default: now).
+   */
+  end_time?: string;
+  /**
+   * Filter expression, for example and(eq(run_type, "llm"), gt(latency, 1000), contains(name, "chat"), in(status, ["ERROR", "OK"]), eq(metadata.customer, "acme"), gte(start_time, "2026-11-01T00:00:00Z")). Operators: eq, neq, gt, gte, lt, lte, in, contains; and(...) combines conditions (or/not are not supported). Thread fields: id (session_id), start_time, latency (ms), cost, tokens (total_tokens), trace_count.
+   * @maxLength 4096
+   */
+  filter?: string;
+  /**
+   * Comma-separated response fields; id is always returned. Default: all of id, name, project_id, start_time, end_time, latency_ms, trace_count, run_count, error_count, prompt_tokens, completion_tokens, total_tokens, cost.
+   * @maxLength 2048
+   */
+  select?: string;
+  /**
+   * Sort order; a leading '-' sorts descending.
+   */
+  order?: TracerPublicV1ThreadsListOrder;
+};
+
+export type TracerPublicV1ThreadsListOrder =
+  (typeof TracerPublicV1ThreadsListOrder)[keyof typeof TracerPublicV1ThreadsListOrder];
+
+export const TracerPublicV1ThreadsListOrder = {
+  cost: "cost",
+  "-cost": "-cost",
+  end_time: "end_time",
+  "-end_time": "-end_time",
+  latency: "latency",
+  "-latency": "-latency",
+  latency_ms: "latency_ms",
+  "-latency_ms": "-latency_ms",
+  start_time: "start_time",
+  "-start_time": "-start_time",
+  tokens: "tokens",
+  "-tokens": "-tokens",
+  total_tokens: "total_tokens",
+  "-total_tokens": "-total_tokens",
+  trace_count: "trace_count",
+  "-trace_count": "-trace_count",
+} as const;
+
+export type TracerPublicV1ThreadsReadParams = {
+  /**
+   * Comma-separated response fields; id is always returned. Default: all of id, name, project_id, start_time, end_time, latency_ms, trace_count, run_count, error_count, prompt_tokens, completion_tokens, total_tokens, cost.
+   * @maxLength 2048
+   */
+  select?: string;
+};
+
+export type TracerPublicV1TracesListParams = {
+  /**
+   * Page size (1-100).
+   * @minimum 1
+   * @maximum 100
+   */
+  limit?: number;
+  /**
+   * Opaque next_cursor from the previous page of the same query.
+   * @minLength 1
+   * @maxLength 8192
+   */
+  cursor?: string;
+  /**
+   * Inclusive lower bound on start_time (default: 30 days ago).
+   */
+  start_time?: string;
+  /**
+   * Exclusive upper bound on start_time (default: now).
+   */
+  end_time?: string;
+  /**
+   * Filter expression, for example and(eq(run_type, "llm"), gt(latency, 1000), contains(name, "chat"), in(status, ["ERROR", "OK"]), eq(metadata.customer, "acme"), gte(start_time, "2026-11-01T00:00:00Z")). Operators: eq, neq, gt, gte, lt, lte, in, contains; and(...) combines conditions (or/not are not supported). Trace fields (Observe trace-list semantics: name, latency, tokens and cost apply to the root run; other fields match when any run of the trace matches): name, run_type, status, error, latency, tokens, prompt_tokens, completion_tokens, cost, tags, model, provider, trace_id, session_id, start_time, end_time, metadata.<key>, attributes.<key>.
+   * @maxLength 4096
+   */
+  filter?: string;
+  /**
+   * Comma-separated response fields; id is always returned. Default: all of id, root_run_id, session_id, project_id, name, run_type, status, status_message, error, start_time, end_time, latency_ms, model, provider, prompt_tokens, completion_tokens, total_tokens, cost, tags, inputs, outputs.
+   * @maxLength 2048
+   */
+  select?: string;
+  /**
+   * Sort order; a leading '-' sorts descending.
+   */
+  order?: TracerPublicV1TracesListOrder;
+};
+
+export type TracerPublicV1TracesListOrder =
+  (typeof TracerPublicV1TracesListOrder)[keyof typeof TracerPublicV1TracesListOrder];
+
+export const TracerPublicV1TracesListOrder = {
+  cost: "cost",
+  "-cost": "-cost",
+  latency: "latency",
+  "-latency": "-latency",
+  latency_ms: "latency_ms",
+  "-latency_ms": "-latency_ms",
+  name: "name",
+  "-name": "-name",
+  start_time: "start_time",
+  "-start_time": "-start_time",
+  tokens: "tokens",
+  "-tokens": "-tokens",
+  total_tokens: "total_tokens",
+  "-total_tokens": "-total_tokens",
+} as const;
+
+export type TracerPublicV1TracesReadParams = {
+  /**
+   * Comma-separated response fields; id is always returned. Default: all of id, root_run_id, session_id, project_id, name, run_type, status, status_message, error, start_time, end_time, latency_ms, model, provider, prompt_tokens, completion_tokens, total_tokens, cost, tags, inputs, outputs.
+   * @maxLength 2048
+   */
+  select?: string;
+};
+
+export type TracerPublicV1UsersListParams = {
+  /**
+   * Inclusive start of the activity window (UTC). Required.
+   */
+  from: string;
+  /**
+   * Exclusive end of the activity window (UTC). Required. The window may span at most 90 days.
+   */
+  to: string;
+  /**
+   * Page size (1-100).
+   * @minimum 1
+   * @maximum 100
+   */
+  limit?: number;
+  /**
+   * Opaque next_cursor from the previous page of the same query.
+   * @minLength 1
+   * @maxLength 8192
+   */
+  cursor?: string;
+};
+
+export type TracerPublicV1ScoreConfigsListParams = {
+  /**
+   * Rows per page (1 to 500).
+   * @minimum 1
+   * @maximum 500
+   */
+  limit?: number;
+  /**
+   * The next_cursor of the previous page of the same query.
+   * @minLength 1
+   * @maxLength 8192
+   */
+  cursor?: string;
+  /**
+   * Only labels of this type.
+   */
+  type?: TracerPublicV1ScoreConfigsListType;
+};
+
+export type TracerPublicV1ScoreConfigsListType =
+  (typeof TracerPublicV1ScoreConfigsListType)[keyof typeof TracerPublicV1ScoreConfigsListType];
+
+export const TracerPublicV1ScoreConfigsListType = {
+  text: "text",
+  numeric: "numeric",
+  categorical: "categorical",
+  star: "star",
+  thumbs_up_down: "thumbs_up_down",
+} as const;
+
 export type TracerSavedSqlQueryListParams = {
   project_id: string;
   /**
@@ -98756,6 +101458,41 @@ export type TracerSavedViewsListParams = {
    */
   limit?: number;
 };
+
+export type ScoreAnalyticsRetrieveParams = {
+  project_id: string;
+  label_id?: string;
+  compare_label_id?: string;
+  start_date?: string;
+  end_date?: string;
+  score_source?: ScoreAnalyticsRetrieveScoreSource;
+  source_type?: ScoreAnalyticsRetrieveSourceType;
+  annotator_id?: string;
+  /**
+   * @minimum 1
+   * @maximum 50
+   */
+  bins?: number;
+};
+
+export type ScoreAnalyticsRetrieveScoreSource =
+  (typeof ScoreAnalyticsRetrieveScoreSource)[keyof typeof ScoreAnalyticsRetrieveScoreSource];
+
+export const ScoreAnalyticsRetrieveScoreSource = {
+  human: "human",
+  api: "api",
+  auto: "auto",
+  imported: "imported",
+} as const;
+
+export type ScoreAnalyticsRetrieveSourceType =
+  (typeof ScoreAnalyticsRetrieveSourceType)[keyof typeof ScoreAnalyticsRetrieveSourceType];
+
+export const ScoreAnalyticsRetrieveSourceType = {
+  trace: "trace",
+  observation_span: "observation_span",
+  trace_session: "trace_session",
+} as const;
 
 export type TracerSharedLinksListParams = {
   /**
@@ -99541,6 +102278,10 @@ export type TracerTraceListTracesOfSessionParams = {
   project_version_id?: string;
   session_id?: string;
   /**
+   * true lists only traces bookmarked in the project, false only non-bookmarked traces; omit for all traces.
+   */
+  bookmarked?: boolean;
+  /**
    * @minLength 1
    */
   filters?: string;
@@ -99684,6 +102425,10 @@ export type TracerTraceReadParams = {
    * @maxLength 128
    */
   cluster_id?: string;
+};
+
+export type TracerTraceBookmarkParams = {
+  project_id: string;
 };
 
 export type TracerUserAlertLogsListParams = {

@@ -4,13 +4,11 @@ import {
   Box,
   DialogContent,
   DialogTitle,
-  IconButton,
   Skeleton,
   Typography,
 } from "@mui/material";
 import PropTypes from "prop-types";
 import React, { useEffect, useState } from "react";
-import Iconify from "src/components/iconify";
 
 const AgentVideoPlayerModal = ({ open, onClose, content }) => {
   const { title, subtitle, url } = content || {};
@@ -64,19 +62,6 @@ const AgentVideoPlayerModal = ({ open, onClose, content }) => {
             </Typography>
           )}
         </Box>
-
-        {/* Close Icon */}
-        <IconButton
-          onClick={onClose}
-          sx={{
-            position: "absolute",
-            top: 8,
-            right: 8,
-            color: "text.primary",
-          }}
-        >
-          <Iconify icon="solar:close-linear" height={24} width={24} />
-        </IconButton>
       </DialogTitle>
 
       <DialogContent

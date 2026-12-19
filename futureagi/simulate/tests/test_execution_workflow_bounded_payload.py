@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import sys
 import types
+from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -28,8 +29,9 @@ def _ensure_django_stubs() -> None:
         return
 
     django_db = types.ModuleType("django.db")
+    django_db.DatabaseError = type("DatabaseError", (Exception,), {})  # type: ignore[attr-defined]
     django_db.close_old_connections = lambda: None  # type: ignore[attr-defined]
-    django_db.transaction = SimpleNamespace()  # type: ignore[attr-defined]
+    django_db.transaction = SimpleNamespace(atomic=lambda: nullcontext())  # type: ignore[attr-defined]
     django_pkg = types.ModuleType("django")
     django_pkg.__path__ = []  # type: ignore[attr-defined]
     django_utils = types.ModuleType("django.utils")
@@ -377,12 +379,14 @@ def test_create_call_execution_records_bounded_streams_dataset_rows_without_retu
     class _RowQS:
         def __init__(self, items: list[str]) -> None:
             self._items = list(items)
+            self._it = iter(self._items)
 
         def order_by(self, _field: str) -> _RowQS:
             return self
 
         def values_list(self, _field: str, flat: bool = False) -> _RowQS:
             del flat
+            self._it = iter(self._items)
             return self
 
         def aiterator(self) -> _RowQS:
@@ -403,7 +407,10 @@ def test_create_call_execution_records_bounded_streams_dataset_rows_without_retu
             pass
 
         class _Mgr:
-            def filter(self, **_kwargs: Any) -> _RowQS:
+            def filter(self, **kwargs: Any) -> _RowQS:
+                if "id__in" in kwargs:
+                    wanted = set(kwargs["id__in"])
+                    return _RowQS([r for r in dataset_row_ids if r in wanted])
                 return _RowQS(dataset_row_ids)
 
             async def aget(self, id: str) -> SimpleNamespace:
@@ -413,6 +420,9 @@ def test_create_call_execution_records_bounded_streams_dataset_rows_without_retu
 
     class _EmptyCellQS:
         def select_related(self, *_args: Any) -> _EmptyCellQS:
+            return self
+
+        def values_list(self, *_fields: Any, **_kwargs: Any) -> _EmptyCellQS:
             return self
 
         def aiterator(self) -> _EmptyCellQS:
@@ -453,18 +463,40 @@ def test_create_call_execution_records_bounded_streams_dataset_rows_without_retu
 
         objects = _Mgr()
 
+    scenario_obj = SimpleNamespace(
+        id="scen-1",
+        name="Scenario 1",
+        dataset_id="ds-1",
+        simulator_agent=None,
+    )
+
+    class _ScenarioQS:
+        def __init__(self, items: list[Any]) -> None:
+            self._items = list(items)
+
+        def select_related(self, *_args: Any) -> _ScenarioQS:
+            return self
+
+        def __aiter__(self) -> _ScenarioQS:
+            self._it = iter(self._items)
+            return self
+
+        async def __anext__(self) -> Any:
+            try:
+                return next(self._it)
+            except StopIteration as exc:
+                raise StopAsyncIteration from exc
+
     class _FakeScenarios:
         class _Mgr:
+            def filter(self, *_args: Any, **_kwargs: Any) -> _ScenarioQS:
+                return _ScenarioQS([scenario_obj])
+
             def select_related(self, *_args: Any) -> _FakeScenarios._Mgr:
                 return self
 
             async def aget(self, *_args: Any, **_kwargs: Any) -> SimpleNamespace:
-                return SimpleNamespace(
-                    id="scen-1",
-                    name="Scenario 1",
-                    dataset_id="ds-1",
-                    simulator_agent=None,
-                )
+                return scenario_obj
 
         objects = _Mgr()
 
@@ -472,7 +504,23 @@ def test_create_call_execution_records_bounded_streams_dataset_rows_without_retu
         class CallStatus:
             PENDING = "PENDING"
 
+        def __init__(self, **kwargs: Any) -> None:
+            self.id = kwargs.get("id") or f"call-{len(created_rows) + 1}"
+            self.call_metadata = kwargs.get("call_metadata") or {}
+            self.row_id = kwargs.get("row_id")
+
         class _Mgr:
+            def filter(self, **_kwargs: Any) -> _EmptyCellQS:
+                return _EmptyCellQS()
+
+            def bulk_create(
+                self, objs: list[Any], batch_size: int | None = None
+            ) -> list[Any]:
+                del batch_size
+                for obj in objs:
+                    created_rows.append((obj.call_metadata or {}).get("row_id"))
+                return objs
+
             async def acreate(self, **kwargs: Any) -> SimpleNamespace:
                 created_rows.append((kwargs.get("call_metadata") or {}).get("row_id"))
                 return SimpleNamespace(id=f"call-{len(created_rows)}")
@@ -483,7 +531,20 @@ def test_create_call_execution_records_bounded_streams_dataset_rows_without_retu
         class CallStatus:
             ONGOING = "ONGOING"
 
+        def __init__(self, **kwargs: Any) -> None:
+            for k, v in kwargs.items():
+                setattr(self, k, v)
+
         class _Mgr:
+            def filter(self, **_kwargs: Any) -> _EmptyCellQS:
+                return _EmptyCellQS()
+
+            def bulk_create(
+                self, objs: list[Any], batch_size: int | None = None
+            ) -> list[Any]:
+                del batch_size
+                return objs
+
             async def acreate(self, **_kwargs: Any) -> SimpleNamespace:
                 return SimpleNamespace(id="cce-1")
 
@@ -537,6 +598,7 @@ def test_create_call_execution_records_bounded_streams_dataset_rows_without_retu
     monkeypatch.setitem(sys.modules, "tfc.temporal.common.heartbeat", hb_mod)
 
     monkeypatch.setattr(te_act, "close_old_connections", lambda: None)
+    monkeypatch.setattr(te_act.transaction, "atomic", lambda: nullcontext())
     monkeypatch.setattr(
         te_act.activity,
         "logger",

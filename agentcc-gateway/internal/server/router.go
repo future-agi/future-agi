@@ -137,6 +137,8 @@ func (rt *Router) handleInspected(method, pattern, escapedParam string, handler 
 	rt.registrations[method+" "+pattern] = registration
 	original := handler
 	wrapped := func(w http.ResponseWriter, r *http.Request) {
+		// Trace spans name the matched route (http.route), never the raw path.
+		r = r.WithContext(models.WithHTTPRoute(r.Context(), method, pattern))
 		if rt.dispatch == nil {
 			original(w, r)
 			return

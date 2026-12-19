@@ -38,6 +38,17 @@ def _organization_without_simulation_calls(monkeypatch):
     )
 
 
+@pytest.fixture(autouse=True)
+def _no_bookmarked_traces(monkeypatch):
+    """The trace list flags bookmarked rows from Postgres TraceOverlay.
+    These unit tests have no database behind them, so answer with no
+    bookmarked traces."""
+    monkeypatch.setattr(
+        "tracer.views.trace._bookmarked_trace_keys",
+        lambda pairs: set(),
+    )
+
+
 @pytest.mark.unit
 class TestTracesOfSessionPagination:
     def _make_view(self):

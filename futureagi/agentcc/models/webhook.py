@@ -26,10 +26,24 @@ class AgentccWebhook(BaseModel):
     name = models.CharField(max_length=255)
     url = models.URLField(max_length=2048)
     secret = models.CharField(max_length=255, blank=True, default="")
+    # Explicit codec boundaries only; additive alongside legacy plaintext
+    # columns until backfill and key-rotation verification complete.
+    encrypted_headers = models.BinaryField(
+        default=b"", db_default=b"", blank=True, editable=False
+    )
+    encrypted_secret = models.BinaryField(
+        default=b"", db_default=b"", blank=True, editable=False
+    )
+    credential_storage_version = models.PositiveSmallIntegerField(
+        default=0, db_default=0, editable=False
+    )
     events = models.JSONField(default=list, blank=True)
     is_active = models.BooleanField(default=True)
     headers = models.JSONField(default=dict, blank=True)
     description = models.TextField(blank=True, default="")
+    # Which requests' events the webhook hears about: api_keys, metadata and
+    # status_classes (agentcc.services.notification_filters). Empty: all.
+    filters = models.JSONField(default=dict, db_default={}, blank=True)
 
     class Meta:
         db_table = "agentcc_webhook"

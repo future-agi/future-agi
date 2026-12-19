@@ -1,4 +1,5 @@
 # serializers.py
+from drf_yasg.utils import swagger_serializer_method
 from rest_framework import serializers
 
 from agentic_eval.core_evals.run_prompt.litellm_models import LiteLLMModelManager
@@ -10,6 +11,10 @@ from model_hub.models.experiments import (
     ExperimentDatasetTable,
     ExperimentPromptConfig,
     ExperimentsTable,
+)
+from model_hub.serializers.results_runs import (
+    CanonicalRunSerializer,
+    RunsAvailabilitySerializer,
 )
 from model_hub.serializers.run_prompt import validate_template_format
 from model_hub.utils.workspace_scope import (
@@ -842,6 +847,11 @@ class ExperimentDetailV2Serializer(serializers.ModelSerializer):
     dataset_id = serializers.UUIDField(read_only=True)
     column_id = serializers.UUIDField(read_only=True, allow_null=True)
     snapshot_dataset_id = serializers.UUIDField(read_only=True, allow_null=True)
+    runs = serializers.SerializerMethodField()
+    runs_total = serializers.SerializerMethodField()
+    runs_has_more = serializers.SerializerMethodField()
+    runs_next = serializers.SerializerMethodField()
+    runs_availability = serializers.SerializerMethodField()
 
     class Meta:
         model = ExperimentsTable
@@ -857,7 +867,74 @@ class ExperimentDetailV2Serializer(serializers.ModelSerializer):
             "agent_configs",
             "user_eval_metrics",
             "created_at",
+            "runs",
+            "runs_total",
+            "runs_has_more",
+            "runs_next",
+            "runs_availability",
         ]
+
+    def _results_projection(self, obj):
+        cache = getattr(self, "_results_projection_cache", None)
+        if cache is None:
+            cache = {}
+            self._results_projection_cache = cache
+        key = obj.pk
+        if key not in cache:
+            precomputed = self.context.get("results_projection")
+            if isinstance(precomputed, dict):
+                cache[key] = precomputed
+            else:
+                from model_hub.services.results_catalog import (
+                    ResultsReadError,
+                    detail_results_projection,
+                )
+
+                try:
+                    cache[key] = detail_results_projection(
+                        self.context.get("request"), obj
+                    )
+                except ResultsReadError as exc:
+                    cache[key] = {
+                        "runs": None,
+                        "runs_total": None,
+                        "runs_has_more": None,
+                        "runs_next": None,
+                        "runs_availability": {
+                            "available": False,
+                            "status": exc.status,
+                            "reason": str(exc),
+                        },
+                    }
+        return cache[key]
+
+    @swagger_serializer_method(
+        serializer_or_field=CanonicalRunSerializer(many=True, allow_null=True)
+    )
+    def get_runs(self, obj):
+        return self._results_projection(obj)["runs"]
+
+    @swagger_serializer_method(
+        serializer_or_field=serializers.IntegerField(allow_null=True)
+    )
+    def get_runs_total(self, obj):
+        return self._results_projection(obj)["runs_total"]
+
+    @swagger_serializer_method(
+        serializer_or_field=serializers.BooleanField(allow_null=True)
+    )
+    def get_runs_has_more(self, obj):
+        return self._results_projection(obj)["runs_has_more"]
+
+    @swagger_serializer_method(
+        serializer_or_field=serializers.IntegerField(allow_null=True)
+    )
+    def get_runs_next(self, obj):
+        return self._results_projection(obj)["runs_next"]
+
+    @swagger_serializer_method(serializer_or_field=RunsAvailabilitySerializer())
+    def get_runs_availability(self, obj):
+        return self._results_projection(obj)["runs_availability"]
 
     def get_prompt_configs(self, obj):
         # Collect EPCs from prefetched experiment_datasets

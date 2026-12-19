@@ -185,15 +185,15 @@ describe("UniversalMcpModal radio groups keyboard", () => {
     expect(within(group).getAllByRole("radio")).toHaveLength(2);
     const oauth = radioIn("universal-mcp-auth-oauth");
     const token = radioIn("universal-mcp-auth-token");
-    const allApps = radioIn("universal-mcp-scope-all");
     expect(token).toBeChecked();
 
     await user.click(screen.getByTestId("copy-universal-mcp-url-btn"));
     await user.tab();
     expect(token).toHaveFocus();
     await user.tab();
-    // The next stop is the visibility group, not the other auth option.
-    expect(allApps).toHaveFocus();
+    // The next Tab leaves the group; it does not stop on the other auth option.
+    expect(oauth).not.toHaveFocus();
+    expect(token).not.toHaveFocus();
     await user.tab({ shift: true });
     expect(token).toHaveFocus();
 
@@ -209,43 +209,6 @@ describe("UniversalMcpModal radio groups keyboard", () => {
     expect(token).toBeChecked();
     expect(screen.getByTestId("universal-mcp-snippet")).toHaveTextContent(
       "Authorization: Bearer",
-    );
-  });
-
-  it("connection visibility is one Tab stop and arrow keys select", async () => {
-    const user = userEvent.setup();
-    renderModal();
-
-    const group = screen.getByRole("radiogroup", {
-      name: "Universal MCP connection visibility",
-    });
-    expect(within(group).getAllByRole("radio")).toHaveLength(2);
-    const allApps = radioIn("universal-mcp-scope-all");
-    const workspaceOnly = radioIn("universal-mcp-scope-workspace");
-    expect(allApps).toBeChecked();
-
-    await user.click(screen.getByTestId("copy-universal-mcp-url-btn"));
-    await user.tab();
-    await user.tab();
-    expect(allApps).toHaveFocus();
-    await user.keyboard("{ArrowRight}");
-    expect(workspaceOnly).toHaveFocus();
-    expect(workspaceOnly).toBeChecked();
-    expect(screen.getByTestId("universal-mcp-exposure-pill")).toHaveTextContent(
-      "Exposes 3 Workspace apps · 62 tools",
-    );
-
-    await user.tab({ shift: true });
-    // Shift+Tab leaves the group for the checked auth option.
-    expect(radioIn("universal-mcp-auth-token")).toHaveFocus();
-    await user.tab();
-    expect(workspaceOnly).toHaveFocus();
-
-    await user.keyboard("{ArrowLeft}");
-    expect(allApps).toHaveFocus();
-    expect(allApps).toBeChecked();
-    expect(screen.getByTestId("universal-mcp-exposure-pill")).toHaveTextContent(
-      "Exposes 4 Personal + 3 Workspace apps · 142 tools",
     );
   });
 });

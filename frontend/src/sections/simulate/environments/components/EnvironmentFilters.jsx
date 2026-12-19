@@ -174,7 +174,7 @@ export default function EnvironmentFilters({
         size="small"
         value={search}
         onChange={(e) => setSearch(e.target.value)}
-        placeholder="Search by environment name, repository or exact ID"
+        placeholder="Search by environment or agent name, repository or exact ID"
         InputProps={{
           startAdornment: (
             <InputAdornment position="start">
@@ -186,7 +186,7 @@ export default function EnvironmentFilters({
             </InputAdornment>
           ),
         }}
-        sx={{ width: 360, ...compactInputSx }}
+        sx={{ width: 420, maxWidth: "100%", ...compactInputSx }}
       />
       <FilterSelect
         label="Status"

@@ -226,9 +226,7 @@ export default function TagsAndSuitesDrawer({
                     color="inherit"
                     disabled={busy}
                     startIcon={<Iconify icon="solar:add-linear" width={14} />}
-                    onClick={() =>
-                      setCreateFormOpen((previous) => !previous)
-                    }
+                    onClick={() => setCreateFormOpen((previous) => !previous)}
                     sx={{ flexShrink: 0, whiteSpace: "nowrap" }}
                   >
                     New suite
@@ -299,8 +297,8 @@ export default function TagsAndSuitesDrawer({
                       py: 1.5,
                     }}
                   >
-                    No suites yet. Select scenarios and choose Add to suite —
-                    e.g. Refund release gate, Smoke.
+                    No suites yet. Select scenarios and choose Add to suite, for
+                    example Refund release gate or Smoke.
                   </Typography>
                 )}
 
@@ -400,8 +398,7 @@ export default function TagsAndSuitesDrawer({
                               {behindKeys.length > 0 && (
                                 <VersionBadge
                                   label={
-                                    String(behindKeys.length) +
-                                    " behind latest"
+                                    String(behindKeys.length) + " behind latest"
                                   }
                                   role="warning"
                                 />
@@ -600,7 +597,7 @@ export default function TagsAndSuitesDrawer({
                                       onPinLatestSuite && (
                                         <Button
                                           size="small"
-                                          variant="text"
+                                          variant="outlined"
                                           color="inherit"
                                           disabled={busy}
                                           onClick={() =>
@@ -732,8 +729,8 @@ export default function TagsAndSuitesDrawer({
               <Typography
                 sx={{ typography: "s3", color: "text.tertiary", mt: 1.25 }}
               >
-                Tags describe and filter scenarios — tags never decide what
-                runs. Deleting a tag removes it from every scenario; scenarios
+                Tags describe and filter scenarios; they never decide what runs.
+                Deleting a tag removes it from every scenario; scenarios
                 themselves stay.
               </Typography>
             </Box>

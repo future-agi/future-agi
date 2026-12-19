@@ -220,6 +220,7 @@ const ConfigHistoryDrawer = ({ open, onClose, onActivated }) => {
               sx={{ mb: 2 }}
               action={
                 <Button
+                  variant="outlined"
                   size="small"
                   onClick={() => refetch()}
                   disabled={isFetching}
@@ -309,7 +310,7 @@ const ConfigHistoryDrawer = ({ open, onClose, onActivated }) => {
                   <Stack direction="row" spacing={1} sx={{ mt: 0.5 }}>
                     <Button
                       size="small"
-                      variant="text"
+                      variant="outlined"
                       onClick={() => setViewConfig(cfg)}
                       sx={PHONE_TOUCH_SX}
                     >

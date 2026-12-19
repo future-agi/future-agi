@@ -123,7 +123,7 @@ export default function SourceDrawer({ envId, source, initialTab, onClose }) {
         {query.isError && !usageTab ? (
           <Alert
             severity="error"
-            action={<Button onClick={query.refetch}>Retry</Button>}
+            action={<Button variant="outlined" onClick={query.refetch}>Retry</Button>}
           >
             Could not open this source review.
           </Alert>
@@ -195,7 +195,7 @@ export default function SourceDrawer({ envId, source, initialTab, onClose }) {
             {generation.isError ? (
               <Alert
                 severity="error"
-                action={<Button onClick={generation.refetch}>Retry</Button>}
+                action={<Button variant="outlined" onClick={generation.refetch}>Retry</Button>}
               >
                 Could not load scenario citations.
               </Alert>

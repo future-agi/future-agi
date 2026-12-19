@@ -118,7 +118,7 @@ export default function ParityCheckStep({
             severity="error"
             variant="outlined"
             action={
-              <Button
+              <Button variant="outlined"
                 size="small"
                 color="inherit"
                 disabled={fixing}
@@ -214,7 +214,7 @@ export default function ParityCheckStep({
           variant="outlined"
           action={
             onRetryPoll ? (
-              <Button
+              <Button variant="outlined"
                 size="small"
                 color="inherit"
                 disabled={checking || fixing}
@@ -234,7 +234,7 @@ export default function ParityCheckStep({
           severity="error"
           variant="outlined"
           action={
-            <Button
+            <Button variant="outlined"
               size="small"
               color="inherit"
               disabled={checking || fixing}

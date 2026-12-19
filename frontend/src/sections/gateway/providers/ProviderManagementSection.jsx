@@ -360,6 +360,7 @@ export default function ProviderManagementSection() {
               severity="warning"
               action={
                 <Button
+                  variant="outlined"
                   color="inherit"
                   disabled={healthQuery.isFetching}
                   onClick={() => healthQuery.refetch()}
@@ -381,7 +382,7 @@ export default function ProviderManagementSection() {
           <Alert
             severity="warning"
             action={
-              <Button color="inherit" onClick={retryList}>
+              <Button variant="outlined" color="inherit" onClick={retryList}>
                 Try again
               </Button>
             }

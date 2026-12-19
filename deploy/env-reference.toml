@@ -734,6 +734,12 @@ keeps its default below, so parallelism stays off until you turn it on.
     text = "Your E2B plan's limit on a sandbox's lifetime. Required for E2B: at `0` every E2B job fails with a configuration error. A simulation run must fit in it: 360 seconds for each wave of scenarios the sandbox runs at once, so a larger run is refused with `run_too_large`."
 
     [[part.section.row]]
+    keys = ["ALK_E2B_LEASE_TTL_SECONDS"]
+    default = "`1800`"
+    setups = ["S", "D", "H"]
+    text = "Bounded E2B sandbox lease duration in seconds for hosted runs with active poll renewal. Initial launch and poll renewals cap the provider timeout at this window while long runs keep renewing until their job deadline."
+
+    [[part.section.row]]
     keys = ["AGENT_FIX_E2B_TEMPLATE_REFERENCE"]
     default = "empty"
     setups = ["S", "D", "H"]
@@ -780,6 +786,12 @@ keeps its default below, so parallelism stays off until you turn it on.
     default = "empty (falls back to `AGENTCC_INTERNAL_API_KEY`)"
     setups = ["S", "D", "H"]
     text = "Platform-owned gateway key for sandbox authoring."
+
+    [[part.section.row]]
+    keys = ["AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY"]
+    default = "`false`"
+    setups = ["S", "D", "H"]
+    text = "What a hosted sandbox launch does when its per-run gateway key (minted through `AGENTCC_ADMIN_TOKEN`, scoped to the run's models, spend-capped, revoked when the run ends) cannot be minted. Off, the launch still starts: normal builds, certify/prove validations and release runs fall back to the shared `AGENTCC_HARNESS_API_KEY`, and launches that place no calls use a per-run reading token. On (`true`, `1`, `yes` or `on`), the launch is refused with HTTP `503` (`sandbox_ephemeral_key_unavailable`, `sandbox_ephemeral_key_org_required` or `sandbox_ephemeral_key_issue_failed`), whether or not it places calls, and never falls back to `AGENTCC_HARNESS_API_KEY`. Turn it on for hosted or multi-tenant installs, where sandboxes run code you do not control. Set it on the backend and the simulation-runner worker. Before turning it on, set `AGENTCC_ADMIN_TOKEN` on both, make sure a platform organization resolves (`RL_METERING_PLATFORM_ORG_ID`, or an active stored gateway key matching `AGENTCC_HARNESS_API_KEY`), and leave `AGENTCC_SANDBOX_EPHEMERAL_KEYS` on (the default): with it off no per-run key is minted, so calling launches are refused."
 
     [[part.section.row]]
     keys = ["SIMULATOR_LLM_PROVIDER", "SIMULATOR_LLM_MODEL"]
@@ -1340,6 +1352,13 @@ sends and when (nothing when it is off), and how to see what your install sent:
     default = "`true`"
     setups = ["S", "D", "H"]
     text = '`true` keeps telemetry off (`1`, `yes` and `on` also work): nothing is sent, not even a registration, so no email addresses, heartbeats or journey events, and buffered telemetry is deleted. Telemetry is opt-in via `FUTURE_AGI_ANALYTICS=true`; setting `FUTURE_AGI_TELEMETRY_DISABLED=false` alone does not opt in. `./bin/install --no-telemetry` (`.\bin\install.ps1 -NoTelemetry`) writes `true` explicitly. Helm: `config.telemetry=false`. The telemetry opt-outs do not cover licensing: using a managed model (Turing, Falcon AI or Protect) sends the instance id and version, plus a hash of the license key when one is set, for license activation, and an install with an Enterprise license key sends a daily license heartbeat with its instance id, license id, version, deployment type and usage counts unless `FUTURE_AGI_ENTERPRISE_HEARTBEAT_DISABLED=true`.'
+    tag = "telemetry"
+
+    [[part.section.row]]
+    keys = ["FUTURE_AGI_TELEMETRY_SHARE_ADMIN_EMAILS"]
+    default = "`false`"
+    setups = ["S", "D", "H"]
+    text = "Opt-in (`1`, `true`, `yes`, `on`): includes `users[]` (`email` and `domain` of active owner, admin, staff, and superuser accounts) in the registration payload when telemetry is enabled. Off by default: registration carries no email or domain. Changing it re-registers once to update or drop stored emails. Helm: `config.telemetryShareAdminEmails`."
     tag = "telemetry"
 
     [[part.section.row]]
@@ -2377,7 +2396,7 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     keys = ["TRACE_RETENTION_GRACE_DAYS"]
     default = "`90`"
     setups = ["S", "D", "H"]
-    text = "Days `ch_trace_retention` waits past the retention window before deleting, 0 to 365, so a plan change or a mistaken window can still be undone. With the defaults, data with a 30-day window goes after 120 days."
+    text = "Days `ch_trace_retention` waits past the retention window before deleting, 0 to 365. The grace counts from the data's age, not from a plan change: after a downgrade (say 365 to 30 days), data older than the new window plus the grace goes on the next `--apply`, so check recent downgrades before running it. With the defaults, data with a 30-day window goes after 120 days."
 
     [[part.section.row]]
     keys = ["TRACE_RETENTION_CH_CLUSTER"]

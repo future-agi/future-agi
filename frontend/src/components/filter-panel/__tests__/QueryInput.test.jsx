@@ -484,14 +484,26 @@ describe("QueryInput explicit values", () => {
 });
 
 describe("QueryInput row groups and replay", () => {
-  const owner = { value: "owner", label: "Owner", type: "string", rowGroup: "key" };
-  const lead = { value: "lead", label: "Lead", type: "string", rowGroup: "key" };
+  const owner = {
+    value: "owner",
+    label: "Owner",
+    type: "string",
+    rowGroup: "key",
+  };
+  const lead = {
+    value: "lead",
+    label: "Lead",
+    type: "string",
+    rowGroup: "key",
+  };
   const kind = { value: "kind", label: "Kind", type: "string" };
   const renderFields = (fields, more = {}) =>
     render(
       <QueryInput
         filterFields={fields}
-        fieldMap={Object.fromEntries(fields.map((field) => [field.value, field]))}
+        fieldMap={Object.fromEntries(
+          fields.map((field) => [field.value, field]),
+        )}
         onApply={vi.fn()}
         initialTokens={[{ field: "owner", operator: "contains", value: "a" }]}
         {...more}
@@ -519,7 +531,8 @@ describe("QueryInput row groups and replay", () => {
     }));
     const without = renderFields(ungrouped);
     const all = await fieldOptions(without);
-    for (const label of ["Owner", "Lead", "Kind"]) expect(lists(all, label)).toBe(true);
+    for (const label of ["Owner", "Lead", "Kind"])
+      expect(lists(all, label)).toBe(true);
     without.unmount();
 
     const grouped = renderFields([owner, lead, kind]);
@@ -561,7 +574,9 @@ describe("QueryInput row groups and replay", () => {
 
   it("takes a token field's group from heldRowGroups when the list has no such field", async () => {
     // A token on a field typed on a Basic row: the list does not carry it.
-    const typedToken = [{ field: "typed.lead", operator: "contains", value: "a" }];
+    const typedToken = [
+      { field: "typed.lead", operator: "contains", value: "a" },
+    ];
     const without = renderFields([owner, kind], { initialTokens: typedToken });
     expect(lists(await fieldOptions(without), "Owner")).toBe(true);
     without.unmount();
@@ -771,7 +786,11 @@ describe("QueryInput fixed values, case, value labels and reset", () => {
     failed.utils.unmount();
 
     const empty = renderQueryInput({
-      field: agentField({ ...statusProps, fixedValues: true, valuesFailed: false }),
+      field: agentField({
+        ...statusProps,
+        fixedValues: true,
+        valuesFailed: false,
+      }),
     });
     await toValuePhase(empty.utils, "pick value...");
     expect(valueStatus()).toHaveTextContent("No agents yet");
@@ -779,7 +798,11 @@ describe("QueryInput fixed values, case, value labels and reset", () => {
     empty.utils.unmount();
 
     const loading = renderQueryInput({
-      field: agentField({ ...statusProps, fixedValues: true, valuesLoading: true }),
+      field: agentField({
+        ...statusProps,
+        fixedValues: true,
+        valuesLoading: true,
+      }),
     });
     await toValuePhase(loading.utils, "loading values...");
     expect(valueStatus()).toHaveTextContent("Loading values…");
@@ -807,7 +830,9 @@ describe("QueryInput fixed values, case, value labels and reset", () => {
     expect(await commitFinance(without)).toBe("Finance");
     without.utils.unmount();
 
-    const exact = renderQueryInput({ field: tagField({ caseSensitive: true }) });
+    const exact = renderQueryInput({
+      field: tagField({ caseSensitive: true }),
+    });
     expect(await commitFinance(exact)).toBe("finance");
     exact.utils.unmount();
 
@@ -952,7 +977,7 @@ describe("QueryInput fixed values, case, value labels and reset", () => {
     expect([].concat(applied.value)).toEqual(["a2"]);
   });
 
-  it("still lists a plain-string choice while its token is edited by label", async () => {
+  it("lists a plain-string choice by its label while its token is edited", async () => {
     const inputRef = createRef();
     const { utils } = renderQueryInput({
       field: {
@@ -968,11 +993,11 @@ describe("QueryInput fixed values, case, value labels and reset", () => {
     fireEvent.click(utils.getByText("Output Is Pass/Fail"));
     const input = utils.getByRole("combobox");
     expect(input).toHaveValue("Pass/Fail");
-    // The label still finds the option, whose own text is the raw choice.
+    // The label finds the option, which reads by its label too.
     fireEvent.focus(input);
     const listbox = await utils.findByRole("listbox");
-    expect(listbox).toHaveTextContent("pass_fail");
-    expect(listbox).not.toHaveTextContent("score");
+    expect(listbox).toHaveTextContent("Pass/Fail");
+    expect(listbox).not.toHaveTextContent("Score");
     let flushed;
     act(() => {
       flushed = inputRef.current.flushPartial();

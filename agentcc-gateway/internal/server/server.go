@@ -54,6 +54,9 @@ import (
 
 // Server is the Agentcc gateway HTTP server.
 type Server struct {
+	// alertTestEgress is the guarded dialer alert channel tests send through
+	// (routes_alerting.go).
+	alertTestEgress      alertTestEgress
 	videoAudit           *audit.Logger
 	videoAuditOnce       sync.Once
 	cfg                  *config.Config
@@ -78,6 +81,7 @@ type Server struct {
 	orgHandlers          *OrgConfigHandlers // the per-org config admin handlers
 	metricsRegistry      *metrics.Registry
 	logFlusherDroppedFn  func() int64
+	otelDroppedFn        func() int64
 	batchProcessor       *batch.Processor
 	delegated            *auth.EnvelopeVerifier
 	clusterMgr           *cluster.Manager
@@ -181,6 +185,7 @@ var routeStubs = []routeStub{
 	{"connector_triggers", (*Server).registerConnectorTriggerRoutes},
 	{"capability_echo", (*Server).registerCapabilityEchoRoutes},
 	{"cap_daily", (*Server).registerCapDailyRoutes},
+	{"alerting", (*Server).registerAlertingRoutes},
 }
 
 // OrgConfigHandlers returns the per-org config admin handlers (PUT, GET and
@@ -473,6 +478,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	// the chunks go past, and only if something is going to record it.
 	handlers.SetCaptureStreamContent(cfg.Logging.RequestLogging.IncludeBodies || (cfg.OTel.Enabled && cfg.OTel.IncludeBodies))
 	handlers.reserveDefaultOutputTokens = cfg.Managed.ReserveDefaultOutputTokens
+	handlers.SetRequireInternalListenerForProviderKey(cfg.Security.InternalListenAddr != "")
 	s.initAccountPools(redisClient)
 	if s.accountPoolMgr != nil {
 		handlers.SetAccountPoolManager(s.accountPoolMgr, s.resolveAccountPoolCaller)
@@ -1191,6 +1197,9 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	s.keyScopes = newKeyScopeState(cfg)
 	handler = s.trustedAccountPoolAdminMiddleware(handler)
 	handler = middleware.KeyAuthScoped(authKeyStore, authEnabled, keyGateIPACL(cfg, tenantStore), s.keyScopes.gate(), keyGatedRoots...)(handler)
+	// Requests the key gate refuses never reach the pipeline; the tracing
+	// plugin, when there is one, still exports a span for each.
+	handler = middleware.ObserveGateRefusals(gateRefusalObserver(engine))(handler)
 	// The gate counts neither the /-/ control plane nor the session streams'
 	// GETs (session_streams.go).
 	handler = middleware.MaxInFlight(cfg.Server.MaxInFlight, newSessionStreamRoutes(cfg).match)(handler)
@@ -2485,18 +2494,29 @@ func (s *Server) SetTelemetryDropSources(logFlusherDropped func() int64) {
 	s.logFlusherDroppedFn = logFlusherDropped
 }
 
+// SetOTelDropSource wires the trace exporter's dropped-span counter into
+// /-/telemetry-drops, so spans the exporter could not deliver (collector busy,
+// queue full, retries exhausted, shutdown) are visible outside the logs.
+func (s *Server) SetOTelDropSource(otelDropped func() int64) {
+	s.otelDroppedFn = otelDropped
+}
+
 func (s *Server) telemetryDropsHandler(w http.ResponseWriter, r *http.Request) {
 	if !s.checkAdminAuth(w, r) {
 		return
 	}
-	var logDropped int64
+	var logDropped, otelDropped int64
 	if s.logFlusherDroppedFn != nil {
 		logDropped = s.logFlusherDroppedFn()
+	}
+	if s.otelDroppedFn != nil {
+		otelDropped = s.otelDroppedFn()
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	_ = json.NewEncoder(w).Encode(map[string]int64{
 		"log_flusher_dropped_records": logDropped,
+		"otel_spans_dropped":          otelDropped,
 	})
 }
 
@@ -2534,4 +2554,16 @@ func logMCPConnectError(serverID string, err error, secrets ...string) {
 		"server", serverID,
 		"error", models.RedactSecrets(err.Error(), secrets...),
 	)
+}
+
+// gateRefusalObserver is the pipeline plugin that traces key-gate refusals
+// (the otel plugin), or nil when the engine has none.
+func gateRefusalObserver(engine *pipeline.Engine) middleware.GateRefusalObserver {
+	if engine == nil {
+		return nil
+	}
+	if observer, ok := engine.Plugin("otel").(middleware.GateRefusalObserver); ok {
+		return observer
+	}
+	return nil
 }

@@ -814,7 +814,9 @@ const QueryInput = forwardRef(function QueryInput(
           const value =
             typeof choice === "object" ? choice.value ?? choice.label : choice;
           const label =
-            typeof choice === "object" ? choice.label ?? choice.value : choice;
+            typeof choice === "object"
+              ? choice.label ?? choice.value
+              : fd.choiceLabels?.[choice] ?? choice;
           return { id: value, label: String(label ?? ""), type: "value" };
         });
       }
@@ -1579,8 +1581,9 @@ const QueryInput = forwardRef(function QueryInput(
         !isRangePhase &&
         dropdownOpen &&
         focused &&
-        (phase === "field" || filtered.length > 0)
+        (phase === "field" || filtered.length > 0 || hasStaticValueChoices)
       }
+      noOptionsText={phase === "value" ? "No matching value" : undefined}
       onOpen={() => setDropdownOpen(true)}
       onClose={() => {
         setDropdownOpen(false);
@@ -1592,11 +1595,7 @@ const QueryInput = forwardRef(function QueryInput(
       onHighlightChange={(_event, option, reason) => {
         // Only a highlight the user moved (keys, pointer or touch) counts;
         // the automatic first-option highlight does not.
-        if (
-          reason === "keyboard" ||
-          reason === "mouse" ||
-          reason === "touch"
-        ) {
+        if (reason === "keyboard" || reason === "mouse" || reason === "touch") {
           setUserHighlight(option ?? null);
         }
       }}

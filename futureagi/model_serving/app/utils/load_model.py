@@ -153,7 +153,10 @@ class ModelLoader:
                 raise
             except Exception as e:
                 logger.error(
-                    f"Failed to load model '{instance_key}': {e}", exc_info=True
+                    "Failed to load model",
+                    model_name=model_name,
+                    instance_key=instance_key,
+                    error_type=type(e).__name__,
                 )
                 raise RuntimeError(f"Failed to load model '{model_name}'") from e
 

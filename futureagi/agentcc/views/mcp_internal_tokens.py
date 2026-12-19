@@ -19,9 +19,10 @@ import json
 import structlog
 from django.http import JsonResponse
 from django.views.decorators.csrf import csrf_exempt
-from django.views.decorators.http import require_POST
+from django.views.decorators.http import require_GET, require_POST
 
 from agentcc import mcp_features
+from agentcc.services import mcp_poll_targets
 from agentcc.services import mcp_upstream_oauth as connect
 from agentcc.services import mcp_upstream_tokens as tokens
 
@@ -67,3 +68,22 @@ def upstream_token(request):
         return mcp_features.not_found()
     answer = tokens.answer_request(body)
     return _json(answer.body())
+
+
+@csrf_exempt
+@require_GET
+def poll_targets(request):
+    """Gateway-only internal connector-trigger poll targets feed:
+    ``GET /agentcc/internal/mcp/connector-triggers/poll-targets/``.
+    """
+    secret = connect.internal_secret()
+    sent = request.headers.get(SECRET_HEADER, "")
+    if secret is None or not hmac.compare_digest(sent.encode(), secret.encode()):
+        logger.warning(
+            "mcp_connector_trigger_poll_targets_unauthorized",
+            configured=secret is not None,
+        )
+        return _json({"error": "unauthorized"}, status=401)
+    targets = mcp_poll_targets.list_poll_targets()
+    logger.info("mcp_connector_trigger_poll_targets_served", count=len(targets))
+    return _json({"targets": targets})

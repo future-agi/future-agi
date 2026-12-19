@@ -184,6 +184,7 @@ export default function OverviewTab({ gatewayId }) {
           severity={config ? "warning" : "error"}
           action={
             <Button
+              variant="outlined"
               aria-label="Try loading server configuration again"
               disabled={configQuery.isFetching}
               onClick={() => configQuery.refetch()}
@@ -294,9 +295,15 @@ export default function OverviewTab({ gatewayId }) {
             <SectionTitle
               title="Server health"
               actions={
-                <Button variant="text" onClick={() => goTab("servers")}>
+                <Link
+                  component="button"
+                  type="button"
+                  underline="always"
+                  typography="s2"
+                  onClick={() => goTab("servers")}
+                >
                   All servers
-                </Button>
+                </Link>
               }
             />
             {configLoading && <Skeleton variant="rounded" height={96} />}
@@ -410,9 +417,15 @@ export default function OverviewTab({ gatewayId }) {
               <SectionTitle
                 title="Recent tool calls"
                 actions={
-                  <Button variant="text" onClick={() => goTab("calls")}>
+                  <Link
+                    component="button"
+                    type="button"
+                    underline="always"
+                    typography="s2"
+                    onClick={() => goTab("calls")}
+                  >
                     View all
-                  </Button>
+                  </Link>
                 }
               />
               {callsError && (
@@ -420,6 +433,7 @@ export default function OverviewTab({ gatewayId }) {
                   severity={firstPage ? "warning" : "error"}
                   action={
                     <Button
+                      variant="outlined"
                       aria-label="Try loading tool calls again"
                       disabled={callsQuery.isFetching}
                       onClick={() => callsQuery.refetch()}

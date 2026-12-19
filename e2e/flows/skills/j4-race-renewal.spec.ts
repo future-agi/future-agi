@@ -268,7 +268,9 @@ test('SKILLS-E2E-041: an approved context packet is refused after each race and 
     // renewal is offered on the reloaded page.
     await page.evaluate(() => { const value = JSON.parse(localStorage.getItem('settings') || '{}'); localStorage.setItem('settings', JSON.stringify({ ...value, themeMode: 'dark' })); });
     await page.reload();
-    await expect(page.getByText('Attached evidence expired after this request was made.', { exact: true })).toBeVisible();
+    // The first assertion after a reload waits for the first paint. setDefaultTimeout covers actions only,
+    // so it carries the page's 60 s budget itself instead of the config's 10 s expect default.
+    await expect(page.getByText('Attached evidence expired after this request was made.', { exact: true })).toBeVisible({ timeout: 60_000 });
     await expect(page.getByText('Paused', { exact: true })).toBeVisible();
     await expect(page.getByText(/Current candidate shown for renewal/)).toBeVisible();
     await page.screenshot({ path: `${output}/shots/03-renewal-required-dark.png` });
@@ -294,7 +296,7 @@ test('SKILLS-E2E-041: an approved context packet is refused after each race and 
     expect(release).toEqual({ events: [{ id: receipt.post_move_state.event_id, from_version: 1, actor_id: reviewer.userId }], receiptEvent: receipt.post_move_state.event_id,
       fingerprint: remaining.fingerprint, renewed: remaining.fingerprint, revision: 5 });
     await page.reload();
-    await expect(page.getByText('Release receipt', { exact: true })).toBeVisible();
+    await expect(page.getByText('Release receipt', { exact: true })).toBeVisible({ timeout: 60_000 });
     await page.screenshot({ path: `${output}/shots/02-durable-receipt.png` });
     Object.assign(evidence, { races, renewals, release });
   } finally {

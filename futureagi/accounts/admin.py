@@ -21,6 +21,7 @@ from accounts.models.gcp_marketplace import (
     GCPUsageReportStatus,
 )
 from accounts.models.organization_membership import OrganizationMembership
+from accounts.models.service_grant import ServiceGrant
 from accounts.models.user import DEACTIVATION_SOURCE_STAFF
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from accounts.services.sos_service import build_sos_handoff_url
@@ -1121,3 +1122,46 @@ class GCPMarketplaceUsageCheckpointAdmin(admin.ModelAdmin):
                 f"Skipped {skipped} not pending; only an unknown outcome settles here.",
                 messages.WARNING,
             )
+
+
+@admin.register(ServiceGrant)
+class ServiceGrantAdmin(admin.ModelAdmin):
+    list_display = (
+        "jti",
+        "kind",
+        "org",
+        "user",
+        "scope",
+        "exp",
+        "revoked_at",
+        "revoked_reason",
+    )
+    list_filter = ("kind", "revoked_reason")
+    search_fields = ("jti", "sub", "org", "user")
+    readonly_fields = (
+        "jti",
+        "kind",
+        "kid",
+        "aud",
+        "org",
+        "workspace",
+        "user",
+        "via",
+        "sub",
+        "scope",
+        "iat",
+        "exp",
+        "revoked_at",
+        "revoked_reason",
+        "agent_id",
+        "attempt_id",
+        "batch_ref",
+        "model_ids",
+        "ee",
+    )
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False

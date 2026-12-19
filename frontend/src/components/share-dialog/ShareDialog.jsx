@@ -384,9 +384,8 @@ const ShareDialog = ({ open, onClose, resourceType, resourceId }) => {
         {/* ── Header ──────────────────────────── */}
         <Stack
           direction="row"
-          justifyContent="space-between"
           alignItems="center"
-          sx={{ px: 2.5, pt: 2.5, pb: 1.5 }}
+          sx={{ px: 2.5, pt: 2.5, pb: 1.5, pr: 6 }}
         >
           <Stack direction="row" alignItems="center" spacing={1}>
             <Box
@@ -412,13 +411,6 @@ const ShareDialog = ({ open, onClose, resourceType, resourceId }) => {
               Share
             </Typography>
           </Stack>
-          <IconButton
-            size="small"
-            onClick={onClose}
-            sx={{ color: "text.disabled" }}
-          >
-            <Iconify icon="solar:close-linear" width={20} />
-          </IconButton>
         </Stack>
 
         <Box sx={{ px: 2.5, pb: 2.5 }}>
