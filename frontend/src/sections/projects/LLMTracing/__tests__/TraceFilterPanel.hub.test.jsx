@@ -171,9 +171,10 @@ describe("the Skills fields", () => {
       source: "traces",
       type: "string",
     };
-    propertyCatalogMock.mockImplementation(({ category = "" }) => ({
+    // One answer per read, the same between renders, as the hook's is.
+    const read = (metrics) => ({
       ...idle,
-      metrics: category === "system_metric" ? [] : [quality],
+      metrics,
       categoryCounts: {
         all: 1,
         system_metric: 0,
@@ -184,7 +185,12 @@ describe("the Skills fields", () => {
       },
       categoryCountsExact: true,
       queryProvenance: "current_property_catalog",
-    }));
+    });
+    const systemRead = read([]);
+    const catalogRead = read([quality]);
+    propertyCatalogMock.mockImplementation(({ category = "" }) =>
+      category === "system_metric" ? systemRead : catalogRead,
+    );
     panel({ properties: undefined, tab: "trace", source: "traces" });
     fireEvent.click(screen.getByRole("button", { name: "Property" }));
     const count = (label) =>
@@ -210,9 +216,10 @@ describe("the designed All", () => {
       property_id: `system_attribute:traces:field_${i}`,
     }));
     const fetchNextPage = vi.fn();
-    propertyCatalogMock.mockImplementation(({ category = "" }) => ({
+    // One answer per read, the same between renders, as the hook's is.
+    const read = (metrics, hasNextPage) => ({
       ...idle,
-      metrics: category === "system_metric" ? system : system.slice(0, 20),
+      metrics,
       categoryCounts: {
         all: 23,
         system_metric: 22,
@@ -223,9 +230,14 @@ describe("the designed All", () => {
       },
       categoryCountsExact: true,
       queryProvenance: "current_property_catalog",
-      hasNextPage: category !== "system_metric",
+      hasNextPage,
       fetchNextPage,
-    }));
+    });
+    const systemRead = read(system, false);
+    const firstPage = read(system.slice(0, 20), true);
+    propertyCatalogMock.mockImplementation(({ category = "" }) =>
+      category === "system_metric" ? systemRead : firstPage,
+    );
     panel({ properties: undefined, designedPicker: true });
     fireEvent.click(screen.getByRole("button", { name: "Property" }));
     await waitFor(() => expect(fetchNextPage).toHaveBeenCalled());
