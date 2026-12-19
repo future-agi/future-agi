@@ -1028,6 +1028,31 @@ describe("the toolbar's menus", () => {
     await waitFor(() => expect(asked()).toContain(1));
   });
 
+  it("reads cost ahead once Measure is opened, so a switch is quick", async () => {
+    const COST = {
+      id: "cost_per_session",
+      label: "Cost per session",
+      unit: "usd",
+      higher_is_better: false,
+    };
+    serve({
+      measures: () =>
+        ok({
+          groups: [{ items: [MEASURE, COST] }],
+          default: "resolution_rate",
+        }),
+    });
+    setup();
+    await table();
+    const asked = () =>
+      state.get.mock.calls
+        .filter(([url]) => url.endsWith("/overview/"))
+        .map(([, config]) => config.params.measure);
+    expect(asked()).not.toContain("cost_per_session");
+    fireEvent.click(screen.getByRole("button", { name: /^Measure: / }));
+    await waitFor(() => expect(asked()).toContain("cost_per_session"));
+  });
+
   it("names a Table header sort on the Sort button", async () => {
     setup({ entry: "/?view=table" });
     await table();

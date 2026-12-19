@@ -58,7 +58,7 @@ import { useTopicsRefetchInterval } from "../useTopicsRefetchInterval";
 import TopicAttention, { titleStyle } from "../TopicAttention";
 import { Results } from "../TopicViews";
 import { VIEWS, highlights } from "../exploreModel";
-import { useLiveRead } from "./liveApi";
+import { prefetchLiveRead, useLiveRead } from "./liveApi";
 import {
   periodChoices,
   periodDays,
@@ -124,6 +124,10 @@ const splitFromKey = (item) => {
     ? { ...property, label: property.key }
     : property;
 };
+
+// The measures each read by itself, which a switch waits on unless read
+// ahead.
+const SLOW_MEASURES = ["cost_per_session", "latency_p95"];
 
 const LiveMap = lazy(() => import("./LiveMap"));
 const MapCard = lazy(() => import("./MapCard"));
@@ -933,6 +937,18 @@ function ReadyDashboard({
     ...(dailyMeasure && { daily_measure: 1 }),
   };
   const overview = useLiveRead("overview", overviewParams, enabled && grid);
+  // Opening Measure starts the slower measures' reads (cost and latency are
+  // read by themselves, not from the rates' counts), so a switch to one is
+  // served from what was read while the menu was open.
+  const warmMeasures = () => {
+    if (!enabled || !grid) return;
+    for (const id of SLOW_MEASURES)
+      if (id !== measure && measures.some((m) => m.id === id))
+        prefetchLiveRead(client, "overview", {
+          ...overviewParams,
+          measure: id,
+        });
+  };
   // The project's releases in the window, on the Over time chart; read
   // only while that view shows.
   const releases = useReleaseMarkers(
@@ -1746,6 +1762,7 @@ function ReadyDashboard({
               }}
               search="Search measures"
               caption={measureCaption}
+              onOpen={warmMeasures}
             />
           )}
           {/* Split by on the pictures, where a split draws on the outcome
