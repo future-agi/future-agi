@@ -22,9 +22,11 @@ from model_hub.services.experiment_run_writes import (
     _receipt,
     _scope,
     _uuid,
+    build_example_lookup,
     claim_run_item,
     finalize_run,
     record_run_item_result,
+    resolve_example_id,
     transition_run,
 )
 from tfc.routers import force_primary
@@ -35,7 +37,7 @@ _TERMINAL = frozenset({"completed", "failed", "skipped"})
 
 @dataclass(frozen=True)
 class ExternalRunResultInput:
-    example_id: UUID
+    example_id: UUID | str | int
     trial_number: int
     receipt_key: str
     status: Literal["completed", "failed", "skipped"]
@@ -71,16 +73,23 @@ def _load_run(
 
 def _normalise_results(
     results: Sequence[ExternalRunResultInput],
+    *,
+    dataset_version_id: UUID | str | None = None,
 ) -> list[ExternalRunResultInput]:
     if not isinstance(results, (list, tuple)) or not 1 <= len(results) <= _MAX_RESULTS:
         raise RunWriteError(f"result batch must contain 1 to {_MAX_RESULTS} items")
+    lookup = (
+        build_example_lookup(dataset_version_id)
+        if dataset_version_id is not None
+        else None
+    )
     normalised: list[ExternalRunResultInput] = []
     seen: set[tuple[str, int]] = set()
     total_bytes = 0
     for result in results:
         if not isinstance(result, ExternalRunResultInput):
             raise RunWriteError("each result must be an ExternalRunResultInput")
-        example_id = _uuid(result.example_id)
+        example_id = resolve_example_id(result.example_id, lookup=lookup)
         if type(result.trial_number) is not int or result.trial_number < 1:
             raise RunWriteError("trial_number must be a positive integer")
         identity = (example_id, result.trial_number)
@@ -134,10 +143,10 @@ def ingest_external_run_results(
     refused. The outer transaction rolls back every item if one result fails.
     A run is finalized only when every planned identity has a terminal item.
     """
-    normalised = _normalise_results(results)
     run = _load_run(
         run_id=run_id, organization_id=organization_id, workspace_id=workspace_id
     )
+    normalised = _normalise_results(results, dataset_version_id=run.dataset_version_id)
     if run.task_kind != ExperimentRun.TaskKind.EXTERNAL:
         raise RunWriteError("external result ingestion requires an external run")
     if NativeRunBinding.objects.filter(run=run).exists():
@@ -192,11 +201,12 @@ def ingest_external_run_results(
                 raise RunWriteError(
                     "score reference metric/evaluator pair is not pinned"
                 )
+        example_uuid = UUID(_uuid(str(result.example_id)))
         item = (
             ExperimentRunItem.all_objects.select_for_update()
             .filter(
                 run_id=run.id,
-                example_id=result.example_id,
+                example_id=example_uuid,
                 trial_number=result.trial_number,
             )
             .first()
@@ -212,7 +222,7 @@ def ingest_external_run_results(
                 raise RunWriteError("terminal run cannot accept a new result identity")
             item = claim_run_item(
                 run_id=run.id,
-                example_id=result.example_id,
+                example_id=example_uuid,
                 trial_number=result.trial_number,
                 receipt_key=result.receipt_key,
                 organization_id=organization_id,

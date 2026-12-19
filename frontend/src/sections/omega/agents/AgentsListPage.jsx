@@ -69,7 +69,9 @@ export default function AgentsListPage() {
     localStatus(local),
   ].filter(Boolean);
   const retry = (source) => (source === "hosted" ? hosted : local).refetch();
-  const failed = statuses.some((entry) => entry.retry);
+  // The hosted list failing, for any reason, or a local list that can be
+  // retried: either way the page can't say there are no agents yet.
+  const failed = hosted.isError || statuses.some((entry) => entry.retry);
   const loading = hosted.isLoading || local.isLoading;
 
   const setFilter = (key, value) => {

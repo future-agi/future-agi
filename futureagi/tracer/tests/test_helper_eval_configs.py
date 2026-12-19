@@ -4,6 +4,7 @@ import pytest
 
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.project import Project
+from tracer.models.why import RESCORE_CONFIG_KEY
 from tracer.utils.helper import get_project_eval_configs
 
 
@@ -14,6 +15,26 @@ def test_returns_non_deleted_configs_for_project(project, eval_template):
     )
     CustomEvalConfig.objects.create(
         project=project, eval_template=eval_template, name="gone", deleted=True
+    )
+
+    configs, ids = get_project_eval_configs(project.id)
+
+    assert [c.id for c in configs] == [keep.id]
+    assert ids == [str(keep.id)]
+
+
+@pytest.mark.django_db
+def test_leaves_out_a_rescore_copy(project, eval_template):
+    """A Why re-score's pinned copy of an eval is not one of the project's
+    eval columns; a config with no ``config`` at all still is."""
+    keep = CustomEvalConfig.objects.create(
+        project=project, eval_template=eval_template, name="keep", config=None
+    )
+    CustomEvalConfig.objects.create(
+        project=project,
+        eval_template=eval_template,
+        name="keep · old v2 · re-score 1a2b3c4d",
+        config={RESCORE_CONFIG_KEY: {"side": "old"}},
     )
 
     configs, ids = get_project_eval_configs(project.id)

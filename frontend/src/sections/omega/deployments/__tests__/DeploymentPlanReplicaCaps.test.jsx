@@ -8,14 +8,19 @@ import { DEPLOYMENT_TIER_LIMITS } from "src/sections/settings/PricingV3/constant
 import ScalingControlsSection from "../components/ScalingControlsSection";
 import {
   DEFAULT_SCALING,
+  DEFAULT_UNKNOWN_DEPLOYMENT_PLAN,
+  PLAN_LABELS,
   PLAN_MAX_REPLICAS,
   clampReplicaCountToCap,
   defaultScalingForPlan,
+  effectiveReplicaCap,
+  isGrandfatheredReplicaCap,
   isUnlimitedReplicaCap,
   normalizeDeploymentPlan,
   planMaxReplicasFor,
   scalingProblems,
 } from "../lib/scalingTracing";
+import { TIER_ROWS } from "../new/AnyAgentFrameworkPanel";
 import { settingsProblems } from "../lib/settingsForm";
 import { extractWorkspacePlan } from "../lib/useDeploymentPlan";
 
@@ -192,5 +197,192 @@ describe("Deployment replica caps aligned with DEPLOYMENT_TIER_LIMITS", () => {
     });
     expect(screen.getByTestId("scaling-max-replicas")).toHaveValue(2);
     expect(screen.queryByText(/Exceeds plan cap/i)).toBeNull();
+  });
+
+  it("derives wizard TIER_ROWS directly from DEPLOYMENT_TIER_LIMITS without drift", () => {
+    const byTier = Object.fromEntries(
+      TIER_ROWS.map((row) => [row.tier.toLowerCase(), row]),
+    );
+    expect(byTier.developer.replicas).toBe(
+      `${DEPLOYMENT_TIER_LIMITS.developer.minReplicas}→${DEPLOYMENT_TIER_LIMITS.developer.maxReplicas}`,
+    );
+    expect(byTier.team.replicas).toBe(
+      `${DEPLOYMENT_TIER_LIMITS.team.minReplicas}→${DEPLOYMENT_TIER_LIMITS.team.maxReplicas}`,
+    );
+    expect(byTier.business.replicas).toBe(
+      `${DEPLOYMENT_TIER_LIMITS.business.minReplicas}→${DEPLOYMENT_TIER_LIMITS.business.maxReplicas}`,
+    );
+    expect(byTier.enterprise.replicas).toBe(
+      `${DEPLOYMENT_TIER_LIMITS.enterprise.minReplicas}→${DEPLOYMENT_TIER_LIMITS.enterprise.maxReplicas}`,
+    );
+  });
+
+  it("allows existing deployments grandfathered above the new cap to load, lower, or save minReplicas without raising further", () => {
+    expect(isGrandfatheredReplicaCap(10, 25)).toBe(true);
+    expect(isGrandfatheredReplicaCap(10, 10)).toBe(false);
+    expect(isGrandfatheredReplicaCap("unlimited", 500)).toBe(false);
+    expect(effectiveReplicaCap(10, 25)).toBe(25);
+    expect(effectiveReplicaCap(10, 8)).toBe(10);
+    expect(effectiveReplicaCap("unlimited", 25)).toBe("unlimited");
+
+    // Keeping grandfathered maxReplicas=25 on Team (new cap 10) stays valid
+    expect(
+      scalingProblems(
+        { ...DEFAULT_SCALING, minReplicas: 0, maxReplicas: 25 },
+        { plan: "team", existingMaxReplicas: 25 },
+      ),
+    ).toEqual({});
+
+    // Lowering toward the plan cap (25 -> 15) stays valid
+    expect(
+      scalingProblems(
+        { ...DEFAULT_SCALING, minReplicas: 1, maxReplicas: 15 },
+        { plan: "team", existingMaxReplicas: 25 },
+      ),
+    ).toEqual({});
+
+    // Raising above the grandfathered value (25 -> 26) is rejected
+    expect(
+      scalingProblems(
+        { ...DEFAULT_SCALING, minReplicas: 1, maxReplicas: 26 },
+        { plan: "team", existingMaxReplicas: 25 },
+      ),
+    ).toEqual({
+      maxReplicas:
+        "Exceeds plan cap of 10 replicas (existing deployment is grandfathered at 25).",
+    });
+
+    // Redeploy settingsProblems preserves grandfathered maxReplicas when passed
+    expect(
+      settingsProblems({
+        name: "legacy-agent",
+        rows: [],
+        secretRefs: [],
+        studio: false,
+        scaling: { ...DEFAULT_SCALING, maxReplicas: 25 },
+        plan: "team",
+        existingMaxReplicas: 25,
+      }).ok,
+    ).toBe(true);
+
+    // New deployment without existingMaxReplicas still enforces strict cap of 10
+    expect(
+      settingsProblems({
+        name: "new-agent",
+        rows: [],
+        secretRefs: [],
+        studio: false,
+        scaling: { ...DEFAULT_SCALING, maxReplicas: 25 },
+        plan: "team",
+      }).ok,
+    ).toBe(false);
+
+    // ScalingControlsSection renders grandfathered helper text, max=25, and enables Save on minReplicas edit
+    const onSave = vi.fn();
+    renderScaling({
+      value: { ...DEFAULT_SCALING, minReplicas: 0, maxReplicas: 25 },
+      plan: "team",
+      grandfatheredMaxReplicas: 25,
+      dirty: true,
+      onChange: vi.fn(),
+      onSave,
+    });
+    expect(screen.getByTestId("scaling-max-replicas")).toHaveAttribute("max", "25");
+    expect(
+      screen.getByText(/Grandfathered at 25 replicas \(plan cap: 10\)/i),
+    ).toBeInTheDocument();
+    const saveBtn = screen.getByTestId("scaling-save-btn");
+    expect(saveBtn).not.toBeDisabled();
+    fireEvent.click(saveBtn);
+    expect(onSave).toHaveBeenCalledWith(
+      expect.objectContaining({ minReplicas: 0, maxReplicas: 25 }),
+    );
+  });
+
+  it("normalizes all canonical and legacy tier aliases matching server-side limits", () => {
+    const aliasMatrix = [
+      ["dev", "developer", 2, "Developer"],
+      ["developer", "developer", 2, "Developer"],
+      ["free", "developer", 2, "Developer"],
+      ["pro", "team", 10, "Team"],
+      ["payg", "team", 10, "Team"],
+      ["startup", "team", 10, "Team"],
+      ["team", "team", 10, "Team"],
+      ["pro_plus", "business", 50, "Business"],
+      ["boost", "business", 50, "Business"],
+      ["scale", "business", 50, "Business"],
+      ["business", "business", 50, "Business"],
+      ["business_security", "business", 50, "Business"],
+      ["enterprise", "enterprise", "unlimited", "Enterprise"],
+      ["contract", "enterprise", "unlimited", "Enterprise"],
+      ["byoc", "enterprise", "unlimited", "Enterprise"],
+      ["custom", "enterprise", "unlimited", "Enterprise"],
+    ];
+
+    for (const [raw, canonical, cap, label] of aliasMatrix) {
+      expect(normalizeDeploymentPlan(raw)).toBe(canonical);
+      expect(normalizeDeploymentPlan(`  ${raw.toUpperCase()}  `)).toBe(canonical);
+      expect(planMaxReplicasFor(raw)).toBe(cap);
+      expect(PLAN_LABELS[canonical]).toBe(label);
+    }
+    expect(PLAN_MAX_REPLICAS.pro).toBe(10);
+    expect(PLAN_MAX_REPLICAS.pro_plus).toBe(50);
+    expect(PLAN_MAX_REPLICAS.contract).toBe("unlimited");
+    expect(PLAN_MAX_REPLICAS.byoc).toBe("unlimited");
+  });
+
+  it("fails safe to developer (2 replicas) instead of team on missing or unknown plans", () => {
+    expect(DEFAULT_UNKNOWN_DEPLOYMENT_PLAN).toBe("developer");
+
+    for (const unknown of [undefined, null, "", "   ", "mystery-tier", "legacy_v0", 123]) {
+      expect(normalizeDeploymentPlan(unknown)).toBe("developer");
+      expect(planMaxReplicasFor(unknown)).toBe(2);
+      expect(defaultScalingForPlan(unknown)).toMatchObject({
+        minReplicas: 0,
+        maxReplicas: 2,
+      });
+      expect(
+        scalingProblems({ ...DEFAULT_SCALING, maxReplicas: 3 }, { plan: unknown }),
+      ).toEqual({ maxReplicas: "Exceeds plan cap of 2 replicas." });
+      expect(
+        scalingProblems({ ...DEFAULT_SCALING, maxReplicas: 2 }, { plan: unknown }),
+      ).toEqual({});
+    }
+
+    // Omitting plan entirely also fails safe to developer (2), never team (10)
+    expect(scalingProblems({ ...DEFAULT_SCALING, maxReplicas: 3 })).toEqual({
+      maxReplicas: "Exceeds plan cap of 2 replicas.",
+    });
+    expect(scalingProblems({ ...DEFAULT_SCALING, maxReplicas: 2 })).toEqual({});
+
+    const { rerender } = renderScaling({
+      value: undefined,
+      onChange: vi.fn(),
+    });
+    expect(screen.getByTestId("scaling-max-replicas")).toHaveValue(2);
+    expect(screen.getByTestId("scaling-max-replicas")).toHaveAttribute("max", "2");
+    expect(
+      screen.getByText("Up to 2 replicas for this workspace"),
+    ).toBeInTheDocument();
+
+    rerender(
+      <ThemeProvider theme={theme}>
+        <ScalingControlsSection
+          value={{ ...DEFAULT_SCALING, minReplicas: 0, maxReplicas: 3 }}
+          plan="unknown-tier"
+          onChange={vi.fn()}
+        />
+      </ThemeProvider>,
+    );
+    expect(screen.getByTestId("scaling-max-replicas")).toHaveAttribute("max", "2");
+    expect(
+      screen.getByText("Exceeds plan cap of 2 replicas."),
+    ).toBeInTheDocument();
+  });
+
+  it("extracts tier fallback field in extractWorkspacePlan", () => {
+    expect(extractWorkspacePlan({ tier: "team" })).toBe("team");
+    expect(extractWorkspacePlan({ plan: "enterprise" })).toBe("enterprise");
+    expect(extractWorkspacePlan({})).toBeNull();
   });
 });

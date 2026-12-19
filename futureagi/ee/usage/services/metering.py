@@ -15,9 +15,9 @@ while Redis is down, the org's ManagedCreditAccount row in Postgres.
 from __future__ import annotations
 
 import os
-from datetime import datetime
+from datetime import UTC, datetime
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, Protocol
 
 import structlog
 from redis.exceptions import NoScriptError, RedisError
@@ -61,14 +61,51 @@ LEGACY_PAYG_PLANS = frozenset({"payg", "legacy_payg"})
 V2_SUBSCRIPTION_PLANS = frozenset({"developer", "team", "business", "enterprise"})
 
 
+LIFETIME_PERIOD = "lifetime"
+
+
+class _UsageKeyReader(Protocol):
+    def get(self, name: str) -> str | bytes | None: ...
+
+
 def _get_current_period() -> str:
-    """Get current billing period as YYYY-MM string."""
-    return datetime.utcnow().strftime("%Y-%m")
+    """Get current UTC billing period as a ``YYYY-MM`` string."""
+    return datetime.now(UTC).strftime("%Y-%m")
+
+
+def monthly_usage_key(org_id: str, dimension: str, period: str | None = None) -> str:
+    """Monthly Redis usage counter key matching Go gateway and fi-collector."""
+    target_period = period or _get_current_period()
+    return f"usage:{org_id}:{dimension}:{target_period}"
 
 
 def lifetime_usage_key(org_id: str, dimension: str) -> str:
-    """Non-expiring lifetime Redis counter shared with Go gateway and fi-collector (OME-1595)."""
-    return f"usage:{org_id}:{dimension}:lifetime"
+    """Non-expiring lifetime Redis counter shared with Go gateway and fi-collector."""
+    return f"usage:{org_id}:{dimension}:{LIFETIME_PERIOD}"
+
+
+def resolve_usage_key(
+    org_id: str,
+    dimension: str,
+    *,
+    period: str | None = None,
+    redis_client: _UsageKeyReader | None = None,
+) -> str:
+    """Resolve the single authoritative Redis counter key for ``(org_id, dimension)``.
+
+    Uses ``usage:{org_id}:{dimension}:lifetime`` when ``period == "lifetime"`` or
+    when a lifetime counter key exists in Redis, and otherwise falls back to the
+    UTC monthly key ``usage:{org_id}:{dimension}:{YYYY-MM}`` — matching
+    ``fi-collector`` and ``agentcc-gateway`` so requests are neither dropped on
+    monthly-keyed dimensions nor double-counted across monthly and lifetime keys.
+    """
+    lt_key = lifetime_usage_key(org_id, dimension)
+    if period == LIFETIME_PERIOD:
+        return lt_key
+    client = redis_client if redis_client is not None else get_redis()
+    if client.get(lt_key) is not None:
+        return lt_key
+    return monthly_usage_key(org_id, dimension, period)
 
 
 def is_v2_first_plan_hint(plan: str | None) -> bool:
@@ -82,7 +119,7 @@ def is_v2_first_plan_hint(plan: str | None) -> bool:
     return normalized in V2_SUBSCRIPTION_PLANS
 
 
-def _get_cached_plan(org_id: str, *, use_cache: bool = True) -> str:
+def get_cached_plan(org_id: str, *, use_cache: bool = True) -> str:
     """Get org's plan from Redis cache, or fetch from DB and cache (5 min TTL)."""
     cache_key = f"plan:{org_id}"
     r = None
@@ -311,7 +348,7 @@ def check_usage(org_id: str, event_type: str, amount: float = 0) -> CheckResult:
             resolved_amount = 1
 
     # Get plan
-    plan = _get_cached_plan(org_id)
+    plan = get_cached_plan(org_id)
     plan_config = config.get_plan(plan)
     period = _get_current_period()
 
@@ -330,14 +367,7 @@ def check_usage(org_id: str, event_type: str, amount: float = 0) -> CheckResult:
             free_allowance_native = float(
                 configured_allowance * dim_config.native_to_display_divisor
             )
-            lt_key = lifetime_usage_key(org_id, dimension)
-            if is_v2_first_plan_hint(plan):
-                usage_key = lt_key
-            else:
-                period_key = f"usage:{org_id}:{dimension}:{period}"
-                usage_key = (
-                    lt_key if get_redis().get(lt_key) is not None else period_key
-                )
+            usage_key = resolve_usage_key(org_id, dimension, period=period)
             result = _eval_check_quota(
                 usage_key, free_allowance_native, resolved_amount
             )
@@ -382,7 +412,7 @@ def publish_quota(org_id: str, dimension: str, limit_native: float) -> None:
 def publish_quotas_for_org(org_id: str, *, plan: str | None = None) -> None:
     config = BillingConfig.get()
     if plan is None:
-        plan = _get_cached_plan(org_id)
+        plan = get_cached_plan(org_id)
     else:
         try:
             get_redis().setex(f"plan:{org_id}", 300, plan)

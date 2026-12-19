@@ -157,6 +157,7 @@ describe("mapConnectedAgent", () => {
       modality: "voice",
       direction: "inbound",
       agentKind: "source",
+      provider: null,
       source: "github",
       latestLabel: "v1",
       versionCount: 1,

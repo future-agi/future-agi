@@ -10,6 +10,10 @@ from model_hub.queries.tts_voices import resolve_voice_id
 
 from agentic_eval.core.utils.json_utils import extract_dict_from_string
 
+from agentic_eval.core_evals.run_prompt.otel_spans import (
+    record_run_prompt_result_on_span,
+    run_prompt_span,
+)
 from agentic_eval.core_evals.run_prompt.litellm_models import (
     LiteLLMModelManager,
     MissingProviderKeyError,
@@ -625,8 +629,9 @@ class RunPrompt:
         if "style" in config:
             image_params["style"] = config["style"]
 
-        # Handle n parameter (number of images)
-        if "n" in config:
+        # Handle n parameter (number of images). A null count means the
+        # provider default of one image, which is also what is priced.
+        if config.get("n") is not None:
             image_params["n"] = config["n"]
         else:
             image_params["n"] = 1
@@ -3561,30 +3566,43 @@ class RunPrompt:
             streaming=streaming,
         )
 
-        if USE_NEW_RUNPROMPT_HANDLERS:
-            logger.info(
-                "[RunPrompt] Using NEW handler implementation",
-                model=self.model,
-                streaming=streaming,
-                template_id=template_id,
-            )
-            return self._litellm_response_new(
-                streaming=streaming,
-                template_id=template_id,
-                version=version,
-                index=index,
-                max_index=max_index,
-                run_type=run_type,
-            )
-        else:
-            return self._litellm_response_old(
-                streaming=streaming,
-                template_id=template_id,
-                version=version,
-                index=index,
-                max_index=max_index,
-                run_type=run_type,
-            )
+        self._last_span_context = None
+        with run_prompt_span(
+            model=self.model,
+            organization_id=self.organization_id,
+            workspace_id=self.workspace_id,
+            run_prompt_config=self.run_prompt_config,
+            streaming=streaming,
+            run_type=run_type,
+        ) as span_ctx:
+            self._last_span_context = span_ctx
+            if USE_NEW_RUNPROMPT_HANDLERS:
+                logger.info(
+                    "[RunPrompt] Using NEW handler implementation",
+                    model=self.model,
+                    streaming=streaming,
+                    template_id=template_id,
+                )
+                result = self._litellm_response_new(
+                    streaming=streaming,
+                    template_id=template_id,
+                    version=version,
+                    index=index,
+                    max_index=max_index,
+                    run_type=run_type,
+                )
+            else:
+                result = self._litellm_response_old(
+                    streaming=streaming,
+                    template_id=template_id,
+                    version=version,
+                    index=index,
+                    max_index=max_index,
+                    run_type=run_type,
+                )
+            if isinstance(result, tuple) and len(result) >= 2:
+                record_run_prompt_result_on_span(span_ctx, result[1])
+            return result
 
     async def litellm_response_async(
         self,
@@ -3624,27 +3642,40 @@ class RunPrompt:
             streaming=streaming,
         )
 
-        if USE_NEW_RUNPROMPT_HANDLERS:
-            logger.info(
-                "[RunPrompt] Using NEW handler implementation (async)",
-                model=self.model,
-                streaming=streaming,
-                template_id=template_id,
-            )
-            return await self._litellm_response_async_new(
-                streaming=streaming,
-                template_id=template_id,
-                version=version,
-                index=index,
-                max_index=max_index,
-                type=type,
-            )
-        else:
-            return await self._litellm_response_async_old(
-                streaming=streaming,
-                template_id=template_id,
-                version=version,
-                index=index,
-                max_index=max_index,
-                type=type,
-            )
+        self._last_span_context = None
+        with run_prompt_span(
+            model=self.model,
+            organization_id=self.organization_id,
+            workspace_id=self.workspace_id,
+            run_prompt_config=self.run_prompt_config,
+            streaming=streaming,
+            run_type=type,
+        ) as span_ctx:
+            self._last_span_context = span_ctx
+            if USE_NEW_RUNPROMPT_HANDLERS:
+                logger.info(
+                    "[RunPrompt] Using NEW handler implementation (async)",
+                    model=self.model,
+                    streaming=streaming,
+                    template_id=template_id,
+                )
+                result = await self._litellm_response_async_new(
+                    streaming=streaming,
+                    template_id=template_id,
+                    version=version,
+                    index=index,
+                    max_index=max_index,
+                    type=type,
+                )
+            else:
+                result = await self._litellm_response_async_old(
+                    streaming=streaming,
+                    template_id=template_id,
+                    version=version,
+                    index=index,
+                    max_index=max_index,
+                    type=type,
+                )
+            if isinstance(result, tuple) and len(result) >= 2:
+                record_run_prompt_result_on_span(span_ctx, result[1])
+            return result

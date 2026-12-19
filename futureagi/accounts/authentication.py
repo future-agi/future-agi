@@ -1638,7 +1638,7 @@ def generate_encrypted_message(key_value_pairs: dict) -> str:
         secret_key_bytes = secret_key
     else:
         secret_key_bytes = secret_key.encode()
-    key = base64.b64encode(hashlib.sha256(secret_key_bytes).digest())
+    key = base64.urlsafe_b64encode(hashlib.sha256(secret_key_bytes).digest())
     f = Fernet(key)
 
     # Encrypt the message
@@ -1664,7 +1664,7 @@ def decrypt_message(encrypted_message: str) -> dict[str, Any]:
             secret_key_bytes = secret_key
         else:
             secret_key_bytes = secret_key.encode()
-        key = base64.b64encode(hashlib.sha256(secret_key_bytes).digest())
+        key = base64.urlsafe_b64encode(hashlib.sha256(secret_key_bytes).digest())
         f = Fernet(key)
 
         # Decrypt the message

@@ -1,6 +1,30 @@
 from __future__ import annotations
 
-from typing import Optional
+from collections.abc import Mapping
+from typing import Any, Optional
+
+SILENT_AGENT_SKIP_REASON = "The agent never answered."
+
+# Dedicated key for withheld harness verdicts; platform eval jobs overwrite
+# ``processing_skip_reason`` but never this key.
+HARNESS_VERDICT_WITHHELD_KEY = "harness_verdict_withheld"
+
+
+def is_silent_agent_skip(call_metadata: Any) -> bool:
+    """Whether the call was withheld because the agent never answered it."""
+    return (
+        isinstance(call_metadata, Mapping)
+        and call_metadata.get("processing_skipped") is True
+        and call_metadata.get("processing_skip_reason") == SILENT_AGENT_SKIP_REASON
+    )
+
+
+def is_harness_verdict_withheld(call_metadata: Any) -> bool:
+    """Whether the harness verdict of this call is withheld, whatever the receipt sealed."""
+    return (
+        isinstance(call_metadata, Mapping)
+        and call_metadata.get(HARNESS_VERDICT_WITHHELD_KEY) is True
+    )
 
 
 def set_processing_skip_metadata(
@@ -60,7 +84,14 @@ def build_missing_input_eval_output_payload(
 
 
 def record_missing_eval_input(
-    call_execution, eval_config, error, *, expected_reset: str | None = None
+    call_execution,
+    eval_config,
+    error,
+    *,
+    expected_reset: str | None = None,
+    child_rerun_id: str | None = None,
+    cancel_event=None,
+    owner_lost=None,
 ) -> dict | None:
     """Store an eval refused for an empty input on the call, and return what was stored.
 
@@ -81,7 +112,13 @@ def record_missing_eval_input(
     )
     key = str(eval_config.id)
     if not locked_store_eval_row(
-        call_execution, key, payload, expected_reset=expected_reset
+        call_execution,
+        key,
+        payload,
+        expected_reset=expected_reset,
+        child_rerun_id=child_rerun_id,
+        cancel_event=cancel_event,
+        owner_lost=owner_lost,
     ):
         return None
     stored: dict = call_execution.eval_outputs[key]

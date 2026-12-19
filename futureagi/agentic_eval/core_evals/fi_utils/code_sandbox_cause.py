@@ -68,7 +68,7 @@ def _wrapped_errors(exc: BaseException):
     """``exc`` and the errors behind it, each once: an error passed as its first
     argument and its explicit cause."""
     seen = set()
-    pending = [exc]
+    pending: list[BaseException | None] = [exc]
     while pending:
         current = pending.pop(0)
         if current is None or id(current) in seen:

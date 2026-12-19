@@ -1584,7 +1584,7 @@ class VerdictTest(Case):
             "gce-rerun": {"result": rerun_result},
             **{name: {"result": "success"} for name in (
                 "plan", "collection", "terminal-parity", "saml-multiworker", "migrated-database", "agentic-eval",
-                "slim-smoke")},
+                "slim-smoke", "attachment-schema-isolated")},
         }
         done = subprocess.run(["jq", "-e", self.script], input=json.dumps(needs), text=True, capture_output=True)
         return done.returncode == 0

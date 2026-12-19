@@ -261,6 +261,9 @@ while the API is only port-forwarded. */ -}}
       "CODE_EXECUTOR_URL" (ternary (printf "http://%s:8060" (include "futureagi.component" (dict "root" $root "component" "code-executor"))) "" $v.codeExecutor.enabled)
       "CODE_EXECUTOR_LOCAL_FALLBACK" (toString $v.codeExecutor.localFallback)
       "AGENTCC_ALLOW_PRIVATE_PROVIDER_URLS" (toString $v.agentccGateway.allowPrivateProviderURLs)
+      "AGENTCC_MCP_UPSTREAM_OAUTH_ENABLED" (toString $v.agentccGateway.mcpFeatures.upstreamOAuth)
+      "AGENTCC_MCP_CLIENT_OAUTH_ENABLED" (toString $v.agentccGateway.mcpFeatures.clientOAuth)
+      "AGENTCC_MCP_K2_APPS_ENABLED" (toString $v.agentccGateway.mcpFeatures.k2Apps)
       "USAGE_EVENTS_ENABLED" (toString $v.config.usageEvents)
       "MODEL_SERVING_URL" (ternary (printf "http://%s:8080" (include "futureagi.component" (dict "root" $root "component" "serving"))) "" $v.serving.enabled)
       "FI_COLLECTOR_HOST" (include "futureagi.component" (dict "root" $root "component" "fi-collector"))
@@ -497,6 +500,15 @@ the collector creates. */ -}}
 {{- $_ := set $plain "FI_OBSERVED_CATALOG_SPOOL_DIR" "/var/lib/fi-collector/$(POD_NAME)/observed-catalog" -}}
 {{- end -}}
 {{- $plain = mergeOverwrite $plain (include "futureagi.env.trajectoryCollector" $root | fromYaml) -}}
+{{- /* Attachments: the collector follows the backend's switch (backend.extraEnv,
+else config.extraEnv), so LiveKit calls map to Voice exactly when the
+backend serves their recordings. fiCollector.extraEnv still wins. */ -}}
+{{- $attachments := "FI_ATTACHMENTS_ENABLED" -}}
+{{- if hasKey ($v.backend.extraEnv | default dict) $attachments -}}
+{{- $_ := set $plain $attachments (get $v.backend.extraEnv $attachments | toString) -}}
+{{- else if hasKey ($v.config.extraEnv | default dict) $attachments -}}
+{{- $_ := set $plain $attachments (get $v.config.extraEnv $attachments | toString) -}}
+{{- end -}}
 {{- $plain = mergeOverwrite $plain (include "futureagi.env.platform" (dict "root" $root "kind" "collector") | fromYaml) $overrides -}}
 {{- range $name := keys $plain | sortAlpha }}
 - name: {{ $name }}
