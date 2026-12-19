@@ -14,6 +14,10 @@
  *                  `noValuesText` show under the input
  *   caseSensitive  typed text that differs from an option only in case is
  *                  a value of its own
+ *   multiValue     with a rowGroup: the field stays listed while its own
+ *                  "in" token holds the group, and a value committed for it
+ *                  on "in" joins that token's list (each value once) instead
+ *                  of adding a token the group would refuse
  * Per input:
  *   heldRowGroups  { [token field]: rowGroup } for token fields the list
  *                  does not carry (a field typed on a Basic row)
@@ -543,6 +547,51 @@ const QUERY_PAGINATION_THRESHOLD_PX = 40;
 const NO_HELD_ROW_GROUPS = new Set();
 // No token field takes its row group from outside the list.
 const NO_ROW_GROUPS_BY_FIELD = {};
+// No row group is held by a token another value can join.
+const NO_JOINABLE_ROW_GROUPS = new Map();
+
+// The list operator ("is one of") whose token a `multiValue` field's next
+// value joins.
+const JOINED_LIST_OPERATOR = "in";
+
+// Whether a value committed for `fieldDef` on `operator` joins a token the
+// field already has: a `multiValue` field with a row group, on the list
+// operator. Without the opt-in every token is a token of its own.
+const joinsListToken = (fieldDef, operator) =>
+  Boolean(
+    fieldDef?.multiValue &&
+      fieldDef.rowGroup &&
+      operator === JOINED_LIST_OPERATOR,
+  );
+
+// The tokens once `token` is committed. A value that joins a list
+// (joinsListToken) goes into the list of the field's token on the same
+// operator, where that token stands, each value once and with its storage
+// type beside it; any other token is added at the end, as before.
+const withCommittedToken = (tokens, token, fieldMap) => {
+  const index = joinsListToken(fieldMap[token.field], token.operator)
+    ? tokens.findIndex(
+        (held) =>
+          held.field === token.field && held.operator === token.operator,
+      )
+    : -1;
+  if (index < 0) return [...tokens, token];
+  const held = tokens[index];
+  const values = [].concat(held.value);
+  const valueTypes = values.map((_, i) => held.valueTypes?.[i]);
+  [].concat(token.value).forEach((value, i) => {
+    if (values.some((one) => Object.is(one, value))) return;
+    values.push(value);
+    valueTypes.push(token.valueTypes?.[i]);
+  });
+  const { valueTypes: _heldValueTypes, ...rest } = held;
+  const joined = {
+    ...rest,
+    value: values,
+    ...(valueTypes.some(Boolean) ? { valueTypes } : {}),
+  };
+  return tokens.map((one, i) => (i === index ? joined : one));
+};
 
 // The words a token shows for one value: its label when the field names its
 // values (`choiceLabels`), else the value itself.
@@ -701,11 +750,32 @@ const QueryInput = forwardRef(function QueryInput(
       .filter(Boolean);
     return groups.length ? new Set(groups) : NO_HELD_ROW_GROUPS;
   }, [tokens, fieldMap, heldRowGroups]);
+  // For each held row group, the one field whose own list token alone holds
+  // it (joinsListToken), else null. That field stays listed: its next value
+  // joins the token's list (withCommittedToken).
+  const joinableRowGroups = useMemo(() => {
+    const byGroup = new Map();
+    tokens.forEach((token) => {
+      const fieldDef = fieldMap[token.field];
+      const group = fieldDef?.rowGroup || heldRowGroups[token.field];
+      if (!group) return;
+      const joinable =
+        joinsListToken(fieldDef, token.operator) &&
+        [undefined, token.field].includes(byGroup.get(group));
+      byGroup.set(group, joinable ? token.field : null);
+    });
+    return byGroup.size ? byGroup : NO_JOINABLE_ROW_GROUPS;
+  }, [tokens, fieldMap, heldRowGroups]);
 
   const options = useMemo(() => {
     if (phase === "field")
       return filterFields
-        .filter((f) => !f.rowGroup || !tokenRowGroups.has(f.rowGroup))
+        .filter(
+          (f) =>
+            !f.rowGroup ||
+            !tokenRowGroups.has(f.rowGroup) ||
+            (f.multiValue && joinableRowGroups.get(f.rowGroup) === f.value),
+        )
         .map((f) => ({
           id: f.value,
           label: f.label,
@@ -758,6 +828,7 @@ const QueryInput = forwardRef(function QueryInput(
     valueOptions,
     getOperatorsProp,
     tokenRowGroups,
+    joinableRowGroups,
   ]);
 
   const filtered = useMemo(
@@ -834,7 +905,7 @@ const QueryInput = forwardRef(function QueryInput(
       if (Array.isArray(valueTypes) && valueTypes.some(Boolean)) {
         token.valueTypes = valueTypes;
       }
-      const updated = [...tokens, token];
+      const updated = withCommittedToken(tokens, token, fieldMap);
       setTokens(updated);
       setPartialField(null);
       setPartialOp(null);
@@ -850,7 +921,7 @@ const QueryInput = forwardRef(function QueryInput(
       }, 0);
       onApply(updated);
     },
-    [tokens, onApply, onValueSearchChange],
+    [tokens, fieldMap, onApply, onValueSearchChange],
   );
 
   const commitRange = useCallback(() => {
@@ -934,7 +1005,7 @@ const QueryInput = forwardRef(function QueryInput(
         ) {
           token.valueTypes = selectedValueTypes;
         }
-        const updated = [...tokens, token];
+        const updated = withCommittedToken(tokens, token, fieldMap);
         setTokens(updated);
         setPartialField(null);
         setPartialOp(null);
@@ -946,6 +1017,7 @@ const QueryInput = forwardRef(function QueryInput(
     }),
     [
       tokens,
+      fieldMap,
       partialField,
       partialOp,
       isRangePhase,
