@@ -22,6 +22,14 @@ EXAMPLES_PER_CATEGORY = 2
 MAX_FINDING_QUOTES = 3
 EXAMPLE_QUOTE_CHARS = 200
 
+# A finding's headline, as the design writes it: the number first, then what
+# happened, short enough to scan ("13 of 24 (54%) · ignored the request").
+HEADLINE_RULE = (
+    "number first, at most 10 words: '<n> of <N> (<p>%) · <what happened>', "
+    "where n of N are the units of one category and p is n over N, e.g. "
+    "'13 of 24 (54%) · ignored the request'"
+)
+
 UNIT_WORDS = {
     "traces": "requests",
     "sessions": "conversations",
@@ -255,8 +263,8 @@ def write_summary(
         + "\n\nExamples:\n"
         + "\n".join(example_lines)
         + '\n\nReturn {"title": "the report question, phrased crisply", '
-        f'"findings": [up to {MAX_POINTS} {{"headline": "at most 140 characters, leads '
-        'with the number, names the mechanism", "detail": "one or two sentences on how it '
+        f'"findings": [up to {MAX_POINTS} {{"headline": "{HEADLINE_RULE}", '
+        '"detail": "one or two sentences on how it '
         'happens, citing examples as #n", "action": "imperative fix, at most 120 '
         'characters", "severity": "high|medium|low", "category_ids": ["..."]}}], '
         f'"highlights": [up to {MAX_HIGHLIGHTS} {{"ref": n, "title": "at most 90 '
