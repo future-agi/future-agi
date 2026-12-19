@@ -38,7 +38,7 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 from enum import StrEnum
 from pathlib import Path
-from typing import Any, NamedTuple, NoReturn, IO, cast
+from typing import IO, Any, NamedTuple, NoReturn, cast
 from urllib.parse import quote, unquote, urlparse
 from xml.etree.ElementTree import ParseError
 
