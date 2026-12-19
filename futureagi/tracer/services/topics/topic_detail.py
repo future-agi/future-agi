@@ -85,6 +85,9 @@ SERIES_DAYS = 14
 # read from the copy.
 DETAIL_CACHE_S = 600
 DETAIL_CACHE_PREFIX = "topics-detail:v2"
+# The scope's summary (every unit of the project in the window), shared by
+# every topic's page of the same window.
+SCOPE_CACHE_PREFIX = "topics-detail-scope:v1"
 # The page's first part (``part="head"``): the topic's row, its number strip
 # and its chips, read without the sections below them (the trend and its
 # release marks, the sub-topics, the other grouping and Which groups), so
@@ -726,8 +729,49 @@ class _Context:
 
     @_read_once
     def summary_scope(self) -> dict:
-        """Every unit in scope (the project, narrowed as the page is)."""
-        return _summary(self.scope_now, [self.measure_id], scope=True)
+        """Every unit in scope (the project, narrowed as the page is). The
+        same for every topic of the project over the window, so it is kept
+        under the lens's data stamp (``_scope_key``): another topic's page
+        in the same window reads it from there instead of scanning the
+        project again."""
+        key = self._scope_key()
+        if key is not None:
+            try:
+                kept = cache.get(key)
+            except Exception:  # noqa: BLE001 - a cache outage only costs a read
+                kept = None
+            if isinstance(kept, dict) and "n" in kept:
+                return kept
+        found = _summary(self.scope_now, [self.measure_id], scope=True)
+        if key is not None:
+            try:
+                cache.set(key, found, DETAIL_CACHE_S)
+            except Exception:  # noqa: BLE001 - a cache outage only costs a read
+                logger.warning("topic_detail_scope_unkept", exc_info=True)
+        return found
+
+    def _scope_key(self) -> str | None:
+        """Where the scope's summary is kept: the project, the window, the
+        units the filters keep, the measure and the lens's data stamp (which
+        changes with any new read or topic change). None without a stamp."""
+        if self.stamp is None:
+            return None
+        units = (
+            None
+            if self.unit_ids is None
+            else hashlib.sha1(
+                "\n".join(sorted(str(u) for u in self.unit_ids)).encode(),
+                usedforsecurity=False,
+            ).hexdigest()
+        )
+        raw = json.dumps(
+            [_iso(self.window[0]), _iso(self.window[1]), units, self.measure_id],
+            default=str,
+        )
+        digest = hashlib.sha1(
+            f"{self.stamp}:{raw}".encode(), usedforsecurity=False
+        ).hexdigest()
+        return f"{SCOPE_CACHE_PREFIX}:{self.project.id}:{self.unit}:{digest}"
 
     @_read_once
     def n_now(self) -> int:

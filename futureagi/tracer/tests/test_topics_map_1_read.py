@@ -905,6 +905,32 @@ def test_groups_side_by_side_never_take_colours_that_look_alike():
             assert not look_alike <= set(colours), (n, colours)
 
 
+def test_islands_keep_the_order_of_their_sizes_on_one_scale():
+    """The demo's three suggestions (1,180, 860 and 410 sessions) all fell
+    under the floor and were drawn alike; on one scale, raised together,
+    they keep the order of their sizes, the smallest at the floor."""
+    topics = [
+        _c(f"t{i}", 100, radius=r, share=s, dots=50)
+        for i, (r, s) in enumerate(
+            [(0.956, 0.26), (0.68, 0.12), (0.623, 0.0677), (0.6, 0.05)]
+        )
+    ]
+    islands = [
+        _c("sug:a", 1180, kind="emerging", radius=0.2, share=0.0064, dots=13),
+        _c("sug:b", 860, kind="emerging", radius=0.9, share=0.0047, dots=10),
+        _c("sug:c", 410, kind="emerging", radius=0.1, share=0.0022, dots=10),
+    ]
+    clusters = topics + islands
+
+    map_read._island_radii(clusters, {"sug:a", "sug:b", "sug:c"})
+
+    a, b, c = (island["radius"] for island in islands)
+    assert a > b > c == map_read.PART_RADIUS_MIN
+    assert a / c == pytest.approx((0.0064 / 0.0022) ** 0.5, rel=0.01)
+    # The groups around them keep theirs.
+    assert [t["radius"] for t in topics] == [0.956, 0.68, 0.623, 0.6]
+
+
 def test_story_attributes_come_from_the_failing_parts():
     def lobe(lid, failing, rows):
         return {

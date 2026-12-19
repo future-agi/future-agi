@@ -496,9 +496,8 @@ describe("labels and marks", () => {
       h: 20,
       priority: 80,
     };
-    expect(
-      placeLabels([callout], [], 600, 400, new Map(), crowd),
-    ).toHaveLength(1);
+    const shown = placeLabels([callout], [], 600, 400, new Map(), crowd);
+    expect(shown).toHaveLength(1);
   });
 
   it("rings a part spread through its group dot by dot, not as a circle", () => {

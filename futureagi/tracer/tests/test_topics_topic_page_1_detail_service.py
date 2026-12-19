@@ -1481,6 +1481,53 @@ def test_the_head_is_kept_apart_from_the_page(observe_project, config, monkeypat
     cache.clear()
 
 
+def test_topics_of_one_window_share_the_scope_summary(
+    observe_project, config, monkeypatch
+):
+    """The project's every unit over the window is summed once per data
+    stamp: another topic's page of the same window reads it from the copy,
+    and the numbers are the ones a fresh read gives."""
+    from django.core.cache import cache
+
+    refunds = make_topic(observe_project, "Refund status")
+    orders = make_topic(observe_project, "Track an order")
+    add_facts(observe_project, refunds, 12, outcome="unresolved")
+    add_facts(observe_project, orders, 30)
+    monkeypatch.setattr(
+        topic_detail._Context, "stamp", property(lambda self: "stamp-1")
+    )
+    scans = []
+    real = topic_detail._summary
+
+    def counted(qs, measure_ids, *, scope=False):
+        if scope:
+            scans.append(1)
+        return real(qs, measure_ids, scope=scope)
+
+    monkeypatch.setattr(topic_detail, "_summary", counted)
+    cache.clear()
+    span = window()
+
+    def page_of(topic):
+        return topic_detail.detail(
+            observe_project,
+            topic,
+            window=span,
+            compare="prev7",
+            measure_id="resolution_rate",
+            unit_ids=None,
+        )
+
+    first = page_of(refunds)
+    second = page_of(orders)
+
+    assert scans == [1]
+    assert metric(first, "sessions")["value"] == 12
+    assert metric(second, "sessions")["value"] == 30
+    assert first["measure_average"] == second["measure_average"]
+    cache.clear()
+
+
 @pytest.mark.parametrize(
     ("source", "unit", "words"),
     [

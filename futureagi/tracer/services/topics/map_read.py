@@ -2046,7 +2046,9 @@ def _island_since(item, day0, days) -> str | None:
 def _island_radii(clusters: list[dict], island_ids: set[str]) -> None:
     """Islands are drawn as big as their share, on the same scale as the
     groups around them (radius ∝ √share), not as big as their few dots
-    spread."""
+    spread. All islands share one scale: when the smallest falls under the
+    floor, every island is raised by the same factor, so they stay in the
+    order of their sizes rather than all meeting at the floor."""
     if not island_ids:
         return
     scales = sorted(
@@ -2060,9 +2062,17 @@ def _island_radii(clusters: list[dict], island_ids: set[str]) -> None:
     if not scales:
         return
     scale = scales[len(scales) // 2]
+    radii = {
+        c["id"]: scale * math.sqrt(c["share"])
+        for c in clusters
+        if c["id"] in island_ids and c["share"] > 0
+    }
+    if not radii:
+        return
+    lift = max(1.0, PART_RADIUS_MIN / min(radii.values()))
     for cluster in clusters:
-        if cluster["id"] in island_ids and cluster["share"] > 0:
-            radius = scale * math.sqrt(cluster["share"])
+        if cluster["id"] in radii:
+            radius = radii[cluster["id"]] * lift
             cluster["radius"] = round(_clamp(radius, PART_RADIUS_MIN, RADIUS_MAX), 3)
 
 
