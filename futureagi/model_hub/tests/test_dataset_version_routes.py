@@ -153,3 +153,86 @@ def test_changes_and_table_refuse_another_organizations_version(auth_client, use
         response = auth_client.get(url)
         assert response.status_code == status.HTTP_404_NOT_FOUND, url
         assert str(version.id) not in str(response.data)
+
+
+def test_successive_explicit_uploads_with_unchanged_rows_compare_cleanly(
+    auth_client, routed_dataset
+):
+    versions_url = reverse(
+        "dataset-version-list", kwargs={"dataset_id": routed_dataset.id}
+    )
+    payload = {
+        "items": [
+            {"input": {"q": "alpha"}, "expected": {"a": "1"}},
+            {"input": {"q": "beta"}, "expected": {"a": "2"}, "external_id": "row-beta"},
+        ]
+    }
+    first_resp = auth_client.post(versions_url, payload, format="json")
+    assert first_resp.status_code == status.HTTP_201_CREATED, first_resp.data
+    first_id = first_resp.json()["result"]["id"]
+
+    # Second upload omits parent_version_id and repeats the exact same rows.
+    second_resp = auth_client.post(versions_url, payload, format="json")
+    assert second_resp.status_code == status.HTTP_201_CREATED, second_resp.data
+    second = second_resp.json()["result"]
+    assert second["content_hash"] == first_resp.json()["result"]["content_hash"]
+    assert second["counts"] == {
+        "added": 0,
+        "modified": 0,
+        "deleted": 0,
+        "split_changes": 0,
+    }
+
+    changes_resp = auth_client.get(
+        reverse(
+            "dataset-version-changes",
+            kwargs={"dataset_id": routed_dataset.id, "version_id": second["id"]},
+        ),
+        {"against": first_id},
+    )
+    assert changes_resp.status_code == status.HTTP_200_OK, changes_resp.data
+    diff = changes_resp.json()["result"]
+    assert diff["counts"] == {
+        "added": 0,
+        "modified": 0,
+        "deleted": 0,
+        "split_changes": 0,
+        "status_changes": 0,
+    }
+    assert diff["rows"] == []
+
+    # Third upload modifies the keyed row and keeps the anonymous row unchanged.
+    third_resp = auth_client.post(
+        versions_url,
+        {
+            "items": [
+                {"input": {"q": "alpha"}, "expected": {"a": "1"}},
+                {
+                    "input": {"q": "beta"},
+                    "expected": {"a": "updated"},
+                    "external_id": "row-beta",
+                },
+            ]
+        },
+        format="json",
+    )
+    assert third_resp.status_code == status.HTTP_201_CREATED, third_resp.data
+    third = third_resp.json()["result"]
+    assert third["counts"]["added"] == 0
+    assert third["counts"]["deleted"] == 0
+    assert third["counts"]["modified"] == 1
+
+    third_changes = auth_client.get(
+        reverse(
+            "dataset-version-changes",
+            kwargs={"dataset_id": routed_dataset.id, "version_id": third["id"]},
+        ),
+        {"against": "parent"},
+    )
+    assert third_changes.status_code == status.HTTP_200_OK, third_changes.data
+    third_diff = third_changes.json()["result"]
+    assert third_diff["counts"]["added"] == 0
+    assert third_diff["counts"]["deleted"] == 0
+    assert third_diff["counts"]["modified"] == 1
+    assert len(third_diff["rows"]) == 1
+    assert third_diff["rows"][0]["kind"] == "modified"
