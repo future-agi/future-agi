@@ -18,8 +18,8 @@ export const SpinnerControls = ({ value, onChange }) => {
         sx={{
           cursor: "pointer",
           color: "text.primary",
-          width: 14,
-          height: 14,
+          width: 16,
+          height: 16,
           // '&:hover': {
           //   color: '#7857FC',
           // },
@@ -36,8 +36,8 @@ export const SpinnerControls = ({ value, onChange }) => {
         sx={{
           cursor: "pointer",
           color: "text.primary",
-          width: 14,
-          height: 14,
+          width: 16,
+          height: 16,
           // '&:hover': {
           //   color: '#7857FC',
           // },

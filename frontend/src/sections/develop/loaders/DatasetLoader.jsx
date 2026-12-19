@@ -110,8 +110,8 @@ export default function DatasetLoader({
           >
             <SvgColor
               sx={{
-                height: "26px",
-                width: "26px",
+                height: "29px",
+                width: "29px",
                 bgcolor: "status.danger.solid",
               }}
               src="/assets/icons/ic_critical.svg"
@@ -173,7 +173,7 @@ export default function DatasetLoader({
           onClick={onAction}
           startIcon={
             <SvgColor
-              width={14}
+              width={16}
               src={icon}
               sx={{
                 color: "text.primary",

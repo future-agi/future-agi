@@ -131,8 +131,8 @@ const OptmizationLoaderComponent = ({
             <SvgColor
               src="/assets/icons/ic_critical.svg"
               sx={{
-                height: 20,
-                width: 20,
+                height: 22,
+                width: 22,
                 bgcolor: "status.danger.solid",
               }}
             />
@@ -164,8 +164,8 @@ const OptmizationLoaderComponent = ({
                 <SvgColor
                   sx={{
                     color: "text.primary",
-                    height: 14,
-                    width: 14,
+                    height: 16,
+                    width: 16,
                   }}
                   src={"/assets/icons/ic_add.svg"}
                 />
@@ -232,7 +232,7 @@ const OptmizationLoaderComponent = ({
               variant="outlined"
               size="medium"
               startIcon={
-                <Iconify icon="solar:refresh-linear" width="20px" height="20px" />
+                <Iconify icon="solar:refresh-linear" width="22px" height="22px" />
               }
               onClick={() => {
                 navigate("/dashboard/settings/billing");

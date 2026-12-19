@@ -128,7 +128,7 @@ function LimitsSkeleton() {
     >
       <Iconify
         icon="solar:alt-arrow-right-linear"
-        width={14}
+        width={16}
         sx={{ flexShrink: 0, color: "text.tertiary" }}
       />
       <Box sx={{ minWidth: 0, flex: 1 }}>

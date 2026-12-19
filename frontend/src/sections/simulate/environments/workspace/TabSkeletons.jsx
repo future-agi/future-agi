@@ -24,7 +24,7 @@ function HeldButton({ label, icon = "solar:add-circle-linear", contained }) {
       size="small"
       disabled
       variant={contained ? "contained" : "outlined"}
-      startIcon={icon ? <Iconify icon={icon} width={13} /> : null}
+      startIcon={icon ? <Iconify icon={icon} width={14} /> : null}
       sx={{ flexShrink: 0 }}
     >
       {label}
@@ -314,7 +314,7 @@ function ScenariosSkeleton() {
           >
             <Iconify
               icon="solar:magnifer-linear"
-              width={13}
+              width={14}
               sx={{ flexShrink: 0 }}
             />
             <Typography

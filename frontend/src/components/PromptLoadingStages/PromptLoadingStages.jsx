@@ -99,7 +99,7 @@ export default function PromptLoadingStages({ stage, stages, onFinish }) {
     >
       <SvgColor
         src={icon}
-        sx={{ width: "18px", height: "18px", flexShrink: 0 }}
+        sx={{ width: "20px", height: "20px", flexShrink: 0 }}
         className={styles["final-icon-loading"]}
       />
       <Typography
