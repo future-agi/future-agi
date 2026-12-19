@@ -14,6 +14,7 @@ import {
   conversationSummary,
   isEmptyValue,
   startStateSummary,
+  unwrapTextEnvelope,
 } from "./mappingModel";
 
 /** Amber `Draft` chip (Falcon drafted it; review before running). */
@@ -117,8 +118,9 @@ Line.propTypes = {
 };
 
 const Clip = ({ value, n = 80, mono }) => {
-  const text = clipText(value, n);
-  const full = clipText(value, 2000);
+  const unwrapped = unwrapTextEnvelope(value);
+  const text = clipText(unwrapped, n);
+  const full = clipText(unwrapped, 2000);
   return (
     <CustomTooltip
       show={full.length > text.length}
@@ -188,6 +190,8 @@ const ImportItemPreview = ({
   onEditCell,
 }) => {
   const cells = { ...(item?.cells ?? {}), ...(edits ?? {}) };
+  const sourceSessionId = item?.source?.session_id ?? item?.session_id ?? null;
+  const sourceTraceId = item?.source?.trace_id ?? item?.trace_id ?? null;
   const kind = displayKind ?? item?.kind ?? "row";
 
   if (editing) {
@@ -304,6 +308,17 @@ const ImportItemPreview = ({
   const entries = Object.entries(cells).slice(0, 3);
   return (
     <Stack spacing={0.5}>
+      {(sourceSessionId || sourceTraceId) && (
+        <Typography
+          typography="s3"
+          color="text.secondary"
+          data-testid="import-preview-source-id"
+          noWrap
+          sx={{ fontFamily: "monospace" }}
+        >
+          {sourceSessionId ? `Session: ${sourceSessionId}` : `Trace: ${sourceTraceId}`}
+        </Typography>
+      )}
       {entries.map(([name, value]) => (
         <Line key={name} label={name} labelWidth={112}>
           {isEmptyValue(value) ? (

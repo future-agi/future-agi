@@ -909,6 +909,24 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             table="the many-to-many table being migrated",
         ),
     },
+    "model_hub.migrations.0144_datasets_experiments_v2_triggers": {
+        "_audit_rows": filed(
+            NO_SPAN_TABLE,
+            why=(
+                "PostgreSQL trigger audit helper for model_hub_rowactivity inserts "
+                "into accounts_audit_log; no ClickHouse spans table"
+            ),
+            table="new_records, model_hub_rowactivity",
+        ),
+        "_audit_runs": filed(
+            NO_SPAN_TABLE,
+            why=(
+                "PostgreSQL trigger audit helper for model_hub_experimentrun inserts "
+                "and updates into accounts_audit_log; no ClickHouse spans table"
+            ),
+            table="new_records, model_hub_experimentrun",
+        ),
+    },
     "model_hub.selectors.eval_usage": {
         "_latest_usage_slice": filed(
             NO_SPAN_TABLE,
@@ -3638,15 +3656,18 @@ ENTRY_POINTS = {
     # Evaluation Logs source navigation reads one project from
     # tracer.utils.request_authority.project_queryset_for_request, a manager
     # that leaves out simulation projects, and takes no run scope, so it never
-    # opens a hidden project. Task comparison trace steps take the same
-    # manager's ids (model_hub.views.experiment_run_traces._project_ids) and
-    # refuse any project id outside them.
+    # opens a hidden project. Task comparison trace steps and persisted run
+    # paths (model_hub/views/run_paths.py -> model_hub/services/run_paths.py)
+    # take the same manager's ids
+    # (model_hub.views.experiment_run_traces._project_ids) and refuse any
+    # project id outside them.
     "read_trace_detail": (
         None,
         frozenset(
             {
                 _DETAIL_FILE,
                 "model_hub/services/eval_log_source_navigation.py",
+                "model_hub/services/run_paths.py",
                 "model_hub/services/task_trace_steps.py",
                 "tracer/services/clickhouse/v2/query_builders/trace_detail.py",
                 "tracer/views/trace.py",

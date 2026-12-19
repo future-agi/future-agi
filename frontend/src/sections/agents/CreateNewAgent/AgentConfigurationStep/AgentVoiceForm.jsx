@@ -41,6 +41,7 @@ import { getSafeActionErrorMessage } from "src/utils/errorUtils";
 import { spin } from "../../../../animations/animations";
 import { pinCodeOptions } from "src/components/agent-definitions/helper";
 import { useAuthContext } from "src/auth/hooks";
+import { useCapabilities } from "src/hooks/useCapabilities";
 
 export default function AgentVoiceForm() {
   const { orgLimit } = useAuthContext();
@@ -235,17 +236,30 @@ export default function AgentVoiceForm() {
     [mutate],
   );
 
-  const canEnableObservability = Boolean(apiKey && assistantId);
+  const {
+    data: capabilities,
+    isLoading: isLoadingCapabilities,
+    isError: isCapabilitiesError,
+  } = useCapabilities();
+  const voiceProviderImportEnabled =
+    !isLoadingCapabilities &&
+    !isCapabilitiesError &&
+    capabilities?.voice_provider_import_enabled === true;
+  const voiceProviderImportUnavailable =
+    !isLoadingCapabilities && !voiceProviderImportEnabled;
+
+  const canEnableObservability =
+    voiceProviderImportEnabled && Boolean(apiKey && assistantId);
   const keysRequired = inbound === false;
   // "others" provider brings its own endpoint, so outbound has no
   // meaning (nothing to call). Lock the toggle to inbound.
   const outboundLocked = selectedProvider === "others";
 
   useEffect(() => {
-    if (observabilityEnabled && (!apiKey || !assistantId)) {
+    if (observabilityEnabled && !canEnableObservability) {
       setValue("observabilityEnabled", false);
     }
-  }, [apiKey, assistantId, observabilityEnabled, setValue]);
+  }, [canEnableObservability, observabilityEnabled, setValue]);
 
   // Cleanup debounce timeout on unmount
   useEffect(() => {
@@ -469,34 +483,54 @@ export default function AgentVoiceForm() {
                 fontWeight={"fontWeightMedium"}
                 color={"text.primary"}
               >
-                Enable observability (Requires API key)
+                {voiceProviderImportUnavailable
+                  ? "Enable observability (Unavailable on this deployment)"
+                  : "Enable observability (Requires API key)"}
               </Typography>
-              <Box display="flex" alignItems="center" gap="4px">
+              {voiceProviderImportUnavailable ? (
                 <Typography
                   typography="s2_1"
                   fontWeight={"fontWeightRegular"}
-                  color={"text.primary"}
+                  color={"text.secondary"}
                 >
-                  Turn on observability to track calls, monitor logs, and debug
-                  agent behaviour
+                  {isCapabilitiesError
+                    ? "Unable to verify whether provider-import observability is enabled on this deployment."
+                    : "Provider-import observability is unavailable on this deployment. Enable COLLECTOR_SERVICE_GRANTS_ENABLED=true in the backend environment to pull calls into Observe, or instrument your voice app directly with traceAI."}
                 </Typography>
-                <Link
-                  href="https://docs.futureagi.com/docs/observe"
-                  color="status.info.fg"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  fontWeight="fontWeightMedium"
-                  fontSize="12px"
-                  sx={{ textDecoration: "underline" }}
-                >
-                  Learn more
-                </Link>
-              </Box>
+              ) : (
+                <Box display="flex" alignItems="center" gap="4px">
+                  <Typography
+                    typography="s2_1"
+                    fontWeight={"fontWeightRegular"}
+                    color={"text.primary"}
+                  >
+                    Turn on observability to track calls, monitor logs, and
+                    debug agent behaviour
+                  </Typography>
+                  <Link
+                    href="https://docs.futureagi.com/docs/observe"
+                    color="status.info.fg"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    fontWeight="fontWeightMedium"
+                    fontSize="12px"
+                    sx={{ textDecoration: "underline" }}
+                  >
+                    Learn more
+                  </Link>
+                </Box>
+              )}
             </Box>
 
             <Box p={0.5}>
               <CustomTooltip
-                title="Add an API key and Assistant ID to enable observability"
+                title={
+                  voiceProviderImportUnavailable
+                    ? isCapabilitiesError
+                      ? "Unable to verify whether provider-import observability is enabled on this deployment"
+                      : "Provider-import observability is unavailable on this deployment"
+                    : "Add an API key and Assistant ID to enable observability"
+                }
                 show={!canEnableObservability}
                 size="small"
                 arrow
@@ -510,7 +544,9 @@ export default function AgentVoiceForm() {
                     labelPlacement="end"
                     disabled={!canEnableObservability}
                     onChange={() => {
-                      trigger(["apiKey", "assistantId"]);
+                      if (voiceProviderImportEnabled) {
+                        trigger(["apiKey", "assistantId"]);
+                      }
                     }}
                   />
                 </Box>

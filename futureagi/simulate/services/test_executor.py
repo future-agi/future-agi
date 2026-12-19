@@ -727,6 +727,77 @@ def conversation_presence_signals(
     return message_count, has_agent_message, has_customer_message
 
 
+MAX_TOOL_CALLS_PER_EVALUATION = 25
+MAX_TOOL_EVAL_CONTEXT_CHARS = 12_000
+MAX_TOOL_EVAL_NEIGHBOR_CALLS = 10
+
+
+def _bound_tool_eval_context(
+    conversation_context: Any, max_chars: int = MAX_TOOL_EVAL_CONTEXT_CHARS
+) -> Any:
+    """Bound conversation context size to keep per-tool-call judge prompts O(1)."""
+    if isinstance(conversation_context, str):
+        if len(conversation_context) <= max_chars:
+            return conversation_context
+        sep = "\n...\n"
+        if max_chars <= len(sep) + 2:
+            return conversation_context[-max_chars:]
+        head_len = max(1, (max_chars - len(sep)) // 3)
+        tail_len = max(1, max_chars - len(sep) - head_len)
+        return (
+            f"{conversation_context[:head_len]}{sep}{conversation_context[-tail_len:]}"
+        )
+    if isinstance(conversation_context, list):
+        kept: list[Any] = []
+        total = 0
+        for item in reversed(conversation_context):
+            item_len = len(str(item))
+            if kept and total + item_len > max_chars:
+                break
+            kept.append(item)
+            total += item_len
+        kept.reverse()
+        return kept
+    return conversation_context
+
+
+def _bound_all_tool_calls(
+    all_tool_calls: list[dict[str, Any]],
+    current_idx: int,
+    window: int = MAX_TOOL_EVAL_NEIGHBOR_CALLS,
+) -> list[dict[str, Any]]:
+    """Return a bounded window of neighboring tool calls centered on current_idx."""
+    if len(all_tool_calls) <= window:
+        return all_tool_calls
+    half = window // 2
+    start = max(0, min(current_idx - half, len(all_tool_calls) - window))
+    return all_tool_calls[start : start + window]
+
+
+def _persist_tool_outputs(call_execution: Any, expected_reset: Any) -> bool:
+    """Persist tool_outputs incrementally, honoring rerun reset guards when active."""
+    if expected_reset is not None and isinstance(call_execution, CallExecution):
+        from simulate.services.scoring_status import locked_call_fields_update
+
+        new_tool_outputs = dict(call_execution.tool_outputs or {})
+
+        def _save_tools(locked: CallExecution) -> None:
+            locked.tool_outputs = new_tool_outputs
+
+        updated_tools = locked_call_fields_update(
+            call_execution.id,
+            _save_tools,
+            update_fields=["tool_outputs"],
+            expected_reset=expected_reset,
+        )
+        if updated_tools is None:
+            return False
+        call_execution.tool_outputs = updated_tools.tool_outputs
+        return True
+    call_execution.save(update_fields=["tool_outputs"])
+    return True
+
+
 class TestExecutor:
     """DEPRECATED: Legacy test executor. Do not add new tasks here.
 
@@ -5930,14 +6001,33 @@ class TestExecutor:
                     assistant_chat_transcript_text = []
 
                     # Add context information at the beginning for evaluation agent
+                    from simulate.services.call_metadata_prompts import (
+                        resolve_call_metadata_prompt,
+                    )
+
                     context_info = []
-                    if call_execution.call_metadata.get("agent_description"):
-                        context_info.append(
-                            f"AGENT PROMPT: {call_execution.call_metadata.get('agent_description')}"
+                    exec_meta = (
+                        getattr(
+                            call_execution.test_execution, "execution_metadata", None
                         )
-                    if call_execution.call_metadata.get("dynamic_prompt"):
+                        if call_execution.test_execution_id
+                        else None
+                    )
+                    agent_desc = resolve_call_metadata_prompt(
+                        call_execution.call_metadata,
+                        "agent_description",
+                        execution_metadata=exec_meta,
+                    )
+                    if agent_desc:
+                        context_info.append(f"AGENT PROMPT: {agent_desc}")
+                    dyn_prompt = resolve_call_metadata_prompt(
+                        call_execution.call_metadata,
+                        "dynamic_prompt",
+                        execution_metadata=exec_meta,
+                    )
+                    if dyn_prompt:
                         context_info.append(
-                            f"SIMULATOR AGENT PROMPT USED: {call_execution.call_metadata.get('dynamic_prompt')}"
+                            f"SIMULATOR AGENT PROMPT USED: {dyn_prompt}"
                         )
                     if call_execution.call_metadata.get("language"):
                         context_info.append(
@@ -7059,6 +7149,20 @@ class TestExecutor:
                     # Store in call's column_order (for aggregation/verification later)
                     call_column_order.append(column_def)
 
+                    if idx >= MAX_TOOL_CALLS_PER_EVALUATION:
+                        call_execution.tool_outputs[tool_eval_id] = {
+                            "value": "Skipped",
+                            "reason": (
+                                f"Skipped: exceeded max {MAX_TOOL_CALLS_PER_EVALUATION}"
+                                " tool calls per call"
+                            ),
+                            "type": "Pass/Fail",
+                            "name": column_name,
+                            "error": False,
+                            "status": "skipped",
+                        }
+                        continue
+
                     # Store mapping for second phase
                     tool_eval_ids_map[idx] = {
                         "tool_eval_id": tool_eval_id,
@@ -7102,6 +7206,10 @@ class TestExecutor:
             # PHASE 2: Now run the evaluations and update status to "completed" or "error"
             from simulate.services.scoring_status import mark_eval_progress
 
+            expected_reset = getattr(self, "_eval_expected_reset", None)
+            bounded_context = _bound_tool_eval_context(
+                call_data.get("conversation_context")
+            )
             for idx, tool_eval_info in tool_eval_ids_map.items():
                 try:
                     tool_eval_id = tool_eval_info["tool_eval_id"]
@@ -7155,6 +7263,8 @@ class TestExecutor:
                             "error": True,
                             "status": "failed",
                         }
+                        if not _persist_tool_outputs(call_execution, expected_reset):
+                            return
                         continue
 
                     if api_call_log_row.status != APICallStatusChoices.PROCESSING.value:
@@ -7169,6 +7279,8 @@ class TestExecutor:
                             "error": True,
                             "status": "failed",
                         }
+                        if not _persist_tool_outputs(call_execution, expected_reset):
+                            return
                         continue
 
                     # Each tool call is its own slow model call, so the job
@@ -7191,8 +7303,8 @@ class TestExecutor:
                     # Now run the evaluation for this specific tool call
                     evaluation = agent._evaluate_single_tool_call(
                         tool_call=tool_call,
-                        conversation_context=call_data["conversation_context"],
-                        all_tool_calls=tool_calls_data,
+                        conversation_context=bounded_context,
+                        all_tool_calls=_bound_all_tool_calls(tool_calls_data, idx),
                     )
 
                     # Store result for this individual tool call in tool_outputs with status "completed"
@@ -7233,6 +7345,8 @@ class TestExecutor:
                             "simulate_tool_eval_cost_accrual_failed",
                             test_execution_id=str(test_execution.id),
                         )
+                    if not _persist_tool_outputs(call_execution, expected_reset):
+                        return
 
                 except Exception as e:
                     logger.error(
@@ -7255,30 +7369,14 @@ class TestExecutor:
                             "error": True,
                             "status": "failed",
                         }
+                        if not _persist_tool_outputs(call_execution, expected_reset):
+                            return
 
-            # Save all results in tool_outputs
-            expected_reset = getattr(self, "_eval_expected_reset", None)
-            if expected_reset is not None and isinstance(call_execution, CallExecution):
-                from simulate.services.scoring_status import locked_call_fields_update
-
-                new_tool_outputs = dict(call_execution.tool_outputs or {})
-
-                def _save_tools(locked: CallExecution) -> None:
-                    locked.tool_outputs = new_tool_outputs
-
-                updated_tools = locked_call_fields_update(
-                    call_execution.id,
-                    _save_tools,
-                    update_fields=["tool_outputs"],
-                    expected_reset=expected_reset,
-                )
-                if updated_tools is None:
-                    return
-                call_execution.tool_outputs = updated_tools.tool_outputs
-            else:
-                call_execution.save(update_fields=["tool_outputs"])
+            # Final persistence in case no per-item save ran (e.g. all skipped)
+            if not _persist_tool_outputs(call_execution, expected_reset):
+                return
             logger.info(
-                f"Successfully completed tool evaluation for call {call_execution.id} - evaluated {len(tool_calls_data)} tool call(s)"
+                f"Successfully completed tool evaluation for call {call_execution.id} - evaluated {len(tool_eval_ids_map)} tool call(s)"
             )
 
         except Exception as e:
@@ -7286,7 +7384,25 @@ class TestExecutor:
                 f"Error in _run_tool_evaluation for call {call_execution.id}: {str(e)}"
             )
             traceback.print_exc()
-            # Error is logged but we don't store partial results - evaluation just skipped for this call
+            if isinstance(getattr(call_execution, "tool_outputs", None), dict):
+                changed = False
+                for entry in call_execution.tool_outputs.values():
+                    if isinstance(entry, dict) and entry.get("status") == "running":
+                        entry["value"] = ""
+                        entry["reason"] = failed_evaluation_reason(e)
+                        entry["error"] = True
+                        entry["status"] = "failed"
+                        changed = True
+                if changed:
+                    try:
+                        _persist_tool_outputs(
+                            call_execution, getattr(self, "_eval_expected_reset", None)
+                        )
+                    except Exception:
+                        logger.exception(
+                            "simulate_tool_evaluation_abort_persist_failed",
+                            call_execution_id=str(call_execution.id),
+                        )
 
 
 @temporal_activity(
@@ -7476,5 +7592,53 @@ def run_new_evals_on_call_executions_task(call_execution_ids, eval_config_ids):
         logger.error(f"Error in run_new_evals_on_call_executions_task: {str(e)}")
         traceback.print_exc()
         return results
+    finally:
+        close_old_connections()
+
+
+@temporal_activity(
+    time_limit=600,
+    max_retries=0,
+    retry_delay=300,
+    queue="tasks_xl",
+)
+def dispatch_harness_run_eval_batch_task(batch, test_execution_id):
+    """Dispatch per-call evaluation tasks for a bounded chunk of stamped calls."""
+    from simulate.services.harness_run_evals import (
+        _clear_queued_stamps,
+        _dispatch_one,
+    )
+
+    dispatched = 0
+    try:
+        close_old_connections()
+        for index, entry in enumerate(batch):
+            call_execution_id, eval_config_ids = str(entry[0]), list(entry[1])
+            try:
+                _dispatch_one(call_execution_id, eval_config_ids)
+                dispatched += 1
+            except Exception as exc:  # noqa: BLE001 - stop chunk and unstamp rest
+                remaining = batch[index:]
+                logger.exception(
+                    "harness_run_eval_dispatch_failed",
+                    call_execution_id=call_execution_id,
+                    eval_config_ids=eval_config_ids,
+                    test_execution_id=str(test_execution_id),
+                    remaining_count=len(remaining),
+                    error=str(exc),
+                )
+                unreached: dict[str, list[str]] = {}
+                for rem_entry in remaining:
+                    rem_call_id, rem_cfg_ids = str(rem_entry[0]), rem_entry[1]
+                    for cfg_id in rem_cfg_ids:
+                        unreached.setdefault(str(cfg_id), []).append(rem_call_id)
+                for cfg_id, call_ids in unreached.items():
+                    _clear_queued_stamps(
+                        call_ids,
+                        cfg_id,
+                        test_execution_id=str(test_execution_id),
+                    )
+                break
+        return {"dispatched": dispatched, "total": len(batch)}
     finally:
         close_old_connections()

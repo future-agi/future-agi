@@ -223,10 +223,18 @@ function TracesViewContent({ runId }) {
             {data && !data.results.length ? (
               <TableRow>
                 <TableCell colSpan={9}>
-                  <Typography variant="body2" color="text.secondary">
+                  <Typography
+                    variant="body2"
+                    color="text.secondary"
+                    data-testid="run-traces-empty"
+                  >
                     {filtered
                       ? "No traces match these filters."
-                      : "This run has no traces yet."}
+                      : data.not_joined?.length
+                        ? `Traces were recorded for this run, but ${data.not_joined.length.toLocaleString()} could not be joined to span data.`
+                        : data.items_with_trace === 0
+                          ? "No traces were recorded for this run (tracing was disabled or no trace IDs were attached)."
+                          : "This run has no traces yet."}
                   </Typography>
                 </TableCell>
               </TableRow>
