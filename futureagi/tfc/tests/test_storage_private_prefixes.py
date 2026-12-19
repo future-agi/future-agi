@@ -142,7 +142,7 @@ def test_restrict_anonymous_access_upgrades_policy_missing_compare_prefix():
                 "Principal": {"AWS": ["*"]},
                 "Action": ["s3:GetObject"],
                 "Resource": stale_resources,
-                "Condition": {"Null": {"aws:userid": "true"}},
+                "Condition": {"StringEquals": {"aws:principaltype": ["Anonymous"]}},
             },
         ],
     }
