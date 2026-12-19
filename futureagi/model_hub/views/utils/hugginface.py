@@ -5,7 +5,8 @@ import mimetypes
 import os
 import traceback
 import uuid
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
+from typing import Any
 from urllib.parse import urlparse
 
 import requests
@@ -361,7 +362,7 @@ def process_huggingface_dataset(
         dataset = Dataset.objects.get(id=dataset_id)
         columns = list(Column.objects.filter(id__in=column_order))
         chunk_rows = 0
-        futures = []
+        futures: list[Future[Any]] = []
 
         def _flush_pending_chunk():
             nonlocal any_chunk_flushed, chunk_rows
