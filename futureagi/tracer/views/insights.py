@@ -300,8 +300,7 @@ class InsightRunCreateSerializer(serializers.Serializer):
             split = attrs["scope"]["compare"]["split"]
             if not (split.get("window") or attrs["scope"].get("window")):
                 raise serializers.ValidationError(
-                    "A report split by version or model needs the days its "
-                    "rows ran in."
+                    "A report split by version or model needs the days its rows ran in."
                 )
         return attrs
 
@@ -1300,7 +1299,9 @@ def _split_window(split, scope):
     return start, end
 
 
-def _split_population(gm, project, unit, scope, ids, found, window, wanted, entries=None):
+def _split_population(
+    gm, project, unit, scope, ids, found, window, wanted, entries=None
+):
     """The sample of a split report from ``ids`` (in the order to keep them),
     each unit with its group ("a" ran the candidate, "b" another version or
     model), half from each group, read over ``window``; each keeps its

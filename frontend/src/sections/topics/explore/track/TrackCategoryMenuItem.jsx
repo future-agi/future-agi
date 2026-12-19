@@ -185,19 +185,23 @@ export const TrackCategoryMenuItem = forwardRef(function TrackCategoryMenuItem(
   // looks the id up in a report's sample instead.
   const topicHref = (lens, topicId) =>
     `${paths.dashboard.insightsHub.topic(projectId, lens, topicId)}?source=live`;
-  const topicsHref = `${hubPath(projectId, HUB_TABS.TOPICS)}?${new URLSearchParams({ lens: lensId })}`;
+  const lensTopics = (lens) =>
+    `${hubPath(projectId, HUB_TABS.TOPICS)}?${new URLSearchParams({ lens })}`;
+  const topicsHref = lensTopics(lensId);
   const matched = useMatched(projectId, configId)[String(category?.id ?? "")];
   const lensWords = (lens) =>
     topicLens(lens)?.name || (lens === lensId ? name : lens);
 
-  // Where a category Topics already holds opens: the topic it is.
+  // Where a category Topics already holds opens, as the design has it: one
+  // added from here opens Topics on its lens, one Topics already counted
+  // opens that topic.
   let open = null;
   let tip = `Adds it to Topics · ${name}, counted on every new ${unitOne}`;
   if (tracked) {
-    open = topicHref(tracked.lens || lensId, tracked.topic_id);
+    open = lensTopics(tracked.lens || lensId);
     tip = tracked.sorting
-      ? `In Topics · ${name}. Sorting the last 30 days. Opens that topic.`
-      : `In Topics · ${name}. Opens that topic.`;
+      ? `In Topics · ${name}. Sorting the last 30 days. Opens Topics.`
+      : `In Topics · ${name}. Opens Topics.`;
   } else if (matched) {
     open = topicHref(matched.lens || lensId, matched.topic_id);
     tip = `Topics already counts this as “${matched.name}” in ${lensWords(matched.lens)}. Opens that topic.`;

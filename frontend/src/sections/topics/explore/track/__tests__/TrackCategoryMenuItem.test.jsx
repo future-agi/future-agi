@@ -295,20 +295,20 @@ describe("TrackCategoryMenuItem", () => {
     expect(lastToast()[0]).toBe("Couldn't add it to Topics. Try again.");
   });
 
-  it("opens a category already tracked instead of posting it", () => {
+  it("opens Topics for a category already tracked instead of posting it", () => {
     const { onClose } = renderItem({
       tracked: { topic_id: "t1", lens: "want", sorting: true },
     });
     expect(openItem()).toHaveAttribute(
       "title",
-      "In Topics · What users want. Sorting the last 30 days. Opens that topic.",
+      "In Topics · What users want. Sorting the last 30 days. Opens Topics.",
     );
     fireEvent.click(openItem());
     expect(onClose).toHaveBeenCalled();
     expect(track.mutateAsync).not.toHaveBeenCalled();
     expect(enqueueSnackbar).not.toHaveBeenCalled();
     expect(screen.getAllByTestId("where").at(-1)).toHaveTextContent(
-      "/dashboard/insights/p1/topics/want/t1?source=live",
+      "/dashboard/insights/p1/topics?lens=want",
     );
   });
 
@@ -316,7 +316,7 @@ describe("TrackCategoryMenuItem", () => {
     renderItem({ tracked: { topic_id: "t1", lens: "want", sorting: false } });
     expect(openItem()).toHaveAttribute(
       "title",
-      "In Topics · What users want. Opens that topic.",
+      "In Topics · What users want. Opens Topics.",
     );
   });
 });
