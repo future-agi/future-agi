@@ -429,6 +429,14 @@ class InstantEvalOriginSerializer(serializers.Serializer):
     # The answer that means something went wrong ("Yes" to "Did this trace
     # fail?"); "No" when left out.
     problem = serializers.CharField(max_length=100, required=False, allow_blank=True)
+    # A topic's question: the names Track as topic gives its Yes and its No
+    # conversations ("said done while pending", "status reported correctly").
+    track = serializers.ListField(
+        child=serializers.CharField(max_length=60),
+        min_length=2,
+        max_length=2,
+        required=False,
+    )
 
     def validate_href(self, value):
         value = (value or "").strip()
@@ -458,7 +466,7 @@ def clean_origin(origin) -> dict | None:
     if not origin:
         return None
     kept = {"kind": origin["kind"]}
-    for key in ("label", "href", "check", "problem"):
+    for key in ("label", "href", "check", "problem", "track"):
         if origin.get(key):
             kept[key] = origin[key]
     split = origin.get("split")

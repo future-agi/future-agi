@@ -46,12 +46,29 @@ export function seedSplit(seed) {
 }
 
 /**
+ * A topic's names for its question's Yes and No conversations (Track as
+ * topic's), while the one question asked is still the one it was handed
+ * over with: an edited question, or another beside it, is not what they
+ * name.
+ */
+function trackNames(seed, asked) {
+  const names = seed?.trackNames;
+  if (!Array.isArray(names) || names.length !== 2) return undefined;
+  const kept = names.map((name) => text(name, 60));
+  if (!kept.every(Boolean) || asked?.length !== 1) return undefined;
+  const handed = text(seed.questions?.[0]?.question, 2000);
+  const same = handed && text(asked[0]?.question, 2000) === handed;
+  return same ? kept : undefined;
+}
+
+/**
  * The origin a start keeps, from the hand-over the composer opened with:
  * a topic, a change explanation or an Observe view (its way back, as
  * `seed.back` names it), what it checks and its split. Null when the
- * question started here.
+ * question started here. `asked`: the questions started, so a topic's
+ * Track names go only with the question they name.
  */
-export function originFromSeed(seed) {
+export function originFromSeed(seed, asked = []) {
   if (!seed) return null;
   const back = inApp(seed.back?.href) ? seed.back : null;
   const topic = seed.topic;
@@ -77,6 +94,7 @@ export function originFromSeed(seed) {
       : undefined;
   const split = seedSplit(seed);
   const problem = text(seed.problem, 100);
+  const track = topic ? trackNames(seed, asked) : undefined;
   const href = back?.href || (inApp(seed.origin?.href) && seed.origin.href);
   if (!kind && !check && !split) return null;
   return {
@@ -86,6 +104,7 @@ export function originFromSeed(seed) {
     ...(check ? { check } : {}),
     ...(split ? { split } : {}),
     ...(problem ? { problem } : {}),
+    ...(track ? { track } : {}),
   };
 }
 

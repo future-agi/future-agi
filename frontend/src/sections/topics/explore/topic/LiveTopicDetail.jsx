@@ -83,13 +83,15 @@ import WhyItHappens from "./WhyItHappens";
 import TopicExploreFold from "./TopicExploreFold";
 import TopicAlertView from "./TopicAlertView";
 import TopicTrackDrawer from "./TopicTrackDrawer";
-import { chartPeriod, lineWord, silentTip, storyOrder } from "./topicPageModel";
-import { runTopicEdit, undoTopicChange } from "./topicEdits";
 import {
-  REPORT_HANDOVER,
-  checkQuestion,
-  liveReportSeed,
-} from "../topicHandoffs";
+  askCheck,
+  chartPeriod,
+  lineWord,
+  silentTip,
+  storyOrder,
+} from "./topicPageModel";
+import { runTopicEdit, undoTopicChange } from "./topicEdits";
+import { REPORT_HANDOVER, liveReportSeed } from "../topicHandoffs";
 
 const row = {
   direction: "row",
@@ -916,17 +918,16 @@ function ScopedTopic({
     href: path(topic.id),
     from: `From topic: ${topic.name}`,
   };
-  // Written from the topic's reported cause when Topics found one, as the
-  // topic's other hand-offs write it; else whether its requests resolved.
-  const cause = cohort ? "" : String(topic.root_cause?.text || "").trim();
-  const askQuestions = [
-    {
-      answerType: "yes_no",
-      question: cause
-        ? checkQuestion({ name: topic.name, insight: { root_cause: cause } })
-        : `Was the request for “${topic.name}” resolved?`,
-    },
-  ];
+  // The yes/no question Topics wrote with the topic's root cause, else the
+  // design's question for its grouping; with the names Track as topic gives
+  // its Yes and No conversations.
+  const check = askCheck({
+    name: topic.name,
+    lens,
+    rootCause: cohort ? null : topic.root_cause,
+    one: data.unit_label?.one || "session",
+  });
+  const askQuestions = [{ answerType: "yes_no", question: check.question }];
   // Starts an explanation of a move that fits a change by timing (the
   // lookup's `create` body) and opens it, leading back to this topic.
   const startWhy = async (body) => {
@@ -976,9 +977,7 @@ function ScopedTopic({
     if (whyHref) return () => navigate(whyHref, { state: whyState });
     return null;
   };
-  const writtenFrom = cause ? "root_cause" : "resolution";
-  // The answer you want less of: the cause showing, or not resolving.
-  const problem = cause ? "Yes" : "No";
+  const { writtenFrom, problem } = check;
   const handoff = async (ask, question = null) => {
     if (busy) return;
     setError(null);
@@ -1010,6 +1009,8 @@ function ScopedTopic({
             questions: askQuestions,
             writtenFrom,
             problem,
+            // What Track as topic calls the Yes and the No conversations.
+            trackNames: check.trackNames,
           },
           { target: "hub" },
         ),

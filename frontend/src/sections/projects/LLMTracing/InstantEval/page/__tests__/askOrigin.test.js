@@ -37,6 +37,31 @@ describe("where a handed-over question came from", () => {
     ).not.toHaveProperty("check");
   });
 
+  // ask.js:657: the topic's names go with the question they name only.
+  it("keeps the topic's Track names while its one question is asked as handed", () => {
+    const question =
+      "Did the agent say a refund was done while the tool said pending?";
+    const seed = {
+      unit: "sessions",
+      topic: { lens: "want", topicId: "t1", name: "Refund status" },
+      back: { label: "Back to topic", href: TOPIC_PAGE, from: "From topic" },
+      questions: [{ question, answerType: "yes_no" }],
+      trackNames: ["said done while pending", "status reported correctly"],
+    };
+    expect(originFromSeed(seed, [{ question: ` ${question}` }])).toEqual({
+      kind: "topic",
+      label: "Refund status",
+      href: TOPIC_PAGE,
+      track: ["said done while pending", "status reported correctly"],
+    });
+    // Edited, or asked beside another question: no names.
+    const edited = [{ question: "Did the agent say a refund was done?" }];
+    expect(originFromSeed(seed, edited)).not.toHaveProperty("track");
+    const two = [{ question }, { question: "Was the customer polite?" }];
+    expect(originFromSeed(seed, two)).not.toHaveProperty("track");
+    expect(originFromSeed(seed)).not.toHaveProperty("track");
+  });
+
   it("keeps a change explanation's way back, split and problem answer", () => {
     const seed = {
       unit: "traces",

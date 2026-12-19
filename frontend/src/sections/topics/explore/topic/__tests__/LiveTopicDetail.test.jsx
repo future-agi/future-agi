@@ -728,24 +728,35 @@ describe("live topic page header", () => {
         href: expect.stringContaining("/dashboard/insights/p1/topics/want/t1"),
         from: "From topic: Refund status",
       },
+      // ask.js questionFor: a What users want topic asks whether it was
+      // done, and Track as topic names the two sides "done", "not done".
       questions: [
         {
           answerType: "yes_no",
-          question: "Was the request for “Refund status” resolved?",
+          question: "Did the user get “Refund status” done?",
         },
       ],
+      trackNames: ["done", "not done"],
     });
     expect(seed).not.toHaveProperty("population");
     expect(seed).not.toHaveProperty("ids");
     expect(seed.writtenFrom).toBe("resolution");
+    expect(seed.problem).toBe("No");
   });
 
-  it("writes Ask's question from the topic's reported cause", async () => {
+  // ask.js:1282-1305: the crisp question written with the root cause, and
+  // the topic's own names for its Yes and No conversations.
+  it("asks the question Topics wrote with the topic's root cause", async () => {
     clockAt(JUST_AFTER);
     h.detail.mockReturnValue({
       data: detail({
         topic: {
-          root_cause: { text: "The agent says a refund is done too early." },
+          root_cause: {
+            text: "Refunds are marked done while the tool says pending.",
+            question:
+              "Did the agent say a refund was done while the tool said pending?",
+            track: ["said done while pending", "status reported correctly"],
+          },
         },
       }),
     });
@@ -761,9 +772,32 @@ describe("live topic page header", () => {
       {
         answerType: "yes_no",
         question:
-          "Does this session show the cause found for “Refund status”? The agent says a refund is done too early.",
+          "Did the agent say a refund was done while the tool said pending?",
       },
     ]);
+    expect(seed.trackNames).toEqual([
+      "said done while pending",
+      "status reported correctly",
+    ]);
+  });
+
+  it("keeps the question short when the root cause wrote none", async () => {
+    clockAt(JUST_AFTER);
+    h.detail.mockReturnValue({
+      data: detail({
+        topic: {
+          root_cause: { text: "The agent says a refund is done too early." },
+        },
+      }),
+    });
+    mount({ start: START_7D });
+    openMenu();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Ask about it" }));
+    await waitFor(() => expect(pathname()).toBe("/dashboard/insights/p1/ask"));
+    const seed = readHandoff(search().get("seed"));
+    expect(seed.questions[0].question).toBe(
+      "Did the user get “Refund status” done?",
+    );
   });
 
   // A 30-day range ending now goes as "30D". Any other range goes as its
