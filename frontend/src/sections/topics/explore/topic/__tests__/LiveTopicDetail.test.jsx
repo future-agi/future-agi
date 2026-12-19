@@ -616,14 +616,19 @@ describe("live topic page header", () => {
     ).toBeInTheDocument();
   });
 
-  it("shows the topic's one-line description under its name", () => {
+  // The design keeps the description off the page, in the title's tooltip.
+  it("tells what the topic is about in its title's tooltip", async () => {
     h.detail.mockReturnValue({
       data: detail({
         topic: { description: "Checking whether a refund was issued." },
       }),
     });
     mount();
-    expect(screen.getByTestId("topic-description")).toHaveTextContent(
+    expect(
+      screen.queryByText("Checking whether a refund was issued."),
+    ).toBeNull();
+    fireEvent.mouseOver(screen.getByRole("heading", { name: "Refund status" }));
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
       "Checking whether a refund was issued.",
     );
   });

@@ -577,35 +577,38 @@ const SYSTEM_NAME_TWINS = {
   tokens: "totaltokens",
   cost: "totalcost",
 };
-const systemNameKey = (name) => {
+const plainName = (name) => {
   const text = String(name ?? "").toLowerCase();
-  const key = text.replace(/[^a-z0-9]/g, "");
-  return SYSTEM_NAME_TWINS[key] ?? key;
+  return text.replace(/[^a-z0-9]/g, "");
 };
+const systemNameKey = (name) =>
+  SYSTEM_NAME_TWINS[plainName(name)] ?? plainName(name);
 const isSystemField = (property) => property.category === "system";
 
 /**
  * The Insights hub's properties: each system field once, and the trace id
  * first, named "Trace ID". The catalog names some fields the panel already
  * has ("Trace Name" twice; "Session", "User", "Tokens" and "Cost" beside
- * Session ID, User ID, Total Tokens and Total Cost); the panel's own field
- * (`catalogSearchFallback`) is kept. Observe's panels list them as before.
+ * Session ID, User ID, Total Tokens and Total Cost): the full name is kept
+ * over its short twin, and the panel's own field (`catalogSearchFallback`)
+ * over the catalog's. Observe's panels list them as before.
  */
 export function designedPickerProperties(properties) {
-  const own = new Set(
-    properties
-      .filter((p) => isSystemField(p) && p.catalogSearchFallback)
-      .map((p) => systemNameKey(p.name)),
-  );
-  const seen = new Set();
+  // The one property listed under each system name: the panel's own before
+  // the catalog's, then the full name before its short twin, then the first.
+  const rank = (p) =>
+    (p.catalogSearchFallback ? 0 : 2) +
+    (plainName(p.name) in SYSTEM_NAME_TWINS ? 1 : 0);
+  const best = new Map();
+  for (const property of properties) {
+    const key = isSystemField(property) && systemNameKey(property.name);
+    if (!key) continue;
+    const held = best.get(key);
+    if (!held || rank(property) < rank(held)) best.set(key, property);
+  }
   const kept = properties.filter((property) => {
-    if (!isSystemField(property)) return true;
-    const key = systemNameKey(property.name);
-    if (!key) return true;
-    if (seen.has(key) || (!property.catalogSearchFallback && own.has(key)))
-      return false;
-    seen.add(key);
-    return true;
+    const key = isSystemField(property) && systemNameKey(property.name);
+    return !key || best.get(key) === property;
   });
   const traceId = kept.findIndex(
     (p) => isSystemField(p) && systemNameKey(p.name) === "traceid",

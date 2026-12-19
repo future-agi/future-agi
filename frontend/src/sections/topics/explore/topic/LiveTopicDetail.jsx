@@ -1438,13 +1438,23 @@ function ScopedTopic({
         )}
       </Stack>
       <Stack {...row}>
-        <Typography
-          component="h2"
-          variant="m1"
-          sx={{ fontWeight: 600, minWidth: 0, overflowWrap: "anywhere" }}
+        {/* What the topic is about reads in the title's tooltip, as the
+            design keeps it off the page. */}
+        <Tooltip
+          title={topic.description || ""}
+          arrow
+          describeChild
+          placement="bottom-start"
         >
-          {topic.name}
-        </Typography>
+          <Typography
+            component="h2"
+            variant="m1"
+            tabIndex={topic.description ? 0 : undefined}
+            sx={{ fontWeight: 600, minWidth: 0, overflowWrap: "anywhere" }}
+          >
+            {topic.name}
+          </Typography>
+        </Tooltip>
         <Box sx={{ flex: "1 1 auto" }} />
         <Stack direction="row" alignItems="center" gap={1}>
           {topic.sessions > 0 &&
@@ -1541,16 +1551,6 @@ function ScopedTopic({
           />
         </Stack>
       </Stack>
-      {topic.description && (
-        <Typography
-          variant="s1"
-          color="text.secondary"
-          data-testid="topic-description"
-          sx={{ overflowWrap: "anywhere" }}
-        >
-          {topic.description}
-        </Typography>
-      )}
       <TopicFacts
         topic={topic}
         configStatus={config.data?.status}

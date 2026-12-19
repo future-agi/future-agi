@@ -414,6 +414,12 @@ describe("the designed property picker", () => {
       ["session_id", "Session ID"],
       ["total_tokens", "Total Tokens"],
     ]);
+    // Two of the catalog's own: the full name stays, whichever comes first.
+    const both = designedPickerProperties([
+      catalog("session", "Session"),
+      catalog("session_id", "Session ID"),
+    ]);
+    expect(both.map((p) => p.id)).toEqual(["session_id"]);
   });
 });
 
