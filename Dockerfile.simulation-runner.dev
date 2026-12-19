@@ -32,9 +32,8 @@ RUN python -m venv /opt/alk-venv \
     && /opt/alk-venv/bin/python -c "import fi.simulate.hosted.child_entrypoint" \
     && rm -rf /tmp/alk
 
-COPY futureagi/simulate/alk_redirect_check.py /tmp/alk_redirect_check.py
-RUN /opt/alk-venv/bin/python /tmp/alk_redirect_check.py \
-    && rm -f /tmp/alk_redirect_check.py
+RUN --mount=type=bind,source=futureagi/simulate/alk_redirect_check.py,target=/opt/alk_redirect_check.py \
+    /opt/alk-venv/bin/python -I /opt/alk_redirect_check.py
 
 # Hosted gateway activities execute in the application interpreter, while ALK calls execute in
 # /opt/alk-venv. Fail the image build if the provider dependency ever disappears from the base.
