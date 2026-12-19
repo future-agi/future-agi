@@ -458,6 +458,49 @@ describe("labels and marks", () => {
     );
   });
 
+  // A group's own dots never block its labels (its parts' and subtopics'
+  // too), and a label every spot of which is on others' dots still shows.
+  it("never lets a group's own dots or a crowd of others' drop a label", () => {
+    const group = { topic: { id: "feel" } };
+    const own = Array.from({ length: 40 }, (_, i) => ({
+      x: 280 + (i % 10) * 4,
+      y: 190 + Math.floor(i / 10) * 4,
+      owner: "feel",
+    }));
+    const part = {
+      key: "part:feel:r",
+      owner: "part:feel:r",
+      kind: "sub",
+      group,
+      x: 300,
+      y: 200,
+      r: 6,
+      w: 70,
+      h: 18,
+      priority: 55,
+    };
+    expect(placeLabels([part], [], 600, 400, new Map(), own)).toHaveLength(1);
+    // A callout ringed by Other's dots on every side.
+    const crowd = [];
+    for (let x = 200; x <= 400; x += 4)
+      for (let y = 120; y <= 280; y += 4) crowd.push({ x, y, owner: "other" });
+    const callout = {
+      key: "sug:1",
+      owner: "sug:1",
+      kind: "emerging",
+      group: { topic: { id: "sug:1" } },
+      x: 300,
+      y: 200,
+      r: 12,
+      w: 90,
+      h: 20,
+      priority: 80,
+    };
+    expect(
+      placeLabels([callout], [], 600, 400, new Map(), crowd),
+    ).toHaveLength(1);
+  });
+
   it("rings a part spread through its group dot by dot, not as a circle", () => {
     // Ten dots of the part strewn across a group of radius 50.
     const points = Array.from({ length: 10 }, (_, i) => ({
@@ -552,12 +595,24 @@ describe("labels and marks", () => {
     const groups = [island, topic];
     expect(withoutIslands(groups, new Set())).toBe(groups);
     const [plain, kept] = withoutIslands(groups, new Set(["sug:r1", "t1"]));
+    // No Other drawn: the island reads as Other, under that name.
     expect(plain.topic).toEqual({
       id: "sug:r1",
       kind: "other",
+      name: "Other",
       emerging: null,
     });
     expect(kept).toBe(topic);
+    // With Other drawn, its dots join Other's and the island goes.
+    const other = { topic: { id: "other", kind: "other" }, points: [] };
+    const named = {
+      topic: { id: "sug:r1", kind: "emerging", name: "Price match" },
+      points: [{ id: "d1" }, { id: "d2" }],
+    };
+    const after = withoutIslands([named, topic, other], new Set(["sug:r1"]));
+    expect(after.map((g) => g.topic.id)).toEqual(["t1", "other"]);
+    expect(after[1].points.map((p) => p.id)).toEqual(["d1", "d2"]);
+    expect(after[1].points[0].source).toBe(other.topic);
   });
 
   it("draws recent dots hollow and keeps cards clear of the label", () => {

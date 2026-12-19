@@ -84,13 +84,19 @@ export default function MapCard({
   const start = new Date(Date.parse(end) - 14 * DAY).toISOString();
   const scope = { project_id: projectId, lens: grouping, start, end };
   // The card draws from a small read of the same map first (a few dots,
-  // the groups' exact sizes and labels), and the full read fills it in.
+  // the groups' exact sizes and labels), and the full read fills it in
+  // once that is drawn: both read the hour's one build, so the full read
+  // waits for the small one to have built it rather than build it twice.
   const quick = useLiveRead(
     "map",
     { ...scope, max_points: QUICK_POINTS },
     near,
   );
-  const full = useLiveRead("map", { ...scope, max_points: FULL_POINTS }, near);
+  const full = useLiveRead(
+    "map",
+    { ...scope, max_points: FULL_POINTS },
+    near && quick.data !== undefined,
+  );
   const read = full.data || full.isError ? full : quick;
   const payload = full.data ?? quick.data;
   const meta = payload?.meta;

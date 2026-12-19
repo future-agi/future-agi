@@ -109,11 +109,28 @@ export function lobeRings(group) {
  */
 export function withoutIslands(groups, decided) {
   if (!decided?.size) return groups;
-  return groups.map((group) =>
-    decided.has(group.topic.id) && group.topic.kind === "emerging"
-      ? { ...group, topic: { ...group.topic, kind: "other", emerging: null } }
-      : group,
+  const gone = groups.filter(
+    (group) => decided.has(group.topic.id) && group.topic.kind === "emerging",
   );
+  if (!gone.length) return groups;
+  // Its dots join Other's group where the map draws one; else the island
+  // itself reads as Other, under that name.
+  const other = groups.find((group) => group.topic.kind === "other");
+  const joined = other
+    ? gone.flatMap((group) =>
+        (group.points ?? []).map((p) => ({ ...p, source: other.topic })),
+      )
+    : [];
+  return groups.flatMap((group) => {
+    if (gone.includes(group)) {
+      if (other) return [];
+      const topic = { ...group.topic, kind: "other", emerging: null };
+      return [{ ...group, topic: { ...topic, name: "Other" } }];
+    }
+    if (group === other && joined.length)
+      return [{ ...group, points: [...(group.points ?? []), ...joined] }];
+    return [group];
+  });
 }
 
 /**

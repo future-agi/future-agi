@@ -128,9 +128,14 @@ export function placeLabels(
         near(rect, o.x, o.y) - o.r < own + 4,
     );
   };
+  // The group a label names, whose own dots never block it; a move's ring
+  // label belongs to no group.
+  const groupOf = (c) => c.group?.topic?.id ?? c.owner ?? c.key;
   // `loose`: only the frame, other labels and their leaders block, for a
-  // label that must show (`keep`) when every clean spot is taken.
-  const blocked = (rect, c, lead, loose = false) => {
+  // label that must show (`keep`) when every clean spot is taken. `dotted`:
+  // other groups' dots block too (the first choice; a label with no spot
+  // off them still takes one beside its group rather than going missing).
+  const blocked = (rect, c, lead, loose = false, dotted = true) => {
     if (
       rect[0] < EDGE ||
       rect[1] < EDGE ||
@@ -142,8 +147,13 @@ export function placeLabels(
     if (placed.some((p) => overlaps(rect, p))) return true;
     if (leads.some((line) => segmentHits(line, rect))) return true;
     if (loose) return false;
-    // Never over another group's dots: a label there reads as theirs.
-    if (dotsUnder(grid, rect, c.owner ?? c.key) > FOREIGN_DOTS) return true;
+    // Off another group's dots: a label there reads as theirs.
+    if (
+      dotted &&
+      c.kind !== "move" &&
+      dotsUnder(grid, rect, groupOf(c)) > FOREIGN_DOTS
+    )
+      return true;
     return obstacles.some((o) => {
       if (mine(o, c)) return false;
       const gap = near(rect, o.x, o.y);
@@ -206,15 +216,17 @@ export function placeLabels(
       !blocked(spots[kept], c, true, true)
     ) {
       rect = spots[kept];
-    } else if (kept != null && spots[kept]) {
-      // Not this time: another spot, and the side stays remembered.
-      const index = spots.findIndex((spot) => !blocked(spot, c));
-      if (index >= 0) rect = spots[index];
     } else {
-      const index = spots.findIndex((spot) => !blocked(spot, c));
+      // Off other groups' dots first, else beside its group as before.
+      let index = spots.findIndex((spot) => !blocked(spot, c));
+      if (index < 0)
+        index = spots.findIndex(
+          (spot) => !blocked(spot, c, false, false, false),
+        );
       if (index >= 0) {
         rect = spots[index];
-        if (memo && c.remember) memo.set(c.key, index);
+        // A remembered side that can't be used for now stays remembered.
+        if (memo && c.remember && kept == null) memo.set(c.key, index);
       }
     }
     if (!rect) {
