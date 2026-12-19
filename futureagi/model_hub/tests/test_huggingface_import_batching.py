@@ -109,3 +109,107 @@ def test_process_huggingface_dataset_error_fallback_bulk_creates_error_cells() -
     assert len(error_cells) == 2
     assert all(c.status == hf.CellStatus.ERROR.value for c in error_cells)
     assert col_filter.call_count == 2
+
+
+def test_process_huggingface_dataset_flushes_in_bounded_row_chunks() -> None:
+    dataset_id = uuid.uuid4()
+    org_id = uuid.uuid4()
+    dataset = SimpleNamespace(id=dataset_id, organization_id=org_id)
+    col_a = SimpleNamespace(
+        id=uuid.uuid4(),
+        name="prompt",
+        data_type=hf.DataTypeChoices.TEXT.value,
+    )
+    col_b = SimpleNamespace(
+        id=uuid.uuid4(),
+        name="answer",
+        data_type=hf.DataTypeChoices.TEXT.value,
+    )
+    column_order = [col_a.id, col_b.id]
+    rows = {str(i): uuid.uuid4() for i in range(5)}
+    raw_items = [{"prompt": f"q{i}", "answer": f"a{i}"} for i in range(5)]
+
+    col_qs = MagicMock()
+    col_qs.__iter__.return_value = iter([col_a, col_b])
+    col_qs.update = MagicMock()
+
+    chunk_sizes: list[int] = []
+
+    def _record_bulk_create(cells, *, batch_size=None):
+        chunk_sizes.append(len(cells))
+        return cells
+
+    with (
+        patch.object(hf, "HUGGINGFACE_ROW_CHUNK_SIZE", 2),
+        patch.object(hf, "load_hf_dataset_with_retries", return_value=raw_items),
+        patch.object(hf, "close_old_connections") as close_conns,
+        patch.object(hf.Dataset.objects, "get", return_value=dataset),
+        patch.object(hf.Column.objects, "filter", return_value=col_qs),
+        patch.object(hf.Cell.objects, "bulk_create", side_effect=_record_bulk_create),
+    ):
+        hf.process_huggingface_dataset(
+            dataset_id=dataset_id,
+            huggingface_dataset_name="org/demo",
+            huggingface_dataset_config="default",
+            huggingface_dataset_split="train",
+            organization_id=org_id,
+            num_rows=5,
+            column_order=column_order,
+            rows=rows,
+        )
+
+    assert chunk_sizes == [4, 4, 2]
+    assert close_conns.call_count >= 10
+
+
+def test_process_huggingface_dataset_single_bad_cell_survives_chunk_fallback() -> None:
+    dataset_id = uuid.uuid4()
+    org_id = uuid.uuid4()
+    dataset = SimpleNamespace(id=dataset_id, organization_id=org_id)
+    col_a = SimpleNamespace(
+        id=uuid.uuid4(),
+        name="prompt",
+        data_type=hf.DataTypeChoices.TEXT.value,
+    )
+    column_order = [col_a.id]
+    rows = {str(i): uuid.uuid4() for i in range(3)}
+    raw_items = [{"prompt": "good-0"}, {"prompt": "bad-1"}, {"prompt": "good-2"}]
+
+    col_qs = MagicMock()
+    col_qs.__iter__.return_value = iter([col_a])
+    col_qs.update = MagicMock()
+
+    persisted: list[str] = []
+
+    def _create_one(**kwargs):
+        if kwargs["value"] == "bad-1":
+            raise ValueError("invalid cell payload")
+        persisted.append(kwargs["value"])
+        return SimpleNamespace(**kwargs)
+
+    with (
+        patch.object(hf, "load_hf_dataset_with_retries", return_value=raw_items),
+        patch.object(hf, "close_old_connections"),
+        patch.object(hf.Dataset.objects, "get", return_value=dataset),
+        patch.object(hf.Column.objects, "filter", return_value=col_qs),
+        patch.object(
+            hf.Cell.objects,
+            "bulk_create",
+            side_effect=RuntimeError("chunk constraint failure"),
+        ) as cell_bulk_create,
+        patch.object(hf.Cell.objects, "create", side_effect=_create_one) as cell_create,
+    ):
+        hf.process_huggingface_dataset(
+            dataset_id=dataset_id,
+            huggingface_dataset_name="org/demo",
+            huggingface_dataset_config="default",
+            huggingface_dataset_split="train",
+            organization_id=org_id,
+            num_rows=3,
+            column_order=column_order,
+            rows=rows,
+        )
+
+    assert cell_bulk_create.call_count == 1
+    assert cell_create.call_count == 3
+    assert persisted == ["good-0", "good-2"]

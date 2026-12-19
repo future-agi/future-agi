@@ -86,5 +86,17 @@ def test_update_of_unrelated_field_preserves_existing_legacy_configuration() -> 
         ),
         partial=True,
     )
-    attrs = {"name": "Renamed run"}
+    attrs = {"model": "gpt-4o"}
+    assert serializer.validate(attrs) == attrs
+
+
+def test_put_with_unchanged_type_and_missing_configuration_succeeds() -> None:
+    serializer = AgentPromptOptimiserRunSerializer(
+        instance=SimpleNamespace(
+            optimiser_type="random_search",
+            configuration=None,
+        ),
+        partial=False,
+    )
+    attrs = {"optimiser_type": "random_search", "model": "gpt-4o"}
     assert serializer.validate(attrs) == attrs

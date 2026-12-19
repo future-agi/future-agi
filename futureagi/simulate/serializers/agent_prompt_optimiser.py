@@ -188,18 +188,20 @@ class AgentPromptOptimiserRunSerializer(serializers.ModelSerializer):
 
     def validate(self, attrs):
         if "optimiser_type" in attrs or "configuration" in attrs:
-            optimiser_type = attrs.get(
-                "optimiser_type", getattr(self.instance, "optimiser_type", None)
-            )
-            configuration = attrs.get(
-                "configuration", getattr(self.instance, "configuration", None)
-            )
-            try:
-                _validate_optimiser_configuration(configuration, optimiser_type)
-            except serializers.ValidationError as exc:
-                raise serializers.ValidationError(
-                    {"configuration": exc.detail}
-                ) from exc
+            existing_type = getattr(self.instance, "optimiser_type", None)
+            existing_config = getattr(self.instance, "configuration", None)
+            optimiser_type = attrs.get("optimiser_type", existing_type)
+            configuration = attrs.get("configuration", existing_config)
+            if self.instance is None or (optimiser_type, configuration) != (
+                existing_type,
+                existing_config,
+            ):
+                try:
+                    _validate_optimiser_configuration(configuration, optimiser_type)
+                except serializers.ValidationError as exc:
+                    raise serializers.ValidationError(
+                        {"configuration": exc.detail}
+                    ) from exc
         return attrs
 
 

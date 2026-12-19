@@ -157,6 +157,7 @@ def get_huggingface_dataset_info(dataset_path, organization_id):
 
 
 HUGGINGFACE_CELL_BULK_BATCH_SIZE = 500
+HUGGINGFACE_ROW_CHUNK_SIZE = 500
 
 
 def _normalize_huggingface_row(item):
@@ -276,12 +277,49 @@ def _build_huggingface_cell_fields(row_data, dataset, column, rows, index):
 
 def _build_huggingface_cell_safe(row_data, dataset, column, rows, index):
     try:
+        close_old_connections()
         fields = _build_huggingface_cell_fields(row_data, dataset, column, rows, index)
         return Cell(dataset_id=dataset.id, column_id=column.id, **fields)
     except Exception as e:
         traceback.print_exc()
         logger.exception("huggingface_add_cell_failed", error=str(e))
         return None
+    finally:
+        close_old_connections()
+
+
+def _flush_huggingface_cells(cells_to_create):
+    if not cells_to_create:
+        return
+    try:
+        Cell.objects.bulk_create(
+            cells_to_create, batch_size=HUGGINGFACE_CELL_BULK_BATCH_SIZE
+        )
+    except Exception as e:
+        logger.exception(
+            "huggingface_bulk_create_failed",
+            cell_count=len(cells_to_create),
+            error=str(e),
+        )
+        for cell in cells_to_create:
+            try:
+                Cell.objects.create(
+                    id=cell.id,
+                    dataset_id=cell.dataset_id,
+                    column_id=cell.column_id,
+                    row_id=cell.row_id,
+                    value=cell.value,
+                    value_infos=cell.value_infos,
+                    column_metadata=cell.column_metadata,
+                    status=cell.status,
+                )
+            except Exception as cell_err:
+                logger.exception(
+                    "huggingface_single_cell_create_failed",
+                    column_id=str(cell.column_id),
+                    row_id=str(cell.row_id),
+                    error=str(cell_err),
+                )
 
 
 # Function to create cells for dataset imported from huggingface
@@ -312,6 +350,7 @@ def process_huggingface_dataset(
     rows,
 ):
     columns = None
+    any_chunk_flushed = False
     try:
         hug_dataset = load_hf_dataset_with_retries(
             huggingface_dataset_name,
@@ -321,9 +360,21 @@ def process_huggingface_dataset(
         )
         dataset = Dataset.objects.get(id=dataset_id)
         columns = list(Column.objects.filter(id__in=column_order))
-        cells_to_create = []
+        chunk_rows = 0
+        futures = []
+
+        def _flush_pending_chunk():
+            nonlocal any_chunk_flushed, chunk_rows
+            chunk_cells = [
+                cell for future in futures if (cell := future.result()) is not None
+            ]
+            futures.clear()
+            if chunk_cells:
+                _flush_huggingface_cells(chunk_cells)
+                any_chunk_flushed = True
+            chunk_rows = 0
+
         with ThreadPoolExecutor(max_workers=10) as executor:
-            futures = []
             for i, item in enumerate(hug_dataset):
                 try:
                     if i >= num_rows:
@@ -340,23 +391,26 @@ def process_huggingface_dataset(
                             i,
                         )
                         futures.append(future)
+                    chunk_rows += 1
+                    if chunk_rows >= HUGGINGFACE_ROW_CHUNK_SIZE:
+                        _flush_pending_chunk()
                 except Exception as e:
                     logger.exception(
-                        f"huggingface: Error in adding cell to huggingface dataset: {str(e)}"
+                        "huggingface_add_row_failed",
+                        row_index=i,
+                        error=str(e),
                     )
 
-            for future in futures:
-                cell = future.result()
-                if cell is not None:
-                    cells_to_create.append(cell)
-
-        if cells_to_create:
-            Cell.objects.bulk_create(
-                cells_to_create, batch_size=HUGGINGFACE_CELL_BULK_BATCH_SIZE
-            )
+            _flush_pending_chunk()
         gc.collect()
 
     except Exception as e:
+        if any_chunk_flushed:
+            logger.exception(
+                "huggingface_dataset_processing_failed_after_partial_write",
+                error=str(e),
+            )
+            return
         cell_value_infos = {
             "reason": get_error_message("FAILED_TO_GET_DATA_FROM_HUGGINGFACE")
         }
