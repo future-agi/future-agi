@@ -124,9 +124,21 @@ class ReleasePointerTests(unittest.TestCase):
     def test_other_heads_and_queue_targets_keep_the_existing_order(self):
         self.assertEqual(candidates_for('feature/x', 'dev'), ['feature/x', 'dev', 'main'])
         self.assertEqual(candidates_for('feature/x', 'main'), ['feature/x', 'main', 'dev'])
+        self.assertEqual(candidates_for('feature/x', 'release/v1.67'), ['feature/x', 'dev', 'main'])
         self.assertEqual(candidates_for('dev', ''), ['dev', 'main'])  # merge group into dev; push to dev
         self.assertEqual(candidates_for('main', ''), ['main', 'dev'])
         self.assertEqual(candidates_for('release/dev-5ed0640ef', 'main'), ['release/dev-5ed0640ef', 'main', 'dev'])
+
+    def test_release_line_head_is_refused_and_release_line_base_is_left_out(self):
+        for head in ('release/v1.67', 'release/v10.0'):
+            with self.subTest(head=head), self.assertRaisesRegex(ValueError, 'cannot pair Skills satellites'):
+                candidates_for(head, 'dev')
+        with patch('subprocess.check_output', side_effect=[
+            listing('dev', 'main', 'release/v1.67'),
+            listing('dev', 'main', 'release/v1.67'),
+        ]):
+            refs = resolve('feature/x', 'release/v1.67')
+        self.assertEqual([ref['branch'] for ref in refs.values()], ['dev', 'dev'])
 
     def test_pointer_is_validated_and_only_accepted_for_a_release_into_main(self):
         for value in ('release/dev-5ED0640EF', 'release/dev-5ed0640', 'dev', 'release/dev-5ed0640ef '):

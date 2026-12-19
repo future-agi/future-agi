@@ -71,6 +71,7 @@ GLOBAL_INPUTS = (
     "futureagi/.ci/**",
     ".github/actions/backend-test-packages/**",
     ".github/actions/checkout-ee/**",
+    ".github/actions/release-pointer/**",
     ".github/workflows/backend-ci.yml",
     ".github/scripts/ci_scope.py",
 )

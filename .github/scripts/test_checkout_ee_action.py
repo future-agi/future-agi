@@ -225,15 +225,24 @@ class CheckoutEETests(unittest.TestCase):
         self.assertEqual(head, ee.branches[POINTER])
         self.assertEqual(self.curl_calls(), "")
 
-    def test_release_line_branch_wins_without_reading_pull_requests(self):
+    def test_release_line_pointer_and_head_are_refused(self):
         ee = FakeEE(self.root, release_lines=RELEASE_LINES)
         for line in RELEASE_LINES:
-            with self.subTest(line=line):
-                result, head = self.run_step(ee, RELEASE_HEAD, "main", line)
-                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                self.assertEqual(head, ee.branches[line])
-                self.assertNotEqual(head, ee.branches[POINTER])
+            with self.subTest(pointer=line):
+                result, _ = self.run_step(ee, RELEASE_HEAD, "main", line)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("Invalid release pointer", result.stdout)
+            with self.subTest(branch=line):
+                result, _ = self.run_step(ee, line, "dev")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("cannot pair EE by branch name", result.stdout)
         self.assertEqual(self.curl_calls(), "")
+
+    def test_release_line_base_leaves_line_out_of_chain(self):
+        ee = FakeEE(self.root, release_lines=RELEASE_LINES)
+        result, head = self.run_step(ee, "feature/missing", "release/v1.67")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(head, ee.branches["dev"])
 
     def test_release_line_forms_that_are_not_a_release_line_are_refused(self):
         ee = FakeEE(self.root, release_lines=RELEASE_LINES)
