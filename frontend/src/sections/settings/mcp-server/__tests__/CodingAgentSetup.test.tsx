@@ -44,20 +44,12 @@ describe("Codex in Connect your IDE", () => {
     render(<ClientSetupGuide config={{ mcp_url: MCP_URL }} />);
     await user.click(screen.getByRole("tab", { name: /Codex/ }));
     expect(screen.getByText("~/.codex/config.toml")).toBeInTheDocument();
-    expect(
-      screen.getByText(
-        (_, el) =>
-          el?.textContent === `[mcp_servers.futureagi]\nurl = "${MCP_URL}"` &&
-          el.children.length === 1,
-      ),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText(
-        (_, el) =>
-          el?.textContent === "codex mcp login futureagi" &&
-          el.children.length === 1,
-      ),
-    ).toBeInTheDocument();
+    expect(screen.getByLabelText("Codex setup").textContent).toBe(
+      `[mcp_servers.futureagi]\nurl = "${MCP_URL}"`,
+    );
+    expect(screen.getByLabelText("Codex login command").textContent).toBe(
+      "codex mcp login futureagi",
+    );
   });
 
   it("keeps the Claude Code and Cursor tabs", () => {

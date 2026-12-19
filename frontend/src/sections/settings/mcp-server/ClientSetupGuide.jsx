@@ -404,6 +404,7 @@ export default function ClientSetupGuide({ config }) {
           <CodeBlock
             code={item.code}
             label={`${item.label} setup`}
+            ariaLabel="Copy"
             onCopy={handleCopied}
           />
           {item.then && (
@@ -416,6 +417,7 @@ export default function ClientSetupGuide({ config }) {
               <CodeBlock
                 code={item.then.code}
                 label={`${item.label} login command`}
+                ariaLabel="Copy"
                 onCopy={handleCopied}
               />
             </>

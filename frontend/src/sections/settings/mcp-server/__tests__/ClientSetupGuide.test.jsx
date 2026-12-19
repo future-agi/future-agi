@@ -50,7 +50,7 @@ describe("ClientSetupGuide", () => {
       <ClientSetupGuide config={{ mcp_url: "https://mcp.example.test/mcp" }} />,
     );
 
-    const copyBtn = screen.getByRole("button", { name: "Copy code" });
+    const copyBtn = screen.getByRole("button", { name: "Copy" });
     fireEvent.click(copyBtn);
 
     await waitFor(() => {
