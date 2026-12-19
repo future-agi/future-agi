@@ -158,6 +158,54 @@ describe("SharedView dashboard rendering", () => {
     expect(screen.getByText("p95 Latency")).toBeInTheDocument();
   });
 
+  it("omits dashboard resource_id from the header and renders widgets without widget.id", () => {
+    mocks.useResolveSharedLink.mockReturnValue({
+      data: {
+        resource_type: "dashboard",
+        resource_id: "dashboard-9999999999",
+        data: {
+          name: "Public Overview",
+          description: "No internal ids shown",
+          widget_count: 2,
+          widgets: [
+            {
+              name: "Error rate",
+              description: "Errors per minute",
+              width: 6,
+              height: 4,
+              query_config: { time_range: { preset: "24H" }, metrics: [] },
+              chart_config: { chart_type: "bar" },
+            },
+            {
+              name: "Request volume",
+              description: "Requests per minute",
+              width: 6,
+              height: 4,
+              query_config: { time_range: { preset: "24H" }, metrics: [] },
+              chart_config: { chart_type: "line" },
+            },
+          ],
+        },
+      },
+      isLoading: false,
+      isError: false,
+      error: null,
+    });
+
+    render(<SharedView />);
+
+    expect(screen.getByText("Shared dashboard")).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { name: "Public Overview" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Error rate")).toBeInTheDocument();
+    expect(screen.getByText("Request volume")).toBeInTheDocument();
+    expect(screen.queryByText("dashboard-9999999999")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Copy ID" }),
+    ).not.toBeInTheDocument();
+  });
+
   it("renders a resolved project share with an open project action", () => {
     mocks.useResolveSharedLink.mockReturnValue({
       data: {
