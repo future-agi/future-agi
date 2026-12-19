@@ -397,7 +397,7 @@ jobs:
     # could print final results or run the later harness suites. The modules
     # take about 43 minutes in all (Dec 2026); four chunks carry about 11
     # minutes each. Three chunks with stale recorded times ran 7, 25 and 11
-    # minutes, and the 22-minute leg hit this limit once update tests were added.
+    # minutes, and the 25-minute leg hit this limit once update tests were added.
     timeout-minutes: 30
     env:
       # deploy/tests/update_unit_chunks.py splits the modules by the times in
