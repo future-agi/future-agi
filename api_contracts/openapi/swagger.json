@@ -70104,14 +70104,26 @@
                     {
                         "name": "tag",
                         "in": "query",
+                        "description": "One tag or several (repeated query key or a list); any matches.",
                         "required": false,
-                        "type": "string"
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "maxItems": 20,
+                        "collectionFormat": "multi"
                     },
                     {
                         "name": "label",
                         "in": "query",
+                        "description": "One label or several (repeated query key or a list); any matches.",
                         "required": false,
-                        "type": "string"
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "maxItems": 20,
+                        "collectionFormat": "multi"
                     },
                     {
                         "name": "sort",
@@ -71570,14 +71582,26 @@
                     {
                         "name": "tag",
                         "in": "query",
+                        "description": "One tag or several (repeated query key or a list); any matches.",
                         "required": false,
-                        "type": "string"
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "maxItems": 20,
+                        "collectionFormat": "multi"
                     },
                     {
                         "name": "label",
                         "in": "query",
+                        "description": "One label or several (repeated query key or a list); any matches.",
                         "required": false,
-                        "type": "string"
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "maxItems": 20,
+                        "collectionFormat": "multi"
                     },
                     {
                         "name": "sort",

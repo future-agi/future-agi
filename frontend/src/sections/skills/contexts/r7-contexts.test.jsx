@@ -104,7 +104,7 @@ it('distinguishes first run, filtered empty, out-of-range and failed reads', () 
   expect(screen.getByText('No contexts match these filters')).toBeVisible();
   expect(screen.getByRole('button', { name: 'New agent context' })).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
-  expect(filter).toHaveBeenCalledWith({ page: 1, search: '', tag: '', label: '' });
+  expect(filter).toHaveBeenCalledWith({ page: 1, search: '', tag: [], label: [] });
   view.rerender(<ContextLibraryView {...library} query={{ ...library.query, data: { ...library.query.data, page: 3 } }} onFilterChange={filter} />);
   expect(screen.getByText('This page is no longer available')).toBeVisible();
   expect(screen.getByText('Your filters are kept.')).toBeVisible();

@@ -66,13 +66,16 @@ function rowsFromSameScope(scope) {
   };
 }
 
-export function useSkillV11Query({ parts, url, mapper, params, load, enabled = true, poll = false, terminalParts = [], keepPrevious = false }) {
+// A read whose params hold lists opts in (paramsSerializer) to a serializer
+// such as src/utils/utils' repeat-key one, tag=a&tag=b; every other read keeps
+// axios's own.
+export function useSkillV11Query({ parts, url, mapper, params, load, enabled = true, poll = false, terminalParts = [], keepPrevious = false, paramsSerializer }) {
   const access = useSkillV11Scope();
   const client = useQueryClient();
   const query = useQuery({
     queryKey: skillsKeys.v11(access.scope, ...parts),
     queryFn: async ({ signal }) => {
-      const config = { params, signal, headers: access.headers };
+      const config = { params, signal, headers: access.headers, ...(paramsSerializer && { paramsSerializer }) };
       const value = load ? await load(config) : mapper(skillV11Result(await axios.get(url(), config)));
       if (signal.aborted || access.queryIdentity.current !== access.identity) throw new Error('The Skills scope changed.');
       return value;

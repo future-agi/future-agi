@@ -53913,6 +53913,10 @@ export const modelHubSkillsListQueryPageDefault = 1;
 export const modelHubSkillsListQueryPageSizeDefault = 25;
 export const modelHubSkillsListQueryPageSizeMax = 100;
 
+export const modelHubSkillsListQueryTagMax = 20;
+
+export const modelHubSkillsListQueryLabelMax = 20;
+
 export const modelHubSkillsListQuerySortDefault = `updated`;
 export const modelHubSkillsListQueryOrderDefault = `desc`;
 export const modelHubSkillsListQueryContentSearchMin = 3;
@@ -53935,8 +53939,20 @@ export const ModelHubSkillsListQueryParams = zod.object({
     .max(modelHubSkillsListQueryPageSizeMax)
     .default(modelHubSkillsListQueryPageSizeDefault),
   search: zod.string().optional(),
-  tag: zod.string().optional(),
-  label: zod.string().optional(),
+  tag: zod
+    .array(zod.string())
+    .max(modelHubSkillsListQueryTagMax)
+    .optional()
+    .describe(
+      "One tag or several (repeated query key or a list); any matches.",
+    ),
+  label: zod
+    .array(zod.string())
+    .max(modelHubSkillsListQueryLabelMax)
+    .optional()
+    .describe(
+      "One label or several (repeated query key or a list); any matches.",
+    ),
   sort: zod
     .enum(["updated", "name", "created"])
     .default(modelHubSkillsListQuerySortDefault),
@@ -54822,6 +54838,10 @@ export const modelHubSkillsContextsListQueryPageDefault = 1;
 export const modelHubSkillsContextsListQueryPageSizeDefault = 25;
 export const modelHubSkillsContextsListQueryPageSizeMax = 100;
 
+export const modelHubSkillsContextsListQueryTagMax = 20;
+
+export const modelHubSkillsContextsListQueryLabelMax = 20;
+
 export const modelHubSkillsContextsListQuerySortDefault = `updated`;
 export const modelHubSkillsContextsListQueryOrderDefault = `desc`;
 
@@ -54833,8 +54853,20 @@ export const ModelHubSkillsContextsListQueryParams = zod.object({
     .max(modelHubSkillsContextsListQueryPageSizeMax)
     .default(modelHubSkillsContextsListQueryPageSizeDefault),
   search: zod.string().optional(),
-  tag: zod.string().optional(),
-  label: zod.string().optional(),
+  tag: zod
+    .array(zod.string())
+    .max(modelHubSkillsContextsListQueryTagMax)
+    .optional()
+    .describe(
+      "One tag or several (repeated query key or a list); any matches.",
+    ),
+  label: zod
+    .array(zod.string())
+    .max(modelHubSkillsContextsListQueryLabelMax)
+    .optional()
+    .describe(
+      "One label or several (repeated query key or a list); any matches.",
+    ),
   sort: zod
     .enum(["updated", "name", "created"])
     .default(modelHubSkillsContextsListQuerySortDefault),

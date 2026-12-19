@@ -5,7 +5,8 @@ import { enqueueSnackbar } from 'notistack';
 import { render } from 'src/utils/test-utils';
 import ContextLibraryView from './ContextLibraryView';
 import ContextAuthoringController from './ContextAuthoringController';
-import { FILTER_CATEGORY_ICONS, FILTER_CATEGORY_LABELS, filterChips, filterFields, filtersToRows, readSavedFilters, removeSavedFilters, rowsToFilters, savedFiltersKey, writeSavedFilters } from './contextFilters';
+import { FILTER_CATEGORY_ICONS, FILTER_CATEGORY_LABELS, filterChips, filterFields, filterLists, filtersToRows, readSavedFilters, removeSavedFilters, rowsToFilters, savedFiltersKey, writeSavedFilters } from './contextFilters';
+import { LIMITS } from '../constants';
 
 // Presentation-only role signal; an author in the Skills scope (the server stays the authority).
 vi.mock('../utils/access', () => ({ useSkillsAccess: () => ({ ready: true, sameScope: true, isViewer: false, canWrite: true, canAdmin: false }) }));
@@ -130,21 +131,21 @@ describe('Agent contexts library filters', () => {
     expect(ai.schema.find((field) => field.field === 'label').choices).toEqual(['production', 'staging']);
     expect(ai.schema.find((field) => field.field === 'tag')).not.toHaveProperty('choices');
     askAi('production contexts tagged support');
-    await waitFor(() => expect(change).toHaveBeenLastCalledWith({ ...START, tag: 'support', label: 'production', page: 1 }));
+    await waitFor(() => expect(change).toHaveBeenLastCalledWith({ ...START, tag: ['support'], label: ['production'], page: 1 }));
     // One request with the sentence alone: no trace project and no trace-value lookup.
     expect(ai.parse).toHaveBeenCalledTimes(1);
     expect(ai.parse.mock.lastCall[0]).toBe('production contexts tagged support');
     expect(ai.parse.mock.lastCall[1]?.smart).toBeFalsy();
   });
 
-  it('suggests the rows\' tags, one tag at a time', () => {
+  it('suggests the rows\' tags, several at a time', () => {
     renderLibrary();
     fireEvent.click(filterButton());
     pickProperty('tag');
     fireEvent.click(valueTrigger('tag'));
     expect(valueOption('support')).not.toBeNull();
-    // The list API takes one exact tag.
-    expect(valueOption('support')).toHaveAttribute('role', 'radio');
+    // The list API takes several exact tags, any of which matches.
+    expect(valueOption('support')).toHaveAttribute('role', 'checkbox');
   });
 
   it('filters by a typed tag from the Tag row, from page 1', async () => {
@@ -154,23 +155,85 @@ describe('Agent contexts library filters', () => {
     // "+ Specify" takes a tag no loaded row has.
     pickValue('tag', 'finance', { typed: true });
     // The panel has no Apply button: a picked value applies at once.
-    await waitFor(() => expect(change).toHaveBeenLastCalledWith(expect.objectContaining({ tag: 'finance', label: '', page: 1 })));
+    await waitFor(() => expect(change).toHaveBeenLastCalledWith(expect.objectContaining({ tag: ['finance'], label: [], page: 1 })));
     expect(change.mock.lastCall[0]).toMatchObject({ pageSize: 25, sort: 'updated', order: 'desc' });
   });
 
-  it('filters by a label from the Label row, from page 1', async () => {
+  it('filters by two tags on the one Tag row, any of which matches, from page 1', async () => {
+    const change = renderLibrary(START, [contextRow({ tags: ['support', 'billing'] })]);
+    fireEvent.click(filterButton());
+    pickProperty('tag');
+    // The value list stays open after a pick, so a second pick adds to the first.
+    pickValue('tag', 'support');
+    fireEvent.click(valueOption('billing'));
+    await waitFor(() => expect(change).toHaveBeenLastCalledWith(expect.objectContaining({ tag: ['support', 'billing'], label: [], page: 1 })));
+    expect(valueOption('support')).toHaveAttribute('aria-checked', 'true');
+    expect(valueOption('billing')).toHaveAttribute('aria-checked', 'true');
+    // Still one Tag row: the property list offers Tag no second time.
+    closePanel(valueTrigger('tag'));
+    fireEvent.click(screen.getByRole('button', { name: 'Add filter' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Property' }));
+    expect(document.querySelector('[data-filter-property-option="tag"]')).toBeNull();
+    expect(document.querySelector('[data-filter-property-option="label"]')).not.toBeNull();
+  });
+
+  it('takes several typed tags on the Tag row while no loaded row has a tag to suggest', async () => {
+    const change = renderLibrary(START, [contextRow({ tags: [] })]);
+    fireEvent.click(filterButton());
+    pickProperty('tag');
+    // The value list, not a text box, so "+ Specify" takes one tag after another.
+    expect(screen.queryByPlaceholderText('Enter text...')).toBeNull();
+    pickValue('tag', 'finance', { typed: true });
+    await waitFor(() => expect(change).toHaveBeenLastCalledWith(expect.objectContaining({ tag: ['finance'], page: 1 })));
+    fireEvent.change(screen.getByPlaceholderText('Search values...'), { target: { value: 'billing' } });
+    fireEvent.click(valueOption('billing'));
+    await waitFor(() => expect(change).toHaveBeenLastCalledWith(expect.objectContaining({ tag: ['finance', 'billing'], label: [], page: 1 })));
+  });
+
+  it('adds a tag and a label from the Query tab to the Tag and Label tokens, one token each', async () => {
+    const change = renderLibrary({ ...START, tag: ['support'], label: ['production'] });
+    fireEvent.click(filterButton());
+    fireEvent.click(screen.getByRole('tab', { name: 'Query' }));
+    const input = () => screen.getByRole('combobox');
+    // One step: type, take the highlighted option, wait for the next phase.
+    const step = async (typed, nextPlaceholder) => {
+      fireEvent.focus(input());
+      fireEvent.change(input(), { target: { value: typed } });
+      fireEvent.keyDown(input(), { key: 'ArrowDown' });
+      fireEvent.keyDown(input(), { key: 'Enter' });
+      await waitFor(() => expect(input()).toHaveAttribute('placeholder', nextPlaceholder));
+    };
+    await step('Tag', 'pick operator...');
+    await step('equals', 'type or pick value...');
+    fireEvent.change(input(), { target: { value: 'billing' } });
+    fireEvent.keyDown(input(), { key: 'Enter' });
+    await waitFor(() => expect(change).toHaveBeenLastCalledWith(expect.objectContaining({ tag: ['support', 'billing'], label: ['production'], page: 1 })));
+    const tokens = () => [...document.querySelectorAll('.MuiAutocomplete-root .MuiChip-root')].map((token) => token.textContent);
+    expect(tokens().filter((text) => text.startsWith('Tag '))).toEqual(['Tag equals support – billing']);
+    // Label's values are fixed, and its token is a list too.
+    await step('Label', 'pick operator...');
+    await step('equals', 'pick value...');
+    await step('staging', 'add filter...');
+    await waitFor(() => expect(change).toHaveBeenLastCalledWith(expect.objectContaining({ tag: ['support', 'billing'], label: ['production', 'staging'], page: 1 })));
+    expect(tokens().filter((text) => text.startsWith('Label '))).toEqual(['Label equals production – staging']);
+    expect(screen.queryByText(/was not added/)).toBeNull();
+  });
+
+  it('filters by a label from the Label row, and by two, from page 1', async () => {
     const change = renderLibrary();
     fireEvent.click(filterButton());
     pickProperty('label');
     fireEvent.click(valueTrigger('label'));
     expect(valueOption('production')).not.toBeNull();
-    expect(valueOption('staging')).toHaveAttribute('role', 'radio');
+    expect(valueOption('staging')).toHaveAttribute('role', 'checkbox');
     fireEvent.click(valueOption('staging'));
-    await waitFor(() => expect(change).toHaveBeenLastCalledWith(expect.objectContaining({ label: 'staging', tag: '', page: 1 })));
+    await waitFor(() => expect(change).toHaveBeenLastCalledWith(expect.objectContaining({ label: ['staging'], tag: [], page: 1 })));
+    fireEvent.click(valueOption('production'));
+    await waitFor(() => expect(change).toHaveBeenLastCalledWith(expect.objectContaining({ label: ['staging', 'production'], tag: [], page: 1 })));
   });
 
   it('shows a chip for an active tag and label, and × removes one from page 1, keeping the rest', () => {
-    const filters = { ...START, search: 'support', tag: 'support', label: 'staging' };
+    const filters = { ...START, search: 'support', tag: ['support'], label: ['staging'] };
     const change = renderLibrary(filters);
     expect(chip('tag')).toHaveTextContent(/Tag\s*=\s*support/);
     expect(chip('label')).toHaveTextContent(/Label\s*=\s*staging/);
@@ -179,22 +242,43 @@ describe('Agent contexts library filters', () => {
     expect(filterButton()).toHaveAccessibleName('Filter, 2 active');
     expect(filterDot()).not.toBeNull();
     removeChip('tag');
-    expect(change).toHaveBeenLastCalledWith({ ...filters, tag: '', page: 1 });
+    expect(change).toHaveBeenLastCalledWith({ ...filters, tag: [], page: 1 });
     removeChip('label');
-    expect(change).toHaveBeenLastCalledWith({ ...filters, label: '', page: 1 });
+    expect(change).toHaveBeenLastCalledWith({ ...filters, label: [], page: 1 });
+  });
+
+  it('shows two tags and two labels as one chip each, "is one of" the list, and × takes the whole list', () => {
+    const filters = { ...START, tag: ['support', 'billing'], label: ['production', 'staging'] };
+    const change = renderLibrary(filters);
+    expect(chip('tag')).toHaveTextContent(/Tag\s*is one of\s*support, billing/);
+    expect(chip('label')).toHaveTextContent(/Label\s*is one of\s*production, staging/);
+    // One row per field, so the pill counts two.
+    expect(filterButton()).toHaveAccessibleName('Filter, 2 active');
+    removeChip('tag');
+    expect(change).toHaveBeenLastCalledWith({ ...filters, tag: [], page: 1 });
+  });
+
+  it('opens the panel from a two-tag chip with both tags on the Tag row', async () => {
+    renderLibrary({ ...START, tag: ['support', 'billing'] }, [contextRow({ tags: ['support', 'billing'] })]);
+    fireEvent.click(chip('tag'));
+    await waitFor(() => expect(valueTrigger('tag')).toHaveTextContent(/support/));
+    expect(valueTrigger('tag')).toHaveTextContent(/billing/);
+    fireEvent.click(valueTrigger('tag'));
+    expect(valueOption('support')).toHaveAttribute('aria-checked', 'true');
+    expect(valueOption('billing')).toHaveAttribute('aria-checked', 'true');
   });
 
   it('clears the tag and the label from the chips row and keeps the search text', () => {
-    const filters = { ...START, search: 'support', tag: 'support', label: 'production' };
+    const filters = { ...START, search: 'support', tag: ['support'], label: ['production'] };
     const change = renderLibrary(filters);
     fireEvent.click(document.querySelector('[data-filter-chips-action="clear"]'));
-    expect(change).toHaveBeenLastCalledWith({ ...filters, tag: '', label: '', page: 1 });
+    expect(change).toHaveBeenLastCalledWith({ ...filters, tag: [], label: [], page: 1 });
     expect(change.mock.lastCall[0].search).toBe('support');
     expect(searchBox()).toHaveValue('support');
   });
 
   it('opens the Filter panel from a chip, holding the chip\'s value, and from +', async () => {
-    renderLibrary({ ...START, tag: 'support' });
+    renderLibrary({ ...START, tag: ['support'] });
     fireEvent.click(chip('tag'));
     expect(filterButton()).toHaveAttribute('aria-expanded', 'true');
     // The panel's Tag row holds the current tag.
@@ -206,7 +290,7 @@ describe('Agent contexts library filters', () => {
   });
 
   it('anchors the panel at the chip or + that opened it, and under Filter otherwise', async () => {
-    renderLibrary({ ...START, tag: 'support', label: 'staging' });
+    renderLibrary({ ...START, tag: ['support'], label: ['staging'] });
     const anchor = () => panelProps.last.anchorEl;
     const close = async () => {
       closePanel(screen.getByRole('tab', { name: 'Basic' }));
@@ -237,13 +321,13 @@ describe('Agent contexts library filters', () => {
   it('moves the open panel under Filter when a value cleared in it takes away the chip it opened at', async () => {
     // Real state this time, so the cleared label's chip leaves the page.
     function StatefulLibrary() {
-      const [filters, setFilters] = useState({ ...START, tag: 'support', label: 'staging' });
+      const [filters, setFilters] = useState({ ...START, tag: ['support'], label: ['staging'] });
       return <ContextLibraryView scopeKey={scopeKey} query={{ scopeKey, data: { count: 1, page: 1, pageSize: 25, results: [contextRow()] } }} filters={filters} onFilterChange={setFilters} importActions={{ onCreate: vi.fn() }} />;
     }
     render(<StatefulLibrary />);
     fireEvent.click(chip('label'));
     expect(panelProps.last.anchorEl).toBe(chip('label'));
-    // Clicking the picked label again clears the Label row.
+    // Clicking the picked label again takes it off the list, which leaves the Label row empty.
     fireEvent.click(valueTrigger('label'));
     fireEvent.click(valueOption('staging'));
     await waitFor(() => expect(chip('label')).toBeNull());
@@ -296,21 +380,21 @@ describe('Agent contexts library filters', () => {
     };
 
     it('saves the tag and label for this scope, hides the chips until they change, and Clear forgets them', async () => {
-      renderStateful({ ...START, search: 'refund', tag: 'support', label: 'staging' });
+      renderStateful({ ...START, search: 'refund', tag: ['support'], label: ['staging'] });
       fireEvent.click(saveButton());
       expect(enqueueSnackbar).toHaveBeenCalledWith('Filters saved', { variant: 'success' });
-      // The tag and label only: never the search text, sort or page.
-      expect(saved()).toEqual({ tag: 'support', label: 'staging' });
+      // The tag and label lists only: never the search text, sort or page.
+      expect(saved()).toEqual({ tag: ['support'], label: ['staging'] });
       // As on Tracing the chips row hides, and the pill still marks the filters.
       expect(chip('tag')).toBeNull();
       expect(filterButton()).toHaveAccessibleName('Filter, 2 active');
       // The hidden row took the focused Save with it, so the Filter pill has the focus.
       expect(filterButton()).toHaveFocus();
-      // Their first change brings the chips row back.
+      // Their first change brings the chips row back: a second label joins the first.
       fireEvent.click(filterButton());
       fireEvent.click(valueTrigger('label'));
       fireEvent.click(valueOption('production'));
-      await waitFor(() => expect(chip('label')).toHaveTextContent(/Label\s*=\s*production/));
+      await waitFor(() => expect(chip('label')).toHaveTextContent(/Label\s*is one of\s*staging, production/));
       expect(chip('tag')).not.toBeNull();
       closePanel(valueTrigger('label'));
       closePanel(valueTrigger('label'));
@@ -322,23 +406,36 @@ describe('Agent contexts library filters', () => {
     });
 
     it('opens with the chips row hidden while the filters on screen are the saved ones', () => {
+      // An entry saved before tag and label took lists holds one string each; it reads as lists of one.
       localStorage.setItem(key, JSON.stringify({ tag: 'support', label: '' }));
-      renderStateful({ ...START, tag: 'support', label: '' });
+      renderStateful({ ...START, tag: ['support'], label: [] });
       expect(chip('tag')).toBeNull();
       expect(filterButton()).toHaveAccessibleName('Filter, 1 active');
     });
 
+    it('saves two tags and two labels, and opens with the chips row hidden while they are on screen', () => {
+      const filters = { ...START, tag: ['support', 'billing'], label: ['production', 'staging'] };
+      const view = render(<ContextLibraryView scopeKey={scopeKey} query={{ scopeKey, data: { count: 1, page: 1, pageSize: 25, results: [contextRow()] } }} filters={filters} onFilterChange={vi.fn()} importActions={{ onCreate: vi.fn() }} />);
+      fireEvent.click(saveButton());
+      expect(saved()).toEqual({ tag: ['support', 'billing'], label: ['production', 'staging'] });
+      expect(readSavedFilters(key)).toEqual({ tag: ['support', 'billing'], label: ['production', 'staging'] });
+      view.unmount();
+      renderStateful(filters);
+      expect(chip('tag')).toBeNull();
+      expect(filterButton()).toHaveAccessibleName('Filter, 2 active');
+    });
+
     it('forgets the saved filters with the empty list\'s Clear filters, since the chips row is hidden', () => {
-      localStorage.setItem(key, JSON.stringify({ tag: 'missing' }));
-      const change = renderLibrary({ ...START, tag: 'missing', label: '' }, []);
+      localStorage.setItem(key, JSON.stringify({ tag: ['missing'] }));
+      const change = renderLibrary({ ...START, tag: ['missing'], label: [] }, []);
       expect(chip('tag')).toBeNull();
       fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
       expect(localStorage.getItem(key)).toBeNull();
-      expect(change).toHaveBeenLastCalledWith({ ...START, search: '', tag: '', label: '', page: 1 });
+      expect(change).toHaveBeenLastCalledWith({ ...START, search: '', tag: [], label: [], page: 1 });
     });
 
     it('says so, and keeps the chips row, when the browser won\'t store the filters', () => {
-      renderLibrary({ ...START, tag: 'support' });
+      renderLibrary({ ...START, tag: ['support'] });
       const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('QuotaExceededError'); });
       try {
         fireEvent.click(saveButton());
@@ -353,18 +450,25 @@ describe('Agent contexts library filters', () => {
     it('starts the controller\'s library from the filters saved for its scope, and nothing else', async () => {
       controller.rows = [contextRow()];
       // The controller's scope key: the Skills identity, the screen and the library.
-      localStorage.setItem(savedFiltersKey('org:workspace:author:agent_context:library'), JSON.stringify({ tag: 'support', label: 'production', search: 'refund', page: 3 }));
+      localStorage.setItem(savedFiltersKey('org:workspace:author:agent_context:library'), JSON.stringify({ tag: ['support', 'billing'], label: ['production'], search: 'refund', page: 3 }));
       render(<ContextAuthoringController mode="library" />);
-      // The first request already carries them; the search, sort and paging start fresh.
-      expect(controller.filters).toEqual({ page: 1, pageSize: 25, sort: 'updated', order: 'desc', tag: 'support', label: 'production' });
+      // The first request already carries them, as lists; the search, sort and paging start fresh.
+      expect(controller.filters).toEqual({ page: 1, pageSize: 25, sort: 'updated', order: 'desc', tag: ['support', 'billing'], label: ['production'] });
       expect(chip('tag')).toBeNull();
       expect(filterButton()).toHaveAccessibleName('Filter, 2 active');
-      // A change brings the chips row back.
+      // A change brings the chips row back: a second label joins the first.
       fireEvent.click(filterButton());
       fireEvent.click(valueTrigger('label'));
       fireEvent.click(valueOption('staging'));
-      await waitFor(() => expect(controller.filters).toMatchObject({ tag: 'support', label: 'staging', page: 1 }));
-      await waitFor(() => expect(chip('label')).toHaveTextContent(/Label\s*=\s*staging/));
+      await waitFor(() => expect(controller.filters).toMatchObject({ tag: ['support', 'billing'], label: ['production', 'staging'], page: 1 }));
+      await waitFor(() => expect(chip('label')).toHaveTextContent(/Label\s*is one of\s*production, staging/));
+      expect(chip('tag')).toHaveTextContent(/Tag\s*is one of\s*support, billing/);
+    });
+
+    it('starts the controller\'s library from a tag and label saved before they took lists', () => {
+      localStorage.setItem(savedFiltersKey('org:workspace:author:agent_context:library'), JSON.stringify({ tag: 'support', label: 'production' }));
+      render(<ContextAuthoringController mode="library" />);
+      expect(controller.filters).toEqual({ page: 1, pageSize: 25, sort: 'updated', order: 'desc', tag: ['support'], label: ['production'] });
     });
 
     it('forgets the saved filters when the panel\'s Clear all empties it, so the controller\'s next library starts with none', async () => {
@@ -372,12 +476,12 @@ describe('Agent contexts library filters', () => {
       const controllerScope = 'org:workspace:author:agent_context:library';
       const controllerKey = savedFiltersKey(controllerScope);
       function StatefulLibrary() {
-        const [filters, setFilters] = useState({ ...START, tag: 'support', label: 'staging' });
+        const [filters, setFilters] = useState({ ...START, tag: ['support'], label: ['staging'] });
         return <ContextLibraryView scopeKey={controllerScope} query={{ scopeKey: controllerScope, data: { count: 1, page: 1, pageSize: 25, results: [contextRow()] } }} filters={filters} onFilterChange={setFilters} importActions={{ onCreate: vi.fn() }} />;
       }
       const view = render(<StatefulLibrary />);
       fireEvent.click(saveButton());
-      expect(JSON.parse(localStorage.getItem(controllerKey))).toEqual({ tag: 'support', label: 'staging' });
+      expect(JSON.parse(localStorage.getItem(controllerKey))).toEqual({ tag: ['support'], label: ['staging'] });
       expect(chip('tag')).toBeNull();
       // The chips row is hidden, so the panel's own Clear all is the way to clear them.
       fireEvent.click(filterButton());
@@ -387,14 +491,14 @@ describe('Agent contexts library filters', () => {
       view.unmount();
       controller.rows = [contextRow()];
       render(<ContextAuthoringController mode="library" />);
-      expect(controller.filters).toEqual({ page: 1, pageSize: 25, sort: 'updated', order: 'desc' });
+      expect(controller.filters).toEqual({ page: 1, pageSize: 25, sort: 'updated', order: 'desc', tag: [], label: [] });
       expect(filterButton()).toHaveAccessibleName('Filter');
     });
 
     it('starts the controller\'s library with no filters when another scope saved them', () => {
-      localStorage.setItem(savedFiltersKey('org:workspace:someone-else:agent_context:library'), JSON.stringify({ tag: 'support' }));
+      localStorage.setItem(savedFiltersKey('org:workspace:someone-else:agent_context:library'), JSON.stringify({ tag: ['support'] }));
       render(<ContextAuthoringController mode="library" />);
-      expect(controller.filters).toEqual({ page: 1, pageSize: 25, sort: 'updated', order: 'desc' });
+      expect(controller.filters).toEqual({ page: 1, pageSize: 25, sort: 'updated', order: 'desc', tag: [], label: [] });
     });
   });
 
@@ -417,15 +521,17 @@ describe('Agent contexts library filters', () => {
 });
 
 describe('contextFilters', () => {
-  it('offers Tag and Label, each with one equals-only value', () => {
+  it('offers Tag and Label, each on one row with several values and "is one of" only', () => {
     const [tag, label] = filterFields({ tags: ['support', 'billing', 'support', '', undefined], label: 'canary' });
-    expect(tag).toMatchObject({ id: 'tag', label: 'Tag', type: 'enum', operators: ['equals'], multiple: false, allowCustomValue: true, caseSensitive: true, rowGroup: 'tag' });
+    expect(tag).toMatchObject({ id: 'tag', label: 'Tag', type: 'enum', operators: ['in'], multiple: true, allowCustomValue: true, caseSensitive: true, rowGroup: 'tag' });
     expect(tag.options.map((option) => option.value)).toEqual(['billing', 'support']);
-    expect(label).toMatchObject({ id: 'label', label: 'Label', type: 'enum', operators: ['equals'], multiple: false, rowGroup: 'label' });
+    expect(label).toMatchObject({ id: 'label', label: 'Label', type: 'enum', operators: ['in'], multiple: true, rowGroup: 'label' });
     // production and staging, plus the current label when it is neither.
     expect(label.options.map((option) => option.value)).toEqual(['production', 'staging', 'canary']);
     expect(filterFields().map((field) => field.id)).toEqual(['tag', 'label']);
     expect(filterFields({ label: 'staging' })[1].options.map((option) => option.value)).toEqual(['production', 'staging']);
+    // Every current label gets its option, once.
+    expect(filterFields({ label: ['canary', 'staging', 'beta', 'canary'] })[1].options.map((option) => option.value)).toEqual(['production', 'staging', 'canary', 'beta']);
   });
 
   it('puts Tag under Context and Label under Release in the picker\'s sidebar, each with a Solar icon', () => {
@@ -448,16 +554,26 @@ describe('contextFilters', () => {
       expect(savedFiltersKey('')).toBeNull();
     });
 
-    it('stores the tag and label alone and reads them back checked as panel rows are', () => {
+    it('stores the tag and label lists alone and reads them back checked as panel rows are', () => {
       const storage = memoryStorage();
-      expect(writeSavedFilters(KEY, { page: 3, search: 'refund', sort: 'name', tag: ' support ', label: 'staging' }, { storage })).toBe(true);
-      expect(JSON.parse(storage.data.get(KEY))).toEqual({ tag: 'support', label: 'staging' });
-      expect(readSavedFilters(KEY, { storage })).toEqual({ tag: 'support', label: 'staging' });
+      expect(writeSavedFilters(KEY, { page: 3, search: 'refund', sort: 'name', tag: [' support '], label: ['staging'] }, { storage })).toBe(true);
+      expect(JSON.parse(storage.data.get(KEY))).toEqual({ tag: ['support'], label: ['staging'] });
+      expect(readSavedFilters(KEY, { storage })).toEqual({ tag: ['support'], label: ['staging'] });
       removeSavedFilters(KEY, { storage });
       expect(storage.data.has(KEY)).toBe(false);
       // An edited entry gives back only string tags and labels.
       storage.data.set(KEY, JSON.stringify({ tag: { name: 'support' }, label: ' production ', search: 'refund' }));
-      expect(readSavedFilters(KEY, { storage })).toEqual({ tag: '', label: 'production' });
+      expect(readSavedFilters(KEY, { storage })).toEqual({ tag: [], label: ['production'] });
+    });
+
+    it('stores two tags and two labels, and reads an entry saved before they took lists', () => {
+      const storage = memoryStorage();
+      writeSavedFilters(KEY, { tag: ['support', 'billing', 'support'], label: ['production', 'staging'] }, { storage });
+      expect(JSON.parse(storage.data.get(KEY))).toEqual({ tag: ['support', 'billing'], label: ['production', 'staging'] });
+      expect(readSavedFilters(KEY, { storage })).toEqual({ tag: ['support', 'billing'], label: ['production', 'staging'] });
+      // A list keeps its strings with text; an older entry's one string is a list of one.
+      storage.data.set(KEY, JSON.stringify({ tag: ['support', 3, ' ', null, ' billing '], label: 'staging' }));
+      expect(readSavedFilters(KEY, { storage })).toEqual({ tag: ['support', 'billing'], label: ['staging'] });
     });
 
     it.each([
@@ -465,23 +581,40 @@ describe('contextFilters', () => {
       ['not JSON', '{tag'],
       ['a list', JSON.stringify(['support'])],
       ['no tag or label', JSON.stringify({ tag: ' ', label: '' })],
+      ['empty lists', JSON.stringify({ tag: [], label: [' ', 3] })],
     ])('brings back nothing from %s', (_name, stored) => {
       expect(readSavedFilters(KEY, { storage: memoryStorage(stored === null ? {} : { [KEY]: stored }) })).toBeNull();
     });
 
     it('does nothing, and says so, where the browser refuses storage', () => {
-      expect(writeSavedFilters(KEY, { tag: 'support' }, { storage: refusing })).toBe(false);
+      expect(writeSavedFilters(KEY, { tag: ['support'] }, { storage: refusing })).toBe(false);
       expect(readSavedFilters(KEY, { storage: refusing })).toBeNull();
       expect(() => removeSavedFilters(KEY, { storage: refusing })).not.toThrow();
-      expect(writeSavedFilters(null, { tag: 'support' }, { storage: memoryStorage() })).toBe(false);
+      expect(writeSavedFilters(null, { tag: ['support'] }, { storage: memoryStorage() })).toBe(false);
     });
   });
 
-  it('turns filters into panel rows and chips, and panel rows back into one tag and one label', () => {
-    expect(filtersToRows({ tag: 'support', label: '' })).toEqual([{ field: 'tag', fieldType: 'categorical', operator: 'equals', value: ['support'] }]);
-    expect(filterChips({ tag: '', label: 'production' })).toEqual([{ key: 'label', column_id: 'label', display_name: 'Label', filter_config: { filter_type: 'text', filter_op: 'in', filter_value: ['production'] } }]);
+  it('turns filters into panel rows and chips, and panel rows back into tag and label lists', () => {
+    // A pick-several string row with the list operator; one value, or the older single string, is a list of one.
+    expect(filtersToRows({ tag: ['support'], label: [] })).toEqual([{ field: 'tag', fieldType: 'string', operator: 'in', value: ['support'] }]);
+    expect(filtersToRows({ tag: 'support', label: '' })).toEqual(filtersToRows({ tag: ['support'] }));
+    expect(filterChips({ tag: [], label: ['production'] })).toEqual([{ key: 'label', column_id: 'label', display_name: 'Label', filter_config: { filter_type: 'text', filter_op: 'in', filter_value: ['production'] } }]);
     // The panel's own clear sends null.
-    expect(rowsToFilters(null)).toEqual({ tag: '', label: '' });
-    expect(rowsToFilters([{ field: 'tag', value: [' Finance '] }, { field: 'label', value: 'staging' }, { field: 'search', value: ['x'] }])).toEqual({ tag: 'Finance', label: 'staging' });
+    expect(rowsToFilters(null)).toEqual({ tag: [], label: [] });
+    // A row from the value list holds a list; a typed Tag row (no tag to suggest) holds one string.
+    expect(rowsToFilters([{ field: 'tag', value: [' Finance '] }, { field: 'label', value: 'staging' }, { field: 'search', value: ['x'] }])).toEqual({ tag: ['Finance'], label: ['staging'] });
+  });
+
+  it('keeps every tag and label on one row and one chip each, trimmed, once each and within the server\'s limit', () => {
+    const filters = { tag: ['support', ' billing ', 'support', ''], label: ['production', 'staging'] };
+    expect(filtersToRows(filters)).toEqual([
+      { field: 'tag', fieldType: 'string', operator: 'in', value: ['support', 'billing'] },
+      { field: 'label', fieldType: 'string', operator: 'in', value: ['production', 'staging'] },
+    ]);
+    expect(filterChips(filters).map((item) => [item.key, item.filter_config.filter_op, item.filter_config.filter_value])).toEqual([['tag', 'in', ['support', 'billing']], ['label', 'in', ['production', 'staging']]]);
+    expect(rowsToFilters(filtersToRows(filters))).toEqual({ tag: ['support', 'billing'], label: ['production', 'staging'] });
+    expect(filterLists({ tag: 'support' })).toEqual({ tag: ['support'], label: [] });
+    const many = Array.from({ length: LIMITS.MAX_TAGS + 2 }, (_, index) => `t${index}`);
+    expect(rowsToFilters([{ field: 'tag', value: many }]).tag).toEqual(many.slice(0, LIMITS.MAX_TAGS));
   });
 });
