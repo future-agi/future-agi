@@ -1,4 +1,5 @@
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 import json
 import re
 import traceback
@@ -175,6 +176,13 @@ def _parse_tool_arguments(raw_arguments: object) -> dict[str, Any]:
             "Please resend the complete JSON object."
         )
     return parsed
+
+
+_FALCON_DB_TOOL_MAX_WORKERS = 16
+_FALCON_DB_TOOL_EXECUTOR = ThreadPoolExecutor(
+    max_workers=_FALCON_DB_TOOL_MAX_WORKERS,
+    thread_name_prefix="falcon-db-tool",
+)
 
 
 class AgentLoop:
@@ -2110,8 +2118,7 @@ class AgentLoop:
             # Same masking as a database tool: never return raw exception text.
             return AgentLoop._sanitize_tool_exception(e)
 
-    @database_sync_to_async
-    def _execute_db_tool(self, tool, params):
+    def _run_db_tool_sync(self, tool, params):
         """Execute a tool synchronously (tools use Django ORM)."""
         from accounts.models.user import User
         from ee.falcon_ai.mcp_tools import MCPToolWrapper
@@ -2183,6 +2190,12 @@ class AgentLoop:
     # Preserve the synchronous `.func` accessor for callers that invoke the
     # underlying database-tool body directly inside a synchronous transaction.
     _execute_tool.func = _execute_db_tool.func  # type: ignore[attr-defined]
+
+    _execute_db_tool = database_sync_to_async(
+        _run_db_tool_sync,
+        thread_sensitive=False,
+        executor=_FALCON_DB_TOOL_EXECUTOR,
+    )
 
     @staticmethod
     def _sanitize_tool_exception(exc: Exception) -> ToolResult:
