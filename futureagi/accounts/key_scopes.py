@@ -56,7 +56,7 @@ class _KeyScopePermission(BasePermission):
         key = getattr(request, "org_api_key", None)
         if key is None:
             return True  # Session and JWT callers: unchanged.
-        scope = getattr(key, "scope", SCOPE_FULL)
+        scope = getattr(key, "scope", None) or SCOPE_FULL
         if scope == SCOPE_FULL:
             return True
         return scope in self.scopes and request.method in SAFE_METHODS
@@ -92,7 +92,10 @@ class _OptInKeyScopePermission(_KeyScopePermission):
 
     def has_permission(self, request, view):
         key = getattr(request, "org_api_key", None)
-        return key is not None and getattr(key, "scope", SCOPE_FULL) in self.scopes
+        return (
+            key is not None
+            and (getattr(key, "scope", None) or SCOPE_FULL) in self.scopes
+        )
 
 
 def RequiresOptInKeyScope(scope: str) -> type[BasePermission]:  # noqa: N802 - reads as a permission class
@@ -145,7 +148,7 @@ def refuse_scoped_key_request(request, org_api_key) -> None:
     not declare the scope, on any write, and for a scope this build does not
     know.
     """
-    scope = getattr(org_api_key, "scope", SCOPE_FULL)
+    scope = getattr(org_api_key, "scope", None) or SCOPE_FULL
     if scope == SCOPE_FULL:
         return
     if scope in KEY_SCOPES and request is not None:

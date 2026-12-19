@@ -598,6 +598,7 @@ export const AccountsKeyEnableKeyResponse = zod.object({
 export const accountsKeyGenerateSecretKeyBodyKeyNameMax = 100;
 
 export const accountsKeyGenerateSecretKeyBodyTypeDefault = `user`;
+export const accountsKeyGenerateSecretKeyBodyScopeDefault = `full`;
 
 export const AccountsKeyGenerateSecretKeyBody = zod.object({
   key_name: zod.string().min(1).max(accountsKeyGenerateSecretKeyBodyKeyNameMax),
@@ -611,6 +612,9 @@ export const AccountsKeyGenerateSecretKeyBody = zod.object({
   type: zod
     .enum(["user", "coding_agent", "rl_trainer"])
     .default(accountsKeyGenerateSecretKeyBodyTypeDefault),
+  scope: zod
+    .enum(["full", "observe:read", "evaluations:run"])
+    .default(accountsKeyGenerateSecretKeyBodyScopeDefault),
   simulation_environment_id: zod.guid().optional(),
 });
 
@@ -624,6 +628,7 @@ export const AccountsKeyGenerateSecretKeyResponse = zod.object({
     secret_key: zod.string().min(1),
     masked_secret_key: zod.string().min(1),
     expires_at: zod.iso.datetime({ offset: true }).nullable(),
+    scope: zod.string().min(1).optional(),
   }),
 });
 
@@ -649,6 +654,8 @@ export const AccountsKeyGetSecretKeysResponse = zod.object({
         can_switch: zod.boolean(),
         expires_at: zod.iso.datetime({ offset: true }).nullable(),
         is_expired: zod.boolean(),
+        scope: zod.string().min(1).optional(),
+        retired_at: zod.iso.datetime({ offset: true }).optional(),
       }),
     ),
   }),

@@ -165405,6 +165405,16 @@
                     ],
                     "default": "user"
                 },
+                "scope": {
+                    "title": "Scope",
+                    "type": "string",
+                    "enum": [
+                        "full",
+                        "observe:read",
+                        "evaluations:run"
+                    ],
+                    "default": "full"
+                },
                 "simulation_environment_id": {
                     "title": "Simulation environment id",
                     "type": "string",
@@ -165459,6 +165469,11 @@
                     "type": "string",
                     "format": "date-time",
                     "x-nullable": true
+                },
+                "scope": {
+                    "title": "Scope",
+                    "type": "string",
+                    "minLength": 1
                 }
             }
         },
@@ -165574,6 +165589,17 @@
                 "is_expired": {
                     "title": "Is expired",
                     "type": "boolean"
+                },
+                "scope": {
+                    "title": "Scope",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "retired_at": {
+                    "title": "Retired at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
                 }
             }
         },
