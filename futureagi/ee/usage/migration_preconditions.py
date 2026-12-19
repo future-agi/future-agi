@@ -56,7 +56,7 @@ def dedupe_default_entitlements(connection) -> int:
     """
     with connection.cursor() as cursor:
         cursor.execute(DEDUPE_DEFAULTS_SQL)
-        return max(cursor.rowcount, 0)
+        return max(int(cursor.rowcount), 0)
 
 
 def _applies_unique_defaults(plan) -> bool:
