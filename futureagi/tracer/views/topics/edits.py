@@ -1018,12 +1018,18 @@ class TopicEditsView(TopicsLicenseRequired, APIView):
             .order_by("-at", "-id")[:EDITS_SHOWN]
         )
         # Hidden topics are found again here (Edit topics), each with Show it.
-        hidden = Topic.objects.filter(
-            project=project,
-            lens=lens,
-            status=TopicStatus.HIDDEN,
-            parent__isnull=True,
-        ).order_by("name")[:HIDDEN_SHOWN]
+        # A removed one (a topic a person added) is gone: Undo in its toast
+        # brings it back. Containment keeps rows with no "removed" key.
+        hidden = (
+            Topic.objects.filter(
+                project=project,
+                lens=lens,
+                status=TopicStatus.HIDDEN,
+                parent__isnull=True,
+            )
+            .exclude(origin_ref__contains={"removed": True})
+            .order_by("name")[:HIDDEN_SHOWN]
+        )
         version = current_version(project, lens)
         return self._gm.success_response(
             {

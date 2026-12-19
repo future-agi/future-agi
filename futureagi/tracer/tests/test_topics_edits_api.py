@@ -164,9 +164,18 @@ def test_the_history_names_the_first_topic_list(auth_client, observe_project):
 
 def test_the_history_lists_the_lens_hidden_topics(auth_client, observe_project):
     """A hidden topic is found again under Edit topics, by name, with Show
-    it; a hidden subtopic or another lens's is not listed."""
+    it; a hidden subtopic, another lens's, or a topic a person added and
+    removed is not listed."""
     gifts = Topic.objects.create(
         project=observe_project, lens="want", name="Gift cards", status="hidden"
+    )
+    Topic.objects.create(
+        project=observe_project,
+        lens="want",
+        name="Flaky retry",
+        status=TopicStatus.HIDDEN,
+        origin="user",
+        origin_ref={"removed": True},
     )
     Topic.objects.create(
         project=observe_project, lens="want", name="Refunds", status="active"
