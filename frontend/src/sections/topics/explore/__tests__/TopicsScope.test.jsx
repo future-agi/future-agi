@@ -109,6 +109,8 @@ describe("the Filter pill", () => {
     );
     expect(panel.props.modeMemoryKey).toBe("insights-hub");
     expect(panel.props.valueListWords).toBe(true);
+    // The hub's property picker, as the design draws it.
+    expect(panel.props.designedPicker).toBe(true);
     expect(
       screen.getByRole("button", { name: "Filter · 2 applied" }),
     ).toHaveAttribute("aria-expanded", "true");

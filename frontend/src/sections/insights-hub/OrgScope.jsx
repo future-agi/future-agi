@@ -111,6 +111,7 @@ export default function OrgScope({
             matchCount={matchCount}
             modeMemoryKey="insights-hub"
             valueListWords
+            designedPicker
           />
         </Suspense>
       )}

@@ -372,6 +372,7 @@ export function ScopeFilter({
             matchCount={matchCount}
             modeMemoryKey="insights-hub"
             valueListWords
+            designedPicker
           />
         </Suspense>
       )}

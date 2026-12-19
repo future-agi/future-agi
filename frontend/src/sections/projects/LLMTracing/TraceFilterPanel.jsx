@@ -570,6 +570,54 @@ export function mergeTraceFilterProperties({
   return [...staticProps, ...dynamicExtras, ...fieldExtras];
 }
 
+// The catalog's short names for fields a panel lists by their full name.
+const SYSTEM_NAME_TWINS = {
+  session: "sessionid",
+  user: "userid",
+  tokens: "totaltokens",
+  cost: "totalcost",
+};
+const systemNameKey = (name) => {
+  const text = String(name ?? "").toLowerCase();
+  const key = text.replace(/[^a-z0-9]/g, "");
+  return SYSTEM_NAME_TWINS[key] ?? key;
+};
+const isSystemField = (property) => property.category === "system";
+
+/**
+ * The Insights hub's properties: each system field once, and the trace id
+ * first, named "Trace ID". The catalog names some fields the panel already
+ * has ("Trace Name" twice; "Session", "User", "Tokens" and "Cost" beside
+ * Session ID, User ID, Total Tokens and Total Cost); the panel's own field
+ * (`catalogSearchFallback`) is kept. Observe's panels list them as before.
+ */
+export function designedPickerProperties(properties) {
+  const own = new Set(
+    properties
+      .filter((p) => isSystemField(p) && p.catalogSearchFallback)
+      .map((p) => systemNameKey(p.name)),
+  );
+  const seen = new Set();
+  const kept = properties.filter((property) => {
+    if (!isSystemField(property)) return true;
+    const key = systemNameKey(property.name);
+    if (!key) return true;
+    if (seen.has(key) || (!property.catalogSearchFallback && own.has(key)))
+      return false;
+    seen.add(key);
+    return true;
+  });
+  const traceId = kept.findIndex(
+    (p) => isSystemField(p) && systemNameKey(p.name) === "traceid",
+  );
+  if (traceId < 0) return kept;
+  return [
+    { ...kept[traceId], name: "Trace ID" },
+    ...kept.slice(0, traceId),
+    ...kept.slice(traceId + 1),
+  ];
+}
+
 const propertyMetricType = (property, source) => {
   const apiColType = property?.apiColType;
   const category = property?.category || property?.rawCategory;
@@ -2454,6 +2502,20 @@ const clickOnActivationKey = (event) => {
   event.currentTarget.click();
 };
 
+// An eval row's output chip: "score", "P/F", or the output type itself; the
+// designed picker names a choice eval "CHOICE".
+const outputChipLabel = (outputType, designed = false) => {
+  if (outputType === "SCORE") return "score";
+  if (outputType === "PASS_FAIL") return "P/F";
+  if (designed && /^CHOICES?$/.test(outputType)) return "CHOICE";
+  return outputType;
+};
+
+// A row's kind chip in the designed picker: "System", "Eval", "Annotation",
+// "Attribute", as the rail and the Query tab name them.
+const kindChipLabel = (category) =>
+  `${category.charAt(0).toUpperCase()}${category.slice(1)}`;
+
 // A category sidebar entry's name: its label, then its property count once
 // the count is known ("Evals, 3 properties"), or the count's state while it
 // loads or when it is unavailable (`count` is null then).
@@ -2495,6 +2557,11 @@ export function PropertyPicker({
   // into the search, for keys no list can hold. `fromSearch` turns the typed
   // text into a property, or null when the text names none.
   customProperty,
+  // The Insights hub's picker, as its design draws it: the rail keeps each
+  // category's total while a search narrows the list and shows no number
+  // for an empty category, a row's kind chip reads "System" or "Eval", and
+  // only an eval row carries an output chip. Off: Observe's picker.
+  designed = false,
 }) {
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState("all");
@@ -3125,6 +3192,12 @@ export function PropertyPicker({
     propertyFilter,
     search,
   ]);
+  // The designed rail's totals: the counts read with no search, kept while
+  // a search narrows the list.
+  const [restingCounts, setRestingCounts] = useState(null);
+  useEffect(() => {
+    if (designed && !trimmedSearch) setRestingCounts(counts);
+  }, [designed, trimmedSearch, counts]);
   const visibleProperties = filtered.slice(0, visiblePropertyLimit);
   const hiddenCount = Math.max(filtered.length - visiblePropertyLimit, 0);
   const displayedPropertyCount =
@@ -3482,7 +3555,17 @@ export function PropertyPicker({
   const typedState = rowState("typed");
   // Split by counts only while searching; its rail shows no totals, since
   // the catalog's totals count properties it can't use.
-  const railCounts = splitMode ? {} : counts;
+  const railCounts = splitMode
+    ? {}
+    : designed
+      ? restingCounts ?? counts
+      : counts;
+  // A rail entry's number: a count, or its loading or unavailable mark. The
+  // designed rail shows none for an empty category.
+  const railCountShown = (key) =>
+    railCounts[key] === null ||
+    (Number.isSafeInteger(railCounts[key]) &&
+      !(designed && railCounts[key] === 0));
   // Split by's rail is a list of tabs, as the design draws it; elsewhere each
   // category is a toggle button.
   const railTabs = Boolean(splitMode);
@@ -3719,8 +3802,7 @@ export function PropertyPicker({
                     >
                       {cat.label}
                     </Typography>
-                    {(railCounts[cat.key] === null ||
-                      Number.isSafeInteger(railCounts[cat.key])) && (
+                    {railCountShown(cat.key) && (
                       <Typography
                         aria-label={
                           railCounts[cat.key] === null
@@ -3973,25 +4055,25 @@ export function PropertyPicker({
                         text={name}
                         sx={{ fontSize: 12, flex: 1, maxWidth: 250 }}
                       />
-                      {prop.outputType && !groupRows && (
-                        <Chip
-                          size="small"
-                          variant="outlined"
-                          label={
-                            prop.outputType === "SCORE"
-                              ? "score"
-                              : prop.outputType === "PASS_FAIL"
-                                ? "P/F"
-                                : prop.outputType
-                          }
-                          sx={{ flexShrink: 0 }}
-                        />
-                      )}
+                      {prop.outputType &&
+                        !groupRows &&
+                        (!designed || prop.category === "eval") && (
+                          <Chip
+                            size="small"
+                            variant="outlined"
+                            label={outputChipLabel(prop.outputType, designed)}
+                            sx={{ flexShrink: 0 }}
+                          />
+                        )}
                       {hasCategorySidebar && prop.category && !groupRows && (
                         <Chip
                           size="small"
                           variant="outlined"
-                          label={prop.category}
+                          label={
+                            designed
+                              ? kindChipLabel(prop.category)
+                              : prop.category
+                          }
                           sx={{
                             flexShrink: 0,
                           }}
@@ -5204,6 +5286,7 @@ function FilterRow({
   attributeSource,
   propertyFilter,
   valueListWords = false,
+  designedPicker = false,
   customProperty,
   takenRowGroups = NO_ROW_GROUPS,
 }) {
@@ -5799,6 +5882,7 @@ function FilterRow({
         catalogCategoryCountsExact={catalogCategoryCountsExact}
         catalogQueryProvenance={catalogQueryProvenance}
         propertyFilter={propertyFilter}
+        designed={designedPicker}
       />
 
       {selectedProp?.typeSelectable && (
@@ -5978,6 +6062,10 @@ const TraceFilterPanel = ({
   modeMemoryKey,
   // Value-list operators read "is" / "is one of" by how many values.
   valueListWords = false,
+  // The Insights hub's panel: the property picker as its design draws it
+  // (see PropertyPicker's `designed`), and each system field listed once,
+  // with Trace ID first (designedPickerProperties). Off: Observe's panel.
+  designedPicker = false,
   // Optional `{ label, fromSearch }`; see PropertyPicker. Off unless passed.
   customProperty,
   // A heading where the panel's reach needs saying ("Filter all
@@ -6062,8 +6150,10 @@ const TraceFilterPanel = ({
       filterFields,
       skillTraces,
     });
-    return propertyFilter ? merged.filter(propertyFilter) : merged;
+    const listed = designedPicker ? designedPickerProperties(merged) : merged;
+    return propertyFilter ? listed.filter(propertyFilter) : listed;
   }, [
+    designedPicker,
     dynamicProperties,
     filterFields,
     propertiesOverride,
@@ -7271,6 +7361,7 @@ const TraceFilterPanel = ({
                   projectId={observeId}
                   allowWorkspaceScope={allowWorkspaceScope}
                   valueListWords={valueListWords}
+                  designedPicker={designedPicker}
                   onChange={handleChange}
                   onRemove={handleRemove}
                   source={source}
@@ -7589,6 +7680,7 @@ TraceFilterPanel.propTypes = {
   }),
   modeMemoryKey: PropTypes.string,
   valueListWords: PropTypes.bool,
+  designedPicker: PropTypes.bool,
   customProperty: PropTypes.shape({
     label: PropTypes.string.isRequired,
     fromSearch: PropTypes.func.isRequired,

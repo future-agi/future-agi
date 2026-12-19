@@ -1,11 +1,18 @@
 import React from "react";
 import PropTypes from "prop-types";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen } from "src/utils/test-utils";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "src/utils/test-utils";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import TraceFilterPanel, {
   aiSchemaAccepts,
   buildQueryPropertyEntries,
+  designedPickerProperties,
   queryTokenFieldMap,
 } from "../TraceFilterPanel";
 
@@ -287,6 +294,126 @@ describe("each value's sessions", () => {
     panel(modelChoices(["gpt-5.1", { value: "o3", label: "o3" }]));
     open();
     expect(document.querySelector("[data-filter-value-count]")).toBeNull();
+  });
+});
+
+// The hub's property picker as the design draws it (designedPicker);
+// Observe's panels keep their own picker.
+describe("the designed property picker", () => {
+  const KINDS = [
+    {
+      id: "model",
+      name: "Model",
+      category: "system",
+      type: "string",
+      outputType: "string",
+    },
+    {
+      id: "tone",
+      name: "Tone",
+      category: "eval",
+      type: "string",
+      outputType: "CHOICES",
+    },
+  ];
+  const row = (name) =>
+    screen.getByText(name).closest("[data-filter-property-option]");
+  const exact = (all, system, evals, annotations, attributes) => ({
+    ...idle,
+    categoryCounts: {
+      all,
+      system_metric: system,
+      eval_metric: evals,
+      annotation_metric: annotations,
+      custom_attribute: attributes,
+      custom_column: 0,
+    },
+    categoryCountsExact: true,
+  });
+  const catalogPanel = (props) =>
+    panel({ properties: undefined, source: "traces", tab: "trace", ...props });
+
+  it("names a row's kind as the rail does, with an output chip on evals only", () => {
+    panel({ properties: KINDS, designedPicker: true });
+    fireEvent.click(screen.getByRole("button", { name: "Property" }));
+    expect(within(row("Model")).getByText("System")).toBeVisible();
+    expect(within(row("Model")).queryByText("string")).toBeNull();
+    expect(within(row("Tone")).getByText("Eval")).toBeVisible();
+    expect(within(row("Tone")).getByText("CHOICE")).toBeVisible();
+  });
+
+  it("leaves Observe's chips as they are", () => {
+    panel({ properties: KINDS });
+    fireEvent.click(screen.getByRole("button", { name: "Property" }));
+    expect(within(row("Model")).getByText("system")).toBeVisible();
+    expect(within(row("Model")).getByText("string")).toBeVisible();
+    expect(within(row("Tone")).getByText("CHOICES")).toBeVisible();
+  });
+
+  it("shows no number for an empty category", () => {
+    propertyCatalogMock.mockReturnValue(exact(39, 35, 3, 1, 0));
+    catalogPanel({ designedPicker: true });
+    fireEvent.click(screen.getByRole("button", { name: "Property" }));
+    expect(screen.getByLabelText("All property count")).toHaveTextContent(
+      "39",
+    );
+    expect(screen.getByLabelText("Evals property count")).toHaveTextContent(
+      "3",
+    );
+    expect(screen.queryByLabelText("Attributes property count")).toBeNull();
+  });
+
+  it("keeps each category's total while a search narrows the list", async () => {
+    propertyCatalogMock.mockImplementation((args) =>
+      args?.search ? exact(1, 1, 0, 0, 0) : exact(39, 35, 3, 1, 0),
+    );
+    catalogPanel({ designedPicker: true });
+    fireEvent.click(screen.getByRole("button", { name: "Property" }));
+    fireEvent.change(screen.getByPlaceholderText("Search properties..."), {
+      target: { value: "model" },
+    });
+    await waitFor(() =>
+      expect(
+        propertyCatalogMock.mock.calls.some(([a]) => a?.search === "model"),
+      ).toBe(true),
+    );
+    expect(screen.getByLabelText("All property count")).toHaveTextContent(
+      "39",
+    );
+    expect(screen.getByLabelText("System property count")).toHaveTextContent(
+      "35",
+    );
+  });
+
+  it("lists each system field once, the trace id first", () => {
+    const own = (id, name) => ({
+      id,
+      name,
+      category: "system",
+      catalogSearchFallback: true,
+    });
+    const catalog = (id, name, category = "system") => ({
+      id,
+      name,
+      category,
+    });
+    const listed = designedPickerProperties([
+      own("name", "Trace Name"),
+      catalog("trace_name", "Trace Name"),
+      catalog("session", "Session"),
+      catalog("tokens", "Tokens"),
+      catalog("trace_id", "Trace Id"),
+      catalog("cost", "Cost", "attribute"),
+      own("session_id", "Session ID"),
+      own("total_tokens", "Total Tokens"),
+    ]);
+    expect(listed.map((p) => [p.id, p.name])).toEqual([
+      ["trace_id", "Trace ID"],
+      ["name", "Trace Name"],
+      ["cost", "Cost"],
+      ["session_id", "Session ID"],
+      ["total_tokens", "Total Tokens"],
+    ]);
   });
 });
 
