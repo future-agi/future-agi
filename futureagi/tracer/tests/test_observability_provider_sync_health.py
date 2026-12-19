@@ -739,76 +739,133 @@ def test_credential_change_clears_sync_backoff_on_next_poll(monkeypatch) -> None
     assert provider.poll_state["sync_health"]["next_retry_at"] is None
 
 
-def test_retell_page_cap_window_restart_does_not_increment_sync_failures(
+def test_retell_window_restart_vs_stuck_branches_sync_health(
     monkeypatch,
 ) -> None:
-    provider_id = uuid.uuid4()
-    provider = SimpleNamespace(
-        id=provider_id,
-        provider=ProviderChoices.RETELL,
-        enabled=True,
-        poll_state={},
-        metadata={},
-    )
-    recorded_errors: list[str] = []
-    recorded_successes: list[object] = []
-
+    now = datetime(2026, 12, 19, 12, 0, 0, tzinfo=UTC)
     monkeypatch.setattr(
-        provider_utils,
-        "ObservabilityProvider",
-        SimpleNamespace(
-            objects=SimpleNamespace(get=lambda id: provider),
-            DoesNotExist=provider_utils.ObservabilityProvider.DoesNotExist,
-        ),
+        "tracer.services.collector_ingest.collector_grants_enabled", lambda: True
     )
     monkeypatch.setattr(
         provider_utils, "_is_sync_health_in_backoff", lambda *_a, **_kw: False
     )
+    monkeypatch.setattr(provider_utils, "_write_retell_state", lambda *_a, **_kw: True)
     monkeypatch.setattr(
-        "tracer.services.collector_ingest.collector_grants_enabled", lambda: False
+        provider_utils, "_credential_fingerprint", lambda _p: "fp-retell"
     )
 
-    def _fake_poll_retell(prov, **_kw):
-        state = {
-            "window": {
-                "start": "2026-12-19T10:00:00+00:00",
-                "end": "2026-12-19T11:00:00+00:00",
-                "restarts": 0,
-                "pages_stored": 50,
-                "key": None,
-                "skip": None,
-                "progress": 0,
-                "page_digest": None,
-                "digests": [],
-                "page_counts": {},
-            }
-        }
+    def _run_case(
+        *,
+        bootstrapped: bool,
+        window: dict,
+        fetch_page,
+    ) -> SimpleNamespace:
+        provider_id = uuid.uuid4()
+        retell_state: dict = {"window": window}
+        if bootstrapped:
+            retell_state["bootstrapped"] = True
+        provider = SimpleNamespace(
+            id=provider_id,
+            provider=ProviderChoices.RETELL,
+            enabled=True,
+            last_fetched_at=now - timedelta(hours=2),
+            poll_state={"retell": retell_state},
+            metadata={},
+        )
+
+        def _fake_update_sync_health(_pid, build_health):
+            existing = dict(provider.poll_state.get("sync_health") or {})
+            updated = build_health(existing)
+            provider.poll_state = {**provider.poll_state, "sync_health": updated}
+            return updated
+
         monkeypatch.setattr(
-            provider_utils, "_write_retell_state", lambda *_a, **_kw: True
+            provider_utils,
+            "ObservabilityProvider",
+            SimpleNamespace(
+                objects=SimpleNamespace(get=lambda id: provider),
+                DoesNotExist=provider_utils.ObservabilityProvider.DoesNotExist,
+            ),
         )
-        return provider_utils._restart_window(
-            prov.id, state, cause="page_cap", provider=prov
+        monkeypatch.setattr(
+            provider_utils, "_update_sync_health", _fake_update_sync_health
         )
+        monkeypatch.setattr(
+            ObservabilityService,
+            "fetch_retell_page",
+            staticmethod(fetch_page),
+        )
+        result = provider_utils.fetch_logs_for_provider(
+            provider_id, scheduled=True, start_time=None, end_time=None
+        )
+        assert result is None
+        return provider
 
-    monkeypatch.setattr(provider_utils, "_poll_retell_provider", _fake_poll_retell)
-    monkeypatch.setattr(
-        provider_utils,
-        "_record_provider_sync_error",
-        lambda _p, code: recorded_errors.append(code),
+    # 1. Plain page_cap restart below RETELL_MAX_WINDOW_RESTARTS: routine restart,
+    #    must NOT increment consecutive_failures.
+    plain_window = provider_utils._new_window(
+        now - timedelta(hours=1), now, opened_at_hint=False, narrowed=False
     )
-    monkeypatch.setattr(
-        provider_utils,
-        "_record_provider_sync_success",
-        lambda p: recorded_successes.append(p),
+    plain_window["pages_stored"] = provider_utils.RETELL_MAX_PAGES_PER_WINDOW - 1
+    plain_window["restarts"] = 0
+    plain_provider = _run_case(
+        bootstrapped=True,
+        window=plain_window,
+        fetch_page=lambda *_a, **_kw: SimpleNamespace(
+            listing_id="lst-plain",
+            has_more=True,
+            digest="d-plain",
+            calls=[],
+            indices=[],
+        ),
     )
+    assert plain_provider.poll_state.get("sync_health") is None
 
-    result = provider_utils.fetch_logs_for_provider(
-        provider_id, scheduled=True, start_time=None, end_time=None
+    # 2. Terminal bootstrap_stuck branch: must record sync_failed and increment failures.
+    bootstrap_window = provider_utils._new_window(
+        None, now, opened_at_hint=False, narrowed=False
     )
+    bootstrap_window["restarts"] = provider_utils.RETELL_MAX_WINDOW_RESTARTS - 1
+    bootstrap_window["skip"] = 0
 
-    assert result is None
-    assert recorded_errors == []
-    assert recorded_successes == []
+    def _reject_cursor(*_a, **_kw):
+        raise provider_utils.RetellCursorRejected("cursor_rejected")
+
+    bootstrap_provider = _run_case(
+        bootstrapped=False,
+        window=bootstrap_window,
+        fetch_page=_reject_cursor,
+    )
+    bootstrap_health = bootstrap_provider.poll_state["sync_health"]
+    assert bootstrap_health["status"] == "error"
+    assert bootstrap_health["last_error_code"] == "sync_failed"
+    assert bootstrap_health["consecutive_failures"] == 1
+
+    # 3. Terminal retell_window_stuck branch: must record sync_failed and increment failures.
+    stuck_window = provider_utils._new_window(
+        now - provider_utils.RETELL_MIN_WINDOW,
+        now,
+        opened_at_hint=False,
+        narrowed=True,
+    )
+    stuck_window["pages_stored"] = provider_utils.RETELL_MAX_PAGES_PER_WINDOW - 1
+    stuck_window["restarts"] = provider_utils.RETELL_MAX_WINDOW_RESTARTS - 1
+    stuck_window["skip"] = 0
+    stuck_provider = _run_case(
+        bootstrapped=True,
+        window=stuck_window,
+        fetch_page=lambda *_a, **_kw: SimpleNamespace(
+            listing_id="lst-stuck",
+            has_more=True,
+            digest="d-stuck",
+            calls=[],
+            indices=[],
+        ),
+    )
+    stuck_health = stuck_provider.poll_state["sync_health"]
+    assert stuck_health["status"] == "error"
+    assert stuck_health["last_error_code"] == "sync_failed"
+    assert stuck_health["consecutive_failures"] == 1
 
 
 def test_active_version_switch_clears_sync_backoff_on_next_poll(monkeypatch) -> None:

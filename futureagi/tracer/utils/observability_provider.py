@@ -452,11 +452,45 @@ def _credential_fingerprint(provider) -> str:
         version_updated_at = (
             getattr(version, "updated_at", None) if version is not None else None
         )
-        version_secret_ref = (
-            getattr(version, "secret_ref_id", None) if version is not None else None
-        )
+        version_id = getattr(version, "id", None) if version is not None else None
+        agent_id = getattr(agent, "id", None)
+        credential_rows: list[tuple[str, str, str, str, str]] = []
+        if agent_id is not None or version_id is not None:
+            try:
+                from django.db.models import Q
+
+                from simulate.models.agent_definition import ProviderCredentials
+
+                row_filter = Q()
+                if agent_id is not None:
+                    row_filter |= Q(agent_definition_id=agent_id)
+                if version_id is not None:
+                    row_filter |= Q(agent_version_id=version_id)
+                for row_id, p_type, r_key, r_secret, r_updated in (
+                    ProviderCredentials._base_manager.filter(row_filter, deleted=False)
+                    .order_by("id")
+                    .values_list(
+                        "id", "provider_type", "api_key", "api_secret", "updated_at"
+                    )
+                ):
+                    credential_rows.append(
+                        (
+                            str(row_id),
+                            str(p_type or ""),
+                            str(r_key or ""),
+                            str(r_secret or ""),
+                            (
+                                r_updated.isoformat()
+                                if r_updated is not None
+                                and hasattr(r_updated, "isoformat")
+                                else ""
+                            ),
+                        )
+                    )
+            except Exception:  # noqa: BLE001 - best-effort fingerprint lookup
+                credential_rows = []
         material = {
-            "agent_id": str(getattr(agent, "id", "")),
+            "agent_id": str(agent_id or ""),
             "api_key": getattr(agent, "api_key", None),
             "agent_provider": getattr(agent, "provider", None),
             "deleted": bool(getattr(agent, "deleted", False)),
@@ -465,21 +499,14 @@ def _credential_fingerprint(provider) -> str:
                 if updated_at is not None and hasattr(updated_at, "isoformat")
                 else ""
             ),
-            "active_version_id": (
-                str(getattr(version, "id", "")) if version is not None else ""
-            ),
+            "active_version_id": str(version_id or ""),
             "active_version_updated_at": (
                 version_updated_at.isoformat()
                 if version_updated_at is not None
                 and hasattr(version_updated_at, "isoformat")
                 else ""
             ),
-            "active_version_api_key": (
-                getattr(version, "api_key", None) if version is not None else None
-            ),
-            "active_version_secret_ref_id": (
-                str(version_secret_ref) if version_secret_ref is not None else ""
-            ),
+            "provider_credentials": credential_rows,
             "metadata": getattr(provider, "metadata", None),
         }
     encoded = json.dumps(material, sort_keys=True, default=str).encode("utf-8")
@@ -1261,8 +1288,7 @@ def _complete_bootstrap(provider_id, state, end: datetime) -> bool:
 
 
 def _restart_window(provider_id, state, *, cause, provider=None) -> None:
-    if provider is not None:
-        provider.__dict__["_retell_window_restarted"] = True
+    routine_restart = False
     window = state["window"]
     window["restarts"] += 1
     logger.warning(
@@ -1284,6 +1310,7 @@ def _restart_window(provider_id, state, *, cause, provider=None) -> None:
         if (
             not bootstrap and width > RETELL_MIN_WINDOW
         ):  # paging is not working: halve this window and remember the size for new windows
+            routine_restart = True
             window_start = _parse(window["start"])
             new_end = window_start + width / 2
             window["end"] = new_end.isoformat()
@@ -1300,6 +1327,7 @@ def _restart_window(provider_id, state, *, cause, provider=None) -> None:
         elif (
             window["skip"] is None
         ):  # bootstrap, or ≤ 1 s and still > RETELL_LIST_PAGE_LIMIT calls: last resort, offset paging (D15)
+            routine_restart = True
             window["skip"] = 0
             window["restarts"] = 0
             logger.error("retell_window_offset_mode", provider_id=str(provider_id))
@@ -1329,9 +1357,12 @@ def _restart_window(provider_id, state, *, cause, provider=None) -> None:
             window["skip"] = 0
             window["restarts"] = 0
     else:
+        routine_restart = True
         window["skip"] = (
             0 if window["skip"] is not None else None
         )  # stay in the current mode, from its first page
+    if routine_restart and provider is not None:
+        provider.__dict__["_retell_window_restarted"] = True
     _write_retell_state(provider_id, state)
     return None
 
