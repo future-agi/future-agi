@@ -105,6 +105,8 @@ from model_hub.serializers.contracts import (
     EvalTemplateVersionListResponseSerializer,
     EvalTemplateVersionResponseSerializer,
     EvalTemplateVersionRestoreResponseSerializer,
+    EvaluatorDocumentSerializer,
+    EvaluatorExportResponseSerializer,
     EvalUsageQuerySerializer,
     EvalUsageStatsResponseResultSerializer,
     EvalUsageStatsResponseSerializer,
@@ -3459,6 +3461,20 @@ class EvalTemplateCreateV2View(APIView):
         reject_unknown_fields=True,
     )
     def post(self, request, *args, **kwargs):
+        try:
+            return self.create_from_validated(request, request.validated_data)
+        except Exception as exc:  # noqa: BLE001
+            logger.exception(
+                "eval_template_create_failed",
+                error_type=type(exc).__name__,
+            )
+            return self._gm.bad_request("Evaluation template could not be created")
+
+    def create_from_validated(self, request, data):
+        """Create from fields that already passed the create serializer.
+
+        Evaluator import calls this too, so both share one validation path.
+        """
         import re
 
         from model_hub.types import EvalCreateRequest, EvalCreateResponse
@@ -3470,7 +3486,7 @@ class EvalTemplateCreateV2View(APIView):
         try:
             # 1. Validate request
             try:
-                req = EvalCreateRequest(**request.validated_data)
+                req = EvalCreateRequest(**data)
             except Exception as e:
                 from tfc.utils.errors import format_request_error
 
@@ -3845,6 +3861,240 @@ class EvalTemplateCreateV2View(APIView):
                 error_type=type(exc).__name__,
             )
             return self._gm.bad_request("Evaluation template could not be created")
+
+
+EVALUATOR_DOCUMENT_FORMAT = "futureagi-evaluator/1"
+EVALUATOR_DOCUMENT_KEYS = ("format", "name", "description", "kind", "config")
+# The only config fields an exported evaluator carries, per kind. Ids,
+# organization, workspace, users, keys, credentials, knowledge bases and
+# tools never leave the source workspace.
+EVALUATOR_CONFIG_KEYS = {
+    "llm": (
+        "instructions",
+        "messages",
+        "model",
+        "output_type",
+        "pass_threshold",
+        "choice_scores",
+        "multi_choice",
+        "template_format",
+        "check_internet",
+    ),
+    "code": (
+        "code",
+        "code_language",
+        "output_type",
+        "pass_threshold",
+        "choice_scores",
+    ),
+}
+EVALUATOR_MESSAGE_KEYS = ("role", "content")
+_EXPORT_OUTPUT_TYPES = {
+    "Pass/Fail": "pass_fail",
+    "score": "percentage",
+    "choices": "deterministic",
+}
+_IMPORT_NAME_ATTEMPTS = 50
+
+
+def _export_messages(messages):
+    if not isinstance(messages, list):
+        return []
+    return [
+        {key: message.get(key) for key in EVALUATOR_MESSAGE_KEYS}
+        for message in messages
+        if isinstance(message, dict)
+    ]
+
+
+def _evaluator_document(template, version):
+    """Build the portable evaluator document of a template's pinned version."""
+    snapshot = version.config_snapshot or {}
+    output_type = _EXPORT_OUTPUT_TYPES.get(
+        str(snapshot.get("output") or ""),
+        template.output_type_normalized or "pass_fail",
+    )
+    values = {
+        "instructions": snapshot.get("rule_prompt") or version.criteria or "",
+        "messages": _export_messages(
+            version.prompt_messages or snapshot.get("messages")
+        ),
+        "model": version.model or template.model,
+        "output_type": output_type,
+        "pass_threshold": snapshot.get("pass_threshold", template.pass_threshold),
+        "choice_scores": snapshot.get("choice_scores"),
+        "multi_choice": bool(snapshot.get("multi_choice", False)),
+        "template_format": snapshot.get("template_format") or "mustache",
+        "check_internet": bool(snapshot.get("check_internet", False)),
+        "code": snapshot.get("code") or "",
+        "code_language": snapshot.get("language") or "python",
+    }
+    return {
+        "format": EVALUATOR_DOCUMENT_FORMAT,
+        "name": template.name,
+        "description": template.description or "",
+        "kind": template.eval_type,
+        "config": {
+            key: values[key] for key in EVALUATOR_CONFIG_KEYS[template.eval_type]
+        },
+    }
+
+
+def _evaluator_document_has_variable(config):
+    """The create-v2 rule: some prompt text must reference a {{variable}}."""
+    import re
+
+    texts = [config.get("instructions") or ""]
+    texts += [message.get("content") or "" for message in config.get("messages") or []]
+    return any(
+        isinstance(text, str) and re.search(r"\{\{\s*[^{}]+?\s*\}\}", text)
+        for text in texts
+    )
+
+
+def _evaluator_document_error(document):
+    """Strict shape check of an evaluator document; None when it is valid."""
+    if not isinstance(document, dict):
+        return "The evaluator document must be a JSON object."
+    unknown = sorted(set(document) - set(EVALUATOR_DOCUMENT_KEYS))
+    if unknown:
+        return f"Unknown fields: {', '.join(unknown)}."
+    missing = [key for key in EVALUATOR_DOCUMENT_KEYS if key not in document]
+    if missing:
+        return f"Missing fields: {', '.join(missing)}."
+    if document["format"] != EVALUATOR_DOCUMENT_FORMAT:
+        return f"format must be exactly '{EVALUATOR_DOCUMENT_FORMAT}'."
+    if not isinstance(document["kind"], str) or (
+        document["kind"] not in EVALUATOR_CONFIG_KEYS
+    ):
+        return f"kind must be one of: {', '.join(EVALUATOR_CONFIG_KEYS)}."
+    if not isinstance(document["name"], str):
+        return "name must be a string."
+    if document["description"] is not None and not isinstance(
+        document["description"], str
+    ):
+        return "description must be a string."
+    config = document["config"]
+    if not isinstance(config, dict):
+        return "config must be a JSON object."
+    unknown = sorted(set(config) - set(EVALUATOR_CONFIG_KEYS[document["kind"]]))
+    if unknown:
+        return f"Unknown config fields: {', '.join(unknown)}."
+    messages = config.get("messages")
+    if messages is not None:
+        if not isinstance(messages, list) or not all(
+            isinstance(message, dict) for message in messages
+        ):
+            return "config.messages must be a list of objects."
+        for message in messages:
+            unknown = sorted(set(message) - set(EVALUATOR_MESSAGE_KEYS))
+            if unknown:
+                return f"Unknown message fields: {', '.join(unknown)}."
+    return None
+
+
+def _imported_eval_name(name, organization):
+    """The document name, or the first free '-imported' variant of it."""
+    collision = "An evaluation with this name already exists."
+    if _user_eval_name_error(name, organization) != collision:
+        return name
+    for attempt in range(1, _IMPORT_NAME_ATTEMPTS + 1):
+        suffix = "-imported" if attempt == 1 else f"-imported-{attempt}"
+        candidate = f"{name}{suffix}"
+        if _user_eval_name_error(candidate, organization) != collision:
+            return candidate
+    return name
+
+
+class EvalTemplateExportView(APIView):
+    """
+    GET /model-hub/eval-templates/<id>/export/
+
+    The template's pinned version as a portable evaluator document.
+    """
+
+    _gm = GeneralMethods()
+    permission_classes = [IsAuthenticated]
+
+    @swagger_auto_schema(
+        responses={
+            200: EvaluatorExportResponseSerializer,
+            **MODEL_HUB_ERROR_RESPONSES,
+        }
+    )
+    def get(self, request, template_id, *args, **kwargs):
+        from model_hub.models.evals_metric import EvalTemplateVersion
+
+        try:
+            template = _get_accessible_eval_template_for_request(template_id, request)
+        except EvalTemplate.DoesNotExist:
+            return self._gm.not_found("Eval template not found.")
+
+        if (template.template_type or "single") != "single" or (
+            template.eval_type not in EVALUATOR_CONFIG_KEYS
+        ):
+            return self._gm.bad_request(
+                "Only single LLM and code evaluators can be exported."
+            )
+        version = EvalTemplateVersion.objects.get_default(template)
+        if version is None:
+            return self._gm.bad_request("This evaluator has no published version.")
+        document = _evaluator_document(template, version)
+        if document["kind"] == "llm" and not _evaluator_document_has_variable(
+            document["config"]
+        ):
+            # Create keeps no data injection for such a template, so its
+            # document could not be imported back.
+            return self._gm.bad_request(
+                "Only evaluators whose prompt uses a {{variable}} can be exported."
+            )
+        return self._gm.success_response(document)
+
+
+class EvalTemplateImportView(APIView):
+    """
+    POST /model-hub/eval-templates/import/
+
+    Create a new template and its first version in the caller's workspace
+    from an exported evaluator document, through the create-v2 validation.
+    """
+
+    _gm = GeneralMethods()
+    permission_classes = [IsAuthenticated]
+
+    @validated_request(
+        EvaluatorDocumentSerializer,
+        strict_request_validation=False,
+        responses={
+            200: EvalTemplateCreateResponseSerializer,
+            **MODEL_HUB_ERROR_RESPONSES,
+        },
+    )
+    def post(self, request, *args, **kwargs):
+        document = request.data
+        error = _evaluator_document_error(document)
+        if error:
+            return self._gm.bad_request(error)
+
+        organization = getattr(request, "organization", None) or (
+            request.user.organization
+        )
+        payload = {
+            key: value for key, value in document["config"].items() if value is not None
+        }
+        payload.update(
+            {
+                "name": _imported_eval_name(document["name"].strip(), organization),
+                "description": document["description"] or "",
+                "eval_type": document["kind"],
+            }
+        )
+        serializer = EvalTemplateCreateV2RequestSerializer(data=payload)
+        if not serializer.is_valid():
+            return self._gm.bad_request(serializer.errors)
+        return EvalTemplateCreateV2View().create_from_validated(
+            request, serializer.validated_data
+        )
 
 
 class EvalTemplateDetailView(APIView):
@@ -4933,6 +5183,17 @@ class SetDefaultVersionView(APIView):
             else:
                 # Unset all defaults, then set this one
                 with transaction.atomic():
+                    remote = template.eval_type == "remote"
+                    live_config = None
+                    if remote:
+                        # A remote scorer's credential binding is read and
+                        # applied under one lock (see remote_eval.version_config).
+                        template = (
+                            EvalTemplate.no_workspace_objects.select_for_update().get(
+                                pk=template.pk
+                            )
+                        )
+                        live_config = copy.deepcopy(template.config)
                     _content_before = content_sha256(template)
                     EvalTemplateVersion.objects.filter(
                         eval_template=template, is_default=True
@@ -4944,6 +5205,10 @@ class SetDefaultVersionView(APIView):
                     update_fields = _apply_version_snapshot_to_template(
                         template, version
                     )
+                    if remote:
+                        from model_hub.services.remote_eval import version_config
+
+                        template.config = version_config(live_config, version)
                     template.save(update_fields=update_fields)
                     audit_eval_template_change(
                         request,
@@ -5032,6 +5297,15 @@ class RestoreVersionView(APIView):
             else:
                 # Mirror source, align live row, promote mirror to default — atomic.
                 with transaction.atomic():
+                    remote = template.eval_type == "remote"
+                    live_config = None
+                    if remote:
+                        template = (
+                            EvalTemplate.no_workspace_objects.select_for_update().get(
+                                pk=template.pk
+                            )
+                        )
+                        live_config = copy.deepcopy(template.config)
                     _content_before = content_sha256(template)
                     resolved = resolved_snapshot_values(source_version)
                     new_version = EvalTemplateVersion.objects.create_version(
@@ -5063,6 +5337,12 @@ class RestoreVersionView(APIView):
                     update_fields = _apply_version_snapshot_to_template(
                         template, source_version
                     )
+                    if remote:
+                        from model_hub.services.remote_eval import version_config
+
+                        # The live remote config names the mirror, the version
+                        # that is now active.
+                        template.config = version_config(live_config, new_version)
                     template.save(update_fields=update_fields)
                     audit_eval_template_change(
                         request,
@@ -5287,6 +5567,11 @@ class CompositeEvalCreateView(APIView):
                 if child.template_type == "composite":
                     return self._gm.bad_request(
                         "Composite evals cannot contain other composite evals."
+                    )
+                if child.eval_type == "dag":
+                    return self._gm.bad_request(
+                        "DAG evaluations cannot be used as composite children. "
+                        "Run them separately."
                     )
 
             # Enforce homogeneity — every child must match the axis.
@@ -5694,6 +5979,11 @@ class CompositeEvalDetailView(APIView):
                         if c.template_type == "composite":
                             return self._gm.bad_request(
                                 "Composite evals cannot contain other composite evals."
+                            )
+                        if c.eval_type == "dag":
+                            return self._gm.bad_request(
+                                "DAG evaluations cannot be used as composite children. "
+                                "Run them separately."
                             )
 
                     # Enforce homogeneity against the effective axis
@@ -8181,6 +8471,13 @@ class VersionCompareView(APIView):
         from model_hub.types import VersionCompareResponse, VersionDiff
 
         try:
+            try:
+                template = _get_accessible_eval_template_for_request(
+                    template_id, request
+                )
+            except EvalTemplate.DoesNotExist:
+                return self._gm.not_found("Eval template not found.")
+
             version_a = request.query_params.get("a")
             version_b = request.query_params.get("b")
 
@@ -8191,10 +8488,10 @@ class VersionCompareView(APIView):
 
             try:
                 va = EvalTemplateVersion.objects.get(
-                    eval_template_id=template_id, version_number=int(version_a)
+                    eval_template=template, version_number=int(version_a)
                 )
                 vb = EvalTemplateVersion.objects.get(
-                    eval_template_id=template_id, version_number=int(version_b)
+                    eval_template=template, version_number=int(version_b)
                 )
             except EvalTemplateVersion.DoesNotExist:
                 return self._gm.not_found("One or both versions not found.")
@@ -8226,7 +8523,7 @@ class VersionCompareView(APIView):
             )
 
             response = VersionCompareResponse(
-                template_id=str(template_id),
+                template_id=str(template.id),
                 version_a=va.version_number,
                 version_b=vb.version_number,
                 diffs=[d.model_dump() for d in diffs],

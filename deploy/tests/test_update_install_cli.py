@@ -4809,7 +4809,8 @@ class FullStackProductionTests(unittest.TestCase):
         (self.root / PRODUCTION_OVERLAY).write_text("services: {}\n")
         self.env_file = self.root / PRODUCTION_ENV
         self.env_file.write_text(f"FUTURE_AGI_VERSION={self.OLD}\nFRONTEND_VERSION={self.OLD}\n"
-                                 "PG_PASSWORD=prod-password-value\n")
+                                 "PG_PASSWORD=prod-password-value\n"
+                                 "FI_API_SECRET_PEPPER=operator-test-pepper-0123456789abcdef0123456789\nCODE_EXECUTOR_API_TOKEN=operator-executor-token-0123456789\n")
         self.backup_log = base / "backups.log"
         hook = base / "backup hook.py"
         hook.write_text(f"open({str(self.backup_log)!r}, 'a').write('backup\\n')\n")
@@ -6304,6 +6305,8 @@ class InstallRound4ComposeMatrixTests(unittest.TestCase):
                 elif match and re.search(r"(SECRET|PASSWORD|TOKEN|_KEY)$", match.group(1)):
                     line += f"dummy-{match.group(1).lower()}-0123456789abcdef"
                 lines.append(line)
+            lines.append("FI_API_SECRET_PEPPER=operator-test-pepper-0123456789abcdef0123456789")
+            lines.append("CODE_EXECUTOR_API_TOKEN=operator-executor-token-0123456789")
             (root / PRODUCTION_ENV).write_text("\n".join([*lines, *env_lines]) + "\n", encoding="utf-8")
         else:
             text = (ROOT / ".env.example").read_text(encoding="utf-8")

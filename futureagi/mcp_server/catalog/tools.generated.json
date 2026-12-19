@@ -2372,7 +2372,9 @@
                       "enum": [
                         "llm",
                         "code",
-                        "agent"
+                        "agent",
+                        "dag",
+                        "remote"
                       ]
                     }
                   },
@@ -2383,7 +2385,9 @@
                       "enum": [
                         "llm",
                         "code",
-                        "agent"
+                        "agent",
+                        "dag",
+                        "remote"
                       ]
                     }
                   },
@@ -3800,6 +3804,11 @@
             ],
             "default": "exclude",
             "description": "Controls visibility of marked simulated traces: 'exclude' (default) hides simulated traces from Tracing, 'only' shows only simulated traces (Simulation view), and 'include' returns both."
+          },
+          "topic": {
+            "type": "string",
+            "maxLength": 128,
+            "description": "A topic from Insights \u203a Topics as <lens>:<topic id>: the list shows that topic's newest 10,000 units in its window."
           }
         },
         "additionalProperties": false
@@ -3829,7 +3838,8 @@
             "attribute_keys",
             "allow_sampled",
             "interval",
-            "simulation_filter"
+            "simulation_filter",
+            "topic"
           ],
           "body": []
         }
@@ -4147,6 +4157,11 @@
           "allow_sampled": {
             "type": "boolean",
             "description": "Omit for backward-compatible complete bounded pages, which may label total_rows as a lower bound. Send false to require an exact total, or true to opt in explicitly to lower-bound totals."
+          },
+          "topic": {
+            "type": "string",
+            "maxLength": 128,
+            "description": "A topic from Insights \u203a Topics as <lens>:<topic id>: the list shows that topic's newest 10,000 units in its window."
           }
         },
         "additionalProperties": false
@@ -4173,7 +4188,8 @@
             "cursor",
             "cursor_mode",
             "interval",
-            "allow_sampled"
+            "allow_sampled",
+            "topic"
           ],
           "body": []
         }
@@ -4774,6 +4790,10 @@
                 "type": "null"
               }
             ]
+          },
+          "reuse_existing": {
+            "title": "Reuse existing",
+            "type": "boolean"
           }
         },
         "additionalProperties": false,
@@ -5070,7 +5090,8 @@
             "status",
             "evals_details",
             "evals",
-            "failed_spans"
+            "failed_spans",
+            "reuse_existing"
           ]
         }
       },
@@ -12487,8 +12508,7 @@
             "title": "Reason",
             "type": "string",
             "enum": [
-              "user_canceled",
-              "ttl_exceeded"
+              "user_canceled"
             ],
             "default": "user_canceled"
           }
@@ -19319,6 +19339,21 @@
               }
             ]
           },
+          "max_credits": {
+            "anyOf": [
+              {
+                "title": "Max credits",
+                "description": "Per-run credit limit at list rates. Omitting it uses the workspace maximum if one is configured; a value above the workspace maximum is refused.",
+                "type": "number",
+                "format": "decimal",
+                "maximum": 2147483647.0,
+                "minimum": 0.01
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "idempotency_key": {
             "type": "string",
             "minLength": 1,
@@ -19391,7 +19426,8 @@
             "policy",
             "training_run",
             "round",
-            "checkpoint"
+            "checkpoint",
+            "max_credits"
           ],
           "headers": {
             "idempotency_key": "Idempotency-Key"

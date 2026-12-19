@@ -338,6 +338,11 @@
       "sha256": "d6598c6921e9e4c8ade1dbe318949977778111072431ec10a4345e4d28f3d414"
     },
     {
+      "pattern": "fi-collector/cmd/fi-dead-letter-replay/main_test.go",
+      "reason": "Inspected testing.T fake ClickHouse server fixtures; the DROP TABLE text is a hostile _dead_letter_table value asserted to land in the remainder, never sent to ClickHouse.",
+      "sha256": "4b59e443bc526592c4ab0bfd66888a49ac83e1ca1eed7536532c368d4ee0adf2"
+    },
+    {
       "pattern": "fi-collector/cmd/fi-observed-catalog-backfill/postgres_integration_test.go",
       "reason": "Inspected testing.T disposable PostgreSQL/Kafka fixtures, not a shipping entrypoint.",
       "sha256": "47928121f0401a375b7011d39248ae69798630a6c7a024b077e2d5f4a1ab275d"
@@ -366,6 +371,11 @@
       "pattern": "fi-collector/test/standalone/seed.sql",
       "reason": "Only the standalone development Compose service mounts this seed, as a PostgreSQL init script for the collector's authentication and project lookup. It does not run against ClickHouse or in the root deployment.",
       "sha256": "4f21b03a002642f8baa672ad1a8cfaf365458437d6337453f8ddbb0eac770ca9"
+    },
+    {
+      "pattern": "fi-collector/pkg/auth/allowances_test.go",
+      "reason": "Inspected `routingDatabase(t)` (pgresolver_test.go): the two CREATE TABLE statements run in the disposable per-test PostgreSQL database named by OBS_TEST_PG_DSN, standing in for usage_organizationsubscription and usage_planentitlement; they are never sent to ClickHouse. The database is dropped with FORCE during t.Cleanup.",
+      "sha256": "48d73c94afbefb032d6b5b276936a52de2e07c1da84dbe290ae43156e9fd4351"
     },
     {
       "pattern": "fi-collector/pkg/auth/billingmode_pg_test.go",
@@ -469,8 +479,8 @@
     },
     {
       "pattern": "futureagi/model_hub/utils/SQL_queries.py",
-      "reason": "Inspected PostgreSQL PL/pgSQL function definitions using Django connections, not ClickHouse DDL.",
-      "sha256": "4c13a5fce6b43c3be0c663400c8200b5fd3dd4ca312058e1b84ae6c3a3ec5ef1"
+      "reason": "Inspected old and new blobs: PostgreSQL PL/pgSQL function definitions using Django connections, not ClickHouse DDL. Re-pinned after updating the PostgreSQL SELECT CTEs in get_cells_pass_fail_rates to filter deleted rows/columns/cells and count error and unknown states; both existing PL/pgSQL CREATE FUNCTION definitions are unchanged and no ClickHouse statement was added or removed.",
+      "sha256": "cbcd3a12860d2733c15d1e03f645060899fc9491440745682b583507a391ea26"
     },
     {
       "pattern": "futureagi/tfc/utils/error_codes.py",
@@ -521,6 +531,16 @@
       "pattern": "futureagi/tracer/services/export_destination.py",
       "reason": "Inspected Snowflake warehouse export destination: DROP TABLE, CREATE TABLE, ALTER TABLE and DELETE FROM statements run only against customer-configured Snowflake staging/target tables via the Snowflake SQL API, never against platform ClickHouse or PostgreSQL.",
       "sha256": "6bdb718ff334d039115ae4b3996c2c43ad3872add8d0dce0aae544a398411b48"
+    },
+    {
+      "pattern": "futureagi/accounts/host_events/capture_sql.py",
+      "reason": "Inspected PostgreSQL PL/pgSQL trigger functions and CREATE/DROP TRIGGER statements for the accounts_host_event_outbox; install/uninstall run them only through the Django schema_editor when connection.vendor is postgresql, called from accounts migration 0049 (which carries its own reviewed UPDATE_SAFETY declaration). Never sent to ClickHouse.",
+      "sha256": "3cd66dd7ee3796f075fc44f90f6ac122a6725596243cfbb7152b06230c9aff12"
+    },
+    {
+      "pattern": "futureagi/accounts/lifecycle/capture_sql.py",
+      "reason": "Inspected PostgreSQL PL/pgSQL trigger functions for workspace and organization deletion into accounts_host_event_outbox; installed only through host_events.capture_sql.install_triggers (Django schema_editor, postgresql vendor only) from accounts migration 0049. Never sent to ClickHouse.",
+      "sha256": "f7febded0f4311ab447c372c8008468d28799d8356b6f96c7bd7cd7c646b5575"
     }
   ]
 }

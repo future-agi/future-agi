@@ -1,0 +1,440 @@
+import { paths } from "src/routes/paths";
+import { csvCell } from "../topicsCsv";
+import { defaultMeasureId } from "../measures";
+
+export const PERIODS = [
+  { id: "7", label: "Past 7D" },
+  { id: "14", label: "Past 14D" },
+  { id: "30", label: "Past 30D" },
+  { id: "1", label: "Past 24h" },
+];
+export const BASELINES = [
+  { id: "prev7", label: "Previous 7 days" },
+  { id: "prev30", label: "Previous 30 days" },
+  { id: "none", label: "Off" },
+];
+export const DIAGNOSTICS = [
+  { id: "moved", label: "What moved" },
+  { id: "trends", label: "Trends" },
+  { id: "hurt", label: "Hardest hit" },
+  { id: "evals", label: "Evals vs users" },
+  { id: "fixfirst", label: "Fix first" },
+  { id: "silent", label: "Silent failures" },
+  { id: "spend", label: "Spend" },
+];
+export const DEFAULT_SORT = { id: "sessions", label: "Most sessions" };
+export const LIVE_SORTS = [
+  DEFAULT_SORT,
+  { id: "change", label: "Largest change" },
+  { id: "measure", label: "By measure" },
+  { id: "name", label: "Name A–Z" },
+];
+export function reportWindow(days, end) {
+  const span = Number(PERIODS.find((p) => p.id === days)?.id ?? "7");
+  return {
+    start: new Date(end - span * 86400000).toISOString(),
+    end: new Date(end).toISOString(),
+  };
+}
+export function liveLenses(config) {
+  return (config.lenses ?? [])
+    .filter((l) => l?.id && l.enabled !== false && !l.map_only)
+    .map((l) => ({
+      ...l,
+      label: l.name || l.id,
+      name: l.name || l.id,
+      count: config.topics_per_lens?.[l.id] ?? null,
+    }));
+}
+// Basic reads have evidence of execution failures and telemetry. They
+// cannot report resolution, user sentiment, or conversational signals.
+export const supportedInBasic = (id) =>
+  [
+    "error_share",
+    "cost_per_session",
+    "latency_p50",
+    "latency_p95",
+    "thumbs_down_rate",
+  ].includes(id) ||
+  id?.startsWith("attr:") ||
+  id?.startsWith("eval:");
+export function measureChoices(catalog, fallback, basic = false) {
+  const options = (catalog?.groups ?? []).flatMap((group) => group.items ?? []);
+  if (fallback?.id && !options.some((option) => option.id === fallback.id))
+    return [fallback, ...options];
+  return basic ? options.filter(({ id }) => supportedInBasic(id)) : options;
+}
+export function scopeParams({
+  projectId,
+  lens,
+  range,
+  measure,
+  filters,
+  compare,
+}) {
+  return {
+    project_id: projectId,
+    lens,
+    measure: measure || defaultMeasureId(lens),
+    ...range,
+    filters,
+    compare,
+  };
+}
+export function liveTopicPath(scope, topic, action, example) {
+  const query = new URLSearchParams({
+    source: "live",
+    measure: scope.measure,
+    start: scope.start,
+    end: scope.end,
+    compare: scope.compare,
+  });
+  if (scope.basic) query.set("basic", "1");
+  if (scope.cohort) query.set("cohort", scope.cohort);
+  if (action) query.set("action", action);
+  if (example) query.set("example", example);
+  if (Number.isFinite(topic.goal)) query.set("goal", String(topic.goal));
+  return `${paths.dashboard.insightsHub.topic(scope.project_id, topic.lens || scope.lens, topic.topic_id || topic.id)}?${query}`;
+}
+
+// Whether the way into why a topic moved opens the explanation saved for
+// this window. Only an unfiltered page opens it: with any filter on (a date
+// filter included), a new one is started for the filtered sessions. The
+// page's click and the lead card's words both read this.
+export function opensSavedWhy(topic, filtered) {
+  return Boolean(topic?.why?.explanation_id) && !filtered;
+}
+
+// Join by server identifiers, never by rank. A filtered table can be
+// reordered independently of its highlights, breakdown and daily series.
+export function liveRows(overview, changes, split, basic = false, days = 14) {
+  const cards = new Map((changes?.cards ?? []).map((c) => [c.topic_id, c]));
+  const splitRows = new Map((split?.rows ?? []).map((r) => [r.topic_id, r]));
+  const units = overview?.unit_label?.many ? overview.unit_label : null;
+  // The outcome buckets in the project's words ("Completed", "Returned"),
+  // for the outcome bars drawn from these rows.
+  const outcomeLabels = overview?.outcome_labels ?? null;
+  const filtered = Boolean(overview?.filters_note);
+  return (overview?.topics ?? []).map((topic) => {
+    const card = cards.get(topic.id);
+    const series = card?.series ?? [];
+    // A card's 14 days are the selected measure a day, except on a card that
+    // counts (a new topic, a change in volume, a count on falls short): those
+    // are units a day, and carry the measure only when the server sends it.
+    const counts = card?.value?.unit === "count";
+    const daily = !card
+      ? []
+      : counts
+        ? series
+            .filter((p) => p.measure !== undefined)
+            .map((p) => ({
+              date: p.date,
+              value: p.measure,
+              sessions: p.sessions,
+            }))
+        : series;
+    // A drop, and the hero of any kind, say what fixing the topic means: its
+    // title, its goal and its release on the measure. The other cards'
+    // numbers are not the measure the goal is set on, so their topic's name
+    // leads them.
+    const hero = Boolean(card) && changes?.hero_id === card.id;
+    const aligned =
+      Boolean(card) &&
+      card.value?.unit === overview.measure.unit &&
+      (["regression", "mix_changed"].includes(card.kind) || hero);
+    const day = card?.marker?.at?.slice(0, 10);
+    const cells = new Map(
+      (splitRows.get(topic.id)?.cells ?? []).map((c) => [c.v, c]),
+    );
+    return {
+      ...topic,
+      // Read from the server's live tables, not from a saved report.
+      live: true,
+      basic,
+      outcomes: basic ? null : topic.outcomes,
+      chips: topic.chips ?? [],
+      // What the server's change card says about this topic, if it has one:
+      // the kind of change, its one chip, its action and its explanation.
+      kind: card?.kind ?? null,
+      chip: card?.chip ?? null,
+      action: card?.action ?? null,
+      tooltip: card?.tooltip || null,
+      filteredNote: card?.filtered_note || null,
+      sparkline: (topic.sparkline ?? []).slice(-days),
+      // The server's 14 days whatever the period, so a card's chart spans the
+      // same days with a change card or without one.
+      trend: topic.sparkline ?? [],
+      // What this project counts ("runs", "calls"), its words for the
+      // outcomes, and whether filters narrow the scope.
+      units,
+      outcomeLabels,
+      filtered,
+      daily,
+      marker:
+        day && aligned
+          ? { date: day, label: card.marker.name, release: true }
+          : null,
+      goal: aligned ? card.goal ?? null : null,
+      why: topic.why ?? card?.why ?? null,
+      headline: aligned && card.title ? card.title : topic.name,
+      comparison: overview.compare?.label ?? null,
+      facts: { cost: { per_session: topic.cost?.per_session_usd } },
+      cells: (split?.values ?? []).map(({ v }) => {
+        const cell = cells.get(v);
+        return cell
+          ? {
+              n: cell.sessions,
+              value: cell.too_few ? null : cell.value,
+              tooFew: cell.too_few,
+            }
+          : null;
+      }),
+    };
+  });
+}
+export function rankedHighlights(rows, payload, measureId) {
+  // A silent/basic read has no resolution outcome. Rank by measured errors
+  // affecting users, even when every subject is new on the first pass.
+  if (measureId === "error_share" && rows[0]?.basic) {
+    const count = (t) => Math.round((t.measure?.value ?? 0) * t.sessions);
+    return [...rows]
+      .filter((t) => t.sessions > 0)
+      .sort((a, b) => count(b) - count(a) || b.sessions - a.sessions)
+      .slice(0, 3);
+  }
+  // The server's cards are still loading. Returning no lead keeps the page
+  // from showing a guessed lead that swaps when the cards arrive. A failed
+  // read (null) still falls back to the topics themselves.
+  if (payload === undefined) return null;
+  const cards = [...(payload?.cards ?? [])].sort(
+    (a, b) =>
+      Number(b.id === payload.hero_id) - Number(a.id === payload.hero_id),
+  );
+  const byId = new Map(rows.map((t) => [t.id, t]));
+  const shown = [];
+  for (const card of cards) {
+    const topic = byId.get(card.topic_id);
+    if (topic && topic.sessions > 0) shown.push(topic);
+    byId.delete(card.topic_id);
+    if (shown.length === 3) break;
+  }
+  return shown;
+}
+
+// A change big enough to show as a chip: 5 points or more on a rate, or a
+// tenth or more of the value before on any other measure.
+export function strongChange(reading, unit) {
+  const delta = reading?.delta;
+  if (!Number.isFinite(delta) || Math.abs(delta) < 1e-8) return false;
+  if (unit === "pct") return Math.abs(delta) >= 0.05 - 1e-9;
+  const previous = reading?.previous;
+  if (!Number.isFinite(previous)) return false;
+  return Math.abs(delta) >= 0.1 * Math.abs(previous || 1) - 1e-12;
+}
+
+// A topic that got worse by a change big enough to show. Only these rows keep
+// full-strength colours; every other row is drawn calm.
+export function worsened(reading, measure) {
+  if (measure?.higher_is_better == null) return false;
+  if (!strongChange(reading, measure.unit)) return false;
+  return measure.higher_is_better ? reading.delta < 0 : reading.delta > 0;
+}
+
+// Every chip the server sends, on a topic row or on a change card.
+export const CHIP_LABELS = {
+  sorting: "Sorting",
+  new: "New",
+  got_worse: "Got worse",
+  no_tool: "No tool",
+  silent_failure: "No errors",
+  no_errors: "No errors",
+  expected_handoff: "Handoff expected",
+  costs_most: "Costs the most",
+  concentrated: "Concentrated",
+  grew: "Grew",
+  fewer: "Fewer",
+  worth_a_look: "Worth a look",
+  from_reports: "From Reports",
+  from_review: "From review",
+  from_ask: "From Ask",
+};
+export const CHIP_TIPS = {
+  sorting: "Still sorting past sessions into this topic",
+  new: "First seen this period",
+  got_worse: "Its measure got worse than in the period before",
+  no_tool: "Users ask for it, but the agent has no tool that can do it",
+  silent_failure: "Users struggle here and no error is logged",
+  no_errors: "Users struggle here and no error is logged",
+  expected_handoff: "Handing these to a person is expected",
+  costs_most: "The biggest spend of any topic this period",
+  concentrated: "Most of the problem sits in one group, such as one version",
+  grew: "Came up more often than in the period before",
+  fewer: "Came up less often than in the period before",
+};
+
+// The chips an item shows: known ones, at most two, leaving out any in
+// `hidden` (one that repeats what the item already shows).
+export function shownChips(chips, hidden = []) {
+  return [...new Set(chips ?? [])]
+    .filter((id) => CHIP_LABELS[id] && !hidden.includes(id))
+    .slice(0, 2);
+}
+
+const COMPACT = new Intl.NumberFormat("en-US", {
+  notation: "compact",
+  maximumFractionDigits: 1,
+});
+// "47.9k", "184k", "1.2M": a count short enough for a table column.
+export const compactCount = (value) =>
+  Number.isFinite(value) ? COMPACT.format(value).replace(/K$/, "k") : "–";
+
+const utcToday = () => new Date().toISOString().slice(0, 10);
+
+// The last whole day a new topic was seen on, and the days since it first
+// appeared, for its card's "N sessions on <day>" and daily bars. Today (UTC)
+// is still filling up, so it is left out, unless the topic was first seen
+// today: then `partial` says the count is so far today.
+export function newTopicDays(sparkline, today = utcToday()) {
+  const all = (sparkline ?? []).slice(-14);
+  const whole = all.at(-1)?.date === today ? all.slice(0, -1) : all;
+  const points = whole.some((p) => p.value > 0) ? whole : all;
+  const first = points.findIndex((p) => p.value > 0);
+  const last = points.at(-1) ?? null;
+  return {
+    last,
+    days: first < 0 ? [] : points.slice(first),
+    partial: last?.date === today,
+  };
+}
+
+// The order a split's columns read in: versions oldest to newest ("v2.3"
+// before "v2.4"), every other value as the server sent it, after them. The
+// result is the columns' indexes.
+const VERSION = /^v?\d+(\.\d+)*([-+][\w.]+)?$/i;
+export function splitOrder(labels) {
+  const indexes = (labels ?? []).map((_, i) => i);
+  const versions = indexes.filter((i) => VERSION.test(String(labels[i])));
+  if (versions.length < 2) return indexes;
+  versions.sort((a, b) =>
+    String(labels[a]).localeCompare(String(labels[b]), "en", {
+      numeric: true,
+      sensitivity: "base",
+    }),
+  );
+  return [...versions, ...indexes.filter((i) => !versions.includes(i))];
+}
+
+// How one group of a split compares with its topic overall: better, same or
+// worse, and how strongly (0 to 1, full at 10 points on a rate or a fifth of
+// the value on any other measure). Null when there is nothing to compare or
+// no better direction.
+export function splitTone(value, all, measure) {
+  if (!Number.isFinite(value) || !Number.isFinite(all)) return null;
+  if (measure?.higher_is_better == null) return null;
+  const gap = value - all;
+  const rate = measure.unit === "pct";
+  const size = rate
+    ? Math.abs(gap) / 0.1
+    : Math.abs(gap) / (0.2 * Math.abs(all || 1));
+  if (rate ? Math.abs(gap) < 0.01 - 1e-9 : size < 0.1)
+    return { tone: "same", level: 0 };
+  const better = measure.higher_is_better ? gap > 0 : gap < 0;
+  return { tone: better ? "better" : "worse", level: Math.min(1, size) };
+}
+
+const xy = ([x, y]) => `${Number(x.toFixed(2))},${Number(y.toFixed(2))}`;
+
+// An SVG path through `points` ([x, y] pairs) from index `from` to `to`, as
+// a smooth line that never overshoots a reading (a monotone cubic). The
+// slopes come from every point, so two stretches of one line meet smoothly.
+export function smoothPath(points, from = 0, to = points.length - 1) {
+  if (!points.length || to < from) return "";
+  const n = points.length;
+  const slope = [];
+  for (let i = 0; i < n - 1; i += 1) {
+    const dx = points[i + 1][0] - points[i][0];
+    slope.push(dx ? (points[i + 1][1] - points[i][1]) / dx : 0);
+  }
+  const tangent = points.map((_, i) => {
+    if (i === 0) return slope[0] ?? 0;
+    if (i === n - 1) return slope[n - 2];
+    return slope[i - 1] * slope[i] <= 0 ? 0 : (slope[i - 1] + slope[i]) / 2;
+  });
+  for (let i = 0; i < n - 1; i += 1) {
+    if (!slope[i]) {
+      tangent[i] = 0;
+      tangent[i + 1] = 0;
+    } else {
+      const a = tangent[i] / slope[i];
+      const b = tangent[i + 1] / slope[i];
+      const length = a * a + b * b;
+      if (length > 9) {
+        const scale = 3 / Math.sqrt(length);
+        tangent[i] = scale * a * slope[i];
+        tangent[i + 1] = scale * b * slope[i];
+      }
+    }
+  }
+  let path = `M${xy(points[from])}`;
+  for (let i = from; i < to; i += 1) {
+    const [x0, y0] = points[i];
+    const [x1, y1] = points[i + 1];
+    const third = (x1 - x0) / 3;
+    const start = [x0 + third, y0 + tangent[i] * third];
+    const end = [x1 - third, y1 - tangent[i + 1] * third];
+    path += ` C${xy(start)} ${xy(end)} ${xy(points[i + 1])}`;
+  }
+  return path;
+}
+
+// The text "Copy feature request" puts on the clipboard: the topic, what is
+// missing and how many sessions (or the project's own unit, "runs") asked
+// for it.
+export function featureRequest(topic) {
+  const many = topic.units?.many || "sessions";
+  return [
+    `Feature request: ${topic.name}`,
+    topic.tooltip,
+    Number.isFinite(topic.sessions)
+      ? `${topic.sessions.toLocaleString("en-US")} ${many} in this period.`
+      : null,
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+export function liveCsv(model, rows, scope) {
+  const { measure, splits = [] } = model;
+  const suffix = { pct: " %", usd: " USD", ms: " ms" }[measure.unit] ?? "";
+  const value = (v) =>
+    Number.isFinite(v)
+      ? measure.unit === "pct"
+        ? Math.round(v * 10000) / 100
+        : v
+      : null;
+  const columns = [
+    "Topic",
+    model.unit_label?.many ?? "Sessions",
+    "Share %",
+    measure.label + suffix,
+    "Previous" + suffix,
+    "Change" + (measure.unit === "pct" ? " pp" : suffix),
+    ...splits.map((s) => s + suffix),
+  ];
+  return [
+    [
+      `Live Topics · ${scope.start} – ${scope.end} · ${scope.compare} · ${scope.filters.length} filters`,
+    ],
+    columns,
+    ...rows.map((t) => [
+      t.name,
+      t.sessions,
+      Number.isFinite(t.share) ? Math.round(t.share * 10000) / 100 : null,
+      value(t.measure.value),
+      value(t.measure.previous),
+      value(t.measure.delta),
+      ...t.cells.map((c) => value(c?.value)),
+    ]),
+  ]
+    .map((row) => row.map(csvCell).join(","))
+    .join("\n");
+}

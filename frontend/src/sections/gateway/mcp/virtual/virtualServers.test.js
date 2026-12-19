@@ -148,6 +148,48 @@ describe("virtual server helpers", () => {
     );
   });
 
+  it("persists workspace groups in access.users while keeping direct users, keys, and agents compatible", () => {
+    expect(
+      accessSummary({
+        keys: ["k1"],
+        users: ["group:ws-eng", "group:ws-ops", "user-42"],
+      }),
+    ).toBe("1 key, 2 groups, 1 user");
+
+    const stored = {
+      title: "Engineering bundle",
+      members: ["github"],
+      naming: "prefixed",
+      access: {
+        keys: ["k1"],
+        users: ["user-42", "group:ws-eng"],
+      },
+    };
+    const form = formFromEntry(stored, "eng-bundle");
+    expect(form.groups).toEqual(["ws-eng"]);
+
+    // Adding a second group keeps direct user-42 untouched.
+    const patchAdd = virtualServerPatch(
+      { ...form, groups: ["ws-eng", "ws-ops"] },
+      stored,
+    );
+    expect(patchAdd.virtual_servers["eng-bundle"].access).toEqual({
+      keys: ["k1"],
+      agents: null,
+      users: ["user-42", "group:ws-eng", "group:ws-ops"],
+      default_for_org: null,
+    });
+
+    // Clearing all groups preserves direct user-42.
+    const patchClear = virtualServerPatch({ ...form, groups: [] }, stored);
+    expect(patchClear.virtual_servers["eng-bundle"].access).toEqual({
+      keys: ["k1"],
+      agents: null,
+      users: ["user-42"],
+      default_for_org: null,
+    });
+  });
+
   it("derives and checks slugs the way the API does", () => {
     expect(slugFromTitle("Billing desk (EU)")).toBe("billing-desk-eu");
     expect(slugError("billing-desk", [])).toBe("");

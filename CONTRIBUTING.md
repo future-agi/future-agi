@@ -78,6 +78,11 @@ On `git push`, Husky checks the destination name of each branch you create or up
 
 ### 4. Run tests
 
+The backend's `xmlsec` package builds against the system libxmlsec1 and needs
+`pkg-config` to find it. Install them first: `sudo apt-get install pkg-config
+libxml2-dev libxmlsec1-dev` on Debian or Ubuntu, `brew install pkg-config
+libxmlsec1` on macOS.
+
 ```bash
 # Backend: a host virtualenv, with Postgres, Redis, ClickHouse and MinIO in their own test containers
 cd futureagi && uv sync --frozen && make test

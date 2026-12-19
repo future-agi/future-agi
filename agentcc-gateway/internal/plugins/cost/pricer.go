@@ -2,6 +2,7 @@ package cost
 
 import (
 	"strings"
+	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -34,11 +35,19 @@ func NewPricer(modelDB func() *modeldb.ModelDB, lookup func() models.PriceLookup
 // default does not carry. A model database price filed under the provider's
 // own "<provider>/<model>" entry, where a managed provider's catalog is
 // filed, is recorded as catalog for a managed attempt; any other is modeldb.
+//
+// A price the model database dates is read as of now (CardAt).
 func (p *Pricer) Card(providerID, model, endpointID string, managed bool) (models.PriceCard, models.CostSource, bool) {
+	return p.CardAt(providerID, model, endpointID, managed, modeldb.Now())
+}
+
+// CardAt is Card with the model database's prices in force at at, the
+// request's start when billing.
+func (p *Pricer) CardAt(providerID, model, endpointID string, managed bool, at time.Time) (models.PriceCard, models.CostSource, bool) {
 	if card, ok := p.injected(providerID, model, endpointID); ok && card.Source != models.PriceSourceModelDB {
 		return card, costSourceOf(card.Source), true
 	}
-	prices, ok := p.modelDB().Prices(providerID, model)
+	prices, ok := p.modelDB().PricesAt(providerID, model, at)
 	if !ok {
 		return models.PriceCard{}, models.CostSourceUnpriced, false
 	}

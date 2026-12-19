@@ -72,6 +72,20 @@ def require_known_scenarios(environment: HostedHarnessJob, keys: Iterable[str]) 
         )
 
 
+def archived_keys(environment: HostedHarnessJob, keys: Iterable[str]) -> set[str]:
+    """Which of ``keys`` are archived scenarios in ``environment``."""
+    wanted = {str(one) for one in keys if one}
+    if not wanted:
+        return set()
+    return set(
+        HostedHarnessScenario.no_workspace_objects.filter(
+            job=environment,
+            scenario_key__in=wanted,
+            archived_at__isnull=False,
+        ).values_list("scenario_key", flat=True)
+    )
+
+
 def _rows(environment: HostedHarnessJob) -> QuerySet[HarnessScenarioTags]:
     return HarnessScenarioTags.no_workspace_objects.filter(environment=environment)
 

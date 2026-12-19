@@ -1904,6 +1904,95 @@ def _load_metadata_properties(org_id):
     )
 
 
+def _has_mcp_credential_references(mcp: dict[str, Any]) -> bool:
+    servers = mcp.get("servers")
+    if isinstance(servers, dict) and any(
+        isinstance(server, dict) and isinstance(server.get("credential"), dict)
+        for server in servers.values()
+    ):
+        return True
+    for key in ("managed_tools", "managedTools"):
+        section = mcp.get(key)
+        if isinstance(section, dict):
+            creds = section.get("credentials")
+            if isinstance(creds, dict) and any(
+                isinstance(entry, dict) for entry in creds.values()
+            ):
+                return True
+    return False
+
+
+def _assemble_mcp_credentials(org_id) -> dict[str, dict[str, Any]]:
+    try:
+        uuid.UUID(str(org_id))
+    except (ValueError, TypeError):
+        return {}
+    from agentcc.services import mcp_credentials
+
+    return mcp_credentials.assemble_for_push(org_id)
+
+
+def _mcp_payload(org_id, mcp):
+    """Return org MCP config for push with vault secrets and group members resolved.
+
+    Stored org configs never hold plaintext secrets (any stray ``secret`` field
+    is stripped first) and keep canonical ``group:<workspace_id>`` principals in
+    ``virtual_servers[*].access``. Active shared static credentials from
+    ``mcp_credentials.assemble_for_push`` and active workspace-group member user
+    IDs are attached only on a copy of ``mcp``, leaving ``config.mcp`` untouched.
+    """
+    if not isinstance(mcp, dict):
+        return mcp
+    has_creds = _has_mcp_credential_references(mcp)
+    from agentcc.services.connector_virtual_bundles import (
+        expand_virtual_server_group_access,
+        has_virtual_server_group_principals,
+    )
+
+    has_groups = has_virtual_server_group_principals(mcp)
+    if not has_creds and not has_groups:
+        return mcp
+    result = copy.deepcopy(mcp)
+    if has_creds:
+        servers = result.get("servers")
+        if isinstance(servers, dict):
+            for server in servers.values():
+                if isinstance(server, dict) and isinstance(
+                    server.get("credential"), dict
+                ):
+                    server["credential"].pop("secret", None)
+        managed_creds_maps: list[dict[str, Any]] = []
+        for key in ("managed_tools", "managedTools"):
+            section = result.get(key)
+            if isinstance(section, dict) and isinstance(
+                section.get("credentials"), dict
+            ):
+                creds = section["credentials"]
+                for entry in creds.values():
+                    if isinstance(entry, dict):
+                        entry.pop("secret", None)
+                managed_creds_maps.append(creds)
+
+        from agentcc.services import mcp_credentials
+
+        secrets = _assemble_mcp_credentials(org_id)
+        for server_id, secret in secrets.items():
+            if mcp_credentials.is_managed(server_id):
+                for creds in managed_creds_maps:
+                    entry = creds.get(server_id)
+                    if isinstance(entry, dict) and entry.get("state") == "active":
+                        entry["secret"] = secret
+                        break
+            elif isinstance(servers, dict):
+                server = servers.get(server_id)
+                cred = server.get("credential") if isinstance(server, dict) else None
+                if isinstance(cred, dict) and cred.get("state") == "active":
+                    cred["secret"] = secret
+    if has_groups:
+        result = expand_virtual_server_group_access(org_id, result)
+    return result
+
+
 def _build_payload(org_id, config, *, refuse_collisions=False):
     """Build the config payload for the gateway, assembling providers from credentials.
 
@@ -1937,7 +2026,7 @@ def _build_payload(org_id, config, *, refuse_collisions=False):
         "alerting": _normalize_alerting(config.alerting),
         "privacy": _privacy_payload(org_id, config.privacy),
         "tool_policy": config.tool_policy,
-        "mcp": config.mcp,
+        "mcp": _mcp_payload(org_id, config.mcp),
         "a2a": config.a2a,
         "audit": config.audit,
         "model_database": config.model_database,

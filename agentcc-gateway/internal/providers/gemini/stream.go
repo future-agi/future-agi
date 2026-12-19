@@ -16,6 +16,7 @@ type streamState struct {
 	created           int64
 	toolCallIdx       int    // tracks incrementing index for tool calls across chunks
 	sawToolCall       bool   // any tool call emitted so far in this stream
+	sawPart           bool   // any usable candidate part emitted so far in this stream
 	pendingThoughtSig string // signature seen on a preceding non-call part
 }
 
@@ -60,6 +61,12 @@ func (s *streamState) parseStreamData(data string) (*models.StreamChunk, error) 
 		Created: s.created,
 	}
 
+	if resp.UsageMetadata != nil {
+		chunk.Usage = resp.UsageMetadata.toUsage(resp.terminal())
+	}
+
+	attachMedia(&chunk.Usage, &resp, true)
+
 	if len(resp.Candidates) > 0 {
 		candidate := resp.Candidates[0]
 		delta := models.Delta{}
@@ -72,6 +79,9 @@ func (s *streamState) parseStreamData(data string) (*models.StreamChunk, error) 
 		hasText := false
 		hasReasoning := false
 		for _, part := range candidate.Content.Parts {
+			if part.hasData() {
+				s.sawPart = true
+			}
 			if part.FunctionCall == nil && strings.TrimSpace(part.ThoughtSignature) != "" {
 				s.pendingThoughtSig = part.ThoughtSignature
 			}
@@ -146,22 +156,23 @@ func (s *streamState) parseStreamData(data string) (*models.StreamChunk, error) 
 			// a tool-calling turn closes as "stop" and the caller discards the
 			// call (breaking multi-turn agents).
 			hasToolCall := s.sawToolCall || len(delta.ToolCalls) > 0
-			reason := mapGeminiFinishReasonWithToolCalls(candidate.FinishReason, hasToolCall)
+			rawReason := candidate.FinishReason
+			reason := mapGeminiFinishReasonWithToolCalls(rawReason, hasToolCall)
 			sc.FinishReason = &reason
+			sc.NativeFinishReason = &rawReason
+			emptyCandidate := !s.sawPart && hasZeroOutputTokens(chunk.Usage)
+			logCandidateFinish(s.model, rawReason, reason, emptyCandidate, true)
 		}
 
 		chunk.Choices = []models.StreamChoice{sc}
 	} else if resp.promptBlocked() {
+		rawReason := resp.PromptFeedback.BlockReason
+		logPromptBlocked(s.model, rawReason, true)
 		// The blocked prompt's only frame finishes the stream, so its usage
 		// is metered and the stream closes as a finished, empty answer.
 		reason := promptBlockedFinish
-		chunk.Choices = []models.StreamChoice{{Index: 0, FinishReason: &reason}}
+		chunk.Choices = []models.StreamChoice{{Index: 0, FinishReason: &reason, NativeFinishReason: &rawReason}}
 	}
 
-	if resp.UsageMetadata != nil {
-		chunk.Usage = resp.UsageMetadata.toUsage(resp.terminal())
-	}
-
-	attachMedia(&chunk.Usage, &resp, true)
 	return chunk, nil
 }

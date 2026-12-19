@@ -20,6 +20,12 @@ const TryOutFeatures = React.lazy(
 );
 const _GetStartedDemoVideo = React.lazy(() => import("./GetStartedDemoVideo"));
 
+const STEPS_WITH_MODEL_ROUTES = [
+  "addKeys",
+  "createFirstDataset",
+  "createFirstEvaluation",
+  "RunFirstExperiment",
+];
 const ORG_NOT_READY_TIMEOUT_MS = 10_000;
 const RETRYABLE_CLIENT_STATUSES = [401, 408, 429];
 
@@ -30,7 +36,11 @@ const shouldRetrySetupStatus = (failureCount, err) =>
     RETRYABLE_CLIENT_STATUSES.includes(err.statusCode));
 
 const getSetupStatusErrorDetail = (err, isOrgNotReady) => {
-  if (isOrgNotReady || err?.transportCode === "ERR_NETWORK" || !err?.statusCode) {
+  if (
+    isOrgNotReady ||
+    err?.transportCode === "ERR_NETWORK" ||
+    !err?.statusCode
+  ) {
     return "Check your connection, then try again.";
   }
   if (
@@ -144,7 +154,8 @@ const GetStartedView = () => {
   ]);
 
   useEffect(() => {
-    if (hasOrganization || !orgNotReady || orgNotReadyReportedRef.current) return;
+    if (hasOrganization || !orgNotReady || orgNotReadyReportedRef.current)
+      return;
     orgNotReadyReportedRef.current = true;
     hadErrorCardRef.current = true;
     trackPostHogEvent("get_started_setup_status_failed", {
@@ -191,7 +202,12 @@ const GetStartedView = () => {
   // checks (waiting if a stale cached value is still being refreshed). Later
   // refetches, such as returning to the tab, keep the step the user chose.
   useEffect(() => {
-    if (!data || isFetching || isStale || openedStepScopeRef.current === scopeKey) {
+    if (
+      !data ||
+      isFetching ||
+      isStale ||
+      openedStepScopeRef.current === scopeKey
+    ) {
       return;
     }
     openedStepScopeRef.current = scopeKey;
@@ -257,7 +273,12 @@ const GetStartedView = () => {
           setCurrentLabel={setCurrentLabel}
         />
         <Suspense>
-          <TryOutFeatures />
+          <TryOutFeatures
+            showModelRoutes={
+              !STEPS_WITH_MODEL_ROUTES.includes(currentLabel.tab)
+            }
+            onAddProviderKey={() => setQueryParamState({ tab: "addKeys" })}
+          />
         </Suspense>
       </ShowComponent>
       {/* <Suspense>

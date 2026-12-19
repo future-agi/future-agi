@@ -56,7 +56,7 @@ from drf_yasg.utils import swagger_auto_schema
 from rest_framework import serializers, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.generics import CreateAPIView
-from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
+from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -247,6 +247,7 @@ from model_hub.services.bounded_dataset_read import (
     assert_bounded_page,
     assert_bounded_projection,
 )
+from model_hub.services.dataset_quick_tests import without_quick_tests
 from model_hub.services.dataset_table_snapshot import (
     DATASET_TABLE_EXACT_MAX_COLUMNS,
     DatasetTableCursorError,
@@ -307,6 +308,7 @@ from model_hub.utils.eval_list import (
     ERRORED_EVAL_COLUMN_STATUSES,
     get_errored_eval_cell_counts,
     grid_eval_column_status,
+    instance_description_from_config,
 )
 from model_hub.utils.eval_reasons import (
     MIN_ROWS_FOR_CRITICAL_ISSUES,
@@ -364,6 +366,7 @@ from tfc.utils.base_viewset import (
     limit_to_readable_workspace,
     no_workspace_q,
 )
+from tfc.utils.drf_hardening import SafeJSONParser as JSONParser
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.functions import (
     calculate_column_average,
@@ -447,6 +450,26 @@ def _cached_comparison_matches_selection(
         and [str(ds_id) for ds_id in stored_ids] == requested_ids
         and metadata.get("base_column_name") == base_column_name
     )
+
+
+def _with_legacy_sdk_aliases(item):
+    """Add the camelCase keys read by already released SDKs."""
+    aliased = {**item, "datasetId": item["dataset_id"]}
+    if "model_type" in item:
+        aliased["modelType"] = item["model_type"]
+    return aliased
+
+
+def _dataset_list_extras(dataset):
+    """The additive list fields: the task-suite environment and the kind."""
+    config = dataset.dataset_config
+    metadata = dataset.metadata
+    environment = config.get("environment") if isinstance(config, dict) else None
+    kind = metadata.get("kind") if isinstance(metadata, dict) else None
+    return {
+        "environment": environment if isinstance(environment, dict) else None,
+        "kind": kind if isinstance(kind, str) and kind else "rows",
+    }
 
 
 def _request_dataset_queryset(request):
@@ -1017,26 +1040,17 @@ def _prepare_compare_dataset_impl(
 
                 last_index_processed = index
 
-        leftover_compare_json = None
-        if last_index_processed and last_index_processed != index:
-            leftover_compare_json = {
-                "column_config": column_config,
-                "table": table[last_index_processed:],
+        leftover = table[last_index_processed or 0 :]
+        leftover_compare_json = {
+            "column_config": column_config,
+            "table": leftover,
+        }
+        rowid_in_file.update(
+            {
+                str(table["row_id"]): f"page_{index // 10 + 1}"
+                for table in leftover_compare_json["table"]
             }
-            rowid_in_file.update(
-                {
-                    str(table["row_id"]): f"page_{index // 10 + 1}"
-                    for table in leftover_compare_json["table"]
-                }
-            )
-        else:
-            leftover_compare_json = {"column_config": column_config, "table": table}
-            rowid_in_file.update(
-                {
-                    str(table["row_id"]): f"page_{index // 10 + 1}"
-                    for table in leftover_compare_json["table"]
-                }
-            )
+        )
 
         if leftover_compare_json:
             upload_compare_json_to_s3(
@@ -2409,7 +2423,16 @@ class GetDatasetTableView(APIView):
     permission_classes = [IsAuthenticated]
     # parser_classes = (MultiPartParser, FormParser, JSONParser)
 
-    def _apply_filters(self, all_cells, rows, filters, error_messages, columns_map):
+    def _apply_filters(
+        self,
+        all_cells,
+        rows,
+        filters,
+        error_messages,
+        columns_map,
+        *,
+        strict: bool = False,
+    ):
         # Apply filters if any
         for filter_item in filters:
             try:
@@ -2417,7 +2440,12 @@ class GetDatasetTableView(APIView):
                 filter_config = filter_item.get("filter_config") or {}
 
                 if not column_id or not filter_config:
+                    if strict:
+                        raise ValueError("Invalid filter item.")
                     continue
+
+                if strict and str(column_id) not in columns_map:
+                    raise ValueError(f"Unknown filter column: {column_id}")
 
                 filter_type = filter_config.get("filter_type")
                 filter_op = filter_config.get("filter_op")
@@ -2584,6 +2612,8 @@ class GetDatasetTableView(APIView):
                                 datetime.strptime(filter_value, "%Y-%m-%d %H:%M:%S")
                             ]
                         except Exception:
+                            if strict:
+                                raise
                             pass  # Silently skip invalid format
 
                     elif isinstance(filter_value, list):
@@ -2594,6 +2624,8 @@ class GetDatasetTableView(APIView):
                                         datetime.strptime(date_str, "%Y-%m-%d %H:%M:%S")
                                     )
                                 except Exception:
+                                    if strict:
+                                        raise
                                     continue  # Silently skip invalid format or type
 
                     # No valid datetime to filter on
@@ -2605,6 +2637,8 @@ class GetDatasetTableView(APIView):
                         "greater_than_or_equal",
                         "less_than_or_equal",
                     ]:
+                        if strict:
+                            raise ValueError("Invalid datetime filter value.")
                         return rows  # skip filtering
 
                     # Determine filter kwargs
@@ -2613,6 +2647,8 @@ class GetDatasetTableView(APIView):
                         end = valid_dates[1] if len(valid_dates) > 1 else None
 
                         if start is None and end is None:
+                            if strict:
+                                raise ValueError("Invalid datetime filter range.")
                             return rows  # nothing to filter
 
                         elif start is None:
@@ -2643,6 +2679,13 @@ class GetDatasetTableView(APIView):
                                 cells = cells.filter(~Q(**filter_kwargs), deleted=False)
                             else:
                                 cells = cells.filter(**filter_kwargs, deleted=False)
+                        elif strict:
+                            raise ValueError(
+                                f"Invalid datetime filter operation: {filter_op}"
+                            )
+
+                elif strict:
+                    raise ValueError(f"Unsupported filter type: {filter_type}")
 
                 # Filter the rows based on matching cell row IDs
                 rows = rows.filter(
@@ -2651,6 +2694,8 @@ class GetDatasetTableView(APIView):
                 # return
 
             except Exception as e:
+                if strict:
+                    raise
                 logger.exception(f"error in filter : {e}")
         return rows
 
@@ -3751,6 +3796,7 @@ class GetDatasetTableView(APIView):
                 "synthetic_dataset": (
                     True if dataset.synthetic_dataset_config else False
                 ),
+                "failure_reason": dataset.failure_reason or None,
                 "is_processing_data": is_processing_data,
             }
             if not snapshot_bound:
@@ -4893,18 +4939,22 @@ class GetDatasetsNamesView(APIView):
 
             # Format response
             datasets.extend(
-                {
-                    "dataset_id": str(dataset.id),
-                    "name": dataset.name,
-                    "model_type": dataset.model_type,
-                    "row_count": dataset.row_count,
-                }
+                _with_legacy_sdk_aliases(
+                    {
+                        "dataset_id": str(dataset.id),
+                        "name": dataset.name,
+                        "model_type": dataset.model_type,
+                        "row_count": dataset.row_count,
+                        **_dataset_list_extras(dataset),
+                    }
+                )
                 for dataset in annotated_datasets
             )
 
             if include_experiments:
-                experiments = ExperimentsTable.objects.filter(
-                    dataset__in=queryset, deleted=False
+                # A quick test's hidden host is in no list, this picker included.
+                experiments = without_quick_tests(
+                    ExperimentsTable.objects.filter(dataset__in=queryset, deleted=False)
                 ).prefetch_related(
                     Prefetch(
                         "experiments_datasets",
@@ -4926,7 +4976,9 @@ class GetDatasetsNamesView(APIView):
                         unique_datasets.append(dataset)
 
                 datasets.extend(
-                    {"dataset_id": str(dataset.id), "name": dataset.name}
+                    _with_legacy_sdk_aliases(
+                        {"dataset_id": str(dataset.id), "name": dataset.name}
+                    )
                     for dataset in unique_datasets
                 )
 
@@ -8537,6 +8589,8 @@ class GetEvalsListView(APIView):
                 deleted=False,
                 visible_ui=True,
             )
+            # Decision trees run through their own routes, not dataset columns.
+            .exclude(eval_type="dag")
             # Prefetch the relations get_created_by_name() walks so it reads
             # from memory instead of issuing a query per template (N+1 on
             # model_hub_evaluator, model_hub_eval_template_version and
@@ -8623,7 +8677,7 @@ class GetEvalsListView(APIView):
     ):
         eval_templates = EvalTemplate.objects.filter(
             organization=organization, deleted=False, visible_ui=True
-        )
+        ).exclude(eval_type="dag")
         if search_text:
             from model_hub.utils.eval_list import normalize_search_for_name
 
@@ -8980,8 +9034,6 @@ class GetEvalStructureView(APIView):
         final_mapping = {}
         for key in template.config.get("required_keys", []):
             final_mapping[key] = eval.config.get("mapping", {}).get(key, "")
-
-        from model_hub.utils.eval_list import instance_description_from_config
 
         eval_data = {
             "id": str(eval.id),
@@ -13594,6 +13646,7 @@ class FeedbackViewSet(viewsets.ModelViewSet):
                     return self._gm.bad_request(get_error_message("ROW_ID_MISSING"))
 
                 # Prepare data for batch processing
+                actor_id = getattr(request.user, "id", None)
                 evaluation_data = {
                     "metric_ids": [user_eval_metric_id],
                     "row_ids": [row_id],
@@ -13605,6 +13658,8 @@ class FeedbackViewSet(viewsets.ModelViewSet):
                     "column": eval_column.id,
                     "feedback_id": feedback.id,
                 }
+                if actor_id is not None:
+                    evaluation_data["actor_user_id"] = str(actor_id)
 
                 # Run all evaluations in a single async task
                 run_evaluation_task.apply_async(args=(evaluation_data,))
@@ -13888,7 +13943,13 @@ class SingleRowEvaluationView(APIView):
                     return self._gm.not_found("Row not found")
 
             # Prepare data for batch processing
-            evaluation_data = {"metric_ids": user_eval_metric_ids, "row_ids": row_ids}
+            evaluation_data: dict[str, Any] = {
+                "metric_ids": user_eval_metric_ids,
+                "row_ids": row_ids,
+            }
+            actor_id = getattr(request.user, "id", None)
+            if actor_id is not None:
+                evaluation_data["actor_user_id"] = str(actor_id)
 
             Cell.objects.filter(
                 dataset=dataset,
@@ -14121,6 +14182,11 @@ def run_evaluation_task(evaluation_data):
                     # Resolve execution version and metadata together, but never
                     # share a mutable runner between concurrent rows.
                     runner_args = dict(args)
+                    actor_user_id = evaluation_data.get("actor_user_id")
+                    if actor_user_id is None and metric is not None:
+                        actor_user_id = getattr(metric, "user_id", None)
+                    if actor_user_id is not None:
+                        runner_args["actor_user_id"] = str(actor_user_id)
                     if not runner_args.get("source"):
                         runner_args["source"] = "dataset_evaluation"
                     if not runner_args.get("source_id"):
@@ -15697,26 +15763,17 @@ class CompareDatasetsView(APIView):
 
                     last_index_processed = index
 
-            leftover_compare_json = None
-            if last_index_processed and last_index_processed != index:
-                leftover_compare_json = {
-                    "column_config": column_config,
-                    "table": table[last_index_processed:],
+            leftover = table[last_index_processed or 0 :]
+            leftover_compare_json = {
+                "column_config": column_config,
+                "table": leftover,
+            }
+            rowid_in_file.update(
+                {
+                    str(table["row_id"]): f"page_{index // 10 + 1}"
+                    for table in leftover_compare_json["table"]
                 }
-                rowid_in_file.update(
-                    {
-                        str(table["row_id"]): f"page_{index // 10 + 1}"
-                        for table in leftover_compare_json["table"]
-                    }
-                )
-            else:
-                leftover_compare_json = {"column_config": column_config, "table": table}
-                rowid_in_file.update(
-                    {
-                        str(table["row_id"]): f"page_{index // 10 + 1}"
-                        for table in leftover_compare_json["table"]
-                    }
-                )
+            )
 
             if leftover_compare_json:
                 upload_compare_json_to_s3(
@@ -17147,8 +17204,6 @@ class GetCompareEvalsListView(APIView):
         column_map = dict(column_ids)
 
         # Build response with unique eval names
-        from model_hub.utils.eval_list import instance_description_from_config
-
         run_evals = []
         seen_names = set()
         for eval in user_evals_list:
@@ -18950,3 +19005,88 @@ class KnowledgeBaseRetryIndexingView(APIView):
 
 
 ExistingKnowledgeBaseView.post._read_query_post = True
+
+from django.db.models import Max  # noqa: E402
+
+from model_hub.serializers.develop_dataset_contracts import (  # noqa: E402
+    UserEvalStatusResponseSerializer,
+)
+
+
+class UserEvalStatusView(APIView):
+    _gm = GeneralMethods()
+    permission_classes = [IsAuthenticated]
+
+    @validated_request(
+        responses={
+            200: UserEvalStatusResponseSerializer,
+            **MODEL_HUB_ERROR_RESPONSES,
+        },
+    )
+    def get(self, request, dataset_id, user_eval_id, *args, **kwargs):
+        dataset = _request_dataset_queryset(request).filter(id=dataset_id).first()
+        if not dataset:
+            return self._gm.not_found("Dataset not found")
+
+        eval_metric = (
+            _request_user_eval_metric_queryset(request, dataset.id)
+            .filter(id=user_eval_id)
+            .first()
+        )
+        if not eval_metric:
+            return self._gm.not_found("Eval not found")
+
+        eval_column_ids = list(
+            Column.no_workspace_objects.filter(
+                dataset=dataset,
+                source=SourceChoices.EVALUATION.value,
+                source_id=str(eval_metric.id),
+                deleted=False,
+            ).values_list("id", flat=True)
+        )
+
+        # The runner changes the eval's status with .update() and
+        # save(update_fields=["status"]), which do not move its updated_at, so
+        # the newest result cell change counts too.
+        last_cell_update = None
+        cells = {
+            "total": 0,
+            CellStatus.PASS.value: 0,
+            CellStatus.ERROR.value: 0,
+            CellStatus.RUNNING.value: 0,
+        }
+        if eval_column_ids:
+            cell_counts = Cell.no_workspace_objects.filter(
+                Q(dataset=dataset) | Q(dataset__isnull=True),
+                column_id__in=eval_column_ids,
+                column__dataset=dataset,
+                column__deleted=False,
+                row__dataset=dataset,
+                row__deleted=False,
+                deleted=False,
+            ).aggregate(
+                total=Count("id"),
+                pass_count=Count("id", filter=Q(status=CellStatus.PASS.value)),
+                error_count=Count("id", filter=Q(status=CellStatus.ERROR.value)),
+                running_count=Count("id", filter=Q(status=CellStatus.RUNNING.value)),
+                last_cell_update=Max("updated_at"),
+            )
+            last_cell_update = cell_counts["last_cell_update"]
+            cells = {
+                "total": cell_counts["total"] or 0,
+                CellStatus.PASS.value: cell_counts["pass_count"] or 0,
+                CellStatus.ERROR.value: cell_counts["error_count"] or 0,
+                CellStatus.RUNNING.value: cell_counts["running_count"] or 0,
+            }
+
+        updated_at = max(
+            (t for t in (eval_metric.updated_at, last_cell_update) if t),
+            default=None,
+        )
+        return self._gm.success_response(
+            {
+                "status": eval_metric.status,
+                "cells": cells,
+                "updated_at": updated_at.isoformat() if updated_at else None,
+            }
+        )
