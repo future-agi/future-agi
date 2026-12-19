@@ -597,17 +597,24 @@ def _log_event(logs, entry) -> list:
     return [*(logs or []), entry][-LOG_KEEP:]
 
 
-def disable_for_topics(project, topic_ids, reason: str) -> int:
+def disable_for_topics(
+    project, topic_ids, reason: str, *, skip_muted: bool = False
+) -> int:
     """Mutes the alerts of hidden or merged topics, each with a log entry
-    naming why. Offered to the hide and merge edits."""
+    naming why. Offered to the hide and merge edits, which pass
+    ``skip_muted``: an alert a person muted keeps no topic event, so showing
+    the topic again leaves it muted."""
     ids = [str(t) for t in topic_ids or [] if t]
     if not ids:
         return 0
     now = timezone.now().isoformat()
     count = 0
-    for monitor in UserAlertMonitor.no_workspace_objects.filter(
+    monitors = UserAlertMonitor.no_workspace_objects.filter(
         project=project, metric_type__in=TOPIC_METRIC_TYPES, metric__in=ids
-    ):
+    )
+    if skip_muted:
+        monitors = monitors.filter(is_mute=False)
+    for monitor in monitors:
         UserAlertMonitor.no_workspace_objects.filter(id=monitor.id).update(
             is_mute=True, logs=_log_event(monitor.logs, {"event": reason, "at": now})
         )

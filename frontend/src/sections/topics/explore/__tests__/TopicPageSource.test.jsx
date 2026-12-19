@@ -11,6 +11,7 @@ import { palette } from "src/theme/palette";
 const h = vi.hoisted(() => ({
   live: true,
   config: { isLoading: false, isError: false, data: null },
+  prefetch: vi.fn(),
 }));
 
 vi.mock("../../topicsLiveFlag", () => ({
@@ -23,6 +24,10 @@ vi.mock("../api/configApi", async (importOriginal) => ({
 }));
 vi.mock("../topic/LiveTopicDetail", () => ({
   default: () => <div>live topic page</div>,
+}));
+vi.mock("../api/topicApi", async (importOriginal) => ({
+  ...(await importOriginal()),
+  prefetchTopicDetail: (...args) => h.prefetch(...args),
 }));
 vi.mock("../topicsApi", () => ({
   useTopicSources: () => ({ sources: {} }),
@@ -88,6 +93,7 @@ const settings = (status, projectId = "p1") => ({
 beforeEach(() => {
   h.live = true;
   h.config = settings("live");
+  h.prefetch.mockReset();
 });
 
 describe("a topic's address", () => {
@@ -130,6 +136,27 @@ describe("a topic's address", () => {
     open();
     expect(screen.getByLabelText("Loading topic")).toBeInTheDocument();
     expect(screen.queryByText("report topic page")).toBeNull();
+  });
+
+  it("starts the topic's read while the settings still load", () => {
+    h.config = { isLoading: true, isError: false, data: undefined };
+    const start = "2026-12-12T00:00:00.000Z";
+    const end = "2026-12-19T00:00:00.000Z";
+    open(`?start=${start}&end=${end}&measure=resolution_rate`);
+    expect(screen.getByLabelText("Loading topic")).toBeInTheDocument();
+    expect(h.prefetch).toHaveBeenCalledWith(undefined, "p1", TOPIC, {
+      start,
+      end,
+      measure: "resolution_rate",
+      compare: "prev7",
+    });
+  });
+
+  it("starts no read for a link without its whole scope, or with filters", () => {
+    h.config = { isLoading: true, isError: false, data: undefined };
+    open("?measure=resolution_rate");
+    open("?start=a&end=b&measure=resolution_rate&cohort=c1");
+    expect(h.prefetch).not.toHaveBeenCalled();
   });
 
   it("opens the live page for source=live without reading the settings", async () => {

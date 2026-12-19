@@ -1,5 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { FOLLOW_MAX_MS, SETTLE_MS, followIntoView } from "../followIntoView";
+import {
+  FOLLOW_MAX_MS,
+  POLL_MS,
+  SETTLE_MS,
+  followIntoView,
+} from "../followIntoView";
 
 // "Did your evals notice?" opened from Explore: the card is scrolled into
 // view and kept there while the sections above it still load, then its
@@ -48,6 +53,31 @@ describe("followIntoView", () => {
     expect(observers[0].disconnect).toHaveBeenCalled();
     observers[0].grow();
     expect(target.scrollIntoView).toHaveBeenCalledTimes(2);
+  });
+
+  it("brings the card back when a section above pushes it, though the page keeps its size", () => {
+    // The app scrolls in its own frame: no resize, only the card moves.
+    let top = 0;
+    const target = {
+      scrollIntoView: vi.fn(() => {
+        top = 0;
+      }),
+      getBoundingClientRect: () => ({ top }),
+    };
+    const settled = vi.fn();
+    followIntoView(target, settled);
+    expect(target.scrollIntoView).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(SETTLE_MS - 200);
+    // The map above loads and pushes the card 600px down.
+    top = 600;
+    vi.advanceTimersByTime(POLL_MS);
+    expect(target.scrollIntoView).toHaveBeenCalledTimes(2);
+    expect(top).toBe(0);
+    // Moved, so it waits a whole settle again before the outline starts.
+    vi.advanceTimersByTime(SETTLE_MS - POLL_MS);
+    expect(settled).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(POLL_MS * 2);
+    expect(settled).toHaveBeenCalledTimes(1);
   });
 
   it("lets a person who scrolls take over", () => {
