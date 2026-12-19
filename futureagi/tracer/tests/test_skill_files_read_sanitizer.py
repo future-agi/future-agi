@@ -369,7 +369,7 @@ def _inserted_rows(client, table):
 
 
 @pytest.mark.slow
-def test_backfill_scrubs_file_evidence_across_a_full_batch():
+def test_backfill_scrubs_file_evidence_across_a_full_batch_and_dead_letters():
     from tracer.services.clickhouse.v2 import backfill
 
     batch_size = backfill._build_argparser().parse_args([]).batch_size
@@ -447,6 +447,17 @@ def test_backfill_scrubs_file_evidence_across_a_full_batch():
     assert {row["pg_id"] for row in dead} == {f"{i:016x}" for i in failures}
     for row in dead:
         assert row["error_class"] == "ADAPTER_FAIL"
+        # Check the whole insert: error_message is separate from raw_pg_row.
+        payload = str(row)
+        assert "fi.skill.files_read" not in payload
+        assert PATHS[0] not in payload
+        raw = json.loads(row["raw_pg_row"])
+        assert raw["id"] == row["pg_id"]
+        sequence = int(row["pg_id"], 16)
+        assert raw["span_attributes"] == {"sequence": sequence, "normal": "kept"}
+        assert raw["eval_attributes"] == evaluation
+        assert raw["resource_attributes"] == resource
+        assert raw["span_events"] == [event]
 
 
 @pytest.mark.parametrize("path", PATHS)
