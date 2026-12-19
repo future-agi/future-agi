@@ -618,12 +618,58 @@ def test_every_unit_gets_its_rows(organization, workspace, every_clickhouse):
     support = Project._base_manager.get(pk=ids["support"])
     assert support.metadata[demo_spans.RUNS_KEY] == [end.isoformat()]
     assert support.metadata[demo_spans.EVERY_KEY] is True
-    # The evals' results land on a share of this week's units.
+    # The evals' results land on a share of the units of both weeks, so an
+    # eval's chart and its explanation read every day.
     logged = EvalLogger._base_manager.filter(
         custom_eval_config__project_id=ids["support"], deleted=False
     )
     this_week = facts.filter(started_at__gte=week).count()
     assert 0 < logged.values("trace_id").distinct().count() < this_week
+    assert logged.filter(created_at__lt=week).exists()
+    assert logged.filter(created_at__gte=week).exists()
+
+
+def test_every_unit_is_the_default(organization, workspace, every_clickhouse):
+    """With no --span-units the seed writes every unit; asking for a number
+    of the newest units is what writes fewer."""
+    end = _end()
+    _seed(organization, workspace, end=end, span_units=None)
+    ids = _project_ids(organization, workspace)
+    units = set(
+        TopicSessionFact._base_manager.filter(project_id=ids["support"]).values_list(
+            "unit_id", flat=True
+        )
+    )
+    assert _live_ids(every_clickhouse, "trace_sessions", ids["support"]) == units
+    support = Project._base_manager.get(pk=ids["support"])
+    assert support.metadata[demo_spans.EVERY_KEY] is True
+
+
+def test_the_budget_follows_the_servers_memory():
+    """A ClickHouse allowed 8 GiB or more takes larger, unpaused statements,
+    each capped at an eighth of its memory (4 GiB at most); a smaller one,
+    or one whose limit can't be read, keeps the small paused ones."""
+
+    def client(value=None, fails=False):
+        def query(sql, parameters=None):
+            assert sql == demo_spans.SERVER_MEMORY
+            if fails:
+                raise RuntimeError("no settings")
+            return SimpleNamespace(result_rows=[(value,)])
+
+        return SimpleNamespace(query=query)
+
+    roomy = demo_spans.budget_for(client(30 * 2**30))
+    assert (roomy.insert, roomy.bury, roomy.pause) == (
+        demo_spans.ROOMY_INSERT,
+        demo_spans.ROOMY_BURY,
+        0.0,
+    )
+    assert roomy.memory == 30 * 2**30 // demo_spans.STATEMENT_SHARE
+    huge = demo_spans.budget_for(client(200 * 2**30))
+    assert huge.memory == demo_spans.STATEMENT_MEMORY
+    for small in (client(3 * 2**30), client(0), client(fails=True)):
+        assert demo_spans.budget_for(small) == demo_spans.SMALL_BUDGET
 
 
 def test_a_rerun_buries_the_whole_earlier_run_in_clickhouse(

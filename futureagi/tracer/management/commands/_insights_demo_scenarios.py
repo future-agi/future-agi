@@ -930,6 +930,221 @@ def seed_stories(seeds, only=None) -> list[str]:
     return lines
 
 
+# ── The eval's own change, read from its results ────────────────────────────
+# A saved explanation of support-agent's Tone pass rate over its results, as
+# Observe and its eval monitors read it (an eval metric): the eval changed,
+# not the agent. The change is then marked as expected from it, as "Mark as
+# expected" marks it, and an Observe monitor on Tone's percentage change
+# skips the step that mark covers.
+EVAL_STORY = "eval-metric"
+EVAL_STORY_EVAL = ("support", "tone")
+EVAL_STORY_KINDS = ("eval_changed",)
+MONITOR_NAME = "Tone pass rate"
+# The results reach ClickHouse through CDC after the commit: the story waits
+# for this share of them, at most CDC_WAIT seconds, CDC_POLL apart.
+CDC_SHARE = 0.98
+CDC_WAIT = 300
+CDC_POLL = 5
+
+
+def eval_story_id(project_pk):
+    return _seed_id(project_pk, "explanation", "story", EVAL_STORY)
+
+
+def expected_marker_id(project_pk):
+    return _seed_id(project_pk, "marked", "expected", EVAL_STORY)
+
+
+def eval_monitor_id(project_pk):
+    return _seed_id(project_pk, "monitor", EVAL_STORY)
+
+
+def eval_story_rows(projects_by_key: dict) -> dict:
+    """The eval story's rows, by model, for a reset: its explanation, the
+    change marked as expected from it, and the monitor."""
+    from tracer.models.monitor import UserAlertMonitor
+    from tracer.models.why import ChangeMarker, WhyExplanation
+
+    project = projects_by_key.get(EVAL_STORY_EVAL[0])
+    if project is None:
+        return {}
+    return {
+        WhyExplanation: [eval_story_id(project.id)],
+        ChangeMarker: [expected_marker_id(project.id)],
+        UserAlertMonitor: [eval_monitor_id(project.id)],
+    }
+
+
+def _eval_metric(config) -> dict:
+    """The eval metric an explanation of ``config`` asks about, as the Why
+    page sends it, with its output type."""
+    from tracer.services.clickhouse.query_builders.eval_metrics import (
+        normalize_eval_output_type,
+    )
+    from tracer.utils.helper import eval_output_type_for_config
+
+    output = normalize_eval_output_type(eval_output_type_for_config(config))
+    return {"type": "eval_metric", "id": str(config.pk), "output": output}
+
+
+def _cdc_caught_up(config_id: str, written: int) -> int:
+    """How many of the eval's results ClickHouse holds, once it holds
+    CDC_SHARE of ``written`` or CDC_WAIT seconds have passed; -1 when it
+    cannot be read."""
+    import time
+
+    from tracer.services.clickhouse.eval_logger_table import eval_logger_source
+
+    table, live = eval_logger_source()
+    sql = (
+        f"SELECT count() FROM {table} "
+        "WHERE custom_eval_config_id = {config:UUID} "
+        f"AND {live}"
+    )
+    found = -1
+    waited = 0
+    try:
+        with spans_module()._client() as client:
+            while True:
+                rows = client.query(sql, parameters={"config": config_id}).result_rows
+                found = int(rows[0][0]) if rows else 0
+                if found >= CDC_SHARE * written or waited >= CDC_WAIT:
+                    return found
+                time.sleep(CDC_POLL)
+                waited += CDC_POLL
+    except Exception:  # noqa: BLE001 - an unread count leaves the wait out
+        return found
+
+
+def _mark_expected(explanation) -> bool:
+    """Marks the change the explanation found as expected, as the page's
+    "Mark as expected" records it. False when it names none."""
+    import hashlib as _hashlib
+
+    from tracer.models.why import EXPECTED, SOURCE_UI, ChangeMarker
+    from tracer.services.why.lanes import utc
+    from tracer.services.why.explanations import _at
+
+    result = explanation.result or {}
+    lead = result.get("cause_event_id")
+    event = next(
+        (e for e in result.get("events") or [] if e.get("id") == lead and lead),
+        None,
+    )
+    if event is None or not str(event.get("label") or "").strip():
+        return False
+    project = explanation.project
+    ChangeMarker.no_workspace_objects.create(
+        id=expected_marker_id(project.id),
+        project=project,
+        organization_id=project.organization_id,
+        workspace_id=project.workspace_id,
+        kind=EXPECTED,
+        name=str(event["label"]).strip()[:128],
+        at=utc(_at(str(event["at"]))),
+        source=SOURCE_UI,
+        created_by=explanation.created_by,
+        metadata={
+            "event_key": _hashlib.sha256(str(lead).encode()).hexdigest(),
+            "explanation_id": str(explanation.pk),
+        },
+    )
+    return True
+
+
+def _eval_monitor(seed, config) -> None:
+    """An Observe monitor on the eval's pass rate, alerting on a drop of
+    more than 8% against the week before (warning at 5%)."""
+    from tracer.models.monitor import (
+        ComparisonOperatorChoices,
+        MonitorMetricTypeChoices,
+        ThresholdCalculationMethodChoices,
+        UserAlertMonitor,
+    )
+
+    project = seed.project
+    UserAlertMonitor.no_workspace_objects.create(
+        id=eval_monitor_id(project.id),
+        name=MONITOR_NAME,
+        metric_type=MonitorMetricTypeChoices.EVALUATION_METRICS,
+        metric=str(config.pk),
+        threshold_metric_value="Passed",
+        organization_id=project.organization_id,
+        workspace_id=project.workspace_id,
+        created_by=seed.user,
+        project=project,
+        threshold_operator=ComparisonOperatorChoices.LESS_THAN,
+        threshold_type=ThresholdCalculationMethodChoices.PERCENTAGE_CHANGE,
+        critical_threshold_value=8.0,
+        warning_threshold_value=5.0,
+    )
+
+
+def seed_eval_story(seeds) -> list[str]:
+    """The eval story (``EVAL_STORY``), once the eval results are written
+    and ClickHouse holds them: the explanation run through the stages, its
+    change marked as expected and the monitor. A line; a story that fails
+    leaves nothing behind."""
+    from django.db import transaction
+
+    from tracer.models.why import WhyExplanation
+    from tracer.services.why import explanations
+
+    key, eval_key = EVAL_STORY_EVAL
+    seed = next((s for s in seeds if s.spec.key == key), None)
+    if seed is None:
+        return []
+    name = f"Why story {EVAL_STORY} ({seed.spec.name})"
+    project, timeline = seed.project, seed.timeline
+    config = (
+        CustomEvalConfig.objects.select_related("eval_template")
+        .filter(pk=eval_config_id(project.id, eval_key))
+        .first()
+    )
+    written = EvalLogger._base_manager.filter(
+        custom_eval_config_id=eval_config_id(project.id, eval_key), deleted=False
+    ).count()
+    if config is None or not written:
+        return [f"{name}: not written (no eval results)"]
+    held = _cdc_caught_up(str(config.pk), written)
+    metric = _eval_metric(config)
+    label = explanations.metric_label(metric, config.name)
+    pk = eval_story_id(project.id)
+    try:
+        with transaction.atomic():
+            saved = WhyExplanation.no_workspace_objects.create(
+                id=pk,
+                project=project,
+                organization_id=project.organization_id,
+                workspace_id=project.workspace_id,
+                created_by=seed.user,
+                request=explanations.request_for(
+                    metric,
+                    label,
+                    timeline.day_start(0),
+                    timeline.window_end(),
+                    "day",
+                ),
+            )
+            run_stages(str(saved.pk))
+            saved.refresh_from_db()
+            kind = ((saved.result or {}).get("verdict") or {}).get("kind")
+            marked = kind in EVAL_STORY_KINDS and _mark_expected(saved)
+            _eval_monitor(seed, config)
+    except Exception as exc:  # noqa: BLE001 - one story never stops the seed
+        WhyExplanation._base_manager.filter(pk=pk).delete()
+        reason = f"{type(exc).__name__}: {exc}"[:200]
+        return [f"{name}: not written ({reason})"]
+    verdict = (saved.result or {}).get("verdict") or {}
+    mark = "" if kind in EVAL_STORY_KINDS else f"{STORY_MISMATCH}, "
+    note = "marked as expected" if marked else "not marked"
+    return [
+        f"{name}: {mark}{saved.status}, {kind}: {verdict.get('headline', '')} "
+        f"(read over {held:,} of {written:,} results; {note}; monitor "
+        f'"{MONITOR_NAME}")'
+    ]
+
+
 def read_behaviour(explanation_id) -> str:
     """Reads how the agent behaves with the saved explanation's cause and
     without it, with the explainer's own behaviour stage, once the spans

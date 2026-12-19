@@ -806,7 +806,14 @@ SUPPORT = ProjectSpec(
                 "The reset link never arrives.",
                 "How do I change the email on my account?",
             ),
-            share=0.08,
+            # The week's 8% of sessions, as many as before, but a quieter
+            # start and a spike in reset problems from day 11: its share of
+            # the day's sessions steps from about 6% to 12%, which the
+            # traffic lane reads as a shift in what users ask for.
+            daily=(
+                *(2170, 2150, 2045, 1795, 1750, 2210, 2190),
+                *(1352, 1339, 1274, 1118, 2749, 3469, 3437),
+            ),
             cost=0.8,
             answer=(
                 "I've sent a new link to your email. It's valid for 30 minutes, "
@@ -1158,6 +1165,8 @@ CODING = ProjectSpec(
                 "Cover the edge cases in parseDate.",
             ),
             share=0.10,
+            # Better than last week, so Biggest movers always has a rise.
+            prev_rates=(0.69, 0.13, 0.05, 0.13),
         ),
         _t(
             "other",
@@ -1349,6 +1358,9 @@ VOICE = ProjectSpec(
             ),
             share=0.08,
             handoff=True,
+            # More calls handed over than last week: a hand-off moved, which
+            # Biggest movers leaves out.
+            prev_rates=(0.32, 0.06, 0.58, 0.04),
         ),
         _t(
             "cancel",
@@ -3089,6 +3101,12 @@ class ProjectSeed:
                 i, fact_pk, unit_id, read_at, topic, (*reading, release_failure)
             )
         want_pk = seed_id(pid, "assignment", "want", i)
+        want_reading = {"answer": ask, "label": topic.name}
+        if suggestion is not None:
+            # The suggestion it was grouped into, as the nightly run notes it
+            # (``store.mark_suggestion``): adding or merging the suggestion
+            # takes exactly its units, with or without a map vector.
+            want_reading["suggestion"] = str(seed_id(pid, "suggestion", suggestion.key))
         self.facts.append(
             TopicSessionFact(
                 id=fact_pk,
@@ -3100,7 +3118,7 @@ class ProjectSeed:
                 last_seen_at=last_seen,
                 summary=summary,
                 lens_readings={
-                    "want": {"answer": ask, "label": topic.name},
+                    "want": want_reading,
                     "short": {
                         "answer": short.description if short else "",
                         "label": short.name if short else "",
@@ -4381,16 +4399,23 @@ def _seeded_extras(projects: list[Project]) -> dict:
     from model_hub.models.develop_annotations import AnnotationsLabels
     from tracer.management.commands import _insights_demo_annotations as notes
     from tracer.management.commands import _insights_demo_compare as compare
+    from tracer.models.monitor import UserAlertMonitor
 
+    # The eval story's explanation, its expected mark and its monitor.
+    eval_story = scenarios.eval_story_rows(keyed)
+    changes = [*markers, *scenarios.marked_ids(keyed)]
+    changes += eval_story.get(ChangeMarker, [])
     return {
         # The annotation labels go first: their scores go with them.
         AnnotationsLabels: notes.label_ids(keyed),
-        ChangeMarker: markers + scenarios.marked_ids(keyed),
+        ChangeMarker: changes,
         WhyExplanation: [
             explanation_id(support.id),
             steady_explanation_id(support.id),
             *scenarios.story_ids(keyed),
+            *eval_story.get(WhyExplanation, []),
         ],
+        UserAlertMonitor: eval_story.get(UserAlertMonitor, []),
         # The usage report, and the report comparing its units by version.
         InsightConfig: [
             report_config_id(support.id),
@@ -4819,4 +4844,7 @@ class Command(BaseCommand):
         """The scenarios' Why stories, each asked of the explainer over the
         seeded data once it is all written (``scenarios.seed_stories``)."""
         for line in scenarios.seed_stories(seeds):
+            self.stdout.write(line)
+        # The eval's own change, read from its results as Observe reads them.
+        for line in scenarios.seed_eval_story(seeds):
             self.stdout.write(line)

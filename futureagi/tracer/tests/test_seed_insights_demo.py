@@ -142,6 +142,54 @@ def test_full_scale_volumes_match_the_design():
     assert week["change-address"] == 3_410
     assert volumes["cancel-sub"][: seed.WEEK + 1] == [0] * (seed.WEEK + 1)
     assert volumes["cancel-sub"][-1] == 1_240
+    # Login and password keeps its 8% of the week, with its share of the
+    # day's sessions stepping up on day 11.
+    assert week["login"] == round(0.08 * 184_230)
+    login = volumes["login"]
+    assert min(login[11:]) > 2 * max(login[seed.WEEK : 11])
+
+
+def test_login_share_steps_where_no_story_reads(organization, workspace):
+    """The traffic lane reads Login and password's share stepping on day 11,
+    away from the days the Why stories read (the release, the new request,
+    the marked changes), so none of them gains a change."""
+    from tracer.services.why.collectors import traffic
+
+    end = _end()
+    _run(organization, workspace, scale=STORY_SCALE, end=end)
+    project = _project(organization, workspace)
+    timeline = seed.Timeline(end)
+    found = traffic.share_shifts(project, timeline.day_start(0), end, set())
+    login = [e for e in found if e["label"].startswith("Login and password share")]
+    assert len(login) == 1
+    assert login[0]["at"] == timeline.day_start(11)
+    assert login[0]["diff"]["after"] - login[0]["diff"]["before"] >= 5
+
+
+def test_movers_have_a_rise_and_a_moving_hand_off():
+    """Biggest movers always has a rise to show (coding-agent's Write unit
+    tests got better), and a hand-off that moved (Speak to a nurse), which
+    it leaves out."""
+    tests = next(t for t in seed.CODING.want if t.key == "unit-tests")
+    assert tests.prev_rates[0] < tests.rates[0]
+    nurse = next(t for t in seed.VOICE.want if t.key == "nurse")
+    assert nurse.handoff and nurse.prev_rates[0] - nurse.rates[0] >= 0.1
+
+
+def test_map_places_read_as_the_design_draws_them():
+    """The app's map draws a stored y downwards, the design's upwards: the
+    seed stores it negated, so loops sit at the top of What the AI did and
+    dead ends and hand-overs below, as SPEC-v9-map lays them out."""
+    for key in ("discount-loop", "repeat-reply", "asked-again"):
+        assert seed.map_place("support", "did", key)[1] < 0
+    for key in ("cant-no-next", "old-policy", "kept-answering", "handoff-1"):
+        assert seed.map_place("support", "did", key)[1] > 0
+    # Left and right stay as designed: what worked left, failures right.
+    assert seed.map_place("support", "did", "lookup-answer")[0] < 0
+    assert seed.map_place("support", "did", "said-done-pending")[0] > 0
+    # Change delivery address sits top left of What users want.
+    x, y, _ = seed.map_place("support", "want", "change-address")
+    assert x < 0 and y < 0
 
 
 def test_refund_outcomes_split_by_version():
@@ -394,6 +442,15 @@ def test_refund_explanation_names_the_prompt_and_the_report_cites_units(
         pk=seed.seed_id(project.id, "topic", "want", "refund-status")
     )
     assert refund.root_cause["evidence"]
+    # The yes/no question Ask about it asks, Yes being the problem, and the
+    # names Track as topic gives its Yes and No sessions.
+    assert refund.root_cause["question"] == (
+        "Did the agent say a refund was done while the tool said pending?"
+    )
+    assert refund.root_cause["track"] == [
+        "said done while pending",
+        "status reported correctly",
+    ]
 
     explanation = WhyExplanation.no_workspace_objects.get(
         pk=seed.explanation_id(project.id)
