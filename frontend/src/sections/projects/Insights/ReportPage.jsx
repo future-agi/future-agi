@@ -10,6 +10,7 @@ import {
   Alert,
   Box,
   Button,
+  Divider,
   IconButton,
   InputBase,
   ListItemIcon,
@@ -391,6 +392,10 @@ export function ReportHeader({
               secondaryTypographyProps={{ variant: "caption" }}
             />
           </MenuItem>
+          {/* The destructive item, after a divider as the design's menu
+              has it. The design system keeps it plain: red is only on the
+              confirm button. */}
+          <Divider />
           <MenuItem
             disabled={!canRun}
             onClick={() => {

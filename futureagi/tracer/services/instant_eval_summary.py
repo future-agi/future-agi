@@ -282,6 +282,10 @@ class RunView:
     # changes when it reads more: lets the rows' span and users be kept.
     rows_expected: int | None = None
     rows_version: int = 0
+    # When the run was created (``instant_eval_run.run_stamp``): what is kept
+    # for a run deleted and asked again under the same task id is never read
+    # for the new one.
+    run_created: str = ""
     # Whether answers are still landing.
     live: bool = False
     # The run's project: Topics' topic and attributes of its rows are read
@@ -375,7 +379,8 @@ def _window(view: RunView) -> tuple[datetime | None, datetime | None, int, int, 
     the busiest users. Kept once every row is stored: rows are written once,
     at the run's first step, and again only when it reads more."""
     key = (
-        f"ie-window:{view.task_id}:{view.rows_version}:{view.rows_expected}"
+        f"ie-window:{view.task_id}:{view.rows_version}:{view.run_created}:"
+        f"{view.rows_expected}"
         if view.rows_expected
         else None
     )
@@ -680,7 +685,7 @@ def kept_users_by_answer(view: RunView) -> dict:
     minute for a live one."""
     key = (
         f"ie-users-by-answer:v2:{view.task_id}:{view.rows_version}:"
-        f"{','.join(view.config_ids)}"
+        f"{view.run_created}:{','.join(view.config_ids)}"
     )
     kept = cache.get(key)
     if kept is None:
@@ -2248,7 +2253,16 @@ def _user_page_keys(
         after = tuple(after)
     digest = hashlib.sha256(
         json.dumps(
-            [view.rows_version, view.cancelled, view.live, where, params, nulls, value],
+            [
+                view.rows_version,
+                view.run_created,
+                view.cancelled,
+                view.live,
+                where,
+                params,
+                nulls,
+                value,
+            ],
             sort_keys=True,
             default=str,
         ).encode()

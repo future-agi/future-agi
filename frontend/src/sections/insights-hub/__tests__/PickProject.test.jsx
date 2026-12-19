@@ -459,6 +459,7 @@ describe("the Topics pick page and landing, by the topicsTab flag", () => {
     // Unmount first, so no mounted flag listener updates state outside act().
     cleanup();
     setTopicsTabOverride(null);
+    vi.unstubAllGlobals();
   });
 
   it("sends the Topics pick page to the Reports one while the flag is off", () => {
@@ -498,6 +499,83 @@ describe("the Topics pick page and landing, by the topicsTab flag", () => {
       cleanup();
     }
   });
+
+  it("opens Ask from its own pick page, with its recent questions and inert pills, though All projects was read on Topics", async () => {
+    setTopicsTabOverride(true);
+    state.org = {
+      data: { projects: [{ id: "p1", name: "Alpha", topics_live: true }] },
+      isLoading: false,
+      isError: false,
+    };
+    state.recent = {
+      ...state.recent,
+      runs: [
+        recentRun({
+          task_id: "t1",
+          project_id: "p2",
+          project_name: "Beta",
+          name: "Instant eval · Was the issue resolved?",
+          created_at: "2026-12-07T09:00:00Z",
+          status: "completed",
+          run_type: "historical",
+          unit: "sessions",
+          config_ids: ["c1"],
+          questions: ["Was the issue resolved?"],
+          counts: { c1: { Yes: 3, No: 1 } },
+          answered: 4,
+          pending: 0,
+          answer_type: "yes_no",
+          labels: ["Yes", "No"],
+        }),
+      ],
+    };
+    // A wide screen, where the header keeps its date and Filter pills.
+    vi.stubGlobal("matchMedia", (query) => ({
+      matches: query.includes("min-width: 1040px"),
+      media: query,
+      onchange: null,
+      addListener: () => {},
+      removeListener: () => {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => false,
+    }));
+    renderAt("/dashboard/insights/ask");
+    expect(screen.queryByText("Biggest movers")).toBeNull();
+    const alpha = card(/Alpha/);
+    expect(alpha).toHaveAttribute("href", "/dashboard/insights/p1/ask");
+    expect(
+      screen.getByRole("list", { name: "Recent questions" }),
+    ).toBeInTheDocument();
+    // The pills stay in place, inert until a project is picked.
+    const date = screen.getByText("Past 7D").closest("button");
+    expect(date).toBeDisabled();
+    expect(screen.getByText("Filter").closest("button")).toBeDisabled();
+    fireEvent.mouseOver(date.parentElement);
+    expect(await screen.findByText("Pick a project first")).toBeInTheDocument();
+    fireEvent.click(alpha);
+    expect(location()).toBe("/dashboard/insights/p1/ask");
+  });
+
+  it.each(["loading", "error", "empty"])(
+    "previews the %s state on All projects in place of the overview",
+    (preview) => {
+      setTopicsTabOverride(true);
+      state.org = {
+        data: { projects: [{ id: "p1", name: "Alpha", topics_live: true }] },
+        isLoading: false,
+        isError: false,
+      };
+      renderAt(`/dashboard/insights/topics?state=${preview}`);
+      expect(screen.queryByText("Biggest movers")).toBeNull();
+      const shown = {
+        loading: () => screen.getByText("loading"),
+        error: () => screen.getByText("Could not load projects"),
+        empty: () => screen.getByText("No projects yet"),
+      };
+      expect(shown[preview]()).toBeInTheDocument();
+    },
+  );
 
   it("says beside the heading that Topics reads one project at a time, and that All projects opens this page", async () => {
     setTopicsTabOverride(true);

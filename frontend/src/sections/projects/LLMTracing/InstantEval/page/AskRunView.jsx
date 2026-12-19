@@ -250,6 +250,19 @@ function sampleWords(run) {
   )}`;
 }
 
+// Answers a run lands before it says how long it has left (fewer on a run
+// of fewer than 50 rows: a tenth of them).
+const ETA_AFTER_ROWS = 5;
+
+// What a run cost: the credits its answers used once it finished, else the
+// estimate; null where nothing is billed.
+function runCredits(run, finished = run.status === "done") {
+  if (finished && run.creditsUsed != null) return creditCount(run.creditsUsed);
+  return run.summary?.credits_estimate
+    ? creditWords(run.summary.credits_estimate)
+    : null;
+}
+
 function StatusLine({ run, unit, creating }) {
   const { inHub } = useInsightsHub();
   const meta = unitMeta(unit);
@@ -259,6 +272,10 @@ function StatusLine({ run, unit, creating }) {
   const rowNoun = (n) =>
     unit === "users" ? (n === 1 ? "session" : "sessions") : noun(n);
   const settled = run.answered + run.failed;
+  // The time left waits for a few answers: from the first one alone it is
+  // a guess ("about 8 min" for a run that took 13 s).
+  const etaReady =
+    settled >= Math.min(ETA_AFTER_ROWS, Math.ceil(run.total / 10));
   const answersSaved = savedAnswerCount(run.summary?.counts);
   const questions = run.questions?.length || 1;
   const nothing = answeredNothing(run);
@@ -311,19 +328,14 @@ function StatusLine({ run, unit, creating }) {
         ? `Answering · ${settled.toLocaleString()} of ${run.total.toLocaleString()} ${noun(run.total)} ${doneWords(questions)}`
         : `Answering ${settled.toLocaleString()} of ${run.total.toLocaleString()}`,
       run.rate ? rateWords(run.rate) : null,
-      run.eta ? etaWords(run.eta) : null,
+      run.eta && etaReady ? etaWords(run.eta) : null,
       runTime(run, "running ") || null,
     ]
       .filter(Boolean)
       .join(" · ");
   const progress = run.total ? (settled / run.total) * 100 : 0;
   const finished = !live && !creating && run.status !== "loading";
-  const credits =
-    finished && run.creditsUsed != null
-      ? creditCount(run.creditsUsed)
-      : run.summary?.credits_estimate
-        ? creditWords(run.summary.credits_estimate)
-        : null;
+  const credits = runCredits(run, finished);
   // Who started it, when and what it cost: a caption on Observe, the ⓘ
   // beside the status inside the hub.
   const startedBy = run.createdBy
@@ -1251,7 +1263,22 @@ export default function AskRunView({
     numbersDetail.push(
       `Agrees with Topics: ${(agreed.yes * 100).toFixed(1)}% Yes vs ${(agreed.topics * 100).toFixed(1)}% resolved, give or take ${agreed.margin.toFixed(1)} points.`,
     );
-  // Inside the hub the answer type is a chip at the start of the meta line.
+  // How long it took, what it cost and who started it, when: "Took 41 s ·
+  // 2.9 credits. Started by Ana, Dec 19, 1:38 AM."
+  if (inHub && split) {
+    const cost = [
+      run.status === "done" ? runTime(run, "Took ") : "",
+      runCredits(run),
+    ].filter(Boolean);
+    const who = run.createdBy?.name || run.createdBy?.email;
+    const when = run.startedAt ? `, ${formatWhen(run.startedAt)}` : "";
+    const starter = who ? `Started by ${who}${when}.` : null;
+    const line = [cost.length ? `${cost.join(" · ")}.` : null, starter]
+      .filter(Boolean)
+      .join(" ");
+    if (line) numbersDetail.push(line);
+  }
+  // Inside the hub the answer type is a chip beside the question.
   const answerTypeChip =
     inHub && question
       ? question.answerType === ANSWER_TYPES.CATEGORY
@@ -1662,6 +1689,11 @@ export default function AskRunView({
     retry: false,
   });
   const answeredLive = inHub && hasLiveStatus(liveTask.data);
+  // The Live dot's tooltip: "Keeps answering every new session since Dec 16,
+  // 1:38 AM".
+  const liveSince = liveTask.data?.created_at;
+  const since = liveSince ? ` since ${formatWhen(liveSince)}` : "";
+  const liveTip = `Keeps answering every new ${meta.noun}${since}`;
   // The hub's Keep answering, in the run's ⋯ as the design has it: starts
   // the live task (resuming a stopped match), or once it answers, stops it.
   // The toast says where it is saved, and the rail's live group hears of it.
@@ -1978,6 +2010,16 @@ export default function AskRunView({
                     <Skeleton variant="text" width={420} />
                   ))}
               </Typography>
+              {/* Inside the hub the answer type is a chip beside the
+                  question. */}
+              {answerTypeChip && (
+                <Chip
+                  size="small"
+                  variant="outlined"
+                  label={answerTypeChip}
+                  sx={{ flexShrink: 0, mt: 0.25 }}
+                />
+              )}
             </Box>
             <Stack
               direction="row"
@@ -2166,9 +2208,6 @@ export default function AskRunView({
               useFlexGap
               sx={{ mt: 0.5 }}
             >
-              {answerTypeChip && (
-                <Chip size="small" variant="outlined" label={answerTypeChip} />
-              )}
               <Typography
                 variant="body2"
                 color="text.subtitle"
@@ -2177,11 +2216,15 @@ export default function AskRunView({
                 {metaLine.join(" · ")}
               </Typography>
               {answeredLive && (
-                <StatusBadge
-                  variant="dot"
-                  status="live"
-                  title={`A live task answers new matching ${meta.plural}`}
-                />
+                <Tooltip arrow describeChild title={liveTip}>
+                  <Box
+                    component="span"
+                    tabIndex={0}
+                    sx={{ display: "inline-flex", cursor: "help" }}
+                  >
+                    <StatusBadge variant="dot" status="live" />
+                  </Box>
+                </Tooltip>
               )}
             </Stack>
           ) : (

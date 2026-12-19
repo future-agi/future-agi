@@ -332,6 +332,42 @@ describe("the rail's cards inside the hub", () => {
     expect(within(card).getByText("708 Yes")).toBeInTheDocument();
   });
 
+  it("marks the answer you want less of in red and the other grey, from the question's words", () => {
+    const asked = (question) => [
+      {
+        configId: "q1",
+        question,
+        labels: ["Yes", "No"],
+        answerType: "yes_no",
+      },
+    ];
+    history.runs = [
+      done(),
+      done({
+        taskId: "refund-task",
+        items: asked(
+          "Did the agent say the refund was done while the tool said pending?",
+        ),
+        counts: { q1: { Yes: 171, No: 248 } },
+      }),
+    ];
+    renderRail(vi.fn(), {}, true);
+    const bar = (name) =>
+      within(screen.getByRole("link", { name })).getByRole("img", {
+        name: /^Answers:/,
+      }).children;
+    const danger = { backgroundColor: theme.palette.status.danger.solid };
+    const grey = { backgroundColor: theme.palette.text.disabled };
+    // "Resolved?": No is the bad answer.
+    const [yes, no] = bar("Open the run: Resolved?");
+    expect(no).toHaveStyle(danger);
+    expect(yes).toHaveStyle(grey);
+    // A question about what went wrong: Yes is.
+    const [claimed, matched] = bar(/^Open the run: Did the agent say/);
+    expect(claimed).toHaveStyle(danger);
+    expect(matched).toHaveStyle(grey);
+  });
+
   it("counts a whole view's rows by their noun", () => {
     history.runs = [done({ rows: 49, counts: { q1: { Yes: 25, No: 24 } } })];
     renderRail(vi.fn(), {}, true);

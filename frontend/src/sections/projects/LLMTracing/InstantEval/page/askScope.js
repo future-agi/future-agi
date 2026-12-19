@@ -58,7 +58,9 @@ export function seedScope(seed, unit, now = new Date()) {
  * With `sameRows` (the Insights hub, as the design re-asks the same
  * sessions), a random sample is asked again on the same rows instead: its
  * window stays as it was (the sample's order is fixed, so the same window
- * and filters pick the same rows), named for its dates as a custom range.
+ * and filters pick the same rows), named for its dates as a custom range. A
+ * topic keeps its window too (the page asks it again on the rows it read,
+ * by id, when it can hand them over), named for its topic.
  */
 export function rerunScope(
   scope = {},
@@ -84,6 +86,14 @@ export function rerunScope(
       window: kept,
       datePreset: CUSTOM,
       label: scopeLabel({ dateOption: CUSTOM, window: kept, filters }),
+    };
+  if (sameRows && topic && kept)
+    return {
+      filters: [...filters, windowItem(kept)],
+      window: kept,
+      datePreset: CUSTOM,
+      label,
+      topic,
     };
   const fresh = preset && preset !== CUSTOM ? presetWindow(preset, now) : null;
   if (!fresh)

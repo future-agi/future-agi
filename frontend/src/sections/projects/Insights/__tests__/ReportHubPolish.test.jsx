@@ -412,6 +412,15 @@ describe("Report header", () => {
     );
   });
 
+  it("puts Delete report after a divider in the report's menu", () => {
+    renderHeader({ hub: true });
+    fireEvent.click(
+      screen.getByRole("button", { name: "More report actions" }),
+    );
+    const remove = screen.getByRole("menuitem", { name: "Delete report" });
+    expect(remove.previousElementSibling).toHaveClass("MuiDivider-root");
+  });
+
   it("keeps Run now the filled primary action on the Observe page", () => {
     renderHeader();
     expect(screen.getByRole("button", { name: "Run now" })).toHaveClass(

@@ -732,7 +732,9 @@ describe("a run the server counts past the confirm size at its start", () => {
     );
   });
 
-  it("offers a sample of the server's count when the estimate saw fewer", async () => {
+  // A sample of 3 does not give the same shares within a few points, so
+  // the drawer offers only to read every one.
+  it("offers no sample too small to give the same shares", async () => {
     // One session within a confirm size of 3, started unconfirmed; the
     // server counts 4 at the start.
     fakes.estimate.mockResolvedValue({
@@ -757,21 +759,13 @@ describe("a run the server counts past the confirm size at its start", () => {
     expect(
       within(drawer).getByRole("heading", { name: "Read all 4 sessions?" }),
     ).toBeInTheDocument();
-    // Not billed: the sample's words name no credits.
+    expect(within(drawer).queryByText(/within a few points/)).toBeNull();
     expect(
-      within(drawer).getByText(
-        /A random sample of 3 gives the same shares within a few points\.$/,
-      ),
+      within(drawer).queryByRole("button", { name: /^Read a sample of/ }),
+    ).toBeNull();
+    expect(
+      within(drawer).getByRole("button", { name: "Read all 4" }),
     ).toBeInTheDocument();
-    fireEvent.click(
-      within(drawer).getByRole("button", { name: "Read a sample of 3" }),
-    );
-    expect(onAsk).toHaveBeenCalledTimes(2);
-    expect(onAsk.mock.calls[1][0]).toMatchObject({
-      sampleSize: 3,
-      confirm: false,
-      rows: 3,
-    });
   });
 
   it("goes back without starting", async () => {

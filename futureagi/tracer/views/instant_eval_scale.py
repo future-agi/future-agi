@@ -96,6 +96,7 @@ from tracer.services.instant_eval_run import (
     compute_summary,
     credits_per_answer,
     max_rows,
+    run_stamp,
     summary_finished,
     with_primary_evals,
 )
@@ -1641,10 +1642,16 @@ SPLIT_COUNTS_PER_MINUTE = 12
 def _split_key(task, run, view, split, versions: bool) -> str:
     at = split.at.isoformat() if split.at else ""
     raw = (
-        f"{task.id}:{run.answers_version}:{view.unit}:{','.join(view.config_ids)}:"
-        f"{view.tz.key}:{split.by}:{split.value or ''}:{at}:{int(versions)}"
+        f"{task.id}:{run.answers_version}:{run_stamp(run)}:{view.unit}:"
+        f"{','.join(view.config_ids)}:{view.tz.key}:{split.by}:"
+        f"{split.value or ''}:{at}:{int(versions)}"
     )
     return "ie-split:v3:" + hashlib.sha1(raw.encode()).hexdigest()
+
+
+def _split_index(task, run) -> str:
+    """Where the keys of a run's kept splits are listed."""
+    return f"ie-split-keys:{task.id}:{run.answers_version}:{run_stamp(run)}"
 
 
 def _kept_split(run, key: str, *, fresh: bool) -> dict | None:
@@ -1670,7 +1677,7 @@ def _keep_split(task, run, key: str, entry: dict) -> None:
     """Keep a split with the summary it was counted with, up to
     ``SPLITS_KEPT_MAX`` of them per run; a split no longer kept frees its
     place. Called while holding the run's count slot."""
-    index = f"ie-split-keys:{task.id}:{run.answers_version}"
+    index = _split_index(task, run)
     keys = cache.get(index) or []
     if key not in keys:
         if len(keys) >= SPLITS_KEPT_MAX:

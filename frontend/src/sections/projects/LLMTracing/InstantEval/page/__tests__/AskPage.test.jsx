@@ -1625,6 +1625,20 @@ describe("the Ask page", () => {
     expect(fakes.control).toHaveBeenCalledWith("retry_failed", {});
   });
 
+  it("says how long a run has left only once a few answers are in", () => {
+    fakes.askRuns["task-sessions"] = runOf({
+      status: "running",
+      total: 46,
+      answered: 1,
+      records: null,
+    });
+    renderAt(
+      `/dashboard/observe/${PROJECT}/ask?run=task-sessions&unit=sessions&tab=sessions`,
+    );
+    const status = screen.getByText(/^Answering 1 of 46 · 152 \/ min/);
+    expect(status.textContent).not.toMatch(/left/);
+  });
+
   it("pauses a live run and retries the rows that failed", async () => {
     fakes.askRuns["task-sessions"] = runOf({
       status: "running",
@@ -2802,6 +2816,78 @@ describe("running a question again", () => {
         filters: [STATUS, windowItem(OLD)],
         datePreset: "Custom",
         label: "Custom range · 1 filter",
+      }),
+    );
+  });
+
+  // The design re-asks the same sessions: a topic read again now would hold
+  // others, so in the hub a topic's run is asked again on its rows, by id.
+  it("asks a topic's run again on the rows it read in the hub", async () => {
+    const topic = { lens: "want", topic_id: "topic-1", name: "Refund status" };
+    fakes.askRuns["task-sessions"] = runAsked({
+      filters: [windowItem(OLD)],
+      date_preset: "7D",
+      label: "Refund status",
+      sample_size: null,
+      topic,
+    });
+    const read = fakes.askRuns["task-sessions"].total;
+    vi.mocked(fetchRowIds).mockResolvedValueOnce([
+      { id: "s1" },
+      { id: "s2" },
+      { id: "s3" },
+    ]);
+    renderAt(
+      `/dashboard/observe/${PROJECT}/ask?run=task-sessions&unit=sessions&tab=sessions`,
+      { hub: true },
+    );
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Run again" }));
+    });
+    expect(fetchRowIds).toHaveBeenCalledWith(
+      expect.objectContaining({
+        projectId: PROJECT,
+        taskId: "task-sessions",
+        filter: null,
+        limit: read,
+      }),
+    );
+    expect(fakes.startAskRun).toHaveBeenCalledWith(
+      expect.objectContaining({
+        ids: ["s1", "s2", "s3"],
+        topic: undefined,
+        filters: [],
+        sampleSize: null,
+        label: "Refund status",
+        confirm: false,
+      }),
+    );
+  });
+
+  it("asks a topic again in its own window in the hub when its rows can't be read", async () => {
+    const topic = { lens: "want", topic_id: "topic-1", name: "Refund status" };
+    fakes.askRuns["task-sessions"] = runAsked({
+      filters: [windowItem(OLD)],
+      date_preset: "7D",
+      label: "Refund status",
+      sample_size: null,
+      topic,
+    });
+    vi.mocked(fetchRowIds).mockRejectedValueOnce(new Error("offline"));
+    renderAt(
+      `/dashboard/observe/${PROJECT}/ask?run=task-sessions&unit=sessions&tab=sessions`,
+      { hub: true },
+    );
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Run again" }));
+    });
+    expect(fakes.startAskRun).toHaveBeenCalledWith(
+      expect.objectContaining({
+        filters: [windowItem(OLD)],
+        topic,
+        ids: undefined,
+        datePreset: "Custom",
+        label: "Refund status",
       }),
     );
   });

@@ -9,11 +9,12 @@ and coding-agent's question about its traces. Postgres only: the spans go to
 import copy
 import re
 from collections import Counter
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
 import pytest
 from django.core.management.base import CommandError
+from django.utils import timezone
 
 from model_hub.models.evals_metric import EvalTemplate, EvalTemplateVersion
 from model_hub.utils.jev_templates import validate_jev_template_save
@@ -46,6 +47,8 @@ _seed = spans_tests._seed
 _project_ids = spans_tests._project_ids
 
 RUNS = "/tracer/instant-eval/runs/"
+SUMMARY = "/tracer/instant-eval/summary/"
+ROWS = "/tracer/instant-eval/rows/"
 QUESTIONS = {question.key: question for question in demo_ask.QUESTIONS}
 HANDOFF = {topic.name for topic in seed.SUPPORT.want if topic.handoff}
 TOPIC_KEYS = {topic.name: topic.key for topic in seed.SUPPORT.want}
@@ -349,6 +352,77 @@ def test_history_lists_both_runs_with_the_fact_derived_split(
         assert (line["unit"], line["reads"]) == ("sessions", "transcript_full")
         assert (line["date_preset"], line["label"]) == ("7D", "Past 7D")
         assert line["questions"] == [QUESTIONS[key].text]
+
+
+def _run_read(auth_client, project_id, path, task_id, **params) -> dict:
+    response = auth_client.get(
+        path,
+        {
+            "project_id": project_id,
+            "eval_task_id": str(task_id),
+            "tz": "UTC",
+            **params,
+        },
+    )
+    assert response.status_code == 200, response.content
+    return response.json()["result"]
+
+
+def _selected(auth_client, project_id, task_id, **selection) -> int:
+    """How many of a run's rows a selection reads, as a click on its numbers
+    or its charts selects them in the answers table."""
+    found = _run_read(auth_client, project_id, ROWS, task_id, page_size=1, **selection)
+    return found["total"]
+
+
+def test_a_reseeded_runs_numbers_are_its_own_rows(
+    auth_client, organization, workspace, clickhouse, sampler
+):
+    """Every number a seeded run shows is what its rows give, after a reseed
+    too. A reseed writes the same run ids again, and what the app counted for
+    the runs before (kept for a day) is never read for these: History's card,
+    the numbers row, the heatmap's hours and the answers table agree."""
+    end = _end()
+    _seed(organization, workspace, end=end)
+    support = _project_ids(organization, workspace)["support"]
+    tasks = _tasks(support)
+    before = {
+        key: _run_read(auth_client, support, SUMMARY, task_id)
+        for key, task_id in tasks.items()
+    }
+    reseeded = timezone.now()
+    _seed(organization, workspace, end=end + timedelta(hours=1), reset=True)
+    runs = auth_client.get(RUNS, {"project_id": support}).json()["result"]["runs"]
+    by_task = {run["task_id"]: run for run in runs}
+    for key, task_id in tasks.items():
+        run = InstantEvalRun.objects.get(eval_task_id=task_id)
+        # Its answers version starts where no earlier seeding's did.
+        assert run.answers_version > demo_ask.first_answers_version(reseeded)
+        s = _run_read(auth_client, support, SUMMARY, task_id)
+        assert s["window"]["to"] != before[key]["window"]["to"]
+        assert s["started_at"] == run.created_at.isoformat()
+        assert s["sample"]["population"] == run.population
+        config = str(seed.ask_id(support, key, "config"))
+        counts = {label: n for label, n in s["counts"][config].items() if n}
+        assert counts == by_task[str(task_id)]["counts"][config]
+        stored = InstantEvalRow.objects.filter(task_id=task_id).count()
+        assert s["total"] == stored == _selected(auth_client, support, task_id)
+        for label, n in counts.items():
+            picked = _selected(
+                auth_client, support, task_id, config_id=config, answer=label
+            )
+            assert picked == n
+        for cell in s["groups"]["day_hour"]:
+            hour = f"day_hour:{cell['key']}"
+            assert _selected(auth_client, support, task_id, group=hour) == cell["n"]
+
+
+def test_a_reseed_starts_its_runs_answers_version_past_the_last_seedings():
+    at = datetime(2026, 12, 19, 1, 38, tzinfo=UTC)
+    later = demo_ask.first_answers_version(at + timedelta(seconds=1))
+    assert later > demo_ask.first_answers_version(at) > 0
+    # It fits the column for decades.
+    assert demo_ask.first_answers_version(datetime(2090, 1, 1, tzinfo=UTC)) < 2**31
 
 
 def test_the_release_check_reads_its_topic_and_leads_back_to_the_explanation(

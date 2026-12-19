@@ -208,6 +208,7 @@ def _view(task, run, params) -> tuple[summary_service.RunView, list[dict]]:
         # told complete from the users it asked for.
         rows_expected=run.rows_requested if run and unit != "users" else None,
         rows_version=run.answers_version if run else 0,
+        run_created=run_stamp(run) if run else "",
         live=_status(task, run) in ACTIVE,
         project_id=str(task.project_id),
     )
@@ -386,13 +387,24 @@ def _stalled(task, status: str, data: dict, progress: dict) -> bool:
     return now_ms - quiet_since > STALL_AFTER_S * 1000 and _workflow_gone(task)
 
 
+def run_stamp(run) -> str:
+    """When ``run`` was created, to the microsecond. What is counted and kept
+    for a run (its summary, its splits, its rows' span and users) is kept
+    under its task, its answers version and this. A run deleted and asked
+    again under the same task id (the demo seed writes the same ids on every
+    reseed) starts its answers version over, and would otherwise be read
+    with the counts kept for the run before it, whatever its own rows give."""
+    created = run.created_at
+    return created.isoformat() if created else ""
+
+
 def _summary_key(task, run, status: str, view) -> str:
     raw = (
-        f"{task.id}:{status}:{run.answers_version}:{view.unit}:"
+        f"{task.id}:{status}:{run.answers_version}:{run_stamp(run)}:{view.unit}:"
         f"{','.join(view.config_ids)}:{view.tz.key}"
     )
-    # v11: a summary carries its origin and Topics' groups.
-    return "ie-summary:v11:" + hashlib.sha1(raw.encode()).hexdigest()
+    # v12: kept under the run's creation as well.
+    return "ie-summary:v12:" + hashlib.sha1(raw.encode()).hexdigest()
 
 
 def _summary_payload(task, run, view, questions, price: float | None) -> dict:

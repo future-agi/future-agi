@@ -227,9 +227,30 @@ describe("a hub Ask run's header", () => {
     );
     const chip = screen.getByText("Yes / No");
     expect(chip.closest(".MuiChip-root")).not.toBeNull();
+    // Beside the question, as the design's title row has it.
+    const title = screen.getByRole("heading", { level: 1 });
+    expect(title.parentElement).toContainElement(chip);
     const metaText = screen.getByText(/Random 1,000 of 184,000/);
     expect(metaText).not.toHaveTextContent("Yes / No");
     expect(metaText).not.toHaveTextContent("1,000 traces");
+  });
+
+  it("says how long a run took, what it cost and who started it in the numbers' ⓘ", async () => {
+    render(
+      wrapper()(
+        runView(
+          doneRun({
+            createdBy: { name: "Maya Chen", email: "maya@example.com" },
+            startedAt: "2026-10-13T14:00:00Z",
+            elapsedMs: 41000,
+          }),
+        ),
+      ),
+    );
+    fireEvent.mouseOver(screen.getByLabelText("About these numbers"));
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      /Took 41 s\. Started by Maya Chen, /,
+    );
   });
 
   it("counts a finished sample by the rows it picked, as its banner does", async () => {
@@ -318,9 +339,10 @@ describe("a hub Ask run's Live dot", () => {
     fakes.findTask.mockResolvedValue({ id: "live-1", status: "running" });
     render(wrapper()(runView(doneRun())));
     const live = await screen.findByText("Live");
-    expect(live.parentElement).toHaveAttribute(
-      "title",
-      "A live task answers new matching traces",
+    // The design's tooltip, not a native title.
+    fireEvent.mouseOver(live);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Keeps answering every new trace",
     );
     expect(fakes.findTask).toHaveBeenCalledWith({
       projectId: "project-1",

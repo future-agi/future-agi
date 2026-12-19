@@ -27,7 +27,7 @@ import { PROJECT_SOURCE } from "src/utils/constants";
 import { paths } from "src/routes/paths";
 import { INSIGHTS_REPLAY_BLOCK_PROPS } from "src/utils/insights-telemetry";
 import { actionErrorMessage } from "src/sections/projects/requestErrors";
-import { UNITS } from "src/sections/projects/observePopulation";
+import { UNITS, unitWord } from "src/sections/projects/observePopulation";
 import {
   ASK_NEW_PARAM,
   ASK_SEED_PARAM,
@@ -63,6 +63,8 @@ import {
 } from "./useAskRun";
 import { rerunScope, seedScope } from "./askScope";
 import { originFromSeed } from "./askOrigin";
+import { MAX_HANDOVER } from "./askPopulation";
+import { fetchRowIds } from "./useAskRows";
 import {
   ASK_QUESTION_PARAM,
   ASK_RUN_PARAM,
@@ -578,6 +580,7 @@ export default function AskPage() {
         { [ASK_RUN_PARAM]: started.taskId, [ASK_UNIT_PARAM]: unit },
         { replace: isNew },
       );
+      return started;
     } catch (error) {
       setPending(null);
       if (onNeedsConfirm && error?.name === "AskNeedsConfirm") {
@@ -651,13 +654,17 @@ export default function AskPage() {
     setRerunConfirm(null);
     setRerunning(true);
     try {
-      await launchRun({
+      // A topic's run is asked again on the rows it read, by id: the topic
+      // read again now would hold other sessions.
+      const rowIds = again.topic ? await topicRunIds(run) : null;
+      const sampled = asked.sample_size ?? null;
+      const started = await launchRun({
         existingItems: run.questions,
-        filters: again.filters,
+        filters: rowIds ? [] : again.filters,
         search: asked.search || undefined,
-        ids: again.topic ? undefined : asked.ids || undefined,
-        topic: again.topic || undefined,
-        sampleSize: asked.sample_size ?? null,
+        ids: rowIds || (again.topic ? undefined : asked.ids || undefined),
+        topic: rowIds ? undefined : again.topic || undefined,
+        sampleSize: rowIds ? null : sampled,
         confirm,
         rows: confirmedRows ?? undefined,
         window: again.window,
@@ -671,8 +678,39 @@ export default function AskPage() {
             credits: held.credits,
           }),
       });
+      // The design's word that the same rows are asked again, on a new card.
+      if (inHub && started) {
+        const n = rowIds?.length ?? run.total;
+        enqueueSnackbar(
+          `Asked again on the same ${n.toLocaleString()} ${unitWord(run.unit || unit, n)}. The new answers get their own card.`,
+          { variant: "info" },
+        );
+      }
     } finally {
       setRerunning(false);
+    }
+  };
+
+  // The ids of the rows a topic's run read, to ask it again on them in the
+  // hub; null outside the hub, for a user question, past the ids one ask
+  // takes, or when they can't be read (the topic is then read again in the
+  // run's own window).
+  const topicRunIds = async (run) => {
+    const unitOf = run.unit || unit;
+    if (!inHub || unitOf === "users" || !(run.total > 0)) return null;
+    if (run.total > MAX_HANDOVER) return null;
+    try {
+      const rows = await fetchRowIds({
+        projectId: observeId,
+        taskId: run.taskId,
+        tz: run.tz,
+        filter: null,
+        limit: run.total,
+        unit: unitOf,
+      });
+      return rows.length ? rows.map((row) => row.id) : null;
+    } catch {
+      return null;
     }
   };
 

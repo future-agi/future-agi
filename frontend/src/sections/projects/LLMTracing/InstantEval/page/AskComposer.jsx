@@ -106,6 +106,9 @@ const WRITTEN_FROM = {
 };
 
 const ALL = "all";
+// The smallest sample the confirm drawer offers in place of every row: one
+// that gives a share within a few points (about ±10 at 100).
+const MIN_DRAWER_SAMPLE = 100;
 // The least a size choice's skeleton fills (padding, title row and its
 // one-line cost); the hidden reserve row sets the real height.
 const CHOICE_CARD_HEIGHT = 64;
@@ -1736,8 +1739,12 @@ export default function AskComposer({
         : meta.plural;
   const heldWhat =
     unit === "users" ? "up to " : heldSize == null ? "all " : "a sample of ";
+  // Only a sample big enough to give the same shares within a few points is
+  // offered: a sample of 3 (a tiny confirm size) is not.
   const drawerSample = Boolean(
-    quickCost && (!held || heldSize == null || quickSize < heldSize),
+    quickCost &&
+      quickSize >= MIN_DRAWER_SAMPLE &&
+      (!held || heldSize == null || quickSize < heldSize),
   );
   // Before a start the design switches to the sample; a run the server held
   // back starts it from the drawer.

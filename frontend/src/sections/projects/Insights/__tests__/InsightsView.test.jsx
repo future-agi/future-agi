@@ -2512,6 +2512,35 @@ describe("InsightsView", () => {
     expect(body).not.toHaveProperty("population");
   });
 
+  it("holds Run again with the reason when this install can't run a report", async () => {
+    const LICENSE =
+      "Insights couldn't use Future AGI's managed models: they need an Enterprise license.";
+    mocks.post.mockImplementation((url) =>
+      url === "/tracer/insights/estimate/"
+        ? ok({
+            population: 108,
+            population_is_lower_bound: false,
+            sample_size: 108,
+            setup_problem: { code: "license", message: LICENSE },
+          })
+        : Promise.reject({
+            statusCode: 503,
+            code: "license",
+            message: LICENSE,
+          }),
+    );
+    renderAt(`?report=${CONFIG_ID}`);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Run now" }, { timeout: 5000 }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    expect(await within(dialog).findByText(LICENSE)).toBeInTheDocument();
+    expect(
+      within(dialog).getByRole("button", { name: "Run again" }),
+    ).toBeDisabled();
+    expect(postsTo("/tracer/insights/runs/")).toHaveLength(0);
+  });
+
   it("runs a handed-over report again on the same rows", async () => {
     const FIXED = { preset: "fixed", label: "3 sessions from Instant eval" };
     const rows = [
