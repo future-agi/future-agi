@@ -58,9 +58,7 @@ def test_the_model_is_asked_for_number_first_headlines(monkeypatch):
     assert summary.HEADLINE_RULE in asked[0]
     assert "'13 of 24 (54%) · ignored the request'" in summary.HEADLINE_RULE
     # The counts such a headline leads with are given beside the rates.
-    assert (
-        "Of them: 13 unresolved or abandoned, 9 with an agent failure." in asked[0]
-    )
+    assert "Of them: 13 unresolved or abandoned, 9 with an agent failure." in asked[0]
 
 
 def test_a_number_first_headline_from_a_categorys_counts_is_kept(monkeypatch):
