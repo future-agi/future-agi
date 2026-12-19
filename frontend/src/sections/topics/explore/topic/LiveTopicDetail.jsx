@@ -40,7 +40,7 @@ import {
 import { actionErrorMessage } from "src/sections/projects/requestErrors";
 import TopicWhyButton from "../../why/TopicWhyButton";
 import { startExplanation } from "../../why/whyApi";
-import { causeTip, releaseCompareRequest, seeWhyTip } from "../../why/whyEntry";
+import { refLine, releaseCompareRequest, seeWhyTip } from "../../why/whyEntry";
 import { useWhyInTopics } from "../../why/whyList";
 import TopicsActionSlot from "../../TopicsActionSlot";
 import { useTopicsConfig } from "../api/configApi";
@@ -1415,8 +1415,9 @@ function ScopedTopic({
           {topic.sessions > 0 &&
             (whyHref ? (
               // The cause the explanation names, and how sure, in the
-              // tooltip.
-              <Tooltip title={causeTip(topic.why)} arrow describeChild>
+              // tooltip, as the design's header words it: "Prompt v2.4 ·
+              // Likely".
+              <Tooltip title={refLine(topic.why)} arrow describeChild>
                 <Button
                   component={RouterLink}
                   to={whyHref}

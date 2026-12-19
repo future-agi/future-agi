@@ -62,7 +62,9 @@ export function seeWhyTip(ref) {
 /**
  * The hero card's Why button tooltip, as the design words it: "Likely
  * cause: Prompt v2.4 · Likely" for a single cause found with some
- * confidence; the ref's line otherwise; "" with nothing to say.
+ * confidence, the confidence word always last (the design's hero adds it
+ * after the cause, "Very likely" and "Likely" alike); the ref's line
+ * otherwise; "" with nothing to say.
  */
 export function causeTip(ref) {
   const line = refLine(ref);
@@ -72,10 +74,7 @@ export function causeTip(ref) {
     isText(ref?.cause) &&
     (ref.confidence === "very_likely" || ref.confidence === "likely");
   if (!single) return line;
-  // "Likely cause: Prompt v2.4": a likely cause already says how sure;
-  // only a very likely one adds it.
-  const more = sure && ref.confidence !== "likely" ? ` · ${sure}` : "";
-  return `Likely cause: ${ref.cause.trim()}${more}`;
+  return `Likely cause: ${ref.cause.trim()}${sure ? ` · ${sure}` : ""}`;
 }
 
 /**

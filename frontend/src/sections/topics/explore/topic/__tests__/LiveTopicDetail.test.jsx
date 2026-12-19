@@ -515,6 +515,25 @@ describe("live topic page header", () => {
     expect(screen.getByRole("button", { name: "Fix plan" })).toBeVisible();
   });
 
+  it("names the cause and how sure in the Why button's tooltip", () => {
+    h.detail.mockReturnValue({
+      data: detail({
+        topic: {
+          why: {
+            explanation_id: "e1",
+            clickable: true,
+            cause: "Prompt v2.4",
+            confidence: "likely",
+          },
+        },
+      }),
+    });
+    mount();
+    const why = screen.getByRole("link", { name: "Why it dropped" });
+    // As the design's topic header words it: the cause, then the word.
+    expect(why.getAttribute("title")).toBe("Prompt v2.4 · Likely");
+  });
+
   it("names a saved explanation of a move for the better Why it improved", () => {
     const better = metrics.map((cell) =>
       cell.id === "measure"
