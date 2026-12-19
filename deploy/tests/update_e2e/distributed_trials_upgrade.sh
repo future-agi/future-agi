@@ -39,7 +39,7 @@ git checkout --detach "$head"
 # (CI-generated test credentials are masked) before exiting.
 dump_setup() {
     docker compose ps -a --format '{{.Service}} {{.State}} {{.ExitCode}}' || true
-    docker compose logs --no-color --tail 200 peerdb-init clickhouse-cdc-bootstrap 2>&1 |
+    docker compose logs --no-color --tail 200 clickhouse-native-bootstrap peerdb-init clickhouse-cdc-bootstrap 2>&1 |
         sed -E 's/(password|PASSWORD|passwd)([=:" ]+)[^ "&]+/\1\2***/g' || true
 }
 if ! ./bin/install --distributed --from-source -y; then

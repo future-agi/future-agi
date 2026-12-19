@@ -753,6 +753,27 @@ def test_native_spans_environment_release_other_defaults_refuse(column):
     assert client.writes == []
 
 
+def test_native_spans_without_028_environment_release_columns_is_accepted():
+    # A retained pre-028 spans table (e.g. upgraded from v1.67.0) has neither
+    # environment nor release yet; native bootstrap never ALTERs retained tables.
+    expected = run(MemoryClient())
+    client = MemoryClient()
+    del client.columns["spans"]["environment"]
+    del client.columns["spans"]["release"]
+    assert run(client) == expected
+
+
+@pytest.mark.parametrize("missing_column", ["environment", "release"])
+def test_native_spans_with_partial_028_environment_release_columns_refuses(
+    missing_column,
+):
+    client = MemoryClient()
+    del client.columns["spans"][missing_column]
+    with pytest.raises(core.BootstrapError, match="partial 028 environment/release"):
+        run(client)
+    assert client.writes == []
+
+
 @pytest.mark.parametrize("name", DEPENDENT_NAMES)
 def test_existing_dependent_mismatch_blocks_every_missing_landing_create(name):
     client = MemoryClient()

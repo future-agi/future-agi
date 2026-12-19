@@ -454,6 +454,19 @@ def _check_table(
                     for key, value in _TRAJECTORY_SPAN_COLUMNS.items()
                 }
             )
+        if native:
+            # Retained pre-028 spans tables (e.g. upgrades from v1.67.0) have
+            # neither environment nor release yet: the native bootstrap never
+            # ALTERs a retained table, and readers fall back to OTEL attributes.
+            # Refuse a partial pair (only one of the two columns present).
+            env_rel_present = set(_SPAN_COLUMNS_028) & set(columns)
+            if env_rel_present and env_rel_present != set(_SPAN_COLUMNS_028):
+                raise BootstrapError(
+                    f"{name}: partial 028 environment/release columns {sorted(env_rel_present)}"
+                )
+            if not env_rel_present:
+                for key in _SPAN_COLUMNS_028:
+                    expected.pop(key, None)
     if name == "trace_session" and not native and not source_owned:
         expected.update(
             {

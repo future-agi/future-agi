@@ -811,8 +811,8 @@
     },
     {
       "path": "futureagi/tracer/services/clickhouse/oss_cdc_bootstrap.py",
-      "before_sha256": "9e0957d23fe99b4861b636bea4a7f69b6b973a5d0fcb169e4d8a94b39ed04b41",
-      "after_sha256": "3feb4448b87f6191fd9c1cf255c6e5f709e5bbafa78db20aad5c0448fda8bbe6",
+      "before_sha256": "3feb4448b87f6191fd9c1cf255c6e5f709e5bbafa78db20aad5c0448fda8bbe6",
+      "after_sha256": "7a68998b4f05c357e1e6299f91ff528ee8e2186ec30c2a8cb569929dfb5d4129",
       "declaration": {
         "schema_version": 1,
         "risk_classes": [
@@ -823,9 +823,9 @@
           "clickhouse:simulate_call_execution",
           "clickhouse:tracer_eval_logger"
         ],
-        "mitigation": "Inspection metadata update only: _SPAN_COLUMNS registers the 039 DEFAULT multiIf expressions for the environment and release LowCardinality(String) columns, which supersede the 028 constant defaults, so bootstrap inspection matches the packaged schema; a retained native spans table still on the exact 028 constant defaults is also accepted (readers fall back to the OTEL attributes for those values), so upgrades of installs bootstrapped before 039 pass. No ALTER, mutation, data backfill, or table rewrite is issued; rollback reverts code with no stored state changes.",
-        "review": "https://github.com/future-agi/future-agi/pull/9917#discussion_r4906542917",
-        "reviewer": "arjunfagi",
+        "mitigation": "Inspection-only preflight update: _check_table accepts retained pre-028 native spans tables that have neither environment nor release columns yet (e.g. upgrades from v1.67.0 where readers fall back to OTEL attributes), while still refusing partial 028 pairs or incompatible defaults. No ALTER, mutation, backfill, or table rewrite is issued; rollback reverts code with no stored state changes.",
+        "review": "https://github.com/future-agi/future-agi/pull/11331#discussion_r4933937804",
+        "reviewer": "nik13",
         "large_volume_rehearsal": true
       }
     },
