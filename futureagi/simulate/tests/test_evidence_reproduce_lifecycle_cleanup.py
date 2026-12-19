@@ -2,14 +2,27 @@
 
 from __future__ import annotations
 
+import uuid
 from contextlib import nullcontext
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+import pytest
+from django.utils import timezone
+
+from simulate.models import (
+    EvidenceImportCase,
+    EvidenceReproduceRun,
+    HostedHarnessJob,
+)
 from simulate.selectors import evidence_review as rev
 from simulate.services import evidence_import as ei
 from simulate.services import evidence_reproduce as er
+from simulate.tests.test_evidence_drafts import _certifies, _landed
+from simulate.tests.test_evidence_drafts import cases as cases
+from simulate.tests.test_evidence_drafts import environment as environment
+from simulate.tests.test_evidence_drafts import storage as storage
 
 
 def test_advance_reproduce_cancels_active_runs_when_import_deleted() -> None:
@@ -135,10 +148,22 @@ def test_advance_reproduce_cancels_chunk_run_when_all_chunk_cases_left_drafted()
     assert done is True
 
 
-def test_advance_reproduce_relaunches_canceled_chunk_when_rejected_case_restored() -> (
+def test_advance_reproduce_relaunches_canceled_chunk_with_fresh_idempotency_key() -> (
     None
 ):
-    imp = SimpleNamespace(id="imp-1", reproduce_trials=1)
+    env = SimpleNamespace(id="env-1")
+    imp = SimpleNamespace(
+        id="imp-1",
+        environment=env,
+        reproduce_trials=1,
+        refresh_from_db=MagicMock(),
+    )
+    settled_case = SimpleNamespace(
+        id="case-settled",
+        proposal_object_key="obj/settled",
+        scenario_key="scen-settled",
+        reproduction={"status": "reproduced", "trials": 1},
+    )
     restored_case = SimpleNamespace(
         id="case-restored",
         proposal_object_key="obj/restored",
@@ -147,7 +172,7 @@ def test_advance_reproduce_relaunches_canceled_chunk_when_rejected_case_restored
     )
     canceled_chunk = SimpleNamespace(
         chunk_index=0,
-        case_ids=["case-restored"],
+        case_ids=["case-settled", "case-restored"],
         created_at=datetime(2026, 12, 19, tzinfo=UTC),
         delete=MagicMock(),
         run=SimpleNamespace(
@@ -165,7 +190,8 @@ def test_advance_reproduce_relaunches_canceled_chunk_when_rejected_case_restored
 
     qs_cases = MagicMock()
     qs_cases.filter.return_value = qs_cases
-    qs_cases.order_by.return_value = [restored_case]
+    qs_cases.order_by.return_value = [settled_case, restored_case]
+    qs_cases.update.return_value = 1
 
     qs_runs = MagicMock()
     qs_runs.filter.return_value = qs_runs
@@ -177,20 +203,69 @@ def test_advance_reproduce_relaunches_canceled_chunk_when_rejected_case_restored
         Status=er.EvidenceImportCase.Status, no_workspace_objects=qs_cases
     )
     run_model = SimpleNamespace(no_workspace_objects=qs_runs)
+    fresh_run = SimpleNamespace(
+        id="run-fresh-1", state=er.HostedHarnessJob.State.QUEUED
+    )
 
     with (
         patch.object(er, "EvidenceImport", import_model),
         patch.object(er, "EvidenceImportCase", case_model),
         patch.object(er, "EvidenceReproduceRun", run_model),
         patch.object(er, "_settle_chunk") as settle_mock,
-        patch.object(er, "_launch_reproduce_chunks", return_value=True) as launch_mock,
+        patch.object(er, "require_harness_call_usage"),
+        patch.object(
+            er,
+            "_build_private_versions",
+            return_value=(SimpleNamespace(id="ev-1"), SimpleNamespace(id="sv-1")),
+        ),
+        patch.object(
+            er,
+            "create_selected_harness_run",
+            return_value=(fresh_run, True),
+        ) as create_run_mock,
+        patch.object(er, "_dispatch_run") as dispatch_mock,
     ):
         done = er.advance_reproduce("imp-1")
 
     settle_mock.assert_not_called()
     canceled_chunk.delete.assert_called_once()
-    launch_mock.assert_called_once()
+    create_run_mock.assert_called_once()
+    kwargs = create_run_mock.call_args.kwargs
+    assert kwargs["idempotency_key"] == "evidence-repro:imp-1:c0:rrun-canceled-0"
+    assert kwargs["scenario_keys"] == ["scen-restored"]
+    assert kwargs["reproduce_case_ids"] == ["case-restored"]
+    dispatch_mock.assert_called_once_with(fresh_run)
     assert done is False
+
+
+def test_launch_reproduce_chunks_skips_queued_dispatch_for_cancelled_empty_chunk() -> (
+    None
+):
+    env = SimpleNamespace(id="env-1")
+    imp = SimpleNamespace(
+        id="imp-skip-1",
+        environment=env,
+        reproduce_trials=1,
+        refresh_from_db=MagicMock(),
+    )
+    queued_empty_run = SimpleNamespace(
+        id="run-empty-0", state=er.HostedHarnessJob.State.QUEUED
+    )
+    existing_by_chunk = {
+        0: SimpleNamespace(
+            chunk_index=0, run_id="run-empty-0", run=queued_empty_run, case_ids=[]
+        )
+    }
+
+    with patch.object(er, "_dispatch_run") as dispatch_mock:
+        er._launch_reproduce_chunks(
+            imp,
+            [],
+            existing_by_chunk,
+            skip_dispatch_chunk_indices={0},
+        )
+
+    dispatch_mock.assert_not_called()
 
 
 def test_evidence_review_counts_reproducing_only_for_drafted_cases() -> None:
@@ -456,3 +531,123 @@ def test_evidence_import_clears_inflight_reproduction_on_all_case_transitions() 
             imp, ["rej-1"], reason="not relevant", promotion_reads=ei.RepeatReads()
         )
     clear_mock.assert_called_once_with(["rej-1"], now)
+
+
+@pytest.mark.django_db
+def test_add_to_suite_clears_pending_reproduction_and_preserves_settled_in_db(
+    environment, cases, storage, user, settings
+) -> None:
+    settings.HARNESS_VERSIONING_ENABLED = True
+    settings.HARNESS_BUNDLE_CERTIFY_ENABLED = False
+    drafted, other = _landed(environment, cases, storage)
+    EvidenceImportCase.objects.filter(id=drafted.id).update(
+        reproduction={"status": "running", "trials": 3, "run_id": "run-inflight"}
+    )
+    EvidenceImportCase.objects.filter(id=other.id).update(
+        reproduction={"status": "reproduced", "trials": 3, "run_id": "run-settled"}
+    )
+
+    with _certifies():
+        saved = ei.add_to_suite(
+            drafted.evidence_import,
+            [str(drafted.id)],
+            expected={},
+            idempotency_key="add-repro-clear-db-1",
+            user=user,
+        )
+
+    assert saved is True
+    drafted.refresh_from_db()
+    assert drafted.status == EvidenceImportCase.Status.ADDED
+    assert drafted.reproduction is None
+
+    # Settled verdicts are preserved by _clear_pending_reproduction's JSONField lookup.
+    ei._clear_pending_reproduction([other.id], timezone.now())
+    other.refresh_from_db()
+    assert other.reproduction == {
+        "status": "reproduced",
+        "trials": 3,
+        "run_id": "run-settled",
+    }
+
+
+@pytest.mark.django_db
+def test_cancel_unreject_relaunches_with_fresh_idempotency_key_in_db(
+    environment, cases, storage, settings
+) -> None:
+    settings.HARNESS_VERSIONING_ENABLED = True
+    settings.HARNESS_BUNDLE_CERTIFY_ENABLED = False
+    drafted, _other = _landed(environment, cases, storage)
+    imp = drafted.evidence_import
+    imp.reproduce_trials = 1
+    imp.save(update_fields=["reproduce_trials", "updated_at"])
+
+    EvidenceImportCase.objects.filter(id=drafted.id).update(
+        reproduction={"status": "running", "trials": 1, "run_id": "run-old"}
+    )
+    canceled_job = HostedHarnessJob.objects.create(
+        organization=environment.organization,
+        workspace=environment.workspace,
+        environment=environment,
+        run_id=uuid.uuid4(),
+        idempotency_key=f"evidence-repro:{imp.id}:c0",
+        request_digest="sha256:" + "0" * 64,
+        schema_version="v1",
+        payload={},
+        state=HostedHarnessJob.State.CANCELED,
+    )
+    EvidenceReproduceRun.objects.create(
+        evidence_import=imp,
+        run=canceled_job,
+        chunk_index=0,
+        case_ids=[str(drafted.id)],
+    )
+
+    ei.reject_cases(
+        imp,
+        [str(drafted.id)],
+        reason="temporary reject",
+        promotion_reads=ei.RepeatReads(),
+    )
+    drafted.refresh_from_db()
+    assert drafted.status == EvidenceImportCase.Status.REJECTED
+    assert drafted.reproduction is None
+
+    ei.unreject_cases(imp, [str(drafted.id)], repeat_reads=ei.RepeatReads())
+    drafted.refresh_from_db()
+    assert drafted.status == EvidenceImportCase.Status.DRAFTED
+
+    fresh_run = SimpleNamespace(id=uuid.uuid4(), state=HostedHarnessJob.State.QUEUED)
+    with (
+        patch.object(er, "require_harness_call_usage"),
+        patch.object(
+            er,
+            "_build_private_versions",
+            return_value=(
+                SimpleNamespace(id=environment.environment_version_id),
+                SimpleNamespace(id=environment.suite_version_id),
+            ),
+        ),
+        patch.object(
+            er,
+            "create_selected_harness_run",
+            return_value=(fresh_run, True),
+        ) as create_run_mock,
+        patch.object(er, "_dispatch_run") as dispatch_mock,
+    ):
+        done = er.advance_reproduce(str(imp.id))
+
+    assert done is False
+    assert not EvidenceReproduceRun.no_workspace_objects.filter(
+        run=canceled_job
+    ).exists()
+    create_run_mock.assert_called_once()
+    kwargs = create_run_mock.call_args.kwargs
+    assert kwargs["idempotency_key"] == f"evidence-repro:{imp.id}:c0:r{canceled_job.id}"
+    assert kwargs["scenario_keys"] == [drafted.scenario_key]
+    assert kwargs["reproduce_case_ids"] == [str(drafted.id)]
+    dispatch_mock.assert_called_once_with(fresh_run)
+    drafted.refresh_from_db()
+    assert drafted.reproduction is not None
+    assert drafted.reproduction["status"] == "running"
+    assert drafted.reproduction["run_id"] == str(fresh_run.id)

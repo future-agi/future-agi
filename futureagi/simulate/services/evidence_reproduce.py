@@ -386,6 +386,8 @@ def _launch_reproduce_chunks(
     existing_by_chunk: dict[int, EvidenceReproduceRun] | None = None,
     *,
     active_chunk_indices: set[int] | None = None,
+    relaunch_from_run_id: dict[int, str] | None = None,
+    skip_dispatch_chunk_indices: set[int] | None = None,
 ) -> bool:
     """Build private versions and idempotently launch/dispatch chunked check
     runs for ``cases``, keeping at most ``_max_concurrent_chunks()`` active at
@@ -448,7 +450,11 @@ def _launch_reproduce_chunks(
 
     any_active = active_count > 0
     now = timezone.now()
+    skipped_dispatch = skip_dispatch_chunk_indices or set()
+    relaunch_prev = relaunch_from_run_id or {}
     for idx, existing_link in existing_by_chunk.items():
+        if idx in skipped_dispatch:
+            continue
         if existing_link.run.state == HostedHarnessJob.State.QUEUED:
             try:
                 _dispatch_run(existing_link.run)
@@ -462,17 +468,31 @@ def _launch_reproduce_chunks(
                 )
 
     for idx, chunk in chunks_to_launch:
+        # On partial-restore relaunches, only run the chunk's unsettled cases so
+        # already-settled verdicts are preserved.
+        target_cases = [
+            c
+            for c in chunk
+            if not isinstance(c.reproduction, dict)
+            or c.reproduction.get("status") in ("pending", "running")
+        ] or chunk
+        prev_run_id = relaunch_prev.get(idx)
+        idempotency_key = (
+            f"evidence-repro:{evidence_import.id}:c{idx}:r{prev_run_id}"
+            if prev_run_id
+            else f"evidence-repro:{evidence_import.id}:c{idx}"
+        )
         try:
             run, created = create_selected_harness_run(
                 environment,
-                scenario_keys=[c.scenario_key for c in chunk],
+                scenario_keys=[c.scenario_key for c in target_cases],
                 trials=trials,
-                idempotency_key=f"evidence-repro:{evidence_import.id}:c{idx}",
+                idempotency_key=idempotency_key,
                 picks=picks,
                 for_agent_fix=True,
                 reproduce_import=evidence_import,
                 reproduce_chunk_index=idx,
-                reproduce_case_ids=[str(c.id) for c in chunk],
+                reproduce_case_ids=[str(c.id) for c in target_cases],
             )
             if run.state not in _TERMINAL_STATES:
                 any_active = True
@@ -482,7 +502,7 @@ def _launch_reproduce_chunks(
                 status="running", trials=trials, run_id=str(run.id)
             ).model_dump(mode="json")
             EvidenceImportCase.no_workspace_objects.filter(
-                id__in=[c.id for c in chunk]
+                id__in=[c.id for c in target_cases]
             ).update(reproduction=running_payload, updated_at=now)
             any_active = True
         except Exception as exc:  # noqa: BLE001 - isolate failure to this chunk
@@ -492,7 +512,7 @@ def _launch_reproduce_chunks(
                 chunk_index=idx,
                 error=str(exc),
             )
-            _mark_cases_failed(chunk, trials)
+            _mark_cases_failed(target_cases, trials)
 
     return any_active
 
@@ -742,6 +762,7 @@ def advance_reproduce(evidence_import_id: str) -> bool:
     still_running = False
     active_chunk_indices: set[int] = set()
     cancelled_chunk_indices: set[int] = set()
+    relaunch_from_run_id: dict[int, str] = {}
 
     for repro_run in existing_runs:
         run = repro_run.run
@@ -763,8 +784,9 @@ def advance_reproduce(evidence_import_id: str) -> bool:
                     active_chunk_indices.add(repro_run.chunk_index)
             continue
         if run.state == HostedHarnessJob.State.CANCELED:
-            # Restored DRAFTED cases (e.g. after unreject_cases) should relaunch instead of
-            # settling as failed against an earlier canceled run.
+            # Restored DRAFTED cases (e.g. after unreject_cases) should relaunch with a
+            # fresh idempotency key instead of settling as failed or replaying the canceled run.
+            relaunch_from_run_id[repro_run.chunk_index] = str(run.id)
             repro_run.delete()
             existing_by_chunk.pop(repro_run.chunk_index, None)
             cancelled_chunk_indices.add(repro_run.chunk_index)
@@ -811,6 +833,8 @@ def advance_reproduce(evidence_import_id: str) -> bool:
             eligible,
             existing_by_chunk,
             active_chunk_indices=active_chunk_indices,
+            relaunch_from_run_id=relaunch_from_run_id,
+            skip_dispatch_chunk_indices=cancelled_chunk_indices,
         )
         if any_active:
             return False
