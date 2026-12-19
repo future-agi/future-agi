@@ -43,6 +43,7 @@ import {
   requestRescore,
   rescoreModel,
   rescoreOffer,
+  rescoredResult,
 } from "../whyRescore";
 
 const theme = createTheme({ palette: palette("light") });
@@ -245,6 +246,40 @@ describe("What the re-score found", () => {
     expect(
       screen.getAllByTestId("why-rescore-cell").map((cell) => cell.textContent),
     ).toEqual(["91%", "79%", "91%", "79%"]);
+  });
+
+  it("proves the saved check once the re-score is done, and not before", () => {
+    const saved = measured();
+    saved.result = {
+      ...saved.result,
+      confidence: "timing_only",
+      checks: [
+        { id: "timing", label: "Timing fits", state: "pass", text: "x" },
+        {
+          id: "same_days",
+          label: "Re-scored old sessions",
+          state: "not_run",
+          text: "Old sessions are not re-scored with the new version yet.",
+        },
+      ],
+    };
+    // No re-score, or one still running: the snapshot as saved.
+    expect(rescoredResult(saved)).toBe(saved.result);
+    const running = { ...saved, rescore: { ...RESCORE, status: "running" } };
+    expect(rescoredResult(running)).toBe(saved.result);
+    const done = rescoredResult({ ...saved, rescore: RESCORE });
+    expect(done.checks[1]).toMatchObject({
+      state: "pass",
+      text: "Before the change, sessions score 91% under Tone v3 and 79% under Tone v4.",
+    });
+    expect(done.confidence).toBe("likely");
+    // The new version took under half the change: the check fails.
+    const small = rescoredResult({
+      ...saved,
+      rescore: { ...RESCORE, split: { eval: -2, rows: -10, reported: -12 } },
+    });
+    expect(small.checks[1].state).toBe("fail");
+    expect(small.confidence).toBe("timing_only");
   });
 
   it("says why a re-score failed", () => {

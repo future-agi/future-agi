@@ -22,9 +22,10 @@ one result a row from each version).
 from __future__ import annotations
 
 import math
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from django.db import connection
+from django.utils import timezone
 
 from tracer.models.eval_task import EvalTaskStatus
 from tracer.models.instant_eval import InstantEvalRow
@@ -105,18 +106,32 @@ def _version(rescore_row: WhyRescore, version) -> dict:
     }
 
 
-def _status(rescore_row: WhyRescore, answered: int, expected: int) -> str:
-    """Failed when the re-score or its run failed; completed once its run is
-    done or every row is answered by both versions; running otherwise."""
+# A run's states that end it without a finished score.
+STOPPED = (EvalTaskStatus.FAILED, EvalTaskStatus.DELETED, EvalTaskStatus.PAUSED)
+# A re-score still running this long after it started is read as failed, so
+# the page stops waiting on it.
+GIVE_UP_AFTER = timedelta(hours=6)
+STOPPED_ERROR = "The re-score's run stopped before it finished."
+LATE_ERROR = "The re-score didn't finish."
+
+
+def _status(rescore_row: WhyRescore, answered: int, expected: int) -> tuple:
+    """``(status, error)``: failed when the re-score failed, its run stopped
+    unfinished (failed, paused or deleted) or it has run longer than
+    ``GIVE_UP_AFTER``; completed once its run is done or every row is
+    answered by both versions; running otherwise."""
     task = rescore_row.eval_task
-    if rescore_row.status == FAILED or (
-        task is not None and task.status == EvalTaskStatus.FAILED
-    ):
-        return FAILED
+    if rescore_row.status == FAILED:
+        return FAILED, rescore_row.error or STOPPED_ERROR
     done = task is not None and task.status == EvalTaskStatus.COMPLETED
     if rescore_row.status == COMPLETED or done or (expected and answered >= expected):
-        return COMPLETED
-    return RUNNING
+        return COMPLETED, ""
+    if task is None or task.deleted or task.status in STOPPED:
+        return FAILED, STOPPED_ERROR
+    started = rescore_row.created_at
+    if started is not None and timezone.now() - started > GIVE_UP_AFTER:
+        return FAILED, LATE_ERROR
+    return RUNNING, ""
 
 
 def read(rescore_row: WhyRescore, output) -> dict:
@@ -177,11 +192,11 @@ def read(rescore_row: WhyRescore, output) -> dict:
             "rows": after[rescore.OLD] - before[rescore.OLD],
             "reported": after[rescore.NEW] - before[rescore.OLD],
         }
-    status = _status(rescore_row, len(both), expected)
+    status, error = _status(rescore_row, len(both), expected)
     return {
         "id": str(rescore_row.id),
         "status": status,
-        "error": rescore_row.error if status == FAILED else "",
+        "error": error,
         "unit": rescore_row.unit,
         rescore.OLD: _version(rescore_row, rescore_row.old_version),
         rescore.NEW: _version(rescore_row, rescore_row.new_version),

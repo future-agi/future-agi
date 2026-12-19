@@ -210,6 +210,49 @@ export function rescoreModel(explanation) {
   };
 }
 
+// The check the server saves as not run for an eval's own change.
+const RESCORED_CHECK = "Re-scored old sessions";
+// The share of the change the eval's own part must carry for the re-score
+// to back the verdict.
+const BACKED_SHARE = 0.5;
+
+/**
+ * The explanation's snapshot as the page shows it once its re-score is
+ * done: the saved "Re-scored old sessions" check (saved as not run, since
+ * a completed snapshot is final) takes what the re-score found, "Before
+ * the change, sessions score 91% under Tone v3 and 79% under Tone v4.",
+ * passed when the new version took at least half of the change on the
+ * same sessions and failed otherwise; and "Only timing so far" becomes
+ * "Likely" when it passed. The snapshot unchanged until then.
+ */
+export function rescoredResult(explanation) {
+  const result = explanation?.result;
+  const model = rescoreModel(explanation);
+  if (!result || model?.status !== RESCORE_STATUS.COMPLETED) return result;
+  const split = model.split;
+  const before = explanation.rescore?.scores?.before ?? {};
+  if (!split || !isNumber(before.old) || !isNumber(before.new)) return result;
+  const backed =
+    isNumber(split.reported) &&
+    split.reported !== 0 &&
+    split.eval / split.reported >= BACKED_SHARE;
+  const text =
+    `Before the change, sessions score ${formatValue(before.old, "%")} ` +
+    `under ${model.old} and ${formatValue(before.new, "%")} under ` +
+    `${model.new}.`;
+  const checks = (Array.isArray(result.checks) ? result.checks : []).map(
+    (check) =>
+      check?.id === "same_days" && check.label === RESCORED_CHECK
+        ? { ...check, state: backed ? "pass" : "fail", text }
+        : check,
+  );
+  const confidence =
+    backed && result.confidence === "timing_only"
+      ? "likely"
+      : result.confidence;
+  return { ...result, checks, confidence };
+}
+
 /**
  * The grid's note, as the design writes it: which way the score moves.
  * "The score moves along the columns, not down the rows." when the versions

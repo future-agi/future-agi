@@ -16,7 +16,7 @@ import MixBar from "./MixBar";
 import NumberTiles from "./NumberTiles";
 import { RulersLegend } from "./Rescore";
 import { useRecentChanges } from "./whatChanged";
-import { rescoreModel } from "./whyRescore";
+import { rescoreModel, rescoredResult } from "./whyRescore";
 import {
   causeHeadline,
   checkedFooter,
@@ -147,8 +147,10 @@ export default function Hero({
   const recent = useRecentChanges(changesOf, { enabled: Boolean(changesOf) });
   const saved = explanation?.result;
   const result = saved ?? {};
-  const sure = confidenceLine(result, sources);
-  const checks = howChecks(result);
+  // How sure and the checks as a finished re-score proves them.
+  const proved = rescoredResult(explanation) ?? result;
+  const sure = confidenceLine(proved, sources);
+  const checks = howChecks(proved);
   const factors = costFactorsModel(explanation);
   // The same model the waterfall draws, so the cause's points match it.
   const model = useMemo(() => waterfallModel(saved), [saved]);

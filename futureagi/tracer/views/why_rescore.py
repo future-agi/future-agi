@@ -77,7 +77,14 @@ class WhyRescoreConfirmSerializer(serializers.Serializer):
 
 
 class WhyRescoreConfirmResponseSerializer(ApiErrorResponseSerializer):
-    result = WhyRescoreConfirmSerializer()  # type: ignore[assignment]
+    # 409 answers two ways: ``confirm_required`` with the estimate
+    # (WhyRescoreConfirmSerializer), or a refusal (``not_an_eval``, ``busy``,
+    # a version or pin the re-score can't use) with its message as text.
+    result = serializers.JSONField(  # type: ignore[assignment]
+        required=False,
+        allow_null=True,
+        help_text="The estimate to confirm, or the refusal's message.",
+    )
 
 
 class WhyRescoreResponseSerializer(serializers.Serializer):
@@ -171,13 +178,14 @@ class WhyRescoreView(InsightsLicenseRequired, APIView):
         )
 
     def _confirm(self, found: rescore.Plan, quote: dict):
-        return self._gm.custom_error_response(
-            status.HTTP_409_CONFLICT,
+        body = WhyRescoreConfirmSerializer(
             {
                 "message": "Confirm the estimate to start the re-score.",
                 "quote": quote,
                 rescore.OLD: _label(found, found.old),
                 rescore.NEW: _label(found, found.new),
-            },
-            code=CONFIRM_REQUIRED,
+            }
+        ).data
+        return self._gm.custom_error_response(
+            status.HTTP_409_CONFLICT, dict(body), code=CONFIRM_REQUIRED
         )

@@ -11,6 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 from django.db import migrations
+from django.utils import timezone
 from rest_framework.views import APIView
 
 from accounts.models.organization import Organization
@@ -1347,6 +1348,28 @@ def test_a_rescore_is_done_when_its_run_is_or_every_row_is_answered(rescored):
     failed = rescore_results.read(rescored, "PASS_FAIL")
     assert failed["status"] == FAILED
     assert failed["error"] == "The re-score couldn't start. Try again."
+
+
+@pytest.mark.django_db
+def test_a_rescore_whose_run_stopped_or_ran_too_long_reads_failed(rescored):
+    # Seven of eight sessions are scored by both versions, so it still runs.
+    assert rescore_results.read(rescored, "PASS_FAIL")["status"] == RUNNING
+    EvalTask.no_workspace_objects.filter(id=rescored.eval_task_id).update(
+        status=EvalTaskStatus.PAUSED
+    )
+    rescored.refresh_from_db()
+    paused = rescore_results.read(rescored, "PASS_FAIL")
+    assert paused["status"] == FAILED
+    assert paused["error"] == rescore_results.STOPPED_ERROR
+    EvalTask.no_workspace_objects.filter(id=rescored.eval_task_id).update(
+        status=EvalTaskStatus.RUNNING
+    )
+    late = timezone.now() - rescore_results.GIVE_UP_AFTER - timedelta(minutes=1)
+    WhyRescore.no_workspace_objects.filter(id=rescored.id).update(created_at=late)
+    rescored.refresh_from_db()
+    assert rescore_results.read(rescored, "PASS_FAIL")["error"] == (
+        rescore_results.LATE_ERROR
+    )
 
 
 @pytest.mark.parametrize(
