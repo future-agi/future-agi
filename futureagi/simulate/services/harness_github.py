@@ -38,14 +38,18 @@ _ANONYMOUS_HOURLY_LIMIT = 60
 _FALLBACK_HOURLY_LIMIT = 5000
 # Per-organization hourly caps on shared (non-workspace-owned) credentials so one
 # organization cannot exhaust the shared anonymous or fallback installation quota.
-_SHARED_ANONYMOUS_ORG_HOURLY_LIMIT = 15
-_SHARED_FALLBACK_ORG_HOURLY_LIMIT = 200
+# Sized so 600s background polling leaves interactive headroom for repository connects.
+_SHARED_ANONYMOUS_ORG_HOURLY_LIMIT = 24
+_SHARED_BACKGROUND_ORG_HOURLY_LIMIT = 12
+_SHARED_FALLBACK_ORG_HOURLY_LIMIT = 500
+_ORG_HOURLY_LIMIT = 500
 
 ReadStatus = Literal[
     "ok",
     "not_modified",
     "not_found",
     "rate_limited",
+    "org_rate_limited",
     "not_connected",
     "revoked",
     "error",
@@ -205,6 +209,14 @@ def remaining(credential: ReadCredential) -> int | None:
     return int(value) if value is not None else None
 
 
+def _is_shared_fallback_credential(credential: ReadCredential) -> bool:
+    return (
+        bool(credential.token)
+        and not credential.workspace_owned
+        and not credential.anonymous_public
+    )
+
+
 def _shared_org_hourly_limit(credential: ReadCredential) -> int:
     """Per-organization hourly budget for a shared (non-workspace-owned) credential."""
     if credential.workspace_owned or not credential.organization_id:
@@ -217,7 +229,7 @@ def _shared_org_hourly_limit(credential: ReadCredential) -> int:
                 _SHARED_ANONYMOUS_ORG_HOURLY_LIMIT,
             )
         )
-    if credential.token:
+    if _is_shared_fallback_credential(credential):
         return int(
             getattr(
                 settings,
@@ -226,6 +238,26 @@ def _shared_org_hourly_limit(credential: ReadCredential) -> int:
             )
         )
     return 0
+
+
+def _shared_org_background_cap(credential: ReadCredential, org_limit: int) -> int:
+    """Max background reads an organization may spend before yielding to interactive reads."""
+    reserve_cap = (
+        max(1, int(org_limit * (1 - _ANONYMOUS_RESERVE_SHARE)))
+        if org_limit > 1
+        else org_limit
+    )
+    if credential.anonymous_public:
+        configured = int(
+            getattr(
+                settings,
+                "HARNESS_GITHUB_SHARED_BACKGROUND_ORG_HOURLY_LIMIT",
+                _SHARED_BACKGROUND_ORG_HOURLY_LIMIT,
+            )
+        )
+        if configured > 0:
+            return min(configured, reserve_cap)
+    return reserve_cap
 
 
 def _shared_org_counter_key(credential: ReadCredential, now: datetime) -> str:
@@ -282,11 +314,7 @@ def background_read_allowed(credential: ReadCredential) -> bool:
     org_limit = _shared_org_hourly_limit(credential)
     if org_limit > 0:
         used = cache.get(_shared_org_counter_key(credential, datetime.now(UTC)))
-        background_cap = (
-            max(1, int(org_limit * (1 - _ANONYMOUS_RESERVE_SHARE)))
-            if org_limit > 1
-            else org_limit
-        )
+        background_cap = _shared_org_background_cap(credential, org_limit)
         if used is not None and int(used) >= background_cap:
             return False
     left = remaining(credential)
@@ -411,7 +439,7 @@ def github_get(
         return GitHubResponse("rate_limited", reset_at=waiting)
     shared_reset = _take_shared_org_read(credential, purpose)
     if shared_reset is not None:
-        return GitHubResponse("rate_limited", reset_at=shared_reset)
+        return GitHubResponse("org_rate_limited", reset_at=shared_reset)
     headers = {
         "Accept": accept,
         "X-GitHub-Api-Version": "2022-11-28",
@@ -497,6 +525,17 @@ def read_refused(
             " Integrations",
             status_code=422,
         )
+    if status == "org_rate_limited":
+        wait = _seconds_until(reset_at)
+        return HostedHarnessError(
+            "github_shared_org_limit",
+            "This organization reached the shared GitHub request limit; try again in"
+            f" {_wait_text(wait)} or connect GitHub in Settings > Integrations to"
+            " remove the shared limit",
+            status_code=429,
+            retryable=True,
+            details={"retry_after": wait},
+        )
     if status == "rate_limited":
         wait = _seconds_until(reset_at)
         return HostedHarnessError(
@@ -542,7 +581,9 @@ def take_workspace_read(workspace_id: Any, organization_id: Any = None) -> None:
                 retryable=True,
                 details={"retry_after": wait},
             )
-    org_limit = int(getattr(settings, "HARNESS_GITHUB_ORG_HOURLY_LIMIT", 200))
+    org_limit = int(
+        getattr(settings, "HARNESS_GITHUB_ORG_HOURLY_LIMIT", _ORG_HOURLY_LIMIT)
+    )
     if organization_id and org_limit > 0:
         org_key = f"harness:gh-org-reads:{organization_id}:{now:%Y%m%d%H}"
         cache.add(org_key, 0, _HOUR)

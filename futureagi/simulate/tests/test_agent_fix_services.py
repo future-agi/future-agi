@@ -1777,7 +1777,9 @@ class TestLaunchTreeLimits:
 
         assert options.blocked is None
         assert refused == ("fix_tree_too_large", 413)
-        take.assert_called_with(source_run.workspace_id)
+        take.assert_called_with(
+            source_run.workspace_id, organization_id=source_run.organization_id
+        )
         github.listing.assert_not_called()
         github.archive.assert_called_once()
 
