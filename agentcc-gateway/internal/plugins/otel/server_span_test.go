@@ -128,7 +128,7 @@ func onlySpan(t *testing.T, run engineRun) *otelpkg.Span {
 	return run.spans[0]
 }
 
-func TestTH15426_SpanNamePerCallType(t *testing.T) {
+func TestServerSpan_SpanNamePerCallType(t *testing.T) {
 	chat := newTestRC()
 	chat.EndpointType = "chat"
 	chat.Model = "gpt-4o"
@@ -162,7 +162,7 @@ func TestTH15426_SpanNamePerCallType(t *testing.T) {
 	}
 }
 
-func TestTH15426_CacheHitAttribute(t *testing.T) {
+func TestServerSpan_CacheHitAttribute(t *testing.T) {
 	exact := onlySpan(t, runTraced(t, newTestRC(), "POST", "/v1/chat/completions", func(context.Context, *models.RequestContext) error {
 		t.Fatal("provider called on a cache hit")
 		return nil
@@ -185,7 +185,7 @@ func TestTH15426_CacheHitAttribute(t *testing.T) {
 	}
 }
 
-func TestTH15426_ServerSpanCarriesHTTPStatus(t *testing.T) {
+func TestServerSpan_ServerSpanCarriesHTTPStatus(t *testing.T) {
 	s := onlySpan(t, runTraced(t, newTestRC(), "POST", "/v1/chat/completions", nil))
 	if s.Kind != otelpkg.KindServer {
 		t.Fatalf("kind = %q, want SERVER", s.Kind)
@@ -203,7 +203,7 @@ func TestTH15426_ServerSpanCarriesHTTPStatus(t *testing.T) {
 
 // A request that fails upstream exports the SERVER span and a CLIENT child
 // per attempt, both with their HTTP status, and the parent is ERROR.
-func TestTH15426_UpstreamFailureParentAndChild(t *testing.T) {
+func TestServerSpan_UpstreamFailureParentAndChild(t *testing.T) {
 	rc := newTestRC()
 	rc.Model = "gpt-4o"
 	run := runTraced(t, rc, "POST", "/v1/chat/completions", func(_ context.Context, rc *models.RequestContext) error {
@@ -260,7 +260,7 @@ func TestTH15426_UpstreamFailureParentAndChild(t *testing.T) {
 
 // A retried request that succeeds: the parent is OK and each attempt that
 // was sent has its own child; an attempt never sent has none.
-func TestTH15426_RetriedRequestChildPerAttempt(t *testing.T) {
+func TestServerSpan_RetriedRequestChildPerAttempt(t *testing.T) {
 	rc := newTestRC()
 	rc.Model = "gpt-4o"
 	run := runTraced(t, rc, "POST", "/v1/chat/completions", func(_ context.Context, rc *models.RequestContext) error {
@@ -300,7 +300,7 @@ func TestTH15426_RetriedRequestChildPerAttempt(t *testing.T) {
 // caller sent beyond the model. A 4xx leaves the SERVER span's status UNSET
 // (OTel HTTP semantic conventions); the status code and error.type mark it.
 // The error is the refusal's code, as for a key-gate refusal.
-func TestTH15426_EarlyRefusalExportsSpan(t *testing.T) {
+func TestServerSpan_EarlyRefusalExportsSpan(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		plugin refusingAt
@@ -348,7 +348,7 @@ func TestTH15426_EarlyRefusalExportsSpan(t *testing.T) {
 // A refusal after tracing started keeps its one span: no second span is
 // built for it. A 400 is the client's error: status UNSET, with the code and
 // error.type to filter on.
-func TestTH15426_LaterRefusalSingleSpan(t *testing.T) {
+func TestServerSpan_LaterRefusalSingleSpan(t *testing.T) {
 	run := runTraced(t, newTestRC(), "POST", "/v1/chat/completions", nil, refusingValidator{})
 	s := onlySpan(t, run)
 	assertAttr(t, s, "http.response.status_code", 400)
@@ -360,7 +360,7 @@ func TestTH15426_LaterRefusalSingleSpan(t *testing.T) {
 }
 
 // An unsampled request refused before tracing exports nothing.
-func TestTH15426_EarlyRefusalHonoursSampling(t *testing.T) {
+func TestServerSpan_EarlyRefusalHonoursSampling(t *testing.T) {
 	exp := &captureExporter{}
 	p := NewWithExporter(exp, 0.0001, true)
 	e := pipeline.NewEngine(p, refusingAt{"auth", 20, models.ErrUnauthorized("invalid api key")})
@@ -380,7 +380,7 @@ func TestTH15426_EarlyRefusalHonoursSampling(t *testing.T) {
 
 // A pass-through endpoint that relays a provider's 5xx records no error but
 // is still a failed server span.
-func TestTH15426_PassThrough5xxIsError(t *testing.T) {
+func TestServerSpan_PassThrough5xxIsError(t *testing.T) {
 	rc := newTestRC()
 	rc.EndpointType = "assistants"
 	rc.Response = nil
@@ -395,7 +395,7 @@ func TestTH15426_PassThrough5xxIsError(t *testing.T) {
 // A request the key gate refused with 403 (before routing and the pipeline)
 // exports a SERVER span with status code 403, and nothing the caller sent
 // beyond the method and path.
-func TestTH15426_GateRefusalExportsSpan(t *testing.T) {
+func TestServerSpan_GateRefusalExportsSpan(t *testing.T) {
 	exp := &captureExporter{}
 	p := NewWithExporter(exp, 1.0, true)
 	ctx, _ := models.WithRequestScope(context.Background(), "req-gate-1")
@@ -441,7 +441,7 @@ func TestTH15426_GateRefusalExportsSpan(t *testing.T) {
 // client_cancelled and returns context.Canceled. The request log records it
 // as 499 client-cancelled; the span must too, not as a gateway 500/ERROR, or
 // every abort counts as a gateway 5xx in the customer's APM.
-func TestTH15426_NonStreamClientAbortIs499(t *testing.T) {
+func TestServerSpan_NonStreamClientAbortIs499(t *testing.T) {
 	rc := newTestRC()
 	rc.Response = nil
 	run := runTraced(t, rc, "POST", "/v1/chat/completions", func(_ context.Context, rc *models.RequestContext) error {
@@ -462,7 +462,7 @@ func TestTH15426_NonStreamClientAbortIs499(t *testing.T) {
 // A request that times out before the provider call: the engine sets
 // Flags.Timeout and runs post-plugins before the 408 is recorded on rc. The
 // span must say 408, as the request log does, not 200 OK.
-func TestTH15426_TimeoutBeforeProviderCallIs408(t *testing.T) {
+func TestServerSpan_TimeoutBeforeProviderCallIs408(t *testing.T) {
 	rc := newTestRC()
 	rc.Response = nil
 	ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
@@ -490,7 +490,7 @@ func TestTH15426_TimeoutBeforeProviderCallIs408(t *testing.T) {
 
 // A 5xx the gateway answered is ERROR; a recorded failure whose status does
 // not show it is ERROR too; a 4xx is UNSET; a 2xx is OK.
-func TestTH15426_ServerSpanStatusFollowsSemconv(t *testing.T) {
+func TestServerSpan_ServerSpanStatusFollowsSemconv(t *testing.T) {
 	for _, tc := range []struct {
 		status int
 		failed bool
@@ -517,7 +517,7 @@ func TestTH15426_ServerSpanStatusFollowsSemconv(t *testing.T) {
 // Spans for refusals before tracing are capped (refusal_spans_per_second),
 // so a key-scanning burst cannot crowd real traffic out of the export queue.
 // Real traffic is never capped.
-func TestTH15426_RefusalSpansAreCapped(t *testing.T) {
+func TestServerSpan_RefusalSpansAreCapped(t *testing.T) {
 	exp := &captureExporter{}
 	p := NewWithExporter(exp, 1.0, true)
 	p.refusals = newRefusalLimiter(1) // burst 2
@@ -552,7 +552,7 @@ func TestTH15426_RefusalSpansAreCapped(t *testing.T) {
 	}
 }
 
-func TestTH15426_RefusalLimiterConfig(t *testing.T) {
+func TestServerSpan_RefusalLimiterConfig(t *testing.T) {
 	if l := newRefusalLimiter(-1); l != nil || !l.Allow() {
 		t.Fatal("a negative rate must disable the cap")
 	}
