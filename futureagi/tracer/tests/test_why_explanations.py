@@ -1491,18 +1491,23 @@ def test_a_snapshot_saved_as_normal_with_nothing_measured_reads_as_no_data(
         snapshot_at=END,
         truth_status=STILL_TRUE,
     )
-    counted = _explanation(
-        observe_project,
+    # A completed snapshot is final, so its request is set as it is made.
+    counted = WhyExplanation.no_workspace_objects.create(
+        project=observe_project,
+        organization_id=observe_project.organization_id,
+        workspace_id=observe_project.workspace_id,
+        request=explanations.request_for(
+            {"type": "system_metric", "id": "span_count"},
+            "span count",
+            T0,
+            END,
+            "hour",
+        ),
         status=COMPLETED,
         result={**legacy, "series": {"unit": "spans", "points": []}},
         snapshot_at=END,
         truth_status=STILL_TRUE,
     )
-    counted.request = {
-        **counted.request,
-        "metric": {"type": "system_metric", "id": "span_count"},
-    }
-    counted.save(update_fields=["request"])
 
     listed = auth_client.get(EXPLANATIONS, {"project_id": str(observe_project.id)})
     assert listed.status_code == status.HTTP_200_OK, listed.content
