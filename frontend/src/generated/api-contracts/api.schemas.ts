@@ -91972,8 +91972,16 @@ export type ModelHubSkillsListParams = {
    */
   page_size?: number;
   search?: string;
-  tag?: string;
-  label?: string;
+  /**
+   * One tag or several (repeated query key or a list); any matches.
+   * @maxItems 20
+   */
+  tag?: string[];
+  /**
+   * One label or several (repeated query key or a list); any matches.
+   * @maxItems 20
+   */
+  label?: string[];
   sort?: ModelHubSkillsListSort;
   order?: ModelHubSkillsListOrder;
   /**
@@ -92154,8 +92162,16 @@ export type ModelHubSkillsContextsListParams = {
    */
   page_size?: number;
   search?: string;
-  tag?: string;
-  label?: string;
+  /**
+   * One tag or several (repeated query key or a list); any matches.
+   * @maxItems 20
+   */
+  tag?: string[];
+  /**
+   * One label or several (repeated query key or a list); any matches.
+   * @maxItems 20
+   */
+  label?: string[];
   sort?: ModelHubSkillsContextsListSort;
   order?: ModelHubSkillsContextsListOrder;
 };
