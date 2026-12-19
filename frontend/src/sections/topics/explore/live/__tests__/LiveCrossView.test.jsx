@@ -98,6 +98,24 @@ describe("which requests hit which failures", () => {
     ).toHaveAttribute("href", `/topics/short/${S1}`);
   });
 
+  it("names the quiet requests and each tile's share in tooltips", async () => {
+    mount();
+    const view = await screen.findByRole("region", {
+      name: "Which requests hit which failures",
+    });
+    fireEvent.mouseOver(within(view).getByTestId("cross-quiet"));
+    expect(
+      await screen.findByRole("tooltip", {
+        name: "No single failure stands out in Track an order: each one is under 4% of the request.",
+      }),
+    ).toBeInTheDocument();
+    fireEvent.mouseLeave(within(view).getByTestId("cross-quiet"));
+    fireEvent.mouseOver(within(view).getByTestId("cross-tile-share"));
+    expect(
+      await screen.findByRole("tooltip", { name: "23% of Refund status" }),
+    ).toBeInTheDocument();
+  });
+
   it("leaves quiet requests to the footer and puts Other last", async () => {
     const OTHER = "8f3a51c2-0000-4000-8000-0000000000c1";
     axios.post.mockImplementation(() =>

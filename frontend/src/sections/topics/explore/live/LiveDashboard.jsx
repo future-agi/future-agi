@@ -498,7 +498,8 @@ StatusNotices.propTypes = {
 // The page's ⋯, at the right end of the hub's tab row (in place on narrow
 // screens). New topics opens the review of suggested topics; it waits while
 // sorting runs or is paused. Export CSV stays listed and greys out when
-// there is nothing to export.
+// there is nothing to export. There is no Refresh, as in the design: the
+// counts are read again on their own (Auto refresh).
 function liveMenuItems({
   config,
   canWrite,
@@ -506,7 +507,6 @@ function liveMenuItems({
   onEdit,
   onSettings,
   onAlerts,
-  onRefresh,
   onExport,
   onCopyApi,
 }) {
@@ -544,13 +544,6 @@ function liveMenuItems({
       onClick: onAlerts,
     },
     {
-      id: "refresh",
-      label: "Refresh",
-      icon: "solar:refresh-linear",
-      detail: "Read the latest counts now",
-      onClick: onRefresh,
-    },
-    {
       id: "export",
       label: "Export CSV",
       icon: "solar:download-linear",
@@ -585,7 +578,6 @@ PageMenu.propTypes = {
   onEdit: PropTypes.func,
   onAlerts: PropTypes.func,
   onSettings: PropTypes.func.isRequired,
-  onRefresh: PropTypes.func.isRequired,
   onExport: PropTypes.func,
   onCopyApi: PropTypes.func,
 };
@@ -593,7 +585,7 @@ PageMenu.propTypes = {
 // A backfill has no readable overview yet. The config query polls while
 // sorting, so only mount the data queries after the worker has committed.
 export default function LiveDashboard(props) {
-  const { config, canWrite, onSettings, onRefresh } = props;
+  const { config, canWrite, onSettings } = props;
   const [params, setParams] = useSearchParams();
   const cohort = params.get("cohort");
   const selection = useLiveCohort(props.projectId, cohort);
@@ -632,12 +624,7 @@ export default function LiveDashboard(props) {
     <Stack gap={2} sx={{ px: { xs: 1.5, sm: 3 }, pt: 2, pb: 4, minWidth: 0 }}>
       <Stack {...row}>
         <StatusItem config={config} />
-        <PageMenu
-          config={config}
-          canWrite={canWrite}
-          onSettings={onSettings}
-          onRefresh={onRefresh}
-        />
+        <PageMenu config={config} canWrite={canWrite} onSettings={onSettings} />
       </Stack>
       <StatusNotices
         config={config}
@@ -671,7 +658,6 @@ function ReadyDashboard({
   config,
   canWrite,
   onSettings,
-  onRefresh,
   addGrouping = false,
   onAddGroupingClosed,
 }) {
@@ -694,6 +680,8 @@ function ReadyDashboard({
   const [finding, setFinding] = useState(false);
   const [query, setQuery] = useState("");
   const [split, setSplit] = useState(null);
+  // The Table's header sort, which its Sort button names.
+  const [tableSort, setTableSort] = useState(null);
   // The attention card under the pointer: the list marks its topic's row.
   const [hovered, setHovered] = useState(null);
   // Where the filter panel shows: the Filter pill, a chip, the chips' "+"
@@ -1028,7 +1016,12 @@ function ReadyDashboard({
   );
   const placed = topics.some((t) => Number.isFinite(t?.position));
   const sortUsed = sort ?? (placed ? POSITION_SORT : DEFAULT_SORT);
-  const sortShown = sorts.find((s) => s.id === sortUsed.id) ?? sorts[0];
+  // A Table header sort is the sort in use there, and the Sort button names
+  // it ("Users, highest first"); a pick from the button replaces it.
+  const tableSorted = view === "table" && Boolean(tableSort?.key);
+  const sortShown = tableSorted
+    ? { id: "table", label: tableSort.label }
+    : sorts.find((s) => s.id === sortUsed.id) ?? sorts[0];
   // The Explore views a control leaves as they are, named in its menu as
   // the View menu names them ("Where call time goes" on a voice project).
   const viewTitles = new Map(views.map((v) => [v.id, v.label]));
@@ -1301,7 +1294,7 @@ function ReadyDashboard({
       lensId,
       lens?.name,
     );
-    saveCsv(liveCsv(model, shown, scope), fileName);
+    saveCsv(liveCsv(model, shown), fileName);
     enqueueSnackbar(
       `Exported ${formatCount(shown.length)} topics to ${fileName} in your downloads.`,
       { variant: "success" },
@@ -1611,6 +1604,8 @@ function ReadyDashboard({
             noProblem={!query && lensId === "short" ? source?.no_problem : null}
             crossScope={crossable ? crossScope : null}
             projectId={projectId}
+            tableSort={tableSort}
+            onTableSort={setTableSort}
           />
         )}
         {topicQuery(query) && (
@@ -1731,17 +1726,29 @@ function ReadyDashboard({
             </>
           )}
           {/* The row's end: the live status and its changes, Sort and Find,
-              as the design's one toolbar row ends. */}
+              as the design's one toolbar row ends. They wrap as one group
+              held at the right, so the open search box stays in place next
+              to Sort rather than dropping alone to a new row. */}
           {!map && (
-            <>
-              <Box sx={{ flex: 1 }} />
+            <Stack
+              direction="row"
+              alignItems="center"
+              justifyContent="flex-end"
+              flexWrap="wrap"
+              gap={1}
+              data-testid="topics-toolbar-end"
+              sx={{ ml: "auto", minWidth: 0 }}
+            >
               <StatusItem config={config} view={statusView} />
               {why.on && <ChangesPill projectId={projectId} />}
               {grid && (
                 <SortButton
                   sort={sortShown}
                   options={sorts}
-                  onSort={(id) => change({ sort: id })}
+                  onSort={(id) => {
+                    setTableSort(null);
+                    change({ sort: id });
+                  }}
                   locked={
                     view === "time"
                       ? {
@@ -1764,7 +1771,7 @@ function ReadyDashboard({
                   }}
                 />
               )}
-            </>
+            </Stack>
           )}
           <TopicsActionSlot name="scopeActions">
             <Choice
@@ -1795,10 +1802,6 @@ function ReadyDashboard({
             config={config}
             canWrite={canWrite}
             onSettings={onSettings}
-            onRefresh={() => {
-              setStamp(Date.now());
-              onRefresh();
-            }}
             onReview={() => setReview(true)}
             onEdit={lens && !editing ? startEditing : undefined}
             onAlerts={showAlerts}

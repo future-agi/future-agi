@@ -470,7 +470,7 @@ describe("Live Topics workspace", () => {
       /^184k sessions$/,
     );
   });
-  it("holds New topics, Edit topics, Settings, Alerts, Refresh, Export CSV and Copy API call in one ⋯ menu", async () => {
+  it("holds New topics, Edit topics, Settings, Alerts, Export CSV and Copy API call in one ⋯ menu", async () => {
     serveLive();
     setup();
     await ready();
@@ -479,13 +479,12 @@ describe("Live Topics workspace", () => {
     expect(screen.getAllByRole("button", MORE)).toHaveLength(1);
     openMenu();
     // Each with what it does under its name; the design's ⋯ also copies the
-    // list's API call.
+    // list's API call. It has no Refresh: the page reads again on its own.
     expect(menuItems()).toEqual([
       "New topics",
       "Edit topics",
       "Settings",
       "Alerts",
-      "Refresh",
       "Export CSV",
       "Copy API call",
     ]);
@@ -503,11 +502,7 @@ describe("Live Topics workspace", () => {
     expect(
       screen.getByRole("menuitem", { name: "Export CSV" }),
     ).toHaveAccessibleDescription("This grouping, with the current measure");
-    const reads = () =>
-      state.get.mock.calls.filter(([url]) => url.endsWith("/config/")).length;
-    const before = reads();
-    fireEvent.click(screen.getByRole("menuitem", { name: "Refresh" }));
-    await waitFor(() => expect(reads()).toBeGreaterThan(before));
+    expect(screen.queryByRole("menuitem", { name: "Refresh" })).toBeNull();
   });
   it("opens the review of new topics from the ⋯ menu, with its count", async () => {
     serveLive({ review_count: 3 });
@@ -567,7 +562,6 @@ describe("Live Topics workspace", () => {
     expect(menuItems()).toEqual([
       "New topics",
       "Alerts",
-      "Refresh",
       "Export CSV",
       "Copy API call",
     ]);
@@ -637,12 +631,11 @@ it("waits for the initial sort before mounting any live result requests", async 
   expect(screen.getByTestId("backfill-progress")).toHaveTextContent(
     "Sorting the last 30 days · 16% · 8 of 50 sessions",
   );
-  // Settings and Refresh work while sorting; New topics waits, and there is
-  // nothing to export yet.
+  // Settings works while sorting; New topics waits, and there is nothing to
+  // export yet.
   fireEvent.click(screen.getByRole("button", { name: "More topic actions" }));
   const item = (name) => screen.getByRole("menuitem", { name });
   expect(item(/^New topics/)).toHaveAttribute("aria-disabled", "true");
   expect(item(/^Export CSV/)).toHaveAttribute("aria-disabled", "true");
-  expect(item("Refresh")).not.toHaveAttribute("aria-disabled", "true");
   expect(item(/^Settings/)).not.toHaveAttribute("aria-disabled", "true");
 });

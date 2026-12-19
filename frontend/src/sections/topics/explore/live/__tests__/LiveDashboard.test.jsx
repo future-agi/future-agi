@@ -9,6 +9,7 @@ import {
   vi,
 } from "vitest";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -166,12 +167,14 @@ const newClient = () =>
   });
 
 // Pass one client to two setups to open the page again in the same app.
+let lastClient;
 const setup = ({
   entry = "/",
   config,
   liveCohorts,
   client = newClient(),
 } = {}) => {
+  lastClient = client;
   return render(page({ entry, config, liveCohorts, client }));
 };
 // The page as setup renders it, to render again with a new config.
@@ -209,9 +212,13 @@ const lead = (name) =>
   screen.findByRole("heading", { name }, { timeout: 8000 });
 const attention = () =>
   screen.getByRole("region", { name: "Worth your attention" });
+// The design's ⋯ has no Refresh: the page reads its topics and what changed
+// again on its own (Auto refresh), as this does.
 const refresh = () => {
-  fireEvent.click(screen.getByRole("button", { name: "More topic actions" }));
-  fireEvent.click(screen.getByRole("menuitem", { name: "Refresh" }));
+  act(() => {
+    for (const kind of ["overview", "changes"])
+      lastClient.invalidateQueries({ queryKey: ["topics", "one", kind] });
+  });
 };
 
 // The map is a lazy chunk (the map, its plot and layout): loaded cold, as
@@ -1021,11 +1028,31 @@ describe("the toolbar's menus", () => {
     await waitFor(() => expect(asked()).toContain(1));
   });
 
+  it("names a Table header sort on the Sort button", async () => {
+    setup({ entry: "/?view=table" });
+    await table();
+    const grid = screen.getByRole("table", { name: "Topics" });
+    fireEvent.click(within(grid).getByRole("button", { name: "Users" }));
+    expect(
+      screen.getByRole("button", { name: "Sort: Users, highest first" }),
+    ).toBeInTheDocument();
+    fireEvent.click(within(grid).getByRole("button", { name: "Users" }));
+    expect(
+      screen.getByRole("button", { name: "Sort: Users, lowest first" }),
+    ).toBeInTheDocument();
+  });
+
   it("finds a topic by name, totals what matches, and says when nothing does", async () => {
     setup();
     await table();
     open("Find a topic by name");
     const box = screen.getByRole("textbox", { name: "Find a topic by name" });
+    // The box opens in place, in the row's end group beside Sort.
+    const end = screen.getByTestId("topics-toolbar-end");
+    expect(end).toContainElement(box);
+    expect(
+      within(end).getByRole("button", { name: /^Sort: / }),
+    ).toBeInTheDocument();
     fireEvent.change(box, { target: { value: "ref" } });
     expect(await screen.findByTestId("topics-found")).toHaveTextContent(
       "508 sessions · “ref”",

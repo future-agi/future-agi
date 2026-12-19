@@ -433,18 +433,24 @@ const FEELING_SHARES = new Set([
   "confused_share",
 ]);
 
+// Where AI falls short's own measure: the design lists it only there, under
+// "This grouping".
+const SHORT_OWN = "ended_badly";
+
 /** The measure catalog a grouping offers: How users feel drops the shares
- * of a feeling, which only read across requests. */
+ * of a feeling, which only read across requests, and every grouping but
+ * Where AI falls short drops Ended badly, its own measure. */
 export function lensCatalog(catalog, lensId) {
-  if (lensId !== "feel" || !catalog?.groups) return catalog;
+  if (!catalog?.groups) return catalog;
+  const dropped = (item) =>
+    (lensId === "feel" && FEELING_SHARES.has(item.id)) ||
+    (lensId !== "short" && item.id === SHORT_OWN);
   return {
     ...catalog,
     groups: catalog.groups
       .map((group) => ({
         ...group,
-        items: (group.items ?? []).filter(
-          (item) => !FEELING_SHARES.has(item.id),
-        ),
+        items: (group.items ?? []).filter((item) => !dropped(item)),
       }))
       .filter((group) => group.items.length > 0),
   };
@@ -935,7 +941,7 @@ const CSV_OUTCOMES = [
   ["unresolved", "Unresolved"],
 ];
 
-export function liveCsv(model, rows, scope) {
+export function liveCsv(model, rows) {
   const { measure, splits = [] } = model;
   const suffix = { pct: " %", usd: " USD", ms: " ms" }[measure.unit] ?? "";
   // Rates in whole percents, as the page shows them (61, not 60.99).
@@ -960,10 +966,9 @@ export function liveCsv(model, rows, scope) {
     ...splits.map((s) => s + suffix),
     ...outcomes.map(([id, word]) => words[id] || word),
   ];
+  // The header comes first, as the design's file starts, so a spreadsheet
+  // reads every line after it as a topic; the file's name says what it is.
   return [
-    [
-      `Live Topics · ${scope.start} – ${scope.end} · ${scope.compare} · ${scope.filters.length} filters`,
-    ],
     columns,
     ...rows.map((t) => [
       t.name,

@@ -4295,7 +4295,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
       {!isUserMode && selectedTab === "trace" && (
         <TopicFilterBar list="traces" filtered={!isSimulatorProject} />
       )}
-      {/* Active filter chips — in compare mode, only show Clear/Save at top (chips are inline on each graph) */}
+      {/* Active filter chips — hidden in compare mode (chips are inline on each graph) */}
       {!filterChipsSaved && !showCompare && (
         <FilterChips
           extraFilters={extraFilters.map((f) => ({
@@ -4366,91 +4366,9 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
           }}
         />
       )}
-      {/* Compare mode: show Clear/Save buttons at top when any graph has filters */}
-      {showCompare &&
-        (extraFilters?.length > 0 || compareExtraFilters?.length > 0) && (
-          <Box
-            sx={{
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "flex-end",
-              gap: 1,
-              px: 2,
-              py: 0.5,
-            }}
-          >
-            <Button
-              size="small"
-              onClick={() => {
-                setExtraFilters([]);
-                setCompareExtraFilters([]);
-                try {
-                  localStorage.removeItem(filtersStorageKey);
-                } catch {
-                  /* noop */
-                }
-              }}
-              sx={{
-                color: "text.secondary",
-                minWidth: "auto",
-                p: 0,
-                "&:hover": { color: "text.primary", bgcolor: "transparent" },
-              }}
-            >
-              Clear
-            </Button>
-            <Button
-              size="small"
-              onClick={() => {
-                setFilterChipsSaved(true);
-                if (activeViewTabId) {
-                  saveFiltersToActiveView();
-                } else {
-                  try {
-                    localStorage.setItem(
-                      filtersStorageKey,
-                      JSON.stringify({
-                        tabType: selectedTab,
-                        showCompare: true,
-                        filters: serializeTraceFiltersForPersistence(
-                          selectedTab === "trace"
-                            ? primaryTraceFilters
-                            : primarySpanFilters,
-                        ),
-                        compare_filters: serializeTraceFiltersForPersistence(
-                          selectedTab === "trace"
-                            ? compareTraceFilters
-                            : compareSpansFilters,
-                        ),
-                        compare_date_filter:
-                          selectedTab === "trace"
-                            ? compareTraceDateFilter
-                            : compareSpansDateFilter,
-                        extra_filters:
-                          serializeTraceFiltersForPersistence(extraFilters),
-                        compare_extra_filters:
-                          serializeTraceFiltersForPersistence(
-                            compareExtraFilters,
-                          ),
-                      }),
-                    );
-                  } catch {
-                    /* quota exceeded */
-                  }
-                }
-                enqueueSnackbar("Filters saved", { variant: "success" });
-              }}
-              sx={{
-                color: "text.link",
-                minWidth: "auto",
-                p: 0,
-                "&:hover": { bgcolor: "transparent" },
-              }}
-            >
-              Save
-            </Button>
-          </Box>
-        )}
+      {/* Compare mode has no strip at the top, Clear and Save included, as
+          the filters spec hides it there: each graph's header holds its own
+          Filter, chips and Clear, and Save view keeps a saved view's. */}
       <Box
         sx={{
           display: "flex",

@@ -629,7 +629,9 @@ describe("LLMTracingView saved-view dirty state (TH-4883)", () => {
     );
   });
 
-  it("the compare-mode filter bar Save moves the baseline to the saved config", async () => {
+  // The filters spec hides the chip strip in compare mode, its Save with
+  // it: each graph's header holds its own filters.
+  it("shows no chip strip, Clear or Save at the top in compare mode", async () => {
     harness.observeHeader.activeViewConfig = savedView({
       compare_extra_filters: canonicalFilter("compare-only"),
       display: {
@@ -638,17 +640,7 @@ describe("LLMTracingView saved-view dirty state (TH-4883)", () => {
       },
     });
     await mountView();
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    const [payload, callbacks] = harness.updateSavedView.mock.calls[0];
-    expect(payload.id).toBe("saved-view-1");
-    expect(payload.config.compare_extra_filters).toEqual(
-      canonicalFilter("compare-only"),
-    );
-    await act(async () =>
-      callbacks.onSuccess({ data: { result: { config: payload.config } } }),
-    );
-    expect(harness.observeHeader.setActiveViewConfig).toHaveBeenCalledWith(
-      payload.config,
-    );
+    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+    expect(harness.filterChipsProps).toBeNull();
   });
 });

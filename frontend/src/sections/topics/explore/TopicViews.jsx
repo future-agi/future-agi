@@ -273,6 +273,8 @@ function TopicGrid({
   limit,
   highlight = null,
   noProblem = null,
+  tableSort,
+  onTableSort,
 }) {
   const { measure, splits } = model;
   const split = splits.length > 0;
@@ -359,6 +361,8 @@ function TopicGrid({
         askDenied={askDenied}
         limit={limit}
         noProblem={noProblem}
+        sort={tableSort}
+        onSort={onTableSort}
       />
     );
   return (
@@ -514,14 +518,23 @@ function TopicGrid({
                   }}
                 >
                   <Stack {...row} sx={{ minWidth: 0 }}>
-                    <Typography
-                      variant="s1"
-                      noWrap
+                    {/* The design-system tooltip, as the bar segments
+                        have: what the topic is and its share. */}
+                    <Tooltip
                       title={nameTip(topic, model.unit_label?.many)}
-                      sx={{ fontWeight: 500 }}
+                      arrow
+                      describeChild
+                      placement="top-start"
                     >
-                      {topic.name}
-                    </Typography>
+                      <Typography
+                        variant="s1"
+                        noWrap
+                        data-testid="topic-row-name"
+                        sx={{ fontWeight: 500 }}
+                      >
+                        {topic.name}
+                      </Typography>
+                    </Tooltip>
                     {chips.map((id) => (
                       <TopicChip
                         key={id}
@@ -549,12 +562,18 @@ function TopicGrid({
                         // No count until its sorting finishes.
                         <Box sx={right} data-testid="sorting-count" />
                       ) : live && bars ? (
-                        <Box
-                          sx={{ ...right, color: "text.secondary" }}
+                        <Tooltip
                           title={`${formatCount(topic.sessions)} ${model.unit_label?.many || "sessions"}`}
+                          arrow
+                          describeChild
                         >
-                          {compactCount(topic.sessions)}
-                        </Box>
+                          <Box
+                            data-testid="topic-row-count"
+                            sx={{ ...right, color: "text.secondary" }}
+                          >
+                            {compactCount(topic.sessions)}
+                          </Box>
+                        </Tooltip>
                       ) : (
                         <Box sx={{ ...right, color: "text.secondary" }}>
                           {formatCount(topic.sessions)}
@@ -712,12 +731,21 @@ TopicGrid.propTypes = {
   // Where AI falls short: {sessions, share} with no problem, drawn under
   // the bars.
   noProblem: PropTypes.object,
+  // Live Table: the header sort ({key, direction, label}) the page holds,
+  // so its Sort button names it, and where a header click sends it.
+  tableSort: PropTypes.object,
+  onTableSort: PropTypes.func,
 };
 
 export function Results({ lens, releases, crossScope = null, ...props }) {
   const { topics, model, view } = props;
   const [limit, setLimit] = useState(pageSize);
   const bars = view === "bars" && !model.splits.length;
+  // The live Table's heading carries the same outcome key as the bars, for
+  // its small outcome bars (the design's table legend).
+  const keyed =
+    bars ||
+    (view === "table" && model.source === "live" && !model.splits.length);
   const byMetric =
     model.splits.length > 0 ||
     ((view === "matrix" || view === "time") &&
@@ -783,7 +811,7 @@ export function Results({ lens, releases, crossScope = null, ...props }) {
           heading
         )}
         {toned && <SplitLegend />}
-        {bars && (
+        {keyed && (
           <Box sx={{ maxWidth: "100%", overflowX: "auto" }}>
             {model.basic ? (
               <Stack {...row} sx={{ ...small, whiteSpace: "nowrap" }}>
@@ -818,6 +846,7 @@ export function Results({ lens, releases, crossScope = null, ...props }) {
                 soft={model.source === "live"}
                 live={model.source === "live"}
                 labels={model.outcome_labels}
+                feel={model.source === "live" && lens.id === "feel"}
               />
             )}
           </Box>

@@ -23,7 +23,7 @@ import TopicRowMenu, { ROW_MENU_CLASS } from "../TopicRowMenu";
 import TopicTrend from "../TopicTrend";
 import { Delta, TopicChip } from "../TopicAttention";
 import { deltaText, metric } from "../exploreModel";
-import { shownChips, strongChange } from "./liveModel";
+import { shownChips, strongChange, worsened } from "./liveModel";
 import { silentChipTip } from "../topic/topicPageModel";
 
 // Live Topics' Table view, as the design draws it: Topic (with its chips),
@@ -73,6 +73,14 @@ function sortRows(topics, key, direction) {
 const right = { textAlign: "right", whiteSpace: "nowrap" };
 // The row's ⋯ shows on its hover or keyboard focus.
 const SHOW_MENU = `&:hover .${ROW_MENU_CLASS}, &:focus-within .${ROW_MENU_CLASS}`;
+const UNSORTED = { key: null, direction: "desc" };
+
+/** A header sort in the Sort button's words: "Topic A–Z", "Users, highest
+ * first". */
+export function tableSortLabel(label, key, direction) {
+  if (key === "name") return `${label} ${direction === "asc" ? "A–Z" : "Z–A"}`;
+  return `${label}, ${direction === "asc" ? "lowest" : "highest"} first`;
+}
 
 export default function LiveTopicTable({
   model,
@@ -83,9 +91,14 @@ export default function LiveTopicTable({
   askDenied,
   limit,
   noProblem = null,
+  sort: heldSort,
+  onSort,
 }) {
   const navigate = useNavigate();
-  const [sort, setSort] = useState({ key: null, direction: "desc" });
+  // The page holds the header sort when it names it on its Sort button;
+  // else the table keeps its own.
+  const [ownSort, setOwnSort] = useState(UNSORTED);
+  const sort = onSort ? heldSort ?? UNSORTED : ownSort;
   const { measure } = model;
   const units = model.unit_label?.many || "sessions";
   const max = Math.max(1, ...topics.map((t) => t.sessions || 0));
@@ -125,12 +138,18 @@ export default function LiveTopicTable({
       : key === "measure" || key === "change"
         ? worstFirst
         : "desc";
-  const choose = (key) =>
-    setSort((before) =>
-      before.key === key
-        ? { key, direction: before.direction === "desc" ? "asc" : "desc" }
-        : { key, direction: firstDirection(key) },
-    );
+  const choose = (key) => {
+    const flipped = sort.direction === "desc" ? "asc" : "desc";
+    const direction = sort.key === key ? flipped : firstDirection(key);
+    const label = columns.find((column) => column.key === key)?.label;
+    const next = {
+      key,
+      direction,
+      label: tableSortLabel(label, key, direction),
+    };
+    if (onSort) onSort(next);
+    else setOwnSort(next);
+  };
   return (
     <Box sx={{ overflowX: "auto" }}>
       <Table size="small" sx={{ minWidth: 900 }} aria-label="Topics">
@@ -223,12 +242,15 @@ export default function LiveTopicTable({
                     justifyContent="flex-end"
                     gap={1}
                   >
-                    <Box sx={{ width: 64, display: "flex" }}>
+                    {/* The design's 120px bar: its length the sessions, its
+                        segments each outcome's share. */}
+                    <Box sx={{ width: 120, display: "flex" }}>
                       {topic.outcomes && (
                         <OutcomeBar
                           topic={topic}
                           max={max}
                           soft
+                          dense
                           labels={model.outcome_labels}
                         />
                       )}
@@ -281,10 +303,14 @@ export default function LiveTopicTable({
                 </TableCell>
                 <TableCell sx={right}>
                   <Box sx={{ display: "inline-flex" }}>
+                    {/* Red on a clear drop, as its Change is; grey else. */}
                     <TopicTrend
                       sparkline={topic.sparkline ?? []}
                       measure={topic.measure_daily}
                       release={topic.release ?? undefined}
+                      tone={
+                        worsened(topic.measure, measure) ? "worse" : "quiet"
+                      }
                     />
                   </Box>
                 </TableCell>
@@ -347,4 +373,8 @@ LiveTopicTable.propTypes = {
   limit: PropTypes.number.isRequired,
   // Where it falls short: {sessions, share} that went fine.
   noProblem: PropTypes.object,
+  // The header sort {key, direction, label} when the page holds it, and
+  // where a header click sends the next one.
+  sort: PropTypes.object,
+  onSort: PropTypes.func,
 };

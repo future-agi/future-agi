@@ -225,7 +225,7 @@ describe("live topics table", () => {
     expect(none).toHaveTextContent("72%");
   });
 
-  it("names a row by its description and share, and its New chip's day", () => {
+  it("names a row by its description and share, and its New chip's day", async () => {
     renderTable({ source: "live" }, [
       row("cancel", "Cancel subscription", 7200, 0.29, 0.29, {
         chips: ["new"],
@@ -238,6 +238,17 @@ describe("live topics table", () => {
       "title",
       "Wants to cancel · 7% of all Sessions",
     );
+    // The name and the count show the design-system tooltip on hover, as
+    // the bar's segments do.
+    fireEvent.mouseOver(screen.getByTestId("topic-row-name"));
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Wants to cancel · 7% of all Sessions",
+    );
+    fireEvent.mouseLeave(screen.getByTestId("topic-row-name"));
+    fireEvent.mouseOver(screen.getByTestId("topic-row-count"));
+    expect(
+      await screen.findByRole("tooltip", { name: "7,200 Sessions" }),
+    ).toBeInTheDocument();
   });
 
   it("draws Over time as small charts, the changed ones first", () => {
@@ -410,6 +421,64 @@ describe("live topics table", () => {
     expect(within(table).getByTestId("topic-trend-release")).toHaveTextContent(
       "Prompt v2.4 · Nov 30",
     );
+  });
+
+  it("draws the Trend red only on a clear drop, with the outcome key", () => {
+    const days = ["2026-11-29", "2026-11-30", "2026-12-01"];
+    const daily = (now) =>
+      days.map((date, i) => ({ date, value: i < 2 ? 0.9 : now }));
+    renderTable(
+      { source: "live" },
+      [
+        row("refund", "Refund status", 12500, 0.61, 0.92, {
+          measure_daily: daily(0.61),
+        }),
+        row("track", "Track an order", 47900, 0.86, 0.85, {
+          measure_daily: daily(0.86),
+        }),
+      ],
+      "table",
+    );
+    const table = screen.getByRole("table", { name: "Topics" });
+    const [refund, track] = within(table).getAllByTestId("topic-trend");
+    expect(refund).toHaveAttribute("data-tone", "worse");
+    expect(track).toHaveAttribute("data-tone", "quiet");
+    // The table's heading carries the outcome key, as the bars' does.
+    expect(
+      screen.getByRole("button", { name: "What the colours mean" }),
+    ).toBeInTheDocument();
+  });
+
+  it("says what each feeling means on How users feel", async () => {
+    render(
+      <ThemeProvider theme={theme}>
+        <MemoryRouter>
+          <Results
+            topics={[
+              row("satisfied", "Satisfied", 750, 0.9, 0.9),
+              row("frustrated", "Frustrated", 250, 0.2, 0.2),
+            ]}
+            model={{ measure, splits: [], source: "live" }}
+            view="bars"
+            lens={{ id: "feel", name: "How users feel" }}
+            topicPath={(t) => `/topics/${t.id}`}
+            onOpen={vi.fn()}
+            handoffs={{ live: true, busy: false, whyOn: false }}
+          />
+        </MemoryRouter>
+      </ThemeProvider>,
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "What the colours mean" }),
+    );
+    const feelings = await screen.findByTestId("feelings-meaning");
+    expect(feelings).toHaveTextContent(
+      "Satisfied75%Thanked the agent or left happy",
+    );
+    expect(feelings).toHaveTextContent(
+      "Frustrated25%Complained, swore, or gave up angry",
+    );
+    expect(feelings).toHaveTextContent("NeutralNo clear feeling either way");
   });
 
   it("says New where a new topic's change would be", () => {

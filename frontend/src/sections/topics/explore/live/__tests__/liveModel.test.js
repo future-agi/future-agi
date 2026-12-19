@@ -335,11 +335,7 @@ describe("live Topics", () => {
       { n: 10, value: null, tooFew: true },
       { n: 210, value: 0.78, tooFew: undefined },
     ]);
-    const csv = liveCsv(
-      { ...overview, splits: ["Mobile", "Web"] },
-      rows,
-      scope,
-    );
+    const csv = liveCsv({ ...overview, splits: ["Mobile", "Web"] }, rows);
     expect(csv).toContain("'=Refunds");
     expect(csv).toContain("80,90,-10,,78");
     expect(csv).not.toContain("private-filter");
@@ -400,9 +396,11 @@ describe("live Topics", () => {
           cells: [],
         },
       ],
-      { ...scope, filters: [] },
     );
-    const [, header, row] = csv.split("\n");
+    // The header is the first line: no title row before it.
+    const [header, row] = csv.split("\n");
+    expect(header.startsWith('"Topic",')).toBe(true);
+    expect(csv).not.toContain("Live Topics");
     expect(header).toContain(
       '"Completed","Partly resolved","Escalated","Unresolved"',
     );
@@ -842,7 +840,26 @@ describe("the toolbar's menus", () => {
     expect(lensCatalog(catalog, "feel").groups).toEqual([
       { label: "This grouping", items: [{ id: "resolution_rate" }] },
     ]);
-    expect(lensCatalog(catalog, "want")).toBe(catalog);
+    expect(lensCatalog(catalog, "want")).toEqual(catalog);
+  });
+
+  it("lists Ended badly only on Where AI falls short, as the design does", () => {
+    const catalog = {
+      default: "resolution_rate",
+      groups: [
+        {
+          label: "Built in",
+          items: [{ id: "resolution_rate" }, { id: "ended_badly" }],
+        },
+      ],
+    };
+    const ids = (lens) => {
+      const [group] = lensCatalog(catalog, lens).groups;
+      return group.items.map((item) => item.id);
+    };
+    expect(ids("want")).toEqual(["resolution_rate"]);
+    expect(ids("feel")).toEqual(["resolution_rate"]);
+    expect(ids("short")).toEqual(["resolution_rate", "ended_badly"]);
   });
 
   it("describes the Heatmap as requests against failures where it crosses them", () => {

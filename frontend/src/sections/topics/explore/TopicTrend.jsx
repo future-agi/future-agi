@@ -57,7 +57,20 @@ function linePath(values, lo, hi) {
     .join(" ");
 }
 
-export default function TopicTrend({ sparkline, measure = null, release }) {
+// The line's colour: the series colour by default; on the live Table, red
+// on a topic that clearly got worse and quiet grey on every other one.
+const strokeOf = (theme, tone) => {
+  if (tone === "worse") return theme.palette.status.danger.solid;
+  if (tone === "quiet") return theme.palette.text.disabled;
+  return seriesColor(theme, 0);
+};
+
+export default function TopicTrend({
+  sparkline,
+  measure = null,
+  release,
+  tone,
+}) {
   const theme = useTheme();
   const measured = measureValues(measure, sparkline);
   let values;
@@ -91,6 +104,7 @@ export default function TopicTrend({ sparkline, measure = null, release }) {
       component="svg"
       data-testid="topic-trend"
       data-measure={measured ? "true" : undefined}
+      data-tone={tone}
       role="img"
       aria-label={trendLabel(values, Boolean(measured), marker)}
       viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
@@ -114,7 +128,7 @@ export default function TopicTrend({ sparkline, measure = null, release }) {
       <path
         d={linePath(values, lo, hi)}
         fill="none"
-        stroke={seriesColor(theme, 0)}
+        stroke={strokeOf(theme, tone)}
         strokeWidth={1.5}
         strokeLinecap="round"
         strokeLinejoin="round"
@@ -134,4 +148,6 @@ TopicTrend.propTypes = {
     name: PropTypes.string,
     at: PropTypes.string,
   }),
+  /** "worse" draws the line red, "quiet" grey; else the series colour. */
+  tone: PropTypes.oneOf(["worse", "quiet"]),
 };
