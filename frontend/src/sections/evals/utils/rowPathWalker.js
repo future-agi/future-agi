@@ -13,7 +13,7 @@ import {
 } from "src/components/traceDetailDrawer/contentUnavailable";
 import { isMappingPath } from "./evalMappingPath";
 
-export const EAGER_DEPTH = 4;
+export const EAGER_DEPTH = 5;
 export const ARRAY_PEEK = 500;
 export const DICT_LIMIT = 5000;
 

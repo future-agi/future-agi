@@ -237,12 +237,26 @@ export function normalizeTracing(raw = {}, observeFallback = null) {
   const projectId = String(src.projectId || linkedObserve?.projectId || "");
   const projectName = String(src.projectName || linkedObserve?.projectName || "");
   const sampleRate = normalizeSampleRate(src.sampleRate ?? DEFAULT_TRACING.sampleRate);
+  const fallback =
+    observeFallback && typeof observeFallback === "object"
+      ? observeFallback
+      : null;
+  const captureContent =
+    typeof src.captureContent === "boolean"
+      ? src.captureContent
+      : typeof fallback?.captureContent === "boolean"
+        ? fallback.captureContent
+        : undefined;
 
   return {
     enabled,
     projectId,
     projectName,
     sampleRate,
+    // Preserve the stored content-capture setting of a deployment being
+    // reloaded or redeployed (from EE's observe view); absent on a new
+    // deployment, where it follows `enabled`.
+    ...(typeof captureContent === "boolean" ? { captureContent } : {}),
   };
 }
 

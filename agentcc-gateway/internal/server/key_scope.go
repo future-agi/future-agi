@@ -49,6 +49,14 @@ func (s *Server) KeyScopeReporter() *keyscope.Reporter {
 	return s.keyScopes.reporter
 }
 
+// SetKeyScopeSpend gives the key admin API the keyscope plugin's spend store,
+// so GET /-/keys/{id} reports a budgeted key's spend. Call before Start().
+func (s *Server) SetKeyScopeSpend(spend *keyscope.Spend) {
+	if s.keyHandlers != nil {
+		s.keyHandlers.SetKeyScopeSpend(spend)
+	}
+}
+
 // start runs the reporter until stop.
 func (st *keyScopeState) start() {
 	if st == nil || st.reporter == nil || st.cancel != nil {

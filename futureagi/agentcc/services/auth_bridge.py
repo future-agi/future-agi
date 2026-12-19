@@ -23,6 +23,7 @@ from agentcc.services.key_metadata import (
     platform_key_metadata,
     platform_speech_relay,
 )
+from agentcc.validators import RESERVED_KEY_METADATA
 
 if TYPE_CHECKING:
     from accounts.models import Organization
@@ -189,7 +190,10 @@ def notify_gateway_key_change(*, key_pk: Any, gateway_key_id: str) -> bool:
     except GatewayClientError as exc:
         if exc.status_code == 404 and key.key_hash:
             try:
-                client.import_keys([gateway_key_payload(key)])
+                server_meta = server_metadata_for_keys([key]).get(key.pk)
+                client.import_keys(
+                    [gateway_key_payload(key, server_metadata=server_meta)]
+                )
                 return True
             except GatewayClientError:
                 logger.warning("gateway_key_notify_failed", key_id=gateway_key_id)
@@ -247,32 +251,69 @@ class BulkKeyRow:
     """Lightweight attribute view over projected bulk-export values."""
 
     __slots__ = BULK_KEY_VALUE_FIELDS
+    id: Any
 
     def __init__(self, **fields):
         for field in BULK_KEY_VALUE_FIELDS:
             setattr(self, field, fields[field])
 
+    @property
+    def pk(self) -> Any:
+        return self.id
 
-def gateway_key_payload(key):
+
+def server_metadata_for_keys(keys) -> dict[Any, dict[str, Any]]:
+    """Merged server-owned reserved metadata ``{key.pk: entries}`` for EE
+    agent keys and deployment-grant keys among ``keys``."""
+    key_list = list(keys)
+    if not key_list:
+        return {}
+    from agentcc.services import deployment_grants, ee_agent_key_policy
+
+    merged = ee_agent_key_policy.payload_metadata(key_list)
+    for pk, entries in deployment_grants.payload_metadata(key_list).items():
+        merged[pk] = {**merged.get(pk, {}), **entries}
+    return merged
+
+
+def _server_entries(server_metadata) -> dict:
+    """The entries of ``server_metadata`` a key may carry: every one but
+    org_id and user_id, which come only from the key's own organization and
+    user."""
+    return {
+        name: value
+        for name, value in (server_metadata or {}).items()
+        if name not in ("org_id", "user_id")
+    }
+
+
+def gateway_key_payload(key, *, server_metadata=None):
     """A stored key as the gateway loads it by hash (its ``SyncedKey``).
 
     Startup sync pulls these from the bulk endpoint and Sync pushes them; the
-    raw key never leaves Django.
+    raw key never leaves Django. ``server_metadata`` is reserved entries the
+    platform sets on the key from records no tenant can write; they are added
+    to the stored metadata after it is cleaned and never set org_id or
+    user_id.
     """
     # A stored org_id, user_id or reserved name never reaches the gateway:
     # org_id is always the key's own organization and user_id the key's own
     # user, so a sync rebuilds the key with the person it was created for.
-    # The platform's speech marker is the one reserved entry sent, and only
-    # when the stored value is the platform's own for this key.
+    # The platform's speech marker is the one reserved entry sent from the
+    # stored metadata, and only when the stored value is the platform's own
+    # for this key; other reserved entries come only from server_metadata.
     metadata = _stringify_metadata(
-        platform_key_metadata(
-            key.metadata or {},
-            key.organization_id,
-            user_id=key.user_id,
-            speech_relay=platform_speech_relay(key.metadata, key.gateway_key_id),
-            byok_relay=bool(getattr(key, "is_platform_key", False))
-            and platform_byok_relay(key.metadata, key.gateway_key_id),
-        )
+        {
+            **_server_entries(server_metadata),
+            **platform_key_metadata(
+                key.metadata or {},
+                key.organization_id,
+                user_id=key.user_id,
+                speech_relay=platform_speech_relay(key.metadata, key.gateway_key_id),
+                byok_relay=bool(getattr(key, "is_platform_key", False))
+                and platform_byok_relay(key.metadata, key.gateway_key_id),
+            ),
+        }
     )
     created_at = getattr(key, "created_at", None)
     return {
@@ -315,6 +356,8 @@ def provision_key(
     organization=None,
     metadata_enforcement="off",
     *,
+    server_metadata=None,
+    expires_at=None,
     byok_relay=False,
     is_platform_key=False,
     encrypt_raw_key=False,
@@ -342,13 +385,17 @@ def provision_key(
         owner=owner,
         models=models,
         providers=providers,
-        metadata=platform_key_metadata(
-            metadata,
-            org.id if org else None,
-            user_id=user.pk if user else None,
-            byok_relay=byok_relay,
-        ),
+        metadata={
+            **_server_entries(server_metadata),
+            **platform_key_metadata(
+                metadata,
+                org.id if org else None,
+                user_id=user.pk if user else None,
+                byok_relay=byok_relay,
+            ),
+        },
         metadata_enforcement=metadata_enforcement,
+        expires_at=expires_at,
     )
 
     raw_key = result.get("key", "")
@@ -416,6 +463,7 @@ def provision_key(
                     "is_platform_key": bool(is_platform_key),
                     "encrypted_raw_key": encrypted_raw,
                     "deleted": False,
+                    **({"expires_at": expires_at} if expires_at is not None else {}),
                 },
             )
         # A workspace delete revokes its keys, deactivates the workspace, then
@@ -997,11 +1045,13 @@ def _gateway_expires_at(gateway_key):
 def _restore_missing_keys(client, org, gateway_key_ids):
     """Push the keys the gateway should hold but lacks (e.g. after a restart
     without startup sync) and return how many it loaded."""
+    missing_keys = list(
+        gateway_loadable_keys(org).exclude(gateway_key_id__in=gateway_key_ids)
+    )
+    server_meta = server_metadata_for_keys(missing_keys)
     payload = [
-        gateway_key_payload(key)
-        for key in gateway_loadable_keys(org).exclude(
-            gateway_key_id__in=gateway_key_ids
-        )
+        gateway_key_payload(key, server_metadata=server_meta.get(key.pk))
+        for key in missing_keys
     ]
     unrecoverable = (
         _live_keys(org)
@@ -1034,3 +1084,21 @@ def _restore_missing_keys(client, org, gateway_key_ids):
         return 0
     logger.info("sync_keys_restored", pushed=len(payload), loaded=loaded)
     return loaded
+
+
+def bound_key_metadata(metadata, organization_id):
+    """Key metadata as the gateway may hold it, bound to ``organization_id``.
+
+    org_id is always the key's own organization, never a stored or supplied
+    value, and the other reserved entries are dropped: the gateway reads them
+    as authority (see ``RESERVED_KEY_METADATA``), so none may come from a
+    tenant, including metadata stored before they were rejected.
+    """
+    bound = {
+        key: value
+        for key, value in (metadata if isinstance(metadata, dict) else {}).items()
+        if key not in RESERVED_KEY_METADATA
+    }
+    if organization_id:
+        bound["org_id"] = str(organization_id)
+    return bound
