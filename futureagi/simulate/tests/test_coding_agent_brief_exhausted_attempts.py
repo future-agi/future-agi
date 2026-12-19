@@ -1,3 +1,4 @@
+from contextlib import ExitStack
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -52,7 +53,7 @@ class ExhaustedBriefArchiveSkipTests(SimpleTestCase):
             locked_paths=[],
         )
 
-        with (
+        patches = [
             patch(
                 "simulate.selectors.agent_fix_outside.AgentFixRun",
                 fake_fix_run_model,
@@ -122,10 +123,6 @@ class ExhaustedBriefArchiveSkipTests(SimpleTestCase):
                 return_value=refused_error,
             ),
             patch(
-                "simulate.selectors.agent_fix_outside._source_archive_file_paths",
-                return_value=["agent/main.py"],
-            ) as mock_archive_paths,
-            patch(
                 "simulate.selectors.agent_fix_outside.source_failures",
                 return_value=[],
             ),
@@ -141,7 +138,17 @@ class ExhaustedBriefArchiveSkipTests(SimpleTestCase):
                 "simulate.selectors.agent_fix_outside._instructions",
                 return_value="instructions",
             ),
-        ):
+        ]
+
+        with ExitStack() as stack:
+            for ctx in patches:
+                stack.enter_context(ctx)
+            mock_archive_paths = stack.enter_context(
+                patch(
+                    "simulate.selectors.agent_fix_outside._source_archive_file_paths",
+                    return_value=["agent/main.py"],
+                )
+            )
             brief = coding_agent_brief(source_run, reader=None)
         return brief, mock_archive_paths
 

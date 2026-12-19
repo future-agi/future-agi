@@ -810,10 +810,10 @@ def _persona(scenario, classic: dict | None = None) -> dict | None:
     it switches language, and the languages and identifiers under ``metadata``.
     """
     persona = scenario.persona if scenario is not None else None
-    if (not isinstance(persona, dict) or not persona) and classic is not None:
+    if scenario is None and classic is not None:
         persona = classic.get("persona_details")
-    if isinstance(persona, str):
-        persona = {"name": persona} if persona.strip() else None
+        if isinstance(persona, str):
+            persona = {"name": persona} if persona.strip() else None
     if not isinstance(persona, dict) or not persona:
         return None
     if len(json.dumps(persona, separators=(",", ":"))) <= _CALLER_TEXT_LIMIT:
