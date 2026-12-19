@@ -139,8 +139,7 @@ class TestEpochWebsocketNotifications:
             eval_grading=None,
         )
 
-        layer.group_send.assert_awaited_once_with(
-            "epoch_updates_org-1",
+        expected_event = (
             {
                 "type": "epoch_update",
                 "payload": {
@@ -163,6 +162,11 @@ class TestEpochWebsocketNotifications:
                 },
             },
         )
+        assert layer.group_send.await_count == 2
+        layer.group_send.assert_any_await(
+            f"epoch_updates_org-1_env_{env_id}", expected_event
+        )
+        layer.group_send.assert_any_await("epoch_updates_org-1", expected_event)
 
     @patch("simulate.utils.websocket_notifications.get_channel_layer")
     def test_notify_epoch_update_fails_open_on_channel_error(self, mock_get_layer):
@@ -295,8 +299,7 @@ class TestEpochWebsocketNotifications:
             workspace_id="ws-1",
             fix_run_id="fix-1",
         )
-        layer.group_send.assert_awaited_once_with(
-            "epoch_updates_org-1",
+        expected_issue_event = (
             {
                 "type": "issue_epoch_update",
                 "payload": {
@@ -310,6 +313,11 @@ class TestEpochWebsocketNotifications:
                 },
             },
         )
+        assert layer.group_send.await_count == 2
+        layer.group_send.assert_any_await(
+            "epoch_updates_org-1_env_env-1", expected_issue_event
+        )
+        layer.group_send.assert_any_await("epoch_updates_org-1", expected_issue_event)
 
         layer.group_send = AsyncMock(side_effect=RuntimeError("boom"))
         notify_issue_epoch_update(

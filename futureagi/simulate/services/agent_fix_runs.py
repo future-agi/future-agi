@@ -1157,19 +1157,23 @@ def _publish_org_queue_changed(organization_id: Any) -> None:
             deleted=False,
         )
         .order_by("created_at", "id")
-        .values_list("id", "workspace_id")[:200]
+        .values_list("id", "workspace_id", "environment_id")[:200]
     )
     if not rows:
         return
     by_workspace: dict[str | None, list[str]] = {}
-    for run_id, workspace_id in rows:
+    envs_by_workspace: dict[str | None, list[str]] = {}
+    for run_id, workspace_id, environment_id in rows:
         key = str(workspace_id) if workspace_id is not None else None
         by_workspace.setdefault(key, []).append(str(run_id))
+        if environment_id is not None:
+            envs_by_workspace.setdefault(key, []).append(str(environment_id))
     for workspace_key, run_ids in by_workspace.items():
         notify_epoch_queue_changed(
             organization_id=organization_id,
             workspace_id=workspace_key,
             affected_fix_run_ids=run_ids,
+            environment_ids=envs_by_workspace.get(workspace_key, ()),
             debounce=False,
         )
 
