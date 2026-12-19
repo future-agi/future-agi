@@ -17,15 +17,17 @@ RL environment billing settlement and low-balance admission refusals.
   the funded organization, and verifies HTTP `402` with unchanged real ledger
   balance on the low-balance organization. It **must only be run manually** by
   an operator with staging credentials and explicit paid-API authorization.
-  Never run `--mode live` in CI or against production.
+  Never run `--mode live` in CI or against production (`--mode live` enforces
+  `CLOUD_DEPLOYMENT=DEV` and refuses `US`/`EU`).
 
 ## Staging Fixture Requirements
 
 Configure the staging stack with all four prerequisites below before running a
 live smoke:
 
-1. **Cloud billing active:** `CLOUD_DEPLOYMENT` is set (`DEV`, `US`, or `EU`)
-   with the Cloud billing overlay installed so
+1. **Cloud billing active:** `CLOUD_DEPLOYMENT` is set (`DEV` for staging;
+   `--mode live` refuses non-`DEV` deployments such as `US` or `EU`) with the
+   Cloud billing overlay installed so
    `simulate.services.harness_usage.is_cloud_billing_active()` returns `True`.
 2. **HTTPS callback origin:** `HARNESS_PUBLIC_BASE_URL` is set to a public
    `https://` origin (no trailing slash required; validated by the same
@@ -130,7 +132,8 @@ flags required):
 1. **Funded episode (`active_sec > 0`):** Reads real funded org balance before
    from `GET /usage/ledger/v1/balance/`, opens an RL session
    (`POST /simulate/api/rl/v1/create_session`), runs one train-split episode
-   (`tasks` -> `create` -> `prompt` -> `delete`), always closes the session
+   (`tasks` -> `create` with `503 session_starting` boot polling -> `prompt` ->
+   `delete`), always closes the session
    (`POST /simulate/api/rl/v1/delete_session`) in `try/finally`, polls
    `GET /usage/ledger/v1/balance/` until settlement lands, and verifies a real
    positive credit drawdown (`observed_delta > 0`, meeting the sandbox compute

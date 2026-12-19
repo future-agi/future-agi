@@ -712,6 +712,11 @@ def run_live_staging_lane(
        reads low-balance org ledger balance after, and asserts HTTP `402` with
        zero credit debit.
     """
+    if config.cloud_deployment != "DEV":
+        raise StagingLaneError(
+            "Live staging lane only allows CLOUD_DEPLOYMENT=DEV "
+            f"(got {config.cloud_deployment!r}); never run --mode live against production."
+        )
     if not (funded_api_key.strip() and funded_secret_key.strip()):
         raise StagingLaneError(
             "FI_RL_API_KEY and FI_RL_SECRET_KEY are required for live mode."
@@ -805,10 +810,10 @@ def run_live_staging_lane(
                 timeout=timeout,
                 opener=opener,
             )
-            if 200 <= ep_status < 300 and ep_status != 202:
+            if 200 <= ep_status < 300:
                 episode_started = clock_fn()
                 break
-            if ep_status == 202:
+            if ep_status == 503 and ep_body.get("error") == "session_starting":
                 if clock_fn() >= boot_deadline:
                     raise StagingLaneError(
                         "Funded staging episode /create timed out after "

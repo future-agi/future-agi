@@ -67,7 +67,7 @@ def _make_live_stub_opener(
     funded_balances_micros: list[int],
     low_balances_micros: list[int],
     session_id: str = "sess-live-1",
-    create_statuses: list[int] | None = None,
+    create_responses: list[tuple[int, dict[str, object]]] | None = None,
     prompt_status: int = 200,
     low_create_status: int = 402,
     low_create_payload: dict[str, object] | None = None,
@@ -75,7 +75,20 @@ def _make_live_stub_opener(
     """Build a deterministic HTTP opener simulating staging ledger + RL APIs."""
     funded_iter = iter(funded_balances_micros)
     low_iter = iter(low_balances_micros)
-    create_iter = iter(create_statuses or [202, 200])
+    default_create_responses: list[tuple[int, dict[str, object]]] = [
+        (
+            503,
+            {
+                "error": "session_starting",
+                "message": "the session's sandbox is starting",
+                "retryable": True,
+            },
+        ),
+        (200, {"sid": session_id}),
+    ]
+    create_iter = iter(
+        create_responses if create_responses is not None else default_create_responses
+    )
     seen_calls: list[dict[str, object]] = []
 
     def _opener(req, timeout: float):
@@ -118,10 +131,8 @@ def _make_live_stub_opener(
             )
 
         if url.endswith("/simulate/api/rl/v1/create"):
-            status = next(create_iter)
-            if status == 202:
-                return _json_response(202, {"status": "starting"})
-            return _json_response(status, {"sid": session_id})
+            status, payload = next(create_iter)
+            return _json_response(status, payload)
 
         if url.endswith("/simulate/api/rl/v1/prompt"):
             return _json_response(prompt_status, {"prompt": "Start episode"})
@@ -316,7 +327,17 @@ def test_run_live_staging_lane_reads_balances_runs_episode_and_closes_session():
         # Low-balance org before & after: $0.10 unchanged
         low_balances_micros=[100_000, 100_000],
         session_id="sess-live-42",
-        create_statuses=[202, 200],
+        create_responses=[
+            (
+                503,
+                {
+                    "error": "session_starting",
+                    "message": "the session's sandbox is starting",
+                    "retryable": True,
+                },
+            ),
+            (200, {"sid": "sess-live-42"}),
+        ],
     )
     cfg = _valid_config(
         harness_public_base_url="https://staging-rl.example.test/",
@@ -374,7 +395,7 @@ def test_run_live_staging_lane_closes_session_in_finally_on_episode_failure():
         funded_balances_micros=[25_000_000],
         low_balances_micros=[],
         session_id="sess-cleanup-99",
-        create_statuses=[200],
+        create_responses=[(200, {"sid": "sess-live-1"})],
         prompt_status=500,
     )
     cfg = _valid_config(harness_public_base_url="https://staging-rl.example.test")
@@ -415,7 +436,7 @@ def test_run_live_staging_lane_fails_when_funded_balance_is_not_debited():
         # Balance never drops across initial + settlement polls.
         funded_balances_micros=[25_000_000, 25_000_000, 25_000_000],
         low_balances_micros=[],
-        create_statuses=[200],
+        create_responses=[(200, {"sid": "sess-live-1"})],
     )
     cfg = _valid_config(harness_public_base_url="https://staging-rl.example.test")
 
@@ -439,7 +460,7 @@ def test_run_live_staging_lane_fails_when_low_balance_org_is_debited():
         funded_balances_micros=[25_000_000, 24_900_000],
         # Low-balance org loses $0.05 despite HTTP 402 refusal -> must fail!
         low_balances_micros=[100_000, 50_000],
-        create_statuses=[200],
+        create_responses=[(200, {"sid": "sess-live-1"})],
     )
     cfg = _valid_config(harness_public_base_url="https://staging-rl.example.test")
 
@@ -463,7 +484,6 @@ def test_cli_step4_live_invocation_exits_zero_without_manual_balance_flags(
         funded_balances_micros=[25_000_000, 24_750_000],
         low_balances_micros=[0, 0],
         session_id="sess-cli-step4",
-        create_statuses=[200],
     )
     monkeypatch.setattr(lane.urllib_request, "urlopen", opener)
     monkeypatch.setattr(lane.time, "sleep", lambda _: None)
@@ -502,7 +522,7 @@ def test_run_live_staging_lane_supports_separate_ledger_keys_and_surfaces_403():
     opener, seen_calls = _make_live_stub_opener(
         funded_balances_micros=[25_000_000, 24_800_000],
         low_balances_micros=[0, 0],
-        create_statuses=[200],
+        create_responses=[(200, {"sid": "sess-live-1"})],
     )
     cfg = _valid_config(harness_public_base_url="https://staging-rl.example.test")
 
@@ -563,3 +583,91 @@ def test_cli_dry_run_and_live_missing_env_fail_closed(capsys):
     err = json.loads(capsys.readouterr().err)
     assert err["passed"] is False
     assert "RL_SANDBOX_RATE_PER_SEC" in err["error"]
+
+
+def test_run_live_staging_lane_fails_immediately_on_non_starting_503():
+    sleep_calls: list[float] = []
+    opener, seen_calls = _make_live_stub_opener(
+        funded_balances_micros=[25_000_000],
+        low_balances_micros=[],
+        session_id="sess-503-err",
+        create_responses=[(503, {"error": "backend_unavailable", "retryable": False})],
+    )
+    cfg = _valid_config(harness_public_base_url="https://staging-rl.example.test")
+
+    with pytest.raises(
+        lane.StagingLaneError, match="episode /create failed with HTTP 503"
+    ):
+        lane.run_live_staging_lane(
+            cfg,
+            funded_api_key="funded-key",
+            funded_secret_key="funded-secret",
+            low_balance_api_key="low-key",
+            low_balance_secret_key="low-secret",
+            boot_timeout=30.0,
+            poll_interval=2.0,
+            opener=opener,
+            monotonic=lambda: 10.0,
+            sleep=sleep_calls.append,
+        )
+
+    assert sleep_calls == []
+    create_calls = [
+        call
+        for call in seen_calls
+        if str(call["url"]).endswith("/simulate/api/rl/v1/create")
+    ]
+    assert len(create_calls) == 1
+    close_calls = [
+        call
+        for call in seen_calls
+        if str(call["url"]).endswith("/simulate/api/rl/v1/delete_session")
+    ]
+    assert len(close_calls) == 1
+    assert close_calls[0]["session_id"] == "sess-503-err"
+
+
+@pytest.mark.parametrize("deployment", ["US", "EU"])
+def test_run_live_staging_lane_refuses_non_dev_cloud_deployment(deployment, capsys):
+    opener, seen_calls = _make_live_stub_opener(
+        funded_balances_micros=[25_000_000, 24_900_000],
+        low_balances_micros=[0, 0],
+    )
+    cfg = _valid_config(
+        cloud_deployment=deployment,
+        harness_public_base_url="https://staging-rl.example.test",
+    )
+
+    with pytest.raises(lane.StagingLaneError, match="CLOUD_DEPLOYMENT=DEV"):
+        lane.run_live_staging_lane(
+            cfg,
+            funded_api_key="funded-key",
+            funded_secret_key="funded-secret",
+            low_balance_api_key="low-key",
+            low_balance_secret_key="low-secret",
+            opener=opener,
+            monotonic=lambda: 10.0,
+            sleep=lambda _: None,
+        )
+    assert seen_calls == []
+
+    rc = lane.main(
+        ["--mode", "live"],
+        env={
+            "CLOUD_DEPLOYMENT": deployment,
+            "HARNESS_PUBLIC_BASE_URL": "https://staging-rl.example.test",
+            "ALK_HOSTED_AGENTCC_BASE_URL": "https://gateway.staging.example.test",
+            "AGENTCC_GATEWAY_INTERNAL_URL": "https://gateway.staging.example.test",
+            "RL_PLATFORM_ORG_ID": "org-platform-1",
+            "RL_ENV_NAME": "staging-rl-env",
+            "FI_RL_API_KEY": "funded-key",
+            "FI_RL_SECRET_KEY": "funded-secret",
+            "FI_RL_LOW_BALANCE_API_KEY": "low-key",
+            "FI_RL_LOW_BALANCE_SECRET_KEY": "low-secret",
+            "RL_SANDBOX_RATE_PER_SEC": "0.0002",
+        },
+    )
+    assert rc == 2
+    err = json.loads(capsys.readouterr().err)
+    assert err["passed"] is False
+    assert "CLOUD_DEPLOYMENT=DEV" in err["error"]
