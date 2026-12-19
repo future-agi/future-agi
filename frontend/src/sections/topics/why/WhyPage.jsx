@@ -53,6 +53,7 @@ import BehaviourSection from "./BehaviourSection";
 import CauseRows from "./CauseRows";
 import ChangeJourney from "./ChangeJourney";
 import ChipPopover from "./ChipPopover";
+import EvalChange from "./EvalChange";
 import EvalsMissed from "./EvalsMissed";
 import { evalsMissedParams } from "./evalsMissed";
 import ScopeMenus, { FixedControl } from "./ScopeMenus";
@@ -1737,6 +1738,7 @@ export default function WhyPage() {
         onOpenRow={(eventId) => focusLead({ eventId })}
         focus={leadFocus?.shown === shown ? leadFocus : null}
       />
+      <EvalChange result={result} />
       <WhereItDropped
         // A split picked on one explanation does not carry to the next. No
         // sibling shares its key, so the last explanation's section goes.

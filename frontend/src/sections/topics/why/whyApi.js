@@ -2072,6 +2072,53 @@ export function promptDiffTitle(event, restore = null) {
   return versions ? `${names} (${versions})` : names;
 }
 
+/**
+ * What a change altered, as diff lines (promptDiffLines): a prompt
+ * version's text, or an eval version's rubric, judge model and pass
+ * threshold (`diff.rubric`, saved by the eval lane). [] for anything else.
+ */
+export function changeDiffLines(event) {
+  if (event?.kind === "prompt") return promptDiffLines(event.diff);
+  if (event?.kind === "eval") return promptDiffLines(event.diff?.rubric);
+  return [];
+}
+
+/**
+ * The header over an eval change's rubric diff: "Rubric (v3 → v4)", with
+ * the versions when the change names both, else "Rubric".
+ */
+export function evalDiffTitle(event) {
+  const diff = event?.diff;
+  const from = Number(diff?.old_version);
+  const to = Number(diff?.version);
+  if (Number.isInteger(from) && Number.isInteger(to) && from > 0 && to > 0) {
+    return `Rubric (v${from} → v${to})`;
+  }
+  return "Rubric";
+}
+
+/**
+ * "What changed in the eval", for a change in how the number is measured
+ * that the eval itself caused, when the waterfall has no row for it (an
+ * eval change named by timing holds no measured part): `{ eventId, lines,
+ * title }`, or null when the change saved no rubric diff or a cause row
+ * already shows it.
+ */
+export function evalChangeModel(result, model = waterfallModel(result)) {
+  if (result?.family !== "measurement") return null;
+  const eventId = result?.cause_event_id;
+  const event = eventById(result, eventId);
+  if (event?.kind !== "eval") return null;
+  const lines = changeDiffLines(event);
+  if (!lines.length) return null;
+  const shown = (model?.columns ?? []).some(
+    (column) =>
+      column.kind === "step" && (column.eventIds ?? []).includes(eventId),
+  );
+  if (shown) return null;
+  return { eventId, lines, title: evalDiffTitle(event) };
+}
+
 // How far a measure moved with a change, in one number: points for a rate
 // ("+3.1 points"), else the share it moved by ("+12%", "−4%"), each with
 // the decimals its first digit needs. A measure that read 0 without the
@@ -2601,9 +2648,15 @@ export function causeRows(
         shown: column.shown,
         cause: column.cause,
         comparison: comparisonFor(result, eventId),
-        diff:
-          single && event?.kind === "prompt" ? promptDiffLines(event.diff) : [],
-        diffTitle: single ? promptDiffTitle(event, restore) : "",
+        diff: single ? changeDiffLines(event) : [],
+        // Whose diff it is: a prompt's text or an eval's rubric.
+        diffKind: single && event?.kind === "eval" ? "eval" : "prompt",
+        diffTitle:
+          single && event?.kind === "eval"
+            ? evalDiffTitle(event)
+            : single
+              ? promptDiffTitle(event, restore)
+              : "",
         alsoMoved: alsoMovedOf(result, eventId),
         modelTable: single ? modelTableOf(result, eventId, explained) : null,
         notes: single ? releaseNotes(event) : [],
