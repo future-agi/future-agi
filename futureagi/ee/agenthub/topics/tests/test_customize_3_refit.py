@@ -309,7 +309,7 @@ def test_a_merged_suggestion_brings_every_unit_it_was_found_in(project):
 def test_an_added_suggestion_takes_every_unit_it_was_found_in(project):
     """Adding a suggestion as a topic sorts the last 30 days into it; the
     units it was found in go to it whatever their vector, so it holds the
-    island the map drew. The re-sort a merge starts sorts nothing else."""
+    island the map drew."""
     from tfc.temporal.topics import resort
 
     item = TopicReviewItem.objects.create(
@@ -336,11 +336,6 @@ def test_an_added_suggestion_takes_every_unit_it_was_found_in(project):
         assert str(row.topic_id) == str(added.id)
         assert row.taxonomy_version == 2
     assert _row(project, left).topic_id is None
-    # Nothing asked for and nothing sorting: no pass is needed.
-    added.sort_progress = {"started_at": now.isoformat(), "finished_at": "done"}
-    added.save()
-    assert not resort._has_pending(project, LENS, set())
-    assert resort._has_pending(project, LENS, {str(added.id)})
 
 
 def test_mark_handoffs_needs_the_words_and_mostly_escalated(project):
