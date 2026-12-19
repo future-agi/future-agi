@@ -78,6 +78,7 @@ describe("failureText", () => {
     const text = failureText({
       code,
       message: "RuntimeError: provider said 401 for key sk-live-123",
+      retryable: false,
     });
     expect(text).toBe(
       code === "agent_reading_model_error"
