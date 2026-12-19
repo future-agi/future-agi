@@ -394,6 +394,17 @@ short authoring run before moving full suites. The simulated caller's model is c
 separately by `SIMULATOR_LLM_PROVIDER` and `SIMULATOR_LLM_MODEL`; `SIMULATOR_LLM_THINKING`
 optionally lowers its deliberation (for example `minimal`) where the model supports it.
 
+By default, hosted sandbox launches attempt to mint a short-lived, per-run gateway key via
+`AGENTCC_ADMIN_TOKEN` and fall back to the shared `AGENTCC_HARNESS_API_KEY` on calling
+launches (normal builds, certify/prove validations, and release runs) if key issuance fails.
+Set `AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY=true` (default `false`) on both the backend and
+simulation-runner worker to refuse calling launches with HTTP `503`
+(`sandbox_ephemeral_key_unavailable`, `sandbox_ephemeral_key_org_required`, or
+`sandbox_ephemeral_key_issue_failed`) instead of falling back. Before enabling it, confirm
+`AGENTCC_ADMIN_TOKEN` is configured on both services and a platform organization resolves
+(either via `RL_METERING_PLATFORM_ORG_ID` or an active stored gateway key matching
+`AGENTCC_HARNESS_API_KEY`).
+
 ## Email alerts need Temporal
 
 Two kinds of alert email are sent by a Temporal worker, not by the backend that
