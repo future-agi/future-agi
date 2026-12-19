@@ -100,7 +100,7 @@ def test_create_optimiser_run_wraps_debug_failures_refusal_in_force_primary():
     assert events == ["enter", "refusal", "exit"]
 
 
-def test_record_held_back_view_skips_non_mapping_metadata_without_overwriting():
+def test_read_held_back_skips_non_mapping_metadata_without_overwriting():
     from simulate.services import harness_verify
 
     locked = SimpleNamespace(
@@ -122,7 +122,11 @@ def test_record_held_back_view_skips_non_mapping_metadata_without_overwriting():
         read_keys=(),
         locked_version_id=None,
     )
-    env = SimpleNamespace(id="env-1", payload=locked.payload)
+    env = SimpleNamespace(
+        id="env-1",
+        suite_version_id=chosen.suite_version_id,
+        payload=locked.payload,
+    )
     with (
         patch.object(harness_verify.transaction, "atomic", _noop_atomic),
         patch.object(
@@ -134,7 +138,7 @@ def test_record_held_back_view_skips_non_mapping_metadata_without_overwriting():
         patch.object(harness_verify, "_pair_lock", return_value=None),
         patch.object(harness_verify, "_next", return_value=chosen),
     ):
-        result = harness_verify.record_held_back_view(env, frozenset({"s1"}))
+        result = harness_verify.read_held_back(env, frozenset({"s1"}))
 
     assert result is None
     assert locked.payload == {"metadata": ["not", "a", "mapping"]}

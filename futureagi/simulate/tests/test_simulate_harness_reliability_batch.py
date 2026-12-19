@@ -83,7 +83,7 @@ class TestLiveKitWebhookKeyRotation:
                 raise ValueError("signature mismatch")
 
         request = SimpleNamespace(
-            headers={"Authorization": "Bearer test-token"},
+            META={"HTTP_AUTHORIZATION": "Bearer test-token"},
             body=b'{"event":"unknown_event"}',
         )
         fake_lk = SimpleNamespace(TokenVerifier=_Verifier, WebhookReceiver=_Receiver)
@@ -126,7 +126,7 @@ class TestLiveKitWebhookKeyRotation:
                 raise ValueError("signature mismatch")
 
         request = SimpleNamespace(
-            headers={"Authorization": "Bearer test-token"},
+            META={"HTTP_AUTHORIZATION": "Bearer test-token"},
             body=b'{"event":"unknown_event"}',
         )
         fake_lk = SimpleNamespace(TokenVerifier=_Verifier, WebhookReceiver=_Receiver)
