@@ -25,7 +25,7 @@ from model_hub.models.develop_annotations import AnnotationsLabels
 from model_hub.models.score import Score
 
 try:
-    from model_hub.services import (
+    from model_hub.services import (  # type: ignore[attr-defined]
         eval_agreement_stats as _eval_agreement_stats,
     )
 except ImportError:
@@ -155,7 +155,7 @@ except ImportError:
             "spearman": None,
         }
 
-    _eval_agreement_stats = _SimpleNamespace(  # type: ignore[assignment]
+    _eval_agreement_stats = _SimpleNamespace(
         nonblank=_nonblank,
         finite=_finite,
         scalar=_scalar,

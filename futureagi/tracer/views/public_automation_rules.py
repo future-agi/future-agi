@@ -53,7 +53,7 @@ except ImportError:
 try:
     from model_hub.views.project_automation import ProjectAutomationRuleSerializer
 except ImportError:
-    from model_hub.serializers.annotation_queues import (  # type: ignore[assignment]
+    from model_hub.serializers.annotation_queues import (
         AutomationRuleSerializer as ProjectAutomationRuleSerializer,
     )
 from rest_framework import status
