@@ -368,9 +368,7 @@ export function useMapHandoffs({
         ? ` (the first ${formatCount(n)} of about ${formatCount(all)})`
         : "";
     const note =
-      firstOf(points.length) ||
-      capped ||
-      (n > sent ? "" : ofAbout(n, points));
+      firstOf(points.length) || capped || (n > sent ? "" : ofAbout(n, points));
     return `Moved ${formatCount(n)} ${many}${note} to “${name}”. Their dots move on the map in about 10 minutes.`;
   };
   const addTo = async (points, target) => {

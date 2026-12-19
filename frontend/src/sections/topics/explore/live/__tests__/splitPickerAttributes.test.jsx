@@ -2,7 +2,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "src/utils/test-utils";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { PropertyPicker } from "src/sections/projects/LLMTracing/PropertyPicker";
-import { splitPickerProperties, topicAttributeProperties } from "../splitPicker";
+import {
+  splitPickerProperties,
+  topicAttributeProperties,
+} from "../splitPicker";
 
 // Split by and Which groups list, under Attributes, the attributes the
 // topics' own units hold (E15's `attributes`), on a project whose property
@@ -125,8 +128,8 @@ function renderPicker() {
 }
 
 const shown = () =>
-  [...document.querySelectorAll("[data-filter-property-option]")].map(
-    (node) => node.getAttribute("data-filter-property-option"),
+  [...document.querySelectorAll("[data-filter-property-option]")].map((node) =>
+    node.getAttribute("data-filter-property-option"),
   );
 
 describe("the topics' own attributes in the picker", () => {
