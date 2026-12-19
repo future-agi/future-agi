@@ -51,6 +51,10 @@ services:
       -c full_page_writes=off
       -c checkpoint_timeout=1h
       -c max_wal_size=2GB
+    # Parallel queries share memory through /dev/shm, which Docker caps at
+    # 64 MB: a few large grouped reads at once (the Topics pages read their
+    # parts at once) then fail with "could not resize shared memory segment".
+    shm_size: 1gb
     healthcheck:
       interval: 5s
       start_period: 30s
