@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Alert, Box, Button, Stack, Typography } from "@mui/material";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
@@ -48,13 +48,13 @@ const activeEpochBriefNote = (code: string) =>
 
 interface BriefBodyProps {
   sourceRunId: string;
+  active: boolean;
 }
 
-// Mounted only while the drawer is open. Keeps the brief warm so a quick
-// close/reopen renders without a cold wait, while always revalidating on mount
-// (and disabling Copy until fresh) so CLI/MCP attempts and locked-path edits
-// made while closed are never copied stale.
-function BriefBody({ sourceRunId }: BriefBodyProps) {
+// Stays mounted while the drawer slides out so closing never flashes an empty
+// panel, and remounts on each open so refetchOnMount: "always" reads afresh
+// (and keeps Copy disabled until fresh).
+function BriefBody({ sourceRunId, active }: BriefBodyProps) {
   const queryClient = useQueryClient();
   const seenStatesRef = useRef<Map<string, string>>(new Map());
   const { data, isLoading, isFetching, isFetchedAfterMount, error, refetch } =
@@ -78,7 +78,7 @@ function BriefBody({ sourceRunId }: BriefBodyProps) {
   const envId = data?.environment?.id ?? "";
 
   useEpochSocket({
-    enabled: Boolean(envId),
+    enabled: active && Boolean(envId),
     onEvent: (msg: EpochSocketEvent) => {
       if (msg.type === "reconnected") {
         invalidateCodingAgentBrief(queryClient, { sourceRunId });
@@ -195,7 +195,7 @@ function BriefBody({ sourceRunId }: BriefBodyProps) {
           flexDirection: "column",
         }}
       >
-        {isLoading && (
+        {(isLoading || (Boolean(error) && isFetching)) && (
           <Stack
             spacing={1.5}
             data-testid="coding-agent-brief-loading"
@@ -220,7 +220,7 @@ function BriefBody({ sourceRunId }: BriefBodyProps) {
             />
           </Stack>
         )}
-        {error && (
+        {error && !isFetching && (
           <ErrorState
             title="Couldn't read the brief"
             detail={readFailure(error)}
@@ -328,9 +328,28 @@ export default function CodingAgentBriefDrawer({
   onClose,
   sourceRunId,
 }: CodingAgentBriefDrawerProps) {
+  const [mounted, setMounted] = useState(open);
+  const [openSeq, setOpenSeq] = useState(open ? 1 : 0);
+  const prevOpenRef = useRef(open);
+
+  useEffect(() => {
+    if (open && !prevOpenRef.current) {
+      setMounted(true);
+      setOpenSeq((seq) => seq + 1);
+    }
+    prevOpenRef.current = open;
+  }, [open]);
+
   return (
-    <SideDrawer open={open} onClose={onClose} width={570}>
-      {open && <BriefBody sourceRunId={sourceRunId} />}
+    <SideDrawer
+      open={open}
+      onClose={onClose}
+      onExited={() => setMounted(false)}
+      width={570}
+    >
+      {(open || mounted) && (
+        <BriefBody key={openSeq} sourceRunId={sourceRunId} active={open} />
+      )}
     </SideDrawer>
   );
 }
