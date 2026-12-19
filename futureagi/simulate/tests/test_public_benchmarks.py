@@ -3103,3 +3103,54 @@ class TestMultiArchetypeBenchmarkSuite:
         assert missing_kind_score["score"] is None
         assert missing_kind_score["grading_status"] == "ungraded"
         assert missing_kind_score["ungraded_trials"] == 1
+
+
+@pytest.mark.django_db
+def test_serialize_benchmark_import_exposes_adaptation_notices(
+    organization, workspace
+) -> None:
+    from simulate.serializers.harness_benchmark import HarnessBenchmarkImportSerializer
+    from simulate.services.public_benchmarks import (
+        create_benchmark_import,
+        serialize_benchmark_import,
+    )
+
+    imp = create_benchmark_import(
+        organization=organization,
+        workspace=workspace,
+        benchmark_id="gsm8k",
+        name="GSM8K Notice Test",
+        task_selection_mode="subset",
+        subset_size=5,
+    )
+    baseline = serialize_benchmark_import(imp)
+    assert baseline["unadapted_tasks"] == []
+    assert baseline["grader_substitutions"] == []
+
+    imp.parity_report = {
+        "unadapted_tasks": [
+            {"task": "gsm8k-3", "reason": "Requires unavailable external tool."}
+        ],
+        "grader_substitutions": [
+            {
+                "original": "numeric_exact",
+                "used": "regex_exact",
+                "reason": "Matched final numeric line using regex.",
+            }
+        ],
+    }
+    imp.save(update_fields=["parity_report"])
+
+    serialized = serialize_benchmark_import(imp)
+    assert serialized["unadapted_tasks"] == [
+        {"task": "gsm8k-3", "reason": "Requires unavailable external tool."}
+    ]
+    assert serialized["grader_substitutions"] == [
+        {
+            "original": "numeric_exact",
+            "used": "regex_exact",
+            "reason": "Matched final numeric line using regex.",
+        }
+    ]
+    check = HarnessBenchmarkImportSerializer(data=serialized)
+    assert check.is_valid(), check.errors

@@ -788,11 +788,41 @@ def serialize_benchmark_import(
     )
     rl_allowed = not benchmark_import.test_only
     parity = benchmark_import.parity_report or {}
+    from simulate.benchmark_adaptation_notices import (
+        extract_benchmark_adaptation_notices,
+    )
+
     env_manifest = (
         (benchmark_import.locked_environment_release.manifest or {})
         if benchmark_import.locked_environment_release_id
         and benchmark_import.locked_environment_release
         else {}
+    )
+    suite_manifest = (
+        (benchmark_import.locked_suite_release.manifest or {})
+        if benchmark_import.locked_suite_release_id
+        and benchmark_import.locked_suite_release
+        else {}
+    )
+    env_job_meta = (
+        (benchmark_import.environment_job.payload or {}).get("metadata") or {}
+        if benchmark_import.environment_job_id
+        and benchmark_import.environment_job
+        and isinstance(benchmark_import.environment_job.payload, Mapping)
+        else {}
+    )
+    adaptation_result = (
+        env_job_meta.get("adaptation_result")
+        if isinstance(env_job_meta, Mapping)
+        else None
+    )
+    unadapted_tasks, grader_substitutions = extract_benchmark_adaptation_notices(
+        expected_grader_kind=spec.grader_kind,
+        parity=parity,
+        env_manifest=env_manifest,
+        suite_manifest=suite_manifest,
+        adaptation_result=adaptation_result,
+        runtime_config=benchmark_import.runtime_config,
     )
     source_mode = (
         parity.get("source_mode")
@@ -907,6 +937,8 @@ def serialize_benchmark_import(
             if benchmark_import.created_at
             else None
         ),
+        "unadapted_tasks": unadapted_tasks,
+        "grader_substitutions": grader_substitutions,
     }
 
 

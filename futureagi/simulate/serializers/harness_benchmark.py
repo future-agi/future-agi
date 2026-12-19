@@ -340,6 +340,17 @@ class HarnessBenchmarkParityMismatchSerializer(serializers.Serializer):
     upstream_value = serializers.JSONField(allow_null=True)
 
 
+class HarnessBenchmarkUnadaptedTaskSerializer(serializers.Serializer):
+    task = serializers.CharField()
+    reason = serializers.CharField()
+
+
+class HarnessBenchmarkGraderSubstitutionSerializer(serializers.Serializer):
+    original = serializers.CharField()
+    used = serializers.CharField()
+    reason = serializers.CharField()
+
+
 class HarnessBenchmarkParityReportSerializer(serializers.Serializer):
     benchmark_id = serializers.CharField()
     upstream_revision = serializers.CharField()
@@ -371,6 +382,12 @@ class HarnessBenchmarkParityReportSerializer(serializers.Serializer):
     determinism_note = serializers.CharField(allow_blank=True)
     non_deterministic_pinning = HarnessBenchmarkNonDeterministicPinningSerializer(
         allow_null=True
+    )
+    unadapted_tasks = HarnessBenchmarkUnadaptedTaskSerializer(
+        many=True, required=False, default=list
+    )
+    grader_substitutions = HarnessBenchmarkGraderSubstitutionSerializer(
+        many=True, required=False, default=list
     )
 
 
@@ -455,6 +472,12 @@ class HarnessBenchmarkImportSerializer(serializers.Serializer):
     )
     world_runtime = serializers.CharField(
         required=False, allow_blank=True, allow_null=True
+    )
+    unadapted_tasks = HarnessBenchmarkUnadaptedTaskSerializer(
+        many=True, required=False, default=list
+    )
+    grader_substitutions = HarnessBenchmarkGraderSubstitutionSerializer(
+        many=True, required=False, default=list
     )
 
 
