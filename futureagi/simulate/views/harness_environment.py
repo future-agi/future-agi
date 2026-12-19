@@ -3413,13 +3413,15 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         selected = plan["scenario_keys"] if "scenario_keys" in plan else scenario_keys
         if selected is None:
             selected = all_run_keys(job, picks=picks, hidden=hidden)
+        calls = len(selected) * query["trials"]
+        plan_payload = {**(job.payload or {}), "scenario_count": calls}
         return Response(
             {
                 **plan,
                 "trials": query["trials"],
-                "calls": len(selected) * query["trials"],
+                "calls": calls,
                 "max_executions": effective_max_executions_per_run(
-                    job.payload, environment=job
+                    plan_payload, environment=job
                 ),
             }
         )

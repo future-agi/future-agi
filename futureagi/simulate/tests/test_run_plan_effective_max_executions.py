@@ -96,3 +96,71 @@ class EffectiveMaxExecutionsAndRefusalTests(SimpleTestCase):
             )
 
         self.assertEqual(captured_payloads[0]["runtime"]["parallelism"], 4)
+
+    @override_settings(HARNESS_MAX_EXECUTIONS_PER_RUN=100)
+    def test_run_plan_uses_selected_times_trials_for_scenario_count_cap(self):
+        import inspect
+
+        from simulate.views.harness_environment import HarnessEnvironmentViewSet
+
+        policy = SimpleNamespace(max_ttl_seconds=3600)
+        job = SimpleNamespace(
+            payload={"scenario_count": 2, "runtime": {"parallelism": 4}},
+            organization_id="org-1",
+            workspace_id="ws-1",
+        )
+        request = SimpleNamespace(
+            validated_query_data={"trials": 11},
+            user=SimpleNamespace(id="u-1"),
+        )
+        view = HarnessEnvironmentViewSet()
+        captured_payloads: list[dict] = []
+
+        def fake_admitted(payload, _digest):
+            captured_payloads.append(dict(payload))
+            count = int(payload.get("scenario_count") or 1)
+            parallelism = int((payload.get("runtime") or {}).get("parallelism") or 1)
+            return min(count, parallelism)
+
+        run_plan_fn = inspect.unwrap(HarnessEnvironmentViewSet.run_plan)
+        with (
+            patch.object(view, "_job", return_value=job),
+            patch(
+                "simulate.views.harness_environment.refuse_coding_agent_split",
+                return_value=None,
+            ),
+            patch(
+                "simulate.views.harness_environment._held_back_from",
+                return_value=frozenset(),
+            ),
+            patch(
+                "simulate.services.hosted_harness.exclude_from_suite",
+                return_value=["s1", "s2"],
+            ),
+            patch(
+                "simulate.services.harness_versioning.run_warnings.preview_run",
+                return_value={"scenario_keys": ["s1", "s2"]},
+            ),
+            patch(
+                "simulate.services.hosted_sandbox.sandbox_runtime_policy",
+                return_value=policy,
+            ),
+            patch(
+                "simulate.services.public_benchmarks.benchmark_release_metadata",
+                return_value=None,
+            ),
+            patch(
+                "simulate.services.hosted_harness.launch_snapshot_digest",
+                return_value="sha256:run-plan",
+            ),
+            patch(
+                "simulate.services.hosted_harness.admitted_slots",
+                side_effect=fake_admitted,
+            ),
+        ):
+            response = run_plan_fn(view, request, pk="env-1")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["calls"], 22)
+        self.assertEqual(response.data["max_executions"], 40)
+        self.assertEqual(captured_payloads[0]["scenario_count"], 22)

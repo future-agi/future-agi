@@ -1322,7 +1322,7 @@ class TestConfiguredAgentWithoutSideRow:
             == "Greet callers by name."
         )
 
-    def test_the_same_settings_make_no_version(self, livekit_agent):
+    def test_the_same_settings_backfill_once_for_legacy_agent(self, livekit_agent):
         parent = livekit_agent.active_version
 
         first = manual_version(livekit_agent, settings={"agent_name": "old"})

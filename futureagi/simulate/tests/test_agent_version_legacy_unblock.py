@@ -1,9 +1,10 @@
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from django.test import SimpleTestCase
 
-from simulate.services.agent_versions import manual_version
+from simulate.models.harness_versioning import HarnessAgentVersionRuntime
+from simulate.services.agent_versions import _has_runtime_version, manual_version
 from simulate.services.harness_agent_changes import AgentEdit, Trigger
 
 
@@ -108,3 +109,29 @@ class LegacyAgentUnblockTests(SimpleTestCase):
         )
         self.assertIs(result, parent)
         mock_create.assert_not_called()
+
+    def test_has_runtime_version_excludes_discarded_and_failed_statuses(self):
+        definition = SimpleNamespace(id="agent-1")
+        filtered_qs = MagicMock()
+        excluded_qs = MagicMock()
+        filtered_qs.exclude.return_value = excluded_qs
+        excluded_qs.exists.return_value = False
+
+        with patch.object(
+            HarnessAgentVersionRuntime.no_workspace_objects,
+            "filter",
+            return_value=filtered_qs,
+        ) as mock_filter:
+            self.assertFalse(_has_runtime_version(definition))
+
+        mock_filter.assert_called_once_with(
+            agent_version__agent_definition=definition,
+            agent_version__deleted=False,
+        )
+        filtered_qs.exclude.assert_called_once_with(
+            preflight_status__in=(
+                HarnessAgentVersionRuntime.Status.FAILED,
+                HarnessAgentVersionRuntime.Status.DISCARDED,
+            )
+        )
+        excluded_qs.exists.assert_called_once_with()
