@@ -28,7 +28,11 @@ from simulate.services.eval_result_store import (
     replaced_verdict_rows,
 )
 from simulate.services.harness_evals import regrade_mapping, require_recording_if_mapped
-from simulate.services.harness_run_evals import EVAL_QUEUED_KEY, stamp_eval_queued
+from simulate.services.harness_run_evals import (
+    EVAL_QUEUED_KEY,
+    assert_run_credit_budget_available,
+    stamp_eval_queued,
+)
 from simulate.services.regrade_snapshot import (
     GRADING_SNAPSHOT_KEY,
     build_grading_snapshot,
@@ -385,16 +389,17 @@ def regrade_run_evals(
 
     # A run returns to COMPLETED only once a completed call of it has
     # been graded, so a run with none would stay EVALUATING for good.
-    executions_with_a_completed_call = {
-        str(execution_id)
-        for execution_id in CallExecution.objects.filter(
+    completed_calls_by_exec = {
+        str(execution_id): call_count
+        for execution_id, call_count in CallExecution.objects.filter(
             test_execution_id__in=execution_ids,
             status=CallExecution.CallStatus.COMPLETED,
         )
-        .order_by()
-        .values_list("test_execution_id", flat=True)
-        .distinct()
+        .values("test_execution_id")
+        .annotate(call_count=Count("id"))
+        .values_list("test_execution_id", "call_count")
     }
+    executions_with_a_completed_call = set(completed_calls_by_exec)
     without_a_completed_call = [
         execution_id
         for execution_id in execution_ids
@@ -463,16 +468,34 @@ def regrade_run_evals(
             for eval_config in eval_configs
         ]
 
+        effective_tool_eval = (
+            bool(enable_tool_evaluation)
+            if enable_tool_evaluation is not None
+            else bool(run_test.enable_tool_evaluation)
+        )
+        evals_per_call = len(eval_configs) + (1 if effective_tool_eval else 0)
+
         ordered_execution_ids = sorted(dict.fromkeys(execution_ids), key=str)
         for offset in range(0, len(ordered_execution_ids), BATCH_SIZE):
             batch_ids = ordered_execution_ids[offset : offset + BATCH_SIZE]
             batch = list(
                 TestExecution.all_objects.select_for_update()
                 .filter(id__in=batch_ids)
-                .only("id", "execution_metadata", "picked_up_by_executor")
+                .only(
+                    "id", "run_test_id", "execution_metadata", "picked_up_by_executor"
+                )
                 .order_by("id")
             )
             for test_execution in batch:
+                exec_completed_calls = completed_calls_by_exec.get(
+                    str(test_execution.id), 0
+                )
+                assert_run_credit_budget_available(
+                    test_execution,
+                    test_execution,
+                    queued_eval_units=exec_completed_calls * evals_per_call,
+                    organization_id=run_test.organization_id,
+                )
                 test_execution_count += 1
 
                 # Re-read the locked row's metadata and merge only our keys so
