@@ -426,6 +426,7 @@ def test_chat_sandboxes_never_fall_back_to_shared_harness_key_when_ephemeral_ret
 def test_launch_with_slot_normal_build_refuses_with_503_before_create_when_ephemeral_returns_none(
     organization, monkeypatch, connector
 ):
+    monkeypatch.setenv("AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY", "true")
     monkeypatch.setattr(
         "simulate.services.sandbox_ephemeral_key.issue_platform_sandbox_key",
         lambda **_kw: None,
@@ -518,6 +519,7 @@ def test_launch_with_slot_normal_build_uses_ephemeral_key_and_never_shared_key(
 def test_launch_with_slot_prove_validation_refuses_with_503_before_create_when_ephemeral_returns_none(
     organization, monkeypatch
 ):
+    monkeypatch.setenv("AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY", "true")
     monkeypatch.setattr(
         "simulate.services.sandbox_ephemeral_key.issue_platform_sandbox_key",
         lambda **_kw: None,
@@ -776,6 +778,7 @@ def test_control_plane_person_required_binds_platform_org_and_customer_attributi
 def test_require_ephemeral_sandbox_key_still_fails_closed_when_platform_org_missing(
     monkeypatch,
 ):
+    monkeypatch.setenv("AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY", "true")
     admin = _install_control_plane_admin(monkeypatch)
     monkeypatch.setattr(
         "simulate.services.rl_gateway_metering.platform_org",
@@ -797,7 +800,7 @@ def test_require_ephemeral_sandbox_key_still_fails_closed_when_platform_org_miss
         )
 
     assert exc_info.value.status_code == 503
-    assert exc_info.value.code == "sandbox_ephemeral_key_unavailable"
+    assert exc_info.value.code == "sandbox_ephemeral_key_org_required"
     assert admin.created_calls == []
 
 
@@ -825,6 +828,7 @@ def test_release_and_certify_refuse_with_503_before_create_when_issuance_fails(
             return None
 
     failing_admin = _FailingGatewayAdmin()
+    monkeypatch.setenv("AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY", "true")
     monkeypatch.setenv("AGENTCC_ADMIN_TOKEN", "failing-admin-token")
     monkeypatch.setattr(
         sandbox_ephemeral_key,
@@ -854,7 +858,7 @@ def test_release_and_certify_refuse_with_503_before_create_when_issuance_fails(
         )
 
     assert exc_info.value.status_code == 503
-    assert exc_info.value.code == "sandbox_ephemeral_key_unavailable"
+    assert exc_info.value.code == "sandbox_ephemeral_key_issue_failed"
     assert failing_admin.attempts == 1
     assert client.create_calls == 0
     _assert_no_shared_key(sandbox, client.specs)
@@ -948,3 +952,135 @@ def test_chat_sandboxes_refuse_with_503_when_ephemeral_and_reading_token_both_fa
     assert exc_own.value.status_code == 503
     assert client_own.create_calls == 0
     _assert_no_shared_key(sandbox_own, client_own.specs)
+
+
+def test_require_ephemeral_sandbox_key_true_fails_closed_with_503_when_mint_returns_none(
+    monkeypatch,
+):
+    monkeypatch.setenv("AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY", "true")
+    monkeypatch.setattr(
+        "simulate.services.sandbox_ephemeral_key.issue_platform_sandbox_key",
+        lambda **_kw: None,
+    )
+    simulator_env = {
+        "AGENTCC_BASE_URL": "https://gateway.example.test",
+        "AGENTCC_API_KEY": _SHARED_HARNESS_KEY,
+        "ALK_CLAUDE_GATEWAY_API_KEY": _SHARED_HARNESS_KEY,
+        "SIMULATOR_LLM_MODEL": "openai/gpt-4o-mini",
+    }
+
+    with pytest.raises(HostedHarnessError) as exc_info:
+        hosted_harness_gateway._require_ephemeral_sandbox_key(
+            simulator_env,
+            run_id="job-require-true-503",
+            ttl_seconds=600,
+            organization_id=uuid.uuid4(),
+        )
+
+    assert exc_info.value.status_code == 503
+    assert exc_info.value.code == "sandbox_ephemeral_key_unavailable"
+
+
+@pytest.mark.parametrize("require_value", [None, "false", "0"])
+def test_require_ephemeral_sandbox_key_false_falls_back_to_harness_key(
+    monkeypatch, require_value
+):
+    if require_value is None:
+        monkeypatch.delenv("AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY", raising=False)
+    else:
+        monkeypatch.setenv("AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY", require_value)
+    monkeypatch.setattr(
+        "simulate.services.sandbox_ephemeral_key.issue_platform_sandbox_key",
+        lambda **_kw: None,
+    )
+    simulator_env = {
+        "AGENTCC_BASE_URL": "https://gateway.example.test",
+        "AGENTCC_API_KEY": _SHARED_HARNESS_KEY,
+        "ALK_CLAUDE_GATEWAY_API_KEY": _SHARED_HARNESS_KEY,
+        "SIMULATOR_LLM_MODEL": "openai/gpt-4o-mini",
+    }
+
+    updated, key_id = hosted_harness_gateway._require_ephemeral_sandbox_key(
+        simulator_env,
+        run_id="job-require-false-fallback",
+        ttl_seconds=600,
+        organization_id=uuid.uuid4(),
+    )
+
+    assert key_id is None
+    assert updated["AGENTCC_API_KEY"] == _SHARED_HARNESS_KEY
+    assert updated["ALK_CLAUDE_GATEWAY_API_KEY"] == _SHARED_HARNESS_KEY
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("connector", ["retell_chat", "hosted_agent"])
+@pytest.mark.parametrize("require_value", [None, "false"])
+def test_launch_with_slot_normal_build_falls_back_to_harness_key_when_ephemeral_not_required(
+    organization, monkeypatch, connector, require_value
+):
+    if require_value is None:
+        monkeypatch.delenv("AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY", raising=False)
+    else:
+        monkeypatch.setenv("AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY", require_value)
+    monkeypatch.setattr(
+        "simulate.services.sandbox_ephemeral_key.issue_platform_sandbox_key",
+        lambda **_kw: None,
+    )
+    monkeypatch.setattr(
+        "simulate.services.harness_capacity.configured_capacity",
+        lambda *_a, **_kw: _CAPACITY,
+    )
+    payload = hosted_job_payload()
+    payload["source"] = {
+        "kind": "remote",
+        "endpoint": "https://agent.example.com",
+        "visibility": "public",
+    }
+    payload["agent"] = {"connector": connector, "config": {}, "secret_refs": {}}
+    job, _ = create_hosted_job(
+        organization,
+        payload,
+        idempotency_key=f"fallback-normal-{connector}-{require_value}",
+    )
+    sandbox = _RecordingSandbox()
+    client = _RecordingClient(sandbox)
+
+    attempt = _make_gateway(client).launch(
+        job, endpoint_base_url="https://platform.example.com"
+    )
+
+    assert attempt.state == HostedHarnessAttempt.State.RUNNING
+    assert client.create_calls == 1
+    [sim_body] = [b for p, b in sandbox.fs.uploads if p == _SIMULATOR_SECRETS_PATH]
+    sim_env = json.loads(sim_body)
+    assert sim_env["AGENTCC_API_KEY"] == _SHARED_HARNESS_KEY
+    assert sim_env["ALK_CLAUDE_GATEWAY_API_KEY"] == _SHARED_HARNESS_KEY
+
+
+def test_require_ephemeral_sandbox_key_falls_back_when_platform_org_missing_and_not_required(
+    monkeypatch,
+):
+    monkeypatch.setenv("AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY", "false")
+    admin = _install_control_plane_admin(monkeypatch)
+    monkeypatch.setattr(
+        "simulate.services.rl_gateway_metering.platform_org",
+        lambda: None,
+    )
+    simulator_env = {
+        "AGENTCC_BASE_URL": "https://gateway.example.test",
+        "AGENTCC_API_KEY": _SHARED_HARNESS_KEY,
+        "ALK_CLAUDE_GATEWAY_API_KEY": _SHARED_HARNESS_KEY,
+        "SIMULATOR_LLM_MODEL": "openai/gpt-4o-mini",
+    }
+
+    updated, key_id = hosted_harness_gateway._require_ephemeral_sandbox_key(
+        simulator_env,
+        run_id="job-missing-org-fallback",
+        ttl_seconds=600,
+        organization_id=uuid.uuid4(),
+    )
+
+    assert key_id is None
+    assert updated["AGENTCC_API_KEY"] == _SHARED_HARNESS_KEY
+    assert updated["ALK_CLAUDE_GATEWAY_API_KEY"] == _SHARED_HARNESS_KEY
+    assert admin.created_calls == []
