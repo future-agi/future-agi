@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { enqueueSnackbar } from "notistack";
-import axios, { endpoints } from "src/utils/axios";
+import { endpoints, readQuery } from "src/utils/axios";
 import {
   mergeTraceFilterProperties,
   useTraceFilterProperties,
@@ -54,21 +54,20 @@ function useCarriedValuesSeen(projectId, row) {
     let live = true;
     const [project, registryId, values] = JSON.parse(key);
     const [, source, ...name] = String(registryId).split(":");
+    // The value list's own read (a POST, as the value picker sends it).
     Promise.all(
       values.map((value) =>
-        axios
-          .get(endpoints.dashboard.filterValues, {
-            params: {
-              property_id: registryId,
-              metric_name: name.join(":"),
-              metric_type: "system_metric",
-              project_ids: project,
-              source,
-              search: String(value),
-              page_size: VALUE_CHECK_PAGE,
-            },
-          })
-          .then((res) => res.data?.result ?? null),
+        readQuery(endpoints.dashboard.filterValues, {
+          params: {
+            property_id: registryId,
+            metric_name: name.join(":"),
+            metric_type: "system_metric",
+            project_ids: project,
+            source,
+            search: String(value),
+            page_size: VALUE_CHECK_PAGE,
+          },
+        }).then((res) => res.data?.result ?? null),
       ),
     )
       .then((pages) => valuesSeen(values, pages))

@@ -222,8 +222,9 @@ describe("useCarriedFilters", () => {
       isLoading: false,
       hasNextPage: false,
     };
+    // The value list's read is a POST (readQuery), as the picker sends it.
     const read = vi
-      .spyOn(axios, "get")
+      .spyOn(axios, "post")
       .mockResolvedValue(codingModels(["gpt-5.1-codex"]));
     const store = createLiveCohorts("coding", "ws", "u1", {
       rows: [MODEL_ROW],
@@ -248,15 +249,14 @@ describe("useCarriedFilters", () => {
     expect(onApply).not.toHaveBeenCalled();
     expect(read).toHaveBeenCalledWith(
       expect.stringContaining("filter_values"),
-      {
-        params: expect.objectContaining({
-          property_id: "system_attribute:traces:model",
-          metric_name: "model",
-          project_ids: "coding",
-          source: "traces",
-          search: "gpt-5.1-mini",
-        }),
-      },
+      expect.objectContaining({
+        property_id: "system_attribute:traces:model",
+        metric_name: "model",
+        project_ids: "coding",
+        source: "traces",
+        search: "gpt-5.1-mini",
+      }),
+      expect.anything(),
     );
     read.mockRestore();
   });
@@ -267,7 +267,7 @@ describe("useCarriedFilters", () => {
       codingModels([], true),
     ]) {
       toast.mockReset();
-      const read = vi.spyOn(axios, "get").mockResolvedValue(page);
+      const read = vi.spyOn(axios, "post").mockResolvedValue(page);
       const store = createLiveCohorts("coding", "ws", "u1", {
         rows: [MODEL_ROW],
         from: "support",
