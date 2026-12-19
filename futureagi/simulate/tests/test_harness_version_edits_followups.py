@@ -149,8 +149,11 @@ def test_retried_busy_hand_move_checks_picker_membership_and_supersedes(
     }
     environment.save(update_fields=["payload", "updated_at"])
 
-    with patch(
-        "simulate.services.hosted_harness.agent_version_pickable", return_value=True
+    with (
+        patch(
+            "simulate.services.hosted_harness.agent_version_pickable", return_value=True
+        ),
+        patch("simulate.services.harness_versioning.nudges.schedule_environment_nudge"),
     ):
         validation.finish_validation(val_job.id)
 
@@ -169,8 +172,11 @@ def test_retried_busy_hand_move_checks_picker_membership_and_supersedes(
     environment.payload = {**environment.payload, "metadata": env_meta}
     environment.save(update_fields=["payload", "updated_at"])
 
-    with patch(
-        "simulate.services.hosted_harness.agent_version_pickable", return_value=True
+    with (
+        patch(
+            "simulate.services.hosted_harness.agent_version_pickable", return_value=True
+        ),
+        patch("simulate.services.harness_versioning.nudges.schedule_environment_nudge"),
     ):
         validation.finish_validation(val_job.id)
 
@@ -186,8 +192,9 @@ def test_retried_busy_hand_move_checks_picker_membership_and_supersedes(
 
 
 def test_retried_busy_hand_move_allows_org_admin_without_workspace_membership_row(
-    user, workspace, storage
+    user, workspace, storage, settings
 ):
+    settings.HARNESS_BUNDLE_CERTIFY_ENABLED = True
     _, a1, a2, _, environment = _make_agent_env_and_versions(
         user, workspace, "busy-org-admin"
     )
@@ -214,8 +221,11 @@ def test_retried_busy_hand_move_allows_org_admin_without_workspace_membership_ro
     }
     environment.save(update_fields=["payload", "updated_at"])
 
-    with patch(
-        "simulate.services.hosted_harness.agent_version_pickable", return_value=True
+    with (
+        patch(
+            "simulate.services.hosted_harness.agent_version_pickable", return_value=True
+        ),
+        patch("simulate.services.harness_versioning.nudges.schedule_environment_nudge"),
     ):
         validation.finish_validation(val_job.id)
 
@@ -225,8 +235,11 @@ def test_retried_busy_hand_move_allows_org_admin_without_workspace_membership_ro
     environment.payload = {**environment.payload, "metadata": env_meta}
     environment.save(update_fields=["payload", "updated_at"])
 
-    with patch(
-        "simulate.services.hosted_harness.agent_version_pickable", return_value=True
+    with (
+        patch(
+            "simulate.services.hosted_harness.agent_version_pickable", return_value=True
+        ),
+        patch("simulate.services.harness_versioning.nudges.schedule_environment_nudge"),
     ):
         validation.finish_validation(val_job.id)
 
