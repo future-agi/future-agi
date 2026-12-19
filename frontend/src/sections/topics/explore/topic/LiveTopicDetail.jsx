@@ -56,6 +56,7 @@ import {
   liveTopicPath,
   periodOfWindow,
   reportWindow,
+  settledDays,
 } from "../live/liveModel";
 import { useLiveCohort } from "../live/liveCohort";
 import { deltaText, metric, shortDay } from "../exploreModel";
@@ -1249,7 +1250,8 @@ function ScopedTopic({
       ) : undefined,
     };
   });
-  const entries = (data.series ?? []).map((d) => ({
+  // Today, while it holds nothing yet, is left off the chart.
+  const entries = settledDays(data.series).map((d) => ({
     date: d.date,
     value: d.measure,
     sessions: d.sessions,

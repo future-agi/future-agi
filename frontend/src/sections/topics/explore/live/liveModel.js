@@ -780,6 +780,18 @@ export const compactCount = (value) =>
 
 const utcToday = () => new Date().toISOString().slice(0, 10);
 
+/**
+ * A topic's daily series without today (UTC) while today holds nothing
+ * yet: the day is still filling up, so a chart never ends on an empty
+ * day. Once today has any, it stays.
+ */
+export function settledDays(series, today = utcToday()) {
+  const days = series ?? [];
+  const last = days.at(-1);
+  const empty = last && String(last.date ?? "").slice(0, 10) === today;
+  return empty && !(last.sessions > 0) ? days.slice(0, -1) : days;
+}
+
 // The last whole day a new topic was seen on, and the days since it first
 // appeared, for its card's "N sessions on <day>" and daily bars. Today (UTC)
 // is still filling up, so it is left out, unless the topic was first seen
