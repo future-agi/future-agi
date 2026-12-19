@@ -12570,9 +12570,10 @@ class HostedHarnessGateway:
     def _mark_attempt_canceled(
         attempt: HostedHarnessAttempt, reason: str, *, clear_failure: bool
     ) -> None:
-        """Record a Stop on an unfinished attempt. One that already completed (only its
-        sandbox is being torn down) keeps its ending, so the job stays COMPLETED."""
-        if attempt.terminal_stage == "completed":
+        """Record a Stop on an unfinished attempt. One that already reached a
+        terminal stage keeps its ending, so COMPLETED and FAILED jobs preserve
+        their state and failure diagnostics."""
+        if attempt.terminal_stage in {"completed", "failed"}:
             return
         attempt.terminal_stage = "canceled"
         attempt.terminal_reason = reason
