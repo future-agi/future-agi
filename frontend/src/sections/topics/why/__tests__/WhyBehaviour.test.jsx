@@ -158,11 +158,17 @@ describe("The behaviour rows", () => {
   it("names both sides with their values in the row's tooltip", async () => {
     renderPage();
     fireEvent.mouseOver(rows()[0]);
-    // The unit is in the tooltip, not in the row.
+    // The tooltip spells the unit out; the row prints it short on its last
+    // value, so a per-run count is not read as a total.
     expect(await tooltip()).toHaveTextContent(
       "reminder.create, calls per run · Other versions 0.92 · Prompt v2.4 0.04",
     );
-    expect(rows()[0]).not.toHaveTextContent("per run");
+    expect(
+      within(rows()[0]).getByTestId("why-behaviour-values"),
+    ).toHaveTextContent(/^0\.92 → 0\.04\/run$/);
+    expect(
+      within(rows()[2]).getByTestId("why-behaviour-values"),
+    ).toHaveTextContent(/^182 → 121$/);
   });
 
   it("gives the coloured row no failure colour when the metric has no better side", () => {
@@ -512,9 +518,9 @@ describe("The flip bar and the example pair", () => {
       }),
     ).toBeInTheDocument();
     expect(screen.getByTestId("why-flip-worse")).toHaveTextContent("61 worse");
-    expect(screen.getByTestId("why-flip-same")).toHaveTextContent(
-      "135 unchanged",
-    );
+    // The legend says "same" as the design's does; the bar's name says
+    // "unchanged" for a screen reader.
+    expect(screen.getByTestId("why-flip-same")).toHaveTextContent("135 same");
     expect(bar.querySelector('[data-part="worse"]')).toHaveStyle({
       backgroundColor: theme.palette.status.danger.solid,
     });
@@ -535,7 +541,70 @@ describe("The flip bar and the example pair", () => {
       }),
     );
     expect(await tooltip()).toHaveTextContent(
-      "Matched on same kind of request, same tool reply.",
+      "Matched on same kind of request, same tool reply. Worse: the new side failed. Better: the old side failed.",
+    );
+  });
+
+  it("draws a topic release's own matched sessions as the flip bar", async () => {
+    // A release a topic's sessions kept: no rows or path, only the topic's
+    // matched pairs, as the behaviour stage saves them.
+    state.query = withResult({
+      behaviour: {
+        event_id: "release:r1",
+        reason: null,
+        pairs_across: "topic",
+        summary: {
+          a: { label: "Other releases" },
+          b: { label: "Prompt v2.4" },
+          rows: null,
+          path: null,
+          traces: null,
+          reason: null,
+          flips: {
+            worse: 31,
+            better: 4,
+            same: 165,
+            matched_on: "same day, topic and model",
+          },
+          example_pair: null,
+          pairs_reason: null,
+        },
+      },
+    });
+    renderPage();
+    const bar = screen.getByTestId("why-flip-bar");
+    expect(within(bar).getByText("200 matched pairs")).toBeInTheDocument();
+    expect(
+      within(bar).getByRole("img", {
+        name: "31 worse, 4 better, 165 unchanged",
+      }),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("why-flip-same")).toHaveTextContent("165 same");
+    expect(screen.queryByRole("list", { name: /Measures/ })).toBeNull();
+    fireEvent.mouseOver(
+      within(bar).getByRole("button", {
+        name: "What the pairs were matched on",
+      }),
+    );
+    expect(await tooltip()).toHaveTextContent(
+      "Matched on same day, topic and model.",
+    );
+  });
+
+  it("says what worse means on a new eval's bar, even with no match note", async () => {
+    state.query = withResult({
+      family: "measurement",
+      behaviour: behaviour(),
+      flips: { ...FLIPS, matched_on: "" },
+    });
+    renderPage();
+    fireEvent.mouseOver(
+      within(screen.getByTestId("why-flip-bar")).getByRole("button", {
+        name: "What the pairs were matched on",
+      }),
+    );
+    expect(await tooltip()).toHaveTextContent(
+      "Worse: fails only under the new eval. Better: fails only under the old one.",
     );
   });
 
@@ -585,9 +654,7 @@ describe("The flip bar and the example pair", () => {
       expect(screen.getByRole("button", { name: "Top path" })).toBeVisible();
       expect(screen.queryByTestId("why-path-diff")).toBeNull();
       expect(rows()).toHaveLength(3);
-      expect(screen.getByTestId("why-flip-same")).toHaveTextContent(
-        "135 unchanged",
-      );
+      expect(screen.getByTestId("why-flip-same")).toHaveTextContent("135 same");
     },
   );
 

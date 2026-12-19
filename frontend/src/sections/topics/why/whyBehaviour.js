@@ -127,6 +127,13 @@ export function rowTitle(row) {
 
 const size = (row) => (row.change === null ? -1 : Math.abs(row.change));
 
+/**
+ * The smallest standardised change the coloured row may have: a small effect
+ * by the usual rule of thumb. Below it every row is a trivial difference
+ * ("0 → 0.01 calls per run" on thousands of runs) and none is coloured.
+ */
+export const HOT_FLOOR = 0.2;
+
 // Both sides known and written alike, at the most decimals a row gets.
 function readsSame(row) {
   if (!isNumber(row.a) || !isNumber(row.b)) return false;
@@ -137,7 +144,8 @@ function readsSame(row) {
 /**
  * The rows, largest standardised change first (rows with none last, ties in
  * the snapshot's order). The first is the one coloured row (`hot`), so it is
- * always among the rows shown at rest; with no change anywhere no row is.
+ * always among the rows shown at rest; when no row changed by at least
+ * HOT_FLOOR no row is.
  */
 export function rowsOf(rows) {
   const kept = (Array.isArray(rows) ? rows : [])
@@ -149,7 +157,7 @@ export function rowsOf(rows) {
     .map((row, index) => ({ row, index }))
     .sort((x, y) => size(y.row) - size(x.row) || x.index - y.index)
     .map(({ row }) => ({ ...row, hot: false }));
-  if (kept.length && size(kept[0]) > 0) kept[0].hot = true;
+  if (kept.length && size(kept[0]) >= HOT_FLOOR) kept[0].hot = true;
   return kept;
 }
 
@@ -221,6 +229,17 @@ export function rowValues(row) {
 export function pairText(row, groups = false) {
   const { a, b } = rowValues(row);
   return `${a}${groups ? " vs " : " → "}${b}`;
+}
+
+/**
+ * The value pair as the row shows it: `pairText` with a per-run count's unit
+ * on its last value ("0.92 → 0.04/run"), so a count is never read as a share
+ * or a total. A share already carries "%" and a mean per call names its unit
+ * in its label ("Tokens per call"). The unit adds no word.
+ */
+export function valueText(row, groups = false) {
+  const text = pairText(row, groups);
+  return row?.per && isNumber(row.b) ? `${text}/run` : text;
 }
 
 /**
@@ -376,7 +395,7 @@ export function restingRowWords(rows, groups = false) {
     (total, row) =>
       total +
       countWords(shortText(row.label)) +
-      countWords(pairText(row, groups)),
+      countWords(valueText(row, groups)),
     0,
   );
   return words + (hidden > 0 ? countWords(moreText(hidden)) : 0);
@@ -451,12 +470,32 @@ export function flipsOf(result) {
   };
 }
 
-/** The flip bar's parts in legend order, each with the word after its count. */
+/**
+ * The flip bar's parts in legend order, each with the word after its count
+ * in the legend ("165 same") and in the bar's name for a screen reader
+ * ("165 unchanged").
+ */
 export const FLIP_PARTS = Object.freeze([
-  { key: "worse", word: "worse" },
-  { key: "better", word: "better" },
-  { key: "same", word: "unchanged" },
+  { key: "worse", word: "worse", spoken: "worse" },
+  { key: "better", word: "better", spoken: "better" },
+  { key: "same", word: "same", spoken: "unchanged" },
 ]);
+
+/**
+ * What the flip bar's ⓘ says: what the pairs were matched on, and what worse
+ * and better mean for them. Two runs of a pair are two different runs, so a
+ * pair went worse when the side with the change failed; a new eval scored the
+ * same runs twice, so worse is a run only the new eval fails.
+ */
+export function flipTip(flips, measurement = false) {
+  const meaning = measurement
+    ? "Worse: fails only under the new eval. Better: fails only under the old one."
+    : "Worse: the new side failed. Better: the old side failed.";
+  const matched = isText(flips?.matchedOn)
+    ? `Matched on ${flips.matchedOn}.`
+    : "";
+  return [matched, meaning].filter(Boolean).join(" ");
+}
 
 /** A whole count as the flip bar writes it: "1,200". */
 export const countText = (n) => n.toLocaleString("en-US");

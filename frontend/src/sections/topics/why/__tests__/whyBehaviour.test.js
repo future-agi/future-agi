@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  HOT_FLOOR,
   MAX_TRACE_SPANS,
   MAX_TURNS,
   PATH_TOGGLE,
@@ -32,6 +33,7 @@ import {
   stepTip,
   traceScale,
   traceSpans,
+  valueText,
   versionSplitOf,
 } from "../whyBehaviour";
 import { countWords } from "../whyApi";
@@ -147,10 +149,43 @@ describe("rowsOf", () => {
     const rows = rowsOf([
       { label: "LLM calls", a: 1, b: 1, change: 0.4 },
       { label: "Spans", a: 2.2181, b: 2.2183, change: 0.2 },
-      { label: "Tokens per call", a: 250, b: 255, change: 0.1 },
+      { label: "Tokens per call", a: 250, b: 255, change: 0.3 },
     ]);
     expect(rows.map((row) => row.label)).toEqual(["Tokens per call"]);
     expect(rows[0].hot).toBe(true);
+  });
+
+  it("colours no row when the largest change is trivial", () => {
+    // A topic's rows over thousands of runs: a tool called 0.6 times in 100
+    // runs with the change and never without it is the largest change, but
+    // too small to be coloured.
+    const rows = rowsOf([
+      {
+        key: "tool:refund.create",
+        label: "refund.create",
+        a: 0,
+        b: 0.0062,
+        unit: "per run",
+        change: 0.1118,
+      },
+      {
+        key: "output_tokens",
+        label: "Tokens per call",
+        a: 250.2962,
+        b: 255.0224,
+        unit: "tokens",
+        change: 0.0825,
+      },
+    ]);
+    expect(HOT_FLOOR).toBe(0.2);
+    expect(rows.map((row) => row.key)).toEqual([
+      "tool:refund.create",
+      "output_tokens",
+    ]);
+    expect(rows.some((row) => row.hot)).toBe(false);
+    // A change of at least the floor is coloured.
+    const [small] = rowsOf([{ label: "Spans", a: 2, b: 2.5, change: 0.2 }]);
+    expect(small.hot).toBe(true);
   });
 
   it("drops rows with no label or no values, and keeps one missing side", () => {
@@ -208,6 +243,19 @@ describe("rowsOf", () => {
   it("writes the sides of a new mix of requests as groups", () => {
     const [rare] = rowsOf([ROWS[0]]);
     expect(pairText(rare, true)).toBe("0.92 vs 0.04");
+  });
+
+  it("prints a per-run count's unit on its last value, adding no word", () => {
+    const [tool, llm, tokens, spans, errors] = rowsOf(ROWS);
+    expect(valueText(tool)).toBe("0.92 → 0.04/run");
+    expect(valueText(llm)).toBe("3.4 → 2.6/run");
+    expect(valueText(spans, true)).toBe("9.1 vs 8.2/run");
+    // A mean per call names its unit in its label; a share has its "%".
+    expect(valueText(tokens)).toBe("182 → 121");
+    expect(valueText(errors)).toBe("2.1% → 2.3%");
+    // A side with no value has no unit to print.
+    expect(valueText({ ...tool, b: null })).toBe("0.92 → –");
+    expect(countWords(valueText(tool))).toBe(countWords(pairText(tool)));
   });
 
   it("names a per-run count's unit in its full name", () => {
@@ -387,7 +435,7 @@ describe("the word cap", () => {
 
   it("counts the flip bar's heading and each part above zero", () => {
     const flips = flipsOf({ flips: FLIPS });
-    // "200 matched pairs", "61 worse", "4 better", "135 unchanged".
+    // "200 matched pairs", "61 worse", "4 better", "135 same".
     expect(flipWords(flips)).toBe(9);
     // "200 runs re-scored with both versions" and the same three parts.
     expect(flipWords(flips, true)).toBe(12);
