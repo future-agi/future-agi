@@ -260,3 +260,19 @@ def test_recompute_task_result_keeps_handed_to_task_message_even_if_skipped_reas
     )
     assert exc.outcome == rt["HANDED_TO_TASK"]
     assert exc.message == rt["_LEFT_NO_RESULT_MESSAGES"][rt["HANDED_TO_TASK"]]
+
+
+def test_recompute_task_result_preserves_left_retired_notice_with_usage_limit_reason() -> (
+    None
+):
+    prefix, _ = _load_run_entry_helpers()
+    exc, rt, _qs = _invoke_recompute(
+        run_status_attr="SKIPPED",
+        skipped_reason=f"{prefix}: FREE_TIER_LIMIT: Monthly evaluation quota exceeded.",
+        abandon_outcome_key="LEFT_RETIRED",
+    )
+    assert exc.outcome == rt["LEFT_RETIRED"]
+    left_retired_msg = rt["_LEFT_NO_RESULT_MESSAGES"][rt["LEFT_RETIRED"]]
+    assert left_retired_msg in exc.message
+    assert "Monthly evaluation quota exceeded." in exc.message
+    assert exc.message == f"{left_retired_msg} Monthly evaluation quota exceeded."

@@ -1109,9 +1109,12 @@ class _RecalculateLeftNoResult(Exception):
 
     @property
     def message(self) -> str:
-        if self.detail:
-            return self.detail
-        return _LEFT_NO_RESULT_MESSAGES[self.outcome]
+        base = _LEFT_NO_RESULT_MESSAGES[self.outcome]
+        if not self.detail:
+            return base
+        if self.outcome == LEFT_RETIRED:
+            return f"{base} {self.detail}"
+        return self.detail
 
 
 _LEFT_NO_RESULT_MESSAGES = {
@@ -1203,7 +1206,7 @@ def _recompute_task_result(previous, entry, feedback_id, *, accepted=None):
         )
         raise _RecalculateLeftNoResult(
             outcome,
-            detail=usage_message if outcome != HANDED_TO_TASK else None,
+            detail=usage_message if outcome in (RESTORED, LEFT_RETIRED) else None,
         )
     keep_replacement(entry, previous)
     return True
