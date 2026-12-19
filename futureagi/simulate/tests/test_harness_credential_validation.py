@@ -288,7 +288,6 @@ class CredentialValidationTests(unittest.TestCase):
                 self.assertEqual(check_credential_values({name: "value"}), [])
 
 
-
 def test_stored_credential_alias_allows_newly_reserved_and_rejects_preexisting():
     from simulate.credential_validation import (
         check_credential_values,
@@ -418,6 +417,7 @@ def test_staged_credential_files_enforces_strict_reserved_check():
             )
     assert exc_info.value.code == "credential_file_invalid"
     assert exc_info.value.status_code == 422
+
 
 if __name__ == "__main__":
     unittest.main()
