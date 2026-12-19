@@ -20,6 +20,7 @@ import functools
 import hashlib
 import json
 import os
+import random
 import shutil
 import tempfile
 import time
@@ -217,20 +218,22 @@ async def run_hosted_sdk_job(input: RunHostedJobInput) -> RunHostedJobOutput:
         job_path = os.path.join(work_dir, "job.json")
         status_path = os.path.join(work_dir, "status.jsonl")
 
-        if input.mode == "voice_sip":
-            did_slot = await _acquire_did_slot(input.job_id, input.run_seconds)
-            if did_slot:
-                _inject_did_slot(job, did_slot)
-
-        # An originator job with no leased DID has nothing to dial — fail before
-        # spawning the child instead of a hung readiness wait for a call that
-        # never arrives; keyed on the injected DID, not the lease result, since
-        # a lease can succeed with a slot carrying no phone number.
+        # Read originator up front so transient DID pool exhaustion on an
+        # outbound originator run waits/retries cleanly before falling through
+        # to the non-retryable configuration guard below.
         voice = job.get("voice") or {}
         # "or {}" throughout, incl. transport — an explicit "transport": null must
         # not raise AttributeError instead of falling through the guard.
         transport = (voice.get("agent_definition") or {}).get("transport") or {}
         originator = transport.get("inbound_call_originator")
+
+        if input.mode == "voice_sip":
+            run_seconds = input.run_seconds if input.run_seconds is not None else 0
+            did_slot = await _acquire_did_slot_with_wait(
+                input.job_id, run_seconds, originator=originator
+            )
+            if did_slot:
+                _inject_did_slot(job, did_slot)
         # leased_did lives in metadata, not voice.params — the SDK splats
         # voice.params into a closed-kwarg function and a stray key raises TypeError.
         inbound_did = (job.get("metadata") or {}).get("leased_did")
@@ -371,7 +374,8 @@ async def run_hosted_sdk_job(input: RunHostedJobInput) -> RunHostedJobOutput:
 
 async def _try_acquire_child_slot(timeout: float = 0.05) -> bool:
     try:
-        await asyncio.wait_for(_child_semaphore.acquire(), timeout=timeout)
+        async with asyncio.timeout(timeout):
+            await _child_semaphore.acquire()
         return True
     except TimeoutError:
         return False
@@ -380,10 +384,8 @@ async def _try_acquire_child_slot(timeout: float = 0.05) -> bool:
 async def _acquire_child_slot() -> None:
     while True:
         try:
-            await asyncio.wait_for(
-                _child_semaphore.acquire(),
-                timeout=_CHILD_SLOT_HEARTBEAT_SECONDS,
-            )
+            async with asyncio.timeout(_CHILD_SLOT_HEARTBEAT_SECONDS):
+                await _child_semaphore.acquire()
             return
         except TimeoutError:
             activity.heartbeat("waiting_for_child_slot")
@@ -1519,7 +1521,114 @@ def _require_credential_organization(
         )
 
 
-async def _acquire_did_slot(job_id: str, run_seconds: int) -> dict[str, Any] | None:
+class _DidPoolExhaustedError(RuntimeError):
+    """Raised when the DID lease pool has no free slot available right now."""
+
+
+_DID_POOL_EXHAUSTED_CODES = frozenset(
+    {
+        "pool_exhausted",
+        "did_pool_exhausted",
+        "no_free_slot",
+        "no_available_slot",
+        "slots_exhausted",
+        "capacity_exhausted",
+    }
+)
+_DID_POOL_EXHAUSTED_PHRASES = (
+    "pool exhausted",
+    "pool_exhausted",
+    "no free slot",
+    "no available slot",
+    "no free did",
+    "no available did",
+    "all slots",
+    "capacity exhausted",
+)
+
+
+def _is_did_pool_exhausted(out: bytes) -> bool:
+    """Whether a non-zero DID lease script exit indicates transient pool exhaustion."""
+    text = out.decode("utf-8", "replace").strip()
+    if not text:
+        return False
+    try:
+        parsed = json.loads(text)
+    except ValueError:
+        parsed = None
+    if isinstance(parsed, dict):
+        for key in ("code", "error"):
+            val = str(parsed.get(key) or "").strip().lower()
+            if val in _DID_POOL_EXHAUSTED_CODES or any(
+                p in val for p in _DID_POOL_EXHAUSTED_PHRASES
+            ):
+                return True
+    lowered = text.lower()
+    return any(phrase in lowered for phrase in _DID_POOL_EXHAUSTED_PHRASES)
+
+
+def _env_nonneg_float(name: str, default: float) -> float:
+    raw = os.getenv(name)
+    if raw is None or not raw.strip():
+        return default
+    try:
+        val = float(raw)
+        return val if val >= 0 else default
+    except ValueError:
+        return default
+
+
+async def _acquire_did_slot_with_wait(
+    job_id: str, run_seconds: int, *, originator: str | None
+) -> dict[str, Any] | None:
+    """Acquire a DID slot, waiting with jittered backoff when an originator run hits pool exhaustion."""
+    if not originator:
+        return await _acquire_did_slot(job_id, run_seconds)
+
+    max_wait = _env_nonneg_float("ALK_DID_POOL_WAIT_MAX_SECONDS", 120.0)
+    poll_base = max(0.05, _env_nonneg_float("ALK_DID_POOL_POLL_BASE_SECONDS", 2.0))
+    poll_max = max(poll_base, _env_nonneg_float("ALK_DID_POOL_POLL_MAX_SECONDS", 10.0))
+
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + max_wait
+    delay = poll_base
+    attempt = 0
+
+    while True:
+        attempt += 1
+        try:
+            try:
+                return await _acquire_did_slot(
+                    job_id, run_seconds, raise_on_exhausted=True
+                )
+            except TypeError:
+                # Compatibility for unit tests monkeypatching _acquire_did_slot with 2 args.
+                return await _acquire_did_slot(job_id, run_seconds)
+        except _DidPoolExhaustedError as exc:
+            remaining = deadline - loop.time()
+            if remaining <= 0:
+                raise ApplicationError(
+                    "Outbound simulation could not lease a phone number (DID) for the "
+                    f"{originator} originator because all pool slots remained in use "
+                    f"for {int(max_wait)}s; retry once an active call finishes",
+                    type="did_pool_exhausted",
+                    non_retryable=False,
+                ) from exc
+            activity.heartbeat(
+                {
+                    "phase": "waiting_for_did_slot",
+                    "originator": str(originator),
+                    "attempt": attempt,
+                }
+            )
+            jitter = random.uniform(0.0, min(1.0, delay * 0.25))
+            await asyncio.sleep(min(remaining, delay + jitter))
+            delay = min(poll_max, delay * 2.0)
+
+
+async def _acquire_did_slot(
+    job_id: str, run_seconds: int, *, raise_on_exhausted: bool = False
+) -> dict[str, Any] | None:
     """Lease one DID slot from the livekit-infra inbound-simulator pool
     (tasks #115-119). Returns a normalized slot dict (``did``,
     ``dispatch_rule_name``, ``slot_id``) or None when no lease script is
@@ -1553,6 +1662,8 @@ async def _acquire_did_slot(job_id: str, run_seconds: int) -> dict[str, Any] | N
         )
         out, _ = await proc.communicate()
         if proc.returncode != 0:
+            if raise_on_exhausted and _is_did_pool_exhausted(out):
+                raise _DidPoolExhaustedError(f"DID pool exhausted for {job_id}")
             activity.logger.warning(f"DID lease acquire failed for {job_id}: {out!r}")
             return None
         # The livekit-infra CLI emits indented JSON, not JSONL. Parsing only
@@ -1570,6 +1681,8 @@ async def _acquire_did_slot(job_id: str, run_seconds: int) -> dict[str, Any] | N
         # freeing a slot another run now holds.
         slot["run_id"] = job_id
         return slot
+    except _DidPoolExhaustedError:
+        raise
     except Exception as exc:  # noqa: BLE001
         activity.logger.warning(f"DID lease acquire error for {job_id}: {exc}")
         return None

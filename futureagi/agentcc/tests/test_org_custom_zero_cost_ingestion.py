@@ -11,7 +11,7 @@ def _stub_catalogue_price(monkeypatch, price):
     """Stub catalogue pricing so any re-pricing attempt is recorded."""
     calls = []
 
-    def fake_calculate_total_cost(model, usage):
+    def fake_calculate_total_cost(model, usage, at=None):
         calls.append((model, dict(usage)))
         return {"total_cost": price}
 

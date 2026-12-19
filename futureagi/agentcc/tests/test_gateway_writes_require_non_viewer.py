@@ -159,6 +159,7 @@ GATEWAY_WRITES = [
     ("submit-batch", {"requests": [{"model": "gpt-4o", "messages": []}]}),
     ("cancel-batch", {"batch_id": "batch-test-1"}),
     ("test-playground", {"prompt": "Hello", "model": "gpt-4o"}),
+    ("test-playground-stream", {"prompt": "Hello", "model": "gpt-4o"}),
     ("test-mcp-tool", {"name": "search", "arguments": {}}),
     # Sent as POST, the health probe gets the same rule as every change.
     ("health_check", {}),

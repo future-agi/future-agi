@@ -14,6 +14,7 @@ import {
   MCP_ADD_CMD,
   PYTHON_BUILD_AND_RUN,
   PYTHON_BUILD_HELPER,
+  RL_ENVIRONMENT_COST_NOTE,
 } from "./fromCode";
 
 const MODES = [
@@ -114,9 +115,17 @@ export default function FromCodeForm() {
           width={14}
           sx={{ color: "text.secondary", flexShrink: 0 }}
         />
-        <Typography sx={{ ...T12, color: "text.secondary", flex: 1 }}>
-          {CLI_ENV_LOCATION}
-        </Typography>
+        <Box sx={{ flex: 1, minWidth: 0 }}>
+          <Typography sx={{ ...T12, color: "text.secondary" }}>
+            {CLI_ENV_LOCATION}
+          </Typography>
+          <Typography
+            data-testid="rl-setup-cost-note"
+            sx={{ ...T12, color: "text.secondary", mt: 0.5 }}
+          >
+            {RL_ENVIRONMENT_COST_NOTE}
+          </Typography>
+        </Box>
       </Stack>
     </Box>
   );

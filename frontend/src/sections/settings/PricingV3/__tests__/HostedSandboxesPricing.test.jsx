@@ -18,6 +18,7 @@ import {
   calculateHostedSandboxCost,
   estimateMonthlySpend,
   estimateSandboxSizeHourlyUsd,
+  getEgressFreeGbForPlan,
 } from "../hostedSandboxPricing";
 
 describe("Unified Master Pricing V2 constants", () => {
@@ -35,7 +36,17 @@ describe("Unified Master Pricing V2 constants", () => {
     expect(HOSTED_SANDBOX_RATES.ramUsdPerGibHour).toBe(0.015);
     expect(HOSTED_SANDBOX_RATES.ramUsdPerGibSecond).toBe(0.00000417);
     expect(HOSTED_SANDBOX_RATES.egressUsdPerGb).toBe(0.12);
-    expect(HOSTED_SANDBOX_RATES.egressFreeGbPerMonth).toBe(1);
+    expect(HOSTED_SANDBOX_RATES.egressFreeGbDev).toBe(1);
+    expect(HOSTED_SANDBOX_RATES.egressFreeGbTeam).toBe(10);
+    expect(HOSTED_SANDBOX_RATES.egressFreeGbBusiness).toBe(100);
+    expect(HOSTED_SANDBOX_RATES.egressFreeGbPerMonth).toEqual({
+      developer: 1,
+      team: 10,
+      business: 100,
+    });
+    expect(Object.isFrozen(HOSTED_SANDBOX_RATES.egressFreeGbPerMonth)).toBe(
+      true,
+    );
     expect(HOSTED_SANDBOX_RATES.storageUsdPerGbMonth).toBe(0.13);
     expect(HOSTED_SANDBOX_RATES.storageFreeGb).toBe(5);
     expect(HOSTED_SANDBOX_RATES.snapshotUsdPerGbMonth).toBe(0.05);
@@ -79,9 +90,12 @@ describe("Unified Master Pricing V2 constants", () => {
     });
     expect(UNIFIED_PLANS.enterprise).toMatchObject({
       annualTotalUsd: 30000,
+      priceLabel: "Custom",
+      annualPriceLabel: "Custom",
       maxConcurrentSandboxes: 10000,
       traceRetentionDays: 365,
     });
+    expect(UNIFIED_PLANS.enterprise.billingNote).not.toMatch(/30,?000|30K\/yr/i);
     expect(SECURITY_PACK_ADDON.monthlyFeeUsd).toBe(250);
 
     expect(HOSTED_SANDBOX_DIMENSIONS).toHaveLength(4);
@@ -152,6 +166,39 @@ describe("Unified Master Pricing V2 constants", () => {
         egressGb: 3.5,
       }).egressUsd,
     ).toBe(0.3);
+  });
+
+  it("applies per-plan free egress allowances (1 / 10 / 100 GB for Developer / Team / Business)", () => {
+    expect(getEgressFreeGbForPlan("developer")).toBe(1);
+    expect(getEgressFreeGbForPlan("team")).toBe(10);
+    expect(getEgressFreeGbForPlan("business")).toBe(100);
+    expect(UNIFIED_PLANS.developer.egressFreeGbPerMonth).toBe(1);
+    expect(UNIFIED_PLANS.team.egressFreeGbPerMonth).toBe(10);
+    expect(UNIFIED_PLANS.business.egressFreeGbPerMonth).toBe(100);
+
+    // 10 GB egress: Developer pays (10 - 1) * $0.12 = $1.08; Team & Business pay $0
+    expect(
+      calculateHostedSandboxCost({ egressGb: 10, plan: "developer" }).egressUsd,
+    ).toBe(1.08);
+    expect(
+      calculateHostedSandboxCost({ egressGb: 10, plan: "team" }).egressUsd,
+    ).toBe(0);
+    expect(
+      calculateHostedSandboxCost({ egressGb: 10, plan: "business" }).egressUsd,
+    ).toBe(0);
+
+    // 100 GB egress: Team pays (100 - 10) * $0.12 = $10.80; Business pays $0
+    expect(
+      calculateHostedSandboxCost({ egressGb: 100, plan: "team" }).egressUsd,
+    ).toBe(10.8);
+    expect(
+      calculateHostedSandboxCost({ egressGb: 100, plan: "business" }).egressUsd,
+    ).toBe(0);
+
+    // 120 GB egress on Business pays (120 - 100) * $0.12 = $2.40
+    expect(
+      calculateHostedSandboxCost({ egressGb: 120, plan: "business" }).egressUsd,
+    ).toBe(2.4);
   });
 
   it("estimates hourly compute for standard container shapes", () => {

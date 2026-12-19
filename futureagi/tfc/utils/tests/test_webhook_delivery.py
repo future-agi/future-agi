@@ -1,6 +1,7 @@
 """Public-destination and delivery contracts without any external HTTP calls."""
 
 import json
+import os
 import socket
 import unittest
 from unittest.mock import MagicMock, patch
@@ -183,3 +184,201 @@ class WebhookDestinationTests(unittest.TestCase):
                     "https://receiver.invalid/hook", json={}, headers={}, timeout=10
                 )
             pool.close.assert_called_once()
+
+    def test_private_webhooks_refused_when_opt_in_off(self):
+        for env_value in (None, "", "false", "0"):
+            env_patch = (
+                {"INTEGRATIONS_ALLOW_PRIVATE_HOST_URLS": env_value}
+                if env_value is not None
+                else {}
+            )
+            for address in ("10.1.2.3", "172.16.1.1", "192.168.1.1", "fc00::1"):
+                with (
+                    self.subTest(env=env_value, address=address),
+                    patch.dict(os.environ, env_patch, clear=False),
+                    patch(
+                        "tfc.utils.webhook_delivery.is_managed_cloud_deployment",
+                        return_value=False,
+                    ),
+                    patch(
+                        "tfc.utils.ssrf_guard.socket.getaddrinfo",
+                        return_value=address_info(address),
+                    ),
+                    patch("tfc.utils.webhook_delivery._open_pinned_pool") as open_pool,
+                ):
+                    if env_value is None:
+                        os.environ.pop("INTEGRATIONS_ALLOW_PRIVATE_HOST_URLS", None)
+                    with self.assertRaises(SsrfBlocked):
+                        validate_webhook_url("http://mattermost.internal/hooks/abc")
+                    with self.assertRaises(SsrfBlocked):
+                        post_webhook(
+                            "http://mattermost.internal/hooks/abc",
+                            json={"text": "alert"},
+                            headers={"Content-Type": "application/json"},
+                            timeout=10,
+                        )
+                    open_pool.assert_not_called()
+
+    def test_private_webhooks_delivered_when_opt_in_on(self):
+        for env_value in ("true", "1", "t"):
+            for address in ("10.1.2.3", "172.16.1.1", "192.168.1.1", "fc00::1"):
+                response = MagicMock(status=200)
+                pool = MagicMock()
+                pool.request.return_value = response
+                with (
+                    self.subTest(env=env_value, address=address),
+                    patch.dict(
+                        os.environ,
+                        {"INTEGRATIONS_ALLOW_PRIVATE_HOST_URLS": env_value},
+                        clear=False,
+                    ),
+                    patch(
+                        "tfc.utils.webhook_delivery.is_managed_cloud_deployment",
+                        return_value=False,
+                    ),
+                    patch(
+                        "tfc.utils.ssrf_guard.socket.getaddrinfo",
+                        return_value=address_info(address),
+                    ),
+                    patch(
+                        "tfc.utils.webhook_delivery._open_pinned_pool",
+                        return_value=pool,
+                    ) as open_pool,
+                ):
+                    validate_webhook_url("http://mattermost.internal:8065/hooks/abc")
+                    post_webhook(
+                        "http://mattermost.internal:8065/hooks/abc",
+                        json={"text": "alert"},
+                        headers={"Content-Type": "application/json"},
+                        timeout=10,
+                    )
+                    open_pool.assert_called_once_with(
+                        "http", address, "mattermost.internal", 8065, 10
+                    )
+                    args, kwargs = pool.request.call_args
+                    self.assertEqual(args, ("POST", "/hooks/abc"))
+                    self.assertEqual(json.loads(kwargs["body"]), {"text": "alert"})
+                    self.assertEqual(
+                        kwargs["headers"]["Host"], "mattermost.internal:8065"
+                    )
+                    response.close.assert_called_once()
+                    pool.close.assert_called_once()
+
+    def test_never_allowed_addresses_and_metadata_hosts_refused_even_when_opt_in_on(
+        self,
+    ):
+        for address in (
+            "127.0.0.1",
+            "169.254.169.254",
+            "100.100.100.200",
+            "168.63.129.16",
+            "0.0.0.0",
+            "224.0.0.1",
+            "::1",
+            "fe80::1",
+            "::ffff:127.0.0.1",
+            "fd00:ec2::254",
+        ):
+            with (
+                self.subTest(address=address),
+                patch.dict(
+                    os.environ,
+                    {"INTEGRATIONS_ALLOW_PRIVATE_HOST_URLS": "true"},
+                    clear=False,
+                ),
+                patch(
+                    "tfc.utils.webhook_delivery.is_managed_cloud_deployment",
+                    return_value=False,
+                ),
+                patch(
+                    "tfc.utils.ssrf_guard.socket.getaddrinfo",
+                    return_value=address_info(address),
+                ),
+                patch("tfc.utils.webhook_delivery._open_pinned_pool") as open_pool,
+            ):
+                with self.assertRaises(SsrfBlocked):
+                    post_webhook(
+                        "http://receiver.internal/hooks/abc",
+                        json={"text": "alert"},
+                        headers={},
+                        timeout=10,
+                    )
+                open_pool.assert_not_called()
+
+        with (
+            patch.dict(
+                os.environ,
+                {"INTEGRATIONS_ALLOW_PRIVATE_HOST_URLS": "true"},
+                clear=False,
+            ),
+            patch(
+                "tfc.utils.webhook_delivery.is_managed_cloud_deployment",
+                return_value=False,
+            ),
+            patch(
+                "tfc.utils.ssrf_guard.socket.getaddrinfo",
+                return_value=address_info("10.1.2.3", "127.0.0.1"),
+            ),
+            patch("tfc.utils.webhook_delivery._open_pinned_pool") as open_pool,
+        ):
+            with self.assertRaises(SsrfBlocked):
+                post_webhook(
+                    "http://mixed.internal/hooks/abc",
+                    json={"text": "alert"},
+                    headers={},
+                    timeout=10,
+                )
+            open_pool.assert_not_called()
+
+        with (
+            patch.dict(
+                os.environ,
+                {"INTEGRATIONS_ALLOW_PRIVATE_HOST_URLS": "true"},
+                clear=False,
+            ),
+            patch(
+                "tfc.utils.webhook_delivery.is_managed_cloud_deployment",
+                return_value=False,
+            ),
+            patch(
+                "tfc.utils.ssrf_guard.socket.getaddrinfo",
+                return_value=address_info("10.1.2.3"),
+            ),
+            patch("tfc.utils.webhook_delivery._open_pinned_pool") as open_pool,
+        ):
+            with self.assertRaises(SsrfBlocked):
+                post_webhook(
+                    "http://metadata.google.internal/computeMetadata/v1/",
+                    json={"text": "alert"},
+                    headers={},
+                    timeout=10,
+                )
+            open_pool.assert_not_called()
+
+    def test_managed_cloud_ignores_private_webhook_opt_in(self):
+        with (
+            patch.dict(
+                os.environ,
+                {"INTEGRATIONS_ALLOW_PRIVATE_HOST_URLS": "true"},
+                clear=False,
+            ),
+            patch(
+                "tfc.utils.webhook_delivery.is_managed_cloud_deployment",
+                return_value=True,
+            ),
+            patch(
+                "tfc.utils.ssrf_guard.socket.getaddrinfo",
+                return_value=address_info("10.1.2.3"),
+            ),
+            patch("tfc.utils.webhook_delivery._open_pinned_pool") as open_pool,
+        ):
+            with self.assertRaises(SsrfBlocked):
+                validate_webhook_url("http://mattermost.internal/hooks/abc")
+            with self.assertRaises(SsrfBlocked):
+                post_webhook(
+                    "http://mattermost.internal/hooks/abc",
+                    json={"text": "alert"},
+                    headers={},
+                    timeout=10,
+                )
+            open_pool.assert_not_called()

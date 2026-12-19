@@ -146,6 +146,7 @@ from tracer.services.observability_providers import (
     OBSERVABILITY_VERIFY_TIMEOUT_SECONDS,
 )
 from tracer.services.observability_switch import (
+    PROVIDER_IMPORT_DISABLED,
     ObservabilityProjectError,
     ObservabilityRefused,
     lock_org_project_links,
@@ -682,6 +683,14 @@ class CreateAgentDefinitionView(APIView):
                         raise _ChecksOnly()
                 except _ChecksOnly:
                     pass
+                except ObservabilityRefused as error:
+                    # Validate the provider assistant/key via connect_document before
+                    # refusing on deployment-wide provider-import disablement so an
+                    # unknown assistant or rejected key still surfaces its 422 error;
+                    # the real create() below enforces PROVIDER_IMPORT_DISABLED on
+                    # valid connects.
+                    if error.missing != (PROVIDER_IMPORT_DISABLED,):
+                        raise
                 document = connect_document(
                     provider or "",
                     assistant_id=assistant_id or "",

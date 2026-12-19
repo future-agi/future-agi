@@ -770,6 +770,7 @@ CAPABILITY_FLAG_KEYS = {
     "run_limits",
     "metrics_enabled",
     "coding_agent_attempts_enabled",
+    "voice_provider_import_enabled",
 }
 CAPABILITY_FEATURE_KEYS = {
     "display_name",

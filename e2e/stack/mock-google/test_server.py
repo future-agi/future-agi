@@ -3,6 +3,7 @@
 import base64
 import hashlib
 import json
+import socket
 import ssl
 import tempfile
 import threading
@@ -13,7 +14,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 
 import jwt
 
-from server import CALLBACK, CLIENT, IdentityServer, tls_context
+from server import CALLBACK, CLIENT, IdentityServer, serve_tls
 
 
 def verify(id_token, keys, access_token):
@@ -47,10 +48,7 @@ class ProviderTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.directory = tempfile.TemporaryDirectory()
-        cls.server = IdentityServer(("127.0.0.1", 0))
-        cls.server.socket = tls_context(cls.directory.name).wrap_socket(
-            cls.server.socket, server_side=True
-        )
+        cls.server = serve_tls(IdentityServer(("127.0.0.1", 0)), cls.directory.name)
         cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
         cls.thread.start()
         cls.base = f"https://localhost:{cls.server.server_port}"
@@ -164,6 +162,18 @@ class ProviderTests(unittest.TestCase):
                 "close",
                 f"expected Connection: close on {path}",
             )
+
+    def test_a_stalled_connection_does_not_block_others(self):
+        # A client that connects and never starts TLS used to hold the accept
+        # loop; later requests then failed. It must only hold its own thread.
+        stalled = socket.create_connection(("127.0.0.1", self.server.server_port))
+        try:
+            for _ in range(3):
+                response = self.request("/events")
+                self.assertEqual(response.status, 200)
+                self.assertIsInstance(json.loads(response.read()), list)
+        finally:
+            stalled.close()
 
 
 if __name__ == "__main__":

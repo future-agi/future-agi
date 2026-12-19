@@ -535,6 +535,8 @@ test("all eligible backend, E2E and Python types queue jobs use the selected poo
       "${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/dev' }}",
     "backend-ci/contract-drift":
       "${{ !cancelled() && github.workflow == 'Backend CI' && github.event_name == 'push' && github.ref == 'refs/heads/dev' && needs.test.result != 'skipped' }}",
+    "backend-ci/released-migrations-dev":
+      "${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/dev' }}",
     // The release gate's forced full run only (release-images.yml backend_tests), never a merge group.
     "backend-ci/certification": "${{ !cancelled() && inputs.scope == 'full' }}",
     // Log mode for coverage-based selection: pull requests only, never a merge group.
