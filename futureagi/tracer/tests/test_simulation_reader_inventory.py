@@ -1918,6 +1918,38 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "pairs_query": _WHY_BEHAVIOUR,
         "path_query": _WHY_BEHAVIOUR,
         "transcript_query": _WHY_BEHAVIOUR,
+        "units_present_query": _WHY_BEHAVIOUR,
+    },
+    "tracer.services.clickhouse.v2.query_builders.insights_split": {
+        "ran_query": filed(
+            PROJECT_SET,
+            why=(
+                "a report's split by version reads the LLM spans of the one project "
+                "the insights view took from request_project_queryset, which uses "
+                "Project.no_workspace_objects, for the report's own unit ids"
+            ),
+        ),
+    },
+    "tracer.services.clickhouse.filter_value_counts": {
+        "_query": filed(
+            PROJECT_SET,
+            why=(
+                "a filter's value counts read the spans of the projects the "
+                "dashboard view scoped with project_queryset_for_request, which "
+                "uses Project.no_workspace_objects, or of the one project a Topics "
+                "view took from it"
+            ),
+        ),
+    },
+    "tracer.services.clickhouse.external_id_sets": {
+        "externalize_id_sets": filed(
+            NO_SPAN_TABLE,
+            why=(
+                "rewrites a statement's large id lists to read a one-column table "
+                "sent with that statement; it reads no table of its own"
+            ),
+            table="the statement's external id table (_ext_ids_<name>)",
+        ),
     },
     "tracer.services.clickhouse.v2.query_builders.columns": {
         "json_path": filed(
@@ -1998,6 +2030,17 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             why=(
                 "speech-model ramp of a change explanation's model lane reads the "
                 "voice spans of the one project the view took from "
+                "project_queryset_for_request, which uses "
+                "Project.no_workspace_objects; the saved-explanation workflow reads "
+                "for the project of a WhyExplanation row, which only the create "
+                "view makes, from that same queryset"
+            ),
+        ),
+        "release_ramp_query": filed(
+            PROJECT_SET,
+            why=(
+                "release ramp of a change explanation's agent lane reads the LLM "
+                "spans of the one project the view took from "
                 "project_queryset_for_request, which uses "
                 "Project.no_workspace_objects; the saved-explanation workflow reads "
                 "for the project of a WhyExplanation row, which only the create "

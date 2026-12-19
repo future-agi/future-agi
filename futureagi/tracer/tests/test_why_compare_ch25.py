@@ -677,7 +677,7 @@ def test_comparison_reads_only_usage_attributes_on_a_wide_window(ch_runs):
 
 
 def test_a_release_splits_traces_by_the_release_their_spans_name(ch_runs):
-    project = uuid.UUID(int=703)
+    project = uuid.UUID(int=706)
     # Two traces on the new release (on two models), one on the release
     # before, and one whose spans name no release.
     spans = []
