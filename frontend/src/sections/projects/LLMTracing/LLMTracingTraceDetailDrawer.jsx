@@ -89,6 +89,7 @@ const LLMTracingTraceDetailDrawer = ({
       initialSpanId={traceDetailDrawerOpen?.spanId || null}
       refreshParentGrid={refreshGrid}
       readOnly={readOnly}
+      allowDelete
       displayTemplate={effectiveDisplayTemplate}
     />
   );
