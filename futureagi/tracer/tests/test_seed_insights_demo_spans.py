@@ -560,6 +560,9 @@ class EveryClickHouse(FakeClickHouse):
                 if str(row["project_id"]) != params["project"]
             ]
             return
+        if sql.startswith("DELETE FROM"):
+            # A rollup the fake keeps no rows of (``demo_spans.ROLLUPS``).
+            return
         table = INSERT_INTO.match(sql).group(1)
         _, version, since = TABLES[table]
         for row in self._mine(table, params["project"]):
@@ -724,8 +727,13 @@ def test_a_rerun_buries_the_whole_earlier_run_in_clickhouse(
     assert buried == {"spans", "trace_sessions", "end_users"}
     for sql, params in every_clickhouse.commands:
         assert "WHERE project_id = {project:UUID}" in sql
-        if sql != demo_spans.PURGE_TRACES:
+        if sql.startswith("INSERT INTO"):
             assert params["lo"] < params["hi"]
+    # The project's rows of the spans' rollups go too, so a buried run's
+    # spans are no longer counted there.
+    for table in demo_spans.ROLLUPS:
+        rollup = demo_spans.PURGE_ROLLUP.format(table=table)
+        assert support.count(rollup) == 2
     # The earlier run's traces are gone, not buried: the trace dictionary
     # would hold buried ones in memory for good.
     assert support.count(demo_spans.PURGE_TRACES) == 2

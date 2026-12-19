@@ -1013,6 +1013,14 @@ BURY_BUCKET = timedelta(minutes=10)
 # the project; traces is a small table with no projections.
 PURGE_TRACES = "DELETE FROM traces WHERE project_id = {project:UUID}"
 PURGE_SETTINGS = {"max_threads": 1, "max_memory_usage": SEED_MEMORY}
+# The rollups the spans feed through their materialized views (each hour's
+# spans, each session's, each hour's traces) count every live span written
+# and never a tombstone, so a buried run's spans would stay counted there
+# for good: after a reseed, Observe and Ask counted three runs' traces. The
+# project's rows of each go after its burial (small tables, no
+# projections), and this run's spans count anew as they are written.
+ROLLUPS = ("spans_hourly_rollup", "spans_per_session", "trace_count_rollup")
+PURGE_ROLLUP = "DELETE FROM {table} WHERE project_id = {{project:UUID}}"
 
 
 @dataclass(frozen=True)
@@ -1170,9 +1178,10 @@ def bury_project(
     again deleted, in ClickHouse itself: an INSERT ... SELECT for each
     window of about ``budget.bury`` rows a table holds (``_bury_windows``),
     scoped to the project, so each statement stays within the budget; then
-    removes the project's traces (``PURGE_TRACES``). Adds each day of spans
-    it touched to ``days``, which the caller merges once all its projects
-    are buried (``merge_buried``). Returns the spans buried."""
+    removes the project's traces (``PURGE_TRACES``) and its rows of the
+    spans' rollups (``ROLLUPS``). Adds each day of spans it touched to
+    ``days``, which the caller merges once all its projects are buried
+    (``merge_buried``). Returns the spans buried."""
     from tracer.services.clickhouse.v2.adapter import CH_INSERT_COLUMNS
     from tracer.services.clickhouse.v2.curated_writer import (
         _END_USER_COLUMNS,
@@ -1211,11 +1220,19 @@ def bury_project(
                 },
                 settings=settings,
             )
-    client.command(
-        PURGE_TRACES,
-        parameters={"project": project_id},
-        settings={**PURGE_SETTINGS, "max_memory_usage": budget.memory},
-    )
+    purge = {**PURGE_SETTINGS, "max_memory_usage": budget.memory}
+    client.command(PURGE_TRACES, parameters={"project": project_id}, settings=purge)
+    for table in ROLLUPS:
+        try:
+            client.command(
+                PURGE_ROLLUP.format(table=table),
+                parameters={"project": project_id},
+                settings=purge,
+            )
+        except Exception as exc:
+            # A stack without the rollup has nothing to take out.
+            if "UNKNOWN_TABLE" not in str(exc) and "Unknown table" not in str(exc):
+                raise
     return int(found[0][0]) if found else 0
 
 
