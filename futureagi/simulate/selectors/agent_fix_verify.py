@@ -26,13 +26,14 @@ from simulate.selectors.agent_fix import (
     FINISHED_RUN_STATES,
     VERIFY_CHANGE_Q,
     active_fix_blocker,
+    environment_split_history,
     held_back_keys,
     preload_variations_progress,
     queue_positions_for_runs,
     reusable_check_run_ids,
     run_number,
     scenario_results,
-    split_held_back,
+    split_seed,
     with_result_links,
     with_spend,
 )
@@ -40,7 +41,7 @@ from simulate.selectors.agent_fix_outside import attempts_used, counts_as_attemp
 from simulate.selectors.runs import user_runs
 from simulate.services.harness_environment import environment_name
 from simulate.services.harness_github import short_ref
-from simulate.services.harness_verify import pick_held_back
+from simulate.services.harness_verify import pick_held_back, preview_held_back
 from simulate.services.harness_versioning.locked_versions import run_locked_version
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.services.hosted_harness_ingestion import graded_call_receipt
@@ -274,9 +275,12 @@ def compute_verify_split(source_run: HostedHarnessJob) -> VerifySplit:
     """Compute target, held-back, and must-pass scenario keys for ``source_run``.
 
     Held-back cases are never zeroed for browser sessions: locked versions use their
-    test split, and unlocked runs sample via ``split_held_back`` or ``pick_held_back``.
-    A held-back case the baseline failed in most of its trials is checked as a plain
-    target instead: with nothing to hold, it could never fail the held-back check.
+    test split, unlocked runs with an environment held-back set reuse the exact cases
+    kept from coding agents (never holding back seen/read cases), and unlocked runs
+    without a suite held-back set use environment-seeded ``held_back_keys`` /
+    ``pick_held_back`` with carried history. A held-back case the baseline failed in
+    most of its trials is checked as a plain target instead: with nothing to hold, it
+    could never fail the held-back check.
     """
     ran = scenario_results(source_run)
     in_most_trials = {r.key: majority_passed(r.trial_outcomes) for r in ran}
@@ -297,13 +301,37 @@ def compute_verify_split(source_run: HostedHarnessJob) -> VerifySplit:
             locked_version,
         )
     else:
-        held_back = (
-            split_held_back(str(source_run.id), failing_by_scenario)
-            if len(failing_by_scenario) >= settings.AGENT_FIX_MIN_FAILING_CASES
-            else []
-        )
-        if not held_back and len(target_keys) >= 3:
-            held_back = pick_held_back(str(source_run.id), target_keys)
+        environment = source_run.environment
+        history = environment_split_history(source_run.environment_id)
+        chosen = preview_held_back(environment) if environment is not None else None
+        held_back = []
+        if chosen is not None:
+            chosen_held = frozenset(chosen.scenario_keys)
+            chosen_seen = (
+                frozenset(chosen.seen_keys)
+                | frozenset(chosen.read_keys)
+                | frozenset(history.searched)
+            )
+            held_back = [
+                key
+                for key in target_keys
+                if key in chosen_held and key not in chosen_seen
+            ]
+        if not held_back:
+            held_back = (
+                held_back_keys(
+                    source_run,
+                    failing_by_scenario,
+                    None,
+                    history=history,
+                )
+                if len(failing_by_scenario) >= settings.AGENT_FIX_MIN_FAILING_CASES
+                else []
+            )
+            if not held_back:
+                unsearched = [key for key in target_keys if key not in history.searched]
+                if len(unsearched) >= 3:
+                    held_back = pick_held_back(split_seed(source_run), unsearched)
     held_back = [key for key in held_back if in_most_trials.get(key) is True]
     held_set = set(held_back)
     locked_test = (
