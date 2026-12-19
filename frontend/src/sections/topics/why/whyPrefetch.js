@@ -39,7 +39,10 @@ export function prefetchWhyLink(queryClient, pathname) {
   queryClient
     .prefetchQuery({
       queryKey: whyKeys.explanation(id),
-      queryFn: ({ signal }) => fetchExplanation(id, signal),
+      // It starts before the hub checks the plan: a plan without Insights
+      // is said by the page the hub shows, not by a toast from here.
+      queryFn: ({ signal }) =>
+        fetchExplanation(id, signal, { upgradeRefusalHandled: true }),
       retry: shouldRetry,
       meta: { errorHandled: true },
     })

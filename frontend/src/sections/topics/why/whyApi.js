@@ -89,12 +89,12 @@ export const shouldRetry = (count, error) =>
  * path is resolved here, inside the read, so a path missing from the
  * generated contract fails the read instead of the page's render.
  */
-export async function fetchExplanation(explanationId, signal) {
+export async function fetchExplanation(explanationId, signal, config = {}) {
   const response = await axios.get(
     apiPath("/tracer/why/explanations/{explanation_id}/", {
       explanation_id: explanationId,
     }),
-    { signal },
+    { ...config, signal },
   );
   return response?.data?.result ?? null;
 }

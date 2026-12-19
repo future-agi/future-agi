@@ -131,10 +131,12 @@ describe("groupExplanations", () => {
           },
         },
       });
+    // A run around the release shipped at 23:59 and runs that found the
+    // break at the next midnight, or just after, read the same drop.
     const snapshots = new Map([
-      ["newest", onset("newest", "2026-12-11T23:00:00+00:00")],
-      ["saved", onset("saved", "2026-12-11T05:00:00+00:00")],
-      ["older", onset("older", "2026-12-11T22:00:00+00:00")],
+      ["newest", onset("newest", "2026-12-11T23:59:00+00:00")],
+      ["saved", onset("saved", "2026-12-12T00:00:00+00:00")],
+      ["older", onset("older", "2026-12-12T02:00:00+00:00")],
       ["other-day", onset("other-day", "2026-12-15T05:00:00+00:00")],
     ]);
     const groups = groupExplanations(
@@ -148,7 +150,7 @@ describe("groupExplanations", () => {
       null,
       snapshots,
     );
-    // The three runs of the Dec 11 drop show once, as the saved one; a move
+    // The three runs of the Dec 12 drop show once, as the saved one; a move
     // on another day and another number keep their own cards.
     expect(ids(groups[GROUP.MOVED])).toEqual([
       "saved",

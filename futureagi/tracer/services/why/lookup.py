@@ -905,15 +905,18 @@ NUMBER_FIELDS = ("type", "id", "topic_id", "lens", "run_id")
 
 def _number_key(row: dict, at: datetime) -> str:
     """Which number a run explained, as What changed this week shows one
-    card a number: its measure, its scope (filters included) and the UTC day
-    it started to move."""
+    card a number: its measure, its scope (filters included) and the UTC
+    midnight nearest where it started to move, so a run around a release
+    shipped at 23:59 and one that found the break at the next midnight read
+    the same drop."""
     metric = row.get("request__metric")
     metric = metric if isinstance(metric, dict) else {}
+    nearest = (at.astimezone(UTC) + timedelta(hours=12)).date()
     return json.dumps(
         [
             [metric.get(key) for key in NUMBER_FIELDS],
             row.get("request__scope"),
-            at.date().isoformat(),
+            nearest.isoformat(),
         ],
         sort_keys=True,
         default=str,

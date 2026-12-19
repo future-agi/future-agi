@@ -60,7 +60,8 @@ def test_marker_kinds_round_trip_without_changing_default_release_menu(
         == 400
     )
     # A change marked as expected is never sent, but charts read it as a
-    # break, alone or with every other kind.
+    # break when they ask for it by name. "all" stays what a person can
+    # record, and remove, in Mark a change.
     expected = ChangeMarker.no_workspace_objects.create(
         project=observe_project,
         organization_id=observe_project.organization_id,
@@ -76,7 +77,12 @@ def test_marker_kinds_round_trip_without_changing_default_release_menu(
     assert [m["id"] for m in only.json()["result"]["markers"]] == [str(expected.id)]
     assert only.json()["result"]["markers"][0]["kind"] == "expected"
     listed = editor.get(path, {**query, "kinds": "all"}).json()["result"]["markers"]
-    assert {m["kind"] for m in listed} == {"prompt", "expected"}
+    assert {m["kind"] for m in listed} == {"prompt"}
+    both = editor.get(path, {**query, "kinds": "prompt,expected"})
+    assert {m["kind"] for m in both.json()["result"]["markers"]} == {
+        "prompt",
+        "expected",
+    }
     assert editor.get(path, {**query, "kinds": "nope"}).status_code == 400
     assert editor.delete(f"{path}{row['id']}/").status_code == 200
 
@@ -150,6 +156,12 @@ def test_changes_summary_counts_the_numbers_that_moved_this_week(
     # Moved before this week: saved history.
     saved("agent", earlier)
     saved("agent", moved, status="failed")
+    # A run around a release shipped at 23:59 and one that found the break
+    # at the next midnight read the same drop: one number.
+    day = (now - timedelta(days=3)).replace(hour=0, minute=0, second=0, microsecond=0)
+    for t in (day - timedelta(minutes=1), day):
+        shipped = {**moved, "onset": {**onset, "t": t.isoformat()}}
+        saved("agent", shipped, measure="latency_p95")
     window = {"start": (now - timedelta(days=14)).isoformat(), "end": now.isoformat()}
     response = editor.get(
         "/tracer/why/changes-summary/",
@@ -157,8 +169,8 @@ def test_changes_summary_counts_the_numbers_that_moved_this_week(
     )
     assert response.status_code == 200, response.content
     result = response.json()["result"]
-    assert result["moved"] == 2
-    assert result["tooltip"] == "0 changes detected · 2 moved your numbers"
+    assert result["moved"] == 3
+    assert result["tooltip"] == "0 changes detected · 3 moved your numbers"
 
 
 def test_a_number_opens_its_strongest_saved_answer_not_its_newest():

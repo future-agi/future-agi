@@ -329,23 +329,27 @@ export function groupExplanations(rows, since = null, snapshots = null) {
 // A run's measure, as the same number's runs share it: its kind, id,
 // topic and lens (and a saved report's run).
 const METRIC_KEYS = ["type", "id", "topic_id", "lens", "run_id"];
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 /**
  * Which number a completed run explained, so runs of the same one share a
  * card: its measure, its scope and filters (from its snapshot's request,
- * once read), and the UTC day its number started to move. A run with no
- * day known is its own number.
+ * once read), and the UTC midnight nearest where its number started to
+ * move (a run around a release shipped at 23:59 and one that found the
+ * break at the next midnight read the same drop). A run with no time known
+ * is its own number.
  */
 export function numberKey(row, snapshot = null) {
   const at = movedAt(row, snapshot);
   if (at === null) return JSON.stringify(["run", String(row?.id ?? "")]);
   const metric = snapshot?.request?.metric ?? row?.metric ?? {};
   const request = snapshot?.request ?? {};
+  const midnight = Math.round(at / DAY_MS) * DAY_MS;
   return JSON.stringify([
     METRIC_KEYS.map((key) => metric?.[key] ?? null),
     request.scope ?? null,
     request.topic_filters ?? null,
-    new Date(at).toISOString().slice(0, 10),
+    new Date(midnight).toISOString().slice(0, 10),
   ]);
 }
 

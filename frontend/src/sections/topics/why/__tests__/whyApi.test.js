@@ -2457,6 +2457,27 @@ describe("verdictSentence", () => {
     );
   });
 
+  it("shows an Ask answer read over too few rows as the server says it", () => {
+    // The run kept its points and their band, but read too few rows to call
+    // the share inside it.
+    const few = {
+      verdict: {
+        kind: "noise",
+        headline: "Too few readings yet",
+        sentence: "Only 9 answered rows fall in this window.",
+      },
+      change: {
+        onset: null,
+        segments: [],
+        normal_band: { lo: 76, hi: 100, method: "before_change" },
+        is_noise: true,
+      },
+      odds: null,
+    };
+    expect(headlineOf(few).text).toBe("Too few readings yet");
+    expect(oddsTiles(few)).toEqual([]);
+  });
+
   it("keeps a range the unit can already read as the server wrote it", () => {
     const rate = noise(
       "%",

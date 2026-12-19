@@ -1996,17 +1996,17 @@ class WhyMarkersQuerySerializer(serializers.Serializer):
     # before the limit, so newer releases never crowd out an older chart's.
     start = serializers.DateTimeField(required=False)
     end = serializers.DateTimeField(required=False)
-    # The kinds listed, comma separated, or "all" for every kind: what a
-    # person can record and the changes marked as expected, which charts
-    # draw as breaks. Releases only by default, as Compare reads them.
+    # The kinds listed, comma separated, or "all" for every kind a person can
+    # record; releases only by default, as Compare reads them. The changes
+    # marked as expected, which charts draw as breaks, are listed only when
+    # asked for by name: "all" is what the Mark a change list can remove.
     kinds = serializers.CharField(required=False, default=RELEASE, max_length=200)
 
     def validate_kinds(self, value):
-        listed = [*SENT_KINDS, EXPECTED]
         if str(value).strip().lower() == "all":
-            return listed
+            return list(SENT_KINDS)
         kinds = [kind.strip() for kind in str(value).split(",") if kind.strip()]
-        if not kinds or set(kinds) - set(listed):
+        if not kinds or set(kinds) - {*SENT_KINDS, EXPECTED}:
             raise serializers.ValidationError("Unknown kind.")
         return list(dict.fromkeys(kinds))
 

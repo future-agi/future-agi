@@ -53,7 +53,10 @@ describe("a link straight to one explanation", () => {
     expect(options.meta).toEqual({ errorHandled: true });
     const signal = new AbortController().signal;
     await expect(options.queryFn({ signal })).resolves.toEqual({ id: "e1" });
-    expect(read.fetchExplanation).toHaveBeenCalledWith("e1", signal);
+    // A plan without Insights is said by the page, not by a toast.
+    expect(read.fetchExplanation).toHaveBeenCalledWith("e1", signal, {
+      upgradeRefusalHandled: true,
+    });
     // The page's code is on its way too.
     await vi.waitFor(() => expect(page.loaded).toBe(1));
   });
