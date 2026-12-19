@@ -21,6 +21,7 @@ import {
   formatWhen,
   heldRange,
   leadEventId,
+  mixModel,
   rangeText,
   rolloutFor,
   rolloutText,
@@ -619,6 +620,13 @@ export function forkChartModel(
   // A note outside the series is left out, as breaks are.
   const at = marked ? onset ?? timeOf(event?.at) : null;
   const markedAt = at !== null && at >= from && at <= end ? at : null;
+  // A users verdict's what-if, dashed across the days after the change:
+  // the number had last week's kinds of requests come in.
+  const whatIf = mixModel(result)?.counterfactual ?? null;
+  const counterfactual =
+    isNumber(whatIf) && onset !== null && onset < end && !forkLines.length
+      ? { value: whatIf, from: onset, to: end }
+      : null;
   return {
     series: [...ranges, ...lines],
     points,
@@ -626,6 +634,7 @@ export function forkChartModel(
     forkLines,
     cohorts,
     onset,
+    counterfactual,
     rollout,
     // A daily point holds a whole day; the ramp's shares are hours.
     ramp: forkLines.length && bucket === "hour" ? rampOf(event?.ramp) : [],
@@ -655,6 +664,9 @@ export function chartLabel(model) {
     model?.forkLines?.length
       ? "The number over time, with the change that leads"
       : "The number over time",
+    ...(model?.counterfactual
+      ? ["with what it would be had last week's kinds of requests come in"]
+      : []),
     ...(model?.breaks ?? []).map((step) => `${step.label} break`),
     ...(isNumber(model?.markedAt) ? [MARKED_NOTE] : []),
   ].join(" · ");
@@ -799,7 +811,9 @@ function roleColor(theme, role, worse) {
     return theme.palette.text.secondary;
   }
   if (role === "recovery") return theme.palette.status.success.solid;
-  if (role === "normal") return theme.palette.text.tertiary;
+  if (role === "normal" || role === "counterfactual") {
+    return theme.palette.text.tertiary;
+  }
   return theme.palette.text.disabled;
 }
 
@@ -850,6 +864,51 @@ function observedSeries(model, recoveredAt) {
           },
         ]
       : []),
+  ];
+}
+
+// eslint-disable-next-line react-refresh/only-export-components
+export const COUNTERFACTUAL_NAME = "Same requests";
+
+/**
+ * The what-if as a labelled level: "Same requests 73.2%", its tooltip
+ * "73.2% if requests matched last week".
+ */
+// eslint-disable-next-line react-refresh/only-export-components
+export function counterfactualLevel(what, unit) {
+  return {
+    role: "counterfactual",
+    name: COUNTERFACTUAL_NAME,
+    value: what.value,
+    ci: null,
+    from: what.from,
+    to: what.to,
+    tip: `${formatValue(what.value, unit)} if requests matched last week`,
+  };
+}
+
+/**
+ * `series` with the users verdict's what-if (model.counterfactual) as one
+ * more line: flat at its value from the onset to the line's end, on the
+ * same time grid as the others (Apex aligns line series by index), empty
+ * before. `series` unchanged without one.
+ */
+// eslint-disable-next-line react-refresh/only-export-components
+export function withCounterfactual(series, model) {
+  const what = model?.counterfactual;
+  if (!what) return series;
+  return [
+    ...series,
+    {
+      name: COUNTERFACTUAL_NAME,
+      role: "counterfactual",
+      type: "line",
+      data: model.path.map((point) =>
+        point.x >= what.from
+          ? { x: point.x, y: what.value }
+          : { ...point, y: null },
+      ),
+    },
   ];
 }
 
@@ -1047,6 +1106,8 @@ export function labelInk(theme, role, worse) {
  * written once: "1,260 ± 20 ms".
  */
 function levelTip(line, unit) {
+  // The what-if says what it is instead.
+  if (line.tip) return line.tip;
   const ranged = line.ci !== null;
   const value = formatValue(line.value, ranged && unit === "ms" ? "" : unit);
   const range = ranged ? ` ± ${formatAmount(line.ci, unit)}` : "";
@@ -1452,9 +1513,12 @@ export default function ForkChart({
     : undefined;
   const unit = unitOf(result);
   const series = heldRateSeries(
-    observedSeries(
+    withCounterfactual(
+      observedSeries(
+        model,
+        recovered?.kind === "recovery" ? timeOf(recovered.at) : null,
+      ),
       model,
-      recovered?.kind === "recovery" ? timeOf(recovered.at) : null,
     ),
     unit,
   );
@@ -1484,17 +1548,22 @@ export default function ForkChart({
   };
   const down = plot && rows ? rows : null;
   const placed = plot && scale ? scale : null;
+  // The levels: the groups', and a users verdict's what-if ("Same requests
+  // 73%").
+  const levels = model.counterfactual
+    ? [...model.forkLines, counterfactualLevel(model.counterfactual, unit)]
+    : model.forkLines;
   // Only levels that run to the plot's right end are labelled there; levels
   // that end earlier stay in the legend.
   const reaching =
     plot?.outer < theme.breakpoints.values.sm
       ? []
-      : model.forkLines.filter((line) => line.to >= model.to);
+      : levels.filter((line) => line.to >= model.to);
   const endLabels = placed ? placeEndLabels(reaching, placed) : [];
   // The legend names every line not labelled at the plot's end: all of them
   // until the labels can be placed, and any that ends early, as one group's
   // days can end before the other's.
-  const unlabelled = model.forkLines.filter(
+  const unlabelled = levels.filter(
     (line) => !endLabels.some((label) => label.role === line.role),
   );
   const sides =
@@ -1579,12 +1648,19 @@ export default function ForkChart({
     stroke: {
       curve: "straight",
       width: series.map((s) =>
-        s.type === "rangeArea" ? 0 : s.role === "overall" ? 1.5 : 2,
+        s.type === "rangeArea"
+          ? 0
+          : s.role === "overall" || s.role === "counterfactual"
+            ? 1.5
+            : 2,
       ),
       // The group without is dashed only as a flat level; drawn day by day
-      // it is solid, as the overall line it continues.
+      // it is solid, as the overall line it continues. The what-if is
+      // always dashed.
       dashArray: series.map((s) =>
-        s.role === "without" && !model.cohorts ? 4 : 0,
+        (s.role === "without" && !model.cohorts) || s.role === "counterfactual"
+          ? 4
+          : 0,
       ),
     },
     // The ranges are the line's colour at 8%; the normal range a little more.

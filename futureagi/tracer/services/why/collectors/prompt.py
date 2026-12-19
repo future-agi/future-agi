@@ -1,5 +1,9 @@
 """Prompt lane: new prompt versions, from Prompts and from the spans that ran
+them. A version Prompts knows carries the lines it changed from the version
+before it in its template (``diff``), as the explainer's prompt diff shows
 them."""
+
+import difflib
 
 from django.db.models import Q
 
@@ -71,6 +75,93 @@ def _label_moves(template_ids, start, end) -> list[dict]:
         )
         for move in moves
     ]
+
+
+# A version's text is read for at most this many lines, its diff keeps at
+# most this many changed lines, each cut to this many characters: the
+# explainer shows the change, not a file, and the diff rides in every read
+# of the lane and every saved explanation.
+TEXT_LINES = 400
+DIFF_LINES = 60
+LINE_CHARS = 300
+
+
+def _cut(line: str) -> str:
+    return line if len(line) <= LINE_CHARS else line[: LINE_CHARS - 1] + "…"
+
+
+def _text_lines(snapshot) -> list[str]:
+    """A prompt version's messages as lines of text, in order: each message's
+    text (a string, or its text parts), blank lines left out."""
+    messages = snapshot.get("messages") if isinstance(snapshot, dict) else snapshot
+    lines: list[str] = []
+    for message in messages if isinstance(messages, list) else []:
+        content = message.get("content") if isinstance(message, dict) else None
+        parts = content if isinstance(content, list) else [content]
+        for part in parts:
+            text = part.get("text") if isinstance(part, dict) else part
+            if isinstance(text, str):
+                lines.extend(line.rstrip() for line in text.splitlines())
+    return [line for line in lines if line.strip()][:TEXT_LINES]
+
+
+def version_diff(before, after) -> list[dict] | None:
+    """The lines ``after`` changed from ``before`` (two prompt config
+    snapshots): ``{"op": "-", "text"}`` for a line taken out and ``{"op": "+",
+    "text"}`` for one put in, in order. None when nothing changed or neither
+    has text."""
+    old, new = _text_lines(before), _text_lines(after)
+    if not old and not new:
+        return None
+    changed: list[dict] = []
+    matcher = difflib.SequenceMatcher(None, old, new, autojunk=False)
+    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+        if tag == "equal":
+            continue
+        changed.extend({"op": "-", "text": _cut(line)} for line in old[i1:i2])
+        changed.extend({"op": "+", "text": _cut(line)} for line in new[j1:j2])
+    return changed[:DIFF_LINES] or None
+
+
+def _is_label_move(event: dict) -> bool:
+    return str(event.get("id") or "").startswith("prompt:label-")
+
+
+def _add_diffs(events: list[dict], template_ids) -> None:
+    """Each version event Prompts knows gets the lines it changed from the
+    non-draft version made before it in its template; a label move names a
+    version, not a change, and gets none. Two reads: every version's id and
+    time, then the texts of the versions compared."""
+    versions = [e for e in events if e.get("ref") and not _is_label_move(e)]
+    wanted = {event["ref"] for event in versions}
+    if not wanted or not template_ids:
+        return
+    rows = (
+        PromptVersion.no_workspace_objects.filter(
+            original_template_id__in=template_ids, is_draft=False, deleted=False
+        )
+        .order_by("original_template_id", "created_at")
+        .values_list("id", "original_template_id")
+    )
+    previous: dict[str, str] = {}
+    last: dict = {}
+    for version_id, template_id in rows:
+        key = str(version_id)
+        if key in wanted and template_id in last:
+            previous[key] = last[template_id]
+        last[template_id] = key
+    if not previous:
+        return
+    texts = dict(
+        PromptVersion.no_workspace_objects.filter(
+            id__in={*previous, *previous.values()}
+        ).values_list("id", "prompt_config_snapshot")
+    )
+    texts = {str(key): value for key, value in texts.items()}
+    for event in versions:
+        before = previous.get(event.get("ref") or "")
+        if before is not None:
+            event["diff"] = version_diff(texts.get(before), texts.get(event["ref"]))
 
 
 def _template_scope(project) -> Q:
@@ -174,6 +265,7 @@ def collect(project, start, end, run) -> tuple[str, list[dict]]:
                 lanes.event("prompt", ref, at, _name(version), FROM_PROMPTS, ref)
             )
     events.extend(_label_moves(template_ids, start, end))
+    _add_diffs(events, template_ids)
     if versions:
         return FROM_PROMPTS, events
     return (FROM_ATTRIBUTE if pairs else FROM_LINK), events

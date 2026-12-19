@@ -7,6 +7,7 @@ import {
   causeHeadline,
   causeRows,
   changeWindows,
+  compactNames,
   countWords,
   explainedTopic,
   formatLevel,
@@ -1119,6 +1120,39 @@ describe("ruledOutRows", () => {
       "On the same days: 60% with it, 61% for other models.",
     );
     expect(notItReason(base, "no-such-change", "model")).toBeNull();
+  });
+
+  it("writes a rate's two sides in whole percent on every page", () => {
+    const base = explanation().result;
+    const close = {
+      ...base,
+      comparisons: {
+        ...base.comparisons,
+        [MODEL_EVENT]: {
+          ...base.comparisons[MODEL_EVENT],
+          with: { ...base.comparisons[MODEL_EVENT].with, value: 74.2 },
+          without: { ...base.comparisons[MODEL_EVENT].without, value: 74.4 },
+        },
+      },
+    };
+    expect(notItReason(close, MODEL_EVENT, "model")).toBe(
+      "On the same days: 74% with it, 74% for other models. It does not show the drop.",
+    );
+  });
+
+  it("names a model's bars by the model, without its provider", () => {
+    expect(compactNames("model", "anthropic/claude-haiku-5-5")).toEqual({
+      with: "claude-haiku-5-5",
+      without: "Other models",
+    });
+    expect(compactNames("prompt", "Prompt v2.4")).toEqual({
+      with: "v2.4",
+      without: "Earlier",
+    });
+    expect(compactNames("tool", "refund.create")).toEqual({
+      with: "With",
+      without: "Without",
+    });
   });
 
   it("lists the changes that came after below those ruled out, with their reason", () => {

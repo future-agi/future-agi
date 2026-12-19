@@ -3,7 +3,7 @@ import PropTypes from "prop-types";
 import { Box, ButtonBase, Stack, Tooltip, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { ReleaseNotes, ReleaseTools } from "./ReleaseDetail";
-import { BalanceNote, PairedBars } from "./ChipPopover";
+import { PairedBars } from "./ChipPopover";
 import InteractionGrid from "./InteractionGrid";
 import ToolSpeedProof from "./ToolSpeedProof";
 import { flashSx, useLeadFocus } from "./leadFocus";
@@ -188,25 +188,22 @@ function RuledOutRow({
               <ReleaseTools tools={tools} />
             </Box>
           )}
-          {proof && (
-            <Stack gap={1}>
-              {/* One proof: a whole grid already holds both groups. */}
-              {!gridIsWhole(grid) && (
-                <PairedBars
-                  lane={row.lane}
-                  label={row.label}
-                  comparison={row.comparison}
-                  unit={unit}
-                  muted
-                  compact
-                  noun={noun}
-                />
-              )}
-              <BalanceNote comparison={row.comparison} unit={unit} />
-            </Stack>
+          {/* One proof: a whole grid already holds both groups. The design
+              puts nothing between the reason and the bars; the gaps and
+              the balance check stay in the change's own popover. */}
+          {proof && !gridIsWhole(grid) && (
+            <PairedBars
+              lane={row.lane}
+              label={row.label}
+              comparison={row.comparison}
+              unit={unit}
+              muted
+              compact
+              noun={noun}
+            />
           )}
           {grid && (
-            <Box sx={{ mt: proof ? 1 : 0 }}>
+            <Box sx={{ mt: proof && !gridIsWhole(grid) ? 1 : 0 }}>
               <InteractionGrid
                 grid={grid}
                 unit={unit}

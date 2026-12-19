@@ -29,6 +29,15 @@ export const whyKeys = {
     recent ? "recent" : "all",
     ...(window ? [window.start, window.end] : []),
   ],
+  // The changes marked as expected; under the project's markers key, so a
+  // new mark refreshes them with its releases.
+  expectedMarkers: (projectId, window = null) => [
+    "why",
+    "markers",
+    projectId,
+    "expected",
+    ...(window ? [window.start, window.end] : []),
+  ],
   promptVersion: (versionId) => ["why", "prompt-version", versionId],
   evalMeasures: (projectId) => ["why", "eval-measures", projectId],
 };
@@ -1133,6 +1142,20 @@ const METRIC_LABEL = {
 const TOPIC_OWN_MEASURE = "resolution_rate";
 const TOPIC_OWN_WORD = "Resolution rate";
 
+// Scope's "All topics": a topic measure read over every topic of its lens,
+// a lens and no topic (and no saved report).
+export const ALL_TOPICS = "All topics";
+
+/** Whether a metric is a topic measure over every topic of its lens. */
+export function isAllTopicsMetric(metric) {
+  return (
+    metric?.type === "topic_measure" &&
+    !isText(metric.topic_id) &&
+    !isText(metric.run_id) &&
+    isText(metric.lens)
+  );
+}
+
 /**
  * A topic's measure by its own name, e.g. "Escalation rate": as the request
  * keeps it, or for a request that does not, the topic's own measure as
@@ -1159,6 +1182,11 @@ export function metricLabel(explanation) {
   if (metric?.type === "system_metric" && METRIC_LABEL[metric.id]) {
     return METRIC_LABEL[metric.id];
   }
+  // A measure over every topic is named by the measure alone, as the
+  // design asks it ("Why did Resolution rate drop?").
+  if (isAllTopicsMetric(metric) && topicMeasureName({ metric })) {
+    return topicMeasureName({ metric });
+  }
   const topic =
     metric?.type === "topic_measure" && isText(metric.name)
       ? metric.name.trim()
@@ -1171,13 +1199,43 @@ export function metricLabel(explanation) {
   return measure ? `${topic} · ${measure}` : topic;
 }
 
+// A group comparison: the number on one group's sessions against the
+// rest's over the same days, split as a report's compare is (its `split`,
+// `{ lane, value, label }`: a prompt version or a model), instead of the
+// days after a change against the days before. The request says
+// `compare: "groups"`; the change reads the rest's level as `before` and
+// the group's as `after`. The design writes such a comparison with "vs".
+export const COMPARE_GROUPS = "groups";
+
+/**
+ * The two groups of a group comparison, `{ a, b }`: the group's name
+ * ("Prompt v2.4") and the rest's ("Other versions"); null for any other
+ * explanation.
+ */
+export function compareGroups(explanation) {
+  const request = explanation?.request;
+  const split = request?.split;
+  if (request?.compare !== COMPARE_GROUPS || !isRow(split)) return null;
+  const b = OTHER_GROUP[split.lane];
+  const a = isText(split.label) ? split.label.trim() : textOf(split.value);
+  return a && b ? { a, b } : null;
+}
+
 /**
  * The page title: the question, with the level before and after when
- * something moved, e.g. "Why did error rate rise from 2.1% to 35%?".
+ * something moved, e.g. "Why did error rate rise from 2.1% to 35%?". A
+ * group comparison asks about the gap: "Why is Refund status lower on
+ * Prompt v2.4 than on other versions?".
  */
 export function questionOf(explanation) {
   const result = explanation?.result;
   const change = changeOf(result);
+  const groups = compareGroups(explanation);
+  if (groups && change) {
+    const label = metricLabel(explanation) || "this number";
+    const side = change.delta < 0 ? "lower" : "higher";
+    return `Why is ${label} ${side} on ${groups.a} than on ${groups.b.toLowerCase()}?`;
+  }
   if (!change) return shortQuestionOf(explanation);
   const label = metricLabel(explanation) || "this number";
   const unit = unitOf(result);
@@ -1195,6 +1253,10 @@ export function shortQuestionOf(explanation) {
   const label = metricLabel(explanation) || "this number";
   const result = explanation?.result;
   const change = changeOf(result);
+  const groups = compareGroups(explanation);
+  if (groups && change) {
+    return `Why is ${label} ${change.delta < 0 ? "lower" : "higher"} on ${groups.a}?`;
+  }
   if (change) return `Why did ${label} ${change.delta < 0 ? "drop" : "rise"}?`;
   // The change point ran and found nothing that moved.
   if (result?.change) return `Did ${label} change?`;
@@ -1303,6 +1365,15 @@ export function deltaTip(explanation) {
   const change = changeOf(result);
   if (!change) return "";
   const unit = unitOf(result);
+  const groups = compareGroups(explanation);
+  if (groups) {
+    // The rest against the group, same days: "91% vs 55% · Other versions
+    // vs Prompt v2.4, Dec 12–18".
+    const pair = formatPair(change.before, change.after, unit).join(" vs ");
+    const days = windowLabel(explanation?.request);
+    const sides = `${groups.b} vs ${groups.a}${days ? `, ${days}` : ""}`;
+    return `${pair} · ${sides}`;
+  }
   const levels = formatPair(change.before, change.after, unit).join(" → ");
   const windows = changeDayWindows(explanation);
   if (!windows) return levels;
@@ -2529,8 +2600,84 @@ export function causeRows(
         notes: single ? releaseNotes(event) : [],
         tools: single ? releaseTools(event) : { added: [], removed: [] },
         dose: single ? doseModel(result, eventId, model, request) : null,
+        // A new kind of request that caused it: which requests came in.
+        shares: single ? mixShares(result, eventId) : [],
       };
     });
+}
+
+// ---- Different requests: a number over every topic, split by who asked ---
+
+// The split by kind of request the server keeps for a users verdict
+// ("mix"): the part new topics carry, the part the topics already asked
+// carry, the number had the earlier kinds of requests come in, and each
+// topic's share of the sessions on both sides. Null on any other verdict.
+function mixOf(result) {
+  const mix = result?.decompose?.mix;
+  if (result?.verdict?.kind !== "mix" || !isRow(mix)) return null;
+  return isNumber(mix.new_part) && isNumber(mix.same_part) ? mix : null;
+}
+
+/**
+ * The "Different requests" hero, as the design draws it under the chart:
+ * `{ parts, counterfactual }`. `parts` are the new kinds of request and the
+ * same ones, each `{ key, label, short, value }` ("Different requests came
+ * in" / "New requests", "Same requests handled worse" / "Same requests");
+ * which way the same requests went is read against `worse`, whether the
+ * whole change is for the worse. `counterfactual` is the number had last
+ * week's kinds of requests come in, or null. Null on any other verdict.
+ */
+export function mixModel(result, worse = null) {
+  const mix = mixOf(result);
+  if (!mix) return null;
+  const delta = isNumber(mix.delta) ? mix.delta : mix.new_part + mix.same_part;
+  // The same requests went the change's way: worse when it is worse.
+  const sameWay = mix.same_part * delta > 0;
+  const sameWorse = worse === null ? mix.same_part < 0 : sameWay === worse;
+  return {
+    parts: [
+      {
+        key: "new",
+        label: "Different requests came in",
+        short: "New requests",
+        value: mix.new_part,
+      },
+      {
+        key: "same",
+        label: `Same requests handled ${sameWorse ? "worse" : "better"}`,
+        short: "Same requests",
+        value: mix.same_part,
+        worse: sameWorse,
+      },
+    ],
+    counterfactual: isNumber(mix.counterfactual) ? mix.counterfactual : null,
+  };
+}
+
+/**
+ * Which requests, in a new kind of request's cause row: each topic's share
+ * of the sessions before and after the change, in percent, the largest
+ * first, as `{ key, name, before, after, isNew }`. Empty on any other
+ * verdict or row.
+ */
+export function mixShares(result, eventId) {
+  const mix = mixOf(result);
+  if (!mix || !eventId || eventId !== result?.cause_event_id) return [];
+  return listOf(mix.shares)
+    .filter(
+      (row) =>
+        isRow(row) &&
+        isText(row.name) &&
+        isNumber(row.before) &&
+        isNumber(row.after),
+    )
+    .map((row, index) => ({
+      key: String(row.topic_id ?? `${row.name}-${index}`),
+      name: row.name,
+      before: row.before,
+      after: row.after,
+      isNew: row.new === true,
+    }));
 }
 
 // The time of day in a formatWhen string, "22:10".
@@ -2620,16 +2767,19 @@ export function releasedAs(event) {
 const VERSION_TAIL = /(?:^|\s)(v?\d+(?:\.\d+)*[a-z]?)$/i;
 
 /**
- * The paired bars' one-word names in a row that already names the change:
- * a prompt version's own version ("v2.4") beside "Earlier" (the template's
- * other versions), else "With" and "Without".
+ * The paired bars' short names in a row that already names the change: a
+ * prompt version's own version ("v2.4") beside "Earlier" (the template's
+ * other versions), a model by its own name ("claude-haiku-5-5", without its
+ * provider) beside "Other models", as the design names the bars; else
+ * "With" and "Without".
  */
 export function compactNames(lane, label) {
-  const version =
-    lane === "prompt" ? VERSION_TAIL.exec(String(label ?? "").trim()) : null;
-  return version
-    ? { with: version[1], without: "Earlier" }
-    : { with: "With", without: "Without" };
+  const text = String(label ?? "").trim();
+  const version = lane === "prompt" ? VERSION_TAIL.exec(text) : null;
+  if (version) return { with: version[1], without: "Earlier" };
+  const model = lane === "model" ? text.split("/").pop().trim() : "";
+  if (model) return { with: model, without: OTHER_GROUP.model };
+  return { with: "With", without: "Without" };
 }
 
 /**
@@ -2643,11 +2793,12 @@ export function notItReason(result, eventId, lane) {
     return null;
   }
   const unit = unitOf(result);
-  const [withoutText, withText] = formatPair(
-    cmp.withoutValue,
-    cmp.withValue,
-    unit,
-  );
+  // One rule for a rate, as the design writes it: whole percent, so the
+  // two sides read alike on every page ("75% with it, 74% ...").
+  const [withoutText, withText] =
+    unit === "%"
+      ? [cmp.withoutValue, cmp.withValue].map((v) => formatValue(v, unit, 0))
+      : formatPair(cmp.withoutValue, cmp.withValue, unit);
   const others = (OTHER_GROUP[lane] ?? "The rest").toLowerCase();
   const sides = [
     `On the same days: ${withText} with it,`,
@@ -2707,7 +2858,8 @@ export function ruledOutRows(result, sources = stripSources(result)) {
 // the tool lane leaves such hours out the same way.
 const TOOL_MIN_CALLS = 5;
 const TOOL_TITLE = {
-  latency: "Slowest 1 in 20 calls",
+  // The design's caption, word for word.
+  latency: "Tool speed, slowest 1 in 20 replies",
   errors: "Tool calls that failed",
 };
 const TOOL_HELD_WHILE = {
@@ -4173,18 +4325,26 @@ export function topicMeasureOptions(catalog, { report = false } = {}) {
  */
 export function topicExplanationRequest(
   explanation,
-  { measureId = null, topicId = null, markerId = null, auto = false } = {},
+  {
+    measureId = null,
+    topicId = null,
+    markerId = null,
+    auto = false,
+    allTopics = false,
+  } = {},
 ) {
   const request = explanation?.request ?? {};
   const metric = request.metric ?? explanation?.metric ?? {};
   const window = request.window ?? {};
-  const runId = isText(metric.run_id) ? metric.run_id : null;
+  // Every topic of the lens is read live: no topic and no saved report.
+  const runId = !allTopics && isText(metric.run_id) ? metric.run_id : null;
+  const topic = isText(topicId) ? topicId : metric.topic_id;
   const body = {
     project_id: explanation?.project_id ?? null,
     metric: {
       type: "topic_measure",
       id: isText(measureId) ? measureId : metric.id,
-      topic_id: isText(topicId) ? topicId : metric.topic_id,
+      ...(!allTopics && isText(topic) ? { topic_id: topic } : {}),
       lens: metric.lens,
       ...(runId ? { run_id: runId } : {}),
     },
@@ -4758,10 +4918,12 @@ export const MAX_COMPARE_MARKERS = 10;
 export async function fetchMarkers(
   projectId,
   signal,
-  { recent = false, window = null } = {},
+  { recent = false, window = null, expected = false } = {},
 ) {
   const params = { project_id: projectId };
   if (recent) params.recent = 1;
+  // The changes marked as expected instead of the releases.
+  if (expected) params.kinds = "expected";
   if (window) {
     params.start = window.start;
     params.end = window.end;
@@ -4779,23 +4941,28 @@ export async function fetchMarkers(
 
 export function useWhyMarkers(
   projectId,
-  { enabled = true, recent = false, window = null } = {},
+  { enabled = true, recent = false, window = null, expected = false } = {},
 ) {
+  // The list's own name in its key: the releases, the recent ones, or the
+  // changes marked as expected.
+  const list = expected ? "expected" : recent ? "recent" : "all";
   return useQuery({
-    queryKey: whyKeys.markers(projectId, recent, window),
+    queryKey: expected
+      ? whyKeys.expectedMarkers(projectId, window)
+      : whyKeys.markers(projectId, recent, window),
     queryFn: ({ signal }) =>
-      fetchMarkers(projectId, signal, { recent, window }),
+      fetchMarkers(projectId, signal, { recent, window, expected }),
     enabled: enabled && Boolean(projectId),
     // A chart whose window moves keeps the same list's releases while the
     // new window's load, so its lines do not blink out. Never another
-    // project's.
+    // project's, and never another list's.
     placeholderData: (previous, previousQuery) => {
       const key = previousQuery?.queryKey;
       const sameList =
         Boolean(window) &&
         key?.length > 4 &&
         key[2] === projectId &&
-        key[3] === (recent ? "recent" : "all");
+        key[3] === list;
       return sameList ? previous : undefined;
     },
     refetchOnWindowFocus: false,

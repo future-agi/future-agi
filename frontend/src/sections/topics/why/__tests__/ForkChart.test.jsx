@@ -18,6 +18,7 @@ import ForkChart, {
   MARKED_NOTE,
   chartLabel,
   cohortDays,
+  counterfactualLevel,
   evalBreaks,
   forkChartModel,
   heldRateSeries,
@@ -25,6 +26,7 @@ import ForkChart, {
   placeEndLabels,
   plotScale,
   readoutAt,
+  withCounterfactual,
 } from "../ForkChart";
 import { countWords } from "../whyApi";
 import { PROMPT_EVENT, explanation } from "./whyFixtures";
@@ -1955,5 +1957,74 @@ describe("Eval breaks and the expected note", () => {
         "The number over time, with the change that leads",
       );
     });
+  });
+});
+
+describe("A users verdict's what-if", () => {
+  // A number over every topic that moved with who asked: no group is
+  // compared, and the server keeps what it would be had last week's kinds
+  // of requests come in.
+  const mixed = (patch = {}) => {
+    const base = explanation().result;
+    return {
+      ...base,
+      comparisons: {},
+      verdict: { ...base.verdict, kind: "mix" },
+      decompose: {
+        mix: {
+          new_part: -2.5,
+          same_part: -1.9,
+          delta: -4.4,
+          counterfactual: 73.2,
+          ...patch,
+        },
+      },
+    };
+  };
+  const hourly = (result) => forkChartModel(result, { bucket: "hour" });
+
+  it("draws it dashed from the onset to the end, labelled Same requests", () => {
+    const model = hourly(mixed());
+    expect(model.forkLines).toEqual([]);
+    expect(model.counterfactual).toEqual({
+      value: 73.2,
+      from: ONSET,
+      to: model.to,
+    });
+    expect(chartLabel(model)).toContain("had last week's kinds of requests");
+    renderChart(mixed());
+    const { series, options } = state.apex.at(-1);
+    // The chart is handed each line's name, type and points only.
+    const index = series.findIndex((s) => s.name === "Same requests");
+    expect(index).toBeGreaterThan(0);
+    const drawn = series[index].data.filter((point) => point.y !== null);
+    expect(drawn.length).toBeGreaterThan(0);
+    expect(drawn.every((p) => p.y === 73.2 && p.x >= ONSET)).toBe(true);
+    // On the same time grid as the overall line.
+    expect(series[index].data).toHaveLength(series[0].data.length);
+    expect(options.stroke.dashArray[index]).toBe(4);
+    measure();
+    const label = screen
+      .getAllByTestId("why-fork-end-label")
+      .find((element) => element.dataset.role === "counterfactual");
+    expect(within(label).getByTestId("why-fork-end-name")).toHaveTextContent(
+      "Same requests",
+    );
+    expect(within(label).getByTestId("why-fork-end-value")).toHaveTextContent(
+      /^73/,
+    );
+  });
+
+  it("draws none on any other verdict, or without a what-if", () => {
+    expect(hourly(explanation().result).counterfactual).toBeNull();
+    expect(hourly(mixed({ counterfactual: null })).counterfactual).toBeNull();
+    const plain = [{ role: "overall", data: [] }];
+    expect(withCounterfactual(plain, { counterfactual: null })).toBe(plain);
+  });
+
+  it("says what it is in its tooltip", () => {
+    const level = counterfactualLevel({ value: 73.2, from: 1, to: 2 }, "%");
+    expect(level).toMatchObject({ role: "counterfactual", ci: null, to: 2 });
+    expect(level.tip).toMatch(/^73.*% if requests matched last week$/);
   });
 });

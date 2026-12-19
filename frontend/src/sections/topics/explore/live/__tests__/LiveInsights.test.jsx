@@ -39,6 +39,15 @@ vi.mock("src/hooks/useCapabilities", () => ({
 }));
 vi.mock("src/components/iconify", () => ({ default: () => null }));
 vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
+// The project's releases the charts read: none unless a test sets them.
+const releases = vi.hoisted(() => ({ list: [], asked: [] }));
+vi.mock("src/sections/topics/why/releaseMarkers", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useReleaseMarkers: (projectId, window) => {
+    releases.asked.push({ projectId, window });
+    return releases.list;
+  },
+}));
 
 const theme = createTheme({ palette: palette("light"), typography });
 const scope = {
@@ -109,6 +118,8 @@ beforeEach(() => {
   reads.calls = [];
   reads.error = false;
   reads.refetch.mockReset();
+  releases.list = [];
+  releases.asked = [];
   globalThis.sessionStorage?.clear();
 });
 
@@ -1331,16 +1342,69 @@ describe("Evals vs users, drawn", () => {
     sessions: 100,
     series,
   });
-  const drawn = (items) => {
+  const drawn = (items, more = {}) => {
     reads.views.evals = envelope("evals", {
       items,
       extra: {
         eval_id: "e1",
         evals: [{ id: "e1", label: "Task completion", default: true }],
+        ...more,
       },
     });
     return setup("evals");
   };
+  // Prompt v2.4 lands late on Dec 7, the day before users drop.
+  const RELEASE = {
+    id: "r1",
+    name: "Prompt v2.4",
+    t: Date.parse("2026-12-07T23:59:00Z"),
+  };
+
+  it("draws each release and the eval's change as labelled lines", () => {
+    releases.list = [RELEASE];
+    drawn([topic("refund", "Refund status", "eval_missed", dropped)], {
+      eval_changed: { label: "Tone v4", at: "2026-12-03T10:00:00Z" },
+    });
+    expect(releases.asked.at(-1)).toEqual({
+      projectId: "p1",
+      window: {
+        start: "2026-12-01T00:00:00.000Z",
+        end: "2026-12-15T00:00:00.000Z",
+      },
+    });
+    expect(screen.getByTestId("eval-release-line")).toBeInTheDocument();
+    expect(screen.getByTestId("eval-version-line")).toBeInTheDocument();
+    expect(
+      screen.getAllByTestId("eval-mark-label").map((el) => el.textContent),
+    ).toEqual(["Tone v4 · eval changed", "Prompt v2.4 · Dec 7"]);
+    expect(
+      screen.getByRole("button", {
+        name:
+          "Open Refund status: Resolved 60% · Task completion 90%. Releases: " +
+          "Prompt v2.4 on Dec 7. Eval changed: Tone v4 on Dec 3",
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it("counts as missed only the gap a release opened", () => {
+    // The eval sat 12 points over users before Prompt v2.4; after it users
+    // fall 6 points more: a gap the eval always had, not one it missed.
+    const kept = DAYS.map((date, i) => ({
+      date,
+      outcome: i < 7 ? 0.8 : 0.74,
+      eval: 0.92,
+    }));
+    releases.list = [RELEASE];
+    drawn([topic("refund", "Refund status", "eval_missed", kept)]);
+    expect(screen.queryByTestId("eval-missed-wedge")).toBeNull();
+  });
+
+  it("draws no lines with no release or eval change on its days", () => {
+    drawn([topic("refund", "Refund status", "eval_missed", dropped)]);
+    expect(screen.queryByTestId("eval-release-line")).toBeNull();
+    expect(screen.queryByTestId("eval-version-line")).toBeNull();
+    expect(screen.queryByTestId("eval-mark-label")).toBeNull();
+  });
 
   it("draws the lead's two lines with the wedge where the eval missed", () => {
     const { onOpen } = drawn([

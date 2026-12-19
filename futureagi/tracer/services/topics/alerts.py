@@ -754,6 +754,16 @@ def expected_step(project, topic_id, measure_id, since, until) -> bool:
     return any(_same_number(r, topic_id, measure_id) for r in requests)
 
 
+def eval_expected_step(project, eval_config_id, since, until) -> bool:
+    """Whether the eval's own change, marked as expected from an explanation
+    of that eval, lands in ``[since, until)``: Observe's eval monitors skip
+    that step as topic alerts on the eval's measure do."""
+    if not eval_config_id:
+        return False
+    measure = f"{EVAL_MEASURE_PREFIX}{eval_config_id}"
+    return expected_step(project, None, measure, since, until)
+
+
 def process_topic_monitor(monitor: UserAlertMonitor, now) -> None:
     """Evaluates one topic monitor for the hourly sweep and sends its alert
     through the Observe senders (at most one message a day per monitor)."""
@@ -815,6 +825,9 @@ def process_topic_monitor(monitor: UserAlertMonitor, now) -> None:
         value = current_value(project, topic_id, lens, measure_id, window)
         if value is None:
             return None
+        # A level against a fixed line, not a step against the days before:
+        # a change marked as expected does not mute it (the drop alert and
+        # Observe's percentage-change eval monitors skip the step).
         if kind == "measure_below":
             if not value < threshold:
                 return None

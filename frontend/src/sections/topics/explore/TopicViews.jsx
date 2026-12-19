@@ -847,6 +847,7 @@ export function Results({ lens, releases, crossScope = null, ...props }) {
           topicPath={props.topicPath}
           comparison={model.compare?.label}
           units={model.unit_label?.many}
+          projectId={props.projectId}
         />
       ) : (
         <>
@@ -885,6 +886,8 @@ Results.propTypes = {
   releases: PropTypes.array,
   /** {project_id, start, end, filters}: the live Heatmap's scope. */
   crossScope: PropTypes.object,
+  /** The project, whose changes marked as expected Over time notes. */
+  projectId: PropTypes.string,
 };
 
 export function ExploreTiles({ topics, onView, views, sectionRef }) {

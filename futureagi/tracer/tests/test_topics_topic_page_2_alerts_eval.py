@@ -293,6 +293,101 @@ def test_an_eval_measure_skips_the_evals_own_marked_change(observe_project):
     )
 
 
+def _same_topic(topic_obj):
+    return {
+        "type": "topic_measure",
+        "id": "resolution_rate",
+        "topic_id": str(topic_obj.id),
+        "lens": "want",
+    }
+
+
+def test_a_below_alert_reads_the_level_whatever_was_marked(
+    observe_project, monkeypatch, senders
+):
+    """A static threshold reads a level, not a step: a change marked as
+    expected does not mute it (it would never fire again)."""
+    live(observe_project)
+    refunds = topic(observe_project, "Refund status")
+    Store(monkeypatch, value=0.61)
+    watch = monitor_for(observe_project, refunds, "measure_below", 0.85)
+    _marked(observe_project, _same_topic(refunds), NOW - timedelta(days=2))
+
+    run(watch)
+
+    assert fired(watch) == 1
+
+
+def _eval_monitor(project, eval_id, threshold_type="percentage_change"):
+    return UserAlertMonitor.objects.create(
+        name="Tone",
+        metric_type="evaluation_metrics",
+        metric=eval_id,
+        organization=project.organization,
+        workspace=project.workspace,
+        project=project,
+        threshold_type=threshold_type,
+        threshold_operator="less_than",
+        critical_threshold_value=0.8,
+        alert_frequency=60,
+        auto_threshold_time_window=7 * 24 * 60,
+        notification_emails=[],
+    )
+
+
+def test_an_eval_monitor_skips_its_evals_marked_change(observe_project, monkeypatch):
+    """Observe's percentage-change eval monitors skip the eval's own change
+    marked as expected while it is in the days they compare, before reading
+    anything from ClickHouse."""
+    tone = "7d9f3c1e-0000-4000-8000-000000000001"
+    watch = _eval_monitor(observe_project, tone)
+    _marked(
+        observe_project, {"type": "eval_metric", "id": tone}, NOW - timedelta(days=2)
+    )
+
+    def builder(monitor):
+        raise AssertionError("a marked step reads nothing")
+
+    monkeypatch.setattr(monitor_utils, "build_monitor_ch_builder", builder)
+    monitor_utils._process_monitor(watch, NOW)
+    assert monitor_utils._eval_step_marked_expected(
+        watch, NOW - timedelta(hours=1), NOW
+    )
+    # Past the days the check compares, or another eval's change: it runs.
+    later = NOW + timedelta(days=10)
+    assert not monitor_utils._eval_step_marked_expected(
+        watch, later - timedelta(hours=1), later
+    )
+    other = _eval_monitor(observe_project, "7d9f3c1e-0000-4000-8000-000000000002")
+    assert not monitor_utils._eval_step_marked_expected(
+        other, NOW - timedelta(hours=1), NOW
+    )
+
+
+def test_a_static_eval_monitor_reads_the_level_whatever_was_marked(observe_project):
+    tone = "7d9f3c1e-0000-4000-8000-000000000001"
+    watch = _eval_monitor(observe_project, tone, "static")
+    _marked(
+        observe_project, {"type": "eval_metric", "id": tone}, NOW - timedelta(days=2)
+    )
+    assert not monitor_utils._eval_step_marked_expected(
+        watch, NOW - timedelta(hours=1), NOW
+    )
+
+
+def test_a_mark_that_cannot_be_read_never_stops_an_eval_check(
+    observe_project, monkeypatch
+):
+    tone = "7d9f3c1e-0000-4000-8000-000000000001"
+    watch = _eval_monitor(observe_project, tone)
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("marks unreadable")
+
+    monkeypatch.setattr(alerts, "eval_expected_step", broken)
+    assert not monitor_utils._eval_step_marked_expected(watch, NOW, NOW)
+
+
 def test_volume_jump_uses_the_daily_average_of_the_week_before(
     observe_project, monkeypatch, senders
 ):

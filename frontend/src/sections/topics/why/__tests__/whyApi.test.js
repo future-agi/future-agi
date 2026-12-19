@@ -20,6 +20,7 @@ import {
   actionWorse,
   canMarkExpected,
   causeRows,
+  compareGroups,
   changeIsWorse,
   changeDayWindows,
   chipName,
@@ -38,6 +39,7 @@ import {
   headlineOf,
   heldRange,
   howChecks,
+  isAllTopicsMetric,
   isCurrentMeasure,
   isFinalError,
   isScopedRequest,
@@ -46,6 +48,8 @@ import {
   markExpected,
   measureRequest,
   metricLabel,
+  mixModel,
+  mixShares,
   oddsTiles,
   pollInterval,
   previousDaysRequest,
@@ -933,6 +937,30 @@ describe("A topic's explanation asked again", () => {
     expect(auto).not.toHaveProperty("compare");
     expect(auto).not.toHaveProperty("marker_id");
     expect(auto.start).toBe(compared.request.window.start);
+  });
+
+  it("asks the same measure over every topic of the lens (All topics)", () => {
+    const body = topicExplanationRequest(
+      topicExplanation({ metric: { run_id: "r1" } }),
+      { allTopics: true },
+    );
+    // A lens and no topic, read live: no topic and no report's run.
+    expect(body.metric).toEqual({
+      type: "topic_measure",
+      id: "resolution_rate",
+      lens: "want",
+    });
+    const every = topicExplanation({
+      metric: { topic_id: undefined, name: "All topics" },
+    });
+    expect(isAllTopicsMetric(every.request.metric)).toBe(true);
+    expect(isAllTopicsMetric(topicExplanation().request.metric)).toBe(false);
+    // Asked again with another measure, it stays over every topic.
+    expect(
+      topicExplanationRequest(every, { measureId: "escalation_rate" }).metric,
+    ).toEqual({ type: "topic_measure", id: "escalation_rate", lens: "want" });
+    // It is named by its measure: "Why did Resolution rate drop?".
+    expect(metricLabel(every)).toBe("Resolution rate");
   });
 });
 
@@ -2591,5 +2619,140 @@ describe("verdictSentence", () => {
     expect(verdictSentence(rate)).toBe(
       "Error rate on Dec 1 is inside its normal range, 3.1% to 4.2%.",
     );
+  });
+});
+
+describe("A group comparison", () => {
+  // The number on Prompt v2.4's sessions against other versions', same
+  // days: the request names the split as a report's compare does.
+  const grouped = (split = { lane: "prompt", value: "v24", label: "v2.4" }) => {
+    const base = explanation();
+    return {
+      ...base,
+      request: { ...base.request, compare: "groups", split },
+    };
+  };
+
+  it("names its two groups, the group and the rest", () => {
+    expect(compareGroups(grouped())).toEqual({
+      a: "v2.4",
+      b: "Other versions",
+    });
+    expect(
+      compareGroups(grouped({ lane: "model", value: "claude-haiku-5-5" })),
+    ).toEqual({ a: "claude-haiku-5-5", b: "Other models" });
+    expect(compareGroups(explanation())).toBeNull();
+    expect(compareGroups(grouped({ lane: "tool", value: "x" }))).toBeNull();
+  });
+
+  it("asks about the gap, and writes the two levels with vs", () => {
+    expect(questionOf(grouped())).toBe(
+      "Why is Task completion lower on v2.4 than on other versions?",
+    );
+    expect(shortQuestionOf(grouped())).toBe(
+      "Why is Task completion lower on v2.4?",
+    );
+    expect(deltaTip(grouped())).toBe(
+      "92% vs 61% · Other versions vs v2.4, Nov 18 – Dec 1",
+    );
+  });
+});
+
+describe("A number over every topic that moved with who asked", () => {
+  // The design's story C: 75.1% → 70.7%; new topics −2.5 points, the
+  // topics already asked −1.9; had last week's requests come in, 73.2%.
+  const MIX = {
+    before: 75.1,
+    after: 70.7,
+    delta: -4.4,
+    new_part: -2.5,
+    same_part: -1.9,
+    counterfactual: 73.2,
+    shares: [
+      {
+        topic_id: "refund",
+        name: "Refund status",
+        before: 31,
+        after: 28,
+        new: false,
+      },
+      {
+        topic_id: "cancel",
+        name: "Cancel subscription",
+        before: 0,
+        after: 6,
+        new: true,
+      },
+      { topic_id: "odd", name: "", before: 1, after: 1 },
+    ],
+  };
+  const mixed = (mix = MIX, kind = "mix") => ({
+    verdict: { kind },
+    cause_event_id: "traffic:cancel",
+    decompose: { mix },
+  });
+
+  it("splits the move into new and same requests, with the what-if", () => {
+    expect(mixModel(mixed(), true)).toEqual({
+      parts: [
+        {
+          key: "new",
+          label: "Different requests came in",
+          short: "New requests",
+          value: -2.5,
+        },
+        {
+          key: "same",
+          label: "Same requests handled worse",
+          short: "Same requests",
+          value: -1.9,
+          worse: true,
+        },
+      ],
+      counterfactual: 73.2,
+    });
+  });
+
+  it("says the same requests were handled better when they went the other way", () => {
+    const model = mixModel(
+      mixed({ ...MIX, same_part: 0.4, delta: -2.1 }),
+      true,
+    );
+    expect(model.parts[1].label).toBe("Same requests handled better");
+    expect(model.parts[1].worse).toBe(false);
+    // With no tone given, a fall is worse.
+    expect(mixModel(mixed()).parts[1].label).toBe(
+      "Same requests handled worse",
+    );
+  });
+
+  it("draws nothing on any other verdict or without both parts", () => {
+    expect(mixModel(mixed(MIX, "cause"), true)).toBeNull();
+    expect(mixModel(mixed({ ...MIX, same_part: null }), true)).toBeNull();
+    expect(mixModel({ verdict: { kind: "mix" } }, true)).toBeNull();
+    expect(
+      mixModel(mixed({ ...MIX, counterfactual: null }), true).counterfactual,
+    ).toBeNull();
+  });
+
+  it("lists which requests came in, in the cause's row only", () => {
+    expect(mixShares(mixed(), "traffic:cancel")).toEqual([
+      {
+        key: "refund",
+        name: "Refund status",
+        before: 31,
+        after: 28,
+        isNew: false,
+      },
+      {
+        key: "cancel",
+        name: "Cancel subscription",
+        before: 0,
+        after: 6,
+        isNew: true,
+      },
+    ]);
+    expect(mixShares(mixed(), "prompt:v24")).toEqual([]);
+    expect(mixShares(mixed(MIX, "cause"), "traffic:cancel")).toEqual([]);
   });
 });

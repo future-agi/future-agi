@@ -15,6 +15,7 @@ import DoseChart from "./DoseChart";
 import ModelTable from "./ModelTable";
 import PromptDiff from "./PromptDiff";
 import { ReleaseNotes, ReleaseTools } from "./ReleaseDetail";
+import RequestShares from "./RequestShares";
 import { flashSx, useLeadFocus } from "./leadFocus";
 import { LANE_ICON, formatPart, formatSpan, sourceTip } from "./whyApi";
 
@@ -79,12 +80,14 @@ function CauseRow({
   const tools = row.tools ?? null;
   const toolCount = (tools?.added?.length ?? 0) + (tools?.removed?.length ?? 0);
   const dose = row.dose ?? null;
+  const shares = row.shares ?? [];
   const expandable =
     diff.length > 0 ||
     alsoMoved.length > 0 ||
     Boolean(table) ||
     notes.length > 0 ||
     toolCount > 0 ||
+    shares.length > 0 ||
     !!dose;
   const { ref, flash } = useLeadFocus(
     focus,
@@ -234,6 +237,7 @@ function CauseRow({
           sx={{ pl: 3.5, pb: 1.5 }}
         >
           {diff.length > 0 && <PromptDiff lines={diff} title={row.diffTitle} />}
+          <RequestShares rows={shares} />
           {dose && (
             <DoseChart
               model={dose}
@@ -311,6 +315,8 @@ CauseRows.propTypes = {
       notes: PropTypes.array,
       tools: PropTypes.object,
       dose: PropTypes.object,
+      // A new kind of request's cause: each topic's share before and after.
+      shares: PropTypes.array,
     }),
   ).isRequired,
   unit: PropTypes.string,

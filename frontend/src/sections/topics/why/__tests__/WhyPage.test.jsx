@@ -1901,6 +1901,17 @@ describe("The breadcrumb", () => {
     );
   });
 
+  it("goes back to the Ask run that opened it (?run=)", () => {
+    renderPage({
+      pathname: URL,
+      state: { from: "ask", back: "/dashboard/insights/p1/ask?run=t-9" },
+    });
+    expect(screen.getByRole("link", { name: "Ask" })).toHaveAttribute(
+      "href",
+      "/dashboard/insights/p1/ask?run=t-9",
+    );
+  });
+
   it.each([
     "/dashboard/insights/p2/ask/run-7",
     "/dashboard/observe",
@@ -1946,6 +1957,19 @@ describe("The breadcrumb", () => {
     );
     fireEvent.click(back);
     expect(screen.getByText("topics overview")).toBeInTheDocument();
+  });
+
+  it("names All topics in the crumbs, opening its lens on Topics", () => {
+    state.topicsConfig = LIVE_TOPICS;
+    state.query = loaded(
+      topicExplanation({ topic_id: undefined, name: "All topics" }),
+    );
+    renderPage({ pathname: URL, state: { from: "topics" } });
+    expect(crumbs()).toEqual(["Topics", "What users want", "All topics"]);
+    expect(screen.getByRole("link", { name: "All topics" })).toHaveAttribute(
+      "href",
+      `${paths.dashboard.insightsHub.overview("p1")}?lens=want`,
+    );
   });
 
   it("names a report topic's lens by the built-in name without Topics settings", () => {

@@ -33,11 +33,18 @@ vi.mock("src/sections/topics/explore/live/liveApi", async (importOriginal) => ({
 // The badge reads the changes summary the Topics pill and the list read.
 vi.mock("src/sections/topics/why/whyEntry", async (importOriginal) => ({
   ...(await importOriginal()),
+  // New since the last visit is every change unless a test says.
   useChangesSummary: () => ({
     summary:
       state.count === null
         ? null
-        : { changes: state.count, moved: 0, tooltip: "" },
+        : {
+            changes: state.count,
+            moved: 0,
+            fresh: state.fresh ?? state.count,
+            seen: state.seen ?? null,
+            tooltip: "",
+          },
   }),
 }));
 vi.mock(
@@ -126,6 +133,8 @@ const LIVE_CONFIG = {
 
 beforeEach(() => {
   state.count = null;
+  state.fresh = null;
+  state.seen = null;
   state.projects = {
     data: [
       { value: "p1", label: "Alpha", kind: "chat" },
@@ -178,6 +187,25 @@ describe("the Reports tab's change badge", () => {
     expect(badge()).toHaveTextContent("1 new");
     fireEvent.mouseOver(badge());
     expect(await screen.findByText("1 change this week")).toBeInTheDocument();
+  });
+
+  it("counts the changes new since the changes were last opened", async () => {
+    state.count = 7;
+    state.fresh = 2;
+    state.seen = "2026-12-15T09:00:00.000Z";
+    renderFrame();
+    expect(badge()).toHaveTextContent("2 new");
+    fireEvent.mouseOver(badge());
+    const words = "2 new since you last looked · 7 changes this week";
+    expect(await screen.findByText(words)).toBeInTheDocument();
+  });
+
+  it("is hidden once every change has been seen", () => {
+    state.count = 7;
+    state.fresh = 0;
+    state.seen = "2026-12-18T09:00:00.000Z";
+    renderFrame();
+    expect(badge()).toBeNull();
   });
 
   it.each([

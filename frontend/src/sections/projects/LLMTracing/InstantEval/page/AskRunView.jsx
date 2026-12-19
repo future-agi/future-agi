@@ -1918,6 +1918,16 @@ export default function AskRunView({
                   ? hubAskLink(projectId, unit)
                   : sourceViewLink(projectId, unit)
             }
+            // Back on the change explanation this run came from, its first
+            // crumb reads Ask and comes back to this run.
+            state={
+              back && origin?.kind === "why"
+                ? {
+                    from: "ask",
+                    back: `${runPlace.pathname}${runPlace.search}`,
+                  }
+                : undefined
+            }
             title={
               back
                 ? `Back to ${back.label}`

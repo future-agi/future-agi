@@ -53,6 +53,8 @@ import BehaviourSection from "./BehaviourSection";
 import CauseRows from "./CauseRows";
 import ChangeJourney from "./ChangeJourney";
 import ChipPopover from "./ChipPopover";
+import EvalsMissed from "./EvalsMissed";
+import { evalsMissedParams } from "./evalsMissed";
 import ScopeMenus, { FixedControl } from "./ScopeMenus";
 import TopicEvidence from "./TopicEvidence";
 import Hero from "./Hero";
@@ -82,10 +84,12 @@ import {
   ACTION,
   ASK_ANSWER,
   COMPARE_VIEW_PARAM,
+  ALL_TOPICS,
   LANE_ICON,
   OPEN_STATUSES,
   STATE,
   actionWorse,
+  isAllTopicsMetric,
   isScopedRequest,
   baselineWord,
   canMarkExpected,
@@ -184,8 +188,12 @@ function rootCrumb(from, observeId, back = null) {
   }
   if (from === "ask") {
     const askTab = paths.dashboard.insightsHub.tab(observeId, "ask");
+    // A run is the tab with ?run=<task>, or a page below the tab.
     const ownAsk =
-      isText(back) && (back === askTab || back.startsWith(`${askTab}/`));
+      isText(back) &&
+      (back === askTab ||
+        back.startsWith(`${askTab}/`) ||
+        back.startsWith(`${askTab}?`));
     return { key: "ask", label: "Ask", to: ownAsk ? back : askTab };
   }
   return {
@@ -244,11 +252,19 @@ function subjectCrumbs(explanation, observeId, { root, lens = null }) {
           ...(isText(start) ? { start } : {}),
           ...(isText(end) ? { end } : {}),
         };
-    const topic = {
-      key: "subject",
-      label: isText(metric.name) ? metric.name : "Topic",
-      to: topicPath && `${topicPath}?${new URLSearchParams(query)}`,
-    };
+    // All topics names no topic: its crumb opens the lens on Topics.
+    const every = isAllTopicsMetric(metric) && projectId;
+    const topic = every
+      ? {
+          key: "subject",
+          label: ALL_TOPICS,
+          to: `${paths.dashboard.insightsHub.overview(projectId)}?${new URLSearchParams({ lens: metric.lens })}`,
+        }
+      : {
+          key: "subject",
+          label: isText(metric.name) ? metric.name : "Topic",
+          to: topicPath && `${topicPath}?${new URLSearchParams(query)}`,
+        };
     return root.key === "topics" && lens ? [lens, topic] : [topic];
   }
   if (root.key === "changes") {
@@ -1139,6 +1155,10 @@ function CausedSection({
         measure={gridMeasure(explanation)}
         noun={countedNoun(explanation)}
       />
+      {/* A topic's cause its eval did not notice: read only for one. */}
+      {evalsMissedParams(explanation) && (
+        <EvalsMissed explanation={explanation} />
+      )}
     </Section>
   );
 }
