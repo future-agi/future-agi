@@ -546,7 +546,9 @@ class WorkspaceManagementView(APIView):
             # Create new workspace under a per-org row lock so concurrent
             # requests cannot race past the active workspace plan limit.
             with transaction.atomic():
-                Organization.objects.select_for_update().get(pk=organization.pk)
+                Organization.objects.select_for_update(no_key=True).get(
+                    pk=organization.pk
+                )
                 if Workspace.objects.filter(
                     name=workspace_name, organization=organization
                 ).exists():
@@ -1002,7 +1004,7 @@ class WorkspaceManagementView(APIView):
                 )
 
             locked_workspace = (
-                Workspace.no_workspace_objects.select_for_update()
+                Workspace.no_workspace_objects.select_for_update(no_key=True)
                 .filter(pk=workspace.pk, organization=organization, is_active=True)
                 .first()
             )

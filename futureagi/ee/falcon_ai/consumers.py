@@ -1100,7 +1100,11 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
         if token is not None:
             rows.append(token)
         for qs in rows:
-            list(qs.select_for_update().order_by("pk").values_list("pk", flat=True))
+            list(
+                qs.select_for_update(no_key=True)
+                .order_by("pk")
+                .values_list("pk", flat=True)
+            )
 
     async def _run_may_continue(self) -> bool:
         """Whether a run may start its next tool batch or step, or save its answer."""

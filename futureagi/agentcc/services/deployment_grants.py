@@ -339,7 +339,7 @@ def parent_binding(
         )
         if workspace_id is not None:
             list(
-                Workspace._base_manager.select_for_update()
+                Workspace._base_manager.select_for_update(no_key=True)
                 .filter(pk=workspace_id)
                 .values_list("pk", flat=True)
             )
@@ -902,7 +902,7 @@ def revoke_workspace_grants(workspace) -> list[str]:
         # Lock order 2: the workspace row first (a no-op when the caller's own
         # save already holds it), as the mint takes it.
         list(
-            Workspace._base_manager.select_for_update()
+            Workspace._base_manager.select_for_update(no_key=True)
             .filter(pk=workspace.pk)
             .values_list("pk", flat=True)
         )
