@@ -5802,9 +5802,11 @@
                                 "Owner",
                                 "Admin",
                                 "Member",
+                                "Operator",
                                 "Viewer",
                                 "workspace_admin",
                                 "workspace_member",
+                                "workspace_operator",
                                 "workspace_viewer"
                             ]
                         },
@@ -16712,6 +16714,114 @@
                 },
                 "tags": [
                     "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/agentcc/managed-credits/settled-entries/": {
+            "post": {
+                "operationId": "agentcc_managed-credits_settled-entries_create",
+                "description": "POST managed-credits/settled-entries/: one pinned page.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/SettledEntriesListRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SettledEntriesAnswer"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc-settled-entries"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/agentcc/managed-credits/settled-entries/ack/": {
+            "post": {
+                "operationId": "agentcc_managed-credits_settled-entries_ack_create",
+                "description": "POST managed-credits/settled-entries/ack/: ACK one whole page.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/SettledEntriesAckRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SettledEntriesAnswer"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc-settled-entries"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/agentcc/managed-credits/settled-entries/recover/": {
+            "post": {
+                "operationId": "agentcc_managed-credits_settled-entries_recover_create",
+                "description": "POST managed-credits/settled-entries/recover/: explicit full replay.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/SettledEntriesRecoverRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SettledEntriesAnswer"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc-settled-entries"
                 ],
                 "x-runtime-request-validation": true,
                 "x-runtime-response-validation": true
@@ -30216,6 +30326,79 @@
                 }
             ]
         },
+        "/model-hub/annotation-queues/{queue_id}/items/add-pairs/": {
+            "post": {
+                "operationId": "model-hub_annotation-queues_items_add_pairs",
+                "description": "Add ordered pairs atomically, validating both sources in this tenant.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/AddPairs"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/QueueAddPairsResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "queue_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/model-hub/annotation-queues/{queue_id}/items/assign/": {
             "post": {
                 "operationId": "model-hub_annotation-queues_items_assign_items",
@@ -30504,6 +30687,89 @@
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/QueueNextItemResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "queue_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/model-hub/annotation-queues/{queue_id}/items/pairwise-results/": {
+            "get": {
+                "operationId": "model-hub_annotation-queues_items_pairwise_results",
+                "description": "Win rates are vote shares, including ties in the denominator (0..1).",
+                "parameters": [
+                    {
+                        "name": "page",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "default": 1,
+                        "maximum": 2147483647,
+                        "minimum": 1
+                    },
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "default": 50,
+                        "maximum": 100,
+                        "minimum": 1
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/QueuePairwiseResultsResponse"
                         }
                     },
                     "400": {
@@ -31611,6 +31877,87 @@
                     "in": "path",
                     "required": true,
                     "type": "string"
+                }
+            ]
+        },
+        "/model-hub/annotation-queues/{queue_id}/items/{id}/pairwise/submit/": {
+            "post": {
+                "operationId": "model-hub_annotation-queues_items_pairwise_submit_pairwise",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/SubmitPairwise"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/QueueSubmitPairwiseResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "queue_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                },
+                {
+                    "name": "id",
+                    "in": "path",
+                    "description": "A UUID string identifying this queue item.",
+                    "required": true,
+                    "type": "string",
+                    "format": "uuid"
                 }
             ]
         },
@@ -49546,6 +49893,73 @@
             },
             "parameters": []
         },
+        "/model-hub/eval-templates/import/": {
+            "post": {
+                "operationId": "model-hub_eval-templates_import_create",
+                "summary": "POST /model-hub/eval-templates/import/",
+                "description": "Create a new template and its first version in the caller's workspace\nfrom an exported evaluator document, through the create-v2 validation.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/EvaluatorDocument"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/EvalTemplateCreateResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
         "/model-hub/eval-templates/list-charts/": {
             "post": {
                 "operationId": "model-hub_eval-templates_list-charts_create",
@@ -49809,6 +50223,129 @@
             },
             "parameters": []
         },
+        "/model-hub/eval-templates/{template_id}/agreement/": {
+            "get": {
+                "operationId": "model-hub_eval-templates_agreement_list",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "source",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "maxLength": 100,
+                        "minLength": 1
+                    },
+                    {
+                        "name": "dataset_id",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    {
+                        "name": "label_id",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    {
+                        "name": "include",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "pairs",
+                            "training"
+                        ]
+                    },
+                    {
+                        "name": "view",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "confidence"
+                        ]
+                    },
+                    {
+                        "name": "run_id",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    {
+                        "name": "compare_judge_model",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "maxLength": 200,
+                        "minLength": 1
+                    },
+                    {
+                        "name": "train_share",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "maximum": 100,
+                        "minimum": 0
+                    },
+                    {
+                        "name": "validation_share",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "maximum": 100,
+                        "minimum": 0
+                    },
+                    {
+                        "name": "test_share",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "maximum": 100,
+                        "minimum": 0
+                    },
+                    {
+                        "name": "seed",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "maxLength": 100,
+                        "minLength": 1
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/EvalAgreementResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "template_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/model-hub/eval-templates/{template_id}/composite/": {
             "get": {
                 "operationId": "model-hub_eval-templates_composite_list",
@@ -49956,6 +50493,221 @@
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/CompositeEvalExecuteResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "template_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/model-hub/eval-templates/{template_id}/composite/jury/": {
+            "get": {
+                "operationId": "model-hub_eval-templates_composite_jury_list",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "run_id",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    {
+                        "name": "dataset_id",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "format": "uuid"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/JuryReportResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "template_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/model-hub/eval-templates/{template_id}/composite/jury/config/": {
+            "get": {
+                "operationId": "model-hub_eval-templates_composite_jury_config_list",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "version_id",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "maxLength": 36,
+                        "minLength": 1
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/JuryDefinitionResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "put": {
+                "operationId": "model-hub_eval-templates_composite_jury_config_update",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/JuryDefinition"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/JuryDefinitionResponse"
                         }
                     },
                     "400": {
@@ -50344,6 +51096,69 @@
                 }
             ]
         },
+        "/model-hub/eval-templates/{template_id}/export/": {
+            "get": {
+                "operationId": "model-hub_eval-templates_export_list",
+                "summary": "GET /model-hub/eval-templates/<id>/export/",
+                "description": "The template's pinned version as a portable evaluator document.",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/EvaluatorExportResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ]
+            },
+            "parameters": [
+                {
+                    "name": "template_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/model-hub/eval-templates/{template_id}/feedback-list/": {
             "get": {
                 "operationId": "model-hub_eval-templates_feedback-list_list",
@@ -50516,6 +51331,109 @@
                         }
                     },
                     "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "template_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/model-hub/eval-templates/{template_id}/improve/": {
+            "post": {
+                "operationId": "model-hub_eval-templates_improve_create",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/EvalImproveRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/EvalImproveResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "413": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "429": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "504": {
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/ModelHubErrorResponse"
@@ -51390,6 +52308,108 @@
                 },
                 {
                     "name": "version_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/model-hub/eval-templates/{template_id}/versions/{version}/preview/": {
+            "get": {
+                "operationId": "eval_template_version_preview",
+                "description": "Read-only impact against immutable stored scores, or sampled evaluation of up to 20 stored outputs when sample_size or run_sample is requested. Never mutates stored runs or pins.",
+                "parameters": [
+                    {
+                        "name": "run_id",
+                        "in": "query",
+                        "required": true,
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    {
+                        "name": "metric_id",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    {
+                        "name": "sample_size",
+                        "in": "query",
+                        "description": "Run the selected version on up to 20 stored outputs without persisting changes.",
+                        "required": false,
+                        "type": "integer",
+                        "maximum": 20,
+                        "minimum": 1
+                    },
+                    {
+                        "name": "run_sample",
+                        "in": "query",
+                        "description": "When true and sample_size is omitted, evaluate up to 20 stored outputs with the selected version.",
+                        "required": false,
+                        "type": "boolean",
+                        "default": false
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/EvalVersionImpactResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "template_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                },
+                {
+                    "name": "version",
                     "in": "path",
                     "required": true,
                     "type": "string"
@@ -63205,6 +64225,275 @@
                 "x-runtime-response-validation": true
             },
             "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/model-hub/projects/{project_id}/automation-rules/": {
+            "get": {
+                "operationId": "model-hub_projects_automation-rules_list",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "page",
+                        "in": "query",
+                        "description": "A page number within the paginated result set.",
+                        "required": false,
+                        "type": "integer"
+                    },
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "description": "Number of results to return per page.",
+                        "required": false,
+                        "type": "integer"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "required": [
+                                "count",
+                                "results"
+                            ],
+                            "type": "object",
+                            "properties": {
+                                "count": {
+                                    "type": "integer"
+                                },
+                                "next": {
+                                    "type": "string",
+                                    "format": "uri",
+                                    "x-nullable": true
+                                },
+                                "previous": {
+                                    "type": "string",
+                                    "format": "uri",
+                                    "x-nullable": true
+                                },
+                                "results": {
+                                    "type": "array",
+                                    "items": {
+                                        "$ref": "#/definitions/ProjectAutomationRule"
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ]
+            },
+            "post": {
+                "operationId": "model-hub_projects_automation-rules_create",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/ProjectAutomationRule"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ProjectAutomationRule"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ]
+            },
+            "parameters": [
+                {
+                    "name": "project_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/model-hub/projects/{project_id}/automation-rules/{id}/": {
+            "get": {
+                "operationId": "model-hub_projects_automation-rules_read",
+                "description": "",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ProjectAutomationRule"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ]
+            },
+            "put": {
+                "operationId": "model-hub_projects_automation-rules_update",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/ProjectAutomationRule"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ProjectAutomationRule"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ]
+            },
+            "patch": {
+                "operationId": "model-hub_projects_automation-rules_partial_update",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/ProjectAutomationRule"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ProjectAutomationRule"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ]
+            },
+            "delete": {
+                "operationId": "model-hub_projects_automation-rules_delete",
+                "description": "",
+                "parameters": [],
+                "responses": {
+                    "204": {
+                        "description": ""
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ]
+            },
+            "parameters": [
+                {
+                    "name": "project_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                },
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/model-hub/projects/{project_id}/automation-rules/{id}/evaluate/": {
+            "post": {
+                "operationId": "model-hub_projects_automation-rules_evaluate",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/ProjectAutomationRule"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ProjectAutomationRule"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ]
+            },
+            "parameters": [
+                {
+                    "name": "project_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                },
                 {
                     "name": "id",
                     "in": "path",
@@ -165924,6 +167213,7 @@
                     "enum": [
                         8,
                         3,
+                        2,
                         1
                     ]
                 }
@@ -165954,6 +167244,7 @@
                         15,
                         8,
                         3,
+                        2,
                         1
                     ]
                 },
@@ -166095,6 +167386,7 @@
                         15,
                         8,
                         3,
+                        2,
                         1
                     ],
                     "x-nullable": true
@@ -166335,6 +167627,7 @@
                         15,
                         8,
                         3,
+                        2,
                         1
                     ],
                     "x-nullable": true
@@ -166345,6 +167638,7 @@
                     "enum": [
                         8,
                         3,
+                        2,
                         1
                     ],
                     "x-nullable": true
@@ -167510,9 +168804,11 @@
                         "Owner",
                         "Admin",
                         "Member",
+                        "Operator",
                         "Viewer",
                         "workspace_admin",
                         "workspace_member",
+                        "workspace_operator",
                         "workspace_viewer"
                     ],
                     "x-nullable": true
@@ -167945,9 +169241,11 @@
                         "Owner",
                         "Admin",
                         "Member",
+                        "Operator",
                         "Viewer",
                         "workspace_admin",
                         "workspace_member",
+                        "workspace_operator",
                         "workspace_viewer"
                     ]
                 }
@@ -168447,9 +169745,11 @@
                         "Owner",
                         "Admin",
                         "Member",
+                        "Operator",
                         "Viewer",
                         "workspace_admin",
                         "workspace_member",
+                        "workspace_operator",
                         "workspace_viewer"
                     ]
                 },
@@ -169008,6 +170308,7 @@
                     "enum": [
                         8,
                         3,
+                        2,
                         1
                     ]
                 }
@@ -178477,6 +179778,137 @@
                 },
                 "auto_reload": {
                     "$ref": "#/definitions/ManagedCreditAutoReloadRequest"
+                }
+            }
+        },
+        "SettledEntriesSubject": {
+            "required": [
+                "orgId",
+                "faOrgId"
+            ],
+            "type": "object",
+            "properties": {
+                "orgId": {
+                    "title": "Orgid",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "faOrgId": {
+                    "title": "Faorgid",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "SettledEntriesListRequest": {
+            "required": [
+                "subject",
+                "cursor"
+            ],
+            "type": "object",
+            "properties": {
+                "subject": {
+                    "$ref": "#/definitions/SettledEntriesSubject"
+                },
+                "cursor": {
+                    "title": "Cursor",
+                    "type": "string",
+                    "x-nullable": true
+                }
+            }
+        },
+        "SettledEntriesAnswer": {
+            "required": [
+                "kind"
+            ],
+            "type": "object",
+            "properties": {
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "enum": [
+                        "ok",
+                        "refused"
+                    ]
+                },
+                "value": {
+                    "title": "Value",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    }
+                },
+                "refusal": {
+                    "title": "Refusal",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    }
+                }
+            }
+        },
+        "SettledEntriesAckRequest": {
+            "required": [
+                "subject",
+                "cursor",
+                "pageId"
+            ],
+            "type": "object",
+            "properties": {
+                "subject": {
+                    "$ref": "#/definitions/SettledEntriesSubject"
+                },
+                "cursor": {
+                    "title": "Cursor",
+                    "type": "string"
+                },
+                "pageId": {
+                    "title": "Pageid",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "SettledEntriesRecoverReason": {
+            "required": [
+                "kind"
+            ],
+            "type": "object",
+            "properties": {
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "enum": [
+                        "cursor_expired",
+                        "checkpoint_lost"
+                    ]
+                },
+                "cursor": {
+                    "title": "Cursor",
+                    "type": "string"
+                }
+            }
+        },
+        "SettledEntriesRecoverRequest": {
+            "required": [
+                "subject",
+                "recoveryId",
+                "reason"
+            ],
+            "type": "object",
+            "properties": {
+                "subject": {
+                    "$ref": "#/definitions/SettledEntriesSubject"
+                },
+                "recoveryId": {
+                    "title": "Recoveryid",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "reason": {
+                    "$ref": "#/definitions/SettledEntriesRecoverReason"
                 }
             }
         },
@@ -200628,6 +202060,14 @@
                     "type": "string",
                     "x-nullable": true
                 },
+                "mode": {
+                    "title": "Mode",
+                    "type": "string",
+                    "enum": [
+                        "standard",
+                        "pairwise"
+                    ]
+                },
                 "status": {
                     "title": "Status",
                     "type": "string",
@@ -202185,7 +203625,8 @@
                     "title": "Queue",
                     "type": "string",
                     "format": "uuid",
-                    "readOnly": true
+                    "readOnly": true,
+                    "x-nullable": true
                 },
                 "source_type": {
                     "title": "Source type",
@@ -202247,6 +203688,64 @@
                     "title": "Trigger count",
                     "type": "integer",
                     "readOnly": true
+                },
+                "routed_count": {
+                    "title": "Routed count",
+                    "type": "integer",
+                    "readOnly": true
+                },
+                "destination": {
+                    "title": "Destination",
+                    "type": "string",
+                    "enum": [
+                        "queue",
+                        "dataset",
+                        "webhook",
+                        "add_tags"
+                    ]
+                },
+                "dataset": {
+                    "title": "Dataset",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "project": {
+                    "title": "Project",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "sampling_rate": {
+                    "title": "Sampling rate",
+                    "type": "number",
+                    "maximum": 100,
+                    "minimum": 0
+                },
+                "column_span_mapping": {
+                    "title": "Column span mapping",
+                    "type": "object"
+                },
+                "webhook_url": {
+                    "title": "Webhook url",
+                    "type": "string",
+                    "format": "uri",
+                    "maxLength": 2048
+                },
+                "webhook_secret": {
+                    "title": "Webhook secret",
+                    "type": "string",
+                    "maxLength": 256
+                },
+                "has_webhook_secret": {
+                    "title": "Has webhook secret",
+                    "type": "boolean",
+                    "readOnly": true
+                },
+                "action_config": {
+                    "title": "Action config",
+                    "type": "object"
                 },
                 "created_at": {
                     "title": "Created at",
@@ -202919,6 +204418,18 @@
                     "type": "string",
                     "x-nullable": true
                 },
+                "source_a": {
+                    "title": "Source a",
+                    "type": "object",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "source_b": {
+                    "title": "Source b",
+                    "type": "object",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
                 "source_preview": {
                     "title": "Source preview",
                     "type": "object",
@@ -203309,6 +204820,135 @@
                 }
             }
         },
+        "PairwiseSource": {
+            "required": [
+                "source_type",
+                "source_id"
+            ],
+            "type": "object",
+            "properties": {
+                "source_type": {
+                    "title": "Source type",
+                    "type": "string",
+                    "enum": [
+                        "dataset_row",
+                        "trace",
+                        "observation_span",
+                        "prototype_run",
+                        "call_execution",
+                        "trace_session"
+                    ]
+                },
+                "source_id": {
+                    "title": "Source id",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                },
+                "project_id": {
+                    "title": "Project id",
+                    "type": "string",
+                    "format": "uuid"
+                }
+            }
+        },
+        "QueuePair": {
+            "required": [
+                "source_a",
+                "source_b"
+            ],
+            "type": "object",
+            "properties": {
+                "source_a": {
+                    "$ref": "#/definitions/PairwiseSource"
+                },
+                "source_b": {
+                    "$ref": "#/definitions/PairwiseSource"
+                }
+            }
+        },
+        "AddPairs": {
+            "required": [
+                "pairs"
+            ],
+            "type": "object",
+            "properties": {
+                "pairs": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/QueuePair"
+                    },
+                    "maxItems": 100
+                }
+            }
+        },
+        "QueuePairItemSummary": {
+            "required": [
+                "id",
+                "source_a",
+                "source_b"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "source_a": {
+                    "$ref": "#/definitions/PairwiseSource"
+                },
+                "source_b": {
+                    "$ref": "#/definitions/PairwiseSource"
+                }
+            }
+        },
+        "QueueAddPairsResult": {
+            "required": [
+                "added",
+                "duplicates",
+                "queue_status",
+                "items"
+            ],
+            "type": "object",
+            "properties": {
+                "added": {
+                    "title": "Added",
+                    "type": "integer"
+                },
+                "duplicates": {
+                    "title": "Duplicates",
+                    "type": "integer"
+                },
+                "queue_status": {
+                    "title": "Queue status",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/QueuePairItemSummary"
+                    }
+                }
+            }
+        },
+        "QueueAddPairsResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/QueueAddPairsResult"
+                }
+            }
+        },
         "AssignItems": {
             "required": [
                 "item_ids"
@@ -203543,6 +205183,155 @@
                 },
                 "result": {
                     "$ref": "#/definitions/QueueNextItemResult"
+                }
+            }
+        },
+        "PairwiseTallies": {
+            "required": [
+                "A",
+                "B",
+                "tie"
+            ],
+            "type": "object",
+            "properties": {
+                "A": {
+                    "title": "A",
+                    "type": "integer"
+                },
+                "B": {
+                    "title": "B",
+                    "type": "integer"
+                },
+                "tie": {
+                    "title": "Tie",
+                    "type": "integer"
+                }
+            }
+        },
+        "QueuePairwiseResultEntry": {
+            "required": [
+                "id",
+                "source_a",
+                "source_b",
+                "status",
+                "tallies",
+                "total_votes"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "source_a": {
+                    "$ref": "#/definitions/PairwiseSource"
+                },
+                "source_b": {
+                    "$ref": "#/definitions/PairwiseSource"
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "tallies": {
+                    "$ref": "#/definitions/PairwiseTallies"
+                },
+                "total_votes": {
+                    "title": "Total votes",
+                    "type": "integer"
+                }
+            }
+        },
+        "PairwiseWinRates": {
+            "required": [
+                "A",
+                "B",
+                "tie"
+            ],
+            "type": "object",
+            "properties": {
+                "A": {
+                    "title": "A",
+                    "type": "number"
+                },
+                "B": {
+                    "title": "B",
+                    "type": "number"
+                },
+                "tie": {
+                    "title": "Tie",
+                    "type": "number"
+                }
+            }
+        },
+        "QueuePairwiseOverall": {
+            "required": [
+                "total_votes",
+                "tallies",
+                "win_rates"
+            ],
+            "type": "object",
+            "properties": {
+                "total_votes": {
+                    "title": "Total votes",
+                    "type": "integer"
+                },
+                "tallies": {
+                    "$ref": "#/definitions/PairwiseTallies"
+                },
+                "win_rates": {
+                    "$ref": "#/definitions/PairwiseWinRates"
+                }
+            }
+        },
+        "QueuePairwiseResultsData": {
+            "required": [
+                "pairs",
+                "count",
+                "page",
+                "limit",
+                "overall"
+            ],
+            "type": "object",
+            "properties": {
+                "pairs": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/QueuePairwiseResultEntry"
+                    }
+                },
+                "count": {
+                    "title": "Count",
+                    "type": "integer"
+                },
+                "page": {
+                    "title": "Page",
+                    "type": "integer"
+                },
+                "limit": {
+                    "title": "Limit",
+                    "type": "integer"
+                },
+                "overall": {
+                    "$ref": "#/definitions/QueuePairwiseOverall"
+                }
+            }
+        },
+        "QueuePairwiseResultsResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/QueuePairwiseResultsData"
                 }
             }
         },
@@ -204088,6 +205877,84 @@
                 "comment": {
                     "title": "Comment",
                     "type": "string"
+                }
+            }
+        },
+        "SubmitPairwise": {
+            "required": [
+                "choice"
+            ],
+            "type": "object",
+            "properties": {
+                "choice": {
+                    "title": "Choice",
+                    "type": "string",
+                    "enum": [
+                        "A",
+                        "B",
+                        "tie"
+                    ]
+                },
+                "comment": {
+                    "title": "Comment",
+                    "type": "string",
+                    "default": "",
+                    "maxLength": 10000
+                }
+            }
+        },
+        "QueueSubmitPairwiseResult": {
+            "required": [
+                "id",
+                "choice",
+                "comment",
+                "review_count",
+                "status"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "choice": {
+                    "title": "Choice",
+                    "type": "string",
+                    "enum": [
+                        "A",
+                        "B",
+                        "tie"
+                    ]
+                },
+                "comment": {
+                    "title": "Comment",
+                    "type": "string"
+                },
+                "review_count": {
+                    "title": "Review count",
+                    "type": "integer"
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "QueueSubmitPairwiseResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/QueueSubmitPairwiseResult"
                 }
             }
         },
@@ -224060,12 +225927,138 @@
                 }
             }
         },
-        "EvalPlayGround": {
+        "EvalMetricEntry": {
             "required": [
-                "template_id"
+                "template_id",
+                "name",
+                "config"
             ],
             "type": "object",
             "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "template_id": {
+                    "title": "Template id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "maxLength": 2000,
+                    "minLength": 1
+                },
+                "config": {
+                    "title": "Config",
+                    "type": "object"
+                },
+                "model": {
+                    "title": "Model",
+                    "type": "string",
+                    "default": "",
+                    "maxLength": 255
+                },
+                "error_localizer": {
+                    "title": "Error localizer",
+                    "type": "boolean",
+                    "default": false
+                },
+                "kb_id": {
+                    "title": "Kb id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "composite_weight_overrides": {
+                    "title": "Composite weight overrides",
+                    "type": "object",
+                    "x-nullable": true
+                }
+            }
+        },
+        "ExperimentPreview": {
+            "required": [
+                "dataset_id",
+                "dataset_version_id",
+                "version_item_id",
+                "evaluator",
+                "output"
+            ],
+            "type": "object",
+            "properties": {
+                "dataset_id": {
+                    "title": "Dataset id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "dataset_version_id": {
+                    "title": "Dataset version id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "version_item_id": {
+                    "title": "Version item id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "evaluator": {
+                    "$ref": "#/definitions/EvalMetricEntry"
+                },
+                "output": {
+                    "title": "Output",
+                    "type": "object",
+                    "x-nullable": true
+                },
+                "output_name": {
+                    "title": "Output name",
+                    "type": "string",
+                    "default": "Output",
+                    "maxLength": 255,
+                    "minLength": 1
+                },
+                "output_type": {
+                    "title": "Output type",
+                    "type": "string",
+                    "enum": [
+                        "text",
+                        "boolean",
+                        "integer",
+                        "float",
+                        "json",
+                        "array",
+                        "image",
+                        "images",
+                        "datetime",
+                        "audio",
+                        "document",
+                        "others",
+                        "persona"
+                    ],
+                    "default": "text"
+                },
+                "messages": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "string",
+                            "x-nullable": true
+                        }
+                    },
+                    "x-nullable": true
+                }
+            }
+        },
+        "EvalPlayGround": {
+            "type": "object",
+            "properties": {
+                "experiment_preview": {
+                    "$ref": "#/definitions/ExperimentPreview"
+                },
                 "template_id": {
                     "title": "Template id",
                     "type": "string",
@@ -226033,6 +228026,123 @@
                 }
             }
         },
+        "EvaluatorDocumentConfig": {
+            "type": "object",
+            "properties": {
+                "instructions": {
+                    "title": "Instructions",
+                    "type": "string"
+                },
+                "messages": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "string",
+                            "x-nullable": true
+                        }
+                    },
+                    "x-nullable": true
+                },
+                "model": {
+                    "title": "Model",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "output_type": {
+                    "title": "Output type",
+                    "type": "string",
+                    "enum": [
+                        "pass_fail",
+                        "percentage",
+                        "deterministic"
+                    ]
+                },
+                "pass_threshold": {
+                    "title": "Pass threshold",
+                    "type": "number",
+                    "maximum": 1,
+                    "minimum": 0,
+                    "x-nullable": true
+                },
+                "choice_scores": {
+                    "title": "Choice scores",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "number"
+                    },
+                    "x-nullable": true
+                },
+                "multi_choice": {
+                    "title": "Multi choice",
+                    "type": "boolean"
+                },
+                "template_format": {
+                    "title": "Template format",
+                    "type": "string",
+                    "enum": [
+                        "mustache",
+                        "jinja"
+                    ]
+                },
+                "check_internet": {
+                    "title": "Check internet",
+                    "type": "boolean"
+                },
+                "code": {
+                    "title": "Code",
+                    "type": "string"
+                },
+                "code_language": {
+                    "title": "Code language",
+                    "type": "string",
+                    "enum": [
+                        "python",
+                        "javascript"
+                    ]
+                }
+            }
+        },
+        "EvaluatorDocument": {
+            "required": [
+                "format",
+                "name",
+                "description",
+                "kind",
+                "config"
+            ],
+            "type": "object",
+            "properties": {
+                "format": {
+                    "title": "Format",
+                    "type": "string",
+                    "enum": [
+                        "futureagi-evaluator/1"
+                    ]
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "description": {
+                    "title": "Description",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "enum": [
+                        "llm",
+                        "code"
+                    ]
+                },
+                "config": {
+                    "$ref": "#/definitions/EvaluatorDocumentConfig"
+                }
+            }
+        },
         "EvalTemplateListChartsRequest": {
             "required": [
                 "template_ids"
@@ -226665,6 +228775,349 @@
                 }
             }
         },
+        "EvalAgreementSource": {
+            "required": [
+                "key",
+                "dataset_name",
+                "binding_name",
+                "label_name"
+            ],
+            "type": "object",
+            "properties": {
+                "key": {
+                    "title": "Key",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "dataset_name": {
+                    "title": "Dataset name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "binding_name": {
+                    "title": "Binding name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "label_name": {
+                    "title": "Label name",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "EvalAgreementLabelStatistics": {
+            "required": [
+                "label",
+                "precision",
+                "recall",
+                "f1",
+                "support"
+            ],
+            "type": "object",
+            "properties": {
+                "label": {
+                    "title": "Label",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "precision": {
+                    "title": "Precision",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "recall": {
+                    "title": "Recall",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "f1": {
+                    "title": "F1",
+                    "type": "number"
+                },
+                "support": {
+                    "title": "Support",
+                    "type": "integer"
+                }
+            }
+        },
+        "EvalAgreementPair": {
+            "required": [
+                "row_id",
+                "human",
+                "judge"
+            ],
+            "type": "object",
+            "properties": {
+                "row_id": {
+                    "title": "Row id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "human": {
+                    "title": "Human",
+                    "type": "object"
+                },
+                "judge": {
+                    "title": "Judge",
+                    "type": "object"
+                }
+            }
+        },
+        "EvalAgreementReport": {
+            "required": [
+                "key",
+                "dataset_name",
+                "binding_name",
+                "label_name",
+                "n",
+                "binding_id",
+                "dataset_id",
+                "label_id",
+                "label_type",
+                "numeric",
+                "accuracy",
+                "kappa",
+                "mad",
+                "spearman",
+                "labels",
+                "matrix",
+                "per_label",
+                "excluded",
+                "disagreements"
+            ],
+            "type": "object",
+            "properties": {
+                "key": {
+                    "title": "Key",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "dataset_name": {
+                    "title": "Dataset name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "binding_name": {
+                    "title": "Binding name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "label_name": {
+                    "title": "Label name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "n": {
+                    "title": "N",
+                    "type": "integer"
+                },
+                "binding_id": {
+                    "title": "Binding id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "dataset_id": {
+                    "title": "Dataset id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "label_id": {
+                    "title": "Label id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "label_type": {
+                    "title": "Label type",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "numeric": {
+                    "title": "Numeric",
+                    "type": "boolean"
+                },
+                "accuracy": {
+                    "title": "Accuracy",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "kappa": {
+                    "title": "Kappa",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "mad": {
+                    "title": "Mad",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "spearman": {
+                    "title": "Spearman",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "labels": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "matrix": {
+                    "type": "array",
+                    "items": {
+                        "type": "array",
+                        "items": {
+                            "type": "integer"
+                        }
+                    }
+                },
+                "per_label": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/EvalAgreementLabelStatistics"
+                    }
+                },
+                "excluded": {
+                    "title": "Excluded",
+                    "type": "integer"
+                },
+                "disagreements": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/EvalAgreementPair"
+                    }
+                },
+                "labelled_rows": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "compare": {
+                    "title": "Compare",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    },
+                    "x-nullable": true
+                }
+            },
+            "x-nullable": true
+        },
+        "EvalAgreementImprovement": {
+            "required": [
+                "from_saved",
+                "version",
+                "judge_model",
+                "mode"
+            ],
+            "type": "object",
+            "properties": {
+                "from_saved": {
+                    "title": "From saved",
+                    "type": "boolean"
+                },
+                "version": {
+                    "title": "Version",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "judge_model": {
+                    "title": "Judge model",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "mode": {
+                    "title": "Mode",
+                    "type": "string",
+                    "enum": [
+                        "improve"
+                    ]
+                }
+            },
+            "x-nullable": true
+        },
+        "EvalAgreementResult": {
+            "type": "object",
+            "properties": {
+                "sources": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/EvalAgreementSource"
+                    }
+                },
+                "report": {
+                    "$ref": "#/definitions/EvalAgreementReport"
+                },
+                "improvement": {
+                    "$ref": "#/definitions/EvalAgreementImprovement"
+                },
+                "pairs": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/EvalAgreementPair"
+                    }
+                },
+                "training": {
+                    "title": "Training",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    },
+                    "x-nullable": true
+                },
+                "runs": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "string",
+                            "x-nullable": true
+                        }
+                    }
+                },
+                "run_id": {
+                    "title": "Run id",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "n": {
+                    "title": "N",
+                    "type": "integer"
+                },
+                "bins": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "string",
+                            "x-nullable": true
+                        }
+                    }
+                }
+            }
+        },
+        "EvalAgreementResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/EvalAgreementResult"
+                }
+            }
+        },
         "CompositeEvalDetailResponseResult": {
             "required": [
                 "id",
@@ -226883,6 +229336,476 @@
                     "title": "Row context",
                     "type": "object",
                     "x-nullable": true
+                }
+            }
+        },
+        "JuryReportRun": {
+            "required": [
+                "run_id",
+                "run_label"
+            ],
+            "type": "object",
+            "properties": {
+                "run_id": {
+                    "title": "Run id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "run_label": {
+                    "title": "Run label",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "JuryReportSeat": {
+            "required": [
+                "id",
+                "kind",
+                "weight",
+                "child_name",
+                "score",
+                "passed",
+                "threshold",
+                "status",
+                "reason",
+                "error",
+                "steps"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "enum": [
+                        "eval",
+                        "check"
+                    ]
+                },
+                "child_id": {
+                    "title": "Child id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "model": {
+                    "title": "Model",
+                    "type": "string"
+                },
+                "level": {
+                    "title": "Level",
+                    "type": "string",
+                    "enum": [
+                        "row",
+                        "step"
+                    ]
+                },
+                "step_kind": {
+                    "title": "Step kind",
+                    "type": "string",
+                    "enum": [
+                        "llm",
+                        "tool"
+                    ]
+                },
+                "reduce": {
+                    "title": "Reduce",
+                    "type": "string",
+                    "enum": [
+                        "all_pass",
+                        "mean",
+                        "min"
+                    ]
+                },
+                "check_key": {
+                    "title": "Check key",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "weight": {
+                    "title": "Weight",
+                    "type": "number"
+                },
+                "child_name": {
+                    "title": "Child name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "score": {
+                    "title": "Score",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "passed": {
+                    "title": "Passed",
+                    "type": "boolean",
+                    "x-nullable": true
+                },
+                "threshold": {
+                    "title": "Threshold",
+                    "type": "number"
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "reason": {
+                    "title": "Reason",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "error": {
+                    "title": "Error",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "steps": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/CompositeChildResult"
+                    }
+                }
+            }
+        },
+        "JuryDatasetRow": {
+            "required": [
+                "row_id",
+                "row_number",
+                "evaluation_id",
+                "seats",
+                "complete",
+                "disagreement",
+                "aggregate_score"
+            ],
+            "type": "object",
+            "properties": {
+                "row_id": {
+                    "title": "Row id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "row_number": {
+                    "title": "Row number",
+                    "type": "integer"
+                },
+                "evaluation_id": {
+                    "title": "Evaluation id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "seats": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/JuryReportSeat"
+                    }
+                },
+                "complete": {
+                    "title": "Complete",
+                    "type": "boolean"
+                },
+                "disagreement": {
+                    "title": "Disagreement",
+                    "type": "boolean"
+                },
+                "aggregate_score": {
+                    "title": "Aggregate score",
+                    "type": "number",
+                    "x-nullable": true
+                }
+            }
+        },
+        "JurySeatSummary": {
+            "required": [
+                "id",
+                "name",
+                "judge_model",
+                "n",
+                "pass_rate"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "judge_model": {
+                    "title": "Judge model",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "n": {
+                    "title": "N",
+                    "type": "integer"
+                },
+                "pass_rate": {
+                    "title": "Pass rate",
+                    "type": "number",
+                    "x-nullable": true
+                }
+            }
+        },
+        "JuryPair": {
+            "required": [
+                "a",
+                "b",
+                "n",
+                "agreement",
+                "ci",
+                "kappa",
+                "low_sample"
+            ],
+            "type": "object",
+            "properties": {
+                "a": {
+                    "title": "A",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "b": {
+                    "title": "B",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "n": {
+                    "title": "N",
+                    "type": "integer"
+                },
+                "agreement": {
+                    "title": "Agreement",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "ci": {
+                    "type": "array",
+                    "items": {
+                        "type": "number"
+                    },
+                    "x-nullable": true
+                },
+                "kappa": {
+                    "title": "Kappa",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "low_sample": {
+                    "title": "Low sample",
+                    "type": "boolean"
+                }
+            }
+        },
+        "JuryReport": {
+            "required": [
+                "runs"
+            ],
+            "type": "object",
+            "properties": {
+                "runs": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/JuryReportRun"
+                    }
+                },
+                "run_id": {
+                    "title": "Run id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "seats": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/JuryReportSeat"
+                    }
+                },
+                "aggregate_score": {
+                    "title": "Aggregate score",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "aggregate_pass": {
+                    "title": "Aggregate pass",
+                    "type": "boolean",
+                    "x-nullable": true
+                },
+                "disagreement": {
+                    "title": "Disagreement",
+                    "type": "boolean"
+                },
+                "complete": {
+                    "title": "Complete",
+                    "type": "boolean"
+                },
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "enum": [
+                        "dataset"
+                    ]
+                },
+                "dataset_id": {
+                    "title": "Dataset id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "experiment_id": {
+                    "title": "Experiment id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "version_id": {
+                    "title": "Version id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "n": {
+                    "title": "N",
+                    "type": "integer"
+                },
+                "rows": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/JuryDatasetRow"
+                    }
+                },
+                "children": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/JurySeatSummary"
+                    }
+                },
+                "pairs": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/JuryPair"
+                    }
+                },
+                "split_rows": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    }
+                }
+            }
+        },
+        "JuryReportResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "result": {
+                    "$ref": "#/definitions/JuryReport"
+                }
+            }
+        },
+        "JurySeat": {
+            "required": [
+                "id",
+                "kind"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "pattern": "^[a-zA-Z0-9_-]{1,64}$",
+                    "minLength": 1
+                },
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "enum": [
+                        "eval",
+                        "check"
+                    ]
+                },
+                "child_id": {
+                    "title": "Child id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "model": {
+                    "title": "Model",
+                    "type": "string",
+                    "maxLength": 200
+                },
+                "level": {
+                    "title": "Level",
+                    "type": "string",
+                    "enum": [
+                        "row",
+                        "step"
+                    ]
+                },
+                "step_kind": {
+                    "title": "Step kind",
+                    "type": "string",
+                    "enum": [
+                        "llm",
+                        "tool"
+                    ]
+                },
+                "reduce": {
+                    "title": "Reduce",
+                    "type": "string",
+                    "enum": [
+                        "all_pass",
+                        "mean",
+                        "min"
+                    ]
+                },
+                "check_key": {
+                    "title": "Check key",
+                    "type": "string",
+                    "pattern": "^[a-zA-Z0-9_.-]{1,128}$",
+                    "minLength": 1
+                },
+                "weight": {
+                    "title": "Weight",
+                    "type": "number",
+                    "default": 1.0,
+                    "maximum": 10,
+                    "minimum": 0.001
+                }
+            }
+        },
+        "JuryDefinition": {
+            "required": [
+                "seats"
+            ],
+            "type": "object",
+            "properties": {
+                "seats": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/JurySeat"
+                    }
+                }
+            }
+        },
+        "JuryDefinitionResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "result": {
+                    "$ref": "#/definitions/JuryDefinition"
                 }
             }
         },
@@ -227489,6 +230412,22 @@
                 }
             }
         },
+        "EvaluatorExportResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/EvaluatorDocument"
+                }
+            }
+        },
         "EvalFeedbackListItem": {
             "required": [
                 "id",
@@ -227884,6 +230823,423 @@
                 },
                 "result": {
                     "$ref": "#/definitions/GroundTruthUploadResponseResult"
+                }
+            }
+        },
+        "EvalImproveEdit": {
+            "required": [
+                "kind",
+                "clause"
+            ],
+            "type": "object",
+            "properties": {
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "enum": [
+                        "add",
+                        "remove"
+                    ]
+                },
+                "clause": {
+                    "title": "Clause",
+                    "type": "string",
+                    "maxLength": 4000,
+                    "minLength": 1
+                },
+                "source": {
+                    "title": "Source",
+                    "type": "string",
+                    "maxLength": 40,
+                    "minLength": 1
+                },
+                "from": {
+                    "title": "From",
+                    "type": "object"
+                }
+            }
+        },
+        "EvalImproveRequest": {
+            "required": [
+                "source_key",
+                "draft_share",
+                "seed"
+            ],
+            "type": "object",
+            "properties": {
+                "source_key": {
+                    "title": "Source key",
+                    "type": "string",
+                    "maxLength": 100,
+                    "minLength": 1
+                },
+                "source_template_id": {
+                    "title": "Source template id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "draft_share": {
+                    "title": "Draft share",
+                    "type": "number"
+                },
+                "seed": {
+                    "title": "Seed",
+                    "type": "string",
+                    "maxLength": 128,
+                    "minLength": 1
+                },
+                "edits": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/EvalImproveEdit"
+                    }
+                },
+                "instructions": {
+                    "title": "Instructions",
+                    "type": "string",
+                    "maxLength": 16000,
+                    "minLength": 1
+                }
+            }
+        },
+        "EvalImproveCurrent": {
+            "required": [
+                "from_saved",
+                "version",
+                "judge_model"
+            ],
+            "type": "object",
+            "properties": {
+                "from_saved": {
+                    "title": "From saved",
+                    "type": "boolean"
+                },
+                "version": {
+                    "title": "Version",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "judge_model": {
+                    "title": "Judge model",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "EvalImproveSplit": {
+            "required": [
+                "draft_rows",
+                "check_rows",
+                "seed",
+                "draft_share"
+            ],
+            "type": "object",
+            "properties": {
+                "draft_rows": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    }
+                },
+                "check_rows": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    }
+                },
+                "seed": {
+                    "title": "Seed",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "draft_share": {
+                    "title": "Draft share",
+                    "type": "number"
+                }
+            }
+        },
+        "EvalImproveAgreement": {
+            "required": [
+                "draft",
+                "check",
+                "all"
+            ],
+            "type": "object",
+            "properties": {
+                "draft": {
+                    "title": "Draft",
+                    "type": "number"
+                },
+                "check": {
+                    "title": "Check",
+                    "type": "number"
+                },
+                "all": {
+                    "title": "All",
+                    "type": "number"
+                },
+                "stored": {
+                    "title": "Stored",
+                    "type": "number"
+                }
+            }
+        },
+        "EvalImprovePair": {
+            "required": [
+                "row_id",
+                "human",
+                "judge"
+            ],
+            "type": "object",
+            "properties": {
+                "row_id": {
+                    "title": "Row id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "human": {
+                    "title": "Human",
+                    "type": "object"
+                },
+                "judge": {
+                    "title": "Judge",
+                    "type": "object"
+                }
+            }
+        },
+        "EvalImproveCandidate": {
+            "required": [
+                "kind",
+                "clause",
+                "instructions",
+                "agreement",
+                "disagreements"
+            ],
+            "type": "object",
+            "properties": {
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "enum": [
+                        "add",
+                        "remove"
+                    ]
+                },
+                "clause": {
+                    "title": "Clause",
+                    "type": "string",
+                    "maxLength": 4000,
+                    "minLength": 1
+                },
+                "source": {
+                    "title": "Source",
+                    "type": "string",
+                    "maxLength": 40,
+                    "minLength": 1
+                },
+                "instructions": {
+                    "title": "Instructions",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "agreement": {
+                    "$ref": "#/definitions/EvalImproveAgreement"
+                },
+                "disagreements": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/EvalImprovePair"
+                    }
+                },
+                "from": {
+                    "title": "From",
+                    "type": "object"
+                }
+            }
+        },
+        "EvalImproveDraft": {
+            "required": [
+                "instructions"
+            ],
+            "type": "object",
+            "properties": {
+                "instructions": {
+                    "title": "Instructions",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "EvalImproveVerdict": {
+            "required": [
+                "row_id",
+                "row_label",
+                "part",
+                "human",
+                "stored",
+                "before",
+                "after"
+            ],
+            "type": "object",
+            "properties": {
+                "row_id": {
+                    "title": "Row id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "row_label": {
+                    "title": "Row label",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "part": {
+                    "title": "Part",
+                    "type": "string",
+                    "enum": [
+                        "draft",
+                        "check"
+                    ]
+                },
+                "human": {
+                    "title": "Human",
+                    "type": "object"
+                },
+                "stored": {
+                    "title": "Stored",
+                    "type": "object"
+                },
+                "before": {
+                    "title": "Before",
+                    "type": "object"
+                },
+                "after": {
+                    "title": "After",
+                    "type": "object"
+                }
+            }
+        },
+        "EvalImproveFlip": {
+            "required": [
+                "row_id",
+                "row_label",
+                "part",
+                "human",
+                "stored",
+                "before",
+                "after",
+                "toward_reviewer"
+            ],
+            "type": "object",
+            "properties": {
+                "row_id": {
+                    "title": "Row id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "row_label": {
+                    "title": "Row label",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "part": {
+                    "title": "Part",
+                    "type": "string",
+                    "enum": [
+                        "draft",
+                        "check"
+                    ]
+                },
+                "human": {
+                    "title": "Human",
+                    "type": "object"
+                },
+                "stored": {
+                    "title": "Stored",
+                    "type": "object"
+                },
+                "before": {
+                    "title": "Before",
+                    "type": "object"
+                },
+                "after": {
+                    "title": "After",
+                    "type": "object"
+                },
+                "toward_reviewer": {
+                    "title": "Toward reviewer",
+                    "type": "boolean"
+                }
+            }
+        },
+        "EvalImproveResult": {
+            "required": [
+                "current",
+                "split",
+                "draft_notes",
+                "before"
+            ],
+            "type": "object",
+            "properties": {
+                "current": {
+                    "$ref": "#/definitions/EvalImproveCurrent"
+                },
+                "split": {
+                    "$ref": "#/definitions/EvalImproveSplit"
+                },
+                "draft_notes": {
+                    "title": "Draft notes",
+                    "type": "integer"
+                },
+                "before": {
+                    "$ref": "#/definitions/EvalImproveAgreement"
+                },
+                "candidates": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/EvalImproveCandidate"
+                    }
+                },
+                "draft": {
+                    "$ref": "#/definitions/EvalImproveDraft"
+                },
+                "after": {
+                    "$ref": "#/definitions/EvalImproveAgreement"
+                },
+                "verdicts": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/EvalImproveVerdict"
+                    }
+                },
+                "flips": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/EvalImproveFlip"
+                    }
+                },
+                "disagreements": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/EvalImprovePair"
+                    }
+                }
+            }
+        },
+        "EvalImproveResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/EvalImproveResult"
                 }
             }
         },
@@ -228961,6 +232317,347 @@
                 },
                 "result": {
                     "$ref": "#/definitions/EvalTemplateVersionRestoreResponseResult"
+                }
+            }
+        },
+        "EvalVersionAction": {
+            "required": [
+                "kind",
+                "metric_id",
+                "experiment_id",
+                "reason"
+            ],
+            "type": "object",
+            "properties": {
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "enum": [
+                        "experiment",
+                        "external"
+                    ],
+                    "x-nullable": true
+                },
+                "metric_id": {
+                    "title": "Metric id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "experiment_id": {
+                    "title": "Experiment id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "reason": {
+                    "title": "Reason",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                }
+            }
+        },
+        "EvalVersionImpactChange": {
+            "required": [
+                "field",
+                "label",
+                "from",
+                "to"
+            ],
+            "type": "object",
+            "properties": {
+                "field": {
+                    "title": "Field",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "label": {
+                    "title": "Label",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "from": {
+                    "title": "From",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "to": {
+                    "title": "To",
+                    "type": "string",
+                    "x-nullable": true
+                }
+            }
+        },
+        "EvalVersionImpactModel": {
+            "required": [
+                "model",
+                "calls"
+            ],
+            "type": "object",
+            "properties": {
+                "model": {
+                    "title": "Model",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "calls": {
+                    "title": "Calls",
+                    "type": "integer",
+                    "minimum": 0
+                }
+            }
+        },
+        "EvalVersionImpactSampledScore": {
+            "required": [
+                "example_id",
+                "trial_number",
+                "row_number",
+                "old_score",
+                "old_passed",
+                "new_score",
+                "new_passed",
+                "flipped",
+                "status"
+            ],
+            "type": "object",
+            "properties": {
+                "example_id": {
+                    "title": "Example id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "trial_number": {
+                    "title": "Trial number",
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "row_number": {
+                    "title": "Row number",
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "old_score": {
+                    "title": "Old score",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "old_passed": {
+                    "title": "Old passed",
+                    "type": "boolean",
+                    "x-nullable": true
+                },
+                "new_score": {
+                    "title": "New score",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "new_passed": {
+                    "title": "New passed",
+                    "type": "boolean",
+                    "x-nullable": true
+                },
+                "flipped": {
+                    "title": "Flipped",
+                    "type": "boolean"
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "enum": [
+                        "assessed",
+                        "not_assessed",
+                        "error"
+                    ]
+                },
+                "explanation": {
+                    "title": "Explanation",
+                    "type": "string",
+                    "x-nullable": true
+                }
+            }
+        },
+        "EvalVersionImpactResult": {
+            "required": [
+                "version_action",
+                "template_id",
+                "eval_key",
+                "eval_name",
+                "version",
+                "run_id",
+                "run_label",
+                "run_version",
+                "changes",
+                "would_flip",
+                "would_flip_rows",
+                "fail_to_pass",
+                "pass_to_fail",
+                "cells",
+                "kept",
+                "judge_calls",
+                "by_model",
+                "estimate_usd",
+                "preview_complete",
+                "definition_complete",
+                "uncomputed_cells",
+                "unassessed_cells",
+                "preview_message"
+            ],
+            "type": "object",
+            "properties": {
+                "version_action": {
+                    "$ref": "#/definitions/EvalVersionAction"
+                },
+                "template_id": {
+                    "title": "Template id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "eval_key": {
+                    "title": "Eval key",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "eval_name": {
+                    "title": "Eval name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "version": {
+                    "title": "Version",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "run_id": {
+                    "title": "Run id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "run_label": {
+                    "title": "Run label",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "run_version": {
+                    "title": "Run version",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "changes": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/EvalVersionImpactChange"
+                    }
+                },
+                "would_flip": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    }
+                },
+                "would_flip_rows": {
+                    "type": "array",
+                    "items": {
+                        "type": "integer",
+                        "minimum": 1
+                    }
+                },
+                "fail_to_pass": {
+                    "title": "Fail to pass",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "pass_to_fail": {
+                    "title": "Pass to fail",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "cells": {
+                    "title": "Cells",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "kept": {
+                    "title": "Kept",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "judge_calls": {
+                    "title": "Judge calls",
+                    "type": "integer",
+                    "minimum": 0,
+                    "x-nullable": true
+                },
+                "by_model": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/EvalVersionImpactModel"
+                    }
+                },
+                "estimate_usd": {
+                    "title": "Estimate usd",
+                    "type": "number",
+                    "minimum": 0,
+                    "x-nullable": true
+                },
+                "preview_complete": {
+                    "title": "Preview complete",
+                    "type": "boolean"
+                },
+                "definition_complete": {
+                    "title": "Definition complete",
+                    "type": "boolean"
+                },
+                "uncomputed_cells": {
+                    "title": "Uncomputed cells",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "unassessed_cells": {
+                    "title": "Unassessed cells",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "preview_message": {
+                    "title": "Preview message",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "sampled_cells": {
+                    "title": "Sampled cells",
+                    "type": "integer",
+                    "maximum": 20,
+                    "minimum": 0
+                },
+                "sample_limit": {
+                    "title": "Sample limit",
+                    "type": "integer",
+                    "maximum": 20,
+                    "minimum": 1
+                },
+                "sampled_scores": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/EvalVersionImpactSampledScore"
+                    }
+                }
+            }
+        },
+        "EvalVersionImpactResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/EvalVersionImpactResult"
                 }
             }
         },
@@ -231522,59 +235219,6 @@
                     "title": "Voice input column id",
                     "type": "string",
                     "format": "uuid",
-                    "x-nullable": true
-                }
-            }
-        },
-        "EvalMetricEntry": {
-            "required": [
-                "template_id",
-                "name",
-                "config"
-            ],
-            "type": "object",
-            "properties": {
-                "id": {
-                    "title": "Id",
-                    "type": "string",
-                    "format": "uuid",
-                    "x-nullable": true
-                },
-                "template_id": {
-                    "title": "Template id",
-                    "type": "string",
-                    "format": "uuid"
-                },
-                "name": {
-                    "title": "Name",
-                    "type": "string",
-                    "maxLength": 2000,
-                    "minLength": 1
-                },
-                "config": {
-                    "title": "Config",
-                    "type": "object"
-                },
-                "model": {
-                    "title": "Model",
-                    "type": "string",
-                    "default": "",
-                    "maxLength": 255
-                },
-                "error_localizer": {
-                    "title": "Error localizer",
-                    "type": "boolean",
-                    "default": false
-                },
-                "kb_id": {
-                    "title": "Kb id",
-                    "type": "string",
-                    "format": "uuid",
-                    "x-nullable": true
-                },
-                "composite_weight_overrides": {
-                    "title": "Composite weight overrides",
-                    "type": "object",
                     "x-nullable": true
                 }
             }
@@ -238427,9 +242071,11 @@
                         "Owner",
                         "Admin",
                         "Member",
+                        "Operator",
                         "Viewer",
                         "workspace_admin",
                         "workspace_member",
+                        "workspace_operator",
                         "workspace_viewer"
                     ],
                     "x-nullable": true
@@ -239135,6 +242781,158 @@
                     "title": "End date",
                     "type": "string",
                     "minLength": 1
+                }
+            }
+        },
+        "ProjectAutomationRule": {
+            "required": [
+                "name",
+                "source_type"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                },
+                "queue": {
+                    "title": "Queue",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "source_type": {
+                    "title": "Source type",
+                    "type": "string",
+                    "enum": [
+                        "dataset_row",
+                        "trace",
+                        "observation_span",
+                        "prototype_run",
+                        "call_execution",
+                        "trace_session"
+                    ]
+                },
+                "conditions": {
+                    "$ref": "#/definitions/AutomationRuleConditions"
+                },
+                "enabled": {
+                    "title": "Enabled",
+                    "type": "boolean"
+                },
+                "trigger_frequency": {
+                    "title": "Trigger frequency",
+                    "type": "string",
+                    "enum": [
+                        "manual",
+                        "hourly",
+                        "daily",
+                        "weekly",
+                        "monthly"
+                    ]
+                },
+                "organization": {
+                    "title": "Organization",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true
+                },
+                "created_by": {
+                    "title": "Created by",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "created_by_name": {
+                    "title": "Created by name",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "last_triggered_at": {
+                    "title": "Last triggered at",
+                    "type": "string",
+                    "format": "date-time",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "trigger_count": {
+                    "title": "Trigger count",
+                    "type": "integer",
+                    "readOnly": true
+                },
+                "routed_count": {
+                    "title": "Routed count",
+                    "type": "integer",
+                    "readOnly": true
+                },
+                "destination": {
+                    "title": "Destination",
+                    "type": "string",
+                    "enum": [
+                        "queue",
+                        "dataset",
+                        "webhook",
+                        "add_tags"
+                    ]
+                },
+                "dataset": {
+                    "title": "Dataset",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "project": {
+                    "title": "Project",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "sampling_rate": {
+                    "title": "Sampling rate",
+                    "type": "number",
+                    "maximum": 100,
+                    "minimum": 0
+                },
+                "column_span_mapping": {
+                    "title": "Column span mapping",
+                    "type": "object"
+                },
+                "webhook_url": {
+                    "title": "Webhook url",
+                    "type": "string",
+                    "format": "uri",
+                    "maxLength": 2048
+                },
+                "webhook_secret": {
+                    "title": "Webhook secret",
+                    "type": "string",
+                    "maxLength": 256
+                },
+                "has_webhook_secret": {
+                    "title": "Has webhook secret",
+                    "type": "boolean",
+                    "readOnly": true
+                },
+                "action_config": {
+                    "title": "Action config",
+                    "type": "object"
+                },
+                "created_at": {
+                    "title": "Created at",
+                    "type": "string",
+                    "format": "date-time",
+                    "readOnly": true
                 }
             }
         },
@@ -336662,9 +340460,11 @@
                         "Owner",
                         "Admin",
                         "Member",
+                        "Operator",
                         "Viewer",
                         "workspace_admin",
                         "workspace_member",
+                        "workspace_operator",
                         "workspace_viewer"
                     ],
                     "x-nullable": true
