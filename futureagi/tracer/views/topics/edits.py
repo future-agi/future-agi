@@ -458,9 +458,10 @@ class _Change:
 
     def hide(self) -> _Done:
         topics = self.lock(self.data["topic_ids"])
-        # A topic still sorting in was never filled: hiding removes it, and
-        # its sessions go back to their topics.
-        removed = [str(t.id) for t in topics if _sorting(t)]
+        # A topic still sorting in was never filled, and one a person added
+        # is theirs to take back, sorted or not: hiding removes it, and its
+        # sessions go back to their topics.
+        removed = [str(t.id) for t in topics if _sorting(t) or _adds(t)]
         self.give_back([t for t in topics if str(t.id) in removed])
         payload: dict[str, Any] = {
             "topic_ids": [str(t.id) for t in topics],

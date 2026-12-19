@@ -521,6 +521,34 @@ def test_a_plain_hide_queues_nothing(auth_client, observe_project, resorts):
     assert resorts.calls == []
 
 
+def test_hiding_a_topic_a_person_added_removes_it_once_sorted(
+    auth_client, observe_project, resorts
+):
+    """A topic a person added is removed, not hidden, whatever its sorting
+    state; a part of a split topic is hidden as any topic is."""
+    finished = {**SORTING, "finished_at": "2026-12-01T01:00:00+00:00"}
+    mine = topic(observe_project, "Flaky retry", origin="user", sort_progress=finished)
+    part = topic(
+        observe_project,
+        "Card refunds",
+        origin="user",
+        origin_ref={"split_from": "src"},
+        sort_progress=finished,
+    )
+
+    result = ok(edit(auth_client, observe_project, "hide", topic_ids=ids(mine)))
+    mine.refresh_from_db()
+    assert mine.status == TopicStatus.HIDDEN
+    assert mine.origin_ref["removed"] is True
+    assert result["resort"] == "queued"
+    assert TopicEdit.objects.get().payload["removed"] == [str(mine.id)]
+
+    split = ok(edit(auth_client, observe_project, "hide", topic_ids=ids(part)))
+    part.refresh_from_db()
+    assert "removed" not in part.origin_ref
+    assert split["resort"] == "none"
+
+
 # ─── Alerts come back with the topic ─────────────────────────────────────────
 def alert_on(project, watched) -> UserAlertMonitor:
     return alerts.save_alert(

@@ -97,8 +97,14 @@ export function mergedTopic(topics, name) {
 export const renamedText = (name, many) =>
   `Renamed to “${name}”. Past and new ${many} show the new name.`;
 
-export function hiddenText(topic, many) {
-  if (stillSorting(topic)) return `Removed “${topic.name}”.`;
+/**
+ * What hiding a topic says. A topic still sorting, or one a person added,
+ * is removed instead: the server says so by sorting again (`result.resort`
+ * "queued"), since a part of a split topic, added too, is only hidden.
+ */
+export function hiddenText(topic, many, result = null) {
+  if (stillSorting(topic) || result?.resort === "queued")
+    return `Removed “${topic.name}”.`;
   return `Hid “${topic.name}”. Its ${formatCount(topic.sessions ?? 0)} ${many} now show under Other.`;
 }
 

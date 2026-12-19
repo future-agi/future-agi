@@ -172,8 +172,14 @@ describe("Edit topics", () => {
     await waitFor(() => expect(h.run).toHaveBeenCalled());
     expect(lastEdit()).toMatchObject({
       body: { op: "hide", topic_ids: ["b"] },
-      message: "Hid “Billing”. Its 30 sessions now show under Other.",
     });
+    // The toast is worded from the answer: a topic a person added is
+    // removed (sorted again) rather than hidden.
+    const said = lastEdit().message;
+    expect(said({ resort: "none" })).toBe(
+      "Hid “Billing”. Its 30 sessions now show under Other.",
+    );
+    expect(said({ resort: "queued" })).toBe("Removed “Billing”.");
   });
 
   it("waits for a sorting topic before Split with AI or a move", () => {

@@ -90,6 +90,9 @@ describe("messages", () => {
       "Hid “A”. Its 1,500 sessions now show under Other.",
     );
     expect(hiddenText(sorting, "sessions")).toBe("Removed “A”.");
+    // One a person added: the server removes it and sorts again.
+    const added = hiddenText(topic("a", 0), "runs", { resort: "queued" });
+    expect(added).toBe("Removed “A”.");
   });
   it("names the saved version on Done, or that nothing changed", () => {
     expect(doneText({ changed: true, version: 14 })).toBe(
