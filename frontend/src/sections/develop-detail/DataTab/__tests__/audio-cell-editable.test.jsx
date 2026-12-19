@@ -6,12 +6,9 @@ vi.mock("src/utils/axios", () => ({
   endpoints: { develop: { dataset: {} } },
 }));
 
-vi.mock(
-  "src/sections/common/DevelopCellRenderer/CellRenderers/TestAudioPlayer",
-  () => ({
-    default: () => <div data-testid="audio-player" />,
-  }),
-);
+vi.mock("src/components/custom-audio/TestAudioPlayer", () => ({
+  default: () => <div data-testid="audio-player" />,
+}));
 
 vi.mock(
   "src/sections/develop-detail/DataTab/DoubleClickEditCell/ConfirmDelete",
