@@ -15,6 +15,7 @@ import {
   useSearchParams,
 } from "react-router-dom";
 import { SIMULATOR_SOURCE } from "src/sections/insights-hub/insightsHubLinks";
+import { HUB_DATE_PILL_WIDTH } from "src/sections/insights-hub/hubContext";
 import {
   Alert,
   Box,
@@ -1743,6 +1744,7 @@ function ReadyDashboard({
               options={periodsAvailable}
               value={periods.id}
               onSelect={(days) => change({ days })}
+              minWidth={HUB_DATE_PILL_WIDTH}
             />
             <ScopeFilter
               projectId={projectId}

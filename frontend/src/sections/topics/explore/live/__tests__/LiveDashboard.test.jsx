@@ -350,6 +350,48 @@ describe("Worth your attention", () => {
     expect(row()).not.toHaveAttribute("data-highlighted");
   });
 
+  // A tap, or a click with no hover before it, brings the pointer onto the
+  // card as it presses the ⋯: the card's hover marks its row and the page
+  // draws again under the press. The ⋯ must stay the same button, or the
+  // click lands on one that is gone and the menu never opens.
+  it("opens a side card's ⋯ on a click that brings the pointer with it", async () => {
+    const address = {
+      ...REFUNDS,
+      id: "address",
+      name: "Change delivery address",
+      sessions: 340,
+    };
+    const unmet = {
+      ...DROP,
+      id: "c2",
+      kind: "unmet",
+      topic_id: "address",
+      title: "Change delivery address",
+      tooltip: "Users ask for it, but the agent has no tool that can do it.",
+      goal: null,
+      chip: "no_tool",
+      action: { id: "copy_request", label: "Open topic" },
+    };
+    serve({
+      overview: () => ok(overviewOf([REFUNDS, address])),
+      changes: () => ok({ hero_id: "c1", cards: [DROP, unmet] }),
+    });
+    const { container } = setup();
+    await lead("Refunds dropped");
+    const name = "Change delivery address actions";
+    const more = within(attention()).getByRole("button", { name });
+    fireEvent.mouseEnter(more.closest("[data-card-topic='address']"));
+    expect(
+      container.querySelector("[data-topic-row='address']"),
+    ).toHaveAttribute("data-highlighted", "true");
+    const pressed = within(attention()).getByRole("button", { name });
+    expect(pressed).toBe(more);
+    fireEvent.click(pressed);
+    expect(
+      await screen.findByRole("menuitem", { name: "Copy feature request" }),
+    ).toBeVisible();
+  });
+
   it("offers to explain the lead's change when it shows one", async () => {
     setup();
     await lead("Refunds dropped");

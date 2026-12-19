@@ -7,6 +7,7 @@ vi.mock("notistack", () => ({
 }));
 
 import { enqueueSnackbar } from "notistack";
+import { readHandoff } from "src/sections/projects/observeHandoff";
 import { MAP_ID_LINK_MAX } from "../mapPanelModel";
 import { useMapHandoffs } from "../useMapHandoffs";
 
@@ -121,5 +122,48 @@ describe("Open in Sessions from the map", () => {
     expect(toasts()).toEqual([
       "This group has no topic page yet; ask about it instead",
     ]);
+  });
+});
+
+// Ask about these on a selection: the selected units are asked, with the
+// question of the topic most of them sit in, as the design's askAbout does.
+describe("Ask about a selection", () => {
+  const asked = (points) => {
+    const onNavigate = vi.fn();
+    const { result } = renderHook(() =>
+      useMapHandoffs({
+        projectId: "p1",
+        lens: "want",
+        meta: {
+          unit: "sessions",
+          unit_label: { one: "session", many: "sessions" },
+        },
+        onNavigate,
+      }),
+    );
+    result.current.ask(points, null);
+    const seed = readHandoff(landed(onNavigate).searchParams.get("seed"));
+    return { seed, question: seed.questions[0].question };
+  };
+
+  it("asks the question of the topic most of it sits in", () => {
+    const { seed, question } = asked([
+      ...dots(REFUNDS, 80),
+      ...dots(PROMO, 20),
+    ]);
+    expect(question).toBe("Was the request for “Refund status” resolved?");
+    // Still the selected units, not the whole topic.
+    expect(seed.population).toHaveLength(100);
+    expect(seed.topic).toBeUndefined();
+  });
+
+  it("asks the general question of a mixed selection", () => {
+    const { question } = asked([...dots(REFUNDS, 50), ...dots(PROMO, 50)]);
+    expect(question).toBe("Did the agent do what the user asked?");
+  });
+
+  it("asks the general question of a group with no topic page", () => {
+    const { question } = asked(dots(EMERGING, 10));
+    expect(question).toBe("Did the agent do what the user asked?");
   });
 });

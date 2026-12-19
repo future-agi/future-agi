@@ -142,10 +142,18 @@ export function useMapHandoffs({
       go(askLink(projectId, seed, { target: "hub" }));
       return;
     }
+    // A selection mostly in one topic asks that topic's question of the
+    // units selected, as the design's Ask about these does; any other, the
+    // general one.
+    const top = selectionTop(points);
+    const host = points.find((p) => p.source?.id === top.id)?.source;
+    const leading = top.share >= MOSTLY_ONE && routed(host) ? host : null;
     const seed = mapAskSeed({
       points,
       unit,
-      question: "Did the agent do what the user asked?",
+      question: leading
+        ? `Was the request for “${leading.name}” resolved?`
+        : "Did the agent do what the user asked?",
       back: back(),
     });
     go(askLink(projectId, seed, { target: "hub" }));

@@ -895,6 +895,8 @@ const simulationLine = (tried) =>
 // A card whose fix can be tried: Simulate fix until a run has a result, then
 // the topic's fix plan.
 const FIX_ACTIONS = new Set(["simulate_fix", "fix_plan"]);
+// How strong a live card's daily bars are drawn: the design's soft bars.
+const SOFT_BARS = 0.35;
 
 function SimulationResult({ tried }) {
   return (
@@ -925,9 +927,9 @@ function Side({
   const theme = useTheme();
   const color = seriesColor(theme, 0);
   const { kind, live } = topic;
-  // A live card's daily bars are the full-strength series blue; a saved
-  // report's keep their colour.
-  const barColor = live ? seriesColor(theme, 1) : color;
+  // A live card's daily bars are the design's soft chart bars, a light tint
+  // of the series colour in light and dark; a saved report's keep theirs.
+  const barColor = live ? alpha(color, SOFT_BARS) : color;
   const fresh = kind === "new";
   const unmet = kind === "unmet";
   // The server's 14 days, whatever the period.
@@ -1589,7 +1591,7 @@ export default function TopicAttention({
                   <Button
                     size="small"
                     variant="contained"
-                    color="inherit"
+                    color="primary"
                     disabled={busy || !lead.sessions}
                     onClick={() => onFix(lead)}
                     startIcon={<Iconify icon="solar:play-linear" width={15} />}
@@ -1609,7 +1611,7 @@ export default function TopicAttention({
                   <Button
                     size="small"
                     variant="contained"
-                    color="inherit"
+                    color="primary"
                     onClick={() => onFixPlan(lead)}
                     endIcon={
                       <Iconify icon="solar:arrow-right-linear" width={15} />
@@ -1647,7 +1649,7 @@ export default function TopicAttention({
               <Button
                 size="small"
                 variant="contained"
-                color="inherit"
+                color="primary"
                 disabled={busy || !lead.sessions}
                 onClick={() => onExplain(lead)}
                 startIcon={

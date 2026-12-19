@@ -7,7 +7,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { ThemeProvider, createTheme } from "@mui/material/styles";
+import { ThemeProvider, alpha, createTheme } from "@mui/material/styles";
 import { palette } from "src/theme/palette";
 import { typography } from "src/theme/typography";
 import { seriesColor } from "src/theme/data-colors";
@@ -318,12 +318,13 @@ describe("Worth your attention on live Topics", () => {
     expect(within(card).getByText("1,240")).toBeInTheDocument();
     expect(within(card).getByText("sessions on Dec 1")).toBeInTheDocument();
     expect(within(card).getByText("New")).toBeInTheDocument();
-    // The bars start on the first day it was seen, in the series blue.
+    // The bars start on the first day it was seen, in the design's soft
+    // chart bars: a tint of the series colour, not a solid blue.
     const bars = within(card).getByLabelText(
       "Sessions a day: 1,100, 1,180, 1,200, 1,210, 1,230, 1,240",
     );
     expect(bars.firstChild).toHaveStyle({
-      backgroundColor: seriesColor(theme, 1),
+      backgroundColor: alpha(seriesColor(theme, 0), 0.35),
     });
     expect(
       screen.queryByRole("button", { name: "Cancel subscription actions" }),
