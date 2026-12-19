@@ -80627,7 +80627,8 @@
                             "skill.agent",
                             "skill.service",
                             "skill.requested_label",
-                            "skill.context_id"
+                            "skill.context_id",
+                            "skill.file"
                         ]
                     },
                     {
@@ -84977,7 +84978,8 @@
                             "skill",
                             "version",
                             "agent",
-                            "context"
+                            "context",
+                            "file"
                         ],
                         "default": "version"
                     },
@@ -378106,6 +378108,7 @@
                 "agent",
                 "agent_key",
                 "evidence",
+                "root_file",
                 "digest_status",
                 "loads",
                 "span_ids"
@@ -378156,6 +378159,10 @@
                 "evidence": {
                     "title": "Evidence",
                     "type": "string"
+                },
+                "root_file": {
+                    "title": "Root file",
+                    "type": "boolean"
                 },
                 "digest_status": {
                     "title": "Digest status",
