@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import uuid
+from datetime import timedelta
 from unittest.mock import patch
 
 import pytest
+from django.contrib.auth import get_user_model
 from django.utils import timezone
 
+from accounts.models.organization import OrganizationMembership
 from accounts.models.workspace import WorkspaceMembership
 from simulate.models import (
     AgentDefinition,
@@ -28,6 +31,7 @@ from simulate.tests.test_harness_scenario_archive_api import (
     _key,
     _save,
 )
+from tfc.constants.roles import OrganizationRoles
 
 pytestmark = pytest.mark.django_db
 
@@ -115,12 +119,25 @@ def test_retried_busy_hand_move_checks_picker_membership_and_supersedes(
     _, a1, a2, runtime, environment = _make_agent_env_and_versions(
         user, workspace, "busy-member"
     )
+    member = get_user_model().objects.create_user(
+        email=f"ws-member-{uuid.uuid4().hex[:8]}@example.com",
+        password="test-password-123!",
+        organization=workspace.organization,
+    )
+    OrganizationMembership.objects.get_or_create(
+        organization=workspace.organization,
+        user=member,
+        defaults={"role": OrganizationRoles.MEMBER.value, "is_active": True},
+    )
     WorkspaceMembership.objects.get_or_create(
         workspace=workspace,
-        user=user,
-        defaults={"is_active": True},
+        user=member,
+        defaults={
+            "role": OrganizationRoles.WORKSPACE_MEMBER.value,
+            "is_active": True,
+        },
     )
-    val_job = _make_settled_hand_validation(environment, a1, a2, user)
+    val_job = _make_settled_hand_validation(environment, a1, a2, member)
 
     # First attempt: environment is busy, so the hand-picked move waits.
     environment.payload = {
@@ -141,9 +158,10 @@ def test_retried_busy_hand_move_checks_picker_membership_and_supersedes(
     meta = val_job.payload["metadata"]
     assert validation.MOVE_RESULT not in meta
     assert meta[validation.MOVE_BUSY_WAITS_KEY] == 1
+    assert validation.MOVE_BUSY_WAIT_SINCE_KEY in meta
 
     # Picker loses workspace membership before the environment becomes idle.
-    WorkspaceMembership.objects.filter(workspace=workspace, user=user).update(
+    WorkspaceMembership.objects.filter(workspace=workspace, user=member).update(
         is_active=False
     )
     env_meta = dict(environment.payload["metadata"])
@@ -167,6 +185,57 @@ def test_retried_busy_hand_move_checks_picker_membership_and_supersedes(
     } >= {(str(environment.id), "superseded")}
 
 
+def test_retried_busy_hand_move_allows_org_admin_without_workspace_membership_row(
+    user, workspace, storage
+):
+    _, a1, a2, _, environment = _make_agent_env_and_versions(
+        user, workspace, "busy-org-admin"
+    )
+    org_admin = get_user_model().objects.create_user(
+        email=f"org-admin-{uuid.uuid4().hex[:8]}@example.com",
+        password="test-password-123!",
+        organization=workspace.organization,
+    )
+    OrganizationMembership.objects.get_or_create(
+        organization=workspace.organization,
+        user=org_admin,
+        defaults={"role": OrganizationRoles.ADMIN.value, "is_active": True},
+    )
+    WorkspaceMembership.objects.filter(workspace=workspace, user=org_admin).delete()
+    val_job = _make_settled_hand_validation(environment, a1, a2, org_admin)
+
+    # First attempt: environment is busy, so the hand-picked move waits.
+    environment.payload = {
+        **(environment.payload or {}),
+        "metadata": {
+            **((environment.payload or {}).get("metadata") or {}),
+            "scenario_extend": True,
+        },
+    }
+    environment.save(update_fields=["payload", "updated_at"])
+
+    with patch(
+        "simulate.services.hosted_harness.agent_version_pickable", return_value=True
+    ):
+        validation.finish_validation(val_job.id)
+
+    # Environment becomes idle: org admin still has workspace write access without a row.
+    env_meta = dict(environment.payload["metadata"])
+    env_meta.pop("scenario_extend", None)
+    environment.payload = {**environment.payload, "metadata": env_meta}
+    environment.save(update_fields=["payload", "updated_at"])
+
+    with patch(
+        "simulate.services.hosted_harness.agent_version_pickable", return_value=True
+    ):
+        validation.finish_validation(val_job.id)
+
+    val_job.refresh_from_db()
+    environment.refresh_from_db()
+    assert val_job.payload["metadata"][validation.MOVE_RESULT] == "activated"
+    assert environment.agent_version_id == a2.id
+
+
 def test_busy_hand_move_wait_has_upper_bound_and_ends_not_ready(
     user, workspace, storage
 ):
@@ -183,17 +252,30 @@ def test_busy_hand_move_wait_has_upper_bound_and_ends_not_ready(
     }
     environment.save(update_fields=["payload", "updated_at"])
 
-    with (
-        patch.object(validation, "MOVE_BUSY_WAITS", 2),
-        patch(
-            "simulate.services.hosted_harness.agent_version_pickable",
-            return_value=True,
-        ),
+    with patch(
+        "simulate.services.hosted_harness.agent_version_pickable",
+        return_value=True,
     ):
         validation.finish_validation(val_job.id)
         val_job.refresh_from_db()
         assert validation.MOVE_RESULT not in val_job.payload["metadata"]
         assert val_job.payload["metadata"][validation.MOVE_BUSY_WAITS_KEY] == 1
+        assert validation.MOVE_BUSY_WAIT_SINCE_KEY in val_job.payload["metadata"]
+
+        # Repeated calls within MOVE_BUSY_WAIT_MAX continue waiting.
+        validation.finish_validation(val_job.id)
+        val_job.refresh_from_db()
+        assert validation.MOVE_RESULT not in val_job.payload["metadata"]
+        assert val_job.payload["metadata"][validation.MOVE_BUSY_WAITS_KEY] == 2
+
+        # Once elapsed wait exceeds MOVE_BUSY_WAIT_MAX, the move ends as environment_not_ready.
+        expired_since = (
+            timezone.now() - validation.MOVE_BUSY_WAIT_MAX - timedelta(minutes=1)
+        ).isoformat()
+        meta = dict(val_job.payload["metadata"])
+        meta[validation.MOVE_BUSY_WAIT_SINCE_KEY] = expired_since
+        val_job.payload = {**val_job.payload, "metadata": meta}
+        val_job.save(update_fields=["payload", "updated_at"])
 
         validation.finish_validation(val_job.id)
 

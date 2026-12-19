@@ -13,7 +13,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any, Final, Literal, NotRequired, TypedDict
 
 import structlog
@@ -225,12 +225,15 @@ MOVE_RESTARTS = 1
 MOVE_RESULT = "validation_move_result"
 MOVE_TRIES_KEY = "validation_move_tries"
 MOVE_BUSY_WAITS_KEY = "validation_move_busy_waits"
+MOVE_BUSY_WAIT_SINCE_KEY = "validation_move_busy_wait_since"
 # Making a move that raises is recorded as failed at once, as an activation's failure is,
 # and tried again this many times in all while no newer move replaces it.
 MOVE_TRIES = 3
-# Waiting for a busy environment to become idle has an upper bound, after which a
-# hand-picked move ends as environment_not_ready rather than waiting forever.
+# Waiting for a busy environment to become idle is bounded by elapsed time (at least
+# rebuild.NUDGE_STUCK_AFTER = 60 minutes), after which a hand-picked move ends as
+# environment_not_ready rather than waiting forever.
 MOVE_BUSY_WAITS = 30
+MOVE_BUSY_WAIT_MAX = timedelta(minutes=60)
 # A move still not made this long after its validation settled is made by the nudge tick.
 MOVE_RETRY_AFTER = timedelta(minutes=2)
 
@@ -1103,15 +1106,24 @@ def _finish_move(job_id: Any) -> None:
             return
         tries = int(metadata.get(MOVE_TRIES_KEY) or 0) + 1
         busy_waits = int(metadata.get(MOVE_BUSY_WAITS_KEY) or 0)
+        busy_wait_since: datetime | None = None
+        raw_busy_since = metadata.get(MOVE_BUSY_WAIT_SINCE_KEY)
+        if isinstance(raw_busy_since, str) and raw_busy_since:
+            try:
+                busy_wait_since = datetime.fromisoformat(raw_busy_since)
+            except ValueError:
+                busy_wait_since = None
         result, again = _after_move_validated(
             job,
             metadata["validation_move"],
             metadata["validation_outcome"],
             tries=tries,
             busy_waits=busy_waits,
+            busy_wait_since=busy_wait_since,
         )
-        # Waiting for the environment advances its own bounded wait counter, not MOVE_TRIES.
+        # Waiting for the environment advances its own time-bounded wait state, not MOVE_TRIES.
         if again and result == "environment_busy":
+            metadata.setdefault(MOVE_BUSY_WAIT_SINCE_KEY, timezone.now().isoformat())
             metadata[MOVE_BUSY_WAITS_KEY] = busy_waits + 1
         else:
             metadata[MOVE_TRIES_KEY] = tries
@@ -1258,6 +1270,7 @@ def _after_move_validated(
     *,
     tries: int = 1,
     busy_waits: int = 0,
+    busy_wait_since: datetime | None = None,
 ) -> tuple[str, bool]:
     """Act on a settled validation's move: its result, and whether it is to be tried
     again (a hand pick is waiting, or making the move raised with tries left). A
@@ -1312,7 +1325,12 @@ def _after_move_validated(
     if by_hand and result == "environment_busy":
         # Only the validation keeps the picker, original default and checked pair.
         # Recording a busy activation would also queue a background move without them.
-        if busy_waits + 1 < MOVE_BUSY_WAITS:
+        elapsed = (
+            timezone.now() - busy_wait_since
+            if busy_wait_since is not None
+            else timedelta(0)
+        )
+        if elapsed < MOVE_BUSY_WAIT_MAX:
             again = True
         else:
             result = "environment_not_ready"
@@ -1496,20 +1514,9 @@ def complete_move(
                 return "environment_not_ready"
             return "environment_busy"
         picker_user_id = move.get("user_id")
-        if (
-            retrying
-            and _hand_pick(move)
-            and picker_user_id
-            and locked.workspace_id is not None
-        ):
-            from accounts.models.workspace import WorkspaceMembership
-
-            still_member = WorkspaceMembership.objects.filter(
-                workspace_id=locked.workspace_id,
-                user_id=picker_user_id,
-                is_active=True,
-            ).exists()
-            if not still_member:
+        if _hand_pick(move) and picker_user_id and locked.workspace_id is not None:
+            picker = _user(picker_user_id)
+            if picker is None or not picker.can_write_to_workspace(locked.workspace):
                 return "superseded"
         current = str(locked.agent_version_id) if locked.agent_version_id else None
         landing = move["caller"] in ("land", "no_change")
