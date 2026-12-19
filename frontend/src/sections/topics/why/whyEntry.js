@@ -77,6 +77,26 @@ export function causeTip(ref) {
   return `Likely cause: ${ref.cause.trim()}${sure ? ` · ${sure}` : ""}`;
 }
 
+/** The hero's Why button with filters on, as the design names it. */
+export const UNFILTERED_WHY = "Why (unfiltered)";
+
+/**
+ * Its tooltip: the cause as the explanation names it, then that it opens
+ * the explanation for every session, without the filters: "Without the
+ * filter: Likely cause: Prompt v2.4 · Likely. Opens the explanation for
+ * all sessions. Your filters are not applied there."
+ */
+export function unfilteredTip(ref, units = "sessions") {
+  const cause = causeTip(ref);
+  const many = isText(units) ? units.trim().toLowerCase() : "sessions";
+  return [
+    cause ? `Without the filter: ${cause}.` : "",
+    `Opens the explanation for all ${many}. Your filters are not applied there.`,
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
 /**
  * The page a change lives on, past Prompts, as a chip's "Open in …": an
  * eval's in Evals, a new kind of request's topic in Topics (the traffic

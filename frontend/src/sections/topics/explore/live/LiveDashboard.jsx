@@ -38,6 +38,7 @@ import {
   formatPercent,
   formatWhen,
 } from "src/sections/projects/Insights/insightsFormat";
+import { describeFilter } from "src/sections/projects/Insights/insightsScope";
 import { useWhyInTopics } from "../../why/whyList";
 import ChangesPill from "../../why/ChangesPill";
 import { useReleaseMarkers, utcDay } from "../../why/releaseMarkers";
@@ -76,6 +77,7 @@ import {
   liveCsv,
   mapGroupings,
   opensSavedWhy,
+  opensUnfilteredWhy,
   lensOptions,
   viewMenu,
   measureMenu,
@@ -1155,17 +1157,26 @@ function ReadyDashboard({
   // A topic's page, or one of its conversations on it.
   const topicPath = (topic, example) =>
     liveTopicPath({ ...scope, basic, cohort }, topic, undefined, example);
-  // Any filter on, dates included, starts a new explanation instead of
-  // opening the saved one; the lead card names its button by the same rule.
+  // With any filter on, dates included, the saved explanation (worked out
+  // on every session) opens as the unfiltered one, as the design's "Why
+  // (unfiltered)" does: the page says the filters are not applied there. A
+  // topic with none saved starts a new one for the filtered sessions; the
+  // lead card names its button by the same rule.
   const narrowed = filters.length > 0;
   const open = (topic, action, example, more) => {
-    if (action === "why" && opensSavedWhy(topic, narrowed)) {
+    if (
+      action === "why" &&
+      (opensSavedWhy(topic, narrowed) || opensUnfilteredWhy(topic, narrowed))
+    ) {
       navigate(
         paths.dashboard.insightsHub.why(projectId, topic.why.explanation_id),
         {
           state: {
             from: "topics",
             subject: { topic: true, name: topic.name, lens: lensId },
+            ...(narrowed
+              ? { filters, filterWords: filters.map(describeFilter) }
+              : {}),
           },
         },
       );
@@ -1542,7 +1553,13 @@ function ReadyDashboard({
               ranked={goalCards}
               measure={model.measure}
               onOpen={(t) => open(t)}
-              onWhy={whyOn && leadMoved ? handoffs.explain : undefined}
+              // Under filters the saved explanation still opens, unfiltered,
+              // though the filtered numbers may not have moved.
+              onWhy={
+                whyOn && (leadMoved || opensUnfilteredWhy(lead, narrowed))
+                  ? handoffs.explain
+                  : undefined
+              }
               onFix={canWrite ? (t) => open(t, "simulate") : undefined}
               onMore={jump}
               filtered={narrowed}

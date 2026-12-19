@@ -208,17 +208,28 @@ describe("Worth your attention on live Topics", () => {
     ).toBeInTheDocument();
   });
 
-  it("starts an explanation when filters are on, even with one saved", () => {
+  it("opens the saved explanation unfiltered when filters are on", async () => {
+    // As the design's hero: "Why (unfiltered)", which says it opens the
+    // explanation worked out on every session.
     const filtered = {
       ...refund,
-      why: { explanation_id: "e1" },
+      why: {
+        explanation_id: "e1",
+        cause: "Prompt v2.4",
+        confidence: "likely",
+      },
       filtered: true,
     };
     renderCards({ ranked: [filtered, cancel, address] });
     expect(screen.queryByRole("button", { name: /^Why it/ })).toBeNull();
     expect(
-      screen.getByRole("button", { name: "Explain this change" }),
-    ).toBeInTheDocument();
+      screen.queryByRole("button", { name: "Explain this change" }),
+    ).toBeNull();
+    const why = screen.getByRole("button", { name: "Why (unfiltered)" });
+    fireEvent.mouseOver(why.closest("span"));
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      /^Without the filter: Likely cause: Prompt v2\.4 · Likely\. Opens the explanation for all /,
+    );
   });
 
   it("reads the page's filters, which a date-only filter turns on", () => {
@@ -229,10 +240,19 @@ describe("Worth your attention on live Topics", () => {
       filtered: true,
     });
     expect(screen.queryByRole("button", { name: /^Why it/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Why (unfiltered)" }));
+    expect(onWhy).toHaveBeenCalledWith(saved);
+  });
+
+  it("starts an explanation for the filtered sessions when none is saved", () => {
+    const { onWhy } = renderCards({
+      ranked: [refund, cancel, address],
+      filtered: true,
+    });
     fireEvent.click(
       screen.getByRole("button", { name: "Explain this change" }),
     );
-    expect(onWhy).toHaveBeenCalledWith(saved);
+    expect(onWhy).toHaveBeenCalledWith(refund);
   });
 
   it("names the page's own unfiltered view over a row's note", () => {

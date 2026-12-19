@@ -22,7 +22,11 @@ import Iconify from "src/components/iconify";
 import { seriesColor } from "src/theme/data-colors";
 import { formatCount } from "src/sections/projects/Insights/insightsFormat";
 import { copyToClipboard } from "src/utils/copyToClipboard";
-import { causeTip } from "src/sections/topics/why/whyEntry";
+import {
+  UNFILTERED_WHY,
+  causeTip,
+  unfilteredTip,
+} from "src/sections/topics/why/whyEntry";
 import { deltaText, highlights, metric, shortDay } from "./exploreModel";
 import OutcomeBar from "./OutcomeBars";
 import {
@@ -31,6 +35,7 @@ import {
   featureRequest,
   newTopicDays,
   opensSavedWhy,
+  opensUnfilteredWhy,
   shownChips,
   smoothPath,
   strongChange,
@@ -1312,15 +1317,19 @@ export default function TopicAttention({
   // The way into why the lead moved. A live card names the move exactly
   // when its click opens the explanation saved for this window: a worse
   // move by its direction ("Why it dropped", "Why it rose"), a better one as
-  // "Why it improved". With the page's filters on (dates included) it
-  // starts one instead. A saved report's card names only a decline, by the
-  // measure's direction.
-  const opensSaved =
-    live && opensSavedWhy(lead, filtered ?? Boolean(lead.filtered));
+  // "Why it improved". With the page's filters on it opens that same
+  // explanation, worked out on every session, as "Why (unfiltered)", as the
+  // design does; with none saved it starts one for the filtered sessions. A
+  // saved report's card names only a decline, by the measure's direction.
+  const narrowed = filtered ?? Boolean(lead.filtered);
+  const opensSaved = live && opensSavedWhy(lead, narrowed);
+  const opensUnfiltered = live && opensUnfilteredWhy(lead, narrowed);
   const whyText = live
     ? opensSaved
       ? leadWhyLabel(lead.measure.delta, measure.higher_is_better)
-      : "Explain this change"
+      : opensUnfiltered
+        ? UNFILTERED_WHY
+        : "Explain this change"
     : declining
       ? measure.higher_is_better
         ? "Why it dropped"
@@ -1512,7 +1521,16 @@ export default function TopicAttention({
             {onWhy && (
               // The cause the saved explanation names, in the button's
               // tooltip, as the design keeps it off the card.
-              <Tooltip title={opensSaved ? causeTip(lead.why) : ""} arrow>
+              <Tooltip
+                title={
+                  opensSaved
+                    ? causeTip(lead.why)
+                    : opensUnfiltered
+                      ? unfilteredTip(lead.why, units.many)
+                      : ""
+                }
+                arrow
+              >
                 <span>
                   <Button
                     size="small"

@@ -18,6 +18,7 @@ import { DetailChart } from "src/sections/topics/explore/TopicDetailSummary";
 import TopicTimeline from "src/sections/topics/explore/TopicTimeline";
 import ChangesPill from "../ChangesPill";
 import {
+  UNFILTERED_WHY,
   causeTip,
   evalChangeRequest,
   evalChangeTip,
@@ -28,6 +29,7 @@ import {
   refOpens,
   releaseCompareRequest,
   seeWhyTip,
+  unfilteredTip,
 } from "../whyEntry";
 
 const theme = createTheme({ palette: palette("light") });
@@ -51,6 +53,16 @@ describe("the cause an entry point names", () => {
     expect(causeTip(SAVED)).toBe("Likely cause: Prompt v2.4 · Likely");
     expect(causeTip({ ...SAVED, confidence: "very_likely" })).toBe(
       "Likely cause: Prompt v2.4 · Very likely",
+    );
+  });
+
+  it("says the unfiltered explanation opens without the filters", () => {
+    expect(UNFILTERED_WHY).toBe("Why (unfiltered)");
+    expect(unfilteredTip(SAVED, "Sessions")).toBe(
+      "Without the filter: Likely cause: Prompt v2.4 · Likely. Opens the explanation for all sessions. Your filters are not applied there.",
+    );
+    expect(unfilteredTip(null, "calls")).toBe(
+      "Opens the explanation for all calls. Your filters are not applied there.",
     );
   });
 
