@@ -137,10 +137,24 @@ _MAX_SAFE_LOG_LABEL_LEN = 80
 _CONTRACT_READ_LOCK_PREFIX = "simulate:agent-contract-read:"
 _CONTRACT_READ_LOCK_TTL_SECONDS = READING_ACTIVITY_TIMEOUT_SECONDS
 _CONTRACT_READ_WAIT_POLL_SECONDS = 2.0
+_RELEASE_LOCK_LUA = (
+    "if redis.call('get', KEYS[1]) == ARGV[1] then "
+    "return redis.call('del', KEYS[1]) else return 0 end"
+)
 
 
 def _contract_read_lock_key(version_id: str) -> str:
     return f"{_CONTRACT_READ_LOCK_PREFIX}{version_id}"
+
+
+def _heartbeat_waiting_contract_read() -> None:
+    try:
+        from temporalio import activity
+
+        if activity.in_activity():
+            activity.heartbeat("waiting_for_agent_contract_read")
+    except Exception:  # noqa: BLE001 - heartbeating is best-effort outside Temporal
+        logger.debug("agent_contract_read_heartbeat_skipped", exc_info=True)
 
 
 def _acquire_contract_read_lease(
@@ -191,6 +205,7 @@ def _acquire_contract_read_lease(
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             return None, False
+        _heartbeat_waiting_contract_read()
         time.sleep(min(_CONTRACT_READ_WAIT_POLL_SECONDS, remaining))
         if still_wanted is not None and not still_wanted():
             return None, True
@@ -203,6 +218,16 @@ def _release_contract_read_lease(version_id: str, owner_token: str | None) -> No
 
     lock_key = _contract_read_lock_key(version_id)
     try:
+        cache_client = getattr(cache, "client", None)
+        get_client = getattr(cache_client, "get_client", None)
+        encode = getattr(cache_client, "encode", None)
+        make_key = getattr(cache, "make_key", None)
+        if callable(get_client) and callable(encode) and callable(make_key):
+            redis_client = get_client(write=True)
+            redis_client.eval(
+                _RELEASE_LOCK_LUA, 1, make_key(lock_key), encode(owner_token)
+            )
+            return
         if cache.get(lock_key) == owner_token:
             cache.delete(lock_key)
     except Exception:  # noqa: BLE001 - lease expires automatically on cache errors

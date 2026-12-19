@@ -526,7 +526,7 @@ def reading_version_id(job_id: str) -> str | None:
 def any_reading_waiting(version_id: str, *, job_id: str) -> bool:
     """True while ``job_id`` or any sibling build in its organization is still
     waiting on an agent reading for ``version_id``."""
-    if reading_version_id(job_id) is not None:
+    if reading_version_id(job_id) == str(version_id):
         return True
     org_id = (
         HostedHarnessJob.no_workspace_objects.filter(id=job_id)

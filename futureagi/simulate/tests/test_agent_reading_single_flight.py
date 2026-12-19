@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
+import ast
 import importlib
 import importlib.util
 import sys
 import threading
 import types
+from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 
 @dataclass
@@ -92,6 +94,9 @@ def _load_tasks_module():
         _pkg(pkg_name)
 
     class _NoopLogger:
+        def debug(self, *_a: Any, **_kw: Any) -> None:
+            pass
+
         def info(self, *_a: Any, **_kw: Any) -> None:
             pass
 
@@ -355,3 +360,216 @@ def test_stopping_leader_build_does_not_stop_reading_while_sibling_waits() -> No
 
     assert outcome.status == "stored"
     assert observed_still_wanted == [True]
+
+
+def _load_any_reading_waiting(
+    *,
+    reading_version_id_fn: Any,
+    readings_of_fn: Any,
+    job_model: Any,
+) -> Any:
+    """Load real harness_design_review.any_reading_waiting (via import or AST)."""
+    try:
+        from django.conf import settings
+
+        if settings.configured:
+            mod = importlib.import_module("simulate.services.harness_design_review")
+            return mod, mod.any_reading_waiting
+    except Exception:
+        pass
+
+    repo_root = Path(__file__).resolve().parents[2]
+    src_path = repo_root / "simulate" / "services" / "harness_design_review.py"
+    tree = ast.parse(src_path.read_text(encoding="utf-8"))
+    target = next(
+        (
+            node
+            for node in ast.walk(tree)
+            if isinstance(node, ast.FunctionDef) and node.name == "any_reading_waiting"
+        ),
+        None,
+    )
+    assert target is not None, (
+        "any_reading_waiting not found in harness_design_review.py"
+    )
+    future_import = ast.ImportFrom(
+        module="__future__", names=[ast.alias(name="annotations")], level=0
+    )
+    module = ast.Module(body=[future_import, target], type_ignores=[])
+    ast.fix_missing_locations(module)
+    ns: dict[str, Any] = {
+        "reading_version_id": reading_version_id_fn,
+        "_readings_of": readings_of_fn,
+        "HostedHarnessJob": job_model,
+    }
+    exec(compile(module, str(src_path), "exec"), ns)  # noqa: S102
+    return None, ns["any_reading_waiting"]
+
+
+def test_any_reading_waiting_covers_self_sibling_mismatch_and_missing_job() -> None:
+    def _make_job_model(org_id: str | None) -> Any:
+        qs = MagicMock()
+        qs.values_list.return_value = qs
+        qs.first.return_value = org_id
+        mgr = MagicMock()
+        mgr.filter.return_value = qs
+        return types.SimpleNamespace(no_workspace_objects=mgr)
+
+    def _make_readings_of(*, exists: bool) -> Any:
+        qs = MagicMock()
+        qs.exists.return_value = exists
+        return MagicMock(return_value=qs)
+
+    def _run_case(
+        version_id: str,
+        job_id: str,
+        *,
+        self_vid: str | None,
+        org_id: str | None,
+        sibling_exists: bool,
+    ) -> tuple[bool, MagicMock]:
+        readings_of = _make_readings_of(exists=sibling_exists)
+        job_model = _make_job_model(org_id)
+        mod, fn = _load_any_reading_waiting(
+            reading_version_id_fn=lambda _jid: self_vid,
+            readings_of_fn=readings_of,
+            job_model=job_model,
+        )
+        if mod is not None:
+            with (
+                patch.object(mod, "reading_version_id", lambda _jid: self_vid),
+                patch.object(mod, "_readings_of", readings_of),
+                patch.object(mod, "HostedHarnessJob", job_model),
+            ):
+                return fn(version_id, job_id=job_id), readings_of
+        return fn(version_id, job_id=job_id), readings_of
+
+    # 1. Own build still waiting on this version -> True without sibling lookup.
+    res, readings_of = _run_case(
+        "ver-1", "job-1", self_vid="ver-1", org_id="org-1", sibling_exists=False
+    )
+    assert res is True
+    readings_of.assert_not_called()
+
+    # 2. Own build stopped, same-org sibling waiting on ver-1 -> True.
+    res, readings_of = _run_case(
+        "ver-1", "job-1", self_vid=None, org_id="org-1", sibling_exists=True
+    )
+    assert res is True
+    readings_of.assert_called_once_with(["ver-1"], {"org-1"})
+
+    # 3. Own build stopped, no same-org sibling waiting -> False.
+    res, readings_of = _run_case(
+        "ver-1", "job-1", self_vid=None, org_id="org-1", sibling_exists=False
+    )
+    assert res is False
+    readings_of.assert_called_once_with(["ver-1"], {"org-1"})
+
+    # 4. Missing job (org_id is None) -> False.
+    res, readings_of = _run_case(
+        "ver-1", "job-missing", self_vid=None, org_id=None, sibling_exists=True
+    )
+    assert res is False
+    readings_of.assert_not_called()
+
+    # 5. Own build retargeted to a different version, no sibling on ver-1 -> False.
+    res, readings_of = _run_case(
+        "ver-1", "job-1", self_vid="ver-other", org_id="org-1", sibling_exists=False
+    )
+    assert res is False
+    readings_of.assert_called_once_with(["ver-1"], {"org-1"})
+
+
+def test_read_agent_for_design_review_wires_sibling_and_self_wait_predicates() -> None:
+    sandbox_mod = _sandbox_module()
+    captured: dict[str, Any] = {}
+
+    def fake_read_contract(version_id: str, **kw: Any):
+        captured["version_id"] = version_id
+        captured["still_wanted"] = kw.get("still_wanted")
+        captured["wait_still_wanted"] = kw.get("wait_still_wanted")
+        return sandbox_mod.ReadOutcome("stored", commit_sha="abc123")
+
+    any_waiting_calls: list[tuple[str, str]] = []
+    reading_vid_calls: list[str] = []
+
+    def fake_reading_version_id(job_id: str) -> str | None:
+        reading_vid_calls.append(job_id)
+        # First call returns "ver-42"; subsequent call simulates build stopped.
+        return "ver-42" if len(reading_vid_calls) == 1 else None
+
+    def fake_any_reading_waiting(version_id: str, *, job_id: str) -> bool:
+        any_waiting_calls.append((version_id, job_id))
+        return True
+
+    fake_review_mod = types.ModuleType("simulate.services.harness_design_review")
+    fake_review_mod.reading_version_id = fake_reading_version_id  # type: ignore[attr-defined]
+    fake_review_mod.any_reading_waiting = fake_any_reading_waiting  # type: ignore[attr-defined]
+    fake_review_mod.open_review_after_reading = lambda *_a, **_kw: "opened"  # type: ignore[attr-defined]
+
+    with (
+        patch.dict(
+            sys.modules,
+            {"simulate.services.harness_design_review": fake_review_mod},
+        ),
+        patch.object(
+            sandbox_mod,
+            "capacity_wait_mode",
+            lambda **_kw: nullcontext(),
+            create=True,
+        ),
+        patch.object(_TASKS, "_read_contract", fake_read_contract),
+    ):
+        result = _TASKS.read_agent_for_design_review("job-42")
+
+    assert result == "opened"
+    assert captured["version_id"] == "ver-42"
+    assert callable(captured["still_wanted"])
+    assert callable(captured["wait_still_wanted"])
+    assert captured["still_wanted"]() is True
+    assert any_waiting_calls == [("ver-42", "job-42")]
+    assert captured["wait_still_wanted"]() is False
+
+
+def test_release_lease_does_not_delete_new_owners_lock_fallback_and_redis_lua() -> None:
+    # 1. Fallback cache backend: stale token must not delete new owner's active lease.
+    fake_cache = _InMemoryCache()
+    lock_key = _TASKS._contract_read_lock_key("ver-stale")
+    fake_cache.add(lock_key, "new-owner")
+    with patch.object(_cache_module(), "cache", fake_cache):
+        _TASKS._release_contract_read_lease("ver-stale", "stale-owner")
+        assert fake_cache.get(lock_key) == "new-owner"
+        _TASKS._release_contract_read_lease("ver-stale", "new-owner")
+        assert fake_cache.get(lock_key) is None
+
+    # 2. Redis backend: uses atomic Lua eval with encoded token and prefixed key.
+    eval_calls: list[tuple[Any, ...]] = []
+
+    class _FakeRedis:
+        def eval(self, script: str, numkeys: int, key: str, value: Any) -> int:
+            eval_calls.append((script, numkeys, key, value))
+            return 1
+
+    class _FakeRedisCacheClient:
+        def get_client(self, *, write: bool = False) -> _FakeRedis:
+            assert write is True
+            return _FakeRedis()
+
+        def encode(self, value: str) -> bytes:
+            return f"enc:{value}".encode()
+
+    class _FakeDjangoRedisCache:
+        client = _FakeRedisCacheClient()
+
+        def make_key(self, key: str) -> str:
+            return f":1:{key}"
+
+    with patch.object(_cache_module(), "cache", _FakeDjangoRedisCache()):
+        _TASKS._release_contract_read_lease("ver-lua", "tok-123")
+
+    assert len(eval_calls) == 1
+    script, numkeys, key, value = eval_calls[0]
+    assert script == _TASKS._RELEASE_LOCK_LUA
+    assert numkeys == 1
+    assert key == f":1:{_TASKS._contract_read_lock_key('ver-lua')}"
+    assert value == b"enc:tok-123"
