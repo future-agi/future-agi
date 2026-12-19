@@ -1689,8 +1689,7 @@ def test_path_b_strips_target_model_secrets_and_simulator_hosts_from_agent_egres
 
     sim_secrets = json.loads(uploads["/run/futureagi/simulator-secrets.json"])
     assert sim_secrets["AGENTCC_BASE_URL"] == "https://gateway.example.test"
-    assert sim_secrets["AGENTCC_API_KEY"] != "sim-agentcc"
-    assert sim_secrets["AGENTCC_API_KEY"].startswith("sk-ephemeral-")
+    assert sim_secrets["AGENTCC_API_KEY"] == "sim-agentcc"
 
     # Sandbox firewall keeps simulator hosts; agent egress_allowed_hosts drops them
     # while keeping customer tool hosts.

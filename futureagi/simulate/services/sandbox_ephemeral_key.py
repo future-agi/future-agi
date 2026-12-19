@@ -81,10 +81,6 @@ def _ephemeral_keys_enabled() -> bool:
 
 
 def _ephemeral_keys_required() -> bool:
-    # Off by default at the helper layer so callers that can switch to a per-run
-    # ``reading_model_credentials`` token handle ``None`` themselves; sandbox launch
-    # callers must never fall back to the shared ``AGENTCC_HARNESS_API_KEY`` and
-    # instead fail closed with HTTP 503 when no per-run credential can be issued.
     return _env_truthy("AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY", default=False)
 
 
@@ -452,12 +448,10 @@ def issue_ephemeral_sandbox_key(
     ``speech_relay`` and ``platform_funded`` are explicit server-side flags; any
     reserved keys in ``extra_metadata`` are stripped.
     Returns ``None`` when the key cannot be created and
-    ``AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY`` is not true (the default);
-    hosted sandbox launch callers must never fall back to the shared
-    ``AGENTCC_HARNESS_API_KEY`` on ``None`` and instead either mint a per-run
-    ``reading_model_credentials`` token or fail closed with HTTP 503. Raises
-    ``HostedHarnessError`` (503) directly when that setting is true and the key
-    cannot be created.
+    ``AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY`` is not true (the default), so the
+    caller keeps the deployment's ``AGENTCC_HARNESS_API_KEY``. Raises
+    ``HostedHarnessError`` (503) when that setting is true and the key cannot
+    be created.
     """
     if not _ephemeral_keys_enabled():
         return None

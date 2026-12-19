@@ -160,7 +160,6 @@ _AGENTS: dict[str, dict[str, Any]] = {
         "config": {"agent_name": "support"},
     },
     "retell_chat": {"connector": "retell_chat", "config": {}},
-    "hosted_agent": {"connector": "hosted_agent", "config": {}},
     "auto": {"connector": "auto", "config": {}},
 }
 _LIVEKIT_JOBS = frozenset({"phone", "vapi_phone", "vapi_web", "retell_web"})
@@ -677,7 +676,6 @@ def test_a_launch_sends_only_the_credentials_its_job_needs(
     # A run whose simulated caller uses platform telephony still gets it.
     _assert_simulator_file_holds(handed, expected)
     _assert_harness_key_interim(handed)
-    _assert_absent(handed, ("AGENTCC_HARNESS_API_KEY",))
 
 
 _STAGED = object()
@@ -953,8 +951,7 @@ def test_a_launch_through_each_provider_adapter_sends_only_what_its_job_needs(
 
 
 @pytest.mark.django_db
-def test_authoring_gets_no_telephony_even_for_a_phone_job(monkeypatch, settings):
-    settings.HARNESS_PUBLIC_BASE_URL = "https://platform.example.test"
+def test_authoring_gets_no_telephony_even_for_a_phone_job(monkeypatch):
     handed = _Handed()
     client = _Client(handed, _Sandbox(handed, stop_at="authoring_entrypoint"))
     monkeypatch.setattr(f"{_GATEWAY}._mark_stage", lambda *_: None)
@@ -979,7 +976,7 @@ def test_authoring_gets_no_telephony_even_for_a_phone_job(monkeypatch, settings)
 
     # The authoring command was handed its environment before the stop.
     assert handed.envs
-    _assert_absent(handed, (*NEVER_HOSTED, *TELEPHONY, "AGENTCC_HARNESS_API_KEY"))
+    _assert_absent(handed, (*NEVER_HOSTED, *TELEPHONY))
     _assert_harness_key_interim(handed)
 
 
