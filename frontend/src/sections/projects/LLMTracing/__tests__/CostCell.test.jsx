@@ -52,7 +52,11 @@ describe("CostCell drops float noise from summed costs", () => {
 // (cost_status / price_known). Three traces for a model with no catalog price:
 // an explicit $0.037, an explicit 0 (known free) and no cost at all.
 describe("CostCell tells unpriced usage from known free usage", () => {
-  const tokens = { prompt_tokens: 100, completion_tokens: 21, total_tokens: 121 };
+  const tokens = {
+    prompt_tokens: 100,
+    completion_tokens: 21,
+    total_tokens: 121,
+  };
   it.each([
     [
       "explicit amount",
@@ -78,7 +82,12 @@ describe("CostCell tells unpriced usage from known free usage", () => {
     render(
       <CostCell
         value={null}
-        data={{ ...tokens, cost: null, cost_status: "unknown", price_known: false }}
+        data={{
+          ...tokens,
+          cost: null,
+          cost_status: "unknown",
+          price_known: false,
+        }}
       />,
     );
     const cell = screen.getByTestId("cost-cell-unknown-price");
@@ -94,7 +103,9 @@ describe("CostCell tells unpriced usage from known free usage", () => {
   });
 
   it("keeps a dash for a missing cost without a price signal", () => {
-    const { container } = render(<CostCell value={null} data={{ ...tokens }} />);
+    const { container } = render(
+      <CostCell value={null} data={{ ...tokens }} />,
+    );
     expect(container.textContent).toBe("-");
   });
 });
