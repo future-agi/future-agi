@@ -44,6 +44,23 @@ RECLAIMED = "reclaimed"
 USAGE_LIMIT_SKIP = "usage_limit"
 
 
+def usage_limit_refusal_message(skipped_reason: str | None) -> str | None:
+    """Extract billing's refusal message from a ``USAGE_LIMIT_SKIP`` reason."""
+    if not skipped_reason:
+        return None
+    prefix = f"{USAGE_LIMIT_SKIP}:"
+    if not skipped_reason.startswith(prefix):
+        return None
+    rest = skipped_reason[len(prefix) :].strip()
+    if not rest:
+        return None
+    if ":" in rest:
+        _, message = rest.split(":", 1)
+        message = message.strip()
+        return message or None
+    return rest
+
+
 def run_entry(entry: EvalLogger, *, feedback_id: str | None = None) -> str:
     """Run the eval for one entry and record its terminal status; returns it.
 
