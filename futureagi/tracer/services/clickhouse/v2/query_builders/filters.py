@@ -481,7 +481,9 @@ class ClickHouseFilterBuilderV2(ClickHouseFilterBuilder):
                 return plain
             # The scope has no item: the stored column is the content, but a
             # compacted row the gate could not see fails rather than match.
-            return trajectory_sql.inline_scope_guard_sql(side, plain)
+            return trajectory_sql.inline_scope_guard_sql(
+                side, plain, project_sql=self._project_scope_predicate()
+            )
         if message:
             from tracer.services.clickhouse.v2.trajectory_hydration import (
                 TrajectoryHydrationUnavailable,
@@ -519,6 +521,29 @@ class ClickHouseFilterBuilderV2(ClickHouseFilterBuilder):
             raise TrajectoryHydrationUnavailable(
                 "logical_system_metric_content_unsupported"
             )
+
+    def _system_metric_content_guard(
+        self, col_id: str, inner: str | None
+    ) -> str | None:
+        """The input/output system-metric comparison in a scope the gate found
+        without items (a compacted scope has refused by then,
+        ``_refuse_system_metric_content_filter``): the dev predicate under the
+        inline-scope guard, as for the column filter, so a compacted row the
+        gate could not see fails rather than match its preview. NOT_READY
+        keeps the dev SQL."""
+        from tracer.services.clickhouse.v2 import trajectory_sql
+
+        if (
+            not inner
+            or trajectory_sql.trajectory_read_state()
+            is trajectory_sql.TrajectoryReadState.NOT_READY
+        ):
+            return inner
+        return trajectory_sql.inline_scope_guard_sql(
+            trajectory_sql.CONTENT_SIDES[col_id],
+            inner,
+            project_sql=self._project_scope_predicate(),
+        )
 
     # Environment and release read the stored column when it holds a value and
     # otherwise the OTEL attributes (ENVIRONMENT_READ_SQL / RELEASE_READ_SQL):

@@ -30,6 +30,7 @@ import { paths } from "src/routes/paths";
 import { isSurfaceShown } from "src/launch/launchSwitch";
 import { omegaDashboardRoutes, omegaSettingsRoutes } from "./omega";
 import DatasetListPageGate from "./DatasetListPageGate";
+import DatasetTabGate from "./DatasetTabGate";
 import InsightsHubGate from "src/sections/insights-hub/InsightsHubGate";
 import InsightsHubLanding from "src/sections/insights-hub/InsightsHubLanding";
 import { HUB_TABS } from "src/sections/insights-hub/insightsHubLinks";
@@ -56,14 +57,32 @@ const Develop = lazyWithRetry(
 const DevelopDetail = lazyWithRetry(
   () => import("src/pages/dashboard/Develop/DevelopDetail"),
 );
+const NativeCompareIndexRedirect = lazyWithRetry(
+  () => import("./NativeCompareIndexRedirect"),
+);
 const ExperimentWrapper = lazyWithRetry(
   () => import("src/pages/dashboard/Develop/ExperimentWrapper"),
+);
+const ExperimentMatrix = lazyWithRetry(
+  () => import("src/pages/dashboard/Develop/ExperimentMatrix"),
+);
+const ExperimentPaths = lazyWithRetry(
+  () => import("src/pages/dashboard/Develop/ExperimentPaths"),
+);
+const DatasetCompare = lazyWithRetry(
+  () => import("src/pages/dashboard/Develop/DatasetCompare"),
+);
+const DatasetReview = lazyWithRetry(
+  () => import("src/pages/dashboard/Develop/DatasetReview"),
 );
 const ExperimentData = lazyWithRetry(
   () => import("src/pages/dashboard/Develop/ExperimentData"),
 );
 const ExperimentSummary = lazyWithRetry(
   () => import("src/pages/dashboard/Develop/ExperimentSummary"),
+);
+const ExperimentTraces = lazyWithRetry(
+  () => import("src/sections/experiment-detail/traces/ExperimentTraces"),
 );
 const TaskCompare = lazyWithRetry(
   () => import("src/pages/dashboard/Develop/TaskCompare"),
@@ -100,9 +119,6 @@ const DeveloperSettingsPage = lazyWithRetry(
 );
 const MCPServerPage = lazyWithRetry(
   () => import("src/pages/dashboard/settings/MCPServer"),
-);
-const FalconAIConnectorsPage = lazyWithRetry(
-  () => import("src/pages/dashboard/settings/FalconAIConnectors"),
 );
 const IntegrationDetailPage = lazyWithRetry(
   () => import("src/sections/settings/integrations/IntegrationDetail"),
@@ -144,6 +160,9 @@ const OrgSettings = lazyWithRetry(
 );
 const SkillsSpendPolicyPage = lazyWithRetry(
   () => import("src/pages/dashboard/skills/SkillsSpendPolicyPage"),
+);
+const SkillsWebhooksPage = lazyWithRetry(
+  () => import("src/pages/dashboard/skills/SkillsWebhooksPage"),
 );
 const SkillsWorkspaceLayout = lazyWithRetry(
   () => import("src/sections/skills/components/SkillsWorkspaceLayout"),
@@ -629,6 +648,17 @@ const MCP_SLUG_TO_HUB = {
   calls: { hub: "calls", sub: "" },
 };
 
+function LegacyConnectorsRedirect() {
+  const { search, hash, state } = useLocation();
+  return (
+    <Navigate
+      to={{ pathname: paths.dashboard.gateway.connectors, search, hash }}
+      state={state}
+      replace
+    />
+  );
+}
+
 function McpUnifiedHubRedirect() {
   const { tab: pathTab } = useParams();
   const { search, hash, state } = useLocation();
@@ -831,6 +861,14 @@ const DashboardRoutes = () => {
   );
 };
 
+function CompareIndexRedirect() {
+  return (
+    <Suspense fallback={<LoadingScreen />}>
+      <NativeCompareIndexRedirect />
+    </Suspense>
+  );
+}
+
 // `whyExplainer`: whether the change explainer routes (the list and one
 // explanation) are registered. The Router passes useWhyExplainerRoute();
 // with it false (the default) their URLs reach the 404, as before the pages
@@ -1032,10 +1070,22 @@ export const dashboardRoutes = (
         </RoleProtection>
       ),
     },
-    // Old address of Connectors (was "Falcon AI Connectors"); keeps saved links working.
+    // Legacy settings connector paths redirect to AI Gateway Connectors.
     {
       path: "falcon-ai-connectors",
-      element: <Navigate to="/dashboard/settings/connectors" replace />,
+      element: (
+        <RoleProtection
+          allowedRoles={[
+            "Owner",
+            "Admin",
+            "Member",
+            "workspace_admin",
+            "workspace_member",
+          ]}
+        >
+          <LegacyConnectorsRedirect />
+        </RoleProtection>
+      ),
     },
     {
       path: "connectors",
@@ -1049,7 +1099,7 @@ export const dashboardRoutes = (
             "workspace_member",
           ]}
         >
-          <FalconAIConnectorsPage />
+          <LegacyConnectorsRedirect />
         </RoleProtection>
       ),
     },
@@ -1577,6 +1627,17 @@ export const dashboardRoutes = (
           path: ":dataset/compare/tasks",
           element: <TaskCompare />,
         },
+        {
+          path: ":dataset/compare",
+          element: <DatasetCompare />,
+          children: [
+            { index: true, element: <CompareIndexRedirect /> },
+            { path: "data", element: null },
+            { path: "matrix", element: null },
+            { path: "paths", element: null },
+            { path: "summary", element: null },
+          ],
+        },
         // Keep the deep-link routes ahead of the dataset wildcard. When the
         // launch surface is off, redirect at the route boundary so the page
         // never mounts and cannot start Leaderboards queries.
@@ -1597,8 +1658,16 @@ export const dashboardRoutes = (
           ),
         },
         {
+          path: ":dataset/review/:queueId",
+          element: <DatasetReview />,
+        },
+        {
           path: ":dataset",
-          element: <DevelopDetail />,
+          element: (
+            <DatasetTabGate>
+              <DevelopDetail />
+            </DatasetTabGate>
+          ),
           children: [
             {
               path: "preview/:id",
@@ -1619,8 +1688,20 @@ export const dashboardRoutes = (
               element: <ExperimentData />,
             },
             {
+              path: "matrix",
+              element: <ExperimentMatrix />,
+            },
+            {
+              path: "paths",
+              element: <ExperimentPaths />,
+            },
+            {
               path: "summary",
               element: <ExperimentSummary />,
+            },
+            {
+              path: "traces",
+              element: <ExperimentTraces />,
             },
           ],
         },
@@ -1687,6 +1768,7 @@ export const dashboardRoutes = (
         { path: "reviews", element: <SkillsReviewsPage /> },
         { path: "archived", element: <ArchivedSkillsPage /> },
         { path: "allowance", element: <SkillsSpendPolicyPage /> },
+        { path: "webhooks", element: <SkillsWebhooksPage /> },
         { path: ":skillId", element: <SkillDetailPage /> },
         { path: ":skillId/edit", element: <SkillEditorPage /> },
         { path: ":skillId/compare", element: <SkillComparePage /> },

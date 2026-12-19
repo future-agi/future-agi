@@ -163,6 +163,7 @@ describe("Scaling & Concurrency + Observe Tracing model", () => {
     expect(req.json.scale).toEqual({ min: 1, max: 10 });
     expect(req.json.scaling).toBeUndefined();
     expect(req.json.tracing).toBeUndefined();
+    expect(req.json.observe).toEqual({ enabled: true, captureContent: true });
     expect(req.json.env).toEqual({
       FI_TRACING_ENABLED: "true",
       FI_SAMPLE_RATE: "0.01",

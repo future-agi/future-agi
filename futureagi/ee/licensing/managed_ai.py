@@ -10,6 +10,7 @@ from ee.licensing.activation_client import (
     call_managed_service,
     dispatch_managed_request,
     dispatch_managed_stream,
+    join_gateway_path,
     stream_managed_service,
 )
 
@@ -76,7 +77,7 @@ def _cloud_chat_completion(
         )
 
     return dispatch_managed_request(
-        url=base_url.rstrip("/") + path,
+        url=join_gateway_path(base_url, path),
         api_key=api_key,
         json_body=payload,
         timeout=timeout,
@@ -143,7 +144,7 @@ async def stream_chat_completion(
 
     async with aclosing(
         dispatch_managed_stream(
-            url=base_url.rstrip("/") + "/v1/chat/completions",
+            url=join_gateway_path(base_url, "/v1/chat/completions"),
             api_key=api_key,
             json_body=payload,
             timeout=MANAGED_STREAM_TIMEOUT_SECONDS,

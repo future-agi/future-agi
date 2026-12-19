@@ -6,6 +6,8 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
+from django.core.signals import request_finished
+from django.db import close_old_connections
 from django.http import HttpResponse, StreamingHttpResponse
 
 from mcp_server.api_executor import (
@@ -15,6 +17,19 @@ from mcp_server.api_executor import (
     _refuse_streaming_response,
 )
 from mcp_server.generated_registry import GeneratedTool
+
+
+@pytest.fixture(autouse=True)
+def _isolate_request_finished_db_signal():
+    # StreamingHttpResponse.close() emits Django's request_finished signal,
+    # which runs django.db.close_old_connections(). When an earlier django_db
+    # test on the same pytest worker leaves a DB connection open, checking
+    # autocommit trips pytest-django's active DB blocker in these unit tests.
+    request_finished.disconnect(close_old_connections)
+    try:
+        yield
+    finally:
+        request_finished.connect(close_old_connections)
 
 
 def _dummy_tool() -> GeneratedTool:

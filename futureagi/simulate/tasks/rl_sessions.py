@@ -6,6 +6,7 @@ from tfc.temporal.drop_in import temporal_activity
 
 __all__ = [
     "boot_rl_session",
+    "delete_rl_session_sandbox",
     "discover_rl_tools",
     "fetch_rl_episode_log",
     "settle_rl_episode_usage",
@@ -99,5 +100,18 @@ def fetch_rl_episode_log(session_id: str) -> bool:
     close_old_connections()
     try:
         return fetch_episode_log(session_id)
+    finally:
+        close_old_connections()
+
+
+# No retry: the periodic sweep picks up any sandbox delete that could not finish here.
+@temporal_activity(time_limit=150, max_retries=0, queue="default")
+def delete_rl_session_sandbox(session_id: str) -> bool:
+    """Delete a closed RL session's sandbox promptly to free organization capacity."""
+    from simulate.services.rl_sessions import delete_session_sandbox
+
+    close_old_connections()
+    try:
+        return delete_session_sandbox(session_id)
     finally:
         close_old_connections()

@@ -192,6 +192,13 @@ MUTATION_ALLOWLIST = {
         {_DELETE_FROM: 1},
         "PostgreSQL: DELETE ... USING on the eval answer table",
     ),
+    "futureagi/model_hub/migrations/0144_datasets_experiments_v2_triggers.py": (
+        {_DELETE_FROM: 1},
+        "Owner: Datasets/Model Hub (migration review signed off in PR #12971 "
+        "discussion_r4976312478). PostgreSQL: mh_row_activity_purge AFTER DELETE "
+        "trigger purges orphan model_hub_rowactivity rows for hard-deleted "
+        "model_hub_row records",
+    ),
     # Not ClickHouse: Snowflake staging/target table replacement in export sink.
     "futureagi/tracer/services/export_destination.py": (
         {_DELETE_FROM: 1, _DROP_TABLE: 2},

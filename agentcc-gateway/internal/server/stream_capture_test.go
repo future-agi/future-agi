@@ -215,3 +215,21 @@ func TestStreamCaptureToolArgumentsSurviveInterruptedStreams(t *testing.T) {
 		})
 	}
 }
+
+func TestStreamCapturePreservesNativeFinishReason(t *testing.T) {
+	capture := newStreamCapture(true)
+	finish := "stop"
+	native := "OTHER"
+	capture.observe(models.StreamChunk{
+		Choices: []models.StreamChoice{{
+			Index:              0,
+			FinishReason:       &finish,
+			NativeFinishReason: &native,
+		}},
+	})
+	resp := &models.ChatCompletionResponse{}
+	capture.applyTo(resp)
+	if len(resp.Choices) != 1 || resp.Choices[0].FinishReason != finish || resp.Choices[0].NativeFinishReason != native {
+		t.Fatalf("choices = %+v, want finish=%q native=%q", resp.Choices, finish, native)
+	}
+}

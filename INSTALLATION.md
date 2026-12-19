@@ -257,7 +257,7 @@ literal placeholder `CHANGEME-set-by-bin-install`).
 | Requirement           | Standalone                               | Distributed               | Notes                                                                                                          |
 | --------------------- | ---------------------------------------- | ------------------------- | -------------------------------------------------------------------------------------------------------------- |
 | Docker Engine         | 24.0+                                    | 24.0+                     | Docker Desktop, Colima or OrbStack on macOS and Windows, or Docker Engine on Linux                             |
-| Docker Compose        | v2.24+                                   | v2.24+                    | `docker compose version` should print v2.x or later. `./bin/update` does not run on v2.25.0                    |
+| Docker Compose        | v2.24+ (except v2.24.1)                  | v2.24+ (except v2.24.1)   | `docker compose version` should print v2.x or later. v2.24.1 rejects the production overlay, and `./bin/update` does not run on v2.25.0 |
 | CPU                   | 2 vCPU                                   | 4+ vCPU                   |                                                                                                                |
 | Docker memory         | 4 GB (3 GB minimum); idles at about 1 GB | 12–16 GB (6 GB minimum)   | The Docker VM's memory, not the host's. `bin/install` measures it                                              |
 | Disk                  | 10 GB free                               | 20 GB free                | Images plus data; data grows from there                                                                        |
@@ -829,9 +829,13 @@ The Omega Console is served to Future AGI at `/omega/console/?embed=1` on the
 UI's origin. Nothing serves that path by default: it answers 404 JSON. To
 serve the Console with a self-hosted install, follow
 [deploy/README.md: Omega gateway](deploy/README.md#omega-gateway---profile-omega-optional)
-and its [Omega Console](deploy/README.md#omega-console) steps (the Compose
-overlay, the Console build from Omega EE, and the check that
-`/omega/console/?embed=1` answers 200).
+and its [Omega Console](deploy/README.md#omega-console) steps (local
+`OMEGA_CONSOLE_STATIC_DIR`, or the opt-in Compose `--profile omega-console-bundle`
+/ Helm `omega.gateway.console.bundleImage.repository` once `omega-console-static`
+is published by Omega EE's `publish-ee-registry` workflow to
+`us-central1-docker.pkg.dev/futureagiprimary/omega-ee/omega-console-static:<version>`
+and pinned by `@sha256:...` digest, and the check that `/omega/console/?embed=1`
+answers 200).
 
 ---
 
@@ -1159,9 +1163,19 @@ Image by image (ports, users, health checks, sizes): [Container images](https://
 
 The one-shot jobs (`postgres-schema-bootstrap`, `clickhouse-native-bootstrap`,
 `clickhouse-cdc-bootstrap`, `metrics-schema-bootstrap`, `peerdb-temporal-init`,
-`peerdb-init` and four for the catalog) set up the schema, the mirrors and the
-catalog, then exit. `metrics-schema-bootstrap` changes nothing unless
-`METRICS_ENABLED=1` is set in `.env`.
+`peerdb-init`, `post-rollout-reconcile` and four for the catalog) set up the
+schema, the mirrors and the catalog, then exit. `metrics-schema-bootstrap`
+changes nothing unless `METRICS_ENABLED=1` is set in `.env`.
+
+`post-rollout-reconcile` runs after the backend, the workers and fi-collector
+have started. It encrypts at rest credentials that earlier releases stored in
+plaintext (API key secrets, monitor delivery URLs, and Model Hub provider
+credentials with `FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET=true`). The UI starts
+once it has finished, and on a fresh install or a restart it finds nothing to
+do. If fi-collector is built from the checkout, start the stack with
+`docker compose up -d --build` (as `./bin/install` does) so that it runs this
+release too; if a fi-collector runs outside this Compose project, update it to
+this release before `docker compose up`.
 
 ---
 
@@ -1688,12 +1702,47 @@ it off. If you change no setting, the upgrade does the following:
   `--phase native --apply`. See "Upgrading an existing install: the trajectory
   store columns" in
   [`deploy/README.md`](deploy/README.md#upgrading-an-existing-install-the-trajectory-store-columns).
-- **Your own ClickHouse.** With an external ClickHouse, the user the bootstrap
-  connects as needs CREATE on the database and ALTER on `spans` (at least
-  `CREATE TABLE` and `ALTER ADD COLUMN`), for example
-  `GRANT CREATE TABLE ON <database>.* TO <user>` and
-  `GRANT ALTER ADD COLUMN ON <database>.spans TO <user>`. Without them the
-  bootstrap stops with an error and the new release does not start.
+- **Your own ClickHouse.** With an external ClickHouse, the bootstrap
+  connects as the application's ClickHouse user (`CH_USERNAME`). That user
+  keeps the read and write access it already has on the database: the
+  application uses it, and the bootstrap's other steps, such as change data
+  capture, create, read and write their own tables with it. The native
+  schema step also needs the privileges below. It reads the storage policy,
+  the database's table and column metadata and `spans`, then creates the new
+  tables and adds the six columns to `spans`.
+
+  ```sql
+  GRANT SELECT ON system.storage_policies TO <user>;
+  GRANT SHOW COLUMNS ON <database>.* TO <user>;
+  GRANT SELECT ON <database>.spans TO <user>;
+  GRANT CREATE TABLE ON <database>.* TO <user>;
+  GRANT ALTER ADD COLUMN ON <database>.spans TO <user>;
+  -- With CH_PASSWORD set, the trace, end-user and session dictionaries
+  -- read their source tables as this user:
+  GRANT SELECT ON <database>.traces TO <user>;
+  GRANT SELECT ON <database>.end_users TO <user>;
+  GRANT SELECT ON <database>.trace_sessions TO <user>;
+  ```
+
+  `system.tables`, `system.columns` and `system.settings` need no grant:
+  every ClickHouse user can read them, and `SHOW COLUMNS` (which includes
+  `SHOW TABLES`) decides which of this database's tables and columns they
+  list.
+
+  With `CH_PASSWORD` set, each dictionary keeps the user and password it was
+  created with. When `CH_USERNAME` or `CH_PASSWORD` differs from those (a
+  new user, a changed password, or a password set for the first time), the
+  bootstrap re-creates the dictionaries with `CREATE OR REPLACE DICTIONARY`.
+  ClickHouse builds each one under a temporary name, swaps it in and drops
+  the old one, so for that run the user also needs:
+
+  ```sql
+  GRANT CREATE DICTIONARY, DROP DICTIONARY, DROP TABLE, SELECT, INSERT ON <database>.* TO <user>;
+  ```
+
+  Keeping the same user and password through the upgrade avoids this. When
+  the native schema step cannot read or change what it needs, the bootstrap
+  stops with an error and the new release does not start.
 - **Nothing uses the store.** Readers stay off while
   `FI_TRAJECTORY_STORE_READ_ENABLED` is unset; leave it unset (on Helm, leave
   `backend.trajectoryStore.readMode` empty, its default; remove a

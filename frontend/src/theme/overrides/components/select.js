@@ -19,7 +19,7 @@ export function select(theme) {
             // Outlined labels sit above the field (textfield.js), so this
             // notch padding would only nudge them sideways on focus.
             "&.MuiInputLabel-shrink.Mui-focused:not(.MuiInputLabel-outlined)": {
-              backgroundColor: theme.palette.background.paper,
+              backgroundColor: "transparent",
               padding: "0 5px",
               borderColor:
                 theme.palette.mode === "light"

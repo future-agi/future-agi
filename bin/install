@@ -1287,6 +1287,15 @@ if (( ${#pull_services[@]} > 0 )); then
   fi
 fi
 
+# Enforce gateway-first upgrade order before pulling or starting a distributed stack.
+if (( DISTRIBUTED == 1 )); then
+  effective_backend_ver=$(compose_env_value FUTURE_AGI_VERSION "")
+  effective_gateway_ver=$(compose_env_value AGENTCC_GATEWAY_VERSION "")
+  if ! gw_order_err=$(check_gateway_version_order "$effective_backend_ver" "$effective_gateway_ver" 2>&1); then
+    die "$gw_order_err"
+  fi
+fi
+
 if [[ "$(env_value FUTURE_AGI_VERSION "")" == local ]] && (( FROM_SOURCE == 0 )); then
   say "  ${DIM}FUTURE_AGI_VERSION=local: using the images last built by --from-source${RESET}"
 fi
@@ -1602,6 +1611,7 @@ save_readiness_diagnostics() {
     $DC logs --tail 80 property-catalog-kafka property-catalog-kafka-volume-init \
       property-catalog-runtime-volume-init property-catalog-topic-init \
       property-catalog-clickhouse-bootstrap metrics-schema-bootstrap \
+      post-rollout-reconcile \
       fi-collector fi-property-catalog-consumer \
       backend \
       >&3 2>&1 || true

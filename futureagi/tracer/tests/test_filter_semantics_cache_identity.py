@@ -66,7 +66,7 @@ def test_old_results_are_unreachable_without_resetting_scope_admission(monkeypat
     identity = {"project_id": "p", "metric_id": "latency"}
     current_key = snapshots.snapshot_cache_key("observe-system-graph", identity)
     admission_key = snapshots._scope_admission_key(identity)
-    assert current_key.startswith("exact-aggregation:v5:")
+    assert current_key.startswith("exact-aggregation:v6:")
     with monkeypatch.context() as old:
         old.setattr(snapshots, "_CACHE_VERSION", 4)
         legacy_key = snapshots.snapshot_cache_key("observe-system-graph", identity)
@@ -88,6 +88,36 @@ def test_old_results_are_unreachable_without_resetting_scope_admission(monkeypat
     assert stored == {legacy_key: old_payload}
     stored[current_key] = old_payload
     assert snapshots.read_exact_snapshot("observe-system-graph", identity) is None
+
+
+def test_version_five_snapshots_are_not_served(monkeypatch):
+    # A dashboard snapshot cached for a skill file-read evidence key (series
+    # labels holding stored evidence values) was written under version 5.
+    assert snapshots._CACHE_VERSION == 6
+    identity = {"project_id": "p", "metric_id": "latency"}
+    current_key = snapshots.snapshot_cache_key("dashboard-query", identity)
+    with monkeypatch.context() as old:
+        old.setattr(snapshots, "_CACHE_VERSION", 5)
+        v5_key = snapshots.snapshot_cache_key("dashboard-query", identity)
+    assert v5_key.startswith("exact-aggregation:v5:")
+    assert current_key != v5_key
+    v5_payload = {
+        "v": 5,
+        "completed_at": "2026-12-01T00:00:00Z",
+        "payload": {"data": ["evidence-label"]},
+    }
+    stored = {v5_key: v5_payload}
+
+    class FakeCache:
+        def get(self, key):
+            return stored.get(key)
+
+    monkeypatch.setattr(snapshots, "cache", FakeCache())
+    # Under the version 5 key it is unreachable; written under the current key
+    # the stored version is rejected by the reader.
+    assert snapshots.read_exact_snapshot("dashboard-query", identity) is None
+    stored[current_key] = v5_payload
+    assert snapshots.read_exact_snapshot("dashboard-query", identity) is None
 
 
 @pytest.mark.parametrize("resource", ["traces", "sessions", "users", "spans"])

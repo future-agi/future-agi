@@ -31,10 +31,12 @@ const EMPTY_TEXT = {
 
 /** Renders the session or trace ID on every preview row (full ID in tooltip). */
 const ItemLabel = ({ item }) => {
-  const rawTraceId = item.source?.trace_id ?? item.cells?.trace_id ?? null;
+  const rawTraceId =
+    item.source?.trace_id ?? item.trace_id ?? item.cells?.trace_id ?? null;
   const rawSessionId =
     item.source?.session_id ??
     item.source?.session_name ??
+    item.session_id ??
     item.cells?.session_id ??
     null;
   const traceId = rawTraceId ? String(rawTraceId) : null;
@@ -215,10 +217,10 @@ const ItemCard = ({
               label={checked ? "Adding again" : "Duplicate"}
               data-testid="add-data-dup-chip"
               sx={{
-                                typography: "s3",
+                typography: "s3",
                 bgcolor: "action.hover",
                 color: "text.secondary",
-                                "& .MuiChip-label": { px: 0.75 },
+                "& .MuiChip-label": { px: 0.75 },
               }}
             />
           </CustomTooltip>
@@ -243,7 +245,7 @@ const ItemCard = ({
             size="small"
             label="Edited"
             sx={{
-                            typography: "s3",
+              typography: "s3",
               bgcolor: alpha(theme.palette.warning.main, 0.12),
               color: dark ? "warning.light" : "warning.dark",
               "& .MuiChip-label": { px: 0.75 },
@@ -422,7 +424,7 @@ const PreviewPane = ({
                     px: 0.25,
                     py: 0,
                     typography: "s2",
-                                        color: filter === p.key ? "primary.main" : "text.primary",
+                    color: filter === p.key ? "primary.main" : "text.primary",
                     textDecoration: filter === p.key ? "underline" : "none",
                   }}
                 >

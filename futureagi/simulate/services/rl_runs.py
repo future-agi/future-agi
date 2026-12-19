@@ -419,6 +419,8 @@ def start_run(
                 suite_version_id=lock.suite_version_id,
             ),
             extra_metadata=extra_metadata,
+            max_credits=body.get("max_credits"),
+            apply_policy=True,
         )
     except Exception:
         _forget_policy_key(environment.organization_id, secret.name)
@@ -500,7 +502,8 @@ def run_view(run: HostedHarnessJob) -> dict[str, Any]:
         "task_specs": list(metadata.get("selected_scenario_keys") or []),
         "trials": int(metadata.get("trials") or 1),
         "parallelism": int(runtime.get("parallelism") or 1),
-        "episodes": len(metadata.get("execution_manifest") or []),
+        "episodes": len(metadata.get("execution_manifest") or [])
+        or int(run.scenario_count or 0),
         "policy": policy_view,
         "state": run.state,
         "training_run": metadata.get("training_run"),
@@ -828,7 +831,7 @@ def _transcript(
     chat_qs = (
         call.chat_messages.all()
         if "chat_messages" in prefetched
-        else call.chat_messages.order_by("created_at", "id")
+        else call.chat_messages.order_by(*ChatMessageModel.TRANSCRIPT_ORDER)
     )
     for row in chat_qs:
         saw_tool_calls = False
@@ -931,12 +934,21 @@ def _episodes_slice(
             _msg_num=Window(
                 expression=RowNumber(),
                 partition_by=[F("call_execution_id")],
-                order_by=[F("created_at").asc(), F("id").asc()],
+                order_by=[
+                    F(field).asc() for field in ChatMessageModel.TRANSCRIPT_ORDER
+                ],
             )
         )
         .filter(_msg_num__lte=row_cap)
-        .order_by("created_at", "id")
-        .only("call_execution_id", "role", "content", "tool_calls", "created_at")
+        .order_by(*ChatMessageModel.TRANSCRIPT_ORDER)
+        .only(
+            "call_execution_id",
+            "role",
+            "content",
+            "tool_calls",
+            "created_at",
+            "receipt_ordinal",
+        )
     )
     page = executions.prefetch_related(
         Prefetch("call_execution__transcripts", queryset=bounded_transcripts),
@@ -1175,7 +1187,9 @@ def fail_fast_if_policy_not_routed(
     )
     if not relevant_count:
         return None
-    total_episodes = len(metadata.get("execution_manifest") or [])
+    total_episodes = len(metadata.get("execution_manifest") or []) or int(
+        run.scenario_count or 0
+    )
     threshold = 1 if (has_explicit_bypass or total_episodes <= 1) else 2
     if relevant_count < threshold:
         return None
