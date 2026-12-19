@@ -5269,6 +5269,70 @@ export function canMarkExpected(result, worse) {
   return result?.family === "measurement" || worse === false;
 }
 
+// The metrics a change's same-days check reads from the project's traces.
+const CHECKABLE_METRICS = ["system_metric", "eval_metric"];
+
+/**
+ * The body of POST /tracer/why/compare/ that runs the same-days check for
+ * one change the run did not settle ("Check it"): a prompt version or a
+ * model, on a trace metric of the whole project, over the days the run
+ * compares a change on (from 3 days before it landed to a week after the
+ * start, inside the window). Null for anything else: a topic's measure, a
+ * filtered scope, another lane, or no start.
+ */
+export function checkItRequest(explanation, event) {
+  const metric = explanation?.request?.metric ?? explanation?.metric;
+  const projectId = explanation?.project_id;
+  if (projectId === undefined || projectId === null || projectId === "") {
+    return null;
+  }
+  if (!CHECKABLE_METRICS.includes(metric?.type) || !isText(metric?.id)) {
+    return null;
+  }
+  if (listOf(explanation?.request?.scope?.filters).length) return null;
+  const ref = event?.ref;
+  if (!SPLIT_LANES.includes(event?.kind) || !isText(ref ? String(ref) : "")) {
+    return null;
+  }
+  const start = timeOf(explanation?.request?.window?.start);
+  const end = timeOf(explanation?.request?.window?.end);
+  const at = timeOf(event.at);
+  const result = explanation?.result;
+  const onset = changeOf(result) ? timeOf(result.change.onset.t) : null;
+  if ([start, end, at, onset].some((t) => t === null)) return null;
+  const from = Math.max(start, at - FIT_BEFORE_MS);
+  const to = Math.min(end, onset + COMPARE_AFTER_MS);
+  if (to <= from) return null;
+  return {
+    project_id: String(projectId),
+    metric: { type: metric.type, id: metric.id },
+    start: toIso(from),
+    end: toIso(to),
+    candidate: { kind: event.kind, value: String(ref) },
+  };
+}
+
+/** Runs one change's same-days check; its comparison, or null. */
+export async function checkSameDays(body) {
+  const response = await axios.post(apiPath("/tracer/why/compare/"), body);
+  return response?.data?.result ?? null;
+}
+
+/**
+ * A same-days check's answer in words: "With it 55% vs without 91%, same
+ * days, 1,200 vs 310 traces." The groups' values in the explanation's unit.
+ */
+export function checkItText(found, unit = "") {
+  const got = found?.with;
+  const other = found?.without;
+  if (!isNumber(got?.value) || !isNumber(other?.value)) {
+    return "No day had traces with and without it.";
+  }
+  const [withoutText, withText] = formatPair(other.value, got.value, unit);
+  const count = (n) => (isNumber(n) ? n.toLocaleString("en-US") : "–");
+  return `With it ${withText} vs without ${withoutText}, same days, ${count(got.n)} vs ${count(other.n)} traces.`;
+}
+
 /**
  * What marking an explanation's change as expected does for its number:
  * `{ everyChart, alerts }`. A topic's measure draws the break on every

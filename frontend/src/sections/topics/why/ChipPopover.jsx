@@ -1,6 +1,8 @@
-import React, { useId } from "react";
+import React, { useEffect, useId, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import { Link as RouterLink } from "react-router-dom";
+import { enqueueSnackbar } from "src/components/snackbar";
+import { actionErrorMessage } from "src/sections/projects/requestErrors";
 import {
   Box,
   Button,
@@ -22,6 +24,9 @@ import {
   LANE_ICON,
   STATE,
   STATE_WORD,
+  checkItRequest,
+  checkItText,
+  checkSameDays,
   comparisonFor,
   compactNames,
   eventById,
@@ -472,6 +477,89 @@ BalanceNote.propTypes = {
 };
 
 const CHECK_IT_TIP = "A same-day check from here is not available yet.";
+const CHECK_IT_RUN_TIP =
+  "Compares traces with this change and without it on the same days.";
+
+// "Check it" on a change nobody settled: its same-days check, run now for a
+// prompt version or a model on a trace metric of the whole project, its
+// answer shown here and in a toast. Elsewhere (a topic's measure, a filtered
+// scope, another lane) it stays disabled and says why.
+function CheckIt({ explanation, event }) {
+  const body = checkItRequest(explanation, event);
+  const [state, setState] = useState({ busy: false, text: "" });
+  // False once the popover has closed.
+  const mountedRef = useRef(false);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+  if (!body) {
+    return (
+      <Box>
+        {/* Focusable, so the reason shows from the keyboard too. */}
+        <Tooltip title={CHECK_IT_TIP} arrow>
+          <span tabIndex={0} data-testid="why-check-it">
+            <Button size="small" variant="outlined" disabled>
+              Check it
+            </Button>
+          </span>
+        </Tooltip>
+      </Box>
+    );
+  }
+  const run = async () => {
+    setState({ busy: true, text: "" });
+    try {
+      const found = await checkSameDays(body);
+      if (!mountedRef.current) return;
+      const text = checkItText(found, unitOf(explanation?.result));
+      setState({ busy: false, text });
+      enqueueSnackbar(`Same-day check done. ${text}`, { variant: "success" });
+    } catch (err) {
+      if (!mountedRef.current) return;
+      setState({ busy: false, text: "" });
+      enqueueSnackbar(
+        actionErrorMessage(err, {
+          fallback: "Couldn't run the same-day check.",
+        }),
+        { variant: "error" },
+      );
+    }
+  };
+  return (
+    <Stack gap={0.5} alignItems="flex-start" data-testid="why-check-it">
+      <Tooltip title={CHECK_IT_RUN_TIP} arrow>
+        <span>
+          <Button
+            size="small"
+            variant="outlined"
+            disabled={state.busy}
+            onClick={run}
+          >
+            Check it
+          </Button>
+        </span>
+      </Tooltip>
+      {state.text && (
+        <Typography
+          variant="s3"
+          sx={{ color: "text.secondary" }}
+          data-testid="why-check-it-result"
+        >
+          {state.text}
+        </Typography>
+      )}
+    </Stack>
+  );
+}
+
+CheckIt.propTypes = {
+  explanation: PropTypes.object,
+  /** The change the chip stands for, as the snapshot saved it. */
+  event: PropTypes.object,
+};
 
 const linkSx = { typography: "s1", alignSelf: "flex-start" };
 
@@ -764,16 +852,7 @@ export default function ChipPopover({
             </Button>
           )}
           {source.state === STATE.NOT_TESTED && (
-            <Box>
-              {/* Focusable, so the reason shows from the keyboard too. */}
-              <Tooltip title={CHECK_IT_TIP} arrow>
-                <span tabIndex={0} data-testid="why-check-it">
-                  <Button size="small" variant="outlined" disabled>
-                    Check it
-                  </Button>
-                </span>
-              </Tooltip>
-            </Box>
+            <CheckIt explanation={explanation} event={event} />
           )}
         </Stack>
       )}
