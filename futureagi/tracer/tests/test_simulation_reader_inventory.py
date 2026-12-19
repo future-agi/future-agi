@@ -1171,6 +1171,27 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
                 "that it no longer seeds, to write them again deleted"
             ),
         ),
+        "_bury_sql": filed(
+            NOT_A_USER_READ,
+            why=(
+                "the Insights demo seed: the INSERT ... SELECT template that writes "
+                "the live rows of a project it created again deleted, in ClickHouse"
+            ),
+        ),
+        "_bury_windows": filed(
+            NOT_A_USER_READ,
+            why=(
+                "the Insights demo seed: counts the live rows of a project it "
+                "created per ten minutes, to bury them in small windows"
+            ),
+        ),
+        "bury_project": filed(
+            NOT_A_USER_READ,
+            why=(
+                "the Insights demo seed: counts the live spans of a project it "
+                "created, then buries its spans, sessions and end users"
+            ),
+        ),
     },
     "tracer.management.commands.backfill_eval_score": {
         "_AFFECTED_COUNT": filed(
