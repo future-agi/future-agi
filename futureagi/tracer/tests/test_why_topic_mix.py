@@ -98,7 +98,7 @@ def change(delta=-10.0, before=70.0):
 
 
 def every_lane():
-    return lanes.source_states({lane: "from fixtures" for lane in lanes.LANES})
+    return lanes.source_states(dict.fromkeys(lanes.LANES, "from fixtures"))
 
 
 def new_request(at=ONSET - timedelta(hours=2), topic=CANCEL):

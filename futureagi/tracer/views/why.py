@@ -2081,6 +2081,17 @@ def _marker(marker: ChangeMarker) -> dict:
     }
 
 
+def _recheck_saved(project, at) -> None:
+    """Reads the recorded lanes of the project's saved explanations whose
+    window holds ``at`` again, so they show a change recorded or removed
+    there (``explanations.recheck_recorded``). A read that fails never fails
+    the request: the change is recorded either way."""
+    try:
+        explanations.recheck_recorded(project, at)
+    except Exception:  # noqa: BLE001 - the marker stands without the recheck
+        logger.exception("why_marker_recheck_failed", project_id=str(project.id))
+
+
 # Not read-only: recording a release writes, so Viewers get the workspace
 # write check's 403 on POST.
 class WhyMarkersView(InsightsLicenseRequired, APIView):
@@ -2140,6 +2151,7 @@ class WhyMarkersView(InsightsLicenseRequired, APIView):
             if found is None:
                 raise
             return self._gm.success_response(_marker(found))
+        _recheck_saved(project, marker.at)
         return self._gm.create_response(_marker(marker))
 
     @why_gated
@@ -2191,9 +2203,12 @@ class WhyMarkerDetailView(InsightsLicenseRequired, APIView):
         marker = ChangeMarker.no_workspace_objects.filter(
             id=marker_id, project__in=project_queryset_for_request(request)
         ).first()
-        if marker is None or _project(request, marker.project_id) is None:
+        project = None if marker is None else _project(request, marker.project_id)
+        if marker is None or project is None:
             return self._gm.not_found("Marker not found")
         marker.delete()
+        if marker.kind != EXPECTED:
+            _recheck_saved(project, marker.at)
         return self._gm.success_response({"id": marker.id})
 
 

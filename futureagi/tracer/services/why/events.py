@@ -38,6 +38,8 @@ NAMED_LANES = ("prompt", "model")
 # A release left on its own that shares its label with another lane's change
 # says which of the two it is.
 RELEASE_WORD = "release"
+# Where a change marked by hand ("Mark a change") was read.
+MARKED = "from marked changes"
 
 
 class NotConnected(Exception):
@@ -113,7 +115,7 @@ def marked_changes(project, start, end, kinds=None):
             f"marked-{marker['id']}",
             marker["at"],
             marker["name"],
-            "from marked changes",
+            MARKED,
             ref="",
             ramp=None,
         )

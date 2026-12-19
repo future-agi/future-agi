@@ -61,7 +61,7 @@ def test_earlier_changes_join_the_events_and_connect_their_lane():
 
 
 def test_a_lane_with_a_change_earlier_in_the_window_reads_its_last_change():
-    claimed = {lane: "from fixtures" for lane in lanes.LANES}
+    claimed = dict.fromkeys(lanes.LANES, "from fixtures")
     result = explain.explain(
         _change(), lanes.source_states(claimed), [_release()], {}, bucket="hour"
     )

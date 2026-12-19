@@ -4834,12 +4834,13 @@ export const MARKER_DEPLOYMENT_KINDS = Object.freeze([
 
 /**
  * The toast once a change is marked: the lane it shows in, as the Checked
- * strip names it, and when it is checked.
+ * strip names it. The saved explanations whose window holds it read their
+ * recorded lanes again when it is added (and removed).
  */
 export function markerAddedMessage(name, kind) {
   const lane = MARKER_DEPLOYMENT_KINDS.includes(kind) ? "agent" : kind;
   const where = LANE_LABEL[lane] ? ` to the ${LANE_LABEL[lane]} lane` : "";
-  return `Marker "${name}" added${where}. Charts show it now, and explanations started from now on check it.`;
+  return `Marker "${name}" added${where}. Explanations re-check it within a minute.`;
 }
 
 /**
