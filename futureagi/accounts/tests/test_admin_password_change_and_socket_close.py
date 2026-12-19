@@ -7,7 +7,7 @@ import asyncio
 import importlib
 import sys
 import types
-from contextlib import nullcontext
+from contextlib import nullcontext, suppress
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -117,7 +117,7 @@ def _make_admin_form_save_harness():
     fake_cache_mod = types.ModuleType("django.core.cache")
     fake_cache_mod.cache = fake_cache  # type: ignore[attr-defined]
 
-    try:
+    with suppress(Exception):
         from django.conf import settings
 
         if settings.configured:
@@ -134,8 +134,6 @@ def _make_admin_form_save_harness():
                 fake_membership_mod,
                 fake_cache_mod,
             )
-    except Exception:
-        pass
 
     form_cls = _compile_class_methods(
         "accounts/admin.py",
