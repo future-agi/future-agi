@@ -843,6 +843,7 @@ export const InviteCreateApiOrgLevel = {
   NUMBER_15: 15,
   NUMBER_8: 8,
   NUMBER_3: 3,
+  NUMBER_2: 2,
   NUMBER_1: 1,
 } as const;
 
@@ -852,6 +853,7 @@ export type WorkspaceAccessInputApiLevel =
 export const WorkspaceAccessInputApiLevel = {
   NUMBER_8: 8,
   NUMBER_3: 3,
+  NUMBER_2: 2,
   NUMBER_1: 1,
 } as const;
 
@@ -918,6 +920,7 @@ export const InviteResendApiOrgLevel = {
   NUMBER_15: 15,
   NUMBER_8: 8,
   NUMBER_3: 3,
+  NUMBER_2: 2,
   NUMBER_1: 1,
 } as const;
 
@@ -1003,6 +1006,7 @@ export const MemberRoleUpdateApiOrgLevel = {
   NUMBER_15: 15,
   NUMBER_8: 8,
   NUMBER_3: 3,
+  NUMBER_2: 2,
   NUMBER_1: 1,
 } as const;
 
@@ -1012,6 +1016,7 @@ export type MemberRoleUpdateApiWsLevel =
 export const MemberRoleUpdateApiWsLevel = {
   NUMBER_8: 8,
   NUMBER_3: 3,
+  NUMBER_2: 2,
   NUMBER_1: 1,
 } as const;
 
@@ -1402,9 +1407,11 @@ export const CreateMemberApiRole = {
   Owner: "Owner",
   Admin: "Admin",
   Member: "Member",
+  Operator: "Operator",
   Viewer: "Viewer",
   workspace_admin: "workspace_admin",
   workspace_member: "workspace_member",
+  workspace_operator: "workspace_operator",
   workspace_viewer: "workspace_viewer",
 } as const;
 
@@ -1576,9 +1583,11 @@ export const UpdateUserApiOrganizationRole = {
   Owner: "Owner",
   Admin: "Admin",
   Member: "Member",
+  Operator: "Operator",
   Viewer: "Viewer",
   workspace_admin: "workspace_admin",
   workspace_member: "workspace_member",
+  workspace_operator: "workspace_operator",
   workspace_viewer: "workspace_viewer",
 } as const;
 
@@ -1724,9 +1733,11 @@ export const UserRoleUpdateApiNewRole = {
   Owner: "Owner",
   Admin: "Admin",
   Member: "Member",
+  Operator: "Operator",
   Viewer: "Viewer",
   workspace_admin: "workspace_admin",
   workspace_member: "workspace_member",
+  workspace_operator: "workspace_operator",
   workspace_viewer: "workspace_viewer",
 } as const;
 
@@ -1911,6 +1922,7 @@ export type WorkspaceMemberRoleUpdateApiWsLevel =
 export const WorkspaceMemberRoleUpdateApiWsLevel = {
   NUMBER_8: 8,
   NUMBER_3: 3,
+  NUMBER_2: 2,
   NUMBER_1: 1,
 } as const;
 
@@ -27040,9 +27052,11 @@ export const DevelopAnnotationsUserApiOrganizationRole = {
   Owner: "Owner",
   Admin: "Admin",
   Member: "Member",
+  Operator: "Operator",
   Viewer: "Viewer",
   workspace_admin: "workspace_admin",
   workspace_member: "workspace_member",
+  workspace_operator: "workspace_operator",
   workspace_viewer: "workspace_viewer",
 } as const;
 
@@ -66189,9 +66203,11 @@ export const UserApiOrganizationRole = {
   Owner: "Owner",
   Admin: "Admin",
   Member: "Member",
+  Operator: "Operator",
   Viewer: "Viewer",
   workspace_admin: "workspace_admin",
   workspace_member: "workspace_member",
+  workspace_operator: "workspace_operator",
   workspace_viewer: "workspace_viewer",
 } as const;
 
@@ -88570,9 +88586,11 @@ export const AccountsUserListListFilterRoleItem = {
   Owner: "Owner",
   Admin: "Admin",
   Member: "Member",
+  Operator: "Operator",
   Viewer: "Viewer",
   workspace_admin: "workspace_admin",
   workspace_member: "workspace_member",
+  workspace_operator: "workspace_operator",
   workspace_viewer: "workspace_viewer",
 } as const;
 

@@ -9,6 +9,10 @@ from model_hub.views.annotation_queues import (
     QueueItemViewSet,
 )
 from model_hub.views.best_of import DatasetBestOfView
+from model_hub.views.composite_jury import (
+    CompositeJuryConfigView,
+    CompositeJuryReportView,
+)
 from model_hub.views.custom_model import (
     CustomAIModelCreateView,
     CustomAIModelDetailsView,
@@ -107,14 +111,9 @@ from model_hub.views.dynamic_columns import (
     PreviewDatasetOperationView,
     RerunOperationView,
 )
-from model_hub.views.eval_group import EvalGroupView
-from model_hub.views.composite_jury import (
-    CompositeJuryConfigView,
-    CompositeJuryReportView,
-)
 from model_hub.views.eval_agreement import EvalAgreementView
+from model_hub.views.eval_group import EvalGroupView
 from model_hub.views.eval_improve import EvalImproveView
-from model_hub.views.eval_version_impact import EvalVersionImpactView
 from model_hub.views.eval_runner import (
     CustomEvalTemplateCreateView,
     DatasetEvalStatsView,
@@ -125,6 +124,7 @@ from model_hub.views.eval_summary_templates import (
     EvalSummaryTemplateDetailView,
     EvalSummaryTemplateListView,
 )
+from model_hub.views.eval_version_impact import EvalVersionImpactView
 from model_hub.views.experiment_ci_summary import (
     ExperimentCICommentView,
     ExperimentCISummaryView,
@@ -269,9 +269,9 @@ from model_hub.views.separate_evals import (
     EvalPlayGroundFeedbackAPIView,
     EvalTemplateBulkDeleteView,
     EvalTemplateCreateV2View,
+    EvalTemplateDetailView,
     EvalTemplateExportView,
     EvalTemplateImportView,
-    EvalTemplateDetailView,
     EvalTemplateListChartsView,
     EvalTemplateListView,
     EvalTemplateVersionCreateView,
