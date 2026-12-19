@@ -23,6 +23,7 @@ describe("askMeasures", () => {
         configId: "c1",
         answer: "No",
         label: "“Did the agent resolve it?” · No",
+        days: null,
       },
       {
         type: "ask_answer",
@@ -31,6 +32,7 @@ describe("askMeasures", () => {
         configId: "c2",
         answer: "Free",
         label: "“Which plan?” · Free",
+        days: null,
       },
     ]);
   });
@@ -48,6 +50,37 @@ describe("askMeasures", () => {
       "“No answers yet” · ",
     );
     expect(askMeasures(null)).toEqual([]);
+  });
+
+  it("asks the answer's share over the days its run read", () => {
+    // A topic's explanation of Dec 3–17 would miss a run whose rows sit on
+    // Dec 12–18: the question is asked over the run's own days.
+    const saved = explanation();
+    const [measure] = askMeasures([
+      {
+        ...run("t9", [item("c9", "Was it resolved?", ["Yes", "No"])]),
+        window: {
+          from: "2026-12-12T00:30:00Z",
+          to: "2026-12-18T23:10:00Z",
+        },
+      },
+    ]);
+    expect(measure.days).toEqual({
+      from: Date.parse("2026-12-12T00:30:00Z"),
+      to: Date.parse("2026-12-18T23:10:00Z"),
+    });
+    expect(askMeasureRequest(saved, measure)).toEqual({
+      project_id: "p1",
+      metric: {
+        type: "ask_answer",
+        task_id: "t9",
+        config_id: "c9",
+        label: "No",
+      },
+      start: "2026-12-12T00:00:00.000Z",
+      end: "2026-12-19T00:00:00.000Z",
+      bucket: "hour",
+    });
   });
 
   it("asks the answer's share over the explanation's own days", () => {

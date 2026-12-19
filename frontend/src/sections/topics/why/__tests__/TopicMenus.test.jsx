@@ -82,8 +82,9 @@ const CATALOG = {
   caption: "Explain another number",
   groups: [
     {
+      // As the server names it; the menu heads it "Measures".
       id: "builtin",
-      label: "Measures",
+      label: "Built in",
       items: [
         { id: "resolution_rate", label: "Task completed" },
         { id: "escalation_rate", label: "Return rate" },
@@ -251,6 +252,7 @@ describe("A topic's toolbar", () => {
       "Eval · Tone",
     ]);
     expect(within(menu).getByText("Measures")).toBeInTheDocument();
+    expect(within(menu).queryByText("Built in")).toBeNull();
     expect(within(menu).getByText("Evals")).toBeInTheDocument();
     expect(within(menu).queryByText("Thumbs-down rate")).toBeNull();
     expect(within(menu).queryByText("Plan tier")).toBeNull();
