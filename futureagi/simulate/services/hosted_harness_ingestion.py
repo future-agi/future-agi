@@ -615,13 +615,18 @@ def _prefetch_receipt_artifact_bytes(
         rerun_start = (
             _rerun_started_at(job_ref, attempt_id_val) if job_ref is not None else None
         )
+        manifest_artifact = None
+        manifest_present = False
         if job_ref is not None and attempt_id_val is not None:
-            manifest_artifact, _ = manifest_tool_trace_artifact(
+            manifest_artifact, manifest_present = manifest_tool_trace_artifact(
                 job_ref, scenario_key, attempt_id=attempt_id_val
             )
             if manifest_artifact is not None and manifest_artifact.object_key:
                 rows.append((manifest_artifact.object_key, "tool_trace"))
+        own_tool_trace_found = False
         for kind in _PREFETCH_SCENARIO_ARTIFACT_KINDS:
+            if kind == "tool_trace" and manifest_artifact is not None:
+                continue
             qs = HostedHarnessArtifact.no_workspace_objects.filter(
                 job_id=job_id,
                 scenario_key=scenario_key,
@@ -636,17 +641,30 @@ def _prefetch_receipt_artifact_bytes(
             )
             if newest_key:
                 rows.append((newest_key, kind))
-        sibling_qs = HostedHarnessArtifact.no_workspace_objects.filter(
-            job_id=job_id,
-            kind="tool_trace",
-        )
-        if rerun_start is not None:
-            sibling_qs = sibling_qs.filter(created_at__gte=rerun_start)
-        for sibling_key in sibling_qs.order_by("-created_at", "-id").values_list(
-            "object_key", flat=True
-        )[:MAX_DEDUP_SIBLING_TOOL_TRACE_SCANS]:
-            if sibling_key:
-                rows.append((sibling_key, "tool_trace"))
+                if kind == "tool_trace":
+                    own_tool_trace_found = True
+        if manifest_artifact is None and not own_tool_trace_found:
+            if job_ref is not None and not manifest_present and attempt_id_val is None:
+                manifest_artifact, manifest_present = manifest_tool_trace_artifact(
+                    job_ref, scenario_key
+                )
+                if manifest_artifact is not None and manifest_artifact.object_key:
+                    rows.append((manifest_artifact.object_key, "tool_trace"))
+            if manifest_artifact is None and not manifest_present:
+                sibling_qs = HostedHarnessArtifact.no_workspace_objects.filter(
+                    job_id=job_id,
+                    kind="tool_trace",
+                    size__gt=0,
+                )
+                if rerun_start is not None:
+                    sibling_qs = sibling_qs.filter(created_at__gte=rerun_start)
+                for sibling_key in sibling_qs.order_by(
+                    "-created_at", "-id"
+                ).values_list("object_key", flat=True)[
+                    :MAX_DEDUP_SIBLING_TOOL_TRACE_SCANS
+                ]:
+                    if sibling_key:
+                        rows.append((sibling_key, "tool_trace"))
 
     prefetched: dict[str, bytes] = {}
     for object_key, kind in rows:
@@ -745,13 +763,11 @@ def _receipt_needs_modality_repair(allocation: Any, body: dict[str, Any]) -> boo
     )
 
 
-def _unlocked_receipt_needs_modality_repair(
-    attempt: HostedHarnessAttempt, body: dict[str, Any]
-) -> bool:
-    """Check before locking whether a same-digest redelivery needs modality repair."""
-    scenario_key = str(body.get("scenario_key") or "")
+def _unlocked_allocation_for_scenario(
+    attempt: HostedHarnessAttempt, scenario_key: str
+) -> HostedHarnessExecution | HostedHarnessScenario | None:
     if not scenario_key or getattr(attempt, "job", None) is None:
-        return False
+        return None
     allocation: HostedHarnessExecution | HostedHarnessScenario | None = (
         HostedHarnessExecution.no_workspace_objects.select_related(
             "call_execution", "job"
@@ -767,6 +783,52 @@ def _unlocked_receipt_needs_modality_repair(
             .filter(job_id=attempt.job_id, scenario_key=scenario_key)
             .first()
         )
+    return allocation
+
+
+def _stored_recovered_artifact_ids(
+    allocation: Any, receipt_digest: str | None
+) -> list[str]:
+    """Return previously linked recovered artifact IDs that apply to this receipt."""
+    call = getattr(allocation, "call_execution", None)
+    if call is None:
+        return []
+    metadata = getattr(call, "call_metadata", None)
+    if not isinstance(metadata, dict):
+        return []
+    if receipt_digest is not None:
+        previous_receipt = metadata.get("hosted_harness_receipt")
+        if (
+            not isinstance(previous_receipt, dict)
+            or previous_receipt.get("digest") != receipt_digest
+        ):
+            return []
+    raw_ids = metadata.get("hosted_harness_recovered_artifact_ids")
+    if not isinstance(raw_ids, (list, tuple)):
+        return []
+    return [str(item) for item in raw_ids if item]
+
+
+def _merge_recovered_artifact_ids(
+    existing_ids: list[str], extra_ids: list[str] | None
+) -> list[str]:
+    merged = list(existing_ids)
+    seen = {str(item).removeprefix("sha256:") for item in merged}
+    for item in extra_ids or ():
+        digest = str(item).removeprefix("sha256:")
+        if digest not in seen:
+            merged.append(str(item))
+            seen.add(digest)
+    return merged
+
+
+def _unlocked_receipt_needs_modality_repair(
+    attempt: HostedHarnessAttempt, body: dict[str, Any]
+) -> bool:
+    """Check before locking whether a same-digest redelivery needs modality repair."""
+    allocation = _unlocked_allocation_for_scenario(
+        attempt, str(body.get("scenario_key") or "")
+    )
     if allocation is None:
         return False
     return _receipt_needs_modality_repair(allocation, body)
@@ -819,23 +881,35 @@ def ingest_result_receipt(
     if body.get("call") is not None:
         receipt_call_times(body["call"])
     _assert_current_attempt(attempt)
+    unlocked_allocation = (
+        _unlocked_allocation_for_scenario(attempt, str(body.get("scenario_key") or ""))
+        if isinstance(body.get("call"), dict)
+        and getattr(attempt, "job", None) is not None
+        else None
+    )
     skip_prefetch = (
         not repair_existing
         and not recovered_artifact_ids
         and HostedHarnessReceipt.no_workspace_objects.filter(
             job_id=attempt.job_id, digest=supplied_digest
         ).exists()
-        and not _unlocked_receipt_needs_modality_repair(attempt, body)
-    )
-    prefetched_bytes = (
-        {}
-        if skip_prefetch
-        else _prefetch_receipt_artifact_bytes(
-            attempt,
-            body,
-            recovered_artifact_ids=recovered_artifact_ids,
+        and not (
+            unlocked_allocation is not None
+            and _receipt_needs_modality_repair(unlocked_allocation, body)
         )
     )
+    if skip_prefetch:
+        prefetched_bytes = {}
+    else:
+        prefetch_recovered_ids = _merge_recovered_artifact_ids(
+            _stored_recovered_artifact_ids(unlocked_allocation, supplied_digest),
+            recovered_artifact_ids,
+        )
+        prefetched_bytes = _prefetch_receipt_artifact_bytes(
+            attempt,
+            body,
+            recovered_artifact_ids=prefetch_recovered_ids or None,
+        )
     with _bounded_ingestion_transaction(
         kind="result_receipt",
         attempt_id=attempt.id,
@@ -1832,6 +1906,7 @@ def _prefetch_late_media_artifact_bytes(
         .first()
     )
     if execution is not None:
+        allocation: Any = execution
         receipt = HostedHarnessReceipt.no_workspace_objects.filter(
             job_id=attempt.job_id, execution=execution, attempt=attempt
         ).first()
@@ -1843,18 +1918,25 @@ def _prefetch_late_media_artifact_bytes(
         )
         if registration is None:
             return {}
+        allocation = registration
         receipt = HostedHarnessReceipt.no_workspace_objects.filter(
             job_id=attempt.job_id,
             scenario=registration,
             execution__isnull=True,
             attempt=attempt,
         ).first()
-    if receipt is None:
+    if receipt is None or allocation.call_execution is None:
+        return {}
+    merged_ids = _merge_recovered_artifact_ids(
+        _stored_recovered_artifact_ids(allocation, None),
+        [f"sha256:{digest}"],
+    )
+    if not _receipt_needs_recovered_media(allocation, merged_ids):
         return {}
     prefetched = _prefetch_receipt_artifact_bytes(
         attempt,
         receipt.body,
-        recovered_artifact_ids=[f"sha256:{digest}"],
+        recovered_artifact_ids=merged_ids,
     )
     if uploaded_bytes is not None and kind in _PREFETCH_READ_ARTIFACT_KINDS:
         prefetched[object_key] = uploaded_bytes
