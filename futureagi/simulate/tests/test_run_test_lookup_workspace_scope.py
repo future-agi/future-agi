@@ -22,14 +22,16 @@ from rest_framework.test import APIRequestFactory, force_authenticate
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.models.workspace import Workspace, WorkspaceMembership
+from model_hub.models.evals_metric import EvalTemplate
 from model_hub.models.run_prompt import PromptTemplate
-from simulate.models import RunTest
+from simulate.models import RunTest, SimulateEvalConfig
 from simulate.models.test_execution import TestExecution as SimTestExecution
 from simulate.views.alk_simulate_ingestion import ALKSimulateIngestionViewSet
 from simulate.views.chat_simulation import RunTestChatExecutionView
 from simulate.views.prompt_simulation import (
     ExecutePromptSimulationView,
     PromptSimulationDetailView,
+    PromptSimulationListCreateView,
 )
 from simulate.views.run_test import (
     AddEvalConfigView,
@@ -53,6 +55,7 @@ _RUN_TEST_DELETE = RunTestDeleteView.as_view()
 _ADD_EVAL_CONFIG = AddEvalConfigView.as_view()
 _UPDATE_EVAL_CONFIG = UpdateEvalConfigView.as_view()
 _CHAT_EXECUTE = RunTestChatExecutionView.as_view()
+_PROMPT_SIM_LIST = PromptSimulationListCreateView.as_view()
 _PROMPT_SIM_DETAIL = PromptSimulationDetailView.as_view()
 _PROMPT_SIM_EXECUTE = ExecutePromptSimulationView.as_view()
 
@@ -302,16 +305,32 @@ def test_add_eval_config_answers_not_found_for_another_workspace(scope):
 
 
 def test_update_eval_config_answers_not_found_for_another_workspace(scope):
+    template = EvalTemplate.objects.create(
+        name=f"Lookup scope eval template {uuid.uuid4().hex[:8]}",
+        organization=scope.organization,
+        workspace=scope.other.workspace,
+        config={"threshold": 0.5},
+        output_type_normalized="pass_fail",
+    )
+    eval_config = SimulateEvalConfig.objects.create(
+        name="W2 eval config",
+        eval_template=template,
+        run_test=scope.other,
+        config={"threshold": 0.5},
+    )
+
     response = _call(
         _UPDATE_EVAL_CONFIG,
         "post",
         scope,
-        {"config": {}},
+        {"config": {"threshold": 0.9}},
         run_test_id=scope.other.id,
-        eval_config_id=uuid.uuid4(),
+        eval_config_id=eval_config.id,
     )
 
     assert response.status_code == status.HTTP_404_NOT_FOUND
+    eval_config.refresh_from_db()
+    assert eval_config.config == {"threshold": 0.5}
 
 
 def test_chat_execution_answers_not_found_for_another_workspace(scope):
@@ -330,6 +349,13 @@ def prompt_scope(scope):
         description="Workspace lookup scope test template",
         organization=scope.organization,
     )
+    own_prompt_run = RunTest.no_workspace_objects.create(
+        name="Prompt lookup scope W1",
+        organization=scope.organization,
+        workspace=scope.w1,
+        source_type="prompt",
+        prompt_template=prompt_template,
+    )
     other_prompt_run = RunTest.no_workspace_objects.create(
         name="Prompt lookup scope W2",
         organization=scope.organization,
@@ -340,8 +366,25 @@ def prompt_scope(scope):
     return SimpleNamespace(
         base=scope,
         prompt_template=prompt_template,
+        own=own_prompt_run,
         other=other_prompt_run,
     )
+
+
+def test_prompt_simulation_list_omits_runs_from_another_workspace(prompt_scope):
+    response = _call(
+        _PROMPT_SIM_LIST,
+        "get",
+        prompt_scope.base,
+        {},
+        prompt_template_id=prompt_scope.prompt_template.id,
+    )
+
+    assert response.status_code == status.HTTP_200_OK
+    result_data = response.data.get("result", response.data)
+    result_ids = {str(item["id"]) for item in result_data["results"]}
+    assert str(prompt_scope.own.id) in result_ids
+    assert str(prompt_scope.other.id) not in result_ids
 
 
 def test_prompt_simulation_patch_answers_not_found_for_another_workspace(prompt_scope):

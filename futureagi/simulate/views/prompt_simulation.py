@@ -120,6 +120,7 @@ class PromptSimulationListCreateView(APIView):
             run_tests = _run_test_read_queryset(
                 limit_to_readable_workspace(
                     RunTest.objects.filter(
+                        run_test_workspace_filter(request),
                         prompt_template=prompt_template,
                         source_type="prompt",
                         organization=user_organization,
