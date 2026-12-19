@@ -9,16 +9,20 @@ import { CONFIDENCE, CONFIDENCE_WORD } from "./whyApi";
 
 export const METHOD_TITLE = "How we work this out";
 
-// Only the checks every explanation runs today. Re-scoring a changed eval,
-// splitting new requests from worse handling, and replay join the list
-// once the page runs them. A comparison around a release searches for no
-// start: it splits at the release time, so the later steps count from the
-// start, whichever it is.
+// The design's steps the page runs: what changed is read from 3 days
+// before the start to the end of its hour or day (a change after that is
+// "Came after"); a changed eval can re-score old sessions; a number over
+// every topic is split into new kinds of request and the rest. Replay
+// joins the list once the page runs it. A comparison around a release
+// searches for no start: it splits at the release time, so the later steps
+// count from the start, whichever it is.
 export const METHOD_STEPS = [
   "When it started: the number's first move, or the release time.",
-  "What changed: every change from 3 days before it started.",
+  "What changed: changes from 3 days before to just after it started.",
   "Timing fits: the change landed before it started.",
   "Same days: sessions with the change against those without.",
+  "Eval or agent: a changed eval can re-score old sessions.",
+  "Different requests: over every topic, new kinds split from the rest.",
   "Where: the group of sessions it moved most unevenly in.",
 ];
 

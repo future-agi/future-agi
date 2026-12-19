@@ -2614,9 +2614,15 @@ describe("How we work this out", () => {
         .map((step) => step.textContent),
     ).toEqual([
       "When it started: the number's first move, or the release time.",
-      "What changed: every change from 3 days before it started.",
+      // The window the run reads changes in: 3 days before the start to
+      // the end of its hour or day, as the design's "to 1 day after".
+      "What changed: changes from 3 days before to just after it started.",
       "Timing fits: the change landed before it started.",
       "Same days: sessions with the change against those without.",
+      // The design's steps the page now runs: re-scoring a changed eval,
+      // and new kinds of request split from the rest over every topic.
+      "Eval or agent: a changed eval can re-score old sessions.",
+      "Different requests: over every topic, new kinds split from the rest.",
       // The split by the attribute the change sits most unevenly across.
       "Where: the group of sessions it moved most unevenly in.",
     ]);
