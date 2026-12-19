@@ -538,7 +538,10 @@ describe("What caused how much", () => {
     expect(other.parentElement).not.toHaveTextContent("rolled out");
   });
 
-  it("gives no rollout label to a cause that saved no ramp", () => {
+  it("labels a cause that saved no ramp from the sessions compared", () => {
+    // A prompt version read from live spans keeps no ramp: the share of the
+    // compared sessions that had it says how far it had rolled out. With
+    // neither, there is no label (waterfallModel's tests).
     const { events } = breakdownExplanation().result;
     state.query = loaded(
       breakdownExplanation({
@@ -547,8 +550,8 @@ describe("What caused how much", () => {
     );
     renderPage();
     expect(
-      within(waterfall()).queryByTestId("why-waterfall-rollout"),
-    ).toBeNull();
+      within(waterfall()).getByTestId("why-waterfall-rollout"),
+    ).toHaveTextContent(/^84% rolled out$/);
     expect(barValues()).toEqual(["92%", "−30.2", "−0.8", "61%"]);
   });
 
