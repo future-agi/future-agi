@@ -32,6 +32,7 @@ import hashlib
 import importlib
 import json
 import math
+import threading
 from datetime import datetime, timedelta
 from functools import cached_property
 from typing import Any
@@ -526,6 +527,32 @@ def read_window(window, cw: dict):
 
 
 # ─── One topic's reads ───────────────────────────────────────────────────────
+_NOT_READ = object()
+
+
+class _read_once(cached_property):
+    """``functools.cached_property`` locked per page and part. Python 3.11's
+    holds one lock per part for every page at once, so two people's pages
+    reading the same part waited for each other. Here only the threads of
+    one page reading the same part do: the later one finds the first one's
+    value (the page reads its parts at once, ``_detail_body``)."""
+
+    def __get__(self, instance, owner=None):
+        if instance is None:
+            return self
+        name = self.attrname
+        found = instance.__dict__.get(name, _NOT_READ)
+        if found is not _NOT_READ:
+            return found
+        locks = instance.__dict__.setdefault("_read_once_locks", {})
+        with locks.setdefault(name, threading.RLock()):
+            found = instance.__dict__.get(name, _NOT_READ)
+            if found is _NOT_READ:
+                found = self.func(instance)
+                instance.__dict__[name] = found
+        return found
+
+
 class _Context:
     """The topic, its window and lazily built querysets (subqueries only)."""
 
@@ -560,11 +587,11 @@ class _Context:
         # What the topic's row read left behind (its series), once read.
         self.row_context: dict | None = None
 
-    @cached_property
+    @_read_once
     def store(self):
         return _store()
 
-    @cached_property
+    @_read_once
     def stamp(self) -> str | None:
         """The lens's ``analytics.data_stamp`` (the newest read, the taxonomy
         version and the topics), or None without the analytics."""
@@ -582,17 +609,17 @@ class _Context:
             return None
         return stamp
 
-    @cached_property
+    @_read_once
     def measure(self) -> dict:
         return measure_meta(self.project, self.lens, self.measure_id)
 
-    @cached_property
+    @_read_once
     def cw(self) -> dict:
         if self.compare == "none":
             return _local_compare(self.window, "none")
         return compare_window(self.project, self.window, self.compare)
 
-    @cached_property
+    @_read_once
     def prev_window(self):
         cw = self.cw
         if cw.get("mode") == "none":
@@ -622,23 +649,23 @@ class _Context:
             self.project, unit=self.unit, window=window, unit_ids=self.unit_ids
         )
 
-    @cached_property
+    @_read_once
     def asg_now(self):
         return self._assignments(self.window)
 
-    @cached_property
+    @_read_once
     def facts_now(self):
         return self._facts(self.window, self.asg_now)
 
-    @cached_property
+    @_read_once
     def scope_now(self):
         return self._scope(self.window)
 
-    @cached_property
+    @_read_once
     def asg_prev(self):
         return None if self.prev_window is None else self._assignments(self.prev_window)
 
-    @cached_property
+    @_read_once
     def facts_prev(self):
         if self.prev_window is None:
             return None
@@ -653,31 +680,31 @@ class _Context:
         wanted.append("cost_per_session")
         return list(dict.fromkeys(wanted))
 
-    @cached_property
+    @_read_once
     def summary_now(self) -> dict:
         return _summary(self.facts_now, self._measures_read())
 
-    @cached_property
+    @_read_once
     def summary_prev(self) -> dict | None:
         if self.facts_prev is None:
             return None
         return _summary(self.facts_prev, self._measures_read())
 
-    @cached_property
+    @_read_once
     def summary_scope(self) -> dict:
         """Every unit in scope (the project, narrowed as the page is)."""
         return _summary(self.scope_now, [self.measure_id], scope=True)
 
-    @cached_property
+    @_read_once
     def n_now(self) -> int:
         n: int = self.summary_now["n"]
         return n
 
-    @cached_property
+    @_read_once
     def n_prev(self):
         return None if self.summary_prev is None else self.summary_prev["n"]
 
-    @cached_property
+    @_read_once
     def n_scope(self) -> int:
         n: int = self.summary_scope["n"]
         return n
@@ -694,11 +721,11 @@ class _Context:
             return None
         return _summary_value(self.summary_prev, measure_id, self.facts_prev)
 
-    @cached_property
+    @_read_once
     def measure_now(self):
         return self.value_now(self.measure_id)
 
-    @cached_property
+    @_read_once
     def measure_prev(self):
         return self.value_prev(self.measure_id)
 
@@ -2189,13 +2216,14 @@ def _strip(card: dict) -> dict:
 def _auto_concentration(ctx) -> list[dict]:
     """Up to three cards: incidence on falls-short topics (all of them with
     the default measure, the first one otherwise), measure cards from the
-    split's suggestions elsewhere. Model and provider are never auto-picked."""
-    if not ctx.n_now:
-        return []
+    split's suggestions elsewhere. Model and provider are never auto-picked.
+
+    The suggested keys and the system keys a topic falls back on are read
+    at once, before the topic's own count: the page reads that beside them
+    (``_detail_body``), and a topic without units gets no card either way."""
     short = ctx.lens == SHORT
     incidence_only = short and ctx.measure_id == ENDED_BADLY
-    # The suggested keys and the system keys a topic falls back on, at once:
-    # the fallback is needed whenever the suggestions give no card.
+    # The fallback is needed whenever the suggestions give no card.
     first = _at_once(
         {
             "suggested": lambda: _safe(
@@ -2206,6 +2234,8 @@ def _auto_concentration(ctx) -> list[dict]:
             ),
         }
     )
+    if not ctx.n_now:
+        return []
     suggested = first["suggested"]
     fallback_props = first["fallback"]
     if incidence_only:
@@ -2337,12 +2367,13 @@ def detail(
     return result
 
 
-def _at_once(calls: dict) -> dict:
+def _at_once(calls: dict, *, every: bool = False) -> dict:
     """``{name: fn()}`` for independent parts of the page, read at once
     (``analytics.prefetch``: each in its own thread and connection, one
     after another inside a transaction), so the page waits for the slowest
-    rather than for their sum. A part whose thread failed is read again
-    here."""
+    rather than for their sum; ``every`` asks for a reader per part (the
+    request's and the process's limits still hold). A part whose thread
+    failed is read again here."""
     out: dict = {}
     analytics = _optional("analytics")
     prefetch = getattr(analytics, "prefetch", None)
@@ -2351,7 +2382,11 @@ def _at_once(calls: dict) -> dict:
         def keep(name, fn):
             return lambda: out.__setitem__(name, fn())
 
-        prefetch([keep(name, fn) for name, fn in calls.items()])
+        kept = [keep(name, fn) for name, fn in calls.items()]
+        if every:
+            prefetch(kept, workers=len(kept))
+        else:
+            prefetch(kept)
     for name, fn in calls.items():
         if name not in out:
             out[name] = fn()
@@ -2361,34 +2396,40 @@ def _at_once(calls: dict) -> dict:
 def _detail_body(ctx) -> dict:
     """The page apart from its markers, alert and why links (``detail``).
 
-    The parts read at once, in two rounds: the topic's own numbers (which
-    every part reads) first, then every part that needs only them, then the
-    parts that read the topic's row. Each part reads what it read before,
-    so the page is the same."""
+    The parts read at once: the topic's own numbers and every part beside
+    them in one round, then the parts that read the topic's row. A part
+    that needs the topic's numbers waits for the thread reading them (each
+    is read once, ``_read_once``); the others do not wait. Each part reads
+    what it read before, so the page is the same."""
     # Cheap and read by the numbers below: once, before anything runs.
     _ = (ctx.measure, ctx.prev_window)
-    _at_once(
-        {
-            "now": lambda: ctx.summary_now,
-            "prev": lambda: ctx.summary_prev,
-            "scope": lambda: ctx.summary_scope,
-        }
-    )
+    # The longest first, and last the parts that only read the numbers, so
+    # a reader short of threads is never kept waiting by them.
     reads = {
+        "concentration": lambda: _safe("concentration", [], _auto_concentration, ctx),
+        "now": lambda: ctx.summary_now,
+        "prev": lambda: ctx.summary_prev,
+        "scope": lambda: ctx.summary_scope,
         "row": lambda: _topic_row(ctx),
-        "signals": lambda: _safe("signals", {}, _signals, ctx),
-        "goal": lambda: _safe("goal", {}, _goal, ctx),
-        "errors": lambda: _safe("errors", None, _errors, ctx),
         "subtopics": lambda: _safe("subtopics", [], _subtopics, ctx),
         "cross_lens": lambda: _safe("cross_lens", [], _cross_lens, ctx),
-        "concentration": lambda: _safe("concentration", [], _auto_concentration, ctx),
     }
-    if ctx.measure_id != ENDED_BADLY and ctx.stamp is not None:
-        # The series' Ended badly a day, read ahead into its copy.
-        reads["ended_badly"] = lambda: _safe(
-            "series_ended_badly", [], _daily_points, ctx, ENDED_BADLY
+    if ctx.measure_id != ENDED_BADLY:
+        # The series' Ended badly a day, read ahead into its copy (kept
+        # under the lens's stamp; without one there is no copy to fill).
+        reads["ended_badly"] = lambda: (
+            _safe("series_ended_badly", [], _daily_points, ctx, ENDED_BADLY)
+            if ctx.stamp is not None
+            else []
         )
-    parts = _at_once(reads)
+    reads.update(
+        {
+            "signals": lambda: _safe("signals", {}, _signals, ctx),
+            "goal": lambda: _safe("goal", {}, _goal, ctx),
+            "errors": lambda: _safe("errors", None, _errors, ctx),
+        }
+    )
+    parts = _at_once(reads, every=True)
     row = parts["row"]
     signals = parts["signals"]
     # These read the row, or what its read left (``ctx.row_context``).

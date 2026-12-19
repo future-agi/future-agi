@@ -1244,6 +1244,29 @@ def _cards_body(
     chosen: list[dict] = []
     used: set[str] = set()
 
+    def read_drops_ahead(limit: int) -> None:
+        """The releases behind the drops a card may name, read at once for
+        the first ``limit`` drops in the order ``take`` picks them (each
+        topic's attribution is kept), so picking them reads their copies."""
+        drops = [
+            candidate["topic_id"]
+            for candidate in sorted(
+                candidates.get("regression", []),
+                key=lambda c: (-c["score"], c["topic_id"]),
+            )
+            if (candidate.get("card_kind") or candidate["kind"]) == "regression"
+            and candidate["topic_id"] not in used
+            and not frame(candidate["topic_id"])["count"]
+        ]
+        analytics.prefetch(
+            [
+                lambda tid=tid: _attributed_marker(
+                    project, lens, tid, release_span, measure_id
+                )
+                for tid in list(dict.fromkeys(drops))[:limit]
+            ]
+        )
+
     def take(kind, limit=None):
         taken = 0
         for candidate in sorted(
@@ -1264,6 +1287,8 @@ def _cards_body(
         if lens == "short":
             peaks()
         for kind in PRIORITY[lens]:
+            if kind == "regression":
+                read_drops_ahead(MAX_CARDS - len(chosen))
             if kind == "concentration":
                 _concentration_cards(
                     candidates,
@@ -1279,6 +1304,7 @@ def _cards_body(
             take(kind)
     else:
         _mix_changed(candidates, project, lens, start, want_reads)
+        read_drops_ahead(GENERIC_DROPS)
         take("regression", GENERIC_DROPS)
         peaks()
         take("peaks", GENERIC_PEAKS)

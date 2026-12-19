@@ -758,9 +758,77 @@ def test_a_topic_page_read_at_once_is_the_page_read_in_turn(world, monkeypatch):
     at_once = detail(world)
     falls_short = detail(world, name="tool", measure_id="ended_badly")
     cache.clear()
-    monkeypatch.setattr(analytics, "prefetch", lambda calls: [c() for c in calls])
+    monkeypatch.setattr(
+        analytics, "prefetch", lambda calls, **kwargs: [c() for c in calls]
+    )
     assert detail(world) == at_once
     assert detail(world, name="tool", measure_id="ended_badly") == falls_short
+
+
+def test_two_pages_read_the_same_part_without_waiting_for_each_other():
+    """Python 3.11's cached_property locks a part for every page at once,
+    so a second person's page waited for the first's read. Each page now
+    locks its own: both pages are inside the same part at the same time."""
+    import threading
+
+    both_inside = threading.Barrier(2, timeout=5)
+    errors: list = []
+
+    class Page:
+        @topic_detail._read_once
+        def part(self):
+            both_inside.wait()
+            return id(self)
+
+    pages = [Page(), Page()]
+
+    def read(page):
+        try:
+            assert page.part == id(page)
+        except Exception as exc:  # noqa: BLE001 - reported below
+            errors.append(exc)
+
+    threads = [threading.Thread(target=read, args=(page,)) for page in pages]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(10)
+    assert errors == []
+
+
+def test_a_part_one_page_asks_for_twice_at_once_is_read_once():
+    import threading
+    import time
+
+    reads: list = []
+
+    class Page:
+        @topic_detail._read_once
+        def part(self):
+            reads.append(1)
+            time.sleep(0.1)
+            return 42
+
+    page = Page()
+    seen: list = []
+    threads = [
+        threading.Thread(target=lambda: seen.append(page.part)) for _ in range(4)
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(10)
+    assert reads == [1]
+    assert seen == [42, 42, 42, 42]
+
+
+def test_a_topics_read_starts_the_scipy_import_beside_it(world, monkeypatch):
+    from tracer.services.topics import stats
+
+    started: list = []
+    monkeypatch.setattr(stats, "warm", lambda: started.append(True))
+    overview(world)
+    assert started == [True]
 
 
 def test_a_topic_page_is_read_from_its_copy(world):

@@ -276,6 +276,31 @@ def test_many_requests_reading_at_once_stay_within_the_process_limit(monkeypatch
     assert analytics._READERS.free == limit
 
 
+def test_scipy_is_imported_once_in_a_thread_of_its_own(monkeypatch):
+    """A Topics read starts scipy's import beside it, once per process, so
+    the first test of a table does not wait for it."""
+    import threading
+
+    monkeypatch.setattr(stats, "_WARM", {"started": False})
+    imported: list = []
+    done = threading.Event()
+
+    def fake_import():
+        imported.append(threading.current_thread().name)
+        done.set()
+
+    monkeypatch.setattr(stats, "_import_scipy", fake_import)
+    stats.warm()
+    stats.warm()
+    assert done.wait(5)
+    assert imported == ["topics-scipy"]
+
+
+def test_the_fisher_test_reads_scipy_once_imported():
+    assert stats._fisher_exact() is fisher_exact
+    assert stats._fisher_exact() is fisher_exact
+
+
 def test_the_process_reader_limit_comes_from_settings(settings, monkeypatch):
     from tracer.services.topics import analytics
 

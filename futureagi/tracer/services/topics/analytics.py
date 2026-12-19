@@ -226,12 +226,13 @@ def _pid_of(project) -> str:
     return str(getattr(project, "pk", project))
 
 
-def prefetch(calls) -> None:
+def prefetch(calls, *, workers: int | None = None) -> None:
     """Runs independent shared reads (``shared_read``) at once, so a first
     read waits for the slowest of them rather than for their sum; the reads
-    that follow find their copies. The caller reads too. Each other reader
-    is a thread with the request's context and its own database connection,
-    which it closes once it has nothing left to read.
+    that follow find their copies. The caller reads too, beside at most
+    ``workers`` (PREFETCH_WORKERS) - 1 readers. Each reader is a thread with
+    the request's context and its own database connection, which it closes
+    once it has nothing left to read.
 
     Two limits bound those extra connections, and taking one never waits:
 
@@ -257,7 +258,7 @@ def prefetch(calls) -> None:
         budget = _Slots(PREFETCH_BUDGET)
         token = _prefetch_slots.set(budget)
     try:
-        _read_at_once(calls, budget)
+        _read_at_once(calls, budget, workers or PREFETCH_WORKERS)
     finally:
         if token is not None:
             _prefetch_slots.reset(token)
@@ -270,11 +271,11 @@ def _guarded(call) -> None:
         logger.warning("topics_prefetch_failed", exc_info=True)
 
 
-def _read_at_once(calls: list, budget: _Slots) -> None:
+def _read_at_once(calls: list, budget: _Slots, workers: int) -> None:
     """``calls`` by the caller and as many readers as both limits leave
     (``prefetch``), each taking the next call until none is left."""
     readers_left = _readers()
-    wanted = budget.take(min(PREFETCH_WORKERS, len(calls)) - 1)
+    wanted = budget.take(min(workers, len(calls)) - 1)
     taken = readers_left.take(wanted)
     budget.give(wanted - taken)
     pending = deque(calls)
@@ -1540,6 +1541,9 @@ def overview(
     puts them in its own order, so a new order is never a new read. Why
     links are looked up on every read, outside the copy, so an explanation
     saved a minute ago links at once."""
+    # The page's tests of tables (who is hit hardest, the cards' changes)
+    # will want scipy: imported beside this read, once per process.
+    stats.warm()
     measure_id = measures.parse_id(measure_id)
     last_sorted_at = _latest_read(project)
     version = _taxonomy_version(project, lens)
