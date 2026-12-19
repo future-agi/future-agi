@@ -72,7 +72,7 @@ function timeHeader({ worse, better, fresh, against, units }) {
     better ? `${better} got better` : null,
     fresh ? `${fresh} new` : null,
   ].filter(Boolean);
-  return `${parts.join(", ")} vs ${against}. Changes first. Faint bars are ${units} a day.`;
+  return `${parts.join(", ")} vs ${against}. Changes first. Faint bars are ${units.toLowerCase()} a day.`;
 }
 
 // The server's 14 days of a card: its daily volume (the unsliced trend)

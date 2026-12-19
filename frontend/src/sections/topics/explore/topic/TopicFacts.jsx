@@ -14,6 +14,7 @@ import { isUnsorted } from "./topicChips";
 // metric strip shows that). At most one of these shows, the first that
 // applies. A topic still sorting also says where it came from; then
 // whether an alert watches it.
+// eslint-disable-next-line react-refresh/only-export-components
 export const FLAGS = [
   [
     "silent_failure",
@@ -27,24 +28,29 @@ export const FLAGS = [
     "Users ask for it, but the agent has no tool that can do it",
   ],
 ];
+// eslint-disable-next-line react-refresh/only-export-components
 export const ORIGINS = {
   from_reports: "From Reports",
   from_review: "From review",
   from_ask: "From Ask",
 };
+// eslint-disable-next-line react-refresh/only-export-components
 export const MAX_CHIPS = 2;
 
 /** Whether the topic's past sessions are still being sorted into it. */
+// eslint-disable-next-line react-refresh/only-export-components
 export const isSorting = (topic) =>
   Boolean(topic?.sorting) || (topic?.chips ?? []).includes("sorting");
 
 /** Whether an alert watches the topic now: a muted or disabled one does not. */
+// eslint-disable-next-line react-refresh/only-export-components
 export const alertOn = (alert) =>
   Boolean(alert) && (alert.status ?? "on") === "on";
 
 // `silentTip` words the No errors chip from what users did ("No errors in
 // Error Feed, but 38% of users asked again"); without one it keeps the
 // general words.
+// eslint-disable-next-line react-refresh/only-export-components
 export function headerChips(topic, alert, { silentTip = null } = {}) {
   const chips = topic?.chips ?? [];
   const has = (id) =>
