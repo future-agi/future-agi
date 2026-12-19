@@ -60,6 +60,12 @@ vi.mock("../../topicsApi", () => ({
 vi.mock("../../../why/whyList", () => ({
   useWhyInTopics: () => ({ on: true }),
 }));
+// The changes pill's summary: none, unless a test gives one.
+const pill = vi.hoisted(() => ({ summary: null }));
+vi.mock("../../../why/whyEntry", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useChangesSummary: () => ({ summary: pill.summary }),
+}));
 vi.mock("src/sections/projects/LLMTracing/TraceFilterPanel", () => ({
   useTraceFilterProperties: () => ({ data: [] }),
   PropertyPicker: () => null,
@@ -222,6 +228,7 @@ beforeAll(async () => {
 }, 60000);
 
 beforeEach(() => {
+  pill.summary = null;
   reads = [];
   serve();
   state.get.mockReset().mockImplementation((url) => {
@@ -606,6 +613,21 @@ describe("a row's Explain in Reports", () => {
 
 describe("the status line", () => {
   const status = () => screen.getByTestId("topics-status");
+
+  // The pill reads its own summary: it shows beside the status while the
+  // topics are still being read.
+  it("shows the changes pill before the topics arrive", async () => {
+    pill.summary = { changes: 4, moved: 2, fresh: 4, seen: null, tooltip: "" };
+    serve({ overview: never, changes: never });
+    setup();
+    const shown = await screen.findByTestId("why-changes-pill");
+    expect(shown).toHaveTextContent("4 changes");
+    expect(shown).toHaveAttribute(
+      "href",
+      "/dashboard/insights/one/reports/why",
+    );
+    expect(screen.getByLabelText("Loading topics")).toBeInTheDocument();
+  });
 
   it("shortens a count past 100k to whole thousands", async () => {
     setup({ config: { coverage: { sessions_sorted: 184230 } } });
