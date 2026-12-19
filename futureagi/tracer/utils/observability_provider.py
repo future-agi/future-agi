@@ -403,7 +403,7 @@ def _write_sync_health(provider_id, sync_health: dict[str, Any]) -> bool:
         row = rows.values_list("poll_state").first()
         if row is None:
             logger.error(
-                "provider_poll_state_write_skipped", provider_id=str(provider_id)
+                "provider_sync_health_write_skipped", provider_id=str(provider_id)
             )
             return False
         (observed,) = row
@@ -416,7 +416,7 @@ def _write_sync_health(provider_id, sync_health: dict[str, Any]) -> bool:
         if rows.filter(poll_state=observed).update(poll_state=merged):
             return True
 
-    logger.warning("provider_poll_state_write_conflict", provider_id=str(provider_id))
+    logger.warning("provider_sync_health_write_conflict", provider_id=str(provider_id))
     return False
 
 

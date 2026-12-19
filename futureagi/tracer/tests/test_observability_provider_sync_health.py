@@ -10,6 +10,7 @@ from unittest.mock import MagicMock
 import pytest
 import requests
 
+from model_hub.models.ai_model import AIModel
 from tracer.models.observability_provider import ObservabilityProvider, ProviderChoices
 from tracer.models.project import Project
 from tracer.serializers.observability_provider import ObservabilityProviderSerializer
@@ -384,6 +385,7 @@ def test_serializer_exposes_sync_health_and_clears_backoff_on_update(
         name=f"sync-health-{uuid.uuid4().hex[:8]}",
         organization=organization,
         workspace=workspace,
+        model_type=AIModel.ModelTypes.GENERATIVE_LLM,
         trace_type="observe",
     )
     now = datetime(2026, 12, 19, 12, 0, 0, tzinfo=UTC)
