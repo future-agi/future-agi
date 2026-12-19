@@ -334,9 +334,7 @@ export default function CodeEnvValues({
           {rows.map((name, i) => {
             const secret = isSecretEnvName(name);
             const rowReenter =
-              secret &&
-              reenterSet.has(name) &&
-              !String(values[name] ?? "").trim();
+              reenterSet.has(name) && !String(values[name] ?? "").trim();
             const scanned = scannedSet.has(name);
             const required = requiredSet.has(name);
             const rowMissing =
