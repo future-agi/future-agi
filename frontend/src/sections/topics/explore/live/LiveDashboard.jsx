@@ -1607,6 +1607,7 @@ function ReadyDashboard({
             highlight={hovered}
             noProblem={!query && lensId === "short" ? source?.no_problem : null}
             crossScope={crossable ? crossScope : null}
+            projectId={projectId}
           />
         )}
         {topicQuery(query) && (

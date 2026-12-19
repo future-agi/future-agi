@@ -29,6 +29,15 @@ export const whyKeys = {
     recent ? "recent" : "all",
     ...(window ? [window.start, window.end] : []),
   ],
+  // The changes marked as expected; under the project's markers key, so a
+  // new mark refreshes them with its releases.
+  expectedMarkers: (projectId, window = null) => [
+    "why",
+    "markers",
+    projectId,
+    "expected",
+    ...(window ? [window.start, window.end] : []),
+  ],
   promptVersion: (versionId) => ["why", "prompt-version", versionId],
   evalMeasures: (projectId) => ["why", "eval-measures", projectId],
 };
@@ -4861,10 +4870,12 @@ export const MAX_COMPARE_MARKERS = 10;
 export async function fetchMarkers(
   projectId,
   signal,
-  { recent = false, window = null } = {},
+  { recent = false, window = null, expected = false } = {},
 ) {
   const params = { project_id: projectId };
   if (recent) params.recent = 1;
+  // The changes marked as expected instead of the releases.
+  if (expected) params.kinds = "expected";
   if (window) {
     params.start = window.start;
     params.end = window.end;
@@ -4882,23 +4893,28 @@ export async function fetchMarkers(
 
 export function useWhyMarkers(
   projectId,
-  { enabled = true, recent = false, window = null } = {},
+  { enabled = true, recent = false, window = null, expected = false } = {},
 ) {
+  // The list's own name in its key: the releases, the recent ones, or the
+  // changes marked as expected.
+  const list = expected ? "expected" : recent ? "recent" : "all";
   return useQuery({
-    queryKey: whyKeys.markers(projectId, recent, window),
+    queryKey: expected
+      ? whyKeys.expectedMarkers(projectId, window)
+      : whyKeys.markers(projectId, recent, window),
     queryFn: ({ signal }) =>
-      fetchMarkers(projectId, signal, { recent, window }),
+      fetchMarkers(projectId, signal, { recent, window, expected }),
     enabled: enabled && Boolean(projectId),
     // A chart whose window moves keeps the same list's releases while the
     // new window's load, so its lines do not blink out. Never another
-    // project's.
+    // project's, and never another list's.
     placeholderData: (previous, previousQuery) => {
       const key = previousQuery?.queryKey;
       const sameList =
         Boolean(window) &&
         key?.length > 4 &&
         key[2] === projectId &&
-        key[3] === (recent ? "recent" : "all");
+        key[3] === list;
       return sameList ? previous : undefined;
     },
     refetchOnWindowFocus: false,

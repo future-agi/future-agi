@@ -6,6 +6,10 @@ import { seriesColor } from "src/theme/data-colors";
 import { formatCount } from "src/sections/projects/Insights/insightsFormat";
 import { Delta } from "../TopicAttention";
 import { metric, shortDay } from "../exploreModel";
+import {
+  expectedFor,
+  useExpectedMarks,
+} from "src/sections/topics/why/releaseMarkers";
 import { strongChange, worsened } from "./liveModel";
 
 // Live Topics' Over time view, as the design draws it: one small card per
@@ -71,12 +75,40 @@ function sharedRange(topics, unit) {
  * at }`, the server's rule) on one of the card's days, with the index of
  * that day; null with none, or one outside the days drawn.
  */
-function cardRelease(topic, days) {
+function cardRelease(topic, days, expected = []) {
   const release = topic?.release;
   const at = Date.parse(release?.at);
   if (!release?.name || !Number.isFinite(at)) return null;
   const i = days.indexOf(dayOf(at));
-  return i >= 0 ? { name: release.name, day: days[i], i } : null;
+  if (i < 0) return null;
+  // A release marked as expected says so, as the topic chart does.
+  const marked = expectedFor({ name: release.name, t: at }, expected);
+  return { name: release.name, day: days[i], i, expected: Boolean(marked) };
+}
+
+const EXPECTED_WORDS = "marked as expected";
+
+/** "Prompt v2.4 · Dec 11", or "Prompt v2.4 · marked as expected". */
+function releaseText(release) {
+  const when = release.expected ? EXPECTED_WORDS : shortDay(release.day);
+  return `${release.name} · ${when}`;
+}
+
+/** The days a grid draws, `{ start, end }` as ISO times, or null. */
+function gridWindow(topics) {
+  const days = (topics ?? [])
+    .flatMap((topic) => fourteen(topic).map((p) => p.date))
+    .filter(Boolean)
+    .sort();
+  if (!days.length) return null;
+  const end = Date.parse(days.at(-1));
+  if (!Number.isFinite(Date.parse(days[0])) || !Number.isFinite(end)) {
+    return null;
+  }
+  return {
+    start: new Date(Date.parse(days[0])).toISOString(),
+    end: new Date(end + 24 * 60 * 60 * 1000).toISOString(),
+  };
 }
 
 /**
@@ -85,7 +117,10 @@ function cardRelease(topic, days) {
  * rate 93%", or "no reading"), and the units that day ("1,770 sessions").
  */
 function dayReadout({ day, release, value, sessions, measure, units }) {
-  const head = [shortDay(day), release?.day === day ? release.name : ""]
+  const named = release?.expected
+    ? `${release.name} (${EXPECTED_WORDS})`
+    : release?.name;
+  const head = [shortDay(day), release?.day === day ? named : ""]
     .filter(Boolean)
     .join(" · ");
   const label = measure?.label || "Measure";
@@ -95,7 +130,7 @@ function dayReadout({ day, release, value, sessions, measure, units }) {
   return [head, reading, `${formatCount(sessions || 0)} ${units}`];
 }
 
-function MiniChart({ topic, measure, units, tone, range }) {
+function MiniChart({ topic, measure, units, tone, range, expected = [] }) {
   const theme = useTheme();
   const [hover, setHover] = useState(null);
   const unit = measure?.unit;
@@ -119,7 +154,7 @@ function MiniChart({ topic, measure, units, tone, range }) {
     .map(([v, i], k) => `${k ? "L" : "M"}${x(i)},${y(v)}`)
     .join(" ");
   // Only the release this topic is clearly worse on is drawn and named.
-  const release = cardRelease(topic, days);
+  const release = cardRelease(topic, days, expected);
   const axis = unit === "pct" ? [1, 0.5, 0] : null;
   const readout =
     hover === null
@@ -189,9 +224,11 @@ function MiniChart({ topic, measure, units, tone, range }) {
                 y1={0}
                 y2={H}
                 stroke={theme.palette.text.secondary}
-                strokeDasharray="2 2"
+                // A change marked as expected is a break: longer dashes.
+                strokeDasharray={release.expected ? "4 2" : "2 2"}
                 vectorEffect="non-scaling-stroke"
                 data-testid="time-card-release-line"
+                data-expected={release.expected ? "true" : undefined}
               />
             )}
             {hover !== null && (
@@ -232,7 +269,7 @@ function MiniChart({ topic, measure, units, tone, range }) {
                 pointerEvents: "none",
               }}
             >
-              {release.name} · {shortDay(release.day)}
+              {releaseText(release)}
             </Typography>
           )}
         </Box>
@@ -285,9 +322,12 @@ MiniChart.propTypes = {
   tone: PropTypes.string,
   range: PropTypes.shape({ lo: PropTypes.number, hi: PropTypes.number })
     .isRequired,
+  // The project's changes marked as expected (useExpectedMarks).
+  expected: PropTypes.array,
 };
 
 export default function LiveTimeGrid({
+  projectId = null,
   topics,
   measure,
   topicPath,
@@ -300,6 +340,11 @@ export default function LiveTimeGrid({
   const worse = cards.filter((card) => card.tone === "worse").length;
   const better = cards.filter((card) => card.tone === "better").length;
   const range = sharedRange(topics, measure.unit);
+  // The changes marked as expected over the days the cards draw: a card's
+  // release that is one of them says so.
+  const expected = useExpectedMarks(projectId, gridWindow(topics), {
+    enabled: Boolean(projectId) && topics.some((topic) => topic.release),
+  });
   const against = comparison
     ? comparison.charAt(0).toLowerCase() + comparison.slice(1)
     : "the period before";
@@ -373,6 +418,7 @@ export default function LiveTimeGrid({
               units={units}
               tone={tone}
               range={range}
+              expected={expected}
             />
           </Box>
         ))}
@@ -381,6 +427,8 @@ export default function LiveTimeGrid({
   );
 }
 LiveTimeGrid.propTypes = {
+  // The project, whose changes marked as expected the cards note.
+  projectId: PropTypes.string,
   // Each topic's row; its `release` ({ id, name, at }) is the release the
   // server found it clearly worse on over the 14 days drawn.
   topics: PropTypes.array.isRequired,
