@@ -814,7 +814,7 @@ def _grouped_facts(
         names.append([f"r{j}_{i}" for i in range(len(cols))])
         columns.update(zip(names[-1], cols, strict=True))
     inner = facts.order_by().values(**columns)
-    inner_sql, inner_params = inner.query.sql_with_params()
+    inner_sql, inner_params = store.sql_of(inner)
     placed = (
         store.assignments(
             project, lens, window=window, unit_ids=unit_ids, include_other=False
@@ -822,7 +822,7 @@ def _grouped_facts(
         .order_by()
         .values(a_fact=F("fact_id"), a_topic=F("topic_id"))
     )
-    placed_sql, placed_params = placed.query.sql_with_params()
+    placed_sql, placed_params = store.sql_of(placed)
     width = max((len(cols) for cols in names), default=1)
     # Each fact once per attribute (once with no attribute): its columns as
     # text.

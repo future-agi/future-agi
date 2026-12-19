@@ -1649,7 +1649,7 @@ def _grouped_live(
     if plan.number is not None:
         columns["g_num"] = plan.number
     inner = assignments.order_by().values(**columns)
-    inner_sql, params = inner.query.sql_with_params()
+    inner_sql, params = store.sql_of(inner)
 
     def text(alias: str) -> str:
         return f'u."{alias}"::text'
@@ -2121,7 +2121,7 @@ def _key_coverage(
         return coverage, observed, distinct
     facts = store.facts(project, unit=unit, window=window)
     inner = facts.order_by().values(g_id=F("id"), g_attrs=F("attrs"))
-    inner_sql, params = inner.query.sql_with_params()
+    inner_sql, params = store.sql_of(inner)
     reserved_sql, reserved_params = reserved_key_sql("e.key")
     suspect_sql, suspect_params = may_hold_evidence_sql("e.value")
     # Each key's stored values, but JSON null and text that trims to nothing
