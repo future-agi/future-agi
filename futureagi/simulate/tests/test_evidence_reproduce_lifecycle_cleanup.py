@@ -220,9 +220,7 @@ def test_advance_reproduce_cancels_active_runs_when_import_deleted() -> None:
     qs_runs.filter.return_value = qs_runs
     qs_runs.select_related.return_value = [active_run]
 
-    import_model = SimpleNamespace(
-        Status=er.EvidenceImport.Status, no_workspace_objects=qs_import
-    )
+    import_model = SimpleNamespace(no_workspace_objects=qs_import)
     run_model = SimpleNamespace(no_workspace_objects=qs_runs)
 
     with (
@@ -256,9 +254,7 @@ def test_advance_reproduce_cancels_active_runs_when_no_drafted_cases_remain() ->
     qs_runs.filter.return_value = qs_runs
     qs_runs.select_related.return_value = [active_run]
 
-    import_model = SimpleNamespace(
-        Status=er.EvidenceImport.Status, no_workspace_objects=qs_import
-    )
+    import_model = SimpleNamespace(no_workspace_objects=qs_import)
     case_model = SimpleNamespace(
         Status=er.EvidenceImportCase.Status, no_workspace_objects=qs_cases
     )
@@ -312,9 +308,7 @@ def test_advance_reproduce_cancels_chunk_run_when_all_chunk_cases_left_drafted()
     qs_runs.select_related.return_value = qs_runs
     qs_runs.order_by.return_value = [orphaned_chunk]
 
-    import_model = SimpleNamespace(
-        Status=er.EvidenceImport.Status, no_workspace_objects=qs_import
-    )
+    import_model = SimpleNamespace(no_workspace_objects=qs_import)
     case_model = SimpleNamespace(
         Status=er.EvidenceImportCase.Status, no_workspace_objects=qs_cases
     )
@@ -361,6 +355,9 @@ def test_evidence_review_counts_reproducing_only_for_drafted_cases() -> None:
         source_kind="observe",
         project_id="proj-1",
         dataset_id=None,
+        agent_version_id=None,
+        organization_id="org-1",
+        workspace_id="ws-1",
         created_at=now,
         drafting_job_id=None,
         drafting_batches_done=1,
@@ -371,7 +368,7 @@ def test_evidence_review_counts_reproducing_only_for_drafted_cases() -> None:
         starting_data={},
         suite="default",
         tags=[],
-        environment=SimpleNamespace(id="env-1"),
+        environment=SimpleNamespace(id="env-1", agent_version_id=None),
     )
 
     non_drafted_cases = [
@@ -407,6 +404,7 @@ def test_evidence_review_counts_reproducing_only_for_drafted_cases() -> None:
         patch.object(rev, "is_production", return_value=True),
         patch.object(rev, "is_simulated", return_value=False),
         patch.object(rev, "STOPPED_MESSAGES", {}),
+        patch("simulate.selectors.agent_fix_issue.launch_defaults", return_value={}),
     ):
         result_settled = rev.import_review(imp, epoch_blocker=None)
 
@@ -437,6 +435,7 @@ def test_evidence_review_counts_reproducing_only_for_drafted_cases() -> None:
         patch.object(rev, "is_production", return_value=True),
         patch.object(rev, "is_simulated", return_value=False),
         patch.object(rev, "STOPPED_MESSAGES", {}),
+        patch("simulate.selectors.agent_fix_issue.launch_defaults", return_value={}),
     ):
         result_active = rev.import_review(imp, epoch_blocker=None)
 
