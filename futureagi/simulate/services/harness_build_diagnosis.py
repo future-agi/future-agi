@@ -147,9 +147,26 @@ _PIP_INSTALL_FAILED_RE = re.compile(
     re.IGNORECASE,
 )
 
-_PIP_INSTALL_SUCCEEDED_RE = re.compile(
-    r"\bSuccessfully installed\b",
+_INSTALL_SUCCESS_BOUNDARY_RE = re.compile(
+    r"(?:"
+    r"\bSuccessfully installed\b"
+    r"|\badded\s+\d+\s+packages?\b"
+    r"|\bDone in\s+\d+(?:\.\d+)?\s*(?:ms|s)\b"
+    r"|\bInstalled\s+\d+\s+packages?\b"
+    r")",
     re.IGNORECASE,
+)
+
+_NON_BOUNDARY_AGENT_CODE_MESSAGES = frozenset(
+    {
+        "Installing your agent's dependencies failed.",
+        "Your agent command crashed, timed out, or exited before becoming ready during validation.",
+    }
+)
+_AGENT_CODE_BOUNDARY_PATTERNS: tuple[re.Pattern[str], ...] = tuple(
+    pattern
+    for pattern, message in _AGENT_CODE_ERROR_PATTERNS
+    if message not in _NON_BOUNDARY_AGENT_CODE_MESSAGES
 )
 
 _PIP_FROM_VERSIONS_RE = re.compile(r"\(from versions:\s*([^)]+)\)", re.IGNORECASE)
@@ -507,7 +524,7 @@ def _extract_pip_multiline_refusal(
     # genuine version-pin mismatch rather than an egress/network refusal.
     for check_idx in range(failed_idx, max(failed_idx - 3, -1), -1):
         check_line = lines[check_idx]
-        if _PIP_INSTALL_SUCCEEDED_RE.search(check_line):
+        if _INSTALL_SUCCESS_BOUNDARY_RE.search(check_line):
             break
         versions_match = _PIP_FROM_VERSIONS_RE.search(check_line)
         if (
@@ -525,7 +542,7 @@ def _extract_pip_multiline_refusal(
 
     for idx in range(failed_idx - 1, -1, -1):
         line = lines[idx]
-        if _PIP_INSTALL_SUCCEEDED_RE.search(line):
+        if _INSTALL_SUCCESS_BOUNDARY_RE.search(line):
             return None
         if not _TRANSIENT_INSTALL_RETRY_RE.search(line):
             continue
@@ -548,6 +565,29 @@ def _extract_pip_multiline_refusal(
             excerpt_text = f"{line} | {lines[failed_idx]}"
             return _sanitize_excerpt(excerpt_text, secret_values)[:400]
     return None
+
+
+def _is_agent_code_boundary(line: str) -> bool:
+    if (
+        _INSTALL_NETWORK_REFUSAL_RE.search(line)
+        or _UV_REQUEST_ERROR_RE.search(line)
+        or _UV_CAUSED_BY_NETWORK_RE.search(line)
+    ):
+        return False
+    return any(pattern.search(line) for pattern in _AGENT_CODE_BOUNDARY_PATTERNS)
+
+
+def _active_install_tail(lines: list[str]) -> list[str]:
+    """Return only lines after the latest install-success or agent-code boundary.
+
+    A tolerated network warning or refusal that precedes a successful install
+    or a later agent-code failure must never override the final failure block.
+    """
+    for idx in range(len(lines) - 1, -1, -1):
+        line = lines[idx]
+        if _INSTALL_SUCCESS_BOUNDARY_RE.search(line) or _is_agent_code_boundary(line):
+            return lines[idx + 1 :]
+    return lines
 
 
 def _extract_install_network_failure(
@@ -575,6 +615,7 @@ def _extract_install_network_failure(
         if not text:
             continue
         lines = [raw_line.strip() for raw_line in text.splitlines() if raw_line.strip()]
+        lines = _active_install_tail(lines)
         if not lines:
             continue
 

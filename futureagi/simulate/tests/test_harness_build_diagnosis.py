@@ -847,3 +847,137 @@ def test_public_registry_403_with_auth_wording_and_blocked_hosts_stays_agent_con
     assert diagnosis is not None
     assert diagnosis["owner"] == "agent_config"
     assert "authentication" in diagnosis["title"].lower()
+
+
+def test_nonfatal_pip_connection_error_before_successful_install_and_import_error_stays_agent_code():
+    """R1: non-fatal pip fetch warning before Successfully installed + ImportError stays agent_code."""
+    diagnosis = diagnose_build_failure(
+        {
+            "domain": "environment",
+            "stage": "building",
+            "code": "build_failed",
+            "cause": "unknown",
+            "message": "Build failed",
+            "details": {
+                "process_logs": (
+                    "Could not fetch URL https://pypi.org/simple/pip/: "
+                    "There was a problem confirming the ssl certificate: "
+                    "Failed to establish a new connection - skipping\n"
+                    "Successfully installed fastapi-0.115.0\n"
+                    "Traceback (most recent call last):\n"
+                    '  File "/app/main.py", line 1, in <module>\n'
+                    "ImportError: attempted relative import with no known parent package"
+                ),
+            },
+        }
+    )
+
+    assert diagnosis is not None
+    assert diagnosis["owner"] == "agent_code"
+    assert "ImportError" in (diagnosis.get("evidence_excerpt") or "")
+
+
+def test_nonfatal_pip_connection_error_before_successful_install_with_agent_process_message_stays_agent_code():
+    """R1 with build/build_failed (agent) message stays agent_code."""
+    diagnosis = diagnose_build_failure(
+        {
+            "domain": "environment",
+            "stage": "building",
+            "code": "unknown",
+            "cause": "unknown",
+            "message": "build/build_failed (agent): exited 1",
+            "details": {
+                "process_logs": (
+                    "Could not fetch URL https://pypi.org/simple/pip/: "
+                    "Failed to establish a new connection - skipping\n"
+                    "Successfully installed fastapi-0.115.0\n"
+                    "Traceback (most recent call last):\n"
+                    '  File "/app/main.py", line 1, in <module>\n'
+                    "ImportError: attempted relative import with no known parent package"
+                ),
+            },
+        }
+    )
+
+    assert diagnosis is not None
+    assert diagnosis["owner"] == "agent_code"
+    assert "ImportError" in (diagnosis.get("evidence_excerpt") or "")
+
+
+def test_tolerated_pip_self_upgrade_failure_before_successful_install_and_import_error_stays_agent_code():
+    """R2: tolerated pip -U pip failure before Successfully installed + ImportError stays agent_code."""
+    diagnosis = diagnose_build_failure(
+        {
+            "domain": "environment",
+            "stage": "building",
+            "code": "build_failed",
+            "cause": "unknown",
+            "message": "build/build_failed (agent): exited 1",
+            "details": {
+                "process_logs": (
+                    "WARNING: Retrying (Retry(total=4, connect=None)) after connection "
+                    "broken by 'NewConnectionError': Failed to establish a new connection: /simple/pip/\n"
+                    "ERROR: Could not find a version that satisfies the requirement pip (from versions: none)\n"
+                    "ERROR: No matching distribution found for pip\n"
+                    "Successfully installed fastapi-0.115.0 uvicorn-0.30.0\n"
+                    "Traceback (most recent call last):\n"
+                    '  File "/app/main.py", line 1, in <module>\n'
+                    "ImportError: attempted relative import with no known parent package"
+                ),
+            },
+        }
+    )
+
+    assert diagnosis is not None
+    assert diagnosis["owner"] == "agent_code"
+    assert "ImportError" in (diagnosis.get("evidence_excerpt") or "")
+
+
+def test_import_error_without_network_lines_control_stays_agent_code():
+    """Control: ImportError logs without network lines stay agent_code."""
+    diagnosis = diagnose_build_failure(
+        {
+            "domain": "environment",
+            "stage": "building",
+            "code": "build_failed",
+            "cause": "unknown",
+            "message": "build/build_failed (agent): exited 1",
+            "details": {
+                "process_logs": (
+                    "Traceback (most recent call last):\n"
+                    '  File "/app/main.py", line 1, in <module>\n'
+                    "ImportError: attempted relative import with no known parent package"
+                ),
+            },
+        }
+    )
+
+    assert diagnosis is not None
+    assert diagnosis["owner"] == "agent_code"
+    assert "ImportError" in (diagnosis.get("evidence_excerpt") or "")
+
+
+def test_npm_and_uv_install_success_boundaries_ignore_earlier_network_refusal():
+    """npm 'added N packages' and uv 'Installed N packages' stop earlier network refusals."""
+    for success_line in ("added 42 packages in 2s", "Installed 5 packages in 180ms"):
+        diagnosis = diagnose_build_failure(
+            {
+                "domain": "environment",
+                "stage": "building",
+                "code": "build_failed",
+                "cause": "unknown",
+                "message": "build/build_failed (agent): exited 1",
+                "details": {
+                    "process_logs": (
+                        "error sending request for url (https://pypi.org/simple/foo/)\n"
+                        "Caused by: dns error: failed to lookup address information\n"
+                        f"{success_line}\n"
+                        "TypeError: Cannot read properties of undefined (reading 'start')"
+                    ),
+                },
+            }
+        )
+
+        assert diagnosis is not None
+        assert diagnosis["owner"] == "agent_code"
+        assert "TypeError" in (diagnosis.get("evidence_excerpt") or "")
