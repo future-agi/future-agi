@@ -1901,6 +1901,10 @@ PROBE_OVERFLOW_SETTINGS: tuple[tuple[str, str], ...] = (
     ("ev_leaf_overflow", "read_overflow_mode_leaf"),
     ("ev_timeout_overflow", "timeout_overflow_mode"),
     ("ev_timeout_leaf_overflow", "timeout_overflow_mode_leaf"),
+    ("ev_set_overflow", "set_overflow_mode"),
+    ("ev_group_by_overflow", "group_by_overflow_mode"),
+    ("ev_result_overflow", "result_overflow_mode"),
+    ("ev_distinct_overflow", "distinct_overflow_mode"),
 )
 
 
@@ -1913,6 +1917,9 @@ PROBE_OVERFLOW_SETTINGS: tuple[tuple[str, str], ...] = (
 PROBE_ROW_SETTINGS: tuple[tuple[str, str], ...] = (
     ("ev_final", "getSetting('final')"),
     ("ev_table_filters", "toString(getSetting('additional_table_filters'))"),
+    ("ev_limit", "getSetting('limit')"),
+    ("ev_offset", "getSetting('offset')"),
+    ("ev_result_filter", "toString(getSetting('additional_result_filter'))"),
 )
 
 
@@ -2441,16 +2448,34 @@ def _final_is_off(value: Any) -> bool:
     return type(value) is str and value in ("0", "false")
 
 
+def _zero_setting(value: Any) -> bool:
+    """Whether ``value``, a numeric limit or offset setting as the probe
+    returns it, is zero: ``0`` or ``"0"``, each of its own type. No other
+    value is, so ``False``, ``0.0`` and ``None`` are not."""
+    if type(value) is int:
+        return value == 0
+    return type(value) is str and value == "0"
+
+
 def _probe_rows_hidden(row: Mapping[str, Any]) -> bool:
     """Whether the candidate probe's ``row`` says it ran with a setting that
     can hide a stored row of the trace from it (``PROBE_ROW_SETTINGS``):
-    ``final`` other than off (``_final_is_off``), under which it sees only the
-    latest version of each row, or any table filter, a value other than the
-    text of none (``_NO_TABLE_FILTERS``). Both are read first, so a row
-    without one of them raises ``KeyError``."""
-    final, filters = [row[name] for name, _ in PROBE_ROW_SETTINGS]
+    ``final`` other than off (``_final_is_off``), any table filter other than
+    none (``_NO_TABLE_FILTERS``), a non-zero ``limit`` or ``offset``
+    (``_zero_setting``), or a non-empty ``additional_result_filter``. Every
+    setting is read first, so a row without one of them raises ``KeyError``."""
+    final, filters, limit, offset, result_filter = [
+        row[name] for name, _ in PROBE_ROW_SETTINGS
+    ]
     no_filters = type(filters) is str and filters in _NO_TABLE_FILTERS
-    return not (_final_is_off(final) and no_filters)
+    no_result_filter = type(result_filter) is str and result_filter == ""
+    return not (
+        _final_is_off(final)
+        and no_filters
+        and _zero_setting(limit)
+        and _zero_setting(offset)
+        and no_result_filter
+    )
 
 
 def _detail_trace_needs_read(
