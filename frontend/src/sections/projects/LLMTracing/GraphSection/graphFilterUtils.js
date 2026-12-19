@@ -38,9 +38,9 @@ export const buildDefaultDateEntry = (existingFilters, dateFilter) => {
  *
  * Keep the merge order stable so every visualization describes the same row
  * set as its grid: validated grid/saved-view filters, explicit graph filters,
- * Display filters, eval-only, then the date constraint. The first explicit
- * created_at filter wins by that same source precedence; all other created_at
- * entries are omitted so the graph never receives conflicting date ranges.
+ * Display filters, eval-only, then the date constraints. All explicit
+ * created_at filters are preserved in source order so graphs intersect every
+ * date bound consistently with the trace table.
  *
  * UI-only keys (the FE React-key `id`, etc.) are NOT stripped here — callers
  * pass the result through `toBackendFilters` (../common) at the POST
@@ -58,14 +58,14 @@ export const combineGraphFilters = ({
     ...(extraFilters || []),
     ...(metricFilters || []),
   ];
-  const explicitDateFilter = merged.find(isCreatedAtFilter);
+  const explicitDateFilters = merged.filter(isCreatedAtFilter);
   const nonDateFilters = merged.filter((filter) => !isCreatedAtFilter(filter));
 
   return [
     ...nonDateFilters,
     ...(hasEvalFilter ? [FILTER_FOR_HAS_EVAL] : []),
-    ...(explicitDateFilter
-      ? [explicitDateFilter]
+    ...(explicitDateFilters.length > 0
+      ? explicitDateFilters
       : buildDefaultDateEntry([], dateFilter)),
   ];
 };

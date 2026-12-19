@@ -165,7 +165,7 @@ describe("combineGraphFilters", () => {
     expect(withDefault[0].filter_config.filter_op).toBe("between");
   });
 
-  it("keeps one created_at filter with deterministic source precedence", () => {
+  it("preserves all explicit created_at filters so graphs intersect bounds like the trace table", () => {
     const explicitGraphDateFilter = {
       ...createdAtFilter,
       filter_config: {
@@ -181,8 +181,13 @@ describe("combineGraphFilters", () => {
       hasEvalFilter: false,
     });
 
-    expect(result).toEqual([statusFilter, metricFilter, createdAtFilter]);
-    expect(result.filter(isCreatedAtFilter)).toHaveLength(1);
+    expect(result).toEqual([
+      statusFilter,
+      metricFilter,
+      createdAtFilter,
+      explicitGraphDateFilter,
+    ]);
+    expect(result.filter(isCreatedAtFilter)).toHaveLength(2);
   });
 
   it("appends the has-eval filter when enabled", () => {
