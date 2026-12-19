@@ -19,9 +19,9 @@ import {
 } from "@mui/material";
 import { useQueryClient } from "@tanstack/react-query";
 import { enqueueSnackbar } from "notistack";
+import { useDashboardFilterValues } from "src/hooks/useDashboards";
 import { formatCount } from "src/sections/projects/Insights/insightsFormat";
 import {
-  capitalised,
   errorMessage,
   unitWords,
   useDisableTopics,
@@ -41,9 +41,11 @@ import {
   LANGUAGES,
   READING_MODELS,
   alertChanges,
+  environmentChoices,
   lensesBody,
   lensesChanged,
   projectAlerts,
+  readLabel,
   savedText,
   switchable,
   weekCredits,
@@ -157,6 +159,16 @@ export default function TopicsSettingsDrawer({
   const enable = useEnableTopics();
   const disable = useDisableTopics();
   const pricing = useLiveRead("pricing", { project_id: projectId });
+  const environmentRead = useDashboardFilterValues({
+    metricName: "environment",
+    metricType: "system_metric",
+    projectIds: projectId ? [projectId] : [],
+    enabled: Boolean(projectId),
+  });
+  const environments = environmentChoices(
+    environmentRead.data?.pages,
+    config.environment,
+  );
   const existing = useTopicAlerts(projectId);
   const saved = projectAlerts(existing.data?.alerts);
   useEffect(() => {
@@ -478,20 +490,30 @@ export default function TopicsSettingsDrawer({
             >
               {unitChoices.map((u) => (
                 <ToggleButton key={u} value={u} disabled>
-                  {capitalised(u)}
+                  {readLabel(u, config)}
                 </ToggleButton>
               ))}
             </ToggleButtonGroup>
           </Row>
+          {/* The project's own environments, as Observe's picker lists
+              them; All environments reads every one. */}
           <TextField
+            select
             size="small"
             label="Environment"
-            placeholder="All environments"
             value={environment}
             onChange={(event) => setEnvironment(event.target.value)}
-            helperText={`Only ${units.many} from this environment are read, such as production. Leave empty for all environments.`}
-            inputProps={{ maxLength: 32 }}
-          />
+            SelectProps={{ displayEmpty: true }}
+            InputLabelProps={{ shrink: true }}
+            helperText={`Only ${units.many} from this environment are read.`}
+          >
+            <MenuItem value="">All environments</MenuItem>
+            {environments.map((value) => (
+              <MenuItem key={value} value={value}>
+                {`environment = ${value}`}
+              </MenuItem>
+            ))}
+          </TextField>
         </Section>
         <Section
           id="groupings"

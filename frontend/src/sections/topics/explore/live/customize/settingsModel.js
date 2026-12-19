@@ -43,6 +43,40 @@ export function weekCredits({ units, rate, per1k, basic }) {
   return Math.max(0, Math.round((units * rate * per1k) / 1000));
 }
 
+// What Observe calls a span with no environment; Topics reads the
+// environment a span names, so this one matches nothing there.
+const UNSET_ENVIRONMENT = "default";
+
+/**
+ * The environments the What to read menu offers: the project's own, read
+ * as Observe's environment picker reads them (pages of `{values}`), sorted,
+ * with the one saved kept even before (or without) a read.
+ */
+export function environmentChoices(pages, saved = "") {
+  const seen = new Set();
+  (pages ?? []).forEach((page) =>
+    (page?.values ?? []).forEach((option) => {
+      const value =
+        option && typeof option === "object" && "value" in option
+          ? option.value
+          : option;
+      const text = value === null || value === undefined ? "" : String(value);
+      if (text.trim() && text !== UNSET_ENVIRONMENT) seen.add(text);
+    }),
+  );
+  const kept = String(saved ?? "").trim();
+  if (kept) seen.add(kept);
+  return [...seen].sort((a, b) => a.localeCompare(b));
+}
+
+/** "Sessions", or the project's own word for the unit it reads ("Runs"). */
+export function readLabel(unit, config) {
+  const many = config?.unit_label?.many;
+  if (unit === config?.unit && typeof many === "string" && many.trim())
+    return many.charAt(0).toUpperCase() + many.slice(1);
+  return unit.charAt(0).toUpperCase() + unit.slice(1);
+}
+
 /** "all sessions" or "20% of sessions", for the saved message. */
 export const coverageText = (rate, many) =>
   rate >= 1 ? `all ${many}` : `${Math.round(rate * 100)}% of ${many}`;

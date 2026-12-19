@@ -16,6 +16,7 @@ const h = vi.hoisted(() => ({
   update: vi.fn(),
   remove: vi.fn(),
   snack: vi.fn(),
+  environments: { data: undefined },
 }));
 
 vi.mock("src/components/iconify", () => ({ default: () => null }));
@@ -38,13 +39,18 @@ vi.mock("../../../api/alertsApi", async (importOriginal) => ({
   refreshAlerts: vi.fn(),
 }));
 vi.mock("../../liveApi", () => ({ useLiveRead: () => h.pricing }));
+vi.mock("src/hooks/useDashboards", () => ({
+  useDashboardFilterValues: () => h.environments,
+}));
 
 import TopicsSettingsDrawer from "../TopicsSettingsDrawer";
 import {
   alertChanges,
   alertsText,
+  environmentChoices,
   lensesBody,
   lensesChanged,
+  readLabel,
   savedText,
   weekCredits,
   weekUnits,
@@ -111,6 +117,7 @@ beforeEach(() => {
     },
   };
   h.alerts = { data: { alerts: [] } };
+  h.environments = { data: undefined };
   h.save.mockImplementation(async (body) => ({ ...CONFIG, ...body }));
 });
 
@@ -232,6 +239,38 @@ describe("Topics settings", () => {
     );
   });
 
+  // The design's What to read: the project's own unit word on Read, and a
+  // menu of its environments rather than a free-text box.
+  it("reads with the project's unit word and picks an environment from a menu", async () => {
+    h.environments = {
+      data: {
+        pages: [{ values: ["staging", { value: "production" }, "default"] }],
+      },
+    };
+    setup({
+      ...CONFIG,
+      unit: "traces",
+      unit_label: { one: "run", many: "runs" },
+    });
+    expect(screen.getByRole("button", { name: "Runs" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Sessions" })).toBeDisabled();
+    const menu = screen.getByRole("combobox", { name: /^Environment/ });
+    expect(menu).toHaveTextContent("All environments");
+    fireEvent.mouseDown(menu);
+    const options = screen.getAllByRole("option").map((o) => o.textContent);
+    expect(options).toEqual([
+      "All environments",
+      "environment = production",
+      "environment = staging",
+    ]);
+    fireEvent.click(
+      screen.getByRole("option", { name: "environment = production" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(h.save).toHaveBeenCalled());
+    expect(h.save.mock.calls[0][0].environment).toBe("production");
+  });
+
   it("offers Add grouping from the groupings", () => {
     const onAddGrouping = vi.fn();
     setup(CONFIG, { onAddGrouping });
@@ -296,5 +335,19 @@ describe("settingsModel", () => {
       "Topics alerts are sent when a new topic appears, or a measure drops by more than 10 points. They are listed under Observe › Alerts.",
     );
     expect(alertsText([], "sessions")).toMatch(/^No Topics alerts are on/);
+  });
+
+  it("lists the project's environments, the saved one kept, unset left out", () => {
+    const pages = [{ values: ["staging", "default", null, ""] }];
+    expect(environmentChoices(pages)).toEqual(["staging"]);
+    expect(environmentChoices(pages, "qa")).toEqual(["qa", "staging"]);
+    expect(environmentChoices(undefined, "")).toEqual([]);
+  });
+
+  it("labels Read with the project's word for the unit it reads", () => {
+    const runs = { unit: "traces", unit_label: { one: "run", many: "runs" } };
+    expect(readLabel("traces", runs)).toBe("Runs");
+    expect(readLabel("sessions", runs)).toBe("Sessions");
+    expect(readLabel("calls", { unit: "calls" })).toBe("Calls");
   });
 });
