@@ -3421,6 +3421,7 @@ def _apply_harness_evaluation_outputs(
     # Nobody reads the localizer on a fix's check run, so it is not paid for there.
     # Asked once, and only when a localizer would run.
     check_run: bool | None = None
+    keeps_recordings: bool | None = None
     for evaluation in evaluations:
         if not isinstance(evaluation, dict):
             continue
@@ -3505,9 +3506,16 @@ def _apply_harness_evaluation_outputs(
         if localize_errors and config is not None and config.error_localizer:
             if check_run is None:
                 check_run = is_fix_check_run(call_execution.test_execution_id)
+            if keeps_recordings is None:
+                from simulate.utils.recording_visibility import call_recordings_kept
+
+                try:
+                    keeps_recordings = call_recordings_kept(call_execution)
+                except Exception:  # noqa: BLE001 - fail closed when visibility cannot be read
+                    keeps_recordings = False
             transcript = (
                 ""
-                if check_run
+                if check_run or not keeps_recordings
                 else _render_harness_transcript(transcript_segments or [])
             )
             if transcript:
