@@ -535,7 +535,7 @@ def any_reading_waiting(version_id: str, *, job_id: str) -> bool:
     )
     if org_id is None:
         return False
-    return _readings_of([str(version_id)], {str(org_id)}).exists()
+    return bool(_readings_of([str(version_id)], {str(org_id)}).exists())
 
 
 def _readings_of(version_ids: list[str], organization_ids: set[str]):
