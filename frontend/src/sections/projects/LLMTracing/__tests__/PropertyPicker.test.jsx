@@ -532,7 +532,9 @@ describe("PropertyPicker for Split by", () => {
   it("counts what can't split only once the catalog is read whole", () => {
     renderPicker({ splitMode: splitMode(), hasNextCatalogPage: true });
     expect(screen.getByRole("button", { name: "Show more" })).toBeVisible();
-    expect(screen.queryByRole("button", { name: /^Show \d+ more$/ })).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: /^Show \d+ more$/ }),
+    ).toBeNull();
   });
 
   it("lists each System field once when the catalog names it twice", () => {

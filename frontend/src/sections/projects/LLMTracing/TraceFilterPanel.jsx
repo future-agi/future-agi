@@ -6742,10 +6742,14 @@ const TraceFilterPanel = ({
     ]) {
       selectedAttributesById.set(property.id, property);
     }
-    return mergeRetainedAttributeProperties(discovered, [
+    const merged = mergeRetainedAttributeProperties(discovered, [
       ...selectedAttributesById.values(),
     ]);
+    // The hub's Query lists the properties Basic lists: a catalog search
+    // brings back "Trace Id" as Basic's "Trace ID", each System field once.
+    return designedPicker ? designedPickerProperties(merged) : merged;
   }, [
+    designedPicker,
     pinnedQueryAttributeProperties,
     properties,
     queryCatalogProperties,

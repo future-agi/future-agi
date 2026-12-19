@@ -247,6 +247,33 @@ describe("Basic or Query", () => {
     expect(screen.queryByText(/equals/)).toBeNull();
   });
 
+  it("lists the properties by Basic's names", async () => {
+    panel({
+      showQueryTab: true,
+      designedPicker: true,
+      properties: [
+        { id: "name", name: "Trace Name", category: "system", type: "string" },
+        {
+          id: "trace_id",
+          name: "Trace Id",
+          category: "system",
+          type: "string",
+        },
+        ...PROPERTIES,
+      ],
+    });
+    fireEvent.click(screen.getByRole("tab", { name: "Query" }));
+    const input = screen.getByRole("combobox");
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: "trace" } });
+    const names = () =>
+      screen.getAllByRole("option").map((option) => option.textContent);
+    await waitFor(() =>
+      expect(names().some((name) => name.includes("Trace ID"))).toBe(true),
+    );
+    expect(names().some((name) => name.includes("Trace Id"))).toBe(false);
+  });
+
   it("opens on Basic where nothing is kept", () => {
     const first = panel({ showQueryTab: true, modeMemoryKey: "hub" });
     fireEvent.click(screen.getByRole("tab", { name: "Query" }));
