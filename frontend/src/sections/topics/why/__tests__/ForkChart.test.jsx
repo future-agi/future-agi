@@ -2015,6 +2015,23 @@ describe("A users verdict's what-if", () => {
     );
   });
 
+  it("names it in the hover readout on the days after the change", () => {
+    const model = hourly(mixed());
+    const row = (t) => {
+      const rows = readoutAt(model, t, "%").rows;
+      return rows.find((item) => item.key === "counterfactual");
+    };
+    // The design's readout row, on an after day only.
+    expect(row(at(26))).toEqual({
+      key: "counterfactual",
+      label: "If requests matched last week",
+      text: "73%",
+    });
+    expect(row(at(23))).toBeUndefined();
+    const plain = readoutAt(hourly(explanation().result), at(26), "%").rows;
+    expect(plain.map((item) => item.key)).not.toContain("counterfactual");
+  });
+
   it("draws none on any other verdict, or without a what-if", () => {
     expect(hourly(explanation().result).counterfactual).toBeNull();
     expect(hourly(mixed({ counterfactual: null })).counterfactual).toBeNull();

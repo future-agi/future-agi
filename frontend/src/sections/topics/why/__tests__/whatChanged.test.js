@@ -742,6 +742,24 @@ describe("cardDelta", () => {
     });
   });
 
+  it("writes a rate's points as its levels read, as the explainer's title", () => {
+    // 92.1% to 60.6%: "61%" and "↓31", not the "↓32" of the 31.5 between.
+    const base = explanation().result;
+    const half = explanation({
+      result: {
+        change: {
+          ...base.change,
+          onset: { ...base.change.onset, delta: -31.5 },
+          segments: [
+            { ...base.change.segments[0], mean: 92.1 },
+            ...base.change.segments.slice(1),
+          ],
+        },
+      },
+    });
+    expect(cardDelta(half)).toMatchObject({ value: "61%", change: "↓31" });
+  });
+
   it("uses the metric's unit for other numbers", () => {
     const latency = explanation({
       request: { metric: { type: "system_metric", id: "latency_p95" } },

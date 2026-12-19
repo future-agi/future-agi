@@ -419,12 +419,18 @@ export function shownChecks(result) {
 
 // The check the server names when it re-scores old sessions instead.
 const RESCORED_CHECK = "Re-scored old sessions";
+// The check the server names first for normal ups and downs.
+const OUTSIDE_RANGE_CHECK = "Outside the normal range";
 
 // A check's name in the ⓘ, which no first-time reader can take for a
 // control: "Timing fits", "Same-day check", "Re-scored old sessions",
 // "Replay agrees" or "Replay not run".
 function checkName(check) {
-  if (check.id === "timing") return "Timing fits";
+  if (check.id === "timing") {
+    return check.label === OUTSIDE_RANGE_CHECK
+      ? OUTSIDE_RANGE_CHECK
+      : "Timing fits";
+  }
   if (check.id === "same_days") {
     return check.label === RESCORED_CHECK ? RESCORED_CHECK : "Same-day check";
   }
@@ -444,14 +450,71 @@ function checkName(check) {
  */
 export function howChecks(result) {
   const kind = result?.verdict?.kind;
-  return shownChecks(result)
-    .filter((check) => !(kind === "noise" && check.id === "timing"))
+  const mix = mixCheck(result);
+  const rows = shownChecks(result)
+    // Normal ups and downs have no start: their first check is whether the
+    // number left its normal range, as the design's row, not timing.
+    .filter(
+      (check) =>
+        !(
+          kind === "noise" &&
+          check.id === "timing" &&
+          check.label !== OUTSIDE_RANGE_CHECK
+        ),
+    )
+    // A new kind of request's split stands in for the same-days check.
+    .filter((check) => !(mix && check.id === "same_days"))
     .map((check) => ({
       id: check.id,
       label: checkName(check),
       state: ["pass", "fail"].includes(check.state) ? check.state : "not_run",
-      text: isText(check.text) ? check.text : "",
+      text: isText(check.text) ? heldCheckText(check.text, result) : "",
     }));
+  if (!mix) return rows;
+  const at = rows.findIndex((row) => row.id === "timing") + 1;
+  return [...rows.slice(0, at), mix, ...rows.slice(at)];
+}
+
+// The server writes a noise check's normal range as two bare numbers
+// ("-20.34 to 22.69"), from the band before it is held to what the unit
+// can read.
+// A comma inside a number only ever groups three digits, so a comma after
+// the range ("5,207, but…") is not taken into it.
+const BARE_NUMBER = String.raw`[-−]?\d+(?:,\d{3})*(?:\.\d+)?`;
+const BARE_RANGE = new RegExp(`${BARE_NUMBER} to ${BARE_NUMBER}`);
+
+// A normal-ups-and-downs check's text with its range as the tile and the
+// band read it: held to what the unit can read and in the unit ("$0–
+// $22.69", "85%–87%"), never a negative cost or count. Any other text is
+// kept as the server wrote it.
+function heldCheckText(text, result) {
+  const band = result?.change?.normal_band;
+  if (result?.verdict?.kind !== "noise") return text;
+  if (!isNumber(band?.lo) || !isNumber(band?.hi) || !BARE_RANGE.test(text)) {
+    return text;
+  }
+  const unit = unitOf(result);
+  const held = heldRange(band.lo, band.hi, unit);
+  return text.replace(BARE_RANGE, rangeText(held.lo, held.hi, unit));
+}
+
+// The check of a number over every topic that moved with who was asking,
+// as the design's "New vs same requests" row: the part new kinds of
+// request carry and the part the topics already asked carry, from the
+// split the run kept ("New topics −2.5, the same topics −1.9"). Null on any
+// other verdict.
+function mixCheck(result) {
+  const mix = mixOf(result);
+  if (!mix) return null;
+  const unit = unitOf(result);
+  const digits = partDigits(mix.new_part + mix.same_part, unit);
+  const part = (value) => formatPart(value, unit, digits);
+  return {
+    id: "same_days",
+    label: "New vs same requests",
+    state: "pass",
+    text: `New topics ${part(mix.new_part)}, the same topics ${part(mix.same_part)}.`,
+  };
 }
 
 /**
@@ -717,6 +780,29 @@ export function deltaChip(delta, unit) {
   }
   return `${arrow}${formatAmount(delta, unit)}`;
 }
+
+// A rate that moved this many points or more, between levels of at least
+// this much, is written in whole points everywhere on its page: the
+// design's one rounding rule per story (its whole-point stories).
+const WHOLE_POINTS = 10;
+
+/**
+ * A rate's change in whole points, as its page writes it: the two levels'
+ * whole percents apart, so "92%" to "61%" is 31 points, not the 31.5
+ * between 92.1% and 60.6%. The title's chip, a card's, the waterfall's ends
+ * and parts and "overall" then all add up. Null for any other unit, a move
+ * under 10 points, or a level under 10%, which is written with a tenth.
+ */
+export function wholePoints(before, after, unit) {
+  if (unit !== "%" || !isNumber(before) || !isNumber(after)) return null;
+  if (Math.abs(after - before) < WHOLE_POINTS) return null;
+  if (Math.min(Math.abs(before), Math.abs(after)) < WHOLE_POINTS) return null;
+  return Math.round(after) - Math.round(before);
+}
+
+// A split's own reading of a change within this many points of the title's
+// is the same change, read again over the same days.
+const SAME_CHANGE_POINTS = 1;
 
 /** A change without its sign: "31 points", "120 ms", "$0.015". */
 export function formatAmount(amount, unit) {
@@ -1544,7 +1630,9 @@ export function headlineOf(result, bucket = null) {
  * The change a cause or part-cause verdict names, in the strip's words:
  * `{ role, name }`, e.g. "Cause" and "Prompt v2.4" from the headline
  * "Prompt v2.4 · 31 of 31 points", or else the name of the change that
- * leads. Null for any other verdict, or with no name to give.
+ * leads. A new kind of request is named as the headline names it, "New
+ * request: Cancel subscription", since the card's eyebrow only says "Your
+ * users changed". Null for any other verdict, or with no name to give.
  */
 export function verdictCause(result) {
   const verdict = result?.verdict;
@@ -1555,8 +1643,15 @@ export function verdictCause(result) {
   const lead = eventById(result, leadEventId(result));
   const name = match ? match[1] : lead?.label;
   if (!isText(name)) return null;
-  const state = verdict.kind === "cause" ? STATE.CAUSE : STATE.PARTLY;
-  return { role: GROUP_LABEL[state], name: name.trim() };
+  // A new kind of request that carried most of the number is its cause, as
+  // the design's card says.
+  const state = verdict.kind === "partial" ? STATE.PARTLY : STATE.CAUSE;
+  const named = name.trim();
+  const prefix =
+    result?.family === "users" && !named.startsWith(NEW_REQUEST)
+      ? NEW_REQUEST
+      : "";
+  return { role: GROUP_LABEL[state], name: `${prefix}${named}` };
 }
 
 /**
@@ -1836,7 +1931,9 @@ function roundParts(values, causeIndex, total, digits) {
  * the same decimals and After is that plus `total`, so the end bars agree
  * with the parts. `partDecimals` are the most decimals a printed part
  * needs, which every part is written with. The rest's column is left out
- * when it rounds to nothing.
+ * when it rounds to nothing. A rate that moved 10 points or more is written
+ * in whole points instead (`whole`), as the title writes it: its ends are
+ * the levels' whole percents and every part shares the rounding.
  * `head` marks the one column that carries colour: the cause, else the
  * changes that landed together, else the largest part.
  */
@@ -1875,11 +1972,18 @@ export function waterfallModel(result) {
   let explained = null;
   if (causeIndex !== -1) explained = steps[causeIndex].d;
   else if (!joint) explained = steps.reduce((sum, step) => sum + step.d, 0);
-  const digits = waterfallDigits(delta, explained);
-  const total = roundLikeHeadline(delta, digits);
+  // A rate that moved 10 points or more reads in whole points, its ends
+  // the whole percents the title writes, as the design's waterfall does
+  // ("92% → −30 → −1 → 61%").
+  const whole = wholePoints(before, after, unit);
+  const digits = whole === null ? waterfallDigits(delta, explained) : 0;
+  const total = whole ?? roundLikeHeadline(delta, digits);
+  // In whole points every part, the cause too, shares the rounding, so a
+  // cause of −31.5 in a 31-point change reads −31, not −32 beside a "+1"
+  // not explained; the headline's points follow the bar (causeHeadline).
   const shown = roundParts(
     [...steps.map((step) => step.d), restD],
-    causeIndex,
+    whole === null ? causeIndex : -1,
     total,
     digits,
   );
@@ -1940,7 +2044,15 @@ export function waterfallModel(result) {
   const partDecimals = Math.max(
     ...shown.map((value) => decimalsUsed(value, digits)),
   );
-  return { columns, delta, total, digits, partDecimals, unit };
+  return {
+    columns,
+    delta,
+    total,
+    digits,
+    partDecimals,
+    unit,
+    whole: whole !== null,
+  };
 }
 
 // The cause's points in the last part of a saved headline ("30.2" in
@@ -1978,7 +2090,16 @@ export function causeHeadline(headline, model) {
     return headline;
   }
   const points = formatPartSize(cause.shown, model.partDecimals);
-  return `${head}${before}${points}${tail.slice(whole.length)}`;
+  let rest = tail.slice(whole.length);
+  // In whole points the change it is out of is whole too: "30 of 31
+  // points", as the title and the waterfall write it, not "30 of 31.5".
+  if (model.whole && isNumber(model.total)) {
+    rest = rest.replace(
+      /^( of )[\d.,]+/,
+      `$1${formatPartSize(model.total, model.partDecimals)}`,
+    );
+  }
+  return `${head}${before}${points}${rest}`;
 }
 
 const DIFF_OPS = { "+": "add", "-": "del", " ": "same" };
@@ -2170,6 +2291,45 @@ function movedText(without, withValue, unit) {
  */
 export function alsoMovedOf(result, eventId) {
   const rows = eventId ? result?.comparisons?.[eventId]?.also_moved : null;
+  return [
+    ...ownMeasuresMoved(rows),
+    ...topicsMoved(eventId ? result?.comparisons?.[eventId]?.elsewhere : null),
+  ];
+}
+
+// A move in another topic under this many points reads as no change, as
+// Restore's list of other topics rounds it.
+const TOPIC_SAME_POINTS = 0.5;
+
+// The other topics whose sessions ran the change (the comparison's
+// `elsewhere`): the same measure there without it and with it on the same
+// days, as the design's chips read "Track an order: no change". A topic
+// with a side missing is left out.
+function topicsMoved(rows) {
+  return listOf(rows)
+    .filter(
+      (row) =>
+        isRow(row) &&
+        isText(row.name) &&
+        isNumber(row.with) &&
+        isNumber(row.without),
+    )
+    .map((row, i) => {
+      const same = Math.abs(row.with - row.without) < TOPIC_SAME_POINTS;
+      const [withoutText, withText] = formatPair(row.without, row.with, "%");
+      return {
+        key: `topic-${textOf(row.topic_id) || i}`,
+        label: row.name.trim(),
+        withoutText,
+        withText,
+        deltaText: same ? "no change" : movedText(row.without, row.with, "%"),
+        same,
+      };
+    });
+}
+
+// The other measures the run compared on this topic or project.
+function ownMeasuresMoved(rows) {
   return listOf(rows)
     .filter(
       (row) =>
@@ -2948,9 +3108,11 @@ const TOOL_TITLE = {
   latency: "Tool speed, slowest 1 in 20 replies",
   errors: "Tool calls that failed",
 };
+// The held line's words after its level, the design's for a slower tool:
+// "Held at 91% while the tool was slower".
 const TOOL_HELD_WHILE = {
-  latency: "the tool slowed",
-  errors: "tool errors rose",
+  latency: "while the tool was slower",
+  errors: "while tool errors rose",
 };
 // The group without the leading change, named for its lane.
 const HELD_BY = { prompt: "Other versions", model: "Other models" };
@@ -3066,7 +3228,7 @@ export function toolProofOf(result, eventId) {
       held = {
         label,
         text: value
-          ? `Held at ${value} as ${TOOL_HELD_WHILE[diff.metric]}`
+          ? `Held at ${value} ${TOOL_HELD_WHILE[diff.metric]}`
           : row.reason.trim(),
         points: controlPoints(result, leadId),
         // Their line is drawn against the size of the change explained, so
@@ -3195,7 +3357,16 @@ export function whereModel(result, saved = result?.decompose) {
   if (!values || segments.length < 2) {
     const reason = values === 0 ? SPLIT_REASONS[saved.reason] : null;
     return reason
-      ? { title, key, by, answer: reason, rows: [], even: null, unit }
+      ? {
+          title,
+          key,
+          by,
+          answer: reason,
+          rows: [],
+          even: null,
+          unit,
+          reason: saved.reason,
+        }
       : null;
   }
   const digits = Number.isInteger(split.digits)
@@ -3226,11 +3397,23 @@ export function whereModel(result, saved = result?.decompose) {
       worst: even === false && row.worst === true,
     };
   });
-  const overall = formatPart(
-    isNumber(split.delta_display) ? split.delta_display : delta,
-    unit,
-    digits,
-  );
+  // "Overall" is the change the title names, written as it writes it: a
+  // rate that moved 10 points or more in whole points ("−31", beside "↓31"),
+  // not the split's own reading of the same change (−31.41). A split that
+  // reads another change (a picked one that rose) keeps its own.
+  const headline = changeOf(result);
+  const sameChange =
+    headline !== null &&
+    isNumber(delta) &&
+    Math.abs(delta - headline.delta) < SAME_CHANGE_POINTS;
+  const points = sameChange
+    ? wholePoints(headline.before, headline.after, unit)
+    : null;
+  const own = isNumber(split.delta_display) ? split.delta_display : delta;
+  const overall =
+    points !== null
+      ? formatPart(points, unit, 0)
+      : formatPart(own, unit, digits);
   const worst = rows.find((row) => row.worst);
   let answer = `${overall} overall`;
   if (worst) {
@@ -3573,11 +3756,21 @@ export function askSeed(explanation, question, options = {}) {
   const bad = askQuestions(explanation).find(
     (item) => item.question === question,
   )?.bad;
-  return {
-    ...scopeSeed(explanation, options),
-    questions: [{ question }],
-    ...(bad ? { bad } : {}),
-  };
+  const seed = scopeSeed(explanation, options);
+  // The days a report from this change reads too, from the first day
+  // compared before the change to the last after it, so both hand-offs
+  // read and name the same days.
+  const before = seed.windows?.before;
+  const after = seed.windows?.after;
+  if (before && after) {
+    const days = windowLabel({ window: { start: before[0], end: after[1] } });
+    const scope = seed.topic
+      ? seed.topic.name || "This topic"
+      : "Whole project";
+    seed.window = [before[0], after[1]];
+    seed.label = [scope, days].filter(Boolean).join(" · ");
+  }
+  return { ...seed, questions: [{ question }], ...(bad ? { bad } : {}) };
 }
 
 const onsetDay = (result) =>
@@ -3590,7 +3783,7 @@ const ASK_CHIPS = 3;
 // it still read apart: a prompt version by its version alone ("Prompt
 // v2.4", not "support-agent system prompt v2.4"); any other by its label.
 const PROMPT_VERSION = /\s(v[\w.-]+)$/i;
-function askName(event) {
+export function askName(event) {
   const name = isText(event?.label) ? event.label.trim() : "";
   const version = event?.kind === "prompt" ? PROMPT_VERSION.exec(name) : null;
   return version ? `Prompt ${version[1]}` : name;
@@ -5222,6 +5415,109 @@ export function expectedChange(result) {
 export function canMarkExpected(result, worse) {
   if (!expectedChange(result)) return false;
   return result?.family === "measurement" || worse === false;
+}
+
+// The metrics a change's same-days check reads from the project's traces.
+const CHECKABLE_METRICS = ["system_metric", "eval_metric"];
+
+/**
+ * The body of POST /tracer/why/compare/ that runs the same-days check for
+ * one change the run did not settle ("Check it"): a prompt version or a
+ * model, on a trace metric of the whole project, over the days the run
+ * compares a change on (from 3 days before it landed to a week after the
+ * start, inside the window). Null for anything else: a topic's measure, a
+ * filtered scope, another lane, or no start.
+ */
+export function checkItRequest(explanation, event) {
+  const metric = explanation?.request?.metric ?? explanation?.metric;
+  const projectId = explanation?.project_id;
+  if (projectId === undefined || projectId === null || projectId === "") {
+    return null;
+  }
+  if (!CHECKABLE_METRICS.includes(metric?.type) || !isText(metric?.id)) {
+    return null;
+  }
+  if (listOf(explanation?.request?.scope?.filters).length) return null;
+  const ref = event?.ref;
+  if (!SPLIT_LANES.includes(event?.kind) || !isText(ref ? String(ref) : "")) {
+    return null;
+  }
+  const start = timeOf(explanation?.request?.window?.start);
+  const end = timeOf(explanation?.request?.window?.end);
+  const at = timeOf(event.at);
+  const result = explanation?.result;
+  const onset = changeOf(result) ? timeOf(result.change.onset.t) : null;
+  if ([start, end, at, onset].some((t) => t === null)) return null;
+  const from = Math.max(start, at - FIT_BEFORE_MS);
+  const to = Math.min(end, onset + COMPARE_AFTER_MS);
+  if (to <= from) return null;
+  return {
+    project_id: String(projectId),
+    metric: { type: metric.type, id: metric.id },
+    start: toIso(from),
+    end: toIso(to),
+    candidate: { kind: event.kind, value: String(ref) },
+  };
+}
+
+/** Runs one change's same-days check; its comparison, or null. */
+export async function checkSameDays(body) {
+  const response = await axios.post(apiPath("/tracer/why/compare/"), body);
+  return response?.data?.result ?? null;
+}
+
+/**
+ * A same-days check's answer in words: "With it 55% vs without 91%, same
+ * days, 1,200 vs 310 traces." The groups' values in the explanation's unit.
+ */
+export function checkItText(found, unit = "") {
+  const got = found?.with;
+  const other = found?.without;
+  if (!isNumber(got?.value) || !isNumber(other?.value)) {
+    return "No day had traces with and without it.";
+  }
+  const [withoutText, withText] = formatPair(other.value, got.value, unit);
+  const count = (n) => (isNumber(n) ? n.toLocaleString("en-US") : "–");
+  return `With it ${withText} vs without ${withoutText}, same days, ${count(got.n)} vs ${count(other.n)} traces.`;
+}
+
+/**
+ * What marking an explanation's change as expected does for its number:
+ * `{ everyChart, alerts }`. A topic's measure draws the break on every
+ * chart of it (the topic chart and Over time, besides this page) and its
+ * drop alert skips the step; an eval's own change is skipped by the eval's
+ * monitors on a change. Anything else only notes it on this page's chart.
+ */
+export function expectedReach(explanation) {
+  const metric = explanation?.request?.metric ?? explanation?.metric;
+  const family = explanation?.result?.family ?? explanation?.family;
+  const topic = metric?.type === "topic_measure";
+  const evalOwn = metric?.type === "eval_metric" && family === "measurement";
+  return { everyChart: topic, alerts: topic || evalOwn };
+}
+
+/**
+ * What Mark as expected's toast says once marked, as the design words it
+ * where it holds ('Marked as expected. Every Tone chart now shows a "Tone
+ * v4" break, and alerts skip this step.'), and only what it does where not:
+ * the alerts' skip for a number whose alerts skip the step, and the
+ * chart's note otherwise. `reach` is expectedReach's.
+ */
+export function markedToast(measure, change, reach = {}) {
+  const skip = reach.alerts ? ", and alerts skip this step" : "";
+  if (reach.everyChart && isText(measure) && isText(change)) {
+    return `Marked as expected. Every ${measure.trim()} chart now shows a "${change.trim()}" break${skip}.`;
+  }
+  return `Marked as expected. The chart now notes this change as expected${skip}.`;
+}
+
+/** Mark as expected's tooltip: what marking does, as `markedToast` says. */
+export function markTip(reach = {}) {
+  const where = reach.everyChart
+    ? "every chart of this number that the change"
+    : "the chart that this change";
+  const skip = reach.alerts ? ", and alerts skip this step" : "";
+  return `Notes on ${where} was expected${skip}.`;
 }
 
 /**

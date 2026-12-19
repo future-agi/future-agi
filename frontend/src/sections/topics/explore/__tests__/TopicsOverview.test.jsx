@@ -76,7 +76,7 @@ import { Events, trackEvent } from "src/utils/Mixpanel";
 import { saveCsv } from "../topicsCsv";
 import OutcomeBar from "../OutcomeBars";
 import TopicsOverview from "../TopicsOverview";
-import { trendValues } from "../TopicTrend";
+import { trendValues } from "../topicTrendModel";
 
 const run = runFixture.result;
 const config = configsFixture.result.configs.find(

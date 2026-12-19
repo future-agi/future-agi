@@ -702,9 +702,12 @@ describe("All changes from the project's two weeks", () => {
     expect(projectChanges(explanation().result, null)).toBeNull();
   });
 
-  it("keeps the run's own changes the two weeks no longer hold", () => {
-    // An older explanation: the last two weeks hold only the FAQ change,
-    // but the run's cause and the change it ruled out stay listed.
+  it("keeps only the run's cause of its own changes the two weeks no longer hold", () => {
+    // An older explanation: the last two weeks hold only the FAQ change.
+    // "All changes (N)" counts the project's two weeks on every run, as the
+    // design defines a change; the run's cause stays listed so what it
+    // found is never missing, but the change it ruled out no longer counts
+    // (an older run read 9 beside the list's 5).
     const rows = projectChanges(
       explanation().result,
       RECENT.events.slice(0, 1),
@@ -712,7 +715,6 @@ describe("All changes from the project's two weeks", () => {
     expect(rows.map((row) => [row.label, row.state])).toEqual([
       ["Shipping FAQ", ""],
       ["Prompt v2.4", "Cause"],
-      ["claude-haiku-5-5", "Not it"],
     ]);
   });
 

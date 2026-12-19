@@ -1,0 +1,219 @@
+import React from "react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { ThemeProvider, createTheme } from "@mui/material/styles";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { palette } from "src/theme/palette";
+import axios from "src/utils/axios";
+
+const state = vi.hoisted(() => ({ query: null }));
+
+vi.mock("react-apexcharts", () => ({ default: () => null }));
+vi.mock("src/utils/Mixpanel", async (importOriginal) => ({
+  ...(await importOriginal()),
+  trackEvent: vi.fn(),
+}));
+vi.mock("src/hooks/useDeploymentMode", () => ({
+  useDeploymentMode: () => ({ isCloud: false }),
+}));
+vi.mock("src/components/snackbar", async (importOriginal) => ({
+  ...(await importOriginal()),
+  enqueueSnackbar: vi.fn(),
+}));
+vi.mock("../whyApi", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useWhyExplanation: () => state.query,
+}));
+
+import { enqueueSnackbar } from "src/components/snackbar";
+import { setTopicsTabOverride } from "../../topicsTabFlag";
+import { setWhyExplainerOverride } from "../whyExplainerFlag";
+import { checkItRequest, checkItText, eventById } from "../whyApi";
+import WhyPage from "../WhyPage";
+import {
+  MODEL_EVENT,
+  PROMPT_CAUSE_SOURCES,
+  breakdownExplanation,
+  explanation,
+} from "./whyFixtures";
+
+// "Check it" on a change nobody settled: the same-days check for that one
+// change, run from its chip's popover.
+
+const theme = createTheme({ palette: palette("light") });
+const URL = "/dashboard/insights/p1/reports/why/e1";
+
+const loaded = (data) => ({
+  data,
+  error: null,
+  isError: false,
+  isPending: false,
+  refetch: vi.fn(),
+});
+
+const newClient = () =>
+  new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+const renderPage = () =>
+  render(
+    <QueryClientProvider client={newClient()}>
+      <ThemeProvider theme={theme}>
+        <MemoryRouter initialEntries={[URL]}>
+          <Routes>
+            <Route
+              path="/dashboard/insights/:observeId/reports/why/:explanationId"
+              element={<WhyPage />}
+            />
+          </Routes>
+        </MemoryRouter>
+      </ThemeProvider>
+    </QueryClientProvider>,
+  );
+
+// The model change nobody checked.
+const unchecked = () =>
+  breakdownExplanation({
+    result: {
+      sources: PROMPT_CAUSE_SOURCES.map((s) =>
+        s.source === "model"
+          ? {
+              ...s,
+              state: "not_tested",
+              word: "claude-haiku-5-5, Nov 26, not checked",
+            }
+          : s,
+      ),
+    },
+  });
+
+let post;
+
+beforeEach(() => {
+  setTopicsTabOverride(true);
+  setWhyExplainerOverride(true);
+  vi.mocked(enqueueSnackbar).mockClear();
+  post = vi.spyOn(axios, "post");
+});
+
+afterEach(() => {
+  post.mockRestore();
+  setTopicsTabOverride(null);
+  setWhyExplainerOverride(null);
+});
+
+describe("Check it", () => {
+  it("runs the change's same-days check and shows its answer", async () => {
+    post.mockResolvedValue({
+      data: {
+        status: true,
+        result: {
+          with: { value: 60, n: 240 },
+          without: { value: 61, n: 980 },
+        },
+      },
+    });
+    state.query = loaded(unchecked());
+    renderPage();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Model & provider, Not checked" }),
+    );
+    const popover = screen.getByTestId("why-chip-popover");
+    const button = within(popover).getByRole("button", { name: "Check it" });
+    expect(button).toBeEnabled();
+    fireEvent.click(button);
+    const body = checkItRequest(
+      unchecked(),
+      eventById(unchecked().result, MODEL_EVENT),
+    );
+    expect(post).toHaveBeenCalledWith(
+      expect.stringContaining("/tracer/why/compare/"),
+      body,
+    );
+    const answer = "With it 60% vs without 61%, same days, 240 vs 980 traces.";
+    expect(
+      await within(popover).findByTestId("why-check-it-result"),
+    ).toHaveTextContent(answer);
+    expect(enqueueSnackbar).toHaveBeenCalledWith(
+      `Same-day check done. ${answer}`,
+      { variant: "success" },
+    );
+  });
+
+  it("says when the check could not run", async () => {
+    post.mockRejectedValue(new Error("down"));
+    state.query = loaded(unchecked());
+    renderPage();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Model & provider, Not checked" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Check it" }));
+    await waitFor(() =>
+      expect(enqueueSnackbar).toHaveBeenCalledWith(expect.any(String), {
+        variant: "error",
+      }),
+    );
+    expect(screen.queryByTestId("why-check-it-result")).toBeNull();
+  });
+});
+
+describe("checkItRequest", () => {
+  const event = () => eventById(explanation().result, MODEL_EVENT);
+
+  it("compares the change over the days the run compares a change on", () => {
+    const body = checkItRequest(explanation(), event());
+    expect(body).toMatchObject({
+      project_id: "p1",
+      metric: { type: "eval_metric" },
+      candidate: { kind: "model", value: String(event().ref) },
+    });
+    // From 3 days before it landed, within the window, to a week after the
+    // start, within the window.
+    const at = Date.parse(event().at);
+    const start = Date.parse(explanation().request.window.start);
+    expect(Date.parse(body.start)).toBe(
+      Math.max(start, at - 3 * 24 * 3600 * 1000),
+    );
+    expect(Date.parse(body.end)).toBeLessThanOrEqual(
+      Date.parse(explanation().request.window.end),
+    );
+  });
+
+  it("runs nothing for a topic, a filtered scope or another lane", () => {
+    const base = explanation();
+    const topic = {
+      ...base,
+      request: {
+        ...base.request,
+        metric: { type: "topic_measure", id: "resolution_rate" },
+      },
+    };
+    expect(checkItRequest(topic, event())).toBeNull();
+    const filtered = {
+      ...base,
+      request: { ...base.request, scope: { filters: [{ key: "x" }] } },
+    };
+    expect(checkItRequest(filtered, event())).toBeNull();
+    expect(checkItRequest(base, { ...event(), kind: "kb" })).toBeNull();
+    expect(checkItRequest(base, null)).toBeNull();
+  });
+
+  it("words the answer, or says no day had both", () => {
+    const found = {
+      with: { value: 55, n: 1200 },
+      without: { value: 91, n: 310 },
+    };
+    expect(checkItText(found, "%")).toBe(
+      "With it 55% vs without 91%, same days, 1,200 vs 310 traces.",
+    );
+    expect(checkItText({ with: { value: null }, without: {} })).toBe(
+      "No day had traces with and without it.",
+    );
+  });
+});

@@ -1329,7 +1329,9 @@ describe("howChecks", () => {
     ]);
   });
 
-  it("lists no timing row for normal ups and downs", () => {
+  // The design's row for normal ups and downs: whether the number left its
+  // normal range. It used to be dropped with the timing row it stands in.
+  it("lists the normal-range check for normal ups and downs, and no timing row", () => {
     expect(
       howChecks({
         verdict: { kind: "noise" },
@@ -1343,7 +1345,93 @@ describe("howChecks", () => {
           { id: "same_days", label: "Same days", state: "not_applicable" },
         ],
       }),
+    ).toEqual([
+      {
+        id: "timing",
+        label: "Outside the normal range",
+        state: "fail",
+        text: "It stays within its normal range.",
+      },
+    ]);
+    expect(
+      howChecks({
+        verdict: { kind: "noise" },
+        checks: [{ id: "timing", label: "Timing fits", state: "fail" }],
+      }),
     ).toEqual([]);
+  });
+
+  it("writes the normal-range row's range as the tile does, never below zero for a cost or a count", () => {
+    const noiseOn = (unit, lo, hi, text) =>
+      howChecks({
+        verdict: { kind: "noise" },
+        series: { unit },
+        change: { is_noise: true, normal_band: { lo, hi } },
+        checks: [
+          {
+            id: "timing",
+            label: "Outside the normal range",
+            state: "fail",
+            text,
+          },
+        ],
+      })[0].text;
+    // The server's sentence prints the raw band, its low end below zero.
+    expect(
+      noiseOn(
+        "USD",
+        -20.34,
+        22.69,
+        "It stays within its normal range, -20.34 to 22.69.",
+      ),
+    ).toBe("It stays within its normal range, $0–$22.69.");
+    expect(
+      noiseOn(
+        "spans",
+        -4667.8,
+        5207,
+        "The last point is outside its normal range, -4,668 to 5,207, but no lasting change stands out.",
+      ),
+    ).toBe(
+      "The last point is outside its normal range, 0–5,207, but no lasting change stands out.",
+    );
+    expect(
+      noiseOn("%", 85, 87, "It stays within its normal range, 85 to 87."),
+    ).toBe("It stays within its normal range, 85%–87%.");
+    // As the engine's own number writer prints it: no commas.
+    expect(
+      noiseOn("spans", -4667.8, 5207, "Its normal range, -4668 to 5207."),
+    ).toBe("Its normal range, 0–5,207.");
+  });
+
+  it("checks a new kind of request by new against same requests", () => {
+    const rows = howChecks({
+      verdict: { kind: "mix" },
+      series: { unit: "%" },
+      decompose: { mix: { new_part: -2.5, same_part: -1.9, delta: -4.4 } },
+      checks: [
+        {
+          id: "timing",
+          label: "Timing fits",
+          state: "pass",
+          text: "Cancel subscription started Nov 26.",
+        },
+        {
+          id: "same_days",
+          label: "Same days, side by side",
+          state: "fail",
+          text: "No clear comparison yet.",
+        },
+      ],
+    });
+    expect(rows.map((row) => [row.label, row.state, row.text])).toEqual([
+      ["Timing fits", "pass", "Cancel subscription started Nov 26."],
+      [
+        "New vs same requests",
+        "pass",
+        "New topics −2.5, the same topics −1.9.",
+      ],
+    ]);
   });
 });
 
@@ -2099,6 +2187,33 @@ describe("the headline", () => {
     const base = explanation().result;
     const bare = { ...base, verdict: { kind: "cause", headline: " " } };
     expect(verdictCause(bare)).toEqual({ role: "Cause", name: "Prompt v2.4" });
+  });
+
+  it("names a new kind of request as the headline does, for a card", () => {
+    const mix = {
+      family: "users",
+      verdict: {
+        kind: "cause",
+        headline: "Cancel subscription · 2.5 of 4.4 points",
+      },
+    };
+    expect(verdictCause(mix)).toEqual({
+      role: "Cause",
+      name: "New request: Cancel subscription",
+    });
+    // A headline that already says so is not said twice.
+    const said = {
+      ...mix,
+      verdict: {
+        kind: "cause",
+        headline: "New request: Cancel subscription · 2.5 of 4.4 points",
+      },
+    };
+    expect(verdictCause(said).name).toBe("New request: Cancel subscription");
+    // A new kind of request that carried most of the number is its cause.
+    const most = { ...mix, verdict: { ...mix.verdict, kind: "mix" } };
+    expect(verdictCause(most).role).toBe("Cause");
+    expect(verdictCause(most).name).toBe("New request: Cancel subscription");
   });
 
   it("names no cause for any other verdict, or with no name", () => {

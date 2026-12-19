@@ -4,6 +4,7 @@ import {
   periodDays,
   periodOfWindow,
   reportWindow,
+  shortenedNote,
 } from "../liveModel";
 
 // The Topics time range offers the hub's presets: Today, Yesterday, Past
@@ -45,6 +46,20 @@ describe("the time range presets", () => {
 
   it("falls back to Past 7D for an unknown preset", () => {
     expect(periodChoices("nonsense").chosen.label).toBe("Past 7D");
+  });
+
+  it("says when a view shortened a longer range, never silently", () => {
+    const { chosen, shortened } = periodChoices("30", true);
+    expect(chosen.label).toBe("Past 14D");
+    expect(shortened.label).toBe("Past 30D");
+    expect(shortenedNote(shortened, chosen)).toBe(
+      "This view shows Past 14D at most. Past 30D stays chosen for the other views.",
+    );
+    // Nothing shortened, nothing said.
+    expect(periodChoices("30").shortened).toBeNull();
+    expect(periodChoices("7", true).shortened).toBeNull();
+    expect(periodChoices("nonsense", true).shortened).toBeNull();
+    expect(shortenedNote(null, chosen)).toBeNull();
   });
 });
 

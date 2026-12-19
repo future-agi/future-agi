@@ -25,6 +25,7 @@ import {
   reportQuestion,
   reportSeed,
 } from "./whyApi";
+import { behaviourQuestion, storyQuestions } from "./whyBehaviour";
 
 // The last row of the page: one input to ask about this change, and a
 // quiet Report button. A typed question (Enter) or one of up to three
@@ -51,7 +52,11 @@ function AskRow({ explanation, projectId, unit = "sessions" }) {
   const [busy, setBusy] = useState(false);
   const topic = explainedTopic(explanation);
   const options = topic ? { unit } : {};
-  const questions = askQuestions(explanation);
+  // The story's own question first, from what the runs did differently.
+  const questions = storyQuestions(
+    askQuestions(explanation),
+    behaviourQuestion(explanation),
+  );
   const scope = reportSeed(explanation, options).label;
   // A report still collecting the topic's units when the page goes stops.
   const active = useRef(null);
@@ -69,14 +74,14 @@ function AskRow({ explanation, projectId, unit = "sessions" }) {
     active.current = controller;
     setBusy(true);
     try {
-      // A report comparing the days before and after the change reads as
-      // many units from either side, so neither group is crowded out by the
-      // other's newest. One split by version reads the whole window: the
-      // server puts each unit in its group by what it ran.
-      const byDays = seed.compare?.a?.window && seed.compare?.b?.window;
-      const windows = byDays
-        ? [seed.compare.a.window, seed.compare.b.window]
-        : [seed.window ?? []];
+      // A report reads as many units from the days before the change as
+      // from the days after it, so neither side is crowded out by the
+      // other's newest, and its units span the same days Ask reads. A split
+      // by version reads both too: the server puts each unit in its group
+      // by what it ran, and the earlier versions ran mostly before.
+      const before = seed.windows?.before;
+      const after = seed.windows?.after;
+      const windows = before && after ? [after, before] : [seed.window ?? []];
       const limit = Math.floor(REPORT_UNITS / windows.length);
       const reads = await Promise.all(
         windows.map(([start, end]) =>
@@ -157,9 +162,11 @@ function AskRow({ explanation, projectId, unit = "sessions" }) {
       sx={{ mt: 3 }}
     >
       <Stack direction="row" alignItems="center" gap={1}>
+        {/* The design's 40px input in the system's sizes: its larger field
+            (36px), and the button beside it at the same height. */}
         <TextField
           fullWidth
-          size="small"
+          size="medium"
           placeholder="Ask about this change"
           value={text}
           onChange={(event) => setText(event.target.value)}
@@ -190,7 +197,7 @@ function AskRow({ explanation, projectId, unit = "sessions" }) {
           <Button
             variant="outlined"
             color="inherit"
-            size="small"
+            size="large"
             onClick={report}
             disabled={busy}
             sx={{ flexShrink: 0 }}
@@ -212,8 +219,9 @@ function AskRow({ explanation, projectId, unit = "sessions" }) {
               key={item.key}
               size="small"
               variant="outlined"
-              label={item.question}
-              // The whole question, for a chip cut short by its width.
+              label={item.label ?? item.question}
+              // The whole question, for a chip cut short by its width or
+              // named short.
               title={item.question}
               // Keeps the focus in the input, so the click lands.
               onMouseDown={(event) => event.preventDefault()}

@@ -175,10 +175,24 @@ afterEach(() => {
   setWhyExplainerOverride(null);
 });
 
+// The same explanation on a score, which keeps the headline's rounding at
+// any size; a rate that moved 10 points or more reads in whole points.
+const scoreOf = (result) =>
+  breakdownExplanation({
+    result: {
+      ...result,
+      series: { ...explanation().result.series, unit: "" },
+    },
+  });
+
 describe("What caused how much", () => {
-  it("shows Before, the cause, the rest and After, rounded like the headline", () => {
+  // The design's one rounding rule per story: a 31-point drop reads in
+  // whole points on the title, the bars and "overall", "92% → −30 → −1 →
+  // 61%". The bars used to keep the headline's tenths ("−30.2").
+  it("shows Before, the cause, the rest and After, in whole points", () => {
     renderPage();
-    expect(barValues()).toEqual(["92%", "−30.2", "−0.8", "61%"]);
+    expect(barValues()).toEqual(["92%", "−30", "−1", "61%"]);
+    expect(screen.getByTestId("why-delta")).toHaveTextContent(/61%\s*↓31/);
     const labels = within(waterfall()).getAllByText(
       /^(Before|Prompt v2.4|Not explained|After)$/,
     );
@@ -244,60 +258,108 @@ describe("What caused how much", () => {
     expect(row.scrollIntoView).toHaveBeenCalledTimes(1);
   });
 
-  it("prints the cause's points as the headline does", async () => {
+  it("prints the cause's points as the bar does", async () => {
     renderPage();
-    await expectOneCauseString("30.2 of 31 points", "30.2");
-    expect(barValues()[1]).toBe("−30.2");
+    // The saved "30.2 of 31 points" reads in the story's whole points.
+    await expectOneCauseString("30 of 31 points", "30");
+    expect(barValues()[1]).toBe("−30");
   });
 
-  it("keeps the cause at the headline's points where a shared rounding would not", async () => {
+  it("writes a half cause, its title and its ends in one rounding", async () => {
+    // 92.1% to 60.6% with a cause of −31.5: "61% ↓31" in the title, and
+    // 92% −31 61% in the bars, nothing left not explained.
     const base = explanation().result;
     state.query = loaded(
       breakdownExplanation({
         result: {
-          // What the engine writes for this waterfall.
           verdict: {
             ...base.verdict,
-            headline: "Prompt v2.4 · 30.2 of 30.9 points",
+            headline: "Prompt v2.4 · 31.5 of 31.5 points",
+          },
+          change: {
+            ...base.change,
+            onset: { ...base.change.onset, delta: -31.5 },
+            segments: [
+              { ...base.change.segments[0], mean: 92.1 },
+              ...base.change.segments.slice(1),
+            ],
           },
           waterfall: waterfallOf(
-            92,
-            61.13,
-            [step("Prompt v2.4", -30.24, PROMPT_EVENT, "prompt")],
-            -0.63,
+            92.1,
+            60.6,
+            [step("Prompt v2.4", -31.5, PROMPT_EVENT, "prompt")],
+            0,
           ),
         },
       }),
     );
     renderPage();
+    expect(barValues()).toEqual(["92%", "−31", "61%"]);
+    expect(screen.getByTestId("why-delta")).toHaveTextContent(/61%\s*↓31/);
+    await expectOneCauseString("31 of 31 points", "31");
+  });
+
+  it("keeps the cause at the headline's points where a shared rounding would not", async () => {
+    const base = explanation().result;
+    // On a score, which keeps the headline's rounding at any size.
+    state.query = loaded(
+      scoreOf({
+        // What the engine writes for this waterfall.
+        verdict: {
+          ...base.verdict,
+          headline: "Prompt v2.4 · 30.2 of 30.9 points",
+        },
+        waterfall: waterfallOf(
+          92,
+          61.13,
+          [step("Prompt v2.4", -30.24, PROMPT_EVENT, "prompt")],
+          -0.63,
+        ),
+      }),
+    );
+    renderPage();
     await expectOneCauseString("30.2 of 30.9 points", "30.2");
-    expect(barValues()).toEqual(["92%", "−30.2", "−0.7", "61.1%"]);
+    expect(barValues()).toEqual(["92", "−30.2", "−0.7", "61.1"]);
   });
 
   it("keeps the parts adding up to the change where rounding each would not", () => {
     state.query = loaded(
-      breakdownExplanation({
-        result: {
-          cause_event_id: null,
-          waterfall: waterfallOf(
-            92,
-            61,
-            [
-              step("Prompt v2.4", -10.25, PROMPT_EVENT, "prompt"),
-              step("claude-haiku-5-5", -10.25, MODEL_EVENT, "model"),
-            ],
-            -10.5,
-          ),
-        },
+      scoreOf({
+        cause_event_id: null,
+        waterfall: waterfallOf(
+          92,
+          61,
+          [
+            step("Prompt v2.4", -10.25, PROMPT_EVENT, "prompt"),
+            step("claude-haiku-5-5", -10.25, MODEL_EVENT, "model"),
+          ],
+          -10.5,
+        ),
       }),
     );
     renderPage();
     // Largest remainder: the first of two equal halves takes the missing
     // tenth, so the parts add up to −31 (rounding each gives −31.1).
-    expect(barValues()).toEqual(["92%", "−10.2", "−10.3", "−10.5", "61%"]);
+    expect(barValues()).toEqual(["92", "−10.2", "−10.3", "−10.5", "61"]);
   });
 
   it("prints end bars that agree with the parts", () => {
+    state.query = loaded(
+      scoreOf({
+        waterfall: waterfallOf(
+          92.25,
+          61.5,
+          [step("Prompt v2.4", -29.5, PROMPT_EVENT, "prompt")],
+          -1.25,
+        ),
+      }),
+    );
+    renderPage();
+    // 92.3 − 29.5 − 1.3 = 61.5, where whole numbers would read 92 − 31 = 62.
+    expect(barValues()).toEqual(["92.3", "−29.5", "−1.3", "61.5"]);
+  });
+
+  it("writes a rate's ends as the title's whole percents, the parts adding up", () => {
     state.query = loaded(
       breakdownExplanation({
         result: {
@@ -311,8 +373,8 @@ describe("What caused how much", () => {
       }),
     );
     renderPage();
-    // 92.3 − 29.5 − 1.3 = 61.5, where whole numbers would read 92 − 31 = 62.
-    expect(barValues()).toEqual(["92.3%", "−29.5", "−1.3", "61.5%"]);
+    // 92% − 29 − 1 = 62%: 92.25% and 61.5% as the title writes them.
+    expect(barValues()).toEqual(["92%", "−29", "−1", "62%"]);
   });
 
   it("writes every part at the same decimals when the cause is 10 or more and the change under 10", async () => {
@@ -486,7 +548,7 @@ describe("What caused how much", () => {
     ).toHaveLength(1);
     // Under the cause's own label.
     expect(rollout.parentElement).toHaveTextContent(/^Prompt v2\.4/);
-    expect(barValues()).toEqual(["92%", "−30.2", "−0.8", "61%"]);
+    expect(barValues()).toEqual(["92%", "−30", "−1", "61%"]);
   });
 
   it("says in the rolled-out note's tooltip that reach is not cause", async () => {
@@ -557,7 +619,7 @@ describe("What caused how much", () => {
     expect(
       within(waterfall()).getByTestId("why-waterfall-rollout"),
     ).toHaveTextContent(/^84% rolled out$/);
-    expect(barValues()).toEqual(["92%", "−30.2", "−0.8", "61%"]);
+    expect(barValues()).toEqual(["92%", "−30", "−1", "61%"]);
   });
 
   it("shows nothing when nothing was measured or ruled out", () => {
@@ -588,8 +650,9 @@ describe("The cause rows", () => {
     renderPage();
     const row = within(caused()).getByTestId("why-cause-row");
     expect(row).toHaveAttribute("data-event", PROMPT_EVENT);
+    // The waterfall's whole points for a 31-point drop.
     expect(within(row).getByTestId("why-cause-points")).toHaveTextContent(
-      /^−30\.2$/,
+      /^−30$/,
     );
     // One-word bar labels, the version's own and the other versions': the
     // row already names the change.
@@ -631,7 +694,7 @@ describe("The cause rows", () => {
   it("keeps the points and the bars outside the control that opens the diff", () => {
     renderPage();
     const row = within(caused()).getByTestId("why-cause-row");
-    const points = within(row).getByText("−30.2");
+    const points = within(row).getByText("−30");
     expect(toggle()).not.toContainElement(points);
     expect(points.closest("button, [role='button']")).toBeNull();
     expect(toggle()).not.toContainElement(within(row).getByText("55%"));
@@ -1424,6 +1487,42 @@ describe("Ask about this change", () => {
     ]);
   });
 
+  it("puts the story's own question first, from what the runs did differently", () => {
+    // The runs with Prompt v2.4 called reminder.create far less: the
+    // coloured behaviour row is the story's question, as the design's
+    // first chip asks the story's own check.
+    state.query = loaded(
+      breakdownExplanation({ result: { behaviour: behaviour() } }),
+    );
+    renderPage();
+    fireEvent.focus(input());
+    const suggestions = screen.getByTestId("why-ask-suggestions");
+    const chips = within(suggestions).getAllByRole("button");
+    expect(chips.map((chip) => chip.textContent)).toEqual([
+      "Fewer reminder.create calls with Prompt v2.4?",
+      "Which Prompt v2.4 traces went wrong?",
+      "What went wrong in checkout?",
+    ]);
+    expect(countWords(chips[0].textContent)).toBeLessThanOrEqual(6);
+    const question =
+      "Why do runs with Prompt v2.4 have fewer reminder.create calls than runs without it?";
+    expect(chips[0]).toHaveAttribute("title", question);
+    fireEvent.click(chips[0]);
+    expect(landing().seed.questions).toEqual([{ question }]);
+  });
+
+  it("keeps the general first question when no behaviour row stands out", () => {
+    const flat = behaviour({
+      summary: { rows: [{ label: "Spans", a: 2, b: 2.1, change: 0.05 }] },
+    });
+    state.query = loaded(breakdownExplanation({ result: { behaviour: flat } }));
+    renderPage();
+    fireEvent.focus(input());
+    const suggestions = screen.getByTestId("why-ask-suggestions");
+    const chips = within(suggestions).getAllByRole("button");
+    expect(chips[0]).toHaveTextContent("Did replies change after Prompt v2.4?");
+  });
+
   it("writes the first suggestion from the family", () => {
     state.query = loaded(breakdownExplanation({ result: { family: "users" } }));
     renderPage();
@@ -1550,7 +1649,7 @@ describe("Ask about this change", () => {
     });
   });
 
-  it("reports on a topic's sessions over the whole window when the groups are a version split", async () => {
+  it("reports on a topic's sessions from both sides of the change when the groups are a version split", async () => {
     const base = explanation();
     const topic = {
       type: "topic_measure",
@@ -1589,13 +1688,20 @@ describe("Ask about this change", () => {
     await screen.findByTestId("landed");
     const { path, seed } = landing();
     expect(path).toBe("/dashboard/insights/p1/reports");
-    // One read of the topic's sessions over the days both groups span: the
+    // As many of the topic's sessions from the days after the change as
+    // from the days before, so the earlier versions are not crowded out by
+    // the newest sessions, and the report spans the days Ask reads. The
     // server puts each in its group by the prompt version it ran.
-    expect(topicUnits).toHaveBeenCalledTimes(1);
-    const [projectId, topicId, read] = topicUnits.mock.calls[0];
-    expect([projectId, topicId]).toEqual(["p1", "refund-status"]);
-    expect([read.start, read.end]).toEqual(seed.compare.split.window);
-    expect(read.limit).toBe(1000);
+    expect(topicUnits).toHaveBeenCalledTimes(2);
+    const [first, second] = topicUnits.mock.calls;
+    expect(first.slice(0, 2)).toEqual(["p1", "refund-status"]);
+    expect(second.slice(0, 2)).toEqual(["p1", "refund-status"]);
+    expect([first[2].start, first[2].end]).toEqual(seed.windows.after);
+    expect([second[2].start, second[2].end]).toEqual(seed.windows.before);
+    expect([first[2].limit, second[2].limit]).toEqual([500, 500]);
+    expect([seed.windows.before[0], seed.windows.after[1]]).toEqual(
+      seed.compare.split.window,
+    );
     expect(seed.compare).toMatchObject({
       a: { label: "Prompt v2.4" },
       b: { label: "earlier versions" },
@@ -1766,7 +1872,7 @@ describe("Word caps", () => {
     );
     renderPage();
     const row = within(caused()).getByTestId("why-cause-row");
-    // "Prompt v2.4 Nov 24, 22:10 UTC −30.2 With 55% Without 91%".
+    // "Prompt v2.4 Nov 24, 22:10 UTC −30 With 55% Without 91%".
     expect(wordsIn(row)).toBeLessThanOrEqual(12);
     fireEvent.click(
       screen.getByRole("button", { name: "Prompt v2.4, Nov 24, 22:10 UTC" }),

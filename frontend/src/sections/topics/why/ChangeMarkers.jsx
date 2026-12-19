@@ -387,12 +387,16 @@ export function projectChanges(result, events) {
         at,
       };
     });
-  // The run's own changes the two weeks do not hold (an older or longer
-  // window than theirs) stay listed, so its cause is never missing.
+  // "All changes" is the project's two weeks on every run, as the design's
+  // one definition of a change. Of the run's own changes the two weeks do
+  // not hold (an older or longer window than theirs), only its cause or
+  // part causes stay listed, so what it found is never missing; the rest
+  // (an older run's other changes) do not count.
   const held = new Set(listed.map((row) => row.id));
   const atOf = (id) => timeOf(saved.find((item) => item?.id === id)?.at);
+  const found = new Set([STATE_WORD[STATE.CAUSE], STATE_WORD[STATE.PARTLY]]);
   const kept = [...own.values()]
-    .filter((change) => !held.has(change.id))
+    .filter((change) => !held.has(change.id) && found.has(change.state))
     .map((change) => ({ ...change, key: change.id, at: atOf(change.id) }));
   return [...listed, ...kept]
     .sort((a, b) => a.at - b.at || laneIndex(a.kind) - laneIndex(b.kind))

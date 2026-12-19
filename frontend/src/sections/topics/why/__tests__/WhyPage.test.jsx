@@ -2620,9 +2620,16 @@ describe("How we work this out", () => {
         .map((step) => step.textContent),
     ).toEqual([
       "When it started: the number's first move, or the release time.",
-      "What changed: every change from 3 days before it started.",
+      // The window the run reads changes in: 3 days before the start to
+      // the end of its hour or day, as the design's "to 1 day after".
+      "What changed: changes from 3 days before to just after it started.",
       "Timing fits: the change landed before it started.",
       "Same days: sessions with the change against those without.",
+      // The design's steps the page now runs: a change to the eval named
+      // apart from the agent's, and new kinds of request split from the
+      // rest over every topic.
+      "Eval or agent: a change to the eval itself is named apart.",
+      "Different requests: over every topic, new kinds split from the rest.",
       // The split by the attribute the change sits most unevenly across.
       "Where: the group of sessions it moved most unevenly in.",
     ]);
@@ -2719,6 +2726,8 @@ describe("Mark as expected", () => {
     const marked = await screen.findByRole("button", { name: "Marked" });
     expect(marked).toBeDisabled();
     expect(markButton()).toBeNull();
+    // Good news on an eval from an agent change: no alert skips it and only
+    // this page's chart notes it, so the toast says no more.
     expect(enqueueAppSnackbar).toHaveBeenCalledWith(
       "Marked as expected. The chart now notes this change as expected.",
       { variant: "success" },

@@ -24,6 +24,7 @@ import {
   stripSources,
   timeOf,
   unitOf,
+  wholePoints,
   whyKeys,
   windowText,
 } from "./whyApi";
@@ -568,9 +569,11 @@ export function cardDelta(explanation) {
   const change = changeOf(result);
   if (!change) return null;
   const unit = unitOf(result);
+  // A rate's points as its levels write them, as the explainer's title.
+  const points = wholePoints(change.before, change.after, unit);
   const size =
     unit === "%"
-      ? formatValue(Math.abs(change.delta), "")
+      ? formatValue(Math.abs(points ?? change.delta), "")
       : formatAmount(change.delta, unit);
   const request = explanation?.request?.metric
     ? explanation.request

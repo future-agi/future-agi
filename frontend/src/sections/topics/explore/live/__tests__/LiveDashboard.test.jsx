@@ -997,8 +997,9 @@ describe("the toolbar's menus", () => {
         ),
       ).toBe(true),
     );
-    // The bars count sessions a day alone; only Over time asks for each
-    // topic's measure a day, the line on its small charts.
+    // The bars count sessions a day alone; Over time and the Table ask for
+    // each topic's measure a day: the line on Over time's small charts and
+    // the Table's Trend, each with the topic's release.
     const asked = () =>
       state.get.mock.calls
         .filter(([url]) => url.endsWith("/overview/"))
@@ -1009,6 +1010,10 @@ describe("the toolbar's menus", () => {
     expect(
       await screen.findByRole("button", { name: "Sort: by change" }),
     ).toBeDisabled();
+    await waitFor(() => expect(asked()).toContain(1));
+    cleanup();
+    state.get.mockClear();
+    setup({ entry: "/?view=table" });
     await waitFor(() => expect(asked()).toContain(1));
   });
 
