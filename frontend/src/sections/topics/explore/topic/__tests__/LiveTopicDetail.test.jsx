@@ -1625,6 +1625,29 @@ describe("live topic chart", () => {
     expect(h.chart.mock.calls.at(-1)[0].series).toHaveLength(14);
   });
 
+  // Under filters a day with a session or two reads 0% or 100%: it keeps its
+  // volume and draws no rate, so the line shows no swing that isn't there.
+  it("draws no rate for a filtered day with only a few sessions", () => {
+    const thin = series.map((day, i) =>
+      i === 3 ? { ...day, sessions: 1, measure: 0 } : day,
+    );
+    h.detail.mockReturnValue({ data: detail({ series: thin }) });
+    const store = createLiveCohorts("p1", "ws");
+    mount({ store, cohort: store.save([{ ...panelRow }]) });
+    const drawn = h.chart.mock.calls.at(-1)[0].series;
+    expect(drawn[3]).toMatchObject({ sessions: 1, resolution: null });
+    expect(drawn[4].resolution).toBe(0.92);
+  });
+
+  it("draws a thin day's rate when no filter is on", () => {
+    const thin = series.map((day, i) =>
+      i === 3 ? { ...day, sessions: 1, measure: 0 } : day,
+    );
+    h.detail.mockReturnValue({ data: detail({ series: thin }) });
+    mount();
+    expect(h.chart.mock.calls.at(-1)[0].series[3].resolution).toBe(0);
+  });
+
   it("draws no marker when no release is attributed", () => {
     h.detail.mockReturnValue({
       data: detail({

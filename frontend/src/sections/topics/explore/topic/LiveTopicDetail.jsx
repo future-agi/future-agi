@@ -103,6 +103,8 @@ const nextHour = () => Math.ceil(Date.now() / HOUR) * HOUR;
 const EXPLORE_ACTIONS = ["explore", "evals"];
 // The states ?state= previews on this page.
 const TOPIC_PREVIEWS = ["loading", "error", "empty"];
+// Under filters, the fewest units a day needs for its rate to be drawn.
+const FILTERED_DAY_MIN = 5;
 
 // What a change chip's tooltip compares against, when the server does not
 // name its compare window.
@@ -1188,6 +1190,9 @@ function ScopedTopic({
   }));
   // Any rate draws as the design's "<Measure> over time": its line over the
   // daily sessions (the chart's `resolution` is the measure's daily rate).
+  // Under filters a day with only a few sessions draws its volume and no
+  // rate: one session reads 0% or 100%, which the line would show as a swing.
+  const fewest = cohort ? FILTERED_DAY_MIN : 1;
   const dailyResolution =
     unit === "pct"
       ? entries
@@ -1196,7 +1201,7 @@ function ScopedTopic({
             day: entry.date,
             sessions: entry.sessions,
             resolution:
-              entry.sessions > 0 &&
+              entry.sessions >= fewest &&
               Number.isFinite(entry.value) &&
               entry.value >= 0 &&
               entry.value <= 1
