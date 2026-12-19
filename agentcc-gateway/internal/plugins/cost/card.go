@@ -5,8 +5,10 @@ import (
 	"math"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/billing/dimensional"
+	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 	"github.com/futureagi/agentcc-gateway/internal/modeldb/orgdb"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
@@ -61,7 +63,7 @@ func (p *Plugin) cardFor(rc *models.RequestContext, a *models.Attempt, serving, 
 		candidates = modelCandidates(rc, a.Model)
 	}
 	for _, model := range candidates {
-		if card, source, ok := p.pricer().Card(a.Provider, model, endpointID(rc, a), managed); ok {
+		if card, source, ok := p.pricer().CardAt(a.Provider, model, endpointID(rc, a), managed, billingTime(rc)); ok {
 			if !managed {
 				card = withoutUnusedImageLine(rc, scaleCard(card, p.aliasFactor(rc)))
 			}
@@ -79,6 +81,16 @@ func (p *Plugin) cardFor(rc *models.RequestContext, a *models.Attempt, serving, 
 		}
 	}
 	return models.PriceCard{}, models.CostSourceUnpriced
+}
+
+// billingTime is the instant a request's prices are read at: its start, so a
+// stream that crosses a price change bills at the price it started under.
+// A request with no recorded start is priced by the pricing clock.
+func billingTime(rc *models.RequestContext) time.Time {
+	if !rc.StartTime.IsZero() {
+		return rc.StartTime
+	}
+	return modeldb.Now()
 }
 
 // withoutUnusedImageLine is a BYOK attempt's card without its per-image
@@ -201,7 +213,7 @@ func (p *Plugin) orgCard(rc *models.RequestContext, a *models.Attempt, endpoint 
 	}
 	for _, m := range candidates {
 		if ov := orgdb.Override(orgCfg, a.Provider, m); orgdb.HasPrice(ov) {
-			base, _, _ := p.pricer().Card(a.Provider, m, endpoint, false)
+			base, _, _ := p.pricer().CardAt(a.Provider, m, endpoint, false, billingTime(rc))
 			return orgdb.PriceCard(ov, base)
 		}
 	}

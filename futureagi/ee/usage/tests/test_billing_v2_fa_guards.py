@@ -14,6 +14,7 @@ import os
 import subprocess
 import sys
 import types
+from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
@@ -129,7 +130,6 @@ def test_checkout_ee_action_pins_sha_and_fails_closed_on_release_branch(tmp_path
 def test_model_pricing_list_rates_exact_version_and_gateway_parity():
     from agentic_eval.core_evals.run_prompt.model_pricing import get_model_pricing
 
-    get_model_pricing.cache_clear()
     expected = {
         "gpt-4o-mini": (0.15, 0.6),
         "openai/gpt-4o-mini": (0.15, 0.6),
@@ -145,8 +145,10 @@ def test_model_pricing_list_rates_exact_version_and_gateway_parity():
         "claude-fable-5-2": (8.0, 40.0),
         "gemini-4-neon": (3.0, 15.0),
     }
+    # List prices in force during 2026 (some Gemini Flash rates change on 1 Jan 2027).
+    priced_at = datetime(2026, 6, 1, tzinfo=UTC)
     for name, (exp_in, exp_out) in expected.items():
-        p = get_model_pricing(name)
+        p = get_model_pricing(name, at=priced_at)
         assert p is not None, f"Missing pricing for {name}"
         assert p["input_per_1M_tokens"] == pytest.approx(exp_in, rel=0.01)
         assert p["output_per_1M_tokens"] == pytest.approx(exp_out, rel=0.01)
@@ -278,7 +280,7 @@ def test_metering_zero_free_allowance_never_means_unlimited(monkeypatch):
     )
     monkeypatch.setattr(metering.BillingConfig, "get", staticmethod(lambda: fake_cfg))
     monkeypatch.setattr(metering, "_get_cached_billing_status", lambda org_id: "active")
-    monkeypatch.setattr(metering, "_get_cached_plan", lambda org_id: "free")
+    monkeypatch.setattr(metering, "get_cached_plan", lambda org_id: "free")
     monkeypatch.setattr(
         "ee.usage.services.balance_cache.admission_refusal",
         lambda org_id, event_type: None,
@@ -472,7 +474,7 @@ def test_check_usage_routes_developer_orgs_through_entitlements_v2(monkeypatch):
         metering.BillingConfig, "get", classmethod(lambda cls: fake_cfg)
     )
     monkeypatch.setattr(metering, "_get_cached_billing_status", lambda org_id: "active")
-    monkeypatch.setattr(metering, "_get_cached_plan", lambda org_id: "free")
+    monkeypatch.setattr(metering, "get_cached_plan", lambda org_id: "free")
     monkeypatch.setattr(
         "ee.usage.services.balance_cache.admission_refusal",
         lambda org_id, event_type: None,

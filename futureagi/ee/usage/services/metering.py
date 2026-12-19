@@ -119,7 +119,7 @@ def is_v2_first_plan_hint(plan: str | None) -> bool:
     return normalized in V2_SUBSCRIPTION_PLANS
 
 
-def _get_cached_plan(org_id: str, *, use_cache: bool = True) -> str:
+def get_cached_plan(org_id: str, *, use_cache: bool = True) -> str:
     """Get org's plan from Redis cache, or fetch from DB and cache (5 min TTL)."""
     cache_key = f"plan:{org_id}"
     r = None
@@ -348,7 +348,7 @@ def check_usage(org_id: str, event_type: str, amount: float = 0) -> CheckResult:
             resolved_amount = 1
 
     # Get plan
-    plan = _get_cached_plan(org_id)
+    plan = get_cached_plan(org_id)
     plan_config = config.get_plan(plan)
     period = _get_current_period()
 
@@ -412,7 +412,7 @@ def publish_quota(org_id: str, dimension: str, limit_native: float) -> None:
 def publish_quotas_for_org(org_id: str, *, plan: str | None = None) -> None:
     config = BillingConfig.get()
     if plan is None:
-        plan = _get_cached_plan(org_id)
+        plan = get_cached_plan(org_id)
     else:
         try:
             get_redis().setex(f"plan:{org_id}", 300, plan)

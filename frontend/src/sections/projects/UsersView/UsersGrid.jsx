@@ -229,7 +229,8 @@ const UsersGrid = React.forwardRef(
     useImperativeHandle(ref, () => ({ refresh: refreshRows }), [refreshRows]);
 
     useEffect(() => {
-      const autoRefresh = () => {
+      const autoRefresh = (event) => {
+        if (event?.detail?.passive) return;
         const currentPage =
           Number(gridApiRef.current?.api?.paginationGetCurrentPage?.()) + 1;
         if (Number.isSafeInteger(currentPage) && currentPage > 1) {

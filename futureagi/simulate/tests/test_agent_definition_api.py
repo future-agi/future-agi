@@ -2893,6 +2893,84 @@ class TestCreateAgentDefinitionObservability:
         assert not AgentDefinition.no_workspace_objects.filter(agent_name=name).exists()
         assert _created() == created
 
+    def test_unknown_vapi_assistant_returns_422_when_collector_grants_disabled(
+        self, auth_client
+    ):
+        from django.test import override_settings
+
+        name = f"UnknownNoGrants {uuid.uuid4().hex[:8]}"
+        created = _created()
+        with (
+            override_settings(COLLECTOR_SERVICE_GRANTS_ENABLED=False),
+            patch(GET, return_value=provider_answer(404)),
+        ):
+            response = auth_client.post(
+                self.URL,
+                _observed_payload(
+                    name,
+                    assistant_id="00000000-0000-0000-0000-000000000000",
+                    api_key="e2e-vapi-key-not-real",
+                    contact_number="",
+                    description="",
+                ),
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
+        body = response.json()
+        assert body["code"] == "provider_agent_not_found"
+        assert body["error"] == (
+            "Vapi has no assistant with this ID; check the ID and try again"
+        )
+        assert not AgentDefinition.no_workspace_objects.filter(agent_name=name).exists()
+        assert _created() == created
+
+    def test_valid_vapi_assistant_refuses_observability_when_collector_grants_disabled(
+        self, auth_client, vapi_knows_the_assistant
+    ):
+        from django.test import override_settings
+
+        name = f"ValidNoGrants {uuid.uuid4().hex[:8]}"
+        created = _created()
+        credentials = ProviderCredentials.no_workspace_objects.count()
+        with override_settings(COLLECTOR_SERVICE_GRANTS_ENABLED=False):
+            response = auth_client.post(
+                self.URL, _observed_payload(name), format="json"
+            )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        vapi_knows_the_assistant.assert_called_once()
+        refusal = observability_switch.ObservabilityRefused(
+            (observability_switch.PROVIDER_IMPORT_DISABLED,)
+        )
+        assert response.json() == observability_switch.refusal_body(refusal)
+        assert not AgentDefinition.no_workspace_objects.filter(agent_name=name).exists()
+        assert not AgentVersion.objects.filter(
+            agent_definition__agent_name=name
+        ).exists()
+        assert ProviderCredentials.no_workspace_objects.count() == credentials
+        assert _created() == created
+
+    def test_valid_vapi_assistant_without_observability_succeeds_when_grants_disabled(
+        self, auth_client, vapi_knows_the_assistant
+    ):
+        from django.test import override_settings
+
+        name = f"ValidObsOffNoGrants {uuid.uuid4().hex[:8]}"
+        created = _created()
+        with override_settings(COLLECTOR_SERVICE_GRANTS_ENABLED=False):
+            response = auth_client.post(
+                self.URL,
+                _observed_payload(name, observability_enabled=False),
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_201_CREATED
+        vapi_knows_the_assistant.assert_called_once()
+        agent = AgentDefinition.no_workspace_objects.get(agent_name=name)
+        assert agent.observability_provider_id is None
+        assert _created() == created
+
 
 # ============================================================================
 # TestEditAgentDefinitionObservabilitySnapshot
