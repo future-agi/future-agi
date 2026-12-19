@@ -52,7 +52,6 @@ def _load_egress_helpers(
         "_NODE_RUNTIME_LANGUAGES",
         "_DNS_LABEL",
         "_NOT_IN_A_HOSTNAME",
-        "_GITHUB_SUBDOMAIN_COMPACTIONS",
     }
     wanted_funcs = {
         "_normalize_egress_domains",
@@ -265,16 +264,42 @@ def test_certify_egress_for_github_browser_node_compacts_github_subdomains_to_fi
         "gateway.example.test",
         "callback.example.test",
     }
+    # 13 base + 5 GitHub hosts + 4 Node/Python package hosts = 22 > 20: fail closed without wildcard widening.
+    with pytest.raises(_HostedHarnessError) as exc_info:
+        ns["_with_certify_egress"](
+            base,
+            {},
+            max_domains=20,
+            language="node",
+            include_source_hosts=True,
+        )
+    assert exc_info.value.code == "bundle_cache_miss_egress"
+    assert "allowed_egress_domains" in str(exc_info.value)
+    assert "browser.allowed_sites" in str(exc_info.value)
+
+    # At exact cap 20 (8 browser sites + 3 base + 5 GitHub + 4 pkg), exact hostnames are preserved.
+    base_at_20 = {f"site{i}.example.test" for i in range(8)} | {
+        "api.openai.com",
+        "gateway.example.test",
+        "callback.example.test",
+    }
     merged = ns["_with_certify_egress"](
-        base,
+        base_at_20,
         {},
         max_domains=20,
         language="node",
         include_source_hosts=True,
     )
     assert len(merged) == 20
-    assert {"github.com", "*.github.com", "*.githubusercontent.com"} <= merged
-    assert {"registry.npmjs.org", "registry.yarnpkg.com"} <= merged
+    assert {
+        "github.com",
+        "codeload.github.com",
+        "api.github.com",
+        "objects.githubusercontent.com",
+        "raw.githubusercontent.com",
+    } <= merged
+    assert "*.github.com" not in merged
+    assert "*.githubusercontent.com" not in merged
 
 
 def test_compact_egress_domains_deduplicates_wildcard_covered_subdomains_only():
@@ -333,18 +358,28 @@ def test_validate_resolved_egress_returns_compacted_set_accepted_by_daytona():
         "objects.githubusercontent.com",
         "raw.githubusercontent.com",
     ]
-    resolved = {*(f"site{i}.example.test" for i in range(16)), *github_hosts}
-    assert len(resolved) == 21
+    over_cap = {*(f"site{i}.example.test" for i in range(16)), *github_hosts}
+    assert len(over_cap) == 21
+    with pytest.raises(_HostedHarnessError) as exc_info:
+        ns["_validate_resolved_egress_domains"](over_cap, max_domains=20)
+    assert exc_info.value.code == "egress_domain_limit_exceeded"
+    assert "allowed_egress_domains" in str(exc_info.value)
+    assert "browser.allowed_sites" in str(exc_info.value)
 
-    compacted = ns["_validate_resolved_egress_domains"](
-        resolved,
-        max_domains=20,
-        compact_authoring_hosts=github_hosts,
-    )
-    assert len(compacted) <= 20
-    assert "*.github.com" in compacted
+    # Lossless wildcard deduplication brings 21 raw entries within the 20 cap.
+    lossless_21 = {
+        *(f"site{i}.example.test" for i in range(14)),
+        "*.cdn.example.test",
+        "assets.cdn.example.test",
+        *github_hosts,
+    }
+    assert len(lossless_21) == 21
+    compacted = ns["_validate_resolved_egress_domains"](lossless_21, max_domains=20)
+    assert len(compacted) == 20
+    assert "*.github.com" not in compacted
+    assert "*.githubusercontent.com" not in compacted
     validated = validate_daytona(tuple(sorted(compacted)))
-    assert len(validated) <= 20
+    assert len(validated) == 20
 
 
 def test_github_pair_compaction_skips_customer_pairs_and_under_cap_lists():
@@ -357,19 +392,15 @@ def test_github_pair_compaction_skips_customer_pairs_and_under_cap_lists():
         "raw.githubusercontent.com",
     ]
 
-    # Customer-listed pairs (no compact_authoring_hosts) are never widened.
-    customer_21 = {*(f"site{i}.example.test" for i in range(16)), *github_hosts}
+    # Over-cap lists with GitHub pairs always fail closed without wildcard widening.
+    over_21 = {*(f"site{i}.example.test" for i in range(16)), *github_hosts}
     with pytest.raises(_HostedHarnessError) as exc_info:
-        ns["_validate_resolved_egress_domains"](customer_21, max_domains=20)
+        ns["_validate_resolved_egress_domains"](over_21, max_domains=20)
     assert exc_info.value.code == "egress_domain_limit_exceeded"
 
-    # Under the 20-domain cap, platform-added pairs remain exact hostnames.
+    # Under the 20-domain cap, exact hostnames are preserved.
     under_cap = {*(f"site{i}.example.test" for i in range(5)), *github_hosts}
-    kept = ns["_validate_resolved_egress_domains"](
-        under_cap,
-        max_domains=20,
-        compact_authoring_hosts=github_hosts,
-    )
+    kept = ns["_validate_resolved_egress_domains"](under_cap, max_domains=20)
     assert kept == under_cap
     assert "*.github.com" not in kept
     assert "*.githubusercontent.com" not in kept
@@ -377,21 +408,32 @@ def test_github_pair_compaction_skips_customer_pairs_and_under_cap_lists():
 
 def test_github_pair_compaction_resweeps_newly_subsumed_subdomains():
     ns = _load_egress_helpers()
-    platform_pair = ["codeload.github.com", "api.github.com"]
     domains = {
         *(f"site{i}.example.test" for i in range(18)),
         "gist.github.com",
-        *platform_pair,
+        "codeload.github.com",
+        "api.github.com",
     }
     assert len(domains) == 21
 
+    # Never synthesize *.github.com to drop gist.github.com; fail closed at cap 20.
+    with pytest.raises(_HostedHarnessError) as exc_info:
+        ns["_validate_resolved_egress_domains"](domains, max_domains=20)
+    assert exc_info.value.code == "egress_domain_limit_exceeded"
+
+    # An explicit wildcard already present in the input losslessly subsumes its subdomains.
+    explicit_wildcard = {
+        *(f"site{i}.example.test" for i in range(18)),
+        "*.github.com",
+        "gist.github.com",
+        "api.github.com",
+    }
     compacted = ns["_validate_resolved_egress_domains"](
-        domains,
-        max_domains=20,
-        compact_authoring_hosts=platform_pair,
+        explicit_wildcard, max_domains=20
     )
     assert "*.github.com" in compacted
     assert "gist.github.com" not in compacted
+    assert "api.github.com" not in compacted
     assert len(compacted) == 19
 
 
@@ -450,7 +492,8 @@ def test_launch_sites_assign_compacted_egress_domains_for_sandbox_spec():
     assert len(assigned_calls) == 3
     for call in assigned_calls:
         kw_names = {kw.arg for kw in call.keywords}
-        assert {"max_domains", "compact_authoring_hosts"} <= kw_names
+        assert "max_domains" in kw_names
+        assert "compact_authoring_hosts" not in kw_names
 
 
 def test_with_certify_egress_never_rewrites_customer_listed_github_pairs():
@@ -462,22 +505,9 @@ def test_with_certify_egress_never_rewrites_customer_listed_github_pairs():
         "gateway.example.test",
         "callback.example.test",
     }
-    merged = ns["_with_certify_egress"](
-        base,
-        {},
-        max_domains=20,
-        language="node",
-        include_source_hosts=True,
-    )
-    assert len(merged) == 20
-    assert {"codeload.github.com", "api.github.com"} <= merged
-    assert "*.github.com" not in merged
-    assert "*.githubusercontent.com" in merged
-
-    over = base | {"extra.example.test"}
     with pytest.raises(_HostedHarnessError) as exc_info:
         ns["_with_certify_egress"](
-            over,
+            base,
             {},
             max_domains=20,
             language="node",
@@ -498,24 +528,14 @@ def test_compact_egress_domains_exact_20_vs_21_boundary_and_early_break():
 
     exact_20 = {*(f"site{i}.example.test" for i in range(15)), *github_hosts}
     assert len(exact_20) == 20
-    kept_20 = ns["_compact_egress_domains"](
-        exact_20,
-        max_domains=20,
-        compactable_domains=github_hosts,
-    )
+    kept_20 = ns["_validate_resolved_egress_domains"](exact_20, max_domains=20)
     assert kept_20 == exact_20
     assert "*.github.com" not in kept_20
     assert "*.githubusercontent.com" not in kept_20
 
     at_21 = exact_20 | {"site15.example.test"}
     assert len(at_21) == 21
-    compacted_20 = ns["_compact_egress_domains"](
-        at_21,
-        max_domains=20,
-        compactable_domains=github_hosts,
-    )
-    assert len(compacted_20) == 20
-    assert "*.github.com" in compacted_20
-    assert "*.githubusercontent.com" not in compacted_20
-    assert "objects.githubusercontent.com" in compacted_20
-    assert "raw.githubusercontent.com" in compacted_20
+    assert ns["_compact_egress_domains"](at_21) == at_21
+    with pytest.raises(_HostedHarnessError) as exc_info:
+        ns["_validate_resolved_egress_domains"](at_21, max_domains=20)
+    assert exc_info.value.code == "egress_domain_limit_exceeded"
