@@ -3040,7 +3040,12 @@ def conversation_runs(
             if withheld and str(receipt.status or "").strip().lower() in HARNESS_PASSED
             else receipt.status
         )
-        shown_body = _sanitize_customer_receipt(body) if audience != "staff" else body
+        raw_shown_body = (
+            _sanitize_customer_receipt(body) if audience != "staff" else body
+        )
+        shown_body = raw_shown_body if isinstance(raw_shown_body, dict) else {}
+        if not isinstance(shown_body, dict):
+            shown_body = {}
         shown_call = (
             shown_body.get("call") if isinstance(shown_body.get("call"), dict) else {}
         )
