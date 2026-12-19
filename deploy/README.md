@@ -394,16 +394,28 @@ short authoring run before moving full suites. The simulated caller's model is c
 separately by `SIMULATOR_LLM_PROVIDER` and `SIMULATOR_LLM_MODEL`; `SIMULATOR_LLM_THINKING`
 optionally lowers its deliberation (for example `minimal`) where the model supports it.
 
-By default, hosted sandbox launches attempt to mint a short-lived, per-run gateway key via
-`AGENTCC_ADMIN_TOKEN` and fall back to the shared `AGENTCC_HARNESS_API_KEY` on calling
-launches (normal builds, certify/prove validations, and release runs) if key issuance fails.
-Set `AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY=true` (default `false`) on both the backend and
-simulation-runner worker to refuse calling launches with HTTP `503`
-(`sandbox_ephemeral_key_unavailable`, `sandbox_ephemeral_key_org_required`, or
-`sandbox_ephemeral_key_issue_failed`) instead of falling back. Before enabling it, confirm
-`AGENTCC_ADMIN_TOKEN` is configured on both services and a platform organization resolves
-(either via `RL_METERING_PLATFORM_ORG_ID` or an active stored gateway key matching
-`AGENTCC_HARNESS_API_KEY`).
+Each hosted sandbox launch first mints its own short-lived gateway key through
+`AGENTCC_ADMIN_TOKEN`: scoped to the run's models, capped in spend, and revoked when the run
+ends. `AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY` (default `false`) decides what happens when that
+key cannot be minted:
+
+- Off: the launch still starts. Normal builds, certify/prove validations and release runs
+  fall back to the shared `AGENTCC_HARNESS_API_KEY`; launches that place no calls use a
+  per-run reading token instead.
+- On (`true`, `1`, `yes` or `on`): the launch is refused with HTTP `503`
+  (`sandbox_ephemeral_key_unavailable`, `sandbox_ephemeral_key_org_required` or
+  `sandbox_ephemeral_key_issue_failed`), whether or not it places calls. It never falls
+  back to `AGENTCC_HARNESS_API_KEY`.
+
+Turn it on for hosted or multi-tenant installs, where sandboxes run code you do not control
+and must never hold the long-lived platform key. Set it on the backend and on every worker
+that launches sandboxes (the simulation-runner worker). Before turning it on, check that:
+
+- `AGENTCC_ADMIN_TOKEN` is set on those same services;
+- a platform organization resolves: `RL_METERING_PLATFORM_ORG_ID`, or an active stored
+  gateway key whose hash matches `AGENTCC_HARNESS_API_KEY`;
+- `AGENTCC_SANDBOX_EPHEMERAL_KEYS` is left on (the default). With it off no per-run key is
+  minted, so calling launches are refused.
 
 ## Email alerts need Temporal
 
