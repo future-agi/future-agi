@@ -1353,10 +1353,38 @@ def _score_and_finish(
         base_h_pass, base_h_n, base_held_rate = _pass_rate(held_keys, base_by_key)
         cand_h_pass, cand_h_n, cand_held_rate = _pass_rate(held_keys, cand_by_key)
 
+    to_fix = [
+        key
+        for key in target_eval_keys
+        if _in_most_trials(base_by_key.get(key)) is not True
+    ]
+    has_target_failures = any(
+        base_by_key[key].failing_sub_goals
+        for key in target_eval_keys
+        if key in base_by_key
+    )
+    # An all-passing baseline (no failing targets, not a re-check) is a pure
+    # regression check with held_back=[] and protected=[]; require every target
+    # scenario to be judged so an unjudged case can never slip through accepted.
+    regression_check = (
+        bool(target_eval_keys)
+        and not to_fix
+        and req.recheck is None
+        and not has_target_failures
+    )
+
     target_total = len(target_eval_keys)
     held_total = len(held_keys)
-    target_short = _below_valid_floor(cand_t_n, target_total)
-    held_short = bool(held_keys) and _below_valid_floor(cand_h_n, held_total)
+    target_short = (
+        cand_t_n < target_total
+        if regression_check
+        else _below_valid_floor(cand_t_n, target_total)
+    )
+    held_short = bool(held_keys) and (
+        cand_h_n < held_total
+        if regression_check
+        else _below_valid_floor(cand_h_n, held_total)
+    )
     if target_short or held_short:
         shortfalls: list[str] = []
         short_keys: list[str] = []
@@ -1372,7 +1400,7 @@ def _score_and_finish(
             if _in_most_trials(cand_by_key.get(key)) is None
         ]
         dominant_error = dominant_unjudged_failure(check_run, unjudged_keys)
-        floor_pct = round(MIN_VALID_SHARE * 100)
+        floor_pct = 100 if regression_check else round(MIN_VALID_SHARE * 100)
         detail = f"{', '.join(shortfalls)}; need at least {floor_pct}%"
         if dominant_error is not None:
             error_code, error_count = dominant_error
@@ -1421,11 +1449,6 @@ def _score_and_finish(
 
     # A target the baseline failed in most of its trials has to pass in most of the
     # candidate's; one the baseline passed in most has only to keep passing.
-    to_fix = [
-        key
-        for key in target_eval_keys
-        if _in_most_trials(base_by_key.get(key)) is not True
-    ]
     nothing_to_fix = False
     if to_fix:
         _, _, base_fix_rate = _pass_rate(to_fix, base_by_key)
@@ -1443,11 +1466,7 @@ def _score_and_finish(
         # Every target passed in most baseline trials. A baseline with no failing
         # scenario (a regression check) or a re-check only has to hold them; any
         # other has nothing a change could fix.
-        nothing_to_fix = req.recheck is None and any(
-            base_by_key[key].failing_sub_goals
-            for key in target_eval_keys
-            if key in base_by_key
-        )
+        nothing_to_fix = req.recheck is None and has_target_failures
         target_ok = (
             not nothing_to_fix and cand_t_n > 0 and cand_target_rate >= base_target_rate
         )

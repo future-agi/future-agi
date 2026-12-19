@@ -3,22 +3,34 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Sequence
+from contextlib import nullcontext
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 
-from simulate.pydantic_schemas.agent_fix import FixRequest, LaunchScenario, Surface
+from simulate.models import AgentFixRun
+from simulate.pydantic_schemas.agent_fix import (
+    CandidateOutcome,
+    FixRequest,
+    LaunchScenario,
+    Surface,
+    VerifyChangeSpec,
+)
 from simulate.selectors.agent_fix_verify import compute_verify_split
+from simulate.services.agent_fix_verify import _score_and_finish
 
 SELECTOR = "simulate.selectors.agent_fix_verify"
+SERVICE = "simulate.services.agent_fix_verify"
 
 
 def _scenario(
     key: str,
     *,
+    passed: bool | None = None,
     failing_sub_goals: list[str] | None = None,
-    trial_outcomes: list[str] | None = None,
+    trial_outcomes: Sequence[str | None] | None = None,
 ) -> LaunchScenario:
     fails = list(failing_sub_goals or [])
     outcomes = (
@@ -29,7 +41,7 @@ def _scenario(
     return LaunchScenario(
         key=key,
         name=key,
-        passed=not fails,
+        passed=(not fails if passed is None and outcomes != [None] else passed),
         failing_sub_goals=fails,
         trial_outcomes=outcomes,
     )
@@ -216,3 +228,186 @@ def test_launch_fix_run_translates_overlapping_keys_to_http_400_hosted_harness_e
     assert "except ValueError as exc:" in runs_src
     assert '"fix_scenarios_overlap"' in runs_src
     assert "status_code=400" in runs_src
+
+
+def _run_verify_score(
+    *,
+    base_rows: list[LaunchScenario],
+    cand_rows: list[LaunchScenario],
+    req: FixRequest,
+    dominant_error: tuple[str, int] | None = None,
+) -> SimpleNamespace:
+    candidate = SimpleNamespace(
+        id=uuid.uuid4(),
+        agent_version=SimpleNamespace(version_number=8),
+        verdict=None,
+        outcome=CandidateOutcome.PENDING.value,
+        save=MagicMock(),
+    )
+    candidates_mgr = MagicMock()
+    candidates_mgr.all.return_value = [candidate]
+    fix_run = SimpleNamespace(
+        id=uuid.uuid4(),
+        organization_id=uuid.uuid4(),
+        environment_id=uuid.uuid4(),
+        workspace_id=None,
+        state=AgentFixRun.State.RUNNING,
+        stage="verify",
+        step="verify",
+        report=None,
+        finished_at=None,
+        candidates=candidates_mgr,
+        save=MagicMock(),
+    )
+    source_run = SimpleNamespace(id=uuid.uuid4())
+    check_run = SimpleNamespace(id=uuid.uuid4())
+
+    def fake_results(run: object) -> list[LaunchScenario]:
+        return base_rows if run is source_run else cand_rows
+
+    locked_qs = MagicMock()
+    locked_qs.select_for_update.return_value.get.return_value = fix_run
+
+    with (
+        patch(f"{SERVICE}.scenario_results", side_effect=fake_results),
+        patch(
+            f"{SERVICE}.dominant_unjudged_failure", return_value=dominant_error
+        ) as dom_mock,
+        patch(f"{SERVICE}.close_fix_run") as close_mock,
+        patch(f"{SERVICE}.transaction.atomic", return_value=nullcontext()),
+        patch.object(AgentFixRun, "no_workspace_objects", locked_qs),
+        patch(f"{SERVICE}.notify_fix_run_completed"),
+        patch(f"{SERVICE}.schedule_epoch_update"),
+    ):
+        done = _score_and_finish(fix_run, source_run, check_run, req)
+
+    return SimpleNamespace(
+        done=done,
+        fix_run=fix_run,
+        candidate=candidate,
+        check_run=check_run,
+        close_mock=close_mock,
+        dom_mock=dom_mock,
+    )
+
+
+@pytest.mark.parametrize(
+    "unjudged_mode",
+    ["unjudged_row", "missing_row", "undecided_trials"],
+)
+def test_all_passing_baseline_unjudged_candidate_fails_closed(
+    unjudged_mode: str,
+) -> None:
+    """On an all-passing baseline (held_back=[], protected=[]), even 1 unjudged
+    candidate scenario out of 4 (75% judged) must fail closed as fix_verify_unjudged."""
+    source_run = SimpleNamespace(id=uuid.uuid4())
+    base_rows = [_scenario(f"s-{i}") for i in range(4)]
+
+    with (
+        patch(f"{SELECTOR}.scenario_results", return_value=base_rows),
+        patch(f"{SELECTOR}.run_locked_version", return_value=None),
+    ):
+        split = compute_verify_split(source_run)
+
+    assert split.target_keys == ["s-0", "s-1", "s-2", "s-3"]
+    assert split.held_back_keys == []
+    assert split.protected_keys == []
+
+    req = FixRequest(
+        target_scenario_keys=split.target_keys,
+        protected_scenario_keys=split.protected_keys,
+        held_back_scenario_keys=split.held_back_keys,
+        failing_sub_goals=split.failing_sub_goals,
+        surfaces=[Surface.PROMPT],
+        budget_usd=15.0,
+        max_minutes=60,
+        verify_change=VerifyChangeSpec(
+            candidate_agent_version_id=uuid.uuid4(),
+            candidate_version_number=8,
+            summary="Regression check candidate",
+            number=1,
+        ),
+    ).validate_disjoint_scenario_keys()
+
+    cand_rows = [_scenario(f"s-{i}") for i in range(3)]
+    if unjudged_mode == "unjudged_row":
+        cand_rows.append(_scenario("s-3", passed=None, trial_outcomes=[None]))
+    elif unjudged_mode == "undecided_trials":
+        cand_rows.append(
+            _scenario("s-3", passed=None, trial_outcomes=["passed", None, "failed"])
+        )
+    # missing_row omits s-3 from cand_rows entirely
+
+    out = _run_verify_score(
+        base_rows=base_rows,
+        cand_rows=cand_rows,
+        req=req,
+        dominant_error=("evidence_unmeasured", 1),
+    )
+
+    assert out.done is True
+    out.close_mock.assert_called_once()
+    assert out.close_mock.call_args.args == (
+        out.fix_run.id,
+        AgentFixRun.State.FAILED,
+    )
+    failure = out.close_mock.call_args.kwargs["failure"]
+    assert failure["code"] == "fix_verify_unjudged"
+    assert "target 3/4 judged" in failure["message"]
+    assert "evidence_unmeasured (1)" in failure["message"]
+    out.dom_mock.assert_called_once_with(out.check_run, ["s-3"])
+    out.candidate.save.assert_not_called()
+    out.fix_run.save.assert_not_called()
+    assert out.fix_run.state != AgentFixRun.State.READY
+
+
+def test_all_passing_baseline_all_judged_passing_accepts_and_failure_rejects() -> None:
+    """On an all-passing baseline, fully judged passing candidates are accepted
+    while a judged failing candidate is rejected as no_improvement."""
+    source_run = SimpleNamespace(id=uuid.uuid4())
+    base_rows = [_scenario(f"s-{i}") for i in range(4)]
+
+    with (
+        patch(f"{SELECTOR}.scenario_results", return_value=base_rows),
+        patch(f"{SELECTOR}.run_locked_version", return_value=None),
+    ):
+        split = compute_verify_split(source_run)
+
+    req = FixRequest(
+        target_scenario_keys=split.target_keys,
+        protected_scenario_keys=split.protected_keys,
+        held_back_scenario_keys=split.held_back_keys,
+        failing_sub_goals=split.failing_sub_goals,
+        surfaces=[Surface.PROMPT],
+        budget_usd=15.0,
+        max_minutes=60,
+        verify_change=VerifyChangeSpec(
+            candidate_agent_version_id=uuid.uuid4(),
+            candidate_version_number=8,
+            summary="Regression check candidate",
+            number=1,
+        ),
+    ).validate_disjoint_scenario_keys()
+
+    ok = _run_verify_score(
+        base_rows=base_rows,
+        cand_rows=[_scenario(f"s-{i}") for i in range(4)],
+        req=req,
+    )
+    ok.close_mock.assert_not_called()
+    assert ok.fix_run.state == AgentFixRun.State.READY
+    assert ok.candidate.outcome == CandidateOutcome.WINNER.value
+    assert ok.candidate.verdict["accepted"] is True
+
+    regressed = _run_verify_score(
+        base_rows=base_rows,
+        cand_rows=[
+            *[_scenario(f"s-{i}") for i in range(3)],
+            _scenario("s-3", failing_sub_goals=["policy_followed"]),
+        ],
+        req=req,
+    )
+    regressed.close_mock.assert_not_called()
+    assert regressed.fix_run.state == AgentFixRun.State.NO_IMPROVEMENT
+    assert regressed.candidate.outcome == CandidateOutcome.REJECTED.value
+    assert regressed.candidate.verdict["accepted"] is False
