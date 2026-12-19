@@ -187,7 +187,13 @@ def import_review(
     for case in cases:
         repro = case.reproduction
         if isinstance(repro, dict) and repro.get("status"):
-            repro_counts[str(repro["status"])] += 1
+            repro_status = str(repro["status"])
+            if (
+                repro_status in ("pending", "running")
+                and case.status != EvidenceImportCase.Status.DRAFTED
+            ):
+                continue
+            repro_counts[repro_status] += 1
     repro_pending = repro_counts["pending"] + repro_counts["running"]
     repro_done = (
         repro_counts["reproduced"]
