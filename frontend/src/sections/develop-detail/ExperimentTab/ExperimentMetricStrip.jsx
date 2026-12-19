@@ -2,14 +2,11 @@ import React, { useCallback, useMemo } from "react";
 import PropTypes from "prop-types";
 import {
   Box,
-  IconButton,
   Stack,
   Typography,
   useMediaQuery,
   useTheme,
 } from "@mui/material";
-import Iconify from "src/components/iconify";
-import CustomTooltip from "src/components/tooltip";
 import { formatValue } from "src/sections/common/Metrics/metricFormat";
 import {
   fmtCost as fmtCostValue,
@@ -18,6 +15,7 @@ import {
 } from "src/sections/common/format/fmt";
 import { useViewUrlState } from "src/sections/common/ux/viewState";
 import ExperimentMetricChart from "./ExperimentMetricChart";
+import ExperimentChartPanel from "./ExperimentChartPanel";
 // HO results R7 (W5 B-H2): the dataset's run metrics in the Scores picker.
 import { useParams } from "react-router-dom";
 import { useDerivedMetrics } from "src/sections/common/DerivedMetrics/useDerivedMetrics";
@@ -135,90 +133,6 @@ SummaryLine.propTypes = {
   best: PropTypes.object,
   bestWord: PropTypes.string,
   format: PropTypes.func.isRequired,
-};
-
-const Card = ({ title, note, onClose, summary, children }) => (
-  <Box
-    sx={{
-      border: "1px solid",
-      borderColor: "divider",
-      borderRadius: 1,
-      px: 1.5,
-      py: 1,
-      minWidth: 0,
-      minHeight: 188,
-      display: "flex",
-      flexDirection: "column",
-      bgcolor: "background.paper",
-    }}
-  >
-    <Stack direction="row" alignItems="center" justifyContent="space-between">
-      <Stack
-        direction="row"
-        alignItems="baseline"
-        gap={0.75}
-        sx={{ minWidth: 0 }}
-      >
-        {/* EL#25: the title never truncates; the note gives way first. */}
-        <Typography
-          typography="s1"
-          fontWeight="fontWeightSemiBold"
-          noWrap
-          sx={{ flexShrink: 0 }}
-        >
-          {title}
-        </Typography>
-        {note &&
-          (typeof note === "string" ? (
-            <CustomTooltip
-              show
-              title={note}
-              size="small"
-              placement="top"
-              arrow
-              enterDelay={400}
-            >
-              <Typography
-                typography="s3"
-                color="text.secondary"
-                noWrap
-                sx={{ minWidth: 0 }}
-              >
-                {note}
-              </Typography>
-            </CustomTooltip>
-          ) : (
-            note
-          ))}
-      </Stack>
-      <CustomTooltip
-        show
-        title="Hide this chart"
-        size="small"
-        placement="top"
-        arrow
-      >
-        <IconButton
-          size="small"
-          onClick={onClose}
-          aria-label={`Hide ${title}`}
-          sx={{ mr: -0.75 }}
-        >
-          <Iconify icon="solar:close-linear" width={14} />
-        </IconButton>
-      </CustomTooltip>
-    </Stack>
-    {summary}
-    <Box sx={{ flex: 1, minHeight: 0, mt: 0.25 }}>{children}</Box>
-  </Box>
-);
-
-Card.propTypes = {
-  title: PropTypes.string,
-  note: PropTypes.node,
-  onClose: PropTypes.func,
-  summary: PropTypes.node,
-  children: PropTypes.node,
 };
 
 /**
@@ -588,7 +502,7 @@ const ExperimentMetricStrip = ({
     scores: () => {
       const s = primary ? evalSummary(strip, primary) : null;
       return (
-        <Card
+        <ExperimentChartPanel
           key="scores"
           title="Scores"
           note={
@@ -657,7 +571,7 @@ const ExperimentMetricStrip = ({
             compactLabels={compactLabels}
             height={100}
           />
-        </Card>
+        </ExperimentChartPanel>
       );
     },
     latency: () => {
@@ -665,7 +579,7 @@ const ExperimentMetricStrip = ({
       const latGet = latencyGetters[latKey];
       const s = summarize(strip, latGet, { lowerIsBetter: true });
       return (
-        <Card
+        <ExperimentChartPanel
           key="latency"
           title="Latency"
           note={
@@ -704,7 +618,7 @@ const ExperimentMetricStrip = ({
             compactLabels={compactLabels}
             height={100}
           />
-        </Card>
+        </ExperimentChartPanel>
       );
     },
     cost: () => {
@@ -712,7 +626,7 @@ const ExperimentMetricStrip = ({
       const reported = (r) => (costOf(r) > 0 ? costOf(r) : null);
       const s = summarize(strip, reported);
       return (
-        <Card
+        <ExperimentChartPanel
           key="cost"
           title="Total cost"
           note="per run · ↓ better"
@@ -737,13 +651,13 @@ const ExperimentMetricStrip = ({
             compactLabels={compactLabels}
             height={116}
           />
-        </Card>
+        </ExperimentChartPanel>
       );
     },
     errors: () => {
       const s = summarize(strip, errorRateOf);
       return (
-        <Card
+        <ExperimentChartPanel
           key="errors"
           title="Error rate"
           note="rows that errored · ↓ better"
@@ -772,7 +686,7 @@ const ExperimentMetricStrip = ({
             compactLabels={compactLabels}
             height={116}
           />
-        </Card>
+        </ExperimentChartPanel>
       );
     },
   };
