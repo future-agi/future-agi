@@ -94,7 +94,7 @@ def _run_blocking_message_unit(
 
     view = GraphViewSet()
     view.request = SimpleNamespace(workspace=request_workspace)
-    view.get_queryset = lambda: _FakeGraphQueryset(scoped_graphs)
+    monkeypatch.setattr(view, "get_queryset", lambda: _FakeGraphQueryset(scoped_graphs))
     return view._blocking_reference_message(target_graph_ids)
 
 
@@ -252,12 +252,13 @@ def _attach_external_reference(
     parent_version: GraphVersion,
     target_version: GraphVersion,
 ) -> Node:
-    node = Node.no_workspace_objects.create(
+    node = Node(
         graph_version=parent_version,
         type=NodeType.SUBGRAPH,
         name="External Subgraph Ref",
         config={},
     )
+    node.save(skip_validation=True)
     return store_reference(node, target_version)
 
 
