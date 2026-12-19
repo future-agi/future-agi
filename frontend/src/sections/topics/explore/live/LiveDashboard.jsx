@@ -148,14 +148,15 @@ const COMPACT = [0, 1].map(
       maximumFractionDigits: digits,
     }),
 );
-// "508", "9,870", "12.5k", "184k", "1.2m": exact below 10,000, short above
-// it, with no decimal once three whole digits show.
+// "508", "1.4k", "6.2k", "12.5k", "184k", "1.2M", as the design's compact
+// counts: exact below 1,000, short from there, with no decimal once three
+// whole digits show.
 const compactCount = (n) => {
   if (!Number.isFinite(n)) return "–";
   const size = Math.abs(n);
-  if (size < 10000) return formatCount(n);
+  if (size < 1000) return formatCount(n);
   const lead = size / 1000 ** Math.floor(Math.log10(size) / 3);
-  return COMPACT[lead >= 100 ? 0 : 1].format(n).toLowerCase();
+  return COMPACT[lead >= 100 ? 0 : 1].format(n).replace(/K$/, "k");
 };
 
 // A read's parameters apart from where its window ends. The window's length
@@ -1737,10 +1738,16 @@ function ReadyDashboard({
             </>
           )}
           {/* The row's end: the live status and its changes, Sort and Find,
-              as the design's one toolbar row ends. */}
+              as the design's one toolbar row ends; they wrap as one group
+              (the design's .ov-tb-end), never apart. */}
           {!map && (
-            <>
-              <Box sx={{ flex: 1 }} />
+            <Stack
+              direction="row"
+              alignItems="center"
+              gap={1}
+              data-testid="topics-toolbar-end"
+              sx={{ ml: "auto", flexShrink: 0 }}
+            >
               <StatusItem config={config} view={statusView} />
               {why.on && <ChangesPill projectId={projectId} />}
               {grid && (
@@ -1770,7 +1777,7 @@ function ReadyDashboard({
                   }}
                 />
               )}
-            </>
+            </Stack>
           )}
           <TopicsActionSlot name="scopeActions">
             <Choice

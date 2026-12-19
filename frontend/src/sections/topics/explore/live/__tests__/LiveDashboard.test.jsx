@@ -609,6 +609,14 @@ describe("the status line", () => {
     expect(status()).toHaveTextContent(/^184k sessions$/);
   });
 
+  // Counts under 10,000 were exact ("6,233 runs"); the design compacts
+  // from 1,000 up.
+  it("compacts a count from a thousand up, as the design does", async () => {
+    setup({ config: { coverage: { sessions_sorted: 6233 } } });
+    await table();
+    expect(status()).toHaveTextContent(/^6\.2k sessions$/);
+  });
+
   it("says Sorting while a grouping is sorted again, never every one counted", async () => {
     setup({
       config: {
