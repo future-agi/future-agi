@@ -32,30 +32,10 @@ missing or deleted one, answers 404 with one body.
 
 from __future__ import annotations
 
+from typing import Any as _Any
+
 import structlog
 from django.db import transaction
-
-try:
-    from model_hub.services.automation_destinations import project_actor
-except ImportError:
-    from django.contrib.auth import get_user_model as _get_user_model
-
-    def project_actor(project, user):
-        if user is None or not getattr(user, "pk", None):
-            return None
-        actor = _get_user_model().objects.filter(pk=user.pk, is_active=True).first()
-        workspace = getattr(project, "workspace", None)
-        if actor and workspace and actor.can_write_to_workspace(workspace):
-            return actor
-        return None
-
-
-try:
-    from model_hub.views.project_automation import ProjectAutomationRuleSerializer
-except ImportError:
-    from model_hub.serializers.annotation_queues import (
-        AutomationRuleSerializer as ProjectAutomationRuleSerializer,
-    )
 from rest_framework import status
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.permissions import IsAuthenticated
@@ -87,6 +67,35 @@ from tracer.views.public_query import (
     _project_before_validation,
     _PublicQueryView,
 )
+
+try:
+    from model_hub.services.automation_destinations import project_actor
+except ImportError:
+    from django.contrib.auth import get_user_model as _get_user_model
+
+    def project_actor(project, user):
+        if user is None or not getattr(user, "pk", None):
+            return None
+        actor = _get_user_model().objects.filter(pk=user.pk, is_active=True).first()
+        workspace = getattr(project, "workspace", None)
+        if actor and workspace and actor.can_write_to_workspace(workspace):
+            return actor
+        return None
+
+
+ProjectAutomationRuleSerializer: _Any
+try:
+    from model_hub.views.project_automation import (
+        ProjectAutomationRuleSerializer as _ProjectAutomationRuleSerializer,
+    )
+
+    ProjectAutomationRuleSerializer = _ProjectAutomationRuleSerializer
+except ImportError:
+    from model_hub.serializers.annotation_queues import (
+        AutomationRuleSerializer as _FallbackAutomationRuleSerializer,
+    )
+
+    ProjectAutomationRuleSerializer = _FallbackAutomationRuleSerializer
 
 logger = structlog.get_logger(__name__)
 

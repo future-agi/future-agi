@@ -24,10 +24,13 @@ from model_hub.models.choices import AnnotationTypeChoices
 from model_hub.models.develop_annotations import AnnotationsLabels
 from model_hub.models.score import Score
 
+_eval_agreement_stats: Any
 try:
-    from model_hub.services import (  # type: ignore[attr-defined]
-        eval_agreement_stats as _eval_agreement_stats,
+    from model_hub.services import (
+        eval_agreement_stats as _imported_eval_agreement_stats,
     )
+
+    _eval_agreement_stats = _imported_eval_agreement_stats
 except ImportError:
     from types import SimpleNamespace as _SimpleNamespace
 

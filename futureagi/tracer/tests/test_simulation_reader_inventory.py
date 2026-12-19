@@ -3546,6 +3546,14 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         ),
     },
     "tracer.views.trace": {
+        "_bookmark_reused_id_probe.<locals>.probe": filed(
+            PROJECT_SET,
+            why=(
+                "probes spans for bookmarked trace ids that also appear in "
+                "another project in the request's scoped project set, using "
+                "project_ids taken from the trace list's project manager"
+            ),
+        ),
         "_has_voice_conversation_roots": filed(
             PROJECT_SET,
             why=(
