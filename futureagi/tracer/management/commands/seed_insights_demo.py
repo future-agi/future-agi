@@ -28,25 +28,26 @@ holds exactly its own week until the next UTC midnight, so run it again with
 ``--reset`` on the day of a demo. A unit's id is taken from ``--end`` as well,
 so each ``--end`` names its own sessions and traces.
 
-The data is synthetic. Once the Topics rows are committed, ``--span-units``
-(default 2,000) also writes ClickHouse rows for this week's newest
-support-agent sessions of every topic, and a quarter as many coding-agent
-traces (``_insights_demo_spans``). The units the root causes and the report
-cite, and those each topic's example cards show, are always among them.
-``--every-unit`` writes every unit the Topics rows count instead, each
+The data is synthetic. Once the Topics rows are committed, every unit the
+Topics rows count gets its ClickHouse rows (``_insights_demo_spans``): each
 support-agent session of both weeks and each coding-agent trace, so
 Observe, the hub filters, Split by, Ask, New report and Build dataset read
 the population Topics counts; an earlier run's rows are buried first, in
-ClickHouse itself. At about ten spans a session, pick ``--scale`` for the
-ClickHouse at hand. Each unit's spans are built from its own reading: the
-same turns, quotes, attributes, cost and tokens. Completed Ask runs are then
-seeded over those sessions and traces: three on support-agent, one on
-coding-agent (``_insights_demo_ask``). voice-concierge gets no spans: its
-call list needs call logs and recordings a seed cannot make. ``--span-units
-0`` writes the Topics rows only, and takes out the ClickHouse rows of an
-earlier run. Rerun with ``--reset`` after a ClickHouse failure: with
-``--span-units`` only the spans that are not already there are written
-again; with ``--every-unit``, a later ``--end`` writes them all again.
+ClickHouse itself, in statements sized for the server's memory. At about
+ten spans a session, the full scale writes some 3.5 million spans.
+``--span-units N`` writes only this week's newest N support-agent sessions
+of every topic instead, and a quarter as many coding-agent traces, with the
+units the root causes, the report and each topic's example cards cite;
+Topics then counts more units than the other views read. Each unit's spans
+are built from its own reading: the same turns, quotes, attributes, cost
+and tokens. Completed Ask runs are then seeded over those sessions and
+traces: three on support-agent, one on coding-agent
+(``_insights_demo_ask``). voice-concierge gets no spans: its call list
+needs call logs and recordings a seed cannot make. ``--span-units 0``
+writes the Topics rows only, and takes out the ClickHouse rows of an
+earlier run. Rerun with ``--reset`` after a ClickHouse failure: every unit
+is written again with a later ``--end`` (or none, for now); with
+``--span-units`` only the spans that are not already there are.
 
 Every unit is also read in the two groupings the map adds: "How it feels"
 (a lens of the project, one topic per feeling) and the map-only "What the AI
@@ -4447,6 +4448,15 @@ def already_seeded(projects: list[Project]) -> bool:
     )
 
 
+def _delete_project_rows(model, project_pk) -> int:
+    """Deletes every row of ``model`` (a Topics table keyed by project) of
+    one seeded project in one statement. The table comes from the model."""
+    table = connection.ops.quote_name(model._meta.db_table)
+    with connection.cursor() as cursor:
+        cursor.execute(f"DELETE FROM {table} WHERE project_id = %s", [str(project_pk)])
+        return cursor.rowcount
+
+
 def reset(projects: list[Project], batch: int) -> int:
     """Deletes what an earlier run wrote: every Topics row of the seeded
     projects and the seed's own markers, explanation, report, prompt and Ask
@@ -4478,18 +4488,15 @@ def reset(projects: list[Project], batch: int) -> int:
     removed += scenarios.remove_eval_results(evals[CustomEvalConfig])
     for project in projects:
         pid = project.id
-        removed += TopicMapPoint._base_manager.filter(project_id=pid).delete()[0]
+        # The map's points and the assignments are the only rows that point
+        # at a fact, and nothing points at them: the three tables, hundreds
+        # of thousands of rows at full size, go in one statement each, the
+        # rows that point first, rather than through Django's cascade, which
+        # loads every row it deletes.
+        removed += _delete_project_rows(TopicMapPoint, pid)
         removed += TopicMapLayout._base_manager.filter(project_id=pid).delete()[0]
-        removed += TopicAssignment._base_manager.filter(project_id=pid).delete()[0]
-        # Deleting a fact cascades in Python, which loads each row: in chunks,
-        # and only its id (the cascade needs no more), not its readings.
-        facts = TopicSessionFact._base_manager.filter(project_id=pid)
-        while True:
-            chunk = list(facts.order_by("pk").values_list("pk", flat=True)[:batch])
-            if not chunk:
-                break
-            gone = TopicSessionFact._base_manager.filter(pk__in=chunk).only("pk")
-            removed += gone.delete()[0]
+        removed += _delete_project_rows(TopicAssignment, pid)
+        removed += _delete_project_rows(TopicSessionFact, pid)
         removed += TopicCentroid._base_manager.filter(project_id=pid).delete()[0]
         removed += TopicReviewItem._base_manager.filter(project_id=pid).delete()[0]
         removed += Topic._base_manager.filter(project_id=pid).delete()[0]

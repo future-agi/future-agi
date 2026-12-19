@@ -86,7 +86,7 @@ def _rows(plan, onset, end) -> tuple[dict, dict]:
         "before": (onset - SIDE_DAYS, onset),
         "after": (onset, min(onset + SIDE_DAYS, end)),
     }
-    found: dict[str, list] = {side: [] for side in windows}
+    found: dict[str, list] = {"before": [], "after": []}
     units = [*getattr(plan, "earlier", ()), *plan.units]
     for unit in units:
         entry = unit.entry
