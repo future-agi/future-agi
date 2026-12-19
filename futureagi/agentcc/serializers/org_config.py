@@ -2156,7 +2156,7 @@ def _with_virtual_server_ids(virtual_servers, stored, *, issued=frozenset()):
     return out
 
 
-def _new_virtual_server_id():
+def _new_virtual_server_id() -> str:
     """vs_ plus a ULID: 48 bits of milliseconds, then 80 random bits, in
     Crockford base32. Recorded as issued by this request (_ISSUED_VS_IDS)."""
     value = (time.time_ns() // 1_000_000) << 80 | secrets.randbits(80)

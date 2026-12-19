@@ -60,6 +60,7 @@ export const sandboxRoutes = {
   cancel: (id, execId) =>
     `${ROOT}/${segment(id)}/exec/${segment(execId)}/cancel`,
   files: (id) => `${ROOT}/${segment(id)}/files`,
+  filesWatch: (id) => `${ROOT}/${segment(id)}/files/watch`,
   file: (id, relPath) =>
     `${ROOT}/${segment(id)}/files/${encodeFilePath(relPath)}`,
   download: (id, relPath) =>
@@ -1130,6 +1131,43 @@ function attachAuthProxyMeta(body) {
           };
         },
       ),
+    /**
+     * Subscribe to live confined workspace file-change events
+     * (`GET /workspace/sandboxes/:id/files/watch?path=...`).
+     * Emits structured `heartbeat`, `change` (`create`/`modify`/`delete`/`rename`),
+     * and `closed` frames over Server-Sent Events.
+     */
+    watchFiles: (
+      id,
+      { path = "", recursive = true, signal, onEvent, onOpen, onState } = {},
+    ) => {
+      const query = {};
+      if (typeof path === "string" && path.length > 0) query.path = path;
+      if (recursive === false) query.recursive = "false";
+      return openOmegaStream(sandboxRoutes.filesWatch(id), {
+        method: "GET",
+        query,
+        resumable: false,
+        signal,
+        ...(omegaFetch !== sharedOmegaFetch ? { omegaFetch } : {}),
+        onOpen,
+        onState,
+        onEvent: (frame) => {
+          const payload =
+            frame?.json && typeof frame.json === "object"
+              ? frame.json
+              : frame?.data && typeof frame.data === "object"
+                ? frame.data
+                : {};
+          onEvent?.({
+            event: frame?.event || "message",
+            id: frame?.id ?? null,
+            data: payload,
+            ...payload,
+          });
+        },
+      });
+    },
     /** -> { path, encoding, content, bytes, truncated, modifiedAt } */
     readFile: (id, relPath) =>
       omegaJson(sandboxRoutes.file(id, relPath)).then((body) => body.file || body),

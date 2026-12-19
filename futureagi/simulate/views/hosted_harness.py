@@ -118,6 +118,7 @@ class HostedHarnessAttemptViewSet(viewsets.ViewSet):
             self._attempt,
             request.validated_data,
             digest_body=request.data,
+            repair_existing=False,
         )
         return Response({"accepted": True, "duplicate": not created})
 

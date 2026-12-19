@@ -692,11 +692,19 @@ def _compacted_row_may_be_lagging_sql(side: LogicalSide, alias: str = "") -> str
     )
 
 
-def inline_scope_guard_sql(side: LogicalSide, predicate: str, alias: str = "") -> str:
+def inline_scope_guard_sql(
+    side: LogicalSide, predicate: str, alias: str = "", *, project_sql: str
+) -> str:
     """``predicate`` (the dev SQL) for a scope the gate found without items,
     failing a row that is compacted all the same instead of matching its
     preview. Row-local and added arithmetically, like the logical predicate's
     own markers.
+
+    ClickHouse can evaluate the markers on rows the statement's other
+    conditions exclude (a WHERE condition moved to PREWHERE runs over whole
+    granules, other projects' rows included), so each marker also requires
+    ``project_sql``, the statement's project scope over the rows ``alias``
+    names: a compacted row of another project never fails the statement.
 
     The markers follow ``trajectory_hydration``: a row with a v2 template
     written within ``FRESH_MISSING_WINDOW`` (its items can still be on their
@@ -704,7 +712,9 @@ def inline_scope_guard_sql(side: LogicalSide, predicate: str, alias: str = "") -
     which is retried; any other compacted row (items gone, an unreadable or
     non-v2 envelope) with ``LOGICAL_CONTENT_UNAVAILABLE``, which is not. The
     rows ``alias`` names must carry the span's ``created_at``."""
-    compacted = f"(NOT {side_is_inline_sql(side, alias)})"
+    if not project_sql or project_sql.strip() in {"1 = 1", "1=1", "1"}:
+        raise TrajectoryHydrationUnavailable("logical_content_unscoped")
+    compacted = f"(({project_sql}) AND NOT {side_is_inline_sql(side, alias)})"
     lagging = _compacted_row_may_be_lagging_sql(side, alias)
     return (
         f"((({predicate})"

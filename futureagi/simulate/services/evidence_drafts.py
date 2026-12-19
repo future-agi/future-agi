@@ -111,6 +111,9 @@ UNOFFERED_ENDPOINTS = ("publish", "run_start")
 REPLY_CHARS = 2000
 # The reason column is a CharField, so its max_length is always set.
 REASON_LENGTH = cast(int, EvidenceImportCase._meta.get_field("reason").max_length)
+# Stored in EvidenceImport.drafting_stopped_reason (max_length=16) when
+# workspace.allow_production_scenarios is turned off for an active import.
+PRODUCTION_DISABLED_STOP_REASON = "prod_disabled"
 
 
 class DraftingPayload(TypedDict, total=False):
@@ -738,15 +741,29 @@ def start_drafting(
     turn settles. A request while a batch drafts joins the queue. ``shows`` is
     what the person says each case records; the import's goal says it for the
     rest. Clears a Stop."""
+    from simulate.services.evidence_import import (
+        require_import_production_scenarios_allowed,
+    )
+
+    fresh = (
+        EvidenceImport.no_workspace_objects.select_related(
+            "environment__workspace", "project"
+        )
+        .filter(id=evidence_import.id)
+        .first()
+    )
+    if fresh is not None:
+        require_import_production_scenarios_allowed(fresh)
     # Each turn is a builder turn the organization pays for; a refusal leaves nothing.
     require_harness_authoring(str(evidence_import.organization_id))
     shows = shows or {}
     with transaction.atomic():
         locked = (
             EvidenceImport.no_workspace_objects.select_for_update(of=("self",))
-            .select_related("environment")
+            .select_related("environment__workspace", "project")
             .get(id=evidence_import.id)
         )
+        require_import_production_scenarios_allowed(locked)
         if not drafts.drafts_apply(locked.environment):
             raise HostedHarnessError(
                 "drafts_unavailable",
@@ -821,6 +838,22 @@ def _stop(locked: EvidenceImport, reason: str) -> None:
     )
 
 
+def _stop_for_production_disabled(evidence_import_id) -> None:
+    with transaction.atomic():
+        locked = EvidenceImport.no_workspace_objects.select_for_update(
+            of=("self",)
+        ).get(id=evidence_import_id)
+        if locked.drafting_stopped_at is None:
+            _stop(locked, PRODUCTION_DISABLED_STOP_REASON)
+        locked.cases.filter(status=EvidenceImportCase.Status.QUEUED).update(
+            status=EvidenceImportCase.Status.PENDING, updated_at=timezone.now()
+        )
+    logger.info(
+        "evidence_drafting_production_disabled",
+        evidence_import=str(evidence_import_id),
+    )
+
+
 def start_next_batch(
     evidence_import_id: str, *, user=None, endpoint_base_url: str | None = None
 ) -> HostedHarnessConversation | None:
@@ -836,6 +869,7 @@ def start_next_batch(
         lock_import_environment,
         read_batch,
         read_repeat_candidates,
+        require_import_production_scenarios_allowed,
         source_keys,
     )
     from simulate.services.hosted_harness_conversation import enqueue_message
@@ -849,7 +883,9 @@ def start_next_batch(
             EvidenceImport.no_workspace_objects.filter(
                 id=evidence_import_id, deleted=False
             )
-            .select_related("project", "dataset", "environment", "created_by")
+            .select_related(
+                "project", "dataset", "environment__workspace", "created_by"
+            )
             .first()
         )
         if (
@@ -864,6 +900,11 @@ def start_next_batch(
             ).order_by("position", "variant")[:DRAFT_BATCH]
         )
         if not batch:
+            return None
+        try:
+            require_import_production_scenarios_allowed(evidence_import)
+        except HostedHarnessError:
+            _stop_for_production_disabled(evidence_import.id)
             return None
         evidence = read_batch_evidence(evidence_import, batch)
         # The cases a source not read yet may repeat are read now too, so none is
@@ -892,10 +933,23 @@ def start_next_batch(
             environment = lock_import_environment(evidence_import.environment_id)
             locked = (
                 EvidenceImport.no_workspace_objects.select_for_update(of=("self",))
-                .select_related("project", "dataset")
+                .select_related("project", "dataset", "environment__workspace")
                 .get(id=evidence_import.id)
             )
             if locked.drafting_job_id is not None or locked.drafting_stopped_at:
+                return None
+            try:
+                require_import_production_scenarios_allowed(locked)
+            except HostedHarnessError:
+                if locked.drafting_stopped_at is None:
+                    _stop(locked, PRODUCTION_DISABLED_STOP_REASON)
+                locked.cases.filter(status=EvidenceImportCase.Status.QUEUED).update(
+                    status=EvidenceImportCase.Status.PENDING, updated_at=timezone.now()
+                )
+                logger.info(
+                    "evidence_drafting_production_disabled",
+                    evidence_import=str(locked.id),
+                )
                 return None
             cases = list(
                 locked.cases.select_for_update(of=("self",))
