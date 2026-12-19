@@ -6,8 +6,9 @@
 export const SETTLE_MS = 600;
 // However long the page keeps growing, the card stops following it then.
 export const FOLLOW_MAX_MS = 10000;
-// A person who scrolls takes over.
-const STOP_EVENTS = ["wheel", "touchmove", "keydown"];
+// A person who scrolls (a wheel, a touch, a key or the scrollbar) takes
+// over.
+const STOP_EVENTS = ["wheel", "touchmove", "keydown", "pointerdown"];
 // How often the card's place on screen is checked. The page scrolls inside
 // the app's own frame, whose size does not change as the sections above
 // load, so a resize of the page alone does not say the card moved.

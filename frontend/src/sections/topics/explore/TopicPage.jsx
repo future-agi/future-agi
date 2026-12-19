@@ -1,13 +1,5 @@
-import React, {
-  lazy,
-  Suspense,
-  useCallback,
-  useContext,
-  useEffect,
-  useMemo,
-} from "react";
+import React, { lazy, Suspense, useCallback, useEffect, useMemo } from "react";
 import PropTypes from "prop-types";
-import { QueryClientContext } from "@tanstack/react-query";
 import {
   Link as RouterLink,
   useNavigate,
@@ -48,7 +40,6 @@ import { useTopicsExploreEnabled } from "../topicsExploreFlag";
 import { useTopicsLiveEnabled } from "../topicsLiveFlag";
 import TopicWhyButton from "../why/TopicWhyButton";
 import { isTopicsActive, useTopicsConfig } from "./api/configApi";
-import { prefetchTopicDetail } from "./api/topicApi";
 import TopicDetailSummary from "./TopicDetailSummary";
 import TopicBreakdown from "./TopicBreakdown";
 import { useTopicsCloseLoopEnabled } from "./closeLoopFlag";
@@ -168,31 +159,7 @@ TopicHeader.propTypes = {
   children: PropTypes.node,
 };
 
-const loadLiveDetail = () => import("./topic/LiveTopicDetail");
-const LiveTopicDetail = lazy(loadLiveDetail);
-
-// A link that names its whole scope (its window and measure, as the Topics
-// list's links do, with no saved filters) starts the live page's code and
-// its read while the project's Topics settings still load, instead of
-// after them.
-function useEarlyLiveRead(projectId, topicId, params) {
-  const client = useContext(QueryClientContext);
-  const start = params.get("start");
-  const end = params.get("end");
-  const measure = params.get("measure");
-  const compare = params.get("compare") || "prev7";
-  const scoped = Boolean(start && end && measure) && !params.has("cohort");
-  useEffect(() => {
-    if (!scoped) return;
-    loadLiveDetail().catch(() => {});
-    prefetchTopicDetail(client, projectId, topicId, {
-      start,
-      end,
-      measure,
-      compare,
-    });
-  }, [client, projectId, topicId, scoped, start, end, measure, compare]);
-}
+const LiveTopicDetail = lazy(() => import("./topic/LiveTopicDetail"));
 const TopicFixPlan = lazy(() => import("./topic/TopicFixPlan"));
 
 const topicPending = (
@@ -203,9 +170,6 @@ const topicPending = (
 // with Topics live (or sorting, or paused) the live topic page, else the
 // report's. A failed read (Topics off on this server) keeps the report's.
 function TopicPageBySource({ projectId, live, report }) {
-  const { topicId } = useParams();
-  const [params] = useSearchParams();
-  useEarlyLiveRead(projectId, topicId, params);
   const config = useTopicsConfig(projectId);
   if (config.isLoading) return topicPending;
   const active = !config.isError && isTopicsActive(config.data, projectId);

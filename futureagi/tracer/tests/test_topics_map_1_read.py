@@ -852,9 +852,7 @@ def test_an_outcome_short_of_mapped_units_leaves_its_dots_to_the_rest(live_proje
         (12, "2026-12-04", "2026-12-17"),
     ],
 )
-def test_the_maps_days_are_named_by_the_date_that_holds_most_of_them(
-    hour, first, last
-):
+def test_the_maps_days_are_named_by_the_date_that_holds_most_of_them(hour, first, last):
     end = datetime(2026, 12, 18, hour, tzinfo=UTC)
     days = map_read.day_names(end - timedelta(days=14))
     assert len(days) == 14

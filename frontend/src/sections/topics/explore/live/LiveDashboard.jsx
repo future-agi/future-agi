@@ -1602,11 +1602,11 @@ function ReadyDashboard({
     counted,
   );
   // On the map the status counts the map's own week, as its read does
-  // ("758 of 55.3k sessions" under filters).
-  const mapWeek = map && periods.id === "14";
+  // whatever the period ("758 of 55.3k sessions" under filters): the map
+  // always reads the 7 days before its end as this week.
   const statusView = {
-    days: mapWeek ? "7" : periods.id,
-    label: mapWeek ? "Past 7D" : periods.label,
+    days: map ? "7" : periods.id,
+    label: map ? "Past 7D" : periods.label,
     filtered: filters.length > 0,
     all: map ? mapCounts?.all : source?.totals?.sessions,
     matched: map ? mapCounts?.matched : source?.totals?.matched_sessions,

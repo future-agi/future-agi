@@ -420,6 +420,18 @@ describe("labels and marks", () => {
     const [one] = lobeRings({ ...group, points: bunched });
     expect(one.scattered).toBeUndefined();
     expect(one.r).toBeLessThan(35);
+    // With the map's own radii, they decide, whatever the camera draws: a
+    // part 0.66 of its group keeps one ring, one 0.84 is ringed dot by dot.
+    const sized = (radius) => ({
+      ...group,
+      topic: {
+        id: "t",
+        worldRadius: 0.61,
+        lobes: [{ id: "spread", name: "Spread", radius }],
+      },
+    });
+    expect(lobeRings(sized(0.4))[0].scattered).toBeUndefined();
+    expect(lobeRings(sized(0.51))[0].scattered).toBe(true);
   });
 
   it("rings a failing part on its dots and counts exact sizes", () => {

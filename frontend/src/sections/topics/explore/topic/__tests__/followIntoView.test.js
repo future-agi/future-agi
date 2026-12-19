@@ -90,6 +90,13 @@ describe("followIntoView", () => {
     expect(target.scrollIntoView).toHaveBeenCalledTimes(1);
   });
 
+  it("lets a person who drags the scrollbar take over", () => {
+    const settled = vi.fn();
+    followIntoView(card(), settled);
+    window.dispatchEvent(new Event("pointerdown"));
+    expect(settled).toHaveBeenCalledTimes(1);
+  });
+
   it("stops following a page that never stops growing", () => {
     const target = card();
     const settled = vi.fn();

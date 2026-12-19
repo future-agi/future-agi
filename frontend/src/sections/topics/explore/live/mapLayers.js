@@ -52,8 +52,9 @@ export function failedShare(mix, size) {
 export const wholeLobe = (topic) => topic.lobes?.find((lobe) => lobe.whole);
 
 // A failing part's ring this share of its group's halo or wider would
-// circle most of the group: its dots are ringed one by one instead.
-export const SCATTERED_RING = 0.7;
+// circle most of the group: its dots are ringed one by one instead. (The
+// demo's Refund part is 0.66 of its group: one ring; a UK part 0.84: dots.)
+export const SCATTERED_RING = 0.75;
 
 // Where a group's failing parts sit on screen: each ring on the median of
 // its dots, as a halo is, wide enough for four in five of them.
@@ -72,10 +73,15 @@ export function lobeRings(group) {
     const r = Math.max(8, gaps[Math.floor((gaps.length - 1) * 0.8)] + 4);
     // A part whose dots are spread through the group: a ring round them
     // would read as the whole group's outline, so its own dots are ringed
-    // instead, where they sit (and its label sits at their middle).
+    // instead, where they sit (and its label sits at their middle). Judged
+    // on the map's own radii where the server sends them, so the camera
+    // never flips it; else on the radii drawn.
+    const world = Number(lobe.radius) / Number(group.topic.worldRadius);
     const scattered =
       Boolean(lobe.scattered) ||
-      (group.radius > 0 && r >= SCATTERED_RING * group.radius);
+      (Number.isFinite(world) && world > 0
+        ? world >= SCATTERED_RING
+        : group.radius > 0 && r >= SCATTERED_RING * group.radius);
     if (scattered)
       rings.push({
         lobe,
