@@ -4667,6 +4667,18 @@ def _rerun_keys(
     return keys
 
 
+def _should_dispatch_run_replay(created: bool, requeued: Any, child: Any) -> bool:
+    """Return True when a run POST should start or join the gateway workflow.
+
+    A same-key replay of a ``QUEUED`` run also dispatches: if a web worker
+    exited after committing the row and before starting Temporal, the
+    deterministic workflow ID makes start-or-join safe and recovers the run.
+    """
+    if created or requeued is not None:
+        return True
+    return getattr(child, "state", None) == HostedHarnessJob.State.QUEUED
+
+
 class HostedHarnessProvider:
     """Persist jobs and drive the configured managed sandbox through Temporal."""
 
@@ -6654,13 +6666,13 @@ class HostedHarnessProvider:
                 apply_policy=True,
                 persona_id=request.validated_data.get("persona_id"),
             )
-            retry_dispatch = False
+            requeued = None
             if not created:
                 requeued = requeue_unscheduled_run(child)
                 if requeued is not None:
-                    child, retry_dispatch = requeued, True
+                    child = requeued
 
-            if created or retry_dispatch:
+            if _should_dispatch_run_replay(created, requeued, child):
                 retry_cfg = child.payload["retry"]
                 start_hosted_harness_gateway_workflow(
                     str(child.id),
