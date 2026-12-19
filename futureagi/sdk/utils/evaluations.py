@@ -19,7 +19,6 @@ from sdk.utils.helpers import (
     _emit_jev_usage,
     _get_api_call_type,
     _get_billing_event_type,
-    _is_deterministic_code_eval,
     _without_unconfigured_jev_label,
 )
 from tfc.constants.api_calls import APICallStatusChoices
@@ -794,21 +793,9 @@ def _run_eval(
                     evaluator=evaluator,
                     eval_template=eval_template,
                 )
-                # Deterministic hosted code checks emit 1 completed check count
-                # (rated at $0.0005/check in Pricing V2), not fractional credit
-                # quantities on a judge meter.
-                is_code_check = _is_deterministic_code_eval(
-                    eval_template=eval_template,
-                    evaluator=evaluator,
-                    model=model,
-                    model_used=getattr(result, "model_used", None),
-                )
                 event_props = {
                     "source": "standalone_v2",
                     "source_id": str(eval_template.id),
-                    "unit": "check" if is_code_check else "run",
-                    "count_is_runs": True,
-                    "legacy_credits": str(credits),
                     "log_id": str(api_call_log_row.log_id)
                     if api_call_log_row
                     else None,
@@ -822,7 +809,7 @@ def _run_eval(
                 usage_event_kwargs: dict[str, Any] = {
                     "org_id": str(organization.id),
                     "event_type": event_type,
-                    "amount": 1,
+                    "amount": credits,
                     "properties": event_props,
                 }
                 if evaluation_id:
@@ -1309,9 +1296,6 @@ def _run_protect(
                     prot_props = {
                         "source": "standalone_v2",
                         "source_id": str(eval_template.id),
-                        "unit": "check",
-                        "count_is_runs": True,
-                        "legacy_credits": str(credits),
                         **token_usage_properties(token_usage),
                     }
                     prot_props["raw_cost_usd"] = str(actual_cost)
@@ -1323,7 +1307,7 @@ def _run_protect(
                             event_type=_get_api_call_type(
                                 "protect_flash" if protect_flash else "protect"
                             ),
-                            amount=1,
+                            amount=credits,
                             properties=prot_props,
                         )
                     )

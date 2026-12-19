@@ -38,7 +38,10 @@ def test_partial_character_usage_is_not_billed(counts):
 def test_partial_placeholder_rates_stay_zero(monkeypatch, rate):
     monkeypatch.setattr(
         PRICING_LOOKUP,
-        lambda _: {"input_per_1k_characters": 0.007, "output_per_1k_characters": rate},
+        lambda _, at=None: {
+            "input_per_1k_characters": 0.007,
+            "output_per_1k_characters": rate,
+        },
     )
     warnings = _capture_unknown_warnings(monkeypatch)
     result = calculate_total_cost(
@@ -59,7 +62,7 @@ def test_partial_placeholder_rates_stay_zero(monkeypatch, rate):
 )
 def test_non_numeric_known_shapes_stay_zero(monkeypatch, pricing):
     """Non-numeric rates are unknown units: $0 plus the existing warning."""
-    monkeypatch.setattr(PRICING_LOOKUP, lambda _: pricing)
+    monkeypatch.setattr(PRICING_LOOKUP, lambda _, at=None: pricing)
     warnings = _capture_unknown_warnings(monkeypatch)
     result = calculate_total_cost(
         "placeholder-model", {"prompt_tokens": 1000, "completion_tokens": 500}
@@ -71,7 +74,7 @@ def test_non_numeric_known_shapes_stay_zero(monkeypatch, pricing):
 
 def test_unusable_custom_fallback_stays_zero(monkeypatch):
     """An unknown model with an unusable custom fallback does not invent a token rate."""
-    monkeypatch.setattr(PRICING_LOOKUP, lambda _: None)
+    monkeypatch.setattr(PRICING_LOOKUP, lambda _, at=None: None)
     warnings = _capture_unknown_warnings(monkeypatch)
     result = calculate_total_cost(
         "unknown-model",

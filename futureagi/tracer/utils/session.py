@@ -328,6 +328,7 @@ def _try_session_navigation_ch(
                 filters=filters,
                 sort_params=sort_params,
                 deadline=deadline,
+                project_id=str(project_id) if project_id is not None else "",
             )
         if not hydrated:
             logger.warning(
@@ -456,7 +457,9 @@ def _navigation_items_queries(values, state) -> int:
     return len(th._chunk_project_refs(refs))
 
 
-def _hydrate_navigation_messages(rows, service, *, filters, sort_params, deadline):
+def _hydrate_navigation_messages(
+    rows, service, *, filters, sort_params, deadline, project_id=None
+):
     """Replace the navigation rows' message refs with text, in place.
 
     The rows only order and filter sessions; their messages are never shown.
@@ -514,6 +517,7 @@ def _hydrate_navigation_messages(rows, service, *, filters, sort_params, deadlin
         query_fn=analytics_items_query(service, timeout_ms=deadline.remaining_ms),
         state=state,
         surface="session_navigation",
+        project_id=project_id,
     )
     for (row, column), side in zip(slots, hydrated, strict=True):
         if side.missing:

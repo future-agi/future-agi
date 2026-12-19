@@ -29,6 +29,18 @@ func initConnectorTriggers(d *wiringDeps) error {
 			}
 			worker := &connectortriggers.Worker{Service: service, Keys: d.triggerControlPlane, Sender: connectortriggers.NewSender()}
 			go worker.Run(ctx, d.triggerControlPlane.Organizations)
+			if pollCP, ok := d.triggerControlPlane.(connectortriggers.PollControlPlane); ok {
+				gmailPoller := connectortriggers.NewGmailPollAdapter(pollCP)
+				poller := &connectortriggers.Poller{
+					Service: service,
+					Targets: pollCP,
+					Adapters: map[string]connectortriggers.PollAdapter{
+						"gmail/new_email": gmailPoller,
+						"gmail":           gmailPoller,
+					},
+				}
+				go poller.Run(ctx)
+			}
 		}
 		return nil
 	})
