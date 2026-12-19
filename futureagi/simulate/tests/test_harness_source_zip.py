@@ -102,3 +102,68 @@ def test_zip_macosx_sidecar_does_not_block_single_root_stripping():
     )
     with unpack_source_zip(archive, 4096, 10) as (_, paths, _):
         assert paths == ["main.py"]
+
+
+def test_zip_keeps_nested_build_and_dist_but_drops_top_level():
+    wrapped = source_zip(
+        [
+            ("my-agent/main.py", b"from agent.build.prompts import SYSTEM"),
+            ("my-agent/agent/build/prompts.py", b"SYSTEM = 'ok'"),
+            ("my-agent/pkg/dist/index.js", b"export default 1;"),
+            ("my-agent/build/output.bin", b"artifact"),
+            ("my-agent/dist/bundle.js", b"bundle"),
+            ("my-agent/pkg/venv/lib.py", b"ignored"),
+            ("my-agent/pkg/node_modules/mod.js", b"ignored"),
+        ]
+    )
+    with unpack_source_zip(wrapped, 4096, 10) as (_, paths, _):
+        assert paths == [
+            "main.py",
+            "agent/build/prompts.py",
+            "pkg/dist/index.js",
+        ]
+
+    flat = source_zip(
+        [
+            ("main.py", b"print(1)"),
+            ("agent/build/prompts.py", b"SYSTEM = 'ok'"),
+            ("pkg/dist/index.js", b"export default 1;"),
+            ("build/output.bin", b"artifact"),
+            ("dist/bundle.js", b"bundle"),
+        ]
+    )
+    with unpack_source_zip(flat, 4096, 10) as (_, paths, _):
+        assert paths == [
+            "main.py",
+            "agent/build/prompts.py",
+            "pkg/dist/index.js",
+        ]
+
+
+def test_zip_keeps_build_inside_top_level_python_package():
+    archive = source_zip(
+        [
+            ("agent/__init__.py", b""),
+            ("agent/build/prompts.py", b"SYSTEM = 'ok'"),
+        ]
+    )
+    with unpack_source_zip(archive, 4096, 10) as (_, paths, _):
+        assert paths == ["agent/__init__.py", "agent/build/prompts.py"]
+
+
+def test_zip_rejects_archive_containing_only_top_level_build_or_dist():
+    archive = source_zip([("build/output.bin", b"artifact")])
+    with pytest.raises(HostedHarnessError, match="no uploadable source files"):
+        with unpack_source_zip(archive, 4096, 10):
+            pytest.fail("Build-only archive accepted")
+
+
+def test_zip_top_level_build_does_not_count_against_size_or_file_limits():
+    archive = source_zip(
+        [
+            ("my-agent/main.py", b"print(1)"),
+            ("my-agent/build/large.bin", b"x" * 8192),
+        ]
+    )
+    with unpack_source_zip(archive, 4096, 1) as (_, paths, _):
+        assert paths == ["main.py"]

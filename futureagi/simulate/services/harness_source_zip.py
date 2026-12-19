@@ -19,12 +19,11 @@ _EXCLUDED = {
     ".ruff_cache",
     ".venv",
     "__pycache__",
-    "build",
-    "dist",
     "node_modules",
     "venv",
     "__MACOSX",
 }
+_TOP_ONLY_EXCLUDED = {"build", "dist"}
 _ENV_TEMPLATES = {".env.example", ".env.sample", ".env.template"}
 
 
@@ -61,9 +60,7 @@ def unpack_source_zip(upload, max_bytes, max_files):
     try:
         _check_directory_size(upload, max_files)
         with ZipFile(upload) as archive, ExitStack() as stack:
-            entries: list[ZipInfo] = []
-            paths = []
-            total = 0
+            candidates: list[tuple[ZipInfo, str]] = []
             for entry in archive.infolist():
                 path = entry.orig_filename.rstrip("/")
                 parts = path.split("/")
@@ -85,6 +82,30 @@ def unpack_source_zip(upload, max_bytes, max_files):
                     )
                 ):
                     continue
+                candidates.append((entry, path))
+            if not candidates:
+                raise invalid("The ZIP contains no uploadable source files.")
+            name = PurePosixPath(upload.name).stem
+            candidate_paths = {path for _, path in candidates}
+            first_segments = {path.split("/", 1)[0] for path in candidate_paths}
+            if len(first_segments) == 1:
+                first_segment = next(iter(first_segments))
+                root = first_segment + "/"
+                if (
+                    first_segment not in _TOP_ONLY_EXCLUDED
+                    and root + "__init__.py" not in candidate_paths
+                    and all(path.startswith(root) for _, path in candidates)
+                ):
+                    candidates = [
+                        (entry, path[len(root) :]) for entry, path in candidates
+                    ]
+            entries: list[ZipInfo] = []
+            paths: list[str] = []
+            total = 0
+            for entry, path in candidates:
+                parts = path.split("/")
+                if len(parts) > 1 and parts[0] in _TOP_ONLY_EXCLUDED:
+                    continue
                 if (
                     stat.S_IFMT(entry.external_attr >> 16) not in (0, stat.S_IFREG)
                     or entry.flag_bits & 1
@@ -100,14 +121,6 @@ def unpack_source_zip(upload, max_bytes, max_files):
                 paths.append(path)
             if not entries:
                 raise invalid("The ZIP contains no uploadable source files.")
-            name = PurePosixPath(upload.name).stem
-            first_segments = {path.split("/", 1)[0] for path in paths}
-            if len(first_segments) == 1:
-                root = next(iter(first_segments)) + "/"
-                if root + "__init__.py" not in paths and all(
-                    path.startswith(root) for path in paths
-                ):
-                    paths = [path[len(root) :] for path in paths]
             members = set(paths)
             if len(members) != len(paths) or any(
                 str(parent) in members
