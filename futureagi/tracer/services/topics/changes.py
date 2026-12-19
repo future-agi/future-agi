@@ -1287,6 +1287,9 @@ def _cards_body(
         if lens == "short":
             peaks()
         for kind in PRIORITY[lens]:
+            if len(chosen) >= MAX_CARDS:
+                # Every card is picked: the kinds left would only be read.
+                break
             if kind == "regression":
                 read_drops_ahead(MAX_CARDS - len(chosen))
             if kind == "concentration":
