@@ -17,11 +17,11 @@ import {
   Typography,
   useTheme,
 } from "@mui/material";
-import { enqueueSnackbar } from "notistack";
+import { closeSnackbar, enqueueSnackbar } from "notistack";
 import Iconify from "src/components/iconify";
 import { formatCount } from "src/sections/projects/Insights/insightsFormat";
 import { useCanStartRuns } from "src/sections/projects/runPermission";
-import { errorMessage } from "../../api/configApi";
+import { capitalised, errorMessage } from "../../api/configApi";
 import {
   useReviewDecision,
   useReviewMiniMap,
@@ -32,7 +32,12 @@ import { useLiveRead } from "../liveApi";
 import { compactCount } from "../liveModel";
 import CustomizeDrawer from "./CustomizeDrawer";
 import { DailyBars, InfoTip } from "./customizeParts";
-import { reviewTotals, mergeTargets } from "./reviewModel";
+import {
+  dailySpan,
+  mergeTargets,
+  reviewTotals,
+  sharedSpan,
+} from "./reviewModel";
 
 // Review new topics: what the nightly run found that fits no topic yet,
 // each with when it was first seen, its units a day, a quote and where it
@@ -44,20 +49,46 @@ import { reviewTotals, mergeTargets } from "./reviewModel";
 const FLASH_MS = 1600;
 // Mini-maps read for the first cards only: one request each.
 const MAX_MAPS = 6;
+const MAP_HEIGHT = 120;
 const CAUGHT_UP_HELP =
   "Topics looks for new groups every night. New ones wait here for you.";
+
+// One line under the mini-map for its caption: the line is there while the
+// map loads too, so a card keeps its height and a card scrolled to stays put.
+function MapCaption({ children }) {
+  return (
+    <Typography
+      variant="s3"
+      color="text.secondary"
+      component="div"
+      noWrap
+      title={typeof children === "string" ? children : undefined}
+    >
+      {children || <span aria-hidden="true">&nbsp;</span>}
+    </Typography>
+  );
+}
+MapCaption.propTypes = { children: PropTypes.node };
 
 // The suggestion beside the topic it sits next to, on a flat map.
 function MiniMap({ projectId, reviewId }) {
   const theme = useTheme();
   const mini = useReviewMiniMap(projectId, reviewId);
   const data = mini.data;
-  if (mini.isLoading) return <Skeleton variant="rounded" height={120} />;
+  if (mini.isLoading)
+    return (
+      <Box data-testid="review-mini-map-loading">
+        <Skeleton variant="rounded" height={MAP_HEIGHT} />
+        <MapCaption>
+          <Skeleton width="40%" />
+        </MapCaption>
+      </Box>
+    );
   if (!data?.bounds || !(data.points ?? []).length) return null;
   const [x0, y0] = data.bounds.min;
   const [x1, y1] = data.bounds.max;
   const w = 560;
-  const hgt = 120;
+  const hgt = MAP_HEIGHT;
   const sx = (x) => ((x - x0) / (x1 - x0 || 1)) * (w - 16) + 8;
   const sy = (y) => ((y - y0) / (y1 - y0 || 1)) * (hgt - 16) + 8;
   const scale = (w - 16) / (x1 - x0 || 1);
@@ -104,11 +135,7 @@ function MiniMap({ projectId, reviewId }) {
           />
         )}
       </Box>
-      {data.caption && (
-        <Typography variant="s3" color="text.secondary">
-          {data.caption}
-        </Typography>
-      )}
+      <MapCaption>{data.caption}</MapCaption>
     </Box>
   );
 }
@@ -179,39 +206,63 @@ function Suggestion({
   flash,
   map,
   onIgnored,
+  onOpenTopic,
 }) {
   const decision = useReviewDecision();
   const [anchor, setAnchor] = useState(null);
+  // The server's answer ({topic_id, …}), or null when it refused.
   const decide = async (action, into = null) => {
     try {
-      await decision.mutateAsync({
+      const result = await decision.mutateAsync({
         projectId,
         itemId: item.id,
         action,
         into,
         name: action === "accept" ? item.name : null,
       });
-      return true;
+      return result ?? {};
     } catch (err) {
       enqueueSnackbar(errorMessage(err, "Could not update this suggestion."), {
         variant: "error",
       });
-      return false;
+      return null;
     }
   };
+  // The topic it went into opens from the toast, as the design's does.
+  const said = (message, topicId) =>
+    enqueueSnackbar(message, {
+      variant: "success",
+      ...(onOpenTopic && topicId
+        ? {
+            action: (key) => (
+              <Button
+                color="inherit"
+                size="small"
+                onClick={() => {
+                  closeSnackbar(key);
+                  onOpenTopic(String(topicId), item.lens);
+                }}
+              >
+                Open topic
+              </Button>
+            ),
+          }
+        : {}),
+    });
   const add = async () => {
-    if (await decide("accept"))
-      enqueueSnackbar(
+    const result = await decide("accept");
+    if (result)
+      said(
         `Added “${item.name}” to What users want · sorting 30 days`,
-        { variant: "success" },
+        result.topic_id,
       );
   };
   const merge = async (topic) => {
     setAnchor(null);
     if (await decide("merge", topic.id))
-      enqueueSnackbar(
+      said(
         `Merged “${item.name}” into “${topic.name}”. Its ${formatCount(item.sessions)} ${units.many} move there after the next sort run, in about 10 minutes.`,
-        { variant: "success" },
+        topic.id,
       );
   };
   // The drawer is modal, so a toast's Undo would sit behind it, out of
@@ -222,6 +273,8 @@ function Suggestion({
   };
   const daily = item.daily ?? [];
   const first = daily.findIndex((n) => n > 0);
+  const span = dailySpan(item);
+  const days = span ? `Daily, ${span.first} to ${span.last}` : "";
   return (
     <Stack
       gap={1.25}
@@ -253,12 +306,16 @@ function Suggestion({
         </Typography>
       </Stack>
       {daily.length > 0 && (
-        <DailyBars
-          values={daily}
-          height={40}
-          highlightFrom={first < 0 ? 0 : first}
-          label={`${units.many} a day: ${daily.join(", ")}`}
-        />
+        <Tooltip arrow title={days} placement="top">
+          <Box>
+            <DailyBars
+              values={daily}
+              height={40}
+              highlightFrom={first < 0 ? 0 : first}
+              label={`${capitalised(units.many)} a day${span ? `, ${span.first} to ${span.last}` : ""}: ${daily.join(", ")}`}
+            />
+          </Box>
+        </Tooltip>
       )}
       {map && <MiniMap projectId={projectId} reviewId={item.id} />}
       {item.quotes?.slice(0, 1).map(({ quote }) => (
@@ -329,6 +386,8 @@ Suggestion.propTypes = {
   map: PropTypes.bool,
   // Called with the suggestion once it is ignored.
   onIgnored: PropTypes.func.isRequired,
+  // Opens a topic (its id and lens) from an add or merge toast.
+  onOpenTopic: PropTypes.func,
 };
 
 // "Ignored X" with Undo, in the drawer's body, focused when it appears.
@@ -383,7 +442,13 @@ IgnoredNote.propTypes = {
   onDone: PropTypes.func.isRequired,
 };
 
-export default function ReviewDrawer({ projectId, units, focusId, onClose }) {
+export default function ReviewDrawer({
+  projectId,
+  units,
+  focusId,
+  onClose,
+  onOpenTopic,
+}) {
   const query = useTopicReview(projectId);
   const canWrite = useCanStartRuns();
   const items = query.data?.items ?? [];
@@ -413,6 +478,7 @@ export default function ReviewDrawer({ projectId, units, focusId, onClose }) {
     };
   }, [focusId, ready]);
   const totals = reviewTotals(items);
+  const span = sharedSpan(items);
   const note = ignored && (
     <IgnoredNote
       item={ignored}
@@ -459,6 +525,22 @@ export default function ReviewDrawer({ projectId, units, focusId, onClose }) {
             title={`Groups Topics found in ${units.many} that fit no existing topic. Until you decide, their ${units.many} count under Other. Added topics go to What users want.`}
           />
         </Stack>
+        {/* The days the cards' bars cover, drawn once above them. */}
+        {span && (
+          <Stack
+            direction="row"
+            justifyContent="space-between"
+            data-testid="review-days"
+            sx={{ mb: 0.5 }}
+          >
+            <Typography variant="s3" color="text.secondary">
+              {span.first}
+            </Typography>
+            <Typography variant="s3" color="text.secondary">
+              {span.last}
+            </Typography>
+          </Stack>
+        )}
         {items.map((item, i) => (
           <Suggestion
             key={item.id}
@@ -470,6 +552,7 @@ export default function ReviewDrawer({ projectId, units, focusId, onClose }) {
             flash={flash === item.id}
             map={i < MAX_MAPS || item.id === focusId}
             onIgnored={setIgnored}
+            onOpenTopic={onOpenTopic}
           />
         ))}
       </Stack>
@@ -495,4 +578,7 @@ ReviewDrawer.propTypes = {
   // The suggestion to scroll to and mark, when opened from one.
   focusId: PropTypes.string,
   onClose: PropTypes.func.isRequired,
+  // Opens a topic page, `(topicId, lens)`: the add and merge toasts offer
+  // "Open topic" when given.
+  onOpenTopic: PropTypes.func,
 };
