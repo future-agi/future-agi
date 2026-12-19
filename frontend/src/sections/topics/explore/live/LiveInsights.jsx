@@ -2863,7 +2863,9 @@ function EvalLines({
   const readout = day ? (
     <Box data-testid="eval-day-readout">
       <Box sx={{ fontWeight: 500 }}>{shortDay(day.date)}</Box>
-      {marksOnDay(marks, hover).map((name) => <Box key={name}>{name}</Box>)}
+      {marksOnDay(marks, hover).map((name) => (
+        <Box key={name}>{name}</Box>
+      ))}
       <Stack direction="row" alignItems="center" gap={0.75}>
         <Swatch color={users} variant="line" />
         {`Resolved ${formatPercent(day.outcome)}`}
