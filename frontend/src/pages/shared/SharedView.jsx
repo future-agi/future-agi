@@ -872,7 +872,9 @@ function WidgetStat({ label, value }) {
 }
 
 function chartTypeLabel(value) {
-  return String(value || "chart").replaceAll("_", " ");
+  const normalized = String(value || "chart").trim().toLowerCase();
+  if (normalized === "distribution") return "score distribution";
+  return normalized.replaceAll("_", " ");
 }
 
 function metricLabel(metric) {
