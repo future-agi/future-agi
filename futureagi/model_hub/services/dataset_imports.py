@@ -6,6 +6,7 @@ import json
 import math
 import re
 from datetime import timedelta
+from functools import partial
 from types import SimpleNamespace
 from typing import Any
 
@@ -295,7 +296,7 @@ def trace_rows(request, project, source):
     with get_reader() as reader:
         spans = reader.export_fields_by_ids(
             ids,
-            {"input", "output"},
+            {"input", "output", "trace_id", "trace_session_id"},
             project_id=str(project.id),
             org_id=str(project.organization_id),
         )
@@ -306,13 +307,24 @@ def trace_rows(request, project, source):
 
     # Offloaded media lands in the dataset as data URIs, never as tokens.
     spans = {id: resolve_media(spans[id], project.pk) for id in ids}
-    return [
-        {
-            field: _export_span_field_value(spans[id], field)
+    rows = []
+    for id in ids:
+        span = spans[id]
+        row = {
+            field: _export_span_field_value(span, field)
             for field in ("input", "output")
         }
-        for id in ids
-    ]
+        read = span.get if isinstance(span, dict) else partial(getattr, span)
+        row["trace_id"] = _plain_id(read("trace_id", None))
+        row["session_id"] = _plain_id(
+            read("trace_session_id", None) or read("session_id", None)
+        )
+        rows.append(row)
+    return rows
+
+
+def _plain_id(value):
+    return None if value in (None, "") else str(value)
 
 
 def _check_payload(spans):
@@ -451,6 +463,65 @@ def _session_value(values, column, expected):
     return values.get(field) if field in SESSION_FIELDS else None
 
 
+# Provenance metadata recorded per production row and matched on dedupe.
+DEDUPE_FIELDS = {"source_session_id": "session_id", "source_trace_id": "trace_id"}
+SOURCE_ID_FIELDS = ("session_id", "trace_id")
+
+
+def source_items(raw_rows, mapped_rows, kind):
+    """Preview items; a session or trace row also carries its session_id / trace_id."""
+    items = []
+    for index, (raw, cells) in enumerate(zip(raw_rows, mapped_rows, strict=True)):
+        item = {"temp_id": str(index), "status": "new", "cells": cells}
+        if kind in ("sessions", "traces") and isinstance(raw, dict):
+            for field in SOURCE_ID_FIELDS:
+                value = _plain_id(raw.get(field))
+                if value:
+                    item[field] = value
+        items.append(item)
+    return items
+
+
+def source_metadata(item):
+    """Row metadata naming the session / trace a row was imported from."""
+    metadata: dict[str, Any] = {
+        f"source_{field}": item[field] for field in SOURCE_ID_FIELDS if item.get(field)
+    }
+    if metadata:
+        # No user metadata: keeps provenance out of the row's user fields.
+        metadata["metadata"] = {}
+    return metadata
+
+
+def skip_duplicates(dataset, items, dedupe):
+    """(kept, skipped): drop items whose session / trace the dataset already holds,
+    or that repeat one earlier in the batch."""
+    field = DEDUPE_FIELDS.get(dedupe)
+    if field is None:
+        return list(items), []
+    wanted = {item[field] for item in items if item.get(field)}
+    existing: set[str] = set()
+    if wanted and dataset is not None:
+        existing = {
+            str(value)
+            for value in Row.no_workspace_objects.filter(
+                dataset=dataset,
+                deleted=False,
+                **{f"metadata__{dedupe}__in": sorted(wanted)},
+            ).values_list(f"metadata__{dedupe}", flat=True)
+        }
+    kept, skipped, seen = [], [], set()
+    for item in items:
+        value = item.get(field)
+        if value and (value in existing or value in seen):
+            skipped.append({"temp_id": item["temp_id"], field: value})
+            continue
+        if value:
+            seen.add(value)
+        kept.append(item)
+    return kept, skipped
+
+
 def map_rows(rows, columns, data):
     mapping = {item["target"]: item["from"] for item in data.get("mapping", [])}
     if len(mapping) != len(data.get("mapping", [])) or set(mapping) - {
@@ -475,6 +546,8 @@ def map_rows(rows, columns, data):
                     "input": "input",
                     "response": "output",
                     "output": "output",
+                    "trace_id": "trace_id",
+                    "session_id": "session_id",
                 }.get(column.name.lower())
                 if column.name.lower().startswith("expected"):
                     field = (
@@ -906,6 +979,8 @@ def prepare_new_target_preview(request, data):
     name = data["target"]["new"]["name"]
     _check_new_name(request, name)
     origin = authorize_source(request, None, data["source"])
+    if data["source"]["kind"] in ("sessions", "traces"):
+        return _production_new_target_preview(request, data, origin, name)
     pairs = _new_columns(origin, data["source"])
     if not pairs or len(pairs) > 100:
         raise ValidationError("Choose 1 to 100 columns to copy.")
@@ -948,6 +1023,64 @@ def prepare_new_target_preview(request, data):
         "summary": {
             "add": len(items),
             "skip_duplicates": 0,
+            "needs_review": len(items),
+            "rejected": 0,
+        },
+    }
+
+
+PRODUCTION_NEW_COLUMNS = {
+    "sessions": (("input", "text"), ("output", "text"), ("session_id", "text")),
+    "traces": (
+        ("input", "text"),
+        ("output", "text"),
+        ("trace_id", "text"),
+        ("session_id", "text"),
+    ),
+}
+
+
+def _production_new_target_preview(request, data, project, name):
+    kind = data["source"]["kind"]
+    spec = list(PRODUCTION_NEW_COLUMNS[kind])
+    v1 = {"name": name, "rows": 0, "note": f"Imported from production {kind}"}
+    if data["estimate_only"]:
+        v1["columns"] = len(spec)
+        return {
+            "columns": [{"name": n, "data_type": t} for n, t in spec],
+            "estimate": None,
+            "supported_basis": BASIS,
+            "v1": v1,
+        }
+    if kind == "sessions":
+        rows = session_rows(request, project, data["source"])
+        if any(isinstance(row, dict) and row.get("metrics") for row in rows):
+            spec.append(("metrics", "json"))
+    else:
+        rows = trace_rows(request, project, data["source"])
+    columns = [SimpleNamespace(name=n, data_type=t) for n, t in spec]
+    items = source_items(rows, map_rows(rows, columns, data), kind)
+    items, skipped = skip_duplicates(None, items, data.get("dedupe"))
+    v1["rows"], v1["columns"] = len(items), len(spec)
+    job = DatasetImportJob.objects.create(
+        dataset=None,
+        workspace=request_workspace(request),
+        user=request.user,
+        config=plain(data),
+        snapshot=plain(spec),
+        items=items,
+        total=len(items),
+    )
+    return {
+        "preview_id": str(job.id),
+        "items": items,
+        "columns": [{"name": n, "data_type": t} for n, t in spec],
+        "total": len(items),
+        "v1": v1,
+        **({"skipped": skipped} if skipped else {}),
+        "summary": {
+            "add": len(items),
+            "skip_duplicates": len(skipped),
             "needs_review": len(items),
             "rejected": 0,
         },
@@ -1167,14 +1300,12 @@ def prepare_preview(request, data, *, source_record=None):
     else:
         rows = trace_rows(request, origin, source)
     if source.get("mode") != "kb_refresh":
-        rows = map_rows(rows, columns, data)
+        mapped = map_rows(rows, columns, data)
     else:
         # Only the two columns a passage fills; every other cell stays empty.
-        rows = [{c.name: row.get(c.name) for c in columns} for row in rows]
-    items = [
-        {"temp_id": str(index), "status": "new", "cells": row}
-        for index, row in enumerate(rows)
-    ]
+        mapped = [{c.name: row.get(c.name) for c in columns} for row in rows]
+    items = source_items(rows, mapped, source["kind"])
+    items, skipped = skip_duplicates(dataset, items, data.get("dedupe"))
     job = DatasetImportJob.objects.create(
         dataset=dataset,
         workspace=request_workspace(request),
@@ -1190,9 +1321,10 @@ def prepare_preview(request, data, *, source_record=None):
         "items": items,
         "columns": column_result,
         "total": len(items),
+        **({"skipped": skipped} if skipped else {}),
         "summary": {
             "add": len(items),
-            "skip_duplicates": 0,
+            "skip_duplicates": len(skipped),
             "needs_review": len(items),
             "rejected": 0,
         },
@@ -1326,8 +1458,13 @@ def write_rows(dataset, items, columns):
     Dataset.no_workspace_objects.select_for_update().get(id=dataset.id)
     last = Row.all_objects.filter(dataset=dataset).aggregate(last=Max("order"))["last"]
     first = 0 if last is None else last + 1
+    if not items:
+        return []
     rows = Row.objects.bulk_create(
-        [Row(dataset=dataset, order=first + index) for index in range(len(items))],
+        [
+            Row(dataset=dataset, order=first + index, metadata=source_metadata(item))
+            for index, item in enumerate(items)
+        ],
         batch_size=WRITE_BATCH,
     )
     Cell.objects.bulk_create(
@@ -1345,6 +1482,7 @@ def write_rows(dataset, items, columns):
         ],
         batch_size=WRITE_BATCH,
     )
+    return rows
 
 
 def execute_import_job(job_id):
@@ -1399,11 +1537,17 @@ def execute_import_job(job_id):
                     "matched": updated,
                 }
             else:
-                write_rows(dataset, job.items, columns)
+                # Another import may have added the same session or trace since
+                # the preview: skip it here too.
+                items, skipped = skip_duplicates(
+                    dataset, job.items, job.config.get("dedupe")
+                )
+                write_rows(dataset, items, columns)
                 job.result = {
                     "dataset_id": str(dataset.id),
-                    "rows_created": job.total,
-                    "added": job.total,
+                    "rows_created": len(items),
+                    "added": len(items),
+                    **({"skipped_duplicates": len(skipped)} if skipped else {}),
                 }
             job.state, job.done, job.error = "done", job.total, None
             job.save(update_fields=["state", "done", "result", "error"])

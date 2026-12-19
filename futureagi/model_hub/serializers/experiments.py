@@ -1,4 +1,6 @@
 # serializers.py
+from typing import cast
+
 from django.core.exceptions import ValidationError as ModelValidationError
 from drf_yasg.utils import swagger_serializer_method
 from rest_framework import serializers
@@ -28,6 +30,9 @@ from model_hub.serializers.experiment_http_configs import (
     _a2a_auth_headers,
     _a2a_jsonrpc_url,
     _HttpStrictSerializer,
+)
+from model_hub.serializers.experiment_http_configs import (
+    HarnessLimitsSerializer as HarnessLimitsSerializer,
 )
 from model_hub.serializers.experiment_metadata import (
     ExperimentDescriptionField,
@@ -72,7 +77,7 @@ from tfc.utils.serializer_fields import (
 class ReservedRunMetadataInputMixin:
     def to_internal_value(self, data):
         reject_reserved_metadata_keys(data)
-        return super().to_internal_value(data)
+        return super().to_internal_value(data)  # type: ignore[misc]
 
 
 class ExperimentRunSerializer(
@@ -124,8 +129,12 @@ class ExperimentRunSerializer(
         super().__init__(*args, **kwargs)
         request = self.context.get("request") if self.context else None
         dataset_versions = scoped_dataset_version_queryset(request)
-        self.fields["dataset_version_id"].queryset = dataset_versions
-        self.fields["experiment_id"].queryset = ExperimentsTable.objects.filter(
+        cast(
+            serializers.PrimaryKeyRelatedField, self.fields["dataset_version_id"]
+        ).queryset = dataset_versions
+        cast(
+            serializers.PrimaryKeyRelatedField, self.fields["experiment_id"]
+        ).queryset = ExperimentsTable.objects.filter(
             dataset__in=scoped_dataset_queryset(request),
             deleted=False,
         )
@@ -208,7 +217,7 @@ class ExperimentRunItemSerializer(
             dataset_version__in=scoped_dataset_version_queryset(request),
             deleted=False,
         )
-        self.fields["run_id"].queryset = runs
+        cast(serializers.PrimaryKeyRelatedField, self.fields["run_id"]).queryset = runs
 
 
 class ExperimentsTableSerializer(
@@ -1606,6 +1615,34 @@ class ExperimentCreateV2Serializer(
         return data
 
 
+class ExperimentCarryOverPreviewSerializer(ExperimentCreateV2Serializer):
+    """The create body without a name: what carrying over would copy, nothing written."""
+
+    name = serializers.CharField(max_length=255, required=False, allow_blank=True)
+    dataset_version_id = serializers.UUIDField(
+        required=False,
+        allow_null=True,
+        help_text="Optional saved dataset version to preview carrying over onto.",
+    )
+    carry_over_from_experiment_id = serializers.UUIDField(
+        help_text="The earlier experiment on this dataset to carry results over from.",
+    )
+    user_eval_metrics = EvalMetricEntrySerializer(
+        many=True, required=False, default=list
+    )
+    error_policy = serializers.ChoiceField(
+        choices=["zero", "exclude"],
+        required=False,
+    )
+    trials = serializers.IntegerField(min_value=1, max_value=10, required=False)
+    max_concurrency = serializers.IntegerField(
+        min_value=1, max_value=50, required=False
+    )
+
+    def validate_user_eval_metrics(self, value):
+        return value
+
+
 # ---- V2 Serializers (Output) ----
 
 
@@ -2109,16 +2146,34 @@ class ExperimentDetailV2Serializer(serializers.ModelSerializer):
         from model_hub.services.results_catalog import detail_results_projection
 
         request = self.context.get("request")
-        if request is None:
-            raise NotFound("Experiment not found")
         cache = getattr(self, "_results_runs_cache", {})
         if instance.pk in cache:
             return cache[instance.pk]
+        if request is None or instance.deleted:
+            empty = {
+                "runs": [],
+                "runs_total": 0,
+                "runs_has_more": False,
+                "runs_next": None,
+                "runs_availability": {"available": False},
+            }
+            cache[instance.pk] = empty
+            self._results_runs_cache = cache
+            return empty
         dataset = (
             scoped_dataset_queryset(request).filter(pk=instance.dataset_id).first()
         )
-        if dataset is None or instance.deleted:
-            raise NotFound("Experiment not found")
+        if dataset is None:
+            empty = {
+                "runs": [],
+                "runs_total": 0,
+                "runs_has_more": False,
+                "runs_next": None,
+                "runs_availability": {"available": False},
+            }
+            cache[instance.pk] = empty
+            self._results_runs_cache = cache
+            return empty
         try:
             # Isolate read failures with a savepoint inside a classic PUT/append.
             with transaction.atomic():

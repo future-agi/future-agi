@@ -7,10 +7,11 @@ import {
   MONITOR_GRAPH_CLIENT_TIMEOUT_MS,
   monitorGraphDisplayState,
   monitorGraphRequestConfig,
+  selectMonitorGraphBucketSeconds,
 } from "./monitor_graph_read";
 
 describe("monitor graph bounded reads", () => {
-  it("forwards cancellation and applies a client timeout beyond the backend wall", () => {
+  it("forwards cancellation, applies client timeout, and selects range-appropriate bucket_seconds", () => {
     const controller = new AbortController();
     const dateFilter = {
       dateFilter: ["2026-08-01T00:00:00Z", "2026-08-02T00:00:00Z"],
@@ -24,11 +25,57 @@ describe("monitor graph bounded reads", () => {
       params: {
         start_date: "2026-08-01T00:00:00Z",
         end_date: "2026-08-02T00:00:00Z",
+        bucket_seconds: 900,
       },
     });
     expect(MONITOR_GRAPH_CLIENT_TIMEOUT_MS).toBe(
       INTERACTIVE_REQUEST_TIMEOUT_MS,
     );
+  });
+
+  it("adapts bucket granularity across short, Today (24h), 7D, 30D, and 90D ranges", () => {
+    expect(
+      selectMonitorGraphBucketSeconds(
+        "2026-08-01T00:00:00Z",
+        "2026-08-01T02:00:00Z",
+      ),
+    ).toBe(300); // 2h -> 5m buckets
+    expect(
+      selectMonitorGraphBucketSeconds(
+        "2026-08-01T00:00:00Z",
+        "2026-08-02T00:00:00Z",
+      ),
+    ).toBe(900); // Today (24h) -> 15m buckets
+    expect(
+      selectMonitorGraphBucketSeconds(
+        "2026-08-01T00:00:00Z",
+        "2026-08-08T00:00:00Z",
+      ),
+    ).toBe(7200); // 7D -> 2h buckets (coarser than Today)
+    expect(
+      selectMonitorGraphBucketSeconds(
+        "2026-08-01T00:00:00Z",
+        "2026-08-31T00:00:00Z",
+      ),
+    ).toBe(43200); // 30D -> 12h buckets
+    expect(
+      selectMonitorGraphBucketSeconds(
+        "2026-06-01T00:00:00Z",
+        "2026-08-30T00:00:00Z",
+      ),
+    ).toBe(86400); // 90D -> 1d buckets
+    expect(selectMonitorGraphBucketSeconds(undefined, undefined)).toBeUndefined();
+  });
+
+  it("omits bucket_seconds when date bounds are absent", () => {
+    expect(monitorGraphRequestConfig({})).toEqual({
+      signal: undefined,
+      timeout: MONITOR_GRAPH_CLIENT_TIMEOUT_MS,
+      params: {
+        start_date: undefined,
+        end_date: undefined,
+      },
+    });
   });
 
   it("keeps the previous query payload while a new key is loading", () => {

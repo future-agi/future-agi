@@ -153,7 +153,8 @@ class RunExperimentInput:
     rerun_agent_config_ids: list[str] = field(default_factory=list)
     rerun_eval_template_ids: list[str] = field(default_factory=list)
     column_changed: bool = False
-    native_runs: dict[str, dict] = field(default_factory=dict)
+    admission_id: str | None = None
+    native_runs: dict[str, Any] | None = field(default_factory=dict)
 
 
 @dataclass
@@ -333,6 +334,8 @@ class SetupPromptV2Input:
     rerun_row_ids: list[str] = field(default_factory=list)  # Empty = all rows
     failed_only: bool = False  # If true, only rerun ERROR cells
     native_context: dict | None = None
+    native_run_id: str | None = None
+    native_execution_id: str | None = None
 
 
 @dataclass
@@ -438,6 +441,8 @@ class ProcessPromptV2WorkflowInput:
     completed_count: int = 0
     failed_count: int = 0
     continue_as_new_batch_threshold: int | None = None
+    native_run_id: str | None = None
+    native_execution_id: str | None = None
 
 
 @dataclass
@@ -548,7 +553,10 @@ class RerunCellsV2WorkflowInput:
     eval_only: bool = False
     edt_ids: list[str] = field(default_factory=list)  # Filter EDT columns for eval-only
     base_eval_only: bool = False  # Skip per-EDT evals, only run base evals
-    native_runs: dict[str, dict] = field(default_factory=dict)  # Plan-bound subset
+    admission_id: str | None = None
+    native_runs: dict[str, Any] | None = field(
+        default_factory=dict
+    )  # Plan-bound subset
     # None preserves old histories; a set map contains exact pre-reset selections.
     row_ids_by_config: dict[str, list[str]] | None = None
 

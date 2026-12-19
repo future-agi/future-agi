@@ -1604,6 +1604,16 @@ class DatasetEvalStatsItemSerializer(serializers.Serializer):
     output_type = serializers.CharField()
     result = DatasetEvalStatsMetricSerializer(many=True)
     total_pass_rate = serializers.FloatField(required=False, allow_null=True)
+    total_fail_rate = serializers.FloatField(required=False, allow_null=True)
+    total_error_rate = serializers.FloatField(required=False, allow_null=True)
+    total_unknown_rate = serializers.FloatField(required=False, allow_null=True)
+    total_error_count = serializers.IntegerField(required=False, allow_null=True)
+    total_unknown_count = serializers.IntegerField(required=False, allow_null=True)
+    status = serializers.ChoiceField(
+        choices=("ok", "error", "unknown"),
+        required=False,
+        allow_null=True,
+    )
     total_avg = serializers.JSONField(required=False, allow_null=True)
     total_choices_avg = serializers.JSONField(required=False, allow_null=True)
     is_numeric_eval = serializers.BooleanField(required=False)

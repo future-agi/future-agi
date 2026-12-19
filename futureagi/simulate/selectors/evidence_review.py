@@ -31,8 +31,10 @@ from simulate.selectors.evidence_import import (
     DRAFT_BATCH,
     SessionTraces,
     _analysed,
+    _analysed_sources,
     _case,
     _provenance,
+    _redact_case_bundle,
     _row_name,
     _stored,
     _texts,
@@ -81,6 +83,9 @@ STOPPED_MESSAGES: dict[str, str] = {
     EvidenceImport.StopReason.USAGE_LIMIT: (
         "Drafting stopped: your organization has reached its usage limit. Raise"
         " the limit, then draft again."
+    ),
+    "prod_disabled": (
+        "Drafting stopped: scenarios from production are turned off in this workspace."
     ),
 }
 _PHASE_STATE = {
@@ -375,6 +380,16 @@ def case_detail(
         if case.duplicate_of_id
         else None,
     )
+    if evidence is None:
+        redaction_counts: list[dict[str, Any]] = []
+    elif transcript:
+        redaction_counts = _stored_redaction_counts(case, evidence, evidence_import)
+    else:
+        by_slot, _method, _reason = _analysed_sources(
+            [case], {case.source_id: evidence}
+        )
+        bundle = _redact_case_bundle(bundle, case.source_id, by_slot)
+        redaction_counts = _counts_from_findings(hits for _, hits in by_slot.values())
     world = _world(environment) if case.proposal_object_key else {}
     return {
         **bundle.__dict__,
@@ -401,11 +416,7 @@ def case_detail(
             # No source records the starting state yet, so it is never observed.
             else "synthetic"
         ),
-        "redaction_counts": (
-            _redaction_counts(case, evidence, evidence_import=evidence_import)
-            if evidence
-            else []
-        ),
+        "redaction_counts": redaction_counts,
         "tools": _tools(evidence, world) if evidence else [],
     }
 
@@ -516,6 +527,21 @@ def _stored_redaction_counts(
     return []
 
 
+def _counts_from_findings(found: Any) -> list[dict[str, Any]]:
+    """Aggregate entity counts and one example replacement token per group."""
+    counts: Counter[str] = Counter()
+    examples: dict[str, str] = {}
+    for hits in found:
+        for hit in hits:
+            group = ENTITY_GROUPS.get(hit.entity, "other")
+            counts[group] += 1
+            examples.setdefault(group, hit.replacement)
+    return [
+        {"entity": group, "count": count, "replacement": examples[group]}
+        for group, count in counts.most_common()
+    ]
+
+
 def _redaction_counts(
     case: EvidenceImportCase,
     evidence: Any,
@@ -529,17 +555,7 @@ def _redaction_counts(
         return _stored_redaction_counts(case, evidence, resolved_import)
     values = _texts([case], {case.source_id: evidence})
     found, _method, _reason = _analysed([text for *_, text in values])
-    counts: Counter[str] = Counter()
-    examples: dict[str, str] = {}
-    for hits in found:
-        for hit in hits:
-            group = ENTITY_GROUPS.get(hit.entity, "other")
-            counts[group] += 1
-            examples.setdefault(group, hit.replacement)
-    return [
-        {"entity": group, "count": count, "replacement": examples[group]}
-        for group, count in counts.most_common()
-    ]
+    return _counts_from_findings(found)
 
 
 def _tools(evidence, world: dict[str, Any]) -> list[dict[str, Any]]:

@@ -1,4 +1,5 @@
 import {
+  Alert,
   Box,
   Button,
   Chip,
@@ -32,6 +33,7 @@ import { useChangeSetStore } from "src/sections/develop-detail/DataTab/Versions/
 import { latestOf, useDatasetVersions } from "src/api/develop/dataset-versions";
 import { revealNewRows } from "src/sections/develop-detail/DataTab/DataGrid/newRowsReveal";
 import ImportFileExtras from "../AddDatasetDrawer/ImportFileExtras";
+import { getImportSnapshotWarning } from "src/sections/develop/snapshotSizeWarning";
 import {
   filePreviewKey,
   addBlockReason,
@@ -407,6 +409,20 @@ const StagedUploadFileModal = ({
           ) : (
             <Stack spacing={1.25}>
               <UploadCard fileData={field?.value?.file} onDelete={onDelete} />
+              {(() => {
+                const sizeWarning = getImportSnapshotWarning(
+                  field?.value,
+                  parsed?.total ?? null,
+                );
+                return sizeWarning ? (
+                  <Alert
+                    severity="warning"
+                    data-testid="dataset-import-size-warning"
+                  >
+                    {sizeWarning}
+                  </Alert>
+                ) : null;
+              })()}
               {parsed ? (
                 <>
                   <Stack direction="row" alignItems="center" gap={0.75}>

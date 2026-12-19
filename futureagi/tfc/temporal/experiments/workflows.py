@@ -33,7 +33,7 @@ from typing import Any
 
 from temporalio import workflow
 from temporalio.common import RetryPolicy
-from temporalio.exceptions import ActivityError
+from temporalio.exceptions import ActivityError, TemporalError
 from temporalio.exceptions import CancelledError as TemporalCancelledError
 
 
@@ -235,6 +235,52 @@ STATUS_CHECK_RETRY_POLICY = RetryPolicy(
 # =============================================================================
 # Helper functions
 # =============================================================================
+
+
+def _resolve_native_run_for_config(
+    native_runs: dict | None, config_id: str
+) -> tuple[str | None, str | None]:
+    """Extract exact admitted (run_id, execution_id) for one prompt config id."""
+    if not isinstance(native_runs, dict) or not config_id:
+        return None, None
+    key = str(config_id)
+    context = native_runs.get(key)
+    if not isinstance(context, dict):
+        matches = [
+            ctx
+            for ctx in native_runs.values()
+            if isinstance(ctx, dict) and str(ctx.get("config_id") or "") == key
+        ]
+        context = matches[0] if len(matches) == 1 else None
+    if not isinstance(context, dict):
+        return None, None
+    raw_run_id = context.get("run_id")
+    raw_exec_id = context.get("execution_id")
+    run_id = str(raw_run_id).strip() if raw_run_id else None
+    exec_id = str(raw_exec_id).strip() if raw_exec_id else None
+    return (run_id or None), (exec_id or None)
+
+
+def _is_plan_bound_native_context(context: object) -> bool:
+    """Return True when a native_runs entry carries a committed execution plan."""
+    return isinstance(context, dict) and bool(context.get("plan_id"))
+
+
+def _extract_plan_native_runs(native_runs: dict | None) -> dict[str, dict]:
+    """Return only full plan-bound native execution contexts from native_runs."""
+    if not isinstance(native_runs, dict):
+        return {}
+    return {
+        str(k): v for k, v in native_runs.items() if _is_plan_bound_native_context(v)
+    }
+
+
+def _safe_workflow_id() -> str | None:
+    """Return current Temporal workflow_id when available, else None outside runtime."""
+    try:
+        return workflow.info().workflow_id
+    except TemporalError:
+        return None
 
 
 DEFAULT_EXPERIMENT_CONTINUE_AS_NEW_BATCHES = 50
@@ -1006,6 +1052,8 @@ class ProcessPromptV2Workflow(ControlledRun):
                     rerun_row_ids=input.rerun_row_ids,
                     failed_only=input.failed_only,
                     native_context=input.native_context,
+                    native_run_id=input.native_run_id,
+                    native_execution_id=input.native_execution_id,
                 ),
                 start_to_close_timeout=timedelta(minutes=5),
                 retry_policy=SETUP_RETRY_POLICY,
@@ -1189,6 +1237,8 @@ class ProcessPromptV2Workflow(ControlledRun):
                         failed_count=failed_count,
                         continue_as_new_batch_threshold=input.continue_as_new_batch_threshold,
                         native_context=input.native_context,
+                        native_run_id=input.native_run_id,
+                        native_execution_id=input.native_execution_id,
                     )
                 )
 
@@ -1251,6 +1301,8 @@ class ProcessPromptV2Workflow(ControlledRun):
                 rerun_row_ids=input.rerun_row_ids,
                 failed_only=input.failed_only,
                 native_context=input.native_context,
+                native_run_id=input.native_run_id,
+                native_execution_id=input.native_execution_id,
             ),
             start_to_close_timeout=timedelta(minutes=5),
             retry_policy=SETUP_RETRY_POLICY,
@@ -1846,13 +1898,15 @@ class RunExperimentV2Workflow:
         else:
             http_enabled = False
             http_admission_id = ""
+        native_runs = input.native_runs or {}
+        plan_native_runs = _extract_plan_native_runs(native_runs)
         total_rows_processed = 0
         total_failed_rows = 0
 
         try:
             # Admission is a durable handshake, not a three-retry setup error.
             # Wait before any cleanup, control binding, cell mutation or child.
-            if input.native_runs or (
+            if plan_native_runs or (
                 http_admission_id and workflow.patched("http-admission-ack-v1")
             ):
                 pending_polls = 0
@@ -1861,7 +1915,7 @@ class RunExperimentV2Workflow:
                         "setup_experiment_activity",
                         SetupExperimentInput(
                             experiment_id=input.experiment_id,
-                            native_runs=input.native_runs,
+                            native_runs=plan_native_runs,
                             admission_only=True,
                             http_admission_id=http_admission_id,
                         ),
@@ -1886,8 +1940,8 @@ class RunExperimentV2Workflow:
                     if pending_polls >= 120:
                         # Bound history without replacing the committed run IDs.
                         admission_id = (
-                            next(iter(input.native_runs.values()))["execution_id"]
-                            if input.native_runs
+                            next(iter(plan_native_runs.values()))["execution_id"]
+                            if plan_native_runs
                             else http_admission_id
                         )
                         workflow.continue_as_new(
@@ -2167,7 +2221,7 @@ class RunExperimentV2Workflow:
 
             native_eval_ids = sorted(
                 key
-                for key, context in input.native_runs.items()
+                for key, context in plan_native_runs.items()
                 if context.get("execution_mode") == "eval_only"
             )
             dispatch_prompt_ids = prompt_config_ids + [
@@ -2175,20 +2229,19 @@ class RunExperimentV2Workflow:
             ]
             graph_ids = {
                 key
-                for key, context in input.native_runs.items()
+                for key, context in plan_native_runs.items()
                 if context.get("execution_mode") == "graph"
             }
             if (
                 graph_ids - set(agent_config_ids)
-                or (set(input.native_runs) - graph_ids) - set(dispatch_prompt_ids)
+                or (set(plan_native_runs) - graph_ids) - set(dispatch_prompt_ids)
                 or graph_ids & set(dispatch_prompt_ids)
             ):
                 raise ValueError(
                     "An admitted native target is missing from the execution plan"
                 )
             native_output_ids = {
-                context.get("output_column_id")
-                for context in input.native_runs.values()
+                context.get("output_column_id") for context in plan_native_runs.values()
             }
             edt_column_ids = [
                 column for column in edt_column_ids if column not in native_output_ids
@@ -2198,16 +2251,21 @@ class RunExperimentV2Workflow:
                 workflow_id = (
                     f"process-prompt-v2-{input.experiment_id}-{idx}-{epc_id[:8]}"
                 )
+                native_run_id, native_execution_id = _resolve_native_run_for_config(
+                    native_runs, epc_id
+                )
                 handle = await workflow.start_child_workflow(
                     ProcessPromptV2Workflow.run,
                     ProcessPromptV2WorkflowInput(
                         experiment_id=input.experiment_id,
                         dataset_id=dataset_id,
                         experiment_prompt_config_id=epc_id,
-                        native_context=input.native_runs.get(epc_id),
+                        native_context=plan_native_runs.get(epc_id),
                         eval_template_ids=all_child_eval_ids,
                         max_concurrent_rows=input.max_concurrent_rows,
                         task_queue=input.task_queue,
+                        native_run_id=native_run_id,
+                        native_execution_id=native_execution_id,
                     ),
                     id=workflow_id,
                     task_queue=input.task_queue,
@@ -2223,7 +2281,7 @@ class RunExperimentV2Workflow:
                         experiment_id=input.experiment_id,
                         dataset_id=dataset_id,
                         experiment_agent_config_id=eac_id,
-                        native_context=input.native_runs.get(eac_id),
+                        native_context=plan_native_runs.get(eac_id),
                         eval_template_ids=all_child_eval_ids,
                         max_concurrent_rows=input.max_concurrent_rows,
                         task_queue=input.task_queue,
@@ -2337,7 +2395,7 @@ class RunExperimentV2Workflow:
             for epc_id, result in zip(
                 dispatch_prompt_ids, all_results[: len(prompt_handles)], strict=False
             ):
-                if epc_id in input.native_runs and isinstance(result, BaseException):
+                if epc_id in plan_native_runs and isinstance(result, BaseException):
                     raise RuntimeError(
                         "Native prompt evidence did not finish"
                     ) from result
@@ -2414,7 +2472,7 @@ class RunExperimentV2Workflow:
                         "stop_experiment_cleanup_activity",
                         StopExperimentCleanupInput(
                             experiment_id=input.experiment_id,
-                            native_runs=input.native_runs,
+                            native_runs=plan_native_runs,
                             http_admission_id=http_admission_id,
                         ),
                         start_to_close_timeout=timedelta(minutes=2),
@@ -2447,7 +2505,7 @@ class RunExperimentV2Workflow:
                     "cleanup_running_cells_activity",
                     CleanupRunningCellsInput(
                         experiment_id=input.experiment_id,
-                        native_runs=input.native_runs,
+                        native_runs=plan_native_runs,
                         http_admission_id=http_admission_id,
                     ),
                     start_to_close_timeout=timedelta(minutes=2),
@@ -2458,7 +2516,7 @@ class RunExperimentV2Workflow:
 
             # Mark experiment as failed
             try:
-                if not input.native_runs:
+                if not plan_native_runs:
                     if http_admission_id:
                         await workflow.execute_activity(
                             "mark_http_experiment_failed_activity",
@@ -2503,22 +2561,24 @@ class RerunCellsV2Workflow:
 
     @workflow.run
     async def run(self, input: RerunCellsV2WorkflowInput) -> RerunCellsV2WorkflowOutput:
+        native_runs = input.native_runs or {}
+        plan_native_runs = _extract_plan_native_runs(native_runs)
         total_rows_processed = 0
         total_failed_rows = 0
 
         try:
-            if input.native_runs:
+            if plan_native_runs:
                 eval_ids = {
                     key
-                    for key, context in input.native_runs.items()
+                    for key, context in plan_native_runs.items()
                     if context.get("execution_mode") == "eval_only"
                 }
                 graph_ids = {
                     key
-                    for key, context in input.native_runs.items()
+                    for key, context in plan_native_runs.items()
                     if context.get("execution_mode") == "graph"
                 }
-                generated_ids = set(input.native_runs) - eval_ids - graph_ids
+                generated_ids = set(plan_native_runs) - eval_ids - graph_ids
                 if (
                     input.base_eval_only
                     or graph_ids != set(input.agent_config_ids)
@@ -2530,14 +2590,14 @@ class RerunCellsV2Workflow:
                     raise ValueError(
                         "A native subset must contain exactly its admitted target/evaluator plan"
                     )
-                first = next(iter(input.native_runs.values()))
+                first = next(iter(plan_native_runs.values()))
                 pending_polls = 0
                 while True:
                     admission = await workflow.execute_activity(
                         "setup_experiment_activity",
                         SetupExperimentInput(
                             experiment_id=input.experiment_id,
-                            native_runs=input.native_runs,
+                            native_runs=plan_native_runs,
                             admission_only=True,
                         ),
                         start_to_close_timeout=timedelta(minutes=2),
@@ -2628,7 +2688,10 @@ class RerunCellsV2Workflow:
                 # its child reads pinned output, never runs prompt generation.
                 eval_tasks = []
                 native_eval_handles = []
-                for target_key, context in sorted(input.native_runs.items()):
+                for target_key, context in sorted(plan_native_runs.items()):
+                    native_run_id, native_execution_id = _resolve_native_run_for_config(
+                        native_runs, context["config_id"]
+                    )
                     handle = await workflow.start_child_workflow(
                         ProcessPromptV2Workflow.run,
                         ProcessPromptV2WorkflowInput(
@@ -2639,6 +2702,8 @@ class RerunCellsV2Workflow:
                             eval_template_ids=input.eval_template_ids,
                             max_concurrent_rows=input.max_concurrent_rows,
                             task_queue=input.task_queue,
+                            native_run_id=native_run_id,
+                            native_execution_id=native_execution_id,
                         ),
                         id=(
                             f"rerun-eval-v2-{input.experiment_id}-"
@@ -2650,7 +2715,7 @@ class RerunCellsV2Workflow:
                 row_ids = input.row_ids
                 selected_stored_outputs = any(
                     context.get("selected_stored_outputs")
-                    for context in input.native_runs.values()
+                    for context in plan_native_runs.values()
                 )
 
                 if not input.base_eval_only and not selected_stored_outputs:
@@ -2672,7 +2737,7 @@ class RerunCellsV2Workflow:
 
                     native_output_ids = {
                         context.get("output_column_id")
-                        for context in input.native_runs.values()
+                        for context in plan_native_runs.values()
                     }
                     for col_id in edt_column_ids:
                         if col_id in native_output_ids:
@@ -2734,7 +2799,10 @@ class RerunCellsV2Workflow:
                 # Step 3: Start child workflows per EPC with rerun_row_ids
                 prompt_handles = []
                 for idx, epc_id in enumerate(input.prompt_config_ids):
-                    native_context = input.native_runs.get(epc_id)
+                    native_context = plan_native_runs.get(epc_id)
+                    native_run_id, native_execution_id = _resolve_native_run_for_config(
+                        native_runs, epc_id
+                    )
                     config_rows = input.row_ids
                     if native_context is None and input.row_ids_by_config is not None:
                         config_rows = input.row_ids_by_config.get(epc_id, [])
@@ -2746,7 +2814,9 @@ class RerunCellsV2Workflow:
                         )
                         # Preserve recorded child IDs on pre-patch history replay.
                         if workflow.patched("legacy-rerun-parent-child-id-v1"):
-                            wf_id = f"{wf_id}-{workflow.info().workflow_id}"
+                            parent_wf_id = _safe_workflow_id()
+                            if parent_wf_id:
+                                wf_id = f"{wf_id}-{parent_wf_id}"
                     else:
                         # Plan identity keeps retries and later plans distinct.
                         wf_id = (
@@ -2766,6 +2836,8 @@ class RerunCellsV2Workflow:
                             # Native rows/failed-only were resolved at admission.
                             rerun_row_ids=[] if native_context else config_rows,
                             failed_only=False if native_context else input.failed_only,
+                            native_run_id=native_run_id,
+                            native_execution_id=native_execution_id,
                         ),
                         id=wf_id,
                         task_queue=input.task_queue,
@@ -2775,7 +2847,7 @@ class RerunCellsV2Workflow:
                 # Step 3b: Start child workflows per EAC with rerun_row_ids
                 agent_handles = []
                 for idx, eac_id in enumerate(input.agent_config_ids):
-                    native_context = input.native_runs.get(eac_id)
+                    native_context = plan_native_runs.get(eac_id)
                     config_rows = input.row_ids
                     if native_context is None and input.row_ids_by_config is not None:
                         config_rows = input.row_ids_by_config.get(eac_id, [])
@@ -2790,7 +2862,9 @@ class RerunCellsV2Workflow:
                     if not native_context and workflow.patched(
                         "legacy-rerun-parent-child-id-v1"
                     ):
-                        wf_id = f"{wf_id}-{workflow.info().workflow_id}"
+                        parent_wf_id = _safe_workflow_id()
+                        if parent_wf_id:
+                            wf_id = f"{wf_id}-{parent_wf_id}"
                     handle = await workflow.start_child_workflow(
                         ProcessAgentWorkflow.run,
                         ProcessAgentWorkflowInput(
@@ -2822,9 +2896,7 @@ class RerunCellsV2Workflow:
                     all_results[: len(prompt_handles)],
                     strict=False,
                 ):
-                    if epc_id in input.native_runs and isinstance(
-                        result, BaseException
-                    ):
+                    if epc_id in plan_native_runs and isinstance(result, BaseException):
                         raise RuntimeError(
                             "Native prompt evidence did not finish"
                         ) from result
@@ -2836,9 +2908,7 @@ class RerunCellsV2Workflow:
                     ],
                     strict=False,
                 ):
-                    if eac_id in input.native_runs and isinstance(
-                        result, BaseException
-                    ):
+                    if eac_id in plan_native_runs and isinstance(result, BaseException):
                         raise RuntimeError(
                             "Native graph evidence did not finish"
                         ) from result
@@ -2881,7 +2951,7 @@ class RerunCellsV2Workflow:
                         "stop_experiment_cleanup_activity",
                         StopExperimentCleanupInput(
                             experiment_id=input.experiment_id,
-                            native_runs=input.native_runs,
+                            native_runs=plan_native_runs,
                         ),
                         start_to_close_timeout=timedelta(minutes=2),
                         retry_policy=SETUP_RETRY_POLICY,
@@ -2906,7 +2976,7 @@ class RerunCellsV2Workflow:
                     total_rows_processed=total_rows_processed,
                     failed_rows=total_failed_rows,
                 )
-            if input.native_runs:
+            if plan_native_runs:
                 # Abort unfinished native runs; never report partial evidence
                 # as a successful bridge. An unconfirmed draft stays untouched.
                 try:
@@ -2914,7 +2984,7 @@ class RerunCellsV2Workflow:
                         "cleanup_running_cells_activity",
                         CleanupRunningCellsInput(
                             experiment_id=input.experiment_id,
-                            native_runs=input.native_runs,
+                            native_runs=plan_native_runs,
                         ),
                         start_to_close_timeout=timedelta(minutes=2),
                         retry_policy=SETUP_RETRY_POLICY,
@@ -2924,7 +2994,7 @@ class RerunCellsV2Workflow:
 
             # On failure, mark experiment as failed
             try:
-                if not input.native_runs:
+                if not plan_native_runs:
                     await workflow.execute_activity(
                         "mark_experiment_failed_activity",
                         input.experiment_id,

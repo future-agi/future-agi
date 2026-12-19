@@ -115,10 +115,11 @@ class TestExperimentRunnerInternals:
 
 
 class TestExperimentSerializersSplit:
-    def test_no_carry_over_preview_overlap_with_12748(self):
+    def test_carry_over_preview_coexists_after_12748_merge(self):
         from model_hub.serializers import experiments as se
 
-        assert not hasattr(se, "ExperimentCarryOverPreviewSerializer")
+        assert hasattr(se, "ExperimentCarryOverPreviewSerializer")
+        assert hasattr(se, "HarnessLimitsSerializer")
 
     def test_reserved_run_metadata_mixin_rejects_reserved_keys(self):
         from rest_framework import serializers
@@ -386,12 +387,12 @@ class TestTemporalNativeExecutionAndControl:
 
 
 class TestExperimentViewsAndHelpersSplit:
-    def test_no_carry_over_preview_overlap_in_views(self):
+    def test_carry_over_preview_coexists_in_views_after_12748_merge(self):
         from model_hub.views import experiments as ve
 
-        assert not hasattr(ve, "ExperimentsTableV2CarryOverPreviewView")
-        assert not hasattr(ve, "_request_graph_versions")
-        assert not hasattr(ve, "_request_prompt_versions")
+        assert hasattr(ve, "ExperimentsTableV2CarryOverPreviewView")
+        assert hasattr(ve, "_request_graph_versions")
+        assert hasattr(ve, "_request_prompt_versions")
 
     def test_views_helpers_validation_text_and_presnapshot_refusal(self):
         from model_hub.views.experiments import (

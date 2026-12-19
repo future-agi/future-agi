@@ -31,6 +31,17 @@ describe("failureText for a model error", () => {
     expect(text).toContain("check the model key");
   });
 
+  it("explains that the gateway key is not allowed for a gateway denial", () => {
+    const text = failureText(
+      modelError({ providerFailure: "gateway_denied" }),
+    );
+
+    expect(text).toContain("gateway key is not allowed");
+    expect(text).not.toContain("provider refused");
+    expect(text).not.toContain("temporary limit");
+    expect(text).not.toMatch(/\b(40\d|50\d)\b/);
+  });
+
   it("keeps the generic text and points to Retry read when it can be retried", () => {
     expect(failureText(modelError({ providerFailure: null }))).toBe(
       "The model reading the agent returned an error. Try Retry read.",

@@ -699,7 +699,12 @@ def _setup_native_prompt(
         "model_name": config["model"],
         "model_config": config["configuration"],
         "output_format": config["output_format"],
-        "run_prompt_config": {**config["model_config"], **config["model_params"]},
+        "run_prompt_config": {
+            **config["model_config"],
+            **config["model_params"],
+            "run_id": str(binding.run_id),
+            "execution_id": str(binding.execution_id),
+        },
         "status": "READY",
     }
 
@@ -999,6 +1004,53 @@ def _cleanup_native_execution_sync(
         return result
 
 
+def _resolve_native_run_binding_strict(
+    *,
+    experiment_id,
+    output_column_id,
+    native_run_id: str | None = None,
+    native_execution_id: str | None = None,
+):
+    """Resolve the exact admitted NativeRunBinding without guessing newest.
+
+    When native_run_id and/or native_execution_id is provided, validates that
+    a matching non-deleted binding exists for (experiment_id, output_column_id)
+    and returns None on mismatch or invalid UUID. When neither is provided
+    (legacy/in-flight workflow without admitted identity), binds ONLY when
+    strictly one non-deleted binding exists for that column, returning None
+    when ambiguous (2+ bindings).
+    """
+    from model_hub.models.native_experiment_runs import NativeRunBinding
+
+    try:
+        exp_uuid = uuid.UUID(str(experiment_id))
+        col_uuid = uuid.UUID(str(output_column_id))
+    except (ValueError, TypeError):
+        return None
+
+    qs = NativeRunBinding.objects.filter(
+        snapshot__experiment_id=exp_uuid,
+        output_column_id=col_uuid,
+        run__deleted=False,
+    )
+    if native_run_id or native_execution_id:
+        if native_run_id:
+            try:
+                qs = qs.filter(run_id=uuid.UUID(str(native_run_id)))
+            except (ValueError, TypeError):
+                return None
+        if native_execution_id:
+            try:
+                qs = qs.filter(execution_id=uuid.UUID(str(native_execution_id)))
+            except (ValueError, TypeError):
+                return None
+        matches = list(qs[:2])
+        return matches[0] if len(matches) == 1 else None
+
+    matches = list(qs[:2])
+    return matches[0] if len(matches) == 1 else None
+
+
 def _setup_prompt_v2_sync(
     experiment_id: str,
     dataset_id: str,
@@ -1006,6 +1058,8 @@ def _setup_prompt_v2_sync(
     rerun_row_ids: list = None,
     failed_only: bool = False,
     native_context: dict | None = None,
+    native_run_id: str | None = None,
+    native_execution_id: str | None = None,
 ) -> dict:
     """
     V2: Setup a single prompt for processing.
@@ -1017,7 +1071,7 @@ def _setup_prompt_v2_sync(
     close_old_connections()
 
     try:
-        if native_context is not None:
+        if isinstance(native_context, dict) and native_context.get("plan_id"):
             return cast(
                 dict[Any, Any],
                 _setup_native_prompt(
@@ -1029,6 +1083,13 @@ def _setup_prompt_v2_sync(
                     failed_only=failed_only,
                 ),
             )
+        if isinstance(native_context, dict):
+            if not native_run_id and native_context.get("run_id"):
+                native_run_id = str(native_context["run_id"]).strip() or None
+            if not native_execution_id and native_context.get("execution_id"):
+                native_execution_id = (
+                    str(native_context["execution_id"]).strip() or None
+                )
         from model_hub.models.choices import StatusType
         from model_hub.models.experiments import ExperimentPromptConfig
         from model_hub.services.experiment_config_resolver import resolve_prompt_config
@@ -1111,6 +1172,18 @@ def _setup_prompt_v2_sync(
         else:
             column.status = StatusType.RUNNING.value
             column.save(update_fields=["status"])
+
+        # Stamp the canonical bound ExperimentRun id onto run_prompt_config strictly
+        # from the admitted binding (never guessing newest when multiple bindings exist).
+        native_binding = _resolve_native_run_binding_strict(
+            experiment_id=experiment_id,
+            output_column_id=column.id,
+            native_run_id=native_run_id,
+            native_execution_id=native_execution_id,
+        )
+        if native_binding is not None:
+            run_prompt_config["run_id"] = str(native_binding.run_id)
+            run_prompt_config["execution_id"] = str(native_binding.execution_id)
 
         # Resolve rows and create RUNNING cells
         row_ids = _resolve_row_ids(
@@ -2205,6 +2278,8 @@ async def setup_prompt_v2_activity(
                 rerun_row_ids=input.rerun_row_ids,
                 failed_only=input.failed_only,
                 native_context=input.native_context,
+                native_run_id=input.native_run_id,
+                native_execution_id=input.native_execution_id,
             )
 
         return SetupPromptV2Output(
@@ -3688,7 +3763,7 @@ async def analyze_dependencies_activity(
 
 def _resolve_edt_columns_sync(
     experiment_id: str,
-    edt_ids: list = None,
+    edt_ids: list | None = None,
     exclude_config_ids: list[Any] | None = None,
 ) -> dict:
     """
