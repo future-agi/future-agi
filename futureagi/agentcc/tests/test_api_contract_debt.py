@@ -116,6 +116,19 @@ def test_agentcc_gateway_actions_have_request_contracts():
         assert _body_ref(_operation(path, method)) == definition_name
 
 
+def test_api_key_list_response_is_an_unpaginated_success_envelope():
+    spec = _swagger()
+    operation = spec["paths"]["/agentcc/api-keys/"]["get"]
+    schema = spec["definitions"][_response_ref(operation)]
+    assert set(schema["required"]) == {"status", "result"}
+    assert set(schema["properties"]) == {"status", "result"}
+    assert schema["properties"]["status"]["type"] == "boolean"
+    assert schema["properties"]["result"] == {
+        "type": "array",
+        "items": {"$ref": "#/definitions/AgentccAPIKey"},
+    }
+
+
 def test_agentcc_gateway_and_webhook_endpoints_have_response_contracts():
     expected = {
         ("GET", "/agentcc/gateways/"): "GatewayListResponse",

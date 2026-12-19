@@ -987,11 +987,26 @@ class TestAgentccGuardrailPolicyAPI:
 class TestAgentccAPIKeyAPI:
     """Tests for /agentcc/api-keys/ endpoints."""
 
-    def test_list_api_keys_authenticated(self, auth_client):
+    @pytest.mark.parametrize("with_key", [False, True])
+    def test_list_api_keys_authenticated(
+        self, auth_client, organization, workspace, with_key
+    ):
+        if with_key:
+            AgentccAPIKey.objects.create(
+                gateway_key_id="gw-list",
+                name="gateway-key",
+                organization=organization,
+                workspace=workspace,
+            )
         response = auth_client.get("/agentcc/api-keys/")
         assert response.status_code == status.HTTP_200_OK
         data = response.json()
+        assert set(data) == {"status", "result"}
         assert data["status"] is True
+        assert isinstance(data["result"], list)
+        assert [key["name"] for key in data["result"]] == (
+            ["gateway-key"] if with_key else []
+        )
 
     def test_list_api_keys_unauthenticated(self, api_client):
         response = api_client.get("/agentcc/api-keys/")

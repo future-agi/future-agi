@@ -1,5 +1,6 @@
 import structlog
 from django.http import Http404
+from drf_yasg.utils import swagger_auto_schema
 from rest_framework import status
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
@@ -14,6 +15,7 @@ from agentcc.permissions import (
 )
 from agentcc.serializers.api_key import (
     AgentccAPIKeyCreateSerializer,
+    AgentccAPIKeyListResponseSerializer,
     AgentccAPIKeySerializer,
     AgentccAPIKeyUpdateSerializer,
 )
@@ -87,6 +89,7 @@ class AgentccAPIKeyViewSet(
         )
         return qs.select_related("project", "user")
 
+    @swagger_auto_schema(responses={200: AgentccAPIKeyListResponseSerializer})
     def list(self, request, *args, **kwargs):
         try:
             queryset = self.get_queryset()

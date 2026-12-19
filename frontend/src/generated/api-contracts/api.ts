@@ -199,6 +199,7 @@ import type {
   AgentVersionRestoreResponseApi,
   AgentVersionValuesResponseApi,
   AgentccAPIKeyApi,
+  AgentccAPIKeyListResponseApi,
   AgentccAccountPoolsAnalyticsListParams,
   AgentccAccountPoolsOauthCallbackListParams,
   AgentccAnalyticsAttribution200,
@@ -221,7 +222,6 @@ import type {
   AgentccAnalyticsUsageTimeseries200,
   AgentccAnalyticsUsageTimeseriesParams,
   AgentccApiKeysBulkListParams,
-  AgentccApiKeysList200,
   AgentccApiKeysListParams,
   AgentccBlocklistApi,
   AgentccBlocklistsList200,
@@ -15272,7 +15272,7 @@ export const agentccAnalyticsUsageTimeseries = async (
 };
 
 export type agentccApiKeysListResponse200 = {
-  data: AgentccApiKeysList200;
+  data: AgentccAPIKeyListResponseApi;
   status: 200;
 };
 

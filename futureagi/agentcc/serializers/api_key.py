@@ -64,6 +64,11 @@ class AgentccAPIKeySerializer(serializers.ModelSerializer):
         ]
 
 
+class AgentccAPIKeyListResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = AgentccAPIKeySerializer(many=True)
+
+
 class AgentccAPIKeyUpdateSerializer(StrictInputSerializer):
     name = serializers.CharField(max_length=255, required=False)
     owner = serializers.CharField(max_length=255, required=False, allow_blank=True)

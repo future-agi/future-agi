@@ -5786,15 +5786,13 @@ export const AgentccApiKeysListQueryParams = zod.object({
     .describe("Number of results to return per page."),
 });
 
-export const agentccApiKeysListResponseResultsItemNameMax = 255;
+export const agentccApiKeysListResponseResultItemNameMax = 255;
 
-export const agentccApiKeysListResponseResultsItemOwnerMax = 255;
+export const agentccApiKeysListResponseResultItemOwnerMax = 255;
 
 export const AgentccApiKeysListResponse = zod.object({
-  count: zod.number(),
-  next: zod.url().optional(),
-  previous: zod.url().optional(),
-  results: zod.array(
+  status: zod.boolean(),
+  result: zod.array(
     zod.object({
       id: zod.guid().optional(),
       project: zod.guid().optional(),
@@ -5804,10 +5802,10 @@ export const AgentccApiKeysListResponse = zod.object({
       name: zod
         .string()
         .min(1)
-        .max(agentccApiKeysListResponseResultsItemNameMax),
+        .max(agentccApiKeysListResponseResultItemNameMax),
       owner: zod
         .string()
-        .max(agentccApiKeysListResponseResultsItemOwnerMax)
+        .max(agentccApiKeysListResponseResultItemOwnerMax)
         .optional(),
       status: zod.enum(["active", "revoked", "expired"]).optional(),
       allowed_models: zod.looseObject({}).optional(),

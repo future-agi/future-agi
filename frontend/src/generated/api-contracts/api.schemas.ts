@@ -3078,12 +3078,6 @@ export const AgentccAPIKeyApiStatus = {
   expired: "expired",
 } as const;
 
-export type AgentccAPIKeyApiAllowedModels = { [key: string]: unknown };
-
-export type AgentccAPIKeyApiAllowedProviders = { [key: string]: unknown };
-
-export type AgentccAPIKeyApiMetadata = { [key: string]: unknown };
-
 export type AgentccAPIKeyApiMetadataEnforcement =
   (typeof AgentccAPIKeyApiMetadataEnforcement)[keyof typeof AgentccAPIKeyApiMetadataEnforcement];
 
@@ -3092,6 +3086,12 @@ export const AgentccAPIKeyApiMetadataEnforcement = {
   log_only: "log_only",
   reject: "reject",
 } as const;
+
+export type AgentccAPIKeyApiAllowedModels = { [key: string]: unknown };
+
+export type AgentccAPIKeyApiAllowedProviders = { [key: string]: unknown };
+
+export type AgentccAPIKeyApiMetadata = { [key: string]: unknown };
 
 export interface AgentccAPIKeyApi {
   readonly id?: string;
@@ -3119,6 +3119,11 @@ export interface AgentccAPIKeyApi {
   readonly workspace?: string;
   readonly created_at?: string;
   readonly updated_at?: string;
+}
+
+export interface AgentccAPIKeyListResponseApi {
+  status: boolean;
+  result: AgentccAPIKeyApi[];
 }
 
 export type APIKeyBulkItemApiMetadataEnforcement =
@@ -89396,13 +89401,6 @@ export type AgentccApiKeysListParams = {
    * Number of results to return per page.
    */
   limit?: number;
-};
-
-export type AgentccApiKeysList200 = {
-  count: number;
-  next?: string;
-  previous?: string;
-  results: AgentccAPIKeyApi[];
 };
 
 export type AgentccApiKeysBulkListParams = {
