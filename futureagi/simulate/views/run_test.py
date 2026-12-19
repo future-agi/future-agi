@@ -3605,6 +3605,8 @@ class TestExecutionDetailView(APIView):
 
             return Response(response_data, status=status.HTTP_200_OK)
 
+        except Http404:
+            return _gm.not_found("Test execution not found")
         except RecordingVerdictUnavailable:
             return _recording_verdict_unavailable_response()
         except Exception as e:
