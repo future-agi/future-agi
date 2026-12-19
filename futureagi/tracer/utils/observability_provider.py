@@ -412,7 +412,7 @@ def _update_sync_health(provider_id, build_health) -> dict[str, Any] | None:
         root = observed if isinstance(observed, dict) else {}
         existing = root.get("sync_health")
         current_health = copy.deepcopy(existing) if isinstance(existing, dict) else {}
-        updated = build_health(current_health)
+        updated: dict[str, Any] = dict(build_health(current_health))
         merged = {**root, "sync_health": updated}
         if rows.filter(poll_state=observed).update(poll_state=merged):
             return updated
