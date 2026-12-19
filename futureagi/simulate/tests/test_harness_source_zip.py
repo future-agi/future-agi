@@ -102,3 +102,39 @@ def test_zip_macosx_sidecar_does_not_block_single_root_stripping():
     )
     with unpack_source_zip(archive, 4096, 10) as (_, paths, _):
         assert paths == ["main.py"]
+
+
+def test_zip_keeps_nested_build_and_dist_folders_while_dropping_root_ones():
+    wrapped = source_zip(
+        [
+            ("my-agent/main.py", b"from agent.build.prompts import SYSTEM"),
+            ("my-agent/agent/build/prompts.py", b"SYSTEM = 'hi'"),
+            ("my-agent/packages/web/dist/index.js", b"console.log('ok')"),
+            ("my-agent/build/artifact.o", b"drop-root-build"),
+            ("my-agent/dist/bundle.js", b"drop-root-dist"),
+        ],
+        filename="my-agent.zip",
+    )
+    with unpack_source_zip(wrapped, 8192, 10) as (_, paths, _):
+        assert paths == [
+            "main.py",
+            "agent/build/prompts.py",
+            "packages/web/dist/index.js",
+        ]
+
+    unwrapped = source_zip(
+        [
+            ("main.py", b"x"),
+            ("agent/build/prompts.py", b"y"),
+            ("packages/web/dist/index.js", b"z"),
+            ("build/artifact.o", b"drop"),
+            ("dist/bundle.js", b"drop"),
+        ],
+        filename="flat.zip",
+    )
+    with unpack_source_zip(unwrapped, 8192, 10) as (_, paths, _):
+        assert paths == [
+            "main.py",
+            "agent/build/prompts.py",
+            "packages/web/dist/index.js",
+        ]

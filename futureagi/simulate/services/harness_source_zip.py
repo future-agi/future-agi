@@ -19,12 +19,11 @@ _EXCLUDED = {
     ".ruff_cache",
     ".venv",
     "__pycache__",
-    "build",
-    "dist",
     "node_modules",
     "venv",
     "__MACOSX",
 }
+_TOP_LEVEL_EXCLUDED = {"build", "dist"}
 _ENV_TEMPLATES = {".env.example", ".env.sample", ".env.template"}
 
 
@@ -108,6 +107,15 @@ def unpack_source_zip(upload, max_bytes, max_files):
                     path.startswith(root) for path in paths
                 ):
                     paths = [path[len(root) :] for path in paths]
+            filtered = [
+                (entry, path)
+                for entry, path in zip(entries, paths, strict=True)
+                if path.split("/", 1)[0] not in _TOP_LEVEL_EXCLUDED
+            ]
+            if not filtered:
+                raise invalid("The ZIP contains no uploadable source files.")
+            entries = [entry for entry, _ in filtered]
+            paths = [path for _, path in filtered]
             members = set(paths)
             if len(members) != len(paths) or any(
                 str(parent) in members
