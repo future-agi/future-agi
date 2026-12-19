@@ -269,6 +269,13 @@ def _build_fix_your_agent_eval_templates(
     )
 
 
+_ANALYSIS_TERMINAL_CALL_STATUSES = (
+    CallExecution.CallStatus.COMPLETED,
+    CallExecution.CallStatus.FAILED,
+    CallExecution.CallStatus.CANCELLED,
+)
+
+
 def prepare_simulation_analysis_input(test_execution_id: str) -> dict | None:
     """
     Prepare input data for simulation analysis agent.
@@ -301,7 +308,9 @@ def prepare_simulation_analysis_input(test_execution_id: str) -> dict | None:
         test_execution = TestExecution.objects.get(id=test_execution_id)
 
         call_executions = CallExecution.objects.filter(
-            test_execution=test_execution, status="completed"
+            test_execution=test_execution,
+            status__in=_ANALYSIS_TERMINAL_CALL_STATUSES,
+            deleted=False,
         )
 
         call_count = call_executions.count()
