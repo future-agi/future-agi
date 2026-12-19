@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import contextlib
-import hashlib
 import io
 import json
 import uuid
@@ -469,6 +467,10 @@ def test_ingest_result_receipt_prefetches_transcript_outside_row_lock() -> None:
         ),
         patch("simulate.services.hosted_harness_ingestion._assert_receipt_artifacts"),
         patch(
+            "simulate.services.hosted_harness_ingestion.manifest_tool_trace_artifact",
+            return_value=(None, False),
+        ),
+        patch(
             "simulate.services.hosted_harness_ingestion._apply_receipt_to_call",
             _fake_apply,
         ),
@@ -531,6 +533,7 @@ def test_ingest_result_receipt_skips_storage_prefetch_on_same_digest_retry() -> 
     attempt_qs = MagicMock()
     attempt_qs.select_for_update.return_value.select_related.return_value.get.return_value = attempt
     exec_qs = MagicMock()
+    exec_qs.select_related.return_value.filter.return_value.first.return_value = None
     exec_qs.select_related.return_value.select_for_update.return_value.filter.return_value.first.return_value = None
     registration = SimpleNamespace(
         scenario_id=scenario_id,
@@ -539,6 +542,9 @@ def test_ingest_result_receipt_skips_storage_prefetch_on_same_digest_retry() -> 
         job=job,
     )
     scenario_qs = MagicMock()
+    scenario_qs.select_related.return_value.filter.return_value.first.return_value = (
+        registration
+    )
     scenario_qs.select_related.return_value.select_for_update.return_value.get.return_value = registration
 
     with (
@@ -783,6 +789,10 @@ def test_prefetch_runs_only_after_current_attempt_check_and_fetches_newest_per_k
         patch(
             "simulate.services.hosted_harness_ingestion._rerun_started_at",
             return_value=rerun_ts,
+        ),
+        patch(
+            "simulate.services.hosted_harness_ingestion.manifest_tool_trace_artifact",
+            return_value=(None, False),
         ),
         patch(
             "simulate.services.hosted_harness_ingestion._read_storage_object_bytes",
@@ -1055,14 +1065,23 @@ def test_locked_receipt_path_performs_zero_storage_reads_inside_lock() -> None:
     assert tool_calls_observed[0][0]["name"] == "lookup_order"
 
 
+@pytest.mark.unit
 def test_prefetch_resolves_manifest_tool_trace_digest_without_storage_io_in_lock():
     """Manifest-pinned tool_trace digests are prefetched before the DB lock."""
     job_id = uuid.uuid4()
     attempt_id = uuid.uuid4()
     manifest_digest = "a" * 64
     manifest_key = f"harness/{job_id}/manifest_trace.json"
-    trace_payload = json.dumps(
-        [{"call_execution_id": "call-1", "name": "lookup_policy", "args": {}}]
+    trace_payload = (
+        json.dumps(
+            {
+                "call_execution_id": "call-1",
+                "name": "lookup_policy",
+                "args": {},
+                "ts": 1.0,
+            }
+        )
+        + "\n"
     ).encode("utf-8")
 
     manifest_artifact = SimpleNamespace(
@@ -1071,17 +1090,15 @@ def test_prefetch_resolves_manifest_tool_trace_digest_without_storage_io_in_lock
         kind="tool_trace",
         scenario_key="other-shared-key",
     )
-    manifest_row = SimpleNamespace(
-        body={
-            "entries": [
-                {
-                    "kind": "tool_trace",
-                    "scenario_key": "s1",
-                    "artifact_id": f"sha256:{manifest_digest}",
-                }
-            ]
-        }
-    )
+    manifest_body = {
+        "entries": [
+            {
+                "kind": "tool_trace",
+                "scenario_key": "s1",
+                "artifact_id": f"sha256:{manifest_digest}",
+            }
+        ]
+    }
 
     in_lock = False
     storage_calls_in_lock: list[str] = []
@@ -1101,13 +1118,17 @@ def test_prefetch_resolves_manifest_tool_trace_digest_without_storage_io_in_lock
 
     storage_client = MagicMock()
 
-    def _get_object(*, bucket_name, object_name):
+    def _get_object(_bucket, object_name):
         if in_lock:
             storage_calls_in_lock.append(object_name)
         assert object_name == manifest_key
         return _FakeResp(trace_payload)
 
     storage_client.get_object.side_effect = _get_object
+
+    class _FakeValuesList(list):
+        def first(self):
+            return self[0] if self else None
 
     class _FakeArtifactQS:
         def __init__(self, filters=None):
@@ -1120,7 +1141,7 @@ def test_prefetch_resolves_manifest_tool_trace_digest_without_storage_io_in_lock
             return self
 
         def values_list(self, *fields, flat=False):
-            return []
+            return _FakeValuesList([])
 
         def first(self):
             if self._filters.get("sha256") == manifest_digest:
@@ -1130,7 +1151,7 @@ def test_prefetch_resolves_manifest_tool_trace_digest_without_storage_io_in_lock
     manifest_qs = MagicMock()
     manifest_qs.filter.return_value = manifest_qs
     manifest_qs.order_by.return_value = manifest_qs
-    manifest_qs.values_list.return_value.first.return_value = manifest_row.body
+    manifest_qs.values_list.return_value.first.return_value = manifest_body
 
     job = SimpleNamespace(id=job_id)
     attempt = SimpleNamespace(id=attempt_id, job_id=job_id, job=job)
@@ -1150,7 +1171,7 @@ def test_prefetch_resolves_manifest_tool_trace_digest_without_storage_io_in_lock
             SimpleNamespace(no_workspace_objects=_FakeArtifactQS()),
         ),
         patch(
-            "simulate.services.hosted_harness_ingestion.HostedHarnessArtifactManifest",
+            "simulate.services.hosted_harness_ingestion.HostedHarnessManifest",
             SimpleNamespace(no_workspace_objects=manifest_qs),
         ),
         patch(
@@ -1179,29 +1200,33 @@ def test_prefetch_resolves_manifest_tool_trace_digest_without_storage_io_in_lock
     assert calls is not None and calls[0]["name"] == "lookup_policy"
 
 
+@pytest.mark.unit
 def test_same_digest_modality_repair_prefetches_before_lock():
     """Same-digest redelivery needing modality repair prefetches before acquiring locks."""
     job_id = uuid.uuid4()
     attempt_id = uuid.uuid4()
+    scenario_id = str(uuid.uuid4())
     body = {
-        "scenario_key": "s1",
-        "scenario_id": str(uuid.uuid4()),
+        "job_id": str(job_id),
         "attempt_id": str(attempt_id),
+        "attempt_number": 1,
+        "scenario_key": "s1",
+        "scenario_id": scenario_id,
+        "status": "passed",
         "call": {
             "started_at": "2026-12-19T00:00:00Z",
             "ended_at": "2026-12-19T00:00:05Z",
         },
     }
-    raw_digest = hashlib.sha256(
-        json.dumps(body, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    ).hexdigest()
+    raw_digest = canonical_digest(body)
+    body["digest"] = raw_digest
     job = SimpleNamespace(id=job_id, payload={})
     attempt = SimpleNamespace(id=attempt_id, job_id=job_id, job=job, attempt_number=1)
     call_exec = SimpleNamespace(simulation_call_type="chat", call_metadata={})
     allocation = SimpleNamespace(
         job=job,
         execution_key="s1",
-        source_scenario=SimpleNamespace(scenario_id=body["scenario_id"]),
+        source_scenario=SimpleNamespace(scenario_id=scenario_id),
         call_execution=call_exec,
     )
     existing_receipt = SimpleNamespace(digest=raw_digest, attempt_number=1)
@@ -1209,7 +1234,7 @@ def test_same_digest_modality_repair_prefetches_before_lock():
     events: list[str] = []
     seen_prefetched: list[dict[str, bytes]] = []
 
-    @contextlib.contextmanager
+    @contextmanager
     def _tracking_atomic(*args, **kwargs):
         events.append("lock_enter")
         try:
@@ -1217,7 +1242,7 @@ def test_same_digest_modality_repair_prefetches_before_lock():
         finally:
             events.append("lock_exit")
 
-    @contextlib.contextmanager
+    @contextmanager
     def _fake_local_limits(*args, **kwargs):
         yield
 
@@ -1282,7 +1307,7 @@ def test_same_digest_modality_repair_prefetches_before_lock():
         patch("simulate.services.hosted_harness_ingestion.transaction.on_commit"),
     ):
         receipt_out, created = ingest_result_receipt(
-            attempt, body, repair_existing=False, supplied_digest=raw_digest
+            attempt, body, repair_existing=False
         )
 
     assert created is False
@@ -1291,6 +1316,7 @@ def test_same_digest_modality_repair_prefetches_before_lock():
     assert seen_prefetched == [{"harness/key.json": b"{}"}]
 
 
+@pytest.mark.unit
 def test_attach_late_media_artifact_forwards_prefetched_bytes_to_apply():
     """Late media attachment passes prefetched bytes into _apply_receipt_to_call."""
     job = SimpleNamespace(id=uuid.uuid4())
