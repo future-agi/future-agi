@@ -217,7 +217,26 @@ def test_examples_cover_how_the_topic_ends(auth_client, observe_project, monkeyp
     assert second["broke_reply"] == "I can't help with that"
     assert second["broke_turn"] == 2
     assert all(card["moved_out"] is False for card in result["rows"])
+    # Its tool said ERROR pending: the card gives the transcript's reason.
+    # The others have no text to read a tool reply from.
+    assert [card["tool_failed"] for card in result["rows"]] == [True, False, False]
     assert asked == [[sid(1), sid(3), sid(4)]]
+
+
+def test_a_tool_reply_that_says_the_step_did_not_happen_is_read_from_the_text():
+    def said(reply):
+        return transcript.tool_failed(
+            transcript.parse_turns(
+                f"User: refund it\nTool refund.create {{}} -> {reply}\n"
+                "Assistant: Your refund is done."
+            )
+        )
+
+    assert said("ERROR timeout") is True
+    assert said('{"state": "pending"}') is True
+    assert said('{"state": "issued"}') is False
+    no_tools = transcript.parse_turns("User: hi\nAssistant: Hello")
+    assert transcript.tool_failed(no_tools) is False
 
 
 def test_examples_fall_back_to_the_reading_when_the_text_fails(

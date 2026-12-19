@@ -288,6 +288,23 @@ def test_other_projects_and_unknown_topics_are_not_found(
     assert get(auth_client, observe_project, uuid.uuid4()).status_code == 404
 
 
+def test_a_topic_of_another_lens_is_not_found_before_it_is_read(
+    auth_client, observe_project, monkeypatch
+):
+    """The page's address names its lens: a topic of another lens answers
+    404 at once, without the page's reads."""
+    live(observe_project)
+    refunds = topic(observe_project, "Refund status")
+    assert get(auth_client, observe_project, refunds.id, lens="want").status_code == 200
+    monkeypatch.setattr(
+        topic_detail, "detail", lambda *a, **k: pytest.fail("read the page")
+    )
+
+    response = get(auth_client, observe_project, refunds.id, lens="short")
+
+    assert response.status_code == 404
+
+
 @pytest.mark.parametrize(
     "config_status",
     [

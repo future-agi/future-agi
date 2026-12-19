@@ -83,7 +83,12 @@ import MapTranscript from "./live/MapTranscript";
 import MapGroupPanel from "./live/MapGroupPanel";
 import MapSelectionBar from "./live/MapSelectionBar";
 import MapScrubber from "./live/MapScrubber";
-import { WEEK, nextWindow, windowLabel } from "./live/mapLayers";
+import {
+  WEEK,
+  nextWindow,
+  windowLabel,
+  withoutIslands,
+} from "./live/mapLayers";
 import { PanelFooter } from "./live/MapPanelActions";
 import { useMapHandoffs } from "./live/useMapHandoffs";
 import { joinSelection } from "./live/mapPanelModel";
@@ -828,6 +833,13 @@ export function MapView({
   const [focusLobe, setFocusLobe] = useState(null);
   const [reading, setReading] = useState(null);
   const [moves, setMoves] = useState([]);
+  // Whether the person moved the camera (drag, zoom, keys) since the map
+  // last framed itself.
+  const userCam = useRef(false);
+  const steer = (next) => {
+    userCam.current = true;
+    setCamera(next);
+  };
   // The live map's lasso selection (ids), the failing part being read in
   // the panel, the dot a panel row points at and map-only names.
   const [picked, setPicked] = useState(null);
@@ -1009,7 +1021,13 @@ export function MapView({
     });
     return { byPoint, labels };
   }, [sources, theme, colorField]);
-  const groups = useMemo(() => regroup(sources, field), [sources, field]);
+  // Suggestions merged or ignored here stop being islands at once; the next
+  // read leaves them out too.
+  const [decided, setDecided] = useState(() => new Set());
+  const groups = useMemo(
+    () => withoutIslands(regroup(sources, field), decided),
+    [sources, field, decided],
+  );
   // The live map frames every dot it has, those a filter leaves out too,
   // so filtering fades dots in place and the map stays put.
   const framed = useMemo(() => {
@@ -1196,8 +1214,20 @@ export function MapView({
     });
   const home = is3d ? HOME : FLAT;
   const fit = () => {
+    userCam.current = false;
     setFocusLobe(null);
     fly(home);
+  };
+  // map.js:1997: after a decision the map refits, unless the person moved
+  // the camera themselves.
+  const decideIsland = (id, on) => {
+    setDecided((now) => {
+      const next = new Set(now);
+      if (on) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+    if (on && !userCam.current) fit();
   };
   // Opening a group from its label, Show me, the list or Tab flies to it;
   // a topic page's map keeps its view.
@@ -1574,7 +1604,7 @@ export function MapView({
             size="small"
             aria-label="Zoom out"
             disabled={camera.zoom <= ZOOM_MIN}
-            onClick={() => setCamera(zoomCamera(camera, 0.8))}
+            onClick={() => steer(zoomCamera(camera, 0.8))}
           >
             <Box
               component="span"
@@ -1588,7 +1618,7 @@ export function MapView({
             size="small"
             aria-label="Zoom in"
             disabled={camera.zoom >= ZOOM_MAX}
-            onClick={() => setCamera(zoomCamera(camera, 1.25))}
+            onClick={() => steer(zoomCamera(camera, 1.25))}
           >
             <Box
               component="span"
@@ -1697,7 +1727,7 @@ export function MapView({
               compare={Boolean(ghostDays)}
               onPick={pick}
               camera={camera}
-              setCamera={setCamera}
+              setCamera={steer}
               scale={scale}
               isolated={isolated}
               exact={exact}
@@ -1776,6 +1806,7 @@ export function MapView({
                 canWrite={canWrite}
                 onClose={clear}
                 onOpenTopic={onOpenTopic}
+                onDecided={decideIsland}
                 onMerged={(points, into) =>
                   setMoves((now) => [
                     ...now,

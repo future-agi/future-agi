@@ -294,6 +294,26 @@ def test_escalated_moves_by_its_rate_in_points(observe_project, config):
     assert escalated["why_metric"] == "escalation_rate"
 
 
+def test_a_topic_new_in_the_window_has_no_escalated_before(observe_project, config):
+    """Nothing before the window: Escalated has no count to compare with,
+    so the page says New there as on the other counts."""
+    fresh = make_topic(observe_project, "Cancel subscription")
+    add_facts(
+        observe_project,
+        fresh,
+        12,
+        outcome=lambda i: "escalated" if i < 3 else "resolved",
+    )
+
+    result = read(observe_project, fresh)
+    escalated = metric(result, "escalated")
+
+    assert escalated["value"] == 3
+    assert escalated["previous"] is None
+    assert escalated["delta"] is None
+    assert metric(result, "sessions")["previous"] is None
+
+
 def test_users_are_callers_on_a_voice_project(observe_project, config):
     observe_project.source = "simulator"
     observe_project.save(update_fields=["source"])
@@ -852,6 +872,37 @@ def test_a_key_picked_in_another_case_reads_the_stored_one(observe_project, conf
 
     assert card["property"]["key"] == "prompt_version"
     assert card["answer"] == "v2.4 12% vs 4%"
+
+
+def test_a_picked_attribute_is_titled_by_its_name_not_its_key(observe_project, config):
+    """The picker names some attributes by their key ("language", "Ide"):
+    the card reads "Language", "IDE", as Split by names them."""
+    failed = make_topic(observe_project, "Said done but tool failed", lens="short")
+    add_facts(observe_project, failed, 3, attrs={"ide": "vscode", "language": "en"})
+
+    for key, label, shown in (
+        ("language", "language", "Language"),
+        ("ide", "Ide", "IDE"),
+        ("language", "Spoken language", "Spoken language"),
+    ):
+        prop = {"key": key, "type": "attribute", "value_type": "string"}
+        card = incidence(observe_project, failed, prop={**prop, "label": label})
+        assert card["property"]["label"] == shown
+
+
+def test_a_user_id_card_says_it_differs_per_topic(observe_project, config):
+    """One value per user: the card says to use Split by, never "No values"
+    (topic.js "Differs per topic · use Split by")."""
+    failed = make_topic(observe_project, "Said done but tool failed", lens="short")
+    add_facts(observe_project, failed, 3, user_id="u1")
+
+    prop = {"key": "user.id", "type": "attribute", "value_type": "string"}
+    card = incidence(observe_project, failed, prop={**prop, "label": "user.id"})
+
+    assert card["folded"] is True
+    assert card["answer"] == "Differs per topic"
+    assert card["values"] == []
+    assert card["property"]["label"] == "User"
 
 
 def test_incidence_needs_thirty_units(observe_project, config):

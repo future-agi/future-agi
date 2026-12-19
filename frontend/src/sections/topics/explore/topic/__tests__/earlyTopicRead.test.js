@@ -15,19 +15,20 @@ const START = "2026-12-12T00:00:00.000Z";
 const END = "2026-12-19T00:00:00.000Z";
 const read = (topicId, query) =>
   renderHook(() =>
-    useEarlyTopicRead("p1", topicId, new URLSearchParams(query)),
+    useEarlyTopicRead("p1", topicId, new URLSearchParams(query), "want"),
   );
 
 beforeEach(() => h.prefetch.mockReset());
 
 describe("a topic page's early read", () => {
-  it("starts with the link's window and measure, as the page reads them", () => {
+  it("starts with the link's window, measure and lens, as the page reads them", () => {
     read("t1", `start=${START}&end=${END}&measure=resolution_rate`);
     expect(h.prefetch).toHaveBeenCalledWith(undefined, "p1", "t1", {
       start: START,
       end: END,
       measure: "resolution_rate",
       compare: "prev7",
+      lens: "want",
     });
   });
 

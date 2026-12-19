@@ -1150,6 +1150,9 @@ export default function AskRunView({
               lens: askedTopic.lens,
             }
           : undefined,
+        // The topic's names for its Yes and No conversations, kept with the
+        // run while it asks the question they name.
+        trackNames: summary?.scope?.origin?.track,
       }
     : null;
   // Outside the hub no Topics settings are read for it.

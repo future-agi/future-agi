@@ -88,10 +88,13 @@ vi.mock("../../api/editsApi", async (importOriginal) => ({
   postTopicEdit: (...args) => h.edit(...args),
   undoTopicEdit: (...args) => h.undo(...args),
 }));
-// The alert view's read of the topic's alerts.
+// The alert view's read of the topic's alerts, and the Track drawer's
+// saves.
 vi.mock("../../api/alertsApi", async (importOriginal) => ({
   ...(await importOriginal()),
   useTopicAlerts: (...args) => h.alerts(...args),
+  useSaveTopicAlert: () => ({ mutateAsync: vi.fn() }),
+  useDeleteTopicAlert: () => ({ mutateAsync: vi.fn() }),
 }));
 // The merge picker's list of the lens's topics.
 vi.mock("../../live/liveApi", () => ({
@@ -725,24 +728,35 @@ describe("live topic page header", () => {
         href: expect.stringContaining("/dashboard/insights/p1/topics/want/t1"),
         from: "From topic: Refund status",
       },
+      // ask.js questionFor: a What users want topic asks whether it was
+      // done, and Track as topic names the two sides "done", "not done".
       questions: [
         {
           answerType: "yes_no",
-          question: "Was the request for “Refund status” resolved?",
+          question: "Did the user get “Refund status” done?",
         },
       ],
+      trackNames: ["done", "not done"],
     });
     expect(seed).not.toHaveProperty("population");
     expect(seed).not.toHaveProperty("ids");
     expect(seed.writtenFrom).toBe("resolution");
+    expect(seed.problem).toBe("No");
   });
 
-  it("writes Ask's question from the topic's reported cause", async () => {
+  // ask.js:1282-1305: the crisp question written with the root cause, and
+  // the topic's own names for its Yes and No conversations.
+  it("asks the question Topics wrote with the topic's root cause", async () => {
     clockAt(JUST_AFTER);
     h.detail.mockReturnValue({
       data: detail({
         topic: {
-          root_cause: { text: "The agent says a refund is done too early." },
+          root_cause: {
+            text: "Refunds are marked done while the tool says pending.",
+            question:
+              "Did the agent say a refund was done while the tool said pending?",
+            track: ["said done while pending", "status reported correctly"],
+          },
         },
       }),
     });
@@ -758,9 +772,32 @@ describe("live topic page header", () => {
       {
         answerType: "yes_no",
         question:
-          "Does this session show the cause found for “Refund status”? The agent says a refund is done too early.",
+          "Did the agent say a refund was done while the tool said pending?",
       },
     ]);
+    expect(seed.trackNames).toEqual([
+      "said done while pending",
+      "status reported correctly",
+    ]);
+  });
+
+  it("keeps the question short when the root cause wrote none", async () => {
+    clockAt(JUST_AFTER);
+    h.detail.mockReturnValue({
+      data: detail({
+        topic: {
+          root_cause: { text: "The agent says a refund is done too early." },
+        },
+      }),
+    });
+    mount({ start: START_7D });
+    openMenu();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Ask about it" }));
+    await waitFor(() => expect(pathname()).toBe("/dashboard/insights/p1/ask"));
+    const seed = readHandoff(search().get("seed"));
+    expect(seed.questions[0].question).toBe(
+      "Did the user get “Refund status” done?",
+    );
   });
 
   // A 30-day range ending now goes as "30D". Any other range goes as its
@@ -1044,8 +1081,25 @@ describe("live topic facts", () => {
     expect(within(view).getByTestId("alert-bullet")).toHaveTextContent(
       "61% · alert at 85%",
     );
+    // Edit alert opens the Track drawer on the alert's own condition.
     fireEvent.click(within(view).getByRole("button", { name: "Edit alert" }));
-    expect(search().get("action")).toBe("watch");
+    const track = screen.getByRole("dialog", {
+      name: "Alert on Refund status",
+    });
+    expect(
+      within(track).getByRole("checkbox", {
+        name: "Resolution rate drops below",
+      }),
+    ).toBeChecked();
+    expect(
+      within(track).getByRole("spinbutton", {
+        name: "Resolution rate drops below (%)",
+      }),
+    ).toHaveValue(85);
+    expect(
+      within(track).getByRole("button", { name: "Stop tracking" }),
+    ).toBeInTheDocument();
+    expect(search().get("action")).toBeNull();
   });
 
   it("names and reads an alert by its own measure, not the page's", () => {
@@ -1165,11 +1219,34 @@ describe("live topic facts", () => {
 });
 
 describe("live topic changes", () => {
-  it("opens the alert editor from Alert me", () => {
+  // The design's Track drawer (topic.js:661-714): the rate's 14 days with
+  // the alert's line, three conditions, and Create alert.
+  it("opens the Track drawer from Alert me", () => {
+    h.alerts.mockReturnValue({ data: { alerts: [] } });
     mount();
     openMenu();
     fireEvent.click(screen.getByRole("menuitem", { name: "Alert me" }));
-    expect(search().get("action")).toBe("watch");
+    const track = screen.getByRole("dialog", {
+      name: "Alert me on Refund status",
+    });
+    for (const name of [
+      "Resolution rate drops below",
+      "Sessions grow more than",
+    ]) {
+      expect(within(track).getByRole("checkbox", { name })).toBeChecked();
+    }
+    expect(
+      within(track).getByRole("checkbox", {
+        name: "Resolution rate is back above",
+      }),
+    ).toBeInTheDocument();
+    expect(
+      within(track).getByRole("button", { name: "Create alert" }),
+    ).toBeInTheDocument();
+    // The chart draws the line being set, over the page's 14 days.
+    const chart = h.chart.mock.calls.at(-1)[0];
+    expect(chart.threshold.label).toMatch(/^Alert below \d+%$/);
+    expect(search().get("action")).toBeNull();
   });
 
   it("names the alert item Edit alert once an alert watches the topic", () => {
@@ -1308,8 +1385,9 @@ describe("live topic changes", () => {
       op: "hide",
       topic_ids: ["t1"],
     });
+    // topic.js:875-881: where to find it again.
     expect(enqueueSnackbar).toHaveBeenCalledWith(
-      'Hid "Refund status". Its sessions still count in the totals.',
+      'Hid "Refund status". Its sessions still count in the totals. Find it again under Edit topics.',
       expect.objectContaining({ variant: "success" }),
     );
     clickUndo();

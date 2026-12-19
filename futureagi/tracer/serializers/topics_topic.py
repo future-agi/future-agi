@@ -58,6 +58,9 @@ class TopicDetailQuerySerializer(_TopicWindowQuerySerializer):
     )
     # A measure id (§2.2.3); empty means the lens's default.
     measure = serializers.CharField(required=False, max_length=128, allow_blank=True)
+    # The lens the page's address names: a topic of another lens is not
+    # found, before anything is read.
+    lens = serializers.CharField(required=False, max_length=64, allow_blank=True)
 
     def validate_compare(self, value):
         return str(value).lower()

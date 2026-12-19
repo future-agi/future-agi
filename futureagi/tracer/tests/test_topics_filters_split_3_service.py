@@ -718,6 +718,8 @@ def test_suggestions_rank_by_how_much_they_explain(observe_project, monkeypatch)
     # in the reason next to it alike.
     assert items[0]["why"] == "Plan tier = business is 40 points lower on Refund status"
     assert [item["label"] for item in items] == ["Plan tier", "Region"]
+    # How many values each holds ("Plan tier · 2 values" in New grouping).
+    assert [item["distinct"] for item in items] == [2, 2]
 
 
 def test_property_labels_are_sentence_case():
@@ -725,6 +727,9 @@ def test_property_labels_are_sentence_case():
     assert split_service.property_label("service_version") == "Service version"
     assert split_service.property_label("language") == "Language"
     assert split_service.property_label("metadata.plan_tier") == "Plan tier"
+    # Initialisms keep their capitals.
+    assert split_service.property_label("ide") == "IDE"
+    assert split_service.property_label("metadata.repo_url") == "Repo URL"
 
 
 def test_system_fields_use_their_name_in_the_reason(observe_project, monkeypatch):
@@ -1169,6 +1174,8 @@ def test_a_live_suggestion_reads_the_gap_split_view_shows(observe_project, monke
     )
 
     assert [item["key"] for item in items] == ["prompt_version"]
+    # Among the newest 60 units it holds two values.
+    assert items[0]["distinct"] == 2
     row = row_of(live_split(observe_project, "prompt_version"), str(refunds.id))
     assert items[0]["gap"] == row["gap"]
     assert items[0]["gap_label"] == row["gap_label"]

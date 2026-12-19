@@ -35,6 +35,7 @@ import {
   morphPoints,
   moveRings,
   tileDiscs,
+  withoutIslands,
 } from "../mapLayers";
 import { mapGroupings } from "../liveModel";
 
@@ -463,6 +464,22 @@ describe("labels and marks", () => {
     const [ring] = moveRings([{ points }], moves);
     expect(ring).toMatchObject({ x: 20, y: 10, r: 16, into });
     expect(moveRings([{ points }], [])).toEqual([]);
+  });
+
+  // SPEC-v9-map §6: a suggestion merged or ignored here stops being an
+  // island at once; its dots stay, as Other.
+  it("draws a suggestion decided on the map as Other at once", () => {
+    const island = { topic: { id: "sug:r1", kind: "emerging", emerging: {} } };
+    const topic = { topic: { id: "t1", kind: "topic" } };
+    const groups = [island, topic];
+    expect(withoutIslands(groups, new Set())).toBe(groups);
+    const [plain, kept] = withoutIslands(groups, new Set(["sug:r1", "t1"]));
+    expect(plain.topic).toEqual({
+      id: "sug:r1",
+      kind: "other",
+      emerging: null,
+    });
+    expect(kept).toBe(topic);
   });
 
   it("draws recent dots hollow and keeps cards clear of the label", () => {

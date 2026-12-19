@@ -34,7 +34,6 @@ import importlib
 import json
 import math
 import threading
-import time
 from datetime import datetime, timedelta
 from functools import cached_property
 from typing import Any
@@ -61,6 +60,7 @@ from django.utils.dateparse import parse_datetime
 from tracer.models.monitor import UserAlertMonitor
 from tracer.models.topics import Topic, TopicConfig, TopicStatus
 from tracer.serializers.topics import BUILTIN_LENSES
+from tracer.services.topics import pg_memory
 from tracer.services.topics.alerts import status_of as alert_status
 
 logger = structlog.get_logger(__name__)
@@ -118,9 +118,6 @@ SILENT_POINTS = 0.10
 SILENT_MAX_ERRORS = 0.02
 # Which groups.
 MAX_CARDS = 3
-# How long a part the database had no shared memory for waits before it is
-# read once more (``_safe``).
-RETRY_PAUSE_S = 0.25
 TOP_VALUES = 10
 HIGH_CARDINALITY = 50
 NUMBER_SAMPLE = 50_000
@@ -129,11 +126,22 @@ AUTO_SKIP = frozenset({"model", "provider"})
 FALLBACK_KEYS = ("prompt_version", "service_version", "environment", "tool_name")
 # The stored attribute keys read when looking up a key named in another case.
 KEY_SCAN = 500
+# A key picked in another case is looked up in the topic's newest units, at
+# most this many, and the stored key kept this long.
+KEY_SAMPLE = 2000
+STORED_KEY_TTL_S = 600
+# Keys that name the user: one value per user, so a card never groups by
+# them ("Differs per topic · use Split by").
+USER_KEYS = frozenset({"user", "user_id", "user.id", "enduser.id"})
 FALLBACK_LABELS = {
     "prompt_version": "Prompt version",
     "service_version": "Service version",
     "environment": "Environment",
     "tool_name": "Tool",
+    "user": "User",
+    "user_id": "User",
+    "user.id": "User",
+    "enduser.id": "User",
 }
 OTHER = "__other__"
 UNSET = "__unset__"
@@ -202,26 +210,18 @@ def _store():
 
 def _safe(section: str, empty, fn, *args, **kwargs):
     """``fn(...)``, or ``empty`` when it raises: one failing part must not
-    blank the page. A part the database had no shared memory for (many
-    large reads at once) is read once more first."""
-    analytics = _optional("analytics")
-    short_of_memory = getattr(analytics, "short_of_memory", None)
-    for attempt in (1, 2):
-        try:
-            return fn(*args, **kwargs)
-        except Exception as exc:  # noqa: BLE001 - empties only this section
-            if attempt == 1 and short_of_memory is not None and short_of_memory(exc):
-                logger.warning("topic_detail_section_retried", section=section)
-                time.sleep(RETRY_PAUSE_S)
-                continue
-            logger.warning(
-                "topic_detail_section_failed", section=section, exc_info=True
-            )
-            failed = _FAILED_PARTS.get()
-            if failed is not None:
-                failed.append(section)
-            return empty
-    return empty
+    blank the page. A query the database had no shared memory for was
+    already read again with parallel workers off where it failed
+    (``pg_memory.parallel_fallback``, which ``detail`` reads under), so a
+    part that still fails is left out at once."""
+    try:
+        return fn(*args, **kwargs)
+    except Exception:  # noqa: BLE001 - empties only this section
+        logger.warning("topic_detail_section_failed", section=section, exc_info=True)
+        failed = _FAILED_PARTS.get()
+        if failed is not None:
+            failed.append(section)
+        return empty
 
 
 # The parts of the page being read that failed (``_safe``), so ``detail``
@@ -1193,9 +1193,11 @@ def _metrics(ctx, row: dict) -> list[dict]:
             compare_on=compare_on,
         )
     )
-    # 5. Escalated: the count, moved by its rate in points.
+    # 5. Escalated: the count, moved by its rate in points. A topic with no
+    # units before has nothing to compare with (the page says New), as its
+    # other counts.
     escalated_now = ctx.summary_now["escalated"]
-    escalated_prev = ctx.summary_prev["escalated"] if compare_on else None
+    escalated_prev = ctx.summary_prev["escalated"] if compare_on and n_prev else None
     rate_now = escalated_now / n_now if n_now else None
     rate_prev = (
         escalated_prev / n_prev if escalated_prev is not None and n_prev else None
@@ -1872,11 +1874,30 @@ def _r_pct(fraction: float) -> str:
     return str(round(value))
 
 
+def _shown_label(key: str, label) -> str:
+    """The name a card titles an attribute with: the label given, unless it
+    only repeats the key ("language", "Ide"); then the attribute's own name
+    ("Language", "IDE"), as Split by names it."""
+    text = str(label or "").strip()
+    if text and text.casefold() != key.casefold():
+        return text
+    if key in FALLBACK_LABELS:
+        return FALLBACK_LABELS[key]
+    if not key:
+        return text
+    # Naming only: read whether or not the split itself runs here.
+    try:
+        from tracer.services.topics.split import property_label
+    except ImportError:
+        return text or key
+    return property_label(key)
+
+
 def _prop_out(prop: dict) -> dict:
     key = str(prop.get("key") or "")
     return {
         "key": key,
-        "label": str(prop.get("label") or "").strip() or FALLBACK_LABELS.get(key, key),
+        "label": _shown_label(key, prop.get("label")),
         "type": str(prop.get("type") or "attribute"),
         "value_type": str(prop.get("value_type") or "string"),
     }
@@ -1940,6 +1961,7 @@ def _measure_card(ctx, prop: dict, filters=(), batch=None) -> dict | None:
     for name in ("label", "value_type"):
         if found.get(name):
             prop_out[name] = str(found[name])
+    prop_out["label"] = _shown_label(prop_out["key"], prop_out["label"])
     blocked = res.get("blocked")
     if blocked:
         return _card("measure", prop_out, note=blocked.get("message") or None)
@@ -2389,6 +2411,7 @@ def story_of(detail: dict) -> str:
     return "default"
 
 
+@pg_memory.parallel_fallback()
 def detail(
     project, topic: Topic, *, window, compare: str, measure_id: str, unit_ids
 ) -> dict:
@@ -2621,28 +2644,44 @@ def _stored_key(ctx, prop: dict) -> dict:
     """The attribute as the readings store it. The picker can name a key in
     another case than the one stored ("Language" for ``language``): with no
     reading holding the key as named, the stored key that matches it but for
-    case is read instead."""
+    case is read instead. Only the topic's newest KEY_SAMPLE units are read
+    for it, and the answer is kept a few minutes per topic and key, so a
+    pick redraws at once."""
     key = str(prop.get("key") or "")
     if (prop.get("type") or "attribute") in ("eval", "annotation") or not key:
         return prop
-    try:
-        if ctx.scope_now.filter(attrs__has_key=key).exists():
+    named = hashlib.md5(key.encode(), usedforsecurity=False).hexdigest()
+    kept_as = f"topics:stored-key:{ctx.project.id}:{ctx.tid}:{named}"
+    stored_as = cache.get(kept_as)
+    if stored_as is None:
+        try:
+            stored_as = _key_as_stored(ctx, key)
+        except Exception:  # noqa: BLE001 - the key as named still reads
+            logger.warning("topic_concentration_key_unresolved", exc_info=True)
             return prop
-        wanted = key.casefold()
-        stored = (
-            ctx.scope_now.annotate(k=Func(F("attrs"), function="jsonb_object_keys"))
-            .order_by()
-            .values_list("k", flat=True)
-            .distinct()[:KEY_SCAN]
-        )
-        for found in stored:
-            if str(found).casefold() == wanted:
-                return {**prop, "key": str(found)}
-    except Exception:  # noqa: BLE001 - the key as named still reads
-        logger.warning("topic_concentration_key_unresolved", exc_info=True)
-    return prop
+        cache.set(kept_as, stored_as, timeout=STORED_KEY_TTL_S)
+    return prop if stored_as == key else {**prop, "key": stored_as}
 
 
+def _key_as_stored(ctx, key: str) -> str:
+    newest = ctx.facts_now.order_by("-started_at").values("id")[:KEY_SAMPLE]
+    sample = ctx.scope_now.filter(id__in=newest)
+    if sample.filter(attrs__has_key=key).exists():
+        return key
+    wanted = key.casefold()
+    stored = (
+        sample.annotate(k=Func(F("attrs"), function="jsonb_object_keys"))
+        .order_by()
+        .values_list("k", flat=True)
+        .distinct()[:KEY_SCAN]
+    )
+    for found in stored:
+        if str(found).casefold() == wanted:
+            return str(found)
+    return key
+
+
+@pg_memory.parallel_fallback()
 def concentration_card(
     project,
     topic: Topic,
@@ -2658,6 +2697,8 @@ def concentration_card(
     An incidence card keeps its kind; a measure card needs the split."""
     if topic.status == TopicStatus.MERGED:
         return _card(kind, prop)
+    if str(prop.get("key") or "").casefold() in USER_KEYS:
+        return _card(kind, prop, answer="Differs per topic", folded=True)
     ctx = _Context(
         project,
         topic,
@@ -2676,6 +2717,7 @@ def concentration_card(
     return card
 
 
+@pg_memory.parallel_fallback()
 def topic_units(
     project, topic: Topic, *, window, unit_ids, limit: int = UNITS_LIMIT
 ) -> dict:

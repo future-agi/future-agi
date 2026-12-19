@@ -45,13 +45,15 @@ export function topicParams(projectId, params = {}, extra = {}) {
   return out;
 }
 
-// The page's scope, as the key and the request carry it.
-const scopeOf = ({ start, end, compare, filters, measure } = {}) => ({
+// The page's scope, as the key and the request carry it. `lens` is the
+// address's: a topic of another lens answers 404 before anything is read.
+const scopeOf = ({ start, end, compare, filters, measure, lens } = {}) => ({
   start: start ?? null,
   end: end ?? null,
   compare: compare ?? null,
   measure: measure ?? null,
   filters: filters ?? [],
+  ...(lens ? { lens } : {}),
 });
 
 /** E10: the topic page's whole read. */

@@ -19,7 +19,6 @@ import hashlib
 import inspect
 import json
 import math
-import time as time_module
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -29,18 +28,28 @@ import structlog
 from django.core.cache import cache
 from django.db.models import Count, Q
 
-from tracer.services.topics import scope
+from tracer.services.topics import pg_memory, scope
 
 logger = structlog.get_logger(__name__)
 
 MAX_LIVE_PROJECTS = 50
-# How long a project's topics the database had no shared memory for wait
-# before they are read once more (``_guarded``).
-RETRY_PAUSE_S = 0.25
 # How many projects' rows are read at once (each reads its parts at once).
 PROJECT_WORKERS = 3
 CACHE_SECONDS = 300
+# The sweep's read ahead (``warm``): kept past the next warm, about every 5
+# minutes; the project sets read in the last SEEN_DAYS, at most SEEN_MAX; the
+# next hour read too this close to it.
+WARM_TTL_S = 900
+SEEN_PREFIX = "topics-org-seen:v1"
+SEEN_DAYS = 7
+SEEN_MAX = 20
+WARM_NEXT_HOUR = timedelta(minutes=10)
 SHARED_GROUPS = 6
+# Two projects' topics are one need when their centroids (one embedding
+# model) are at least this alike; each project's largest topics per lens
+# are compared.
+SHARED_MIN_SIM = 0.8
+SHARED_PER_PROJECT = 25
 MOVERS = 5
 DAYS = 7
 SPARKLINE_DAYS = 14
@@ -253,11 +262,110 @@ def _cache_get(key):
         return None
 
 
-def _cache_set(key, value) -> None:
+def _cache_set(key, value, timeout: int = CACHE_SECONDS) -> None:
     try:
-        cache.set(key, value, CACHE_SECONDS)
+        cache.set(key, value, timeout)
     except Exception:  # noqa: BLE001 - a cache outage only costs a read
         logger.warning("topics_org_cache_unwritable", exc_info=True)
+
+
+# ─── Read ahead ──────────────────────────────────────────────────────────────
+# The page's window ends on the next whole hour (the hub's headlineWindow),
+# so one read serves a whole hour. The sweep's warm reads it ahead for each
+# set of projects All projects was read for in the last 7 days, every few
+# minutes, and keeps it past the next warm: the page never reads it cold.
+def _seen_key(organization_id) -> str:
+    return f"{SEEN_PREFIX}:{organization_id}"
+
+
+def note_read(projects, compare: str, filters) -> None:
+    """Remembers which projects All projects was read for (without
+    filters), so the sweep can read their next hour ahead."""
+    if filters or not projects:
+        return
+    organization_id = getattr(projects[0], "organization_id", None)
+    if organization_id is None:
+        return
+    ids = sorted(str(project.id) for project in projects)
+    digest = hashlib.sha1("\n".join(ids).encode(), usedforsecurity=False).hexdigest()
+    now = datetime.now(UTC)
+    try:
+        found = cache.get(_seen_key(organization_id)) or {}
+        kept = {
+            key: entry
+            for key, entry in found.items()
+            if isinstance(entry, dict)
+            and now - _parsed(entry.get("at")) < timedelta(days=SEEN_DAYS)
+        }
+        kept[digest] = {"ids": ids, "compare": compare, "at": now.isoformat()}
+        newest = sorted(kept.items(), key=lambda item: item[1]["at"])[-SEEN_MAX:]
+        cache.set(_seen_key(organization_id), dict(newest), SEEN_DAYS * 86400)
+    except Exception:  # noqa: BLE001 - a cache outage only skips the warm
+        logger.warning("topics_org_seen_unwritable", exc_info=True)
+
+
+def _parsed(value) -> datetime:
+    try:
+        parsed = datetime.fromisoformat(str(value))
+    except (TypeError, ValueError):
+        return datetime.min.replace(tzinfo=UTC)
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+
+
+def seen(organization_id) -> list[dict]:
+    """The project sets All projects was read for in the last 7 days."""
+    try:
+        found = cache.get(_seen_key(organization_id)) or {}
+    except Exception:  # noqa: BLE001 - a cache outage only skips the warm
+        logger.warning("topics_org_seen_unreadable", exc_info=True)
+        return []
+    return [entry for entry in found.values() if isinstance(entry, dict)]
+
+
+def hour_windows(now: datetime) -> list[tuple[datetime, datetime]]:
+    """The windows the page reads now: the 7 days to the next whole hour,
+    and within WARM_NEXT_HOUR of it the following hour's too."""
+    hour = now.replace(minute=0, second=0, microsecond=0)
+    end = hour + timedelta(hours=1) if now > hour else hour
+    windows = [(end - timedelta(days=DAYS), end)]
+    if end - now <= WARM_NEXT_HOUR:
+        later = end + timedelta(hours=1)
+        windows.append((later - timedelta(days=DAYS), later))
+    return windows
+
+
+@pg_memory.parallel_fallback()
+def warm(organization_id, now: datetime) -> int:
+    """Reads All projects ahead for every project set it was read for
+    lately, over the hour's window (``hour_windows``), and keeps each read
+    past the next warm. Returns how many were kept."""
+    from tracer.models.project import Project
+
+    kept = 0
+    for entry in seen(organization_id):
+        ids = [str(pk) for pk in entry.get("ids") or []]
+        projects = list(
+            Project.no_workspace_objects.filter(
+                id__in=ids, organization_id=organization_id, deleted=False
+            ).order_by("name")
+        )
+        # A project deleted or moved since: that page reads on request.
+        if len(projects) != len(ids):
+            continue
+        compare = str(entry.get("compare") or "prev7")
+        for window in hour_windows(now):
+            try:
+                result = _compute(projects, window=window, compare=compare, filters=[])
+            except Exception:  # noqa: BLE001 - that page reads on request
+                logger.warning(
+                    "topics_org_warm_failed",
+                    organization_id=str(organization_id),
+                    exc_info=True,
+                )
+                continue
+            _cache_set(_cache_key(projects, window, compare, []), result, WARM_TTL_S)
+            kept += 1
+    return kept
 
 
 # ─── One project ─────────────────────────────────────────────────────────────
@@ -374,37 +482,22 @@ _UNREAD = object()
 
 def _guarded(project, fn: Callable) -> Callable:
     """``fn``, answering _UNREAD (logged) when it fails: one project's topics
-    never blank the page. Scope errors still answer the request."""
+    never blank the page. Scope errors still answer the request. A query
+    the database had no shared memory for was already read again with
+    parallel workers off where it failed (``pg_memory.parallel_fallback``,
+    which ``overview`` reads under), so a project that still fails is left
+    without numbers at once."""
 
     def run():
-        for attempt in (1, 2):
-            try:
-                return fn()
-            except scope.ScopeUnavailable:
-                raise
-            except Exception as exc:  # noqa: BLE001 - never blanks the page
-                if attempt == 1 and _short_of_memory(exc):
-                    # Many large reads at once: once more, after a moment.
-                    logger.warning(
-                        "topics_org_project_retried", project_id=str(project.id)
-                    )
-                    time_module.sleep(RETRY_PAUSE_S)
-                    continue
-                logger.exception(
-                    "topics_org_project_unread", project_id=str(project.id)
-                )
-                return _UNREAD
-        return _UNREAD
+        try:
+            return fn()
+        except scope.ScopeUnavailable:
+            raise
+        except Exception:  # noqa: BLE001 - never blanks the page
+            logger.exception("topics_org_project_unread", project_id=str(project.id))
+            return _UNREAD
 
     return run
-
-
-def _short_of_memory(exc: BaseException) -> bool:
-    """``analytics.short_of_memory``: the database had no shared memory for
-    a parallel query, which passes once fewer large reads run at once."""
-    mods = _modules()
-    check = getattr(getattr(mods, "analytics", None), "short_of_memory", None)
-    return bool(check is not None and check(exc))
 
 
 def _topic_reads(
@@ -661,43 +754,133 @@ def _is_topic(topic: dict) -> bool:
     return bool(topic_id) and str(topic_id) != "other" and name != OTHER_NAME
 
 
-def _shared_topics(live: list[tuple]) -> list[dict]:
-    """Topics of the same name (case and outer spaces aside) in one lens in
-    two or more projects: one part per project (its largest), the 6 largest
-    groups. A request is never grouped with a failure of the same name."""
-    from tracer.models.topics import Topic
-
-    groups: dict[tuple[str, str], dict[str, dict]] = {}
+def _shared_parts(live: list[tuple]) -> list[dict]:
+    """Every project's open top-level topics with units, as shared-topic
+    parts, its SHARED_PER_PROJECT largest per lens."""
+    parts = []
     for project, row, extra in live:
         for lens_id in (WANT, SHORT):
+            kept = []
             for topic in extra.get(lens_id) or []:
                 if not _is_topic(topic) or topic.get("status", "active") != "active":
                     continue
                 sessions = int(topic.get("sessions") or 0)
-                key = str(topic.get("name") or "").strip().casefold()
-                if not key or sessions <= 0:
+                name = str(topic.get("name") or "").strip()
+                if not name or sessions <= 0:
                     continue
                 outcomes = _row_outcomes(topic)
-                part = {
-                    "project_id": str(project.id),
-                    "project_name": project.name,
-                    "topic_id": str(topic["id"]),
-                    "lens": str(topic.get("lens") or lens_id),
-                    "name": str(topic.get("name") or "").strip(),
-                    "sessions": sessions,
-                    "outcomes": outcomes,
-                    "resolved_rate": outcomes["resolved"] / sessions,
-                    "unit_label": row["unit_label"],
-                }
-                parts = groups.setdefault((part["lens"], key), {})
-                kept = parts.get(part["project_id"])
-                if kept is None or sessions > kept["sessions"]:
-                    parts[part["project_id"]] = part
-    shared = []
-    for parts in groups.values():
-        if len(parts) < 2:
+                kept.append(
+                    {
+                        "project_id": str(project.id),
+                        "project_name": project.name,
+                        "topic_id": str(topic["id"]),
+                        "lens": str(topic.get("lens") or lens_id),
+                        "name": name,
+                        "sessions": sessions,
+                        "outcomes": outcomes,
+                        "resolved_rate": outcomes["resolved"] / sessions,
+                        "unit_label": row["unit_label"],
+                    }
+                )
+            kept.sort(key=lambda part: -part["sessions"])
+            parts.extend(kept[:SHARED_PER_PROJECT])
+    return parts
+
+
+def _centres(topic_ids: list[str]) -> dict[str, tuple[str, list[float]]]:
+    """Each topic's newest centroid: ``{topic id: (embed model, vector)}``,
+    for the topics that have one."""
+    from tracer.models.topics import TopicCentroid
+
+    if not topic_ids:
+        return {}
+    rows = (
+        TopicCentroid.no_workspace_objects.filter(topic_id__in=topic_ids)
+        .exclude(embed_model="")
+        .order_by("topic_id", "-taxonomy_version")
+        .distinct("topic_id")
+        .values_list("topic_id", "embed_model", "vector")
+    )
+    return {
+        str(topic_id): (model, vector)
+        for topic_id, model, vector in rows
+        if isinstance(vector, list) and vector
+    }
+
+
+def _same_meaning(parts: list[dict]) -> list[tuple[int, int]]:
+    """The pairs of parts (by index) of different projects in one lens whose
+    centroids, built with one embedding model, are at least SHARED_MIN_SIM
+    alike: the same need, named differently by each project."""
+    import numpy as np
+
+    centres = _centres([part["topic_id"] for part in parts])
+    by_space: dict[tuple[str, str, int], list[int]] = {}
+    for index, part in enumerate(parts):
+        found = centres.get(part["topic_id"])
+        if found is not None:
+            model, vector = found
+            by_space.setdefault((part["lens"], model, len(vector)), []).append(index)
+    pairs = []
+    for indexes in by_space.values():
+        if len(indexes) < 2:
             continue
-        ordered = sorted(parts.values(), key=lambda part: -part["sessions"])
+        matrix = np.asarray(
+            [centres[parts[i]["topic_id"]][1] for i in indexes], dtype=float
+        )
+        norms = np.linalg.norm(matrix, axis=1, keepdims=True)
+        matrix = matrix / np.where(norms == 0, 1, norms)
+        sims = matrix @ matrix.T
+        for a in range(len(indexes)):
+            for b in range(a + 1, len(indexes)):
+                first, second = parts[indexes[a]], parts[indexes[b]]
+                if first["project_id"] == second["project_id"]:
+                    continue
+                if sims[a, b] >= SHARED_MIN_SIM:
+                    pairs.append((indexes[a], indexes[b]))
+    return pairs
+
+
+def _shared_topics(live: list[tuple]) -> list[dict]:
+    """Topics that show up in two or more projects, within one lens: the same
+    name (case and outer spaces aside), or the same need named differently,
+    known by their centroids (``_same_meaning``). One part per project (its
+    largest), the 6 largest groups, each named by its largest part. A
+    request is never grouped with a failure of the same name."""
+    from tracer.models.topics import Topic
+
+    parts = _shared_parts(live)
+    joined = list(range(len(parts)))
+
+    def root(index: int) -> int:
+        while joined[index] != index:
+            joined[index] = joined[joined[index]]
+            index = joined[index]
+        return index
+
+    def join(a: int, b: int) -> None:
+        joined[root(a)] = root(b)
+
+    by_name: dict[tuple[str, str], int] = {}
+    for index, part in enumerate(parts):
+        key = (part["lens"], part["name"].casefold())
+        if key in by_name:
+            join(index, by_name[key])
+        else:
+            by_name[key] = index
+    for a, b in _same_meaning(parts):
+        join(a, b)
+    groups: dict[int, dict[str, dict]] = {}
+    for index, part in enumerate(parts):
+        members = groups.setdefault(root(index), {})
+        kept = members.get(part["project_id"])
+        if kept is None or part["sessions"] > kept["sessions"]:
+            members[part["project_id"]] = part
+    shared = []
+    for members in groups.values():
+        if len(members) < 2:
+            continue
+        ordered = sorted(members.values(), key=lambda part: -part["sessions"])
         shared.append(
             (sum(part["sessions"] for part in ordered), ordered[0]["name"], ordered)
         )
@@ -947,6 +1130,7 @@ def _compute(projects, *, window, compare, filters) -> dict:
     }
 
 
+@pg_memory.parallel_fallback()
 def overview(projects, *, window, compare: str = "prev7", filters=None) -> dict:
     """The E21 result for ``projects`` (the caller's Observe projects) over
     ``window``, compared as ``compare``, on the units ``filters`` keep.
@@ -955,6 +1139,7 @@ def overview(projects, *, window, compare: str = "prev7", filters=None) -> dict:
     filters = list(filters or [])
     if not projects:
         return empty()
+    note_read(projects, compare, filters)
     key = _cache_key(projects, window, compare, filters)
     hit: dict | None = _cache_get(key)
     if hit is not None:

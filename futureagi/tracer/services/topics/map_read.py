@@ -49,6 +49,8 @@ from django.db.models.fields.json import KeyTransform
 from django.db.models.functions import MD5, RowNumber
 from django.utils import timezone
 
+from tracer.services.topics import pg_memory
+
 logger = structlog.get_logger(__name__)
 
 SPP_STEPS = (1, 2, 5, 10, 12, 15, 20, 25, 30, 40, 50, 60, 75, 90, 100, 120, 150)
@@ -105,6 +107,12 @@ DID_CAPTION = "Showing what the AI did · Group by still applies to the other vi
 # reads. An edit to the grouping's topics or a decided suggestion changes the
 # key, so names, hides and merges show on the next read.
 CACHE_SECONDS = 300
+# A build the sweep's warm made (about every 5 minutes) is kept until after
+# the next warm, so a read between them never builds it again.
+WARM_TTL_S = 600
+# The built-in groupings the hub can map, then the map's own.
+MAPPED_LENSES = ("want", "short", "feel")
+MAP_ONLY_LENS = "did"
 FULL_POINTS = 6000
 # A topic page draws its topic and its nearest groups.
 FOCUS_NEIGHBOURS = 3
@@ -1051,6 +1059,7 @@ def answer(lens: str, clusters: list[dict], unit_label: dict) -> dict | None:
     }
 
 
+@pg_memory.parallel_fallback()
 def map_model(
     project,
     lens: str,
@@ -1082,33 +1091,7 @@ def map_model(
             meta["reason"] = "no_vectors"
         return _empty(meta)
 
-    # A suggestion added, merged or ignored is no longer an island, and a
-    # renamed, hidden or merged topic reads as it is now: a read after an
-    # edit or a decision is never served the map from before it.
-    fresh = f"{_open_suggestions(project, lens)}:{_topics_changed(project, lens)}"
-    key = f"{_cache_key(project, lens, layout.layout_version, end)}:{fresh}"
-    result: dict | None = cache.get(key)
-    if result is None:
-        result = _build(
-            project,
-            config,
-            lens,
-            unit,
-            layout,
-            meta,
-            day0,
-            this_start,
-            end,
-            None,
-            None,
-            FULL_POINTS,
-        )
-        # A grouping still sorting is asked for again every few seconds: only
-        # a drawable map is kept, and one with a topic still sorting in only
-        # briefly, so its sorted dots follow soon after.
-        if result["meta"]["state"] == "ok":
-            sorting = any(c["flags"].get("sorting") for c in result["clusters"])
-            cache.set(key, result, timeout=60 if sorting else CACHE_SECONDS)
+    result = _hour_build(project, config, lens, unit, layout, meta, end)
     if result["meta"]["state"] != "ok":
         return result
     # A topic page draws its dots as the hub's map does (one dot stands for
@@ -1120,6 +1103,84 @@ def map_model(
     if unit_ids is not None:
         result = _matched(project, lens, result, unit_ids, (day0, end), this_start)
     return result
+
+
+def _hour_build(
+    project, config, lens, unit, layout, meta, end, *, warm: bool = False
+) -> dict:
+    """The grouping's one build for the hour ``end`` falls in (14 days to
+    ``end``), kept so every read in the hour draws from it. A warm builds it
+    again whatever is kept and keeps it past the next warm (WARM_TTL_S)."""
+    # A suggestion added, merged or ignored is no longer an island, and a
+    # renamed, hidden or merged topic reads as it is now: a read after an
+    # edit or a decision is never served the map from before it.
+    fresh = f"{_open_suggestions(project, lens)}:{_topics_changed(project, lens)}"
+    key = f"{_cache_key(project, lens, layout.layout_version, end)}:{fresh}"
+    result: dict | None = None if warm else cache.get(key)
+    if result is None:
+        result = _build(
+            project,
+            config,
+            lens,
+            unit,
+            layout,
+            meta,
+            end - timedelta(days=DAYS),
+            end - timedelta(days=WEEK),
+            end,
+            None,
+            None,
+            FULL_POINTS,
+        )
+        # A grouping still sorting is asked for again every few seconds: only
+        # a drawable map is kept, and one with a topic still sorting in only
+        # briefly, so its sorted dots follow soon after.
+        if result["meta"]["state"] == "ok":
+            sorting = any(c["flags"].get("sorting") for c in result["clusters"])
+            ttl = WARM_TTL_S if warm else CACHE_SECONDS
+            cache.set(key, result, timeout=60 if sorting else ttl)
+    return result
+
+
+def warmed_lenses(project, config) -> list[str]:
+    """The groupings the map draws for the project: its mapped built-in
+    lenses, then What the AI did, each with a layout."""
+    lenses = [
+        str(item.get("id") if isinstance(item, dict) else item)
+        for item in (getattr(config, "lenses", None) or MAPPED_LENSES)
+    ]
+    mapped = [lens for lens in lenses if lens in MAPPED_LENSES] + [MAP_ONLY_LENS]
+    return [lens for lens in dict.fromkeys(mapped) if latest_layout(project, lens)]
+
+
+@pg_memory.parallel_fallback()
+def warm_project(project, config, end: datetime) -> int:
+    """Builds every grouping's map for the hour ``end`` falls in (the hub's
+    window ends on the next whole hour) ahead of its first read, so
+    switching the map to any grouping never waits for a build (the sweep's
+    warm, about every 5 minutes, for a project whose Topics landing was read
+    lately). Returns how many were kept."""
+    unit = getattr(config, "unit", "") or "sessions"
+    kept = 0
+    for lens in warmed_lenses(project, config):
+        layout = latest_layout(project, lens)
+        if layout is None:
+            continue
+        meta = _meta(project, lens, unit, day_names(end - timedelta(days=DAYS)))
+        try:
+            built = _hour_build(
+                project, config, lens, unit, layout, meta, end, warm=True
+            )
+        except Exception:  # noqa: BLE001 - that grouping is read on request
+            logger.warning(
+                "topics_map_warm_failed",
+                project_id=str(project.id),
+                lens=lens,
+                exc_info=True,
+            )
+            continue
+        kept += int(built["meta"]["state"] == "ok")
+    return kept
 
 
 def _thin(model: dict, max_points: int) -> dict:
@@ -1218,6 +1279,7 @@ def _focus(project, lens, model: dict, topic_id: str, this_start, end) -> dict:
         project, lens, window=(this_start, end), include_other=True
     )
     _subtopics(base, by_id, clusters, members, topic_id, this_start, end)
+    _counted_parts(project, lens, focus, topic_id, (this_start, end))
     keep = {topic_id, *(focus.get("neighbors") or [])[:FOCUS_NEIGHBOURS]}
     return {
         **model,
@@ -1226,6 +1288,43 @@ def _focus(project, lens, model: dict, topic_id: str, this_start, end) -> dict:
         ],
         "points": [p for p in model["points"] if p["cluster_id"] in keep],
     }
+
+
+def _counted_parts(project, lens, focus: dict, topic_id: str, window) -> None:
+    """A topic page's failing parts named after a topic of the paired
+    grouping carry the count the page's Breakdown gives that pair: the
+    topic's units of the week that the paired topic also holds, counted
+    rather than added up from the dots' weights. At most MAX_LOBES counts."""
+    from tracer.services.topics import store
+
+    lobes = list(focus.get("lobes") or [])
+    linked = [
+        lobe for lobe in lobes if (lobe.get("rule") or {}).get("source") == "link"
+    ]
+    if not linked:
+        return
+    mine = (
+        store.assignments(
+            project, lens, window=window, topic_ids=[topic_id], include_other=False
+        )
+        .order_by()
+        .values("fact_id")
+    )
+    counted = {}
+    for lobe in linked:
+        rule = lobe["rule"]
+        counted[lobe.get("id")] = (
+            store.assignments(
+                project, str(rule.get("key")), window=window, include_other=False
+            )
+            .filter(topic_id=rule.get("v"), fact_id__in=mine)
+            .count()
+        )
+    # New dicts: the build these came from may be the hour's kept one.
+    for index, lobe in enumerate(lobes):
+        if lobe.get("id") in counted:
+            lobes[index] = {**lobe, "size": counted[lobe.get("id")]}
+    focus["lobes"] = lobes
 
 
 def _matched(project, lens, model: dict, unit_ids, window, this_start) -> dict:

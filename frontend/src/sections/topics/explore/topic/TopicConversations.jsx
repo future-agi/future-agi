@@ -205,7 +205,12 @@ MovedCard.propTypes = { onUndo: PropTypes.func.isRequired };
 function ConversationCard({ item, labels, open, canEdit, onRemove, brokeTip }) {
   const reply = item.broke_reply || "";
   const broke = BROKE.has(item.outcome) && item.broke_turn != null;
-  const reason = broke ? brokeReason({ role: "agent" }, [], brokeTip) : null;
+  // A tool reply that said the step did not happen gives the transcript's
+  // reason ("the tool reply says otherwise").
+  const tools = item.tool_failed
+    ? [{ role: "tool", tool: { status: "error" } }]
+    : [];
+  const reason = broke ? brokeReason({ role: "agent" }, tools, brokeTip) : null;
   return (
     <Box
       sx={{

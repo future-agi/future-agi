@@ -1,14 +1,24 @@
 import React from "react";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { palette } from "src/theme/palette";
 import { typography } from "src/theme/typography";
 
-const h = vi.hoisted(() => ({ snack: vi.fn() }));
+const h = vi.hoisted(() => ({ snack: vi.fn(), add: vi.fn() }));
 
 vi.mock("src/components/iconify", () => ({ default: () => null }));
+vi.mock("../dashboardWidgetApi", async (importOriginal) => ({
+  ...(await importOriginal()),
+  addTopicsWidget: (...a) => h.add(...a),
+}));
 vi.mock("notistack", () => ({ enqueueSnackbar: (...a) => h.snack(...a) }));
 vi.mock("src/contexts/WorkspaceContext", () => ({
   useWorkspace: () => ({ currentWorkspaceId: "ws-1" }),
@@ -262,6 +272,39 @@ describe("All projects", () => {
     expect(
       screen.getByRole("row", { name: "Open Topics for voice-clinic" }),
     ).toHaveTextContent("No match");
+  });
+
+  // org.js:205: the view goes to Dashboards › Weekly AI review, with the
+  // filters it is narrowed by, and the message opens the dashboard.
+  it("adds All projects to the Weekly AI review dashboard", async () => {
+    h.add.mockResolvedValue({
+      dashboard_id: "d1",
+      widget_id: "w1",
+      dashboard_name: "Weekly AI review",
+      url: "/dashboard/dashboards/d1",
+    });
+    const filters = [{ column_id: "model", filter_config: {} }];
+    render(
+      <MemoryRouter>
+        <ThemeProvider theme={theme}>
+          <OrgOverview data={DATA} range={RANGE} filtered filters={filters} />
+          <Where />
+        </ThemeProvider>
+      </MemoryRouter>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Add to dashboard" }));
+    await waitFor(() => expect(h.snack).toHaveBeenCalled());
+    expect(h.add).toHaveBeenCalledWith({
+      view: "org_overview",
+      projectId: null,
+      params: { filters },
+    });
+    const [message, options] = h.snack.mock.calls[0];
+    expect(message).toBe("Added to Dashboards › Weekly AI review");
+    render(<MemoryRouter>{options.action()}</MemoryRouter>);
+    expect(
+      screen.getByRole("button", { name: "Open Dashboards" }),
+    ).toBeInTheDocument();
   });
 
   it("opens a project's Topics from its row, and says it switched", () => {

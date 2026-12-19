@@ -93,6 +93,7 @@ UNDO_EXPIRED = "undo_expired"
 ALREADY_UNDONE = "already_undone"
 UNDO_STALE = "undo_stale"
 EDITS_SHOWN = 100
+HIDDEN_SHOWN = 100
 UNDO_WINDOW = timedelta(hours=24)
 SORT_WINDOW = timedelta(days=30)
 MAX_SORT_TOTAL = 20000
@@ -958,10 +959,18 @@ class TopicEditsView(TopicsLicenseRequired, APIView):
             .select_related("actor")
             .order_by("-at", "-id")[:EDITS_SHOWN]
         )
+        # Hidden topics are found again here (Edit topics), each with Show it.
+        hidden = Topic.objects.filter(
+            project=project,
+            lens=lens,
+            status=TopicStatus.HIDDEN,
+            parent__isnull=True,
+        ).order_by("name")[:HIDDEN_SHOWN]
         return self._gm.success_response(
             {
                 "version": current_version(project, lens),
                 "edits": [_edit_item(edit) for edit in edits],
+                "hidden": [{"id": str(t.id), "name": t.name} for t in hidden],
             }
         )
 

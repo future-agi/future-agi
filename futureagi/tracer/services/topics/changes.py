@@ -29,7 +29,7 @@ from django.core.cache import cache
 from django.db.models import Count, F, Q, Sum
 from django.db.models.fields.json import KeyTextTransform
 
-from tracer.services.topics import analytics, measures, stats
+from tracer.services.topics import analytics, measures, pg_memory, stats
 
 logger = structlog.get_logger(__name__)
 
@@ -501,6 +501,7 @@ def _effective_compare(compare: str, window) -> str:
     return "prev7" if days <= 8 else "prev30"
 
 
+@pg_memory.parallel_fallback()
 def cards(
     project,
     lens: str,

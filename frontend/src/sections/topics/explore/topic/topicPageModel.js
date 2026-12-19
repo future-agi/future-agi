@@ -191,3 +191,71 @@ export const shortId = (id) => {
   const text = String(id ?? "");
   return text.length > 12 ? `${text.slice(0, 8)}…` : text;
 };
+
+// Track as topic's names for a question's Yes and No conversations when the
+// topic gives none (ask.js:1303).
+const DONE_NAMES = ["done", "not done"];
+const FOUND_NAMES = ["problem found", "no problem found"];
+
+/**
+ * What "Ask about it" asks of each conversation, as the design writes it
+ * (ask.js questionFor): the yes/no question Topics wrote with the topic's
+ * root cause, else one from its grouping. `problem` is the answer you want
+ * less of, `writtenFrom` what Ask says the question was written from, and
+ * `trackNames` what Track as topic calls the Yes and the No conversations.
+ */
+export function askCheck({ name, lens, rootCause = null, one = "session" }) {
+  const written = String(rootCause?.question ?? "").trim();
+  if (written) {
+    const named = rootCause.track;
+    const own =
+      Array.isArray(named) &&
+      named.length === 2 &&
+      named.every((item) => String(item ?? "").trim());
+    return {
+      question: written,
+      problem: "Yes",
+      writtenFrom: "root_cause",
+      trackNames: own ? named : FOUND_NAMES,
+    };
+  }
+  if (lens === "want")
+    return {
+      question: `Did the user get “${name}” done?`,
+      problem: "No",
+      writtenFrom: "resolution",
+      trackNames: DONE_NAMES,
+    };
+  if (lens === "feel")
+    return {
+      // A feeling can be good or bad: no answer is the problem one.
+      question: `Was the user ${String(name).toLowerCase()} by the end?`,
+      problem: null,
+      writtenFrom: null,
+      trackNames: FOUND_NAMES,
+    };
+  return {
+    question: `Does this ${one} show “${name}”?`,
+    problem: "Yes",
+    writtenFrom: null,
+    trackNames: FOUND_NAMES,
+  };
+}
+
+/**
+ * The two attributes "One group, or two together?" crosses: the Which
+ * groups cards' first, then the ones Split by suggests for the topic, each
+ * key once. Fewer than two draws no grid.
+ */
+export function pairAxes(axes, suggested) {
+  const out = [];
+  const seen = new Set();
+  for (const item of [...(axes ?? []), ...(suggested ?? [])]) {
+    const key = item?.key;
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    out.push(item);
+    if (out.length === 2) break;
+  }
+  return out;
+}

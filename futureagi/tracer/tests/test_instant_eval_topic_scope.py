@@ -309,6 +309,8 @@ TOPIC_ORIGIN = {
     "check": "resolution",
     "split": {"by": "prompt_version", "value": "v-24", "label": "Prompt v2.4"},
     "problem": "",
+    # What Track as topic names the Yes and the No conversations.
+    "track": ["said done while pending", "status reported correctly"],
 }
 
 
@@ -353,6 +355,8 @@ def test_a_start_without_an_origin_keeps_none(
         ({**TOPIC_ORIGIN, "split": {"by": "window"}}, "split"),
         ({**TOPIC_ORIGIN, "kind": "elsewhere"}, "kind"),
         ({**TOPIC_ORIGIN, "check": "tone"}, "check"),
+        ({**TOPIC_ORIGIN, "track": ["said done while pending"]}, "track"),
+        ({**TOPIC_ORIGIN, "track": ["a" * 61, "b"]}, "track"),
     ],
 )
 def test_an_origin_that_leads_out_of_the_app_or_cannot_be_split_is_refused(

@@ -65,7 +65,28 @@ from tracer.views.topics.setup import PREVIEW_BOUND, PREVIEWS_PER_HOUR
 logger = structlog.get_logger(__name__)
 
 CREDITS_EXHAUSTED = "credits_exhausted"
+# AI-assisted reading on models this install can never reach.
+NO_MODEL = "no_model"
+BASIC_INSTEAD = "Pick Basic reading to turn Topics on now."
 NOT_TURNED_ON = "Topics couldn't be turned on. Try again shortly."
+
+
+def _models_refused(config: TopicConfig) -> str | None:
+    """Why AI-assisted reading can't start on this install, known without
+    asking Future AGI's managed service (its managed models with no license
+    key), with the way on; None for Basic reading, the deployment's own
+    models, or without ee. A refusal the service gives later is kept on the
+    config when the start fails (``paused_reason``)."""
+    if config.basic_only or getattr(config, "reading_mode", "") != "model":
+        return None
+    try:
+        from ee.agenthub.insights.llm import setup_refusal
+    except ImportError:
+        return None
+    refused = setup_refusal()
+    return f"{refused} {BASIC_INSTEAD}" if refused is not None else None
+
+
 PREVIEW_NOT_STARTED = "The preview couldn't be started. Try again shortly."
 
 
@@ -229,6 +250,11 @@ class TopicSetupEnableView(TopicsLicenseRequired, APIView):
                     status.HTTP_402_PAYMENT_REQUIRED,
                     "This month's AI credits are used up.",
                     code=CREDITS_EXHAUSTED,
+                )
+            refused = _models_refused(config)
+            if refused is not None:
+                return self._gm.custom_error_response(
+                    status.HTTP_409_CONFLICT, refused, code=NO_MODEL
                 )
             month = min(
                 _preview_month(preview_id, project), setup_preview.BACKFILL_MAX_UNITS

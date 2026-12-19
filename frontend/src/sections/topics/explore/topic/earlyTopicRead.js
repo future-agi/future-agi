@@ -10,9 +10,10 @@ const loadLiveDetail = () => import("./LiveTopicDetail");
  * page's own code have loaded. Only for a link that names its whole scope
  * (its window and measure, as the Topics list's links do) with no saved
  * filters, on the key the page reads, so the page finds the read under way.
- * `topicId` null starts nothing.
+ * `topicId` null starts nothing; `lens` is the address's, as the page sends
+ * it.
  */
-export function useEarlyTopicRead(projectId, topicId, params) {
+export function useEarlyTopicRead(projectId, topicId, params, lens = null) {
   const client = useContext(QueryClientContext);
   const start = params?.get("start");
   const end = params?.get("end");
@@ -31,6 +32,7 @@ export function useEarlyTopicRead(projectId, topicId, params) {
       end,
       measure,
       compare,
+      lens,
     });
-  }, [client, projectId, topicId, scoped, start, end, measure, compare]);
+  }, [client, projectId, topicId, scoped, start, end, measure, compare, lens]);
 }

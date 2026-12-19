@@ -295,6 +295,42 @@ def test_one_cause_when_a_row_is_low_in_every_column():
     assert answer["x"] == "A" and answer["y"] is None
 
 
+def test_the_answer_names_one_group_whichever_way_the_grid_is_turned():
+    """A row low for every column reads the same group once the axes swap
+    (a column low for every row), and a line with one comparable cell (the
+    rest too few) claims nothing: the worst cell is named instead."""
+    rows = [
+        _c("Go", "1.8", 0.30),
+        _c("Go", "1.9", 0.22),
+        _c("TS", "1.8", 0.70),
+        _c("TS", "1.9", 0.66),
+    ]
+    margins = {
+        "x": [{"v": "Go", "value": 0.26}, {"v": "TS", "value": 0.68}],
+        "y": [{"v": "1.8", "value": 0.5}, {"v": "1.9", "value": 0.44}],
+    }
+
+    def answer(cells, margin):
+        return grid_service.answer_for(
+            cells, margin, mode="measure", hib=True, rate=True, topic_value=0.52
+        )
+
+    assert answer(rows, margins)["text"] == "Go · low for every column"
+    swapped = [{**c, "x": c["y"], "y": c["x"]} for c in rows]
+    turned = answer(swapped, {"x": margins["y"], "y": margins["x"]})
+    assert turned["text"] == "Go · low for every row"
+    assert (turned["x"], turned["y"]) == (None, "Go")
+
+    # Only Go × 1.9 has enough units: no "every column" from one cell.
+    thin = [
+        _c("Go", "1.8", 0.30, n=12),
+        _c("Go", "1.9", 0.22),
+        _c("TS", "1.8", 0.70),
+        _c("TS", "1.9", 0.66),
+    ]
+    assert answer(thin, margins)["text"] == "Weakest: Go × 1.9 · no group stands apart"
+
+
 def test_no_gap_names_the_weakest_cell():
     cells = [
         _c("X1", "Y1", 0.80),

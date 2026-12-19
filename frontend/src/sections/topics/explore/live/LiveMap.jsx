@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef } from "react";
 import PropTypes from "prop-types";
 import { Alert, Box, Button, Stack, Typography } from "@mui/material";
 import { useLiveRead } from "./liveApi";
+import { mapReadParams } from "./liveModel";
 import { MapView } from "../ConversationMap";
 import { semanticCloud } from "../conversationLayout";
 import { findTopics } from "../topicsSort";
@@ -53,15 +54,15 @@ export default function LiveMap({
   // The map's grouping: Group by's, or the map-only "What the AI did".
   const lens = grouping ?? scope.lens;
   const period = Math.min(14, Number(days));
-  const start = new Date(Date.parse(end) - period * 86400000).toISOString();
-  const read = useLiveRead("map", {
-    project_id,
+  const mapParams = mapReadParams({
+    projectId: project_id,
     lens,
-    start,
     end,
+    days,
     filters,
-    max_points: 6000,
   });
+  const { start } = mapParams;
+  const read = useLiveRead("map", mapParams);
   const payload = read.data,
     meta = payload?.meta;
   // The week's count and, under filters, how many match, for the hub's

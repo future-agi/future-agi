@@ -61,6 +61,12 @@ BUILTIN_LENS_IDS = ("want", "short", "feel")
 OTHER = "Other"
 LICENSE_CODE = "license"
 FAILED_CODE = "failed"
+MODEL_CODE = "model_unavailable"
+# Why a start failed, kept as the config's paused_reason (16 characters at
+# most) once Topics is off: the models refused this install, or anything
+# else.
+NO_MODEL = "no_model"
+TURN_ON_FAILED = "start_failed"
 ENABLE_ERROR = "TopicsEnableError"
 PREVIEW_ERROR = "TopicsPreviewError"
 WINDOW_DAYS = 30
@@ -581,7 +587,7 @@ def run_enable_discover(input: dict) -> dict:
     except InsightModelError as exc:
         if exc.code == LICENSE:
             raise _denied() from None
-        raise _failure("model_unavailable", retry=True) from None
+        raise _failure(MODEL_CODE, retry=True) from None
     readings = found.get("readings") or {}
     if not readings:
         # Opting in before the first conversation is valid. The next
@@ -1002,9 +1008,13 @@ def run_fail(input: dict) -> dict:
             config.status = TopicConfigStatus.OFF
             config.enabled = False
             config.backfill_progress = {}
-            config.save(
-                update_fields=["status", "enabled", "backfill_progress", "updated_at"]
-            )
+            fields = ["status", "enabled", "backfill_progress", "updated_at"]
+            # Why, for the setup page (a new start clears it).
+            if hasattr(config, "paused_reason"):
+                reason = str(input.get("reason") or "")
+                config.paused_reason = reason if reason == NO_MODEL else TURN_ON_FAILED
+                fields.append("paused_reason")
+            config.save(update_fields=fields)
     return {"status": config.status}
 
 
@@ -1100,6 +1110,37 @@ async def _in_thread(fn, *args) -> dict:
     return result
 
 
+def _model_setup_failed(exc: BaseException) -> bool:
+    """Whether ``exc`` (or what it was raised from) is the models refusing
+    this install outright (Future AGI's managed service with no Enterprise
+    license, a gateway that rejects the key): no retry can help, and the
+    person is told to turn Topics on with Basic reading."""
+    try:
+        from ee.agenthub.insights import llm
+    except ImportError:
+        return False
+    seen = 0
+    while exc is not None and seen < 5:
+        if isinstance(exc, llm.InsightModelSetupError):
+            return True
+        if llm.setup_error(exc, llm.model_for(llm.FAST)) is not None:
+            return True
+        exc = exc.__cause__ or exc.__context__
+        seen += 1
+    return False
+
+
+def fail_reason(exc: BaseException) -> str:
+    """Why a start failed, kept on the config when Topics is turned back off
+    (``paused_reason``) so the setup page can say so: the models refused
+    this install, or anything else."""
+    cause = getattr(exc, "cause", None)
+    details = getattr(cause, "details", None) or ()
+    if details and str(details[0]) == MODEL_CODE:
+        return NO_MODEL
+    return TURN_ON_FAILED
+
+
 async def _guarded(name: str, fn, *args, kind: str = ENABLE_ERROR) -> dict:
     try:
         return await _in_thread(fn, *args)
@@ -1107,6 +1148,8 @@ async def _guarded(name: str, fn, *args, kind: str = ENABLE_ERROR) -> dict:
         raise
     except Exception as exc:
         logger.exception("topics_enable_activity_failed", activity=name)
+        if _model_setup_failed(exc):
+            raise _failure(MODEL_CODE, kind=kind) from exc
         raise _failure(FAILED_CODE, retry=True, kind=kind) from exc
 
 
@@ -1240,10 +1283,10 @@ async def _sort(input: dict, lens: str | None) -> dict:
             retry_policy=STEP_RETRY,
         )
         return {"status": "live", "done": done}
-    except ActivityError:
+    except ActivityError as exc:
         await workflow.execute_activity(
             "topics_enable_fail",
-            step,
+            {**step, "reason": fail_reason(exc)},
             start_to_close_timeout=FAIL_TIMEOUT,
             retry_policy=STEP_RETRY,
         )

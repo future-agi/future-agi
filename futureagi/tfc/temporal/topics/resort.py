@@ -67,6 +67,9 @@ with workflow.unsafe.imports_passed_through():
 logger = structlog.get_logger(__name__)
 
 WINDOW_DAYS = 30
+# A re-sort moves the sessions of suggestions merged in the last day (the
+# nightly refit, of the last 90).
+MERGED_DAYS = 1
 MAX_FACTS = 20000
 BATCH = 500
 MAX_PASSES = 3
@@ -527,6 +530,7 @@ def _one_pass(
     ]
     try:
         moved = returned + _claim_subs(project, lens, by_sub, window, version, now)
+        moved += _claim_members(store, project, lens, tracked, window, version, now)
         return moved + _assign_pass(
             store,
             assign,
@@ -626,6 +630,53 @@ def _claim_subs(project, lens: str, by_sub: dict, window, version: int, now) -> 
                 topic_id=part_id, taxonomy_version=version, updated_at=now
             )
     return moved
+
+
+def _claim_members(store, project, lens: str, sorting, window, version, now) -> int:
+    """A suggestion added as a topic takes every session it was found in
+    (the units the nightly run grouped into it, marked on their reading by
+    ``store.mark_suggestion``) that is still in Other, with or without a
+    vector: the island the map drew for it. Under the topic's lock, re-read,
+    so an undo that lands meanwhile is never overwritten. A person's own
+    placements stay. Returns how many moved."""
+    from django.db import transaction
+
+    from tracer.models.topics import Topic
+
+    moved = 0
+    for topic in sorting:
+        review_id = _ref(topic).get("review_id")
+        if not review_id:
+            continue
+        with transaction.atomic():
+            locked = (
+                Topic.no_workspace_objects.select_for_update()
+                .filter(id=topic.id)
+                .first()
+            )
+            if locked is None or _excluded(locked):
+                continue
+            rows = store.suggestion_units(project, lens, review_id, window=window)
+            moved += rows.update(
+                topic_id=topic.id,
+                distance=None,
+                assigned_by="centroid",
+                taxonomy_version=version,
+                updated_at=now,
+            )
+    return moved
+
+
+def _absorb_merged(project, lens: str, config, now) -> int:
+    """The sessions of suggestions merged into a topic lately go into it now
+    (``refit.absorb_merged``), not only at the nightly refit: a merge starts
+    a re-sort that asks for no topic."""
+    try:
+        from ee.agenthub.topics import refit
+    except ImportError:
+        return 0
+    model = getattr(config, "embed_model", "") or ""
+    return int(refit.absorb_merged(project, lens, now, model, days=MERGED_DAYS) or 0)
 
 
 @dataclass
@@ -1010,7 +1061,8 @@ def run_resort(project_id, lens: str, *, topic_ids, edit_id=None, now=None) -> d
         return {"moved": 0}
     assign, embed = _ee_modules()
     requested = {str(topic_id) for topic_id in topic_ids or []}
-    moved = passes = 0
+    moved = _absorb_merged(project, lens, config, now or _now())
+    passes = 0
     while passes < MAX_PASSES:
         passes += 1
         version = _current_version(project, lens)

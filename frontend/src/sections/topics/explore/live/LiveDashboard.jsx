@@ -86,6 +86,9 @@ import {
   overviewCall,
   crossesLenses,
   withSimulations,
+  currentWindow,
+  openingWindow,
+  rememberWindow,
 } from "./liveModel";
 import ReviewDrawer from "./customize/ReviewDrawer";
 import LiveTiles from "./LiveTiles";
@@ -153,24 +156,6 @@ const compactCount = (n) => {
   const lead = size / 1000 ** Math.floor(Math.log10(size) / 3);
   return COMPACT[lead >= 100 ? 0 : 1].format(n).toLowerCase();
 };
-
-// The page's reads ask for windows that end on the next whole hour, so every
-// read of a scope within the hour, by anyone, is one the server keeps a copy
-// of (it reads again when new sessions are sorted or the topics change). A
-// manual refresh reads to the moment.
-const HOUR_MS = 3600000;
-// A window read in the last two minutes (the cache keeps a read that long)
-// is read again when the page opens, so a return shows the cached topics at
-// once instead of waiting for a window no cache holds.
-const KEEP_WINDOW_MS = 120000;
-const lastWindow = new Map();
-const currentWindow = () => Math.ceil(Date.now() / HOUR_MS) * HOUR_MS;
-function openingWindow(projectId) {
-  const kept = lastWindow.get(projectId);
-  return Number.isFinite(kept) && Date.now() - kept < KEEP_WINDOW_MS
-    ? kept
-    : currentWindow();
-}
 
 // A read's parameters apart from where its window ends. The window's length
 // stays in, so one period never stands in for another.
@@ -750,7 +735,7 @@ function ReadyDashboard({
   const stampRef = useRef(stamp);
   useEffect(() => {
     stampRef.current = stamp;
-    lastWindow.set(projectId, stamp);
+    rememberWindow(projectId, stamp);
   }, [projectId, stamp]);
   const client = useQueryClient();
   const section = useRef(null);
@@ -916,8 +901,10 @@ function ReadyDashboard({
   );
   const showHero = view === "bars" && !split && !topicQuery(query) && !editing;
   // Basic error counts already rank the attention cards from the overview,
-  // so the change read stays off there.
-  const changesOff = basic && measure === "error_share";
+  // so the change read stays off there; while the first 30 days are still
+  // sorting there is nothing to compare yet (the read answers 409).
+  const changesOff =
+    (basic && measure === "error_share") || config.status === "backfilling";
   // Read beside the overview, not after it: the cards join its rows by id.
   const changes = useLiveRead(
     "changes",

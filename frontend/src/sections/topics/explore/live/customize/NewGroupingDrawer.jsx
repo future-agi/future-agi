@@ -149,10 +149,13 @@ export default function NewGroupingDrawer({
   onClose,
 }) {
   const units = unitWords(config);
-  const [pick, setPick] = useState(null);
+  // The first pick is chosen when the drawer opens; its preview runs only
+  // once asked for (a preview reads a sample).
+  const first = GROUPING_PICKS[0];
+  const [pick, setPick] = useState(first.id);
   const [own, setOwn] = useState(false);
-  const [question, setQuestion] = useState("");
-  const [name, setName] = useState("");
+  const [question, setQuestion] = useState(first.question);
+  const [name, setName] = useState(first.name);
   const [mode, setMode] = useState("auto");
   const [chips, setChips] = useState([]);
   const [previewId, setPreviewId] = useState(null);
@@ -272,9 +275,10 @@ export default function NewGroupingDrawer({
       </Stack>
     );
   else if (!previewId)
+    // The heading's Preview is the next step: a preview reads a sample.
     shown = (
       <Typography variant="s1" color="text.secondary">
-        Preview the groups on a sample before you create it.
+        {`Preview to see the groups on a sample of ${PREVIEW_SAMPLE} ${units.many} before you create it.`}
       </Typography>
     );
   else
@@ -408,6 +412,15 @@ export default function NewGroupingDrawer({
                   width={14}
                 />
                 <span>{item.name}</span>
+                {item.meta && (
+                  <Typography
+                    component="span"
+                    variant="s3"
+                    color="text.secondary"
+                  >
+                    {`· ${item.meta}`}
+                  </Typography>
+                )}
               </ButtonBase>
             ))}
           </Box>
@@ -421,6 +434,9 @@ export default function NewGroupingDrawer({
                 autoFocus
                 onChange={(event) => {
                   setQuestion(event.target.value);
+                  // A pick's name goes with its question: your own is
+                  // named after what you type, unless you name it.
+                  if (pick) setName("");
                   setPick(null);
                 }}
                 onKeyDown={(event) => {

@@ -334,6 +334,21 @@ describe("Yes/No: the problem answer as a topic", () => {
     );
   });
 
+  // ask.js:657: a topic's question names its Yes and No conversations.
+  it("names it with the topic's own name for that answer", () => {
+    renderItem({
+      task: {
+        ...YES_NO,
+        topic: { id: "t1", name: "Refund status", lens: "want" },
+        trackNames: ["said done while pending", "status reported correctly"],
+      },
+    });
+    expect(topItem("Track as topic")).toHaveAttribute(
+      "title",
+      "Adds the “No” sessions (the problem answer) as “Refund status: status reported correctly” in Where AI falls short.",
+    );
+  });
+
   it("uses the project's own unit words", async () => {
     state.config = { ...CONFIG, unit_label: { one: "call", many: "calls" } };
     renderItem();

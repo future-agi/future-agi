@@ -12,6 +12,7 @@ const h = vi.hoisted(() => ({
   enable: vi.fn(),
   preview: { data: undefined },
   snack: vi.fn(),
+  environments: { data: [] },
 }));
 
 vi.mock("src/components/iconify", () => ({ default: () => null }));
@@ -22,6 +23,7 @@ vi.mock("../../../api/configApi", async (importOriginal) => ({
   useSetupPreview: () => h.preview,
   useSaveTopicsConfig: () => ({ mutateAsync: h.save, isPending: false }),
   useEnableTopics: () => ({ mutateAsync: h.enable, isPending: false }),
+  useProjectEnvironments: () => h.environments,
 }));
 
 import SetupTopics from "../SetupTopics";
@@ -80,6 +82,7 @@ function setup(canWrite = true, config = CONFIG) {
 beforeEach(() => {
   vi.clearAllMocks();
   h.preview = { data: PREVIEW };
+  h.environments = { data: [] };
   h.start.mockResolvedValue({ preview_id: "pv1" });
   h.save.mockImplementation(async (body) => body);
   h.enable.mockResolvedValue({ status: "backfilling" });
@@ -136,6 +139,35 @@ describe("Setting Topics up", () => {
     });
   });
 
+  // setup.js step 1: Change offers Read and an Environment menu.
+  it("picks what to read from a menu of the project's environments", async () => {
+    h.environments = {
+      data: [
+        { value: "production", count: 900 },
+        { value: "staging", count: 40 },
+      ],
+    };
+    setup();
+    await waitFor(() => expect(h.start).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole("button", { name: "Set up Topics" }));
+    fireEvent.click(screen.getByRole("button", { name: "Change" }));
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: /^Environment/ }));
+    expect(
+      screen.getByRole("option", { name: "All environments" }),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("option", { name: "production" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Next: preview topics" }),
+    );
+    await waitFor(() =>
+      expect(h.save).toHaveBeenCalledWith({
+        project_id: "p1",
+        unit: "sessions",
+        environment: "production",
+      }),
+    );
+  });
+
   it("keeps the reading a project had when it is turned on again", async () => {
     render(
       <MemoryRouter>
@@ -165,6 +197,33 @@ describe("Setting Topics up", () => {
     expect(h.save).toHaveBeenCalledWith({
       project_id: "p1",
       reading_mode: "model",
+    });
+  });
+
+  // A Turn on the managed models refused went back off: the page says why
+  // and turns it on with Basic reading.
+  it("says why the last Turn on went back off, and offers Basic", async () => {
+    setup(true, {
+      ...CONFIG,
+      status: "off",
+      reading_mode: "model",
+      paused_reason: "no_model",
+    });
+    await waitFor(() => expect(h.start).toHaveBeenCalled());
+    expect(
+      screen.getByText(/AI-assisted reading needs Future AGI's managed models/),
+    ).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Turn on with Basic" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Next: preview topics" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Next: turn on" }));
+    expect(screen.getByRole("radio", { name: "Basic" })).toBeChecked();
+    fireEvent.click(screen.getByRole("button", { name: "Turn on" }));
+    await waitFor(() => expect(h.enable).toHaveBeenCalled());
+    expect(h.save).toHaveBeenCalledWith({
+      project_id: "p1",
+      reading_mode: "basic",
     });
   });
 

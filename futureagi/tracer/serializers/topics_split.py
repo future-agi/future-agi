@@ -162,6 +162,8 @@ class TopicSplitSuggestionSerializer(serializers.Serializer):
     topic_id = serializers.CharField(allow_null=True)
     why = serializers.CharField(allow_blank=True)
     top = serializers.BooleanField()
+    # How many values the property holds among the scope's newest units.
+    distinct = serializers.IntegerField(required=False, allow_null=True)
 
 
 class TopicSplitSuggestResultSerializer(serializers.Serializer):

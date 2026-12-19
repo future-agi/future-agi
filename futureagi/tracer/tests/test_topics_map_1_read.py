@@ -1133,3 +1133,37 @@ def test_smaller_reads_and_topic_pages_draw_from_one_build(live_project, no_map_
     expected = [{"id": str(sub.id), "name": "Refund late", "sessions": 5}]
     assert refund_of(page)["subtopics"] == expected
     assert "subtopics" not in refund_of(full)
+
+
+@pytest.mark.django_db
+def test_a_topic_pages_failing_part_is_counted_as_its_breakdown_counts_it(
+    live_project,
+):
+    """The dots' weights only estimate a failing part. On a topic page, a
+    part named after a topic of the paired grouping carries the week's units
+    in both topics, as the page's Breakdown counts that pair; a part named
+    after an attribute keeps its estimate."""
+    from tracer.tests._topics import topic
+
+    refunds = topic(live_project, "Refund status")
+    failed = topic(live_project, "Said done but the tool failed", lens="short")
+    made = group(live_project, "want", refunds, 12, prefix="r")
+    for f in made[:7]:
+        assign(live_project, "short", f, failed)
+    # In the failing topic, but not this week: not counted.
+    old = fact(live_project, "r-old", NOW - timedelta(days=9))
+    assign(live_project, "want", old, refunds)
+    assign(live_project, "short", old, failed)
+    link = {"source": "link", "key": "short", "v": str(failed.id)}
+    attr = {"source": "attr", "key": "model", "v": "x"}
+    focus = {
+        "id": str(refunds.id),
+        "lobes": [
+            {"id": "l1", "size": 9, "rule": link},
+            {"id": "l2", "size": 4, "rule": attr},
+        ],
+    }
+
+    map_read._counted_parts(live_project, "want", focus, str(refunds.id), WINDOW)
+
+    assert [lobe["size"] for lobe in focus["lobes"]] == [7, 4]

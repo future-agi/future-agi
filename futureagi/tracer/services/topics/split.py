@@ -34,6 +34,8 @@ import structlog
 from django.core.exceptions import ValidationError
 from django.utils import timezone
 
+from tracer.services.topics import pg_memory
+
 logger = structlog.get_logger(__name__)
 
 # ── Frozen constants (CONTRACT §2.2.5) ──────────────────────────────────────
@@ -83,6 +85,11 @@ SYSTEM_LABELS = {
     "environment": "Environment",
     "user_id": "User",
     "tool_name": "Tool",
+}
+# Words a key spells in lower case that read as initialisms.
+ACRONYMS = {
+    word: word.upper()
+    for word in ("ide", "id", "url", "api", "sdk", "llm", "ui", "os", "ip", "sku")
 }
 # The key a property is stored under in facts.attrs.
 READ_ALIASES = {
@@ -605,7 +612,12 @@ def property_label(key: str) -> str:
         return SYSTEM_LABELS[key]
     last = str(key).split(".")[-1].replace("_", " ")
     text = re.sub(r"\s+", " ", last).strip()
-    return text[:1].upper() + text[1:] if text else str(key)
+    if not text:
+        return str(key)
+    # Known initialisms keep their capitals ("IDE", "Repo URL").
+    words = [ACRONYMS.get(word.casefold(), word) for word in text.split(" ")]
+    text = " ".join(words)
+    return text[:1].upper() + text[1:]
 
 
 def _text(value) -> str | None:
@@ -1874,6 +1886,7 @@ def _rank(units, measure: _Measure, value_of, names: dict, exclude: set) -> list
             u["raw"] = _norm((u.get("attrs") or {}).get(key))
         entry = _score(key, kind, value_type, units, measure, value_of)
         if entry is not None:
+            entry["distinct"] = len({u["raw"] for u in units if u["raw"] is not None})
             scored.append(entry)
     return _suggestions(scored, measure, names)
 
@@ -1904,6 +1917,7 @@ def _suggestions(scored: list[dict], measure: _Measure, names: dict) -> list[dic
                 "topic_id": str(topic_id),
                 "why": f"{_group_text(name, value)} is {points}{unit_word}{direction} on {topic_name}",
                 "top": index == 0,
+                "distinct": entry.get("distinct"),
             }
         )
     return items
@@ -2064,11 +2078,14 @@ def _suggest_live(
         topic_ids_seen |= {u["topic_id"] for u in units}
         entry = _score(key, kind, value_type, units, measure, value_of)
         if entry is not None:
+            # How many values it holds among the newest units ("4 values").
+            entry["distinct"] = int(distinct[key])
             scored.append(entry)
     names = _topic_names(project, None, topic_ids_seen)
     return _suggestions(scored, measure, names)
 
 
+@pg_memory.parallel_fallback()
 def suggest(
     project,
     *,
@@ -2125,6 +2142,7 @@ def _blocked(reason: str, message: str, suggestions=None) -> dict:
     }
 
 
+@pg_memory.parallel_fallback()
 def split(
     project,
     *,

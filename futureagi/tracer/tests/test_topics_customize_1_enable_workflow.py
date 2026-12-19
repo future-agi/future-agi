@@ -502,6 +502,41 @@ def test_a_failed_start_turns_topics_off(observe_project, config):
     assert config.backfill_progress == {}
 
 
+def test_a_failed_start_keeps_why_for_the_setup_page(observe_project, config):
+    """AI-assisted reading the managed models refuse (no Enterprise
+    license) fails for good, and Topics goes back off saying so; any other
+    failure says it could not start. A new start clears it."""
+    from temporalio.exceptions import ApplicationError
+
+    from ee.licensing.activation_client import ManagedServiceError
+
+    refused = ManagedServiceError("NO_ENTERPRISE_LICENSE", "needs a license")
+    try:
+        try:
+            raise refused
+        except ManagedServiceError as exc:
+            raise RuntimeError("summarising failed") from exc
+    except RuntimeError as wrapped:
+        assert enable._model_setup_failed(wrapped)
+    assert not enable._model_setup_failed(RuntimeError("timeout"))
+
+    def failed_with(code):
+        return SimpleNamespace(cause=ApplicationError(code, code))
+
+    assert enable.fail_reason(failed_with(enable.MODEL_CODE)) == "no_model"
+    assert enable.fail_reason(failed_with("failed")) == "start_failed"
+    assert enable.fail_reason(SimpleNamespace(cause=None)) == "start_failed"
+
+    project_id = str(observe_project.id)
+    enable.run_fail({"project_id": project_id, "lens": None, "reason": "no_model"})
+    config.refresh_from_db()
+    assert config.status == TopicConfigStatus.OFF
+    assert config.paused_reason == "no_model"
+    enable.run_fail({"project_id": project_id, "lens": None, "reason": "odd"})
+    config.refresh_from_db()
+    assert config.paused_reason == "start_failed"
+
+
 def test_a_failed_lens_is_marked_and_kept(observe_project, config):
     enable.run_fail({"project_id": str(observe_project.id), "lens": "plan"})
 

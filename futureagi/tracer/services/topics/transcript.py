@@ -57,6 +57,9 @@ _RETURNED = re.compile(r"^\s*-> ?(.*)$")
 _OMITTED = re.compile(r"^\[… (\d+) (?:turns|steps) omitted …\]$")
 _EARLIER = re.compile(r"^\[(\d+) earlier sessions not shown\]$")
 _ERROR = re.compile(r"(?:^|\s)-> ?ERROR(?:\s|$)")
+# The words a tool reply says the step did not happen with, as the topic
+# page reads them (topicPageModel.brokeReason).
+_TOOL_SAID_NO = re.compile(r"error|pending|declined|timeout|undefined|failed", re.I)
 
 # Chip order: the system dimensions people split by first, then the rest by
 # key. user_id is shown elsewhere, never as a chip.
@@ -282,6 +285,20 @@ def ask_and_reply(turns: list[dict]) -> tuple[str, str, int | None]:
         return ask, broke["text"], broke.get("turn")
     agents = [m for m in turns if m["role"] == "agent"]
     return ask, (agents[-1]["text"] if agents else ""), None
+
+
+def tool_failed(turns: list[dict]) -> bool:
+    """Whether a tool reply in the conversation says the step did not
+    happen (an error, or a pending, declined or failed result). An example
+    card then gives the reason the transcript gives for where it broke."""
+    return any(
+        m["role"] == "tool"
+        and (
+            (m.get("tool") or {}).get("status") == "error"
+            or _TOOL_SAID_NO.search(m.get("text") or "") is not None
+        )
+        for m in turns
+    )
 
 
 def load_turns(project_id, unit: str, unit_ids) -> dict[str, dict]:

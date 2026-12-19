@@ -358,23 +358,16 @@ def test_a_read_short_of_shared_memory_is_known_from_other_failures():
     assert not analytics.short_of_memory(None)
 
 
-def test_a_part_short_of_shared_memory_is_read_once_more(monkeypatch):
-    """A page part or a project's topics that met the database short of
-    shared memory are read once more; any other failure empties them at
-    once, and a second shortage too."""
+def test_a_part_that_still_fails_is_left_out_at_once():
+    """A query short of shared memory is read again where it failed, with
+    parallel workers off (``pg_memory``, test_topics_pg_memory.py). A page
+    part or a project's topics that still fail are left out at once, with
+    no second read after a pause."""
     from tracer.services.topics import org_overview, topic_detail
 
-    monkeypatch.setattr(topic_detail, "RETRY_PAUSE_S", 0)
-    monkeypatch.setattr(org_overview, "RETRY_PAUSE_S", 0)
     calls: list = []
 
-    def once_short():
-        calls.append(1)
-        if len(calls) == 1:
-            raise _short_of_shared_memory()
-        return "read"
-
-    def always_short():
+    def short():
         calls.append(1)
         raise _short_of_shared_memory()
 
@@ -382,20 +375,16 @@ def test_a_part_short_of_shared_memory_is_read_once_more(monkeypatch):
         calls.append(1)
         raise ValueError("bad")
 
-    assert topic_detail._safe("part", "empty", once_short) == "read"
-    assert len(calls) == 2
-    for fn in (always_short, broken):
+    for fn in (short, broken):
         calls.clear()
         assert topic_detail._safe("part", "empty", fn) == "empty"
-        assert len(calls) == (2 if fn is always_short else 1)
+        assert len(calls) == 1
 
     project = types.SimpleNamespace(id="p1")
-    calls.clear()
-    assert org_overview._guarded(project, once_short)() == "read"
-    assert len(calls) == 2
-    calls.clear()
-    assert org_overview._guarded(project, broken)() is org_overview._UNREAD
-    assert len(calls) == 1
+    for fn in (short, broken):
+        calls.clear()
+        assert org_overview._guarded(project, fn)() is org_overview._UNREAD
+        assert len(calls) == 1
 
 
 def test_the_process_reader_limit_comes_from_settings(settings, monkeypatch):

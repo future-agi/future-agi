@@ -44,13 +44,19 @@ export function attributePicks(result) {
         !fixed.has(String(s.label).toLowerCase()),
     )
     .slice(0, 2)
-    .map((s) => ({
-      id: `attr:${s.key}`,
-      name: s.label,
-      question: `Which ${s.label} is it?`,
-      icon: "solar:tag-linear",
-      tip: `Suggested by your attribute “${s.label}”`,
-    }));
+    .map((s) => {
+      const values = Number.isFinite(s.distinct)
+        ? `${s.distinct} ${s.distinct === 1 ? "value" : "values"}`
+        : null;
+      return {
+        id: `attr:${s.key}`,
+        name: s.label,
+        question: `Which ${s.label} is it?`,
+        icon: "solar:tag-linear",
+        meta: values,
+        tip: `From your attribute “${s.label}”${values ? ` · ${values}` : ""}`,
+      };
+    });
 }
 // The sample a grouping preview reads (the server's SETUP_SAMPLE_SIZE).
 export const PREVIEW_SAMPLE = 500;

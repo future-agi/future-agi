@@ -1,12 +1,14 @@
 import React from "react";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { MemoryRouter } from "react-router-dom";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import axios from "src/utils/axios";
 import { palette } from "src/theme/palette";
 import { typography } from "src/theme/typography";
 import TopicExploreFold from "../TopicExploreFold";
+import { pairAxes } from "../topicPageModel";
 
 const h = vi.hoisted(() => ({ views: vi.fn(), post: null }));
 vi.mock("src/components/iconify", () => ({ default: () => null }));
@@ -68,16 +70,18 @@ function mount(props = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: 0 } } });
   render(
     <QueryClientProvider client={client}>
-      <ThemeProvider theme={theme}>
-        <TopicExploreFold
-          scope={scope}
-          topicId={TID}
-          measure={{ id: "resolution_rate", unit: "pct" }}
-          axes={axes}
-          onOpenTopic={vi.fn()}
-          {...props}
-        />
-      </ThemeProvider>
+      <MemoryRouter>
+        <ThemeProvider theme={theme}>
+          <TopicExploreFold
+            scope={scope}
+            topicId={TID}
+            measure={{ id: "resolution_rate", unit: "pct" }}
+            axes={axes}
+            onOpenTopic={vi.fn()}
+            {...props}
+          />
+        </ThemeProvider>
+      </MemoryRouter>
     </QueryClientProvider>,
   );
 }
@@ -139,6 +143,29 @@ describe("Explore this topic", () => {
       x: { key: "agent_version" },
       y: { key: "language" },
     });
+  });
+
+  // explore.js:393-394: each view can be added to a dashboard.
+  it("offers Add to dashboard on each view", async () => {
+    mount({ focus: "explore" });
+    expect(
+      await screen.findAllByRole("button", { name: "Add to dashboard" }),
+    ).toHaveLength(2);
+  });
+
+  it("fills the grid's second attribute from Split by's suggestions", () => {
+    const language = { key: "language", type: "attribute", label: "Language" };
+    const suggested = [
+      { key: "prompt_version", type: "system", label: "Prompt version" },
+      { key: "language", type: "attribute", label: "Language" },
+      { key: "country", type: "attribute", label: "Country" },
+    ];
+    expect(pairAxes([language], suggested).map((a) => a.key)).toEqual([
+      "language",
+      "prompt_version",
+    ]);
+    expect(pairAxes([], undefined)).toEqual([]);
+    expect(pairAxes(axes, suggested)).toEqual(axes);
   });
 
   it("opens at the evals view when sent from Evals vs users", async () => {

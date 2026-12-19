@@ -82,13 +82,16 @@ import TopicTranscript from "./TopicTranscript";
 import WhyItHappens from "./WhyItHappens";
 import TopicExploreFold from "./TopicExploreFold";
 import TopicAlertView from "./TopicAlertView";
-import { chartPeriod, lineWord, silentTip, storyOrder } from "./topicPageModel";
-import { runTopicEdit, undoTopicChange } from "./topicEdits";
+import TopicTrackDrawer from "./TopicTrackDrawer";
 import {
-  REPORT_HANDOVER,
-  checkQuestion,
-  liveReportSeed,
-} from "../topicHandoffs";
+  askCheck,
+  chartPeriod,
+  lineWord,
+  silentTip,
+  storyOrder,
+} from "./topicPageModel";
+import { runTopicEdit, undoTopicChange } from "./topicEdits";
+import { REPORT_HANDOVER, liveReportSeed } from "../topicHandoffs";
 
 const row = {
   direction: "row",
@@ -599,6 +602,7 @@ function ScopedTopic({
     ...range,
     measure,
     compare,
+    lens,
   });
   const data = query.data;
   const topic = data?.topic;
@@ -670,6 +674,8 @@ function ScopedTopic({
   const [moved, setMoved] = useState({});
   // The read-only alert view the Alert on chip opens.
   const [alertView, setAlertView] = useState(false);
+  // The Track drawer Alert me and Edit alert open.
+  const [tracking, setTracking] = useState(false);
   const backParams = new URLSearchParams({ lens, measure, compare });
   if (cohort) backParams.set("cohort", cohort);
   const days = (Date.parse(range.end) - Date.parse(range.start)) / DAY;
@@ -912,17 +918,16 @@ function ScopedTopic({
     href: path(topic.id),
     from: `From topic: ${topic.name}`,
   };
-  // Written from the topic's reported cause when Topics found one, as the
-  // topic's other hand-offs write it; else whether its requests resolved.
-  const cause = cohort ? "" : String(topic.root_cause?.text || "").trim();
-  const askQuestions = [
-    {
-      answerType: "yes_no",
-      question: cause
-        ? checkQuestion({ name: topic.name, insight: { root_cause: cause } })
-        : `Was the request for “${topic.name}” resolved?`,
-    },
-  ];
+  // The yes/no question Topics wrote with the topic's root cause, else the
+  // design's question for its grouping; with the names Track as topic gives
+  // its Yes and No conversations.
+  const check = askCheck({
+    name: topic.name,
+    lens,
+    rootCause: cohort ? null : topic.root_cause,
+    one: data.unit_label?.one || "session",
+  });
+  const askQuestions = [{ answerType: "yes_no", question: check.question }];
   // Starts an explanation of a move that fits a change by timing (the
   // lookup's `create` body) and opens it, leading back to this topic.
   const startWhy = async (body) => {
@@ -972,9 +977,7 @@ function ScopedTopic({
     if (whyHref) return () => navigate(whyHref, { state: whyState });
     return null;
   };
-  const writtenFrom = cause ? "root_cause" : "resolution";
-  // The answer you want less of: the cause showing, or not resolving.
-  const problem = cause ? "Yes" : "No";
+  const { writtenFrom, problem } = check;
   const handoff = async (ask, question = null) => {
     if (busy) return;
     setError(null);
@@ -1006,6 +1009,8 @@ function ScopedTopic({
             questions: askQuestions,
             writtenFrom,
             problem,
+            // What Track as topic calls the Yes and the No conversations.
+            trackNames: check.trackNames,
           },
           { target: "hub" },
         ),
@@ -1106,7 +1111,7 @@ function ScopedTopic({
         });
       case "hide":
         return edit(body, {
-          message: `Hid "${topic.name}". Its ${units} still count in the totals.`,
+          message: `Hid "${topic.name}". Its ${units} still count in the totals. Find it again under Edit topics.`,
           onDone: () => navigate(back),
           onUndone: () => navigate(path(topicId)),
         });
@@ -1133,12 +1138,11 @@ function ScopedTopic({
         onUndone: () => navigate(path(topicId)),
       },
     );
-  // Alert me / Edit alert, and the Alert on chip, open the one alert editor
-  // in Close the loop.
+  // Alert me and Edit alert open the Track drawer (topic.js:661-714); Close
+  // the loop keeps its own Watch after release step.
   const openAlert = () => {
-    const next = new URLSearchParams(params);
-    next.set("action", "watch");
-    setParams(next, { replace: true });
+    setAlertView(false);
+    setTracking(true);
   };
   const alertable = canRun && !cohort && topic.sessions > 0;
   // Moving a conversation out keeps the cards in place (their read is left
@@ -1261,6 +1265,24 @@ function ScopedTopic({
           }))
       : [];
   const marker = releaseMarker(data.markers, dailyResolution, openRelease);
+  // What the Track drawer watches: the page's rate with its 14 days and
+  // goal; on a measure that is not a rate, the topic's resolution rate.
+  const resolvedShare =
+    topic.sessions > 0 && Number.isFinite(topic.outcomes?.resolved)
+      ? topic.outcomes.resolved / topic.sessions
+      : undefined;
+  const trackOn =
+    unit === "pct"
+      ? {
+          measure,
+          measureLabel: value?.label || "Resolution rate",
+          higherIsBetter: value?.higher_is_better !== false,
+          now: value?.value,
+          goal: Number.isFinite(goal) ? goal : undefined,
+          series: dailyResolution,
+          marker,
+        }
+      : { measure: "resolution_rate", now: resolvedShare };
   // An alert on this measure draws its line: "Alert below 85%".
   const alertLine =
     alertOn(data.alert) &&
@@ -1751,11 +1773,19 @@ function ScopedTopic({
           measureLabel={value?.label}
           now={value?.unit === "pct" ? value?.value : undefined}
           units={units}
-          onEdit={() => {
-            setAlertView(false);
-            openAlert();
-          }}
+          onEdit={openAlert}
           onClose={() => setAlertView(false)}
+        />
+      )}
+      {tracking && (
+        <TopicTrackDrawer
+          projectId={projectId}
+          topic={topic}
+          lens={lens}
+          {...trackOn}
+          units={units}
+          onView={() => setAlertView(true)}
+          onClose={() => setTracking(false)}
         />
       )}
     </Stack>

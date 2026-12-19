@@ -475,6 +475,7 @@ function PickFrame({ tab, topics }) {
             range={range}
             kinds={kinds}
             filtered={filters.length > 0}
+            filters={filters}
             chips={chips}
           />
         )}

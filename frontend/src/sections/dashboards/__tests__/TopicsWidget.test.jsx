@@ -1,0 +1,102 @@
+import React from "react";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { MemoryRouter, useLocation } from "react-router-dom";
+import { ThemeProvider, createTheme } from "@mui/material/styles";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { palette } from "src/theme/palette";
+
+const h = vi.hoisted(() => ({ org: vi.fn(), live: vi.fn() }));
+vi.mock("src/sections/topics/explore/live/customize/customizeApi", () => ({
+  useOrgOverview: (...args) => h.org(...args),
+}));
+vi.mock("src/sections/topics/explore/live/liveApi", () => ({
+  useLiveRead: (...args) => h.live(...args),
+}));
+
+import TopicsWidget from "../TopicsWidget";
+
+// A Topics view on a dashboard draws with the Topics read itself.
+
+const theme = createTheme({ palette: palette("light") });
+
+function Where() {
+  return <output data-testid="where">{useLocation().pathname}</output>;
+}
+
+function show(queryConfig) {
+  render(
+    <MemoryRouter>
+      <ThemeProvider theme={theme}>
+        <TopicsWidget widget={{ id: "w1", query_config: queryConfig }} />
+        <Where />
+      </ThemeProvider>
+    </MemoryRouter>,
+  );
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  h.live.mockReturnValue({ data: undefined, isLoading: false });
+});
+
+describe("a Topics widget", () => {
+  it("draws All projects from its read, with the filters it was added with", () => {
+    h.org.mockReturnValue({
+      isLoading: false,
+      data: {
+        projects: [
+          {
+            project_id: "p1",
+            name: "support-agent",
+            sessions: 183123,
+            previous_sessions: 171557,
+            measure: { value: 0.71, delta: -0.05 },
+            worth_a_look: { text: "Refund status dropped after v2.4" },
+          },
+        ],
+      },
+    });
+    const filters = [{ column_id: "model" }];
+    show({ source: "topics", view: "org_overview", params: { filters } });
+
+    expect(h.org.mock.calls[0][3]).toEqual(filters);
+    expect(screen.getByText("support-agent")).toBeInTheDocument();
+    expect(screen.getByText("+7% vs last week")).toBeInTheDocument();
+    expect(screen.getByText("71%")).toBeInTheDocument();
+    expect(screen.getByText("▼ 5 pts")).toBeInTheDocument();
+    expect(
+      screen.getByText("Refund status dropped after v2.4"),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText("support-agent"));
+    expect(screen.getByTestId("where").textContent).toBe(
+      "/dashboard/insights/p1/topics",
+    );
+  });
+
+  it("says so when no project has Topics on", () => {
+    h.org.mockReturnValue({ isLoading: false, data: { projects: [] } });
+    show({ source: "topics", view: "org_overview", params: {} });
+    expect(screen.getByText("No projects with Topics on")).toBeInTheDocument();
+  });
+
+  it("draws a project's Explore view as its answer", () => {
+    h.live.mockReturnValue({
+      isLoading: false,
+      data: { answer: { text: "Refund status fell 31 points" } },
+    });
+    show({
+      source: "topics",
+      view: "explore:moved",
+      project_id: "p1",
+      params: {},
+    });
+    const [kind, params, enabled] = h.live.mock.calls[0];
+    expect(kind).toBe("explore");
+    expect(params).toMatchObject({ project_id: "p1", view: "moved" });
+    expect(enabled).toBe(true);
+    expect(
+      screen.getByText("Refund status fell 31 points"),
+    ).toBeInTheDocument();
+  });
+});

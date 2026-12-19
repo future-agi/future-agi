@@ -621,7 +621,7 @@ export default function AskPage() {
   const askFromComposer = (args) =>
     launchRun({
       ...args,
-      origin: originFromSeed(handedOff),
+      origin: originFromSeed(handedOff, args.questions),
       onNeedsConfirm: (held) =>
         setComposerConfirm({ args, rows: held.rows, credits: held.credits }),
     });
