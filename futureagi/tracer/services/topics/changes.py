@@ -606,8 +606,9 @@ def _read_ahead(
         str(t)
         for t in analytics._open_topics(project, lens).values_list("id", flat=True)
     ]
-    calls = [
-        lambda: analytics.window_totals(
+
+    def totals() -> dict:
+        return analytics.window_totals(
             project,
             lens,
             unit,
@@ -615,7 +616,10 @@ def _read_ahead(
             None,
             analytics.resolved_measure(project, measure_id, window),
             stamp=stamp,
-        ),
+        )
+
+    calls = [
+        totals,
         lambda: analytics.topic_rows(
             project,
             lens,
@@ -624,7 +628,12 @@ def _read_ahead(
             measure_id=measure_id,
             unit_ids=None,
             filters=[],
-            _context={"config": config, "stamp": stamp},
+            # The units in the window from the totals' copy, read beside.
+            _context={
+                "config": config,
+                "stamp": stamp,
+                "matched_of": lambda: totals()["matched"],
+            },
         ),
         lambda: analytics.daily(
             project,

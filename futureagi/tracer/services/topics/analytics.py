@@ -1180,6 +1180,11 @@ def topic_rows(
     prev = read_prev()
 
     matched = (_context or {}).get("matched")
+    matched_of = (_context or {}).get("matched_of")
+    if matched is None and matched_of is not None:
+        # The caller's window totals (``window_totals``), read beside these
+        # rows into a copy: the same count of the window's units.
+        matched = matched_of()
     if matched is None:
         matched = _matched_total(project, config, window, unit_ids)
     lens_rates = project_rates(now)
