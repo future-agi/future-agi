@@ -90,9 +90,7 @@ def collect(project, start, end, run) -> tuple[str, list[dict]]:
         rows = list(
             markers.filter(at__gte=start, at__lt=end)
             .order_by("at", "id")
-            .values("id", "name", "at", "metadata", "source")[
-                : lanes.MAX_NEW_KEYS + 1
-            ]
+            .values("id", "name", "at", "metadata", "source")[: lanes.MAX_NEW_KEYS + 1]
         )
     if len(rows) > lanes.MAX_NEW_KEYS:
         raise lanes.TooManyKeys(f"more than {lanes.MAX_NEW_KEYS} release markers")
