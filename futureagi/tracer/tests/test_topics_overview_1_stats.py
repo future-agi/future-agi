@@ -169,6 +169,36 @@ def test_reads_at_once_read_in_turn_when_the_process_has_no_reader_left(
     assert seen == [(threading.get_ident(), 0)] * 4
 
 
+def test_a_read_in_turn_takes_a_reader_that_comes_free(monkeypatch):
+    """A read that started with no reader free starts one as soon as one
+    comes free, rather than reading all its other parts in turn."""
+    import threading
+    import time
+
+    from tracer.services.topics import analytics
+
+    monkeypatch.setattr(analytics, "_READERS", analytics._Slots(1))
+    # Another request holds the process's only reader...
+    assert analytics._READERS.take(1) == 1
+    ran: list = []
+
+    def first():
+        ran.append(threading.current_thread().name)
+        # ... and is done with it.
+        analytics._READERS.give(1)
+
+    def later():
+        ran.append(threading.current_thread().name)
+        time.sleep(0.05)
+
+    analytics.prefetch([first, later, later, later])
+
+    assert ran[0] == threading.current_thread().name
+    assert len(ran) == 4
+    assert "topics-reader" in ran
+    assert analytics._READERS.free == 1
+
+
 def test_a_read_at_once_waits_for_a_late_reader_only_so_long(monkeypatch):
     """A reader still reading past PREFETCH_WAIT_S is left to finish: the
     caller goes on (and reads what it has not got by itself), and the late

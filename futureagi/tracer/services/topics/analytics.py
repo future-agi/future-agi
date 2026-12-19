@@ -273,12 +273,13 @@ def _guarded(call) -> None:
 
 def _read_at_once(calls: list, budget: _Slots, workers: int) -> None:
     """``calls`` by the caller and as many readers as both limits leave
-    (``prefetch``), each taking the next call until none is left."""
+    (``prefetch``), each taking the next call until none is left. Between
+    its calls the caller starts any reader that has come free since (up to
+    ``workers`` - 1 in all), so a read that started short of readers does
+    not stay in turn once others are done."""
     readers_left = _readers()
-    wanted = budget.take(min(workers, len(calls)) - 1)
-    taken = readers_left.take(wanted)
-    budget.give(wanted - taken)
     pending = deque(calls)
+    threads: list[threading.Thread] = []
 
     def drain(run) -> None:
         while True:
@@ -300,23 +301,36 @@ def _read_at_once(calls: list, budget: _Slots, workers: int) -> None:
                 readers_left.give(1)
                 budget.give(1)
 
-    threads = []
-    for _ in range(taken):
-        thread = threading.Thread(
-            target=reader,
-            args=(contextvars.copy_context(),),
-            name="topics-reader",
-            daemon=True,
-        )
+    def start_readers() -> None:
+        # The caller takes one of the calls left itself.
+        wanted = budget.take(min(workers - 1 - len(threads), len(pending) - 1))
+        taken = readers_left.take(wanted)
+        budget.give(wanted - taken)
+        for _ in range(taken):
+            thread = threading.Thread(
+                target=reader,
+                args=(contextvars.copy_context(),),
+                name="topics-reader",
+                daemon=True,
+            )
+            try:
+                thread.start()
+            except RuntimeError:  # no thread to be had: read here instead
+                logger.warning("topics_prefetch_thread_unstarted", exc_info=True)
+                readers_left.give(1)
+                budget.give(1)
+                continue
+            threads.append(thread)
+
+    start_readers()
+    while True:
         try:
-            thread.start()
-        except RuntimeError:  # no thread to be had: read here instead
-            logger.warning("topics_prefetch_thread_unstarted", exc_info=True)
-            readers_left.give(1)
-            budget.give(1)
-            continue
-        threads.append(thread)
-    drain(lambda fn, call: fn(call))
+            call = pending.popleft()
+        except IndexError:
+            break
+        _guarded(call)
+        if pending and len(threads) < workers - 1:
+            start_readers()
     deadline = time.monotonic() + PREFETCH_WAIT_S
     for thread in threads:
         thread.join(max(0.0, deadline - time.monotonic()))
