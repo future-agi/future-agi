@@ -398,9 +398,7 @@ def quotas(
     }
 
 
-def picker_for(
-    project_seed: seed.ProjectSeed, span_units: int | None
-) -> Picker | None:
+def picker_for(project_seed: seed.ProjectSeed, span_units: int | None) -> Picker | None:
     """The picker of a project that gets spans; None for one that doesn't,
     or when ``span_units`` is 0. ``None`` (every unit) is ``Every``'s, which
     the command makes itself."""
@@ -1219,10 +1217,7 @@ class Every:
         for start in range(0, len(users), EVERY_INSERT):
             self.client.insert(
                 "end_users",
-                [
-                    end_user_to_row(user)
-                    for user in users[start : start + EVERY_INSERT]
-                ],
+                [end_user_to_row(user) for user in users[start : start + EVERY_INSERT]],
                 column_names=list(_END_USER_COLUMNS),
                 settings={"async_insert": 0, "max_memory_usage": SEED_MEMORY},
             )
