@@ -15,6 +15,7 @@ from uuid import UUID, uuid5
 
 from django.conf import settings
 from django.contrib.postgres.aggregates import JSONBAgg
+from django.core.cache import cache
 from django.core.serializers.json import DjangoJSONEncoder
 from django.db import transaction
 from django.db.models import DecimalField, FloatField, Q, Sum, Value
@@ -652,36 +653,39 @@ def pending_eval_hold_usd(job: HostedHarnessJob) -> Decimal:
     runnable_eval_count = len(runnable_eval_config_ids(job.run_test_id))
     if runnable_eval_count == 0:
         return Decimal("0.0000")
-    rows = HostedHarnessReceipt.no_workspace_objects.filter(
-        job_id=job.id,
-        execution__call_execution__isnull=False,
-    ).values_list(
-        "execution__call_execution_id",
-        "status",
-        "body__call",
-        "body__failure__domain",
-        "execution__call_execution__status",
-        "execution__call_execution__call_metadata__eval_completed",
-    )
-    pending_call_ids = {
-        call_id
-        for (
-            call_id,
-            receipt_status,
-            call_obj,
-            failure_domain,
-            call_status,
-            eval_completed,
-        ) in rows
-        if is_billable_receipt(receipt_status, call_obj, failure_domain)
-        and call_status
-        not in (
-            CallExecution.CallStatus.FAILED,
-            CallExecution.CallStatus.CANCELLED,
+    pending_count = (
+        HostedHarnessReceipt.no_workspace_objects.filter(
+            job_id=job.id,
+            execution__call_execution__isnull=False,
+            body__call__isnull=False,
         )
-        and eval_completed is not True
-    }
-    pending = len(pending_call_ids) + 1
+        .exclude(status="skipped")
+        .exclude(body__call={})
+        .exclude(body__call=[])
+        .exclude(body__call="")
+        .exclude(body__call=False)
+        .exclude(body__call=0)
+        .filter(
+            Q(body__failure__isnull=True)
+            | Q(body__failure__domain__isnull=True)
+            | ~Q(body__failure__domain__in=PLATFORM_FAILURE_DOMAINS)
+        )
+        .exclude(
+            execution__call_execution__status__in=(
+                CallExecution.CallStatus.FAILED,
+                CallExecution.CallStatus.CANCELLED,
+            )
+        )
+        .filter(
+            Q(execution__call_execution__call_metadata__isnull=True)
+            | Q(execution__call_execution__call_metadata__eval_completed__isnull=True)
+            | ~Q(execution__call_execution__call_metadata__eval_completed=True)
+        )
+        .values("execution__call_execution_id")
+        .distinct()
+        .count()
+    )
+    pending = pending_count + 1
     per_eval_usd = Decimal(
         str(getattr(settings, "AGENT_FIX_WORST_CASE_USD_PER_EVAL", "0.02"))
     )
@@ -1344,22 +1348,39 @@ def _billable_records_with_receipts(
         if prefetched_receipts is not None
         else getattr(attempt, "_prefetched_objects_cache", {}).get("result_receipts")
     )
+    if cached is not None:
+        receipt_iter = cached
+    elif record_ids is not None:
+        needed_keys = {
+            str(item["scenario_key"])
+            for item in report["records"]
+            if item["id"] in record_ids and item.get("scenario_key")
+        }
+        if not needed_keys:
+            return
+        receipt_iter = attempt.result_receipts.filter(
+            Q(execution__execution_key__in=needed_keys)
+            | Q(scenario__scenario_key__in=needed_keys)
+        ).select_related(
+            "scenario",
+            "scenario__call_execution",
+            "execution",
+            "execution__call_execution",
+        )
+    else:
+        receipt_iter = attempt.result_receipts.select_related(
+            "scenario",
+            "scenario__call_execution",
+            "execution",
+            "execution__call_execution",
+        ).all()
     receipts = {
         (
             receipt.execution.execution_key
             if receipt.execution_id
             else receipt.scenario.scenario_key
         ): receipt
-        for receipt in (
-            cached
-            if cached is not None
-            else attempt.result_receipts.select_related(
-                "scenario",
-                "scenario__call_execution",
-                "execution",
-                "execution__call_execution",
-            ).all()
-        )
+        for receipt in receipt_iter
     }
     history = attempt.receipt_history or {}
     expected_call_action = _expected_harness_call_action(attempt.job)
@@ -1434,6 +1455,35 @@ def usage_event_id(attempt_id: UUID | str, item_id: str) -> UUID:
 billable_records = _billable_records
 
 
+_EMITTED_RECORD_IDS_TTL_SECONDS = 6 * 60 * 60
+
+
+def _emitted_record_ids_cache_key(attempt_id: Any) -> str:
+    return f"harness_usage:emitted:{attempt_id}"
+
+
+def _get_emitted_record_ids(attempt_id: Any) -> frozenset[str]:
+    try:
+        cached = cache.get(_emitted_record_ids_cache_key(attempt_id))
+    except Exception:  # noqa: BLE001 - cache miss falls back to idempotent full replay
+        return frozenset()
+    if isinstance(cached, (set, frozenset, list, tuple)):
+        return frozenset(str(rid) for rid in cached if rid)
+    return frozenset()
+
+
+def _mark_emitted_record_ids(attempt_id: Any, record_ids: Sequence[str]) -> None:
+    if not record_ids:
+        return
+    key = _emitted_record_ids_cache_key(attempt_id)
+    try:
+        existing = set(_get_emitted_record_ids(attempt_id))
+        existing.update(str(rid) for rid in record_ids if rid)
+        cache.set(key, existing, timeout=_EMITTED_RECORD_IDS_TTL_SECONDS)
+    except Exception:  # noqa: BLE001 - cache failure never blocks billing
+        return
+
+
 def emit_harness_usage(
     attempt: HostedHarnessAttempt,
     report: dict,
@@ -1447,102 +1497,110 @@ def emit_harness_usage(
 
     job = attempt.job
     expected_call_action = _expected_harness_call_action(job)
-    for item, receipt in _billable_records_with_receipts(
-        attempt, report, record_ids=record_ids
-    ):
-        event_id = usage_event_id(attempt.id, str(item["id"]))
-        common_props = {
-            "source": "rl_environment",
-            "source_id": str(job.id),
-            "harness_job_id": str(job.id),
-            "attempt_id": str(attempt.id),
-            "scenario_key": item["scenario_key"],
-            "workspace_id": str(job.workspace_id or ""),
-            "test_execution_id": str(job.test_execution_id or ""),
-            "funding": item["funding"],
-            "outcome": item.get("outcome", "completed"),
-            "failure_domain": item.get("failure_domain"),
-        }
-        action = str(item.get("action") or "")
-        if action in ("rl_environment_model_usd", "rl_environment_model_micros"):
-            if str(item.get("funding") or "").lower() == "byok":
-                continue
-            raw_amount = Decimal(str(item["amount"]))
-            provider_cost_usd = (
-                raw_amount / Decimal("1000000")
-                if action == "rl_environment_model_micros"
-                else raw_amount
-            )
-            emit_rl_environment_model_usage(
-                org_id=job.organization_id,
-                provider_cost_usd=provider_cost_usd,
-                event_id=str(event_id),
-                workspace_id=job.workspace_id,
-                harness_job_id=job.id,
-                attempt_id=attempt.id,
-                properties=common_props,
-            )
-            continue
-
-        raw_provider_cost = item.get("provider_cost_usd")
-        if (
-            raw_provider_cost is not None
-            and str(item.get("funding") or "").lower() != "byok"
-            and Decimal(str(raw_provider_cost)) > 0
+    emitted_ids: list[str] = []
+    try:
+        for item, receipt in _billable_records_with_receipts(
+            attempt, report, record_ids=record_ids
         ):
-            # Platform-funded RL model call with measured provider cost: emit
-            # rl_environment_model_micros only so the call is never double-billed
-            # as both text_call tokens and RL environment model usage.
-            emit_rl_environment_model_usage(
-                org_id=job.organization_id,
-                provider_cost_usd=raw_provider_cost,
-                event_id=str(usage_event_id(attempt.id, f"rl-model:{item['id']}")),
-                workspace_id=job.workspace_id,
-                harness_job_id=job.id,
-                attempt_id=attempt.id,
-                properties=common_props,
-            )
-            continue
-
-        event_type = item["action"]
-        amount = item["amount"]
-        extra_props: dict[str, Any] = {}
-        if (
-            event_type in ("text_call", "voice_call")
-            and event_type != expected_call_action
-        ):
-            logger.warning(
-                "harness_usage_action_mismatch",
-                extra={
-                    "harness_job_id": str(job.id),
-                    "attempt_id": str(attempt.id),
-                    "record_id": str(item["id"]),
-                    "scenario_key": str(item["scenario_key"]),
-                },
-            )
-            measured = _server_measured_call_usage(receipt, expected_call_action)
-            if measured is not None:
-                amount, unit = measured
-                event_type = expected_call_action
-                extra_props = {
-                    "unit": unit,
-                    "measured_by": "server_fallback",
-                    "reported_action": item["action"],
-                }
-            elif not amount:
+            event_id = usage_event_id(attempt.id, str(item["id"]))
+            common_props = {
+                "source": "rl_environment",
+                "source_id": str(job.id),
+                "harness_job_id": str(job.id),
+                "attempt_id": str(attempt.id),
+                "scenario_key": item["scenario_key"],
+                "workspace_id": str(job.workspace_id or ""),
+                "test_execution_id": str(job.test_execution_id or ""),
+                "funding": item["funding"],
+                "outcome": item.get("outcome", "completed"),
+                "failure_domain": item.get("failure_domain"),
+            }
+            action = str(item.get("action") or "")
+            if action in ("rl_environment_model_usd", "rl_environment_model_micros"):
+                if str(item.get("funding") or "").lower() == "byok":
+                    continue
+                raw_amount = Decimal(str(item["amount"]))
+                provider_cost_usd = (
+                    raw_amount / Decimal("1000000")
+                    if action == "rl_environment_model_micros"
+                    else raw_amount
+                )
+                emit_rl_environment_model_usage(
+                    org_id=job.organization_id,
+                    provider_cost_usd=provider_cost_usd,
+                    event_id=str(event_id),
+                    workspace_id=job.workspace_id,
+                    harness_job_id=job.id,
+                    attempt_id=attempt.id,
+                    properties=common_props,
+                )
+                emitted_ids.append(str(item["id"]))
                 continue
-            # With no server record of the call, the reported call is billed
-            # as reported: a guest's action label never suppresses a charge.
-        emit(
-            UsageEvent(
-                event_id=str(event_id),
-                org_id=str(job.organization_id),
-                event_type=event_type,
-                amount=amount,
-                timestamp=_bounded_usage_timestamp(attempt, item["occurred_at"]),
-                properties={**common_props, **extra_props},
+
+            raw_provider_cost = item.get("provider_cost_usd")
+            if (
+                raw_provider_cost is not None
+                and str(item.get("funding") or "").lower() != "byok"
+                and Decimal(str(raw_provider_cost)) > 0
+            ):
+                # Platform-funded RL model call with measured provider cost: emit
+                # rl_environment_model_micros only so the call is never double-billed
+                # as both text_call tokens and RL environment model usage.
+                emit_rl_environment_model_usage(
+                    org_id=job.organization_id,
+                    provider_cost_usd=raw_provider_cost,
+                    event_id=str(usage_event_id(attempt.id, f"rl-model:{item['id']}")),
+                    workspace_id=job.workspace_id,
+                    harness_job_id=job.id,
+                    attempt_id=attempt.id,
+                    properties=common_props,
+                )
+                emitted_ids.append(str(item["id"]))
+                continue
+
+            event_type = item["action"]
+            amount = item["amount"]
+            extra_props: dict[str, Any] = {}
+            if (
+                event_type in ("text_call", "voice_call")
+                and event_type != expected_call_action
+            ):
+                logger.warning(
+                    "harness_usage_action_mismatch",
+                    extra={
+                        "harness_job_id": str(job.id),
+                        "attempt_id": str(attempt.id),
+                        "record_id": str(item["id"]),
+                        "scenario_key": str(item["scenario_key"]),
+                    },
+                )
+                measured = _server_measured_call_usage(receipt, expected_call_action)
+                if measured is not None:
+                    amount, unit = measured
+                    event_type = expected_call_action
+                    extra_props = {
+                        "unit": unit,
+                        "measured_by": "server_fallback",
+                        "reported_action": item["action"],
+                    }
+                elif not amount:
+                    continue
+                # With no server record of the call, the reported call is billed
+                # as reported: a guest's action label never suppresses a charge.
+            emit(
+                UsageEvent(
+                    event_id=str(event_id),
+                    org_id=str(job.organization_id),
+                    event_type=event_type,
+                    amount=amount,
+                    timestamp=_bounded_usage_timestamp(attempt, item["occurred_at"]),
+                    properties={**common_props, **extra_props},
+                )
             )
-        )
+            emitted_ids.append(str(item["id"]))
+    finally:
+        if emitted_ids:
+            _mark_emitted_record_ids(attempt.id, emitted_ids)
 
 
 def _authoring_stage_record(item: dict, at: datetime | None = None) -> dict | None:
@@ -2081,7 +2139,12 @@ def record_agent_reading_usage(
     return report
 
 
-def replay_harness_usage(attempt: HostedHarnessAttempt) -> None:
+def replay_harness_usage(
+    attempt: HostedHarnessAttempt,
+    *,
+    incremental: bool = False,
+    force_full_replay: bool = False,
+) -> None:
     try:
         from simulate.services.harness_failure_attribution import attribution_enabled
     except ModuleNotFoundError:
@@ -2096,7 +2159,23 @@ def replay_harness_usage(attempt: HostedHarnessAttempt) -> None:
     if report is None:
         report = (metadata.get(_REPORT_KEY) or {}).get(str(current.id))
     if report is not None:
-        emit_harness_usage(current, report)
+        if not incremental or force_full_replay:
+            emit_harness_usage(current, report)
+        else:
+            already_emitted = _get_emitted_record_ids(current.id)
+            all_ids = [
+                str(item["id"])
+                for item in (report.get("records") or ())
+                if isinstance(item, dict) and item.get("id")
+            ]
+            if already_emitted and all_ids:
+                unemitted = frozenset(
+                    rid for rid in all_ids if rid not in already_emitted
+                )
+                if unemitted:
+                    emit_harness_usage(current, report, record_ids=unemitted)
+            else:
+                emit_harness_usage(current, report)
     flush_pending_sandbox_runtime_events(current.id)
     # Defer authoring usage only while a failed attempt is still in-flight (before
     # cleanup_verified_at) and awaiting attribution; once settled, never drop billing.
