@@ -245,6 +245,7 @@ class TestOutsideAttemptStagedTreeCleanup:
                 "simulate.services.agent_fix_outside.transaction.atomic",
                 return_value=nullcontext(),
             ),
+            patch("simulate.services.agent_fix_outside.transaction.on_commit"),
             patch(
                 "simulate.services.agent_fix_outside.HostedHarnessJob.no_workspace_objects.select_for_update",
                 return_value=mock_qs,
