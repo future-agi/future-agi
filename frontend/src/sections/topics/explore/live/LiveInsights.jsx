@@ -45,7 +45,11 @@ import {
   useReleaseMarkers,
   utcDay,
 } from "src/sections/topics/why/releaseMarkers";
-import { refOpens, seeWhyTip } from "src/sections/topics/why/whyEntry";
+import {
+  filteredWhyTip,
+  refOpens,
+  seeWhyTip,
+} from "src/sections/topics/why/whyEntry";
 import { panel, titleStyle, TopicChip } from "../TopicAttention";
 import { Choice } from "../TopicsScope";
 import {
@@ -396,6 +400,7 @@ function WaterfallColumn({
   expanded,
   onWhy,
   tip,
+  unfilteredUnits = null,
 }) {
   const anchor = column.from === undefined;
   const text = anchor
@@ -570,7 +575,15 @@ function WaterfallColumn({
       }}
     >
       {button}
-      <Tooltip title={seeWhyTip(column.item.why)} arrow describeChild>
+      <Tooltip
+        title={
+          unfilteredUnits
+            ? filteredWhyTip(column.item.why, unfilteredUnits)
+            : seeWhyTip(column.item.why)
+        }
+        arrow
+        describeChild
+      >
         <Link
           component="button"
           type="button"
@@ -597,6 +610,8 @@ WaterfallColumn.propTypes = {
   onWhy: PropTypes.func,
   /** {lines, go}: the column's tooltip. */
   tip: PropTypes.object,
+  /** With filters on, the units a saved explanation covers all of. */
+  unfilteredUnits: PropTypes.string,
 };
 
 // A step's tooltip: its change split into how the topic was served and how
@@ -680,7 +695,9 @@ ComparePicker.propTypes = {
   onClose: PropTypes.func.isRequired,
 };
 
-function MovedView({ data, open, compare }) {
+// With filters on (`filtered`), a step's cause that opens its saved
+// explanation says the explanation covers all the `units`.
+function MovedView({ data, open, compare, filtered = false, units = null }) {
   const theme = useTheme();
   const [more, setMore] = useState(false);
   const [picker, setPicker] = useState(null);
@@ -783,6 +800,7 @@ function MovedView({ data, open, compare }) {
               onClick={onClick}
               expanded={column.kind === "others" ? more : undefined}
               onWhy={onWhy}
+              unfilteredUnits={filtered ? units?.many || "sessions" : null}
               tip={
                 anchorColumn
                   ? compare
@@ -822,6 +840,9 @@ MovedView.propTypes = {
   open: PropTypes.func.isRequired,
   // {options, value, onPick}: the anchors pick what to compare with.
   compare: PropTypes.object,
+  filtered: PropTypes.bool,
+  // The project's unit words, {one, many}.
+  units: PropTypes.object,
 };
 
 // ---- New, growing or fading: one small chart per topic -------------------
@@ -3656,6 +3677,7 @@ export default function LiveInsights({
               ask={askTopic}
               explain={view === "hurt" && canReport ? explain : undefined}
               compare={view === "moved" ? compare : undefined}
+              filtered={(scope.filters ?? []).length > 0}
               onLens={onLens}
               onSignal={setSignal}
               lensNames={lensNames}

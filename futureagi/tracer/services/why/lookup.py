@@ -714,6 +714,9 @@ def _query(raw: object) -> dict | None:
         "start": start,
         "end": end,
         "new_topic": bool(raw.get("new_topic")),
+        # Answered from the saved explanations alone: a number that held
+        # can still have one (normal ups and downs), but no move to time.
+        "saved_only": raw.get("saved_only") is True,
     }
 
 
@@ -726,6 +729,9 @@ def _cache_key(project, query: dict) -> str:
         "end": _iso(_hour_floor(query["end"])),
         "new_topic": query["new_topic"],
     }
+    # A saved-only miss is not the timed answer of the same number.
+    if query.get("saved_only"):
+        asked["saved_only"] = True
     digest = hashlib.sha256(
         json.dumps(asked, sort_keys=True).encode("utf-8")
     ).hexdigest()
@@ -736,8 +742,8 @@ def _answer(
     project, queries: list[dict], now: datetime
 ) -> list[tuple[dict, list[str]]]:
     """Uncached answers, in order: a saved explanation first, else a fit by
-    timing. A topic id that is not one of the project's topics is never
-    clickable."""
+    timing (never for a saved-only query, which reads no series). A topic
+    id that is not one of the project's topics is never clickable."""
     saved = _saved(project, now)
     topics = _topics(
         project, [query["topic_id"] for query in queries if query["topic_id"]]
@@ -755,6 +761,8 @@ def _answer(
         found = _from_saved(query, saved, topic_ids)
         if found is not None:
             answers[index] = (found, [])
+        elif query.get("saved_only"):
+            answers[index] = (_ref(), [])
         else:
             timed.append(index)
     if timed:
@@ -770,8 +778,9 @@ def lookup(
     """{key: WhyRef} for every query with a key (see the module's doc).
 
     queries: ``[{"key", "metric": {"type": "topic_measure" | "system_metric" |
-    "eval_metric", "id"}, "topic_id", "lens", "start", "end", "new_topic"}]``,
-    times as datetimes or ISO strings. More than MAX_QUERIES raise
+    "eval_metric", "id"}, "topic_id", "lens", "start", "end", "new_topic",
+    "saved_only"}]``, times as datetimes or ISO strings; ``saved_only`` True
+    answers from saved explanations alone. More than MAX_QUERIES raise
     ValueError. Never calls a model; a read out of budget, or no analytics
     cluster, leaves a ref not clickable.
     """
@@ -780,7 +789,7 @@ def lookup(
         raise ValueError(f"At most {MAX_QUERIES} queries.")
     now = lanes.utc(now) if now is not None else datetime.now(UTC)
     out: dict[str, dict] = {}
-    pending: list[tuple[dict, str]] = []
+    asked: list[tuple[dict, str]] = []
     for raw in queries:
         key = str((raw or {}).get("key") or "") if isinstance(raw, dict) else ""
         if not key:
@@ -789,18 +798,25 @@ def lookup(
         if query is None:
             out[key] = _ref()
             continue
-        cache_key = _cache_key(project, query)
-        cached = cache.get(cache_key)
+        asked.append((query, _cache_key(project, query)))
+    # One cache read for every number asked and one write for the answers:
+    # the Topics list asks for up to MAX_QUERIES rows at once.
+    kept = cache.get_many([cache_key for _, cache_key in asked]) if asked else {}
+    pending: list[tuple[dict, str]] = []
+    for query, cache_key in asked:
+        cached = kept.get(cache_key)
         if isinstance(cached, dict):
-            out[key] = dict(cached)
-            continue
-        pending.append((query, cache_key))
+            out[query["key"]] = dict(cached)
+        else:
+            pending.append((query, cache_key))
     if not pending:
         return out
     answers = _answer(project, [query for query, _ in pending], now)
+    fresh: dict[str, dict] = {}
     for (query, cache_key), (ref, _fit_ids) in zip(pending, answers, strict=True):
-        cache.set(cache_key, ref, LOOKUP_CACHE_S)
+        fresh[cache_key] = ref
         out[query["key"]] = dict(ref)
+    cache.set_many(fresh, LOOKUP_CACHE_S)
     return out
 
 

@@ -147,6 +147,57 @@ describe("live topics table", () => {
       );
   });
 
+  it.each(["bars", "table"])(
+    "warns a filtered chip opens its saved explanation unfiltered (%s)",
+    (view) => {
+      const why = {
+        explanation_id: "e1",
+        cause: "Prompt v2.4",
+        confidence: "likely",
+        clickable: true,
+      };
+      const rows = topics.map((t) => (t.id === "refund" ? { ...t, why } : t));
+      const explain = vi.fn();
+      render(
+        <ThemeProvider theme={theme}>
+          <MemoryRouter>
+            <Results
+              topics={rows}
+              model={{
+                measure,
+                splits: [],
+                unit_label: { many: "Sessions" },
+                source: "live",
+              }}
+              view={view}
+              lens={lens}
+              topicPath={(t) => `/topics/${t.id}`}
+              onOpen={vi.fn()}
+              handoffs={{
+                live: true,
+                busy: false,
+                whyOn: true,
+                filtered: true,
+                explain,
+                check: vi.fn(),
+              }}
+            />
+          </MemoryRouter>
+        </ThemeProvider>,
+      );
+      // As the design's chips say under a filter: the cause, then that the
+      // explanation covers every session and the filter is not applied.
+      const chip = screen.getByTestId("why-delta-link");
+      expect(chip).toHaveAccessibleName(
+        /See why this changed: Prompt v2\.4 · Likely\. Opens the explanation for all sessions\. Your filters are not applied there\.$/,
+      );
+      fireEvent.click(chip);
+      expect(explain).toHaveBeenCalledWith(
+        expect.objectContaining({ id: "refund" }),
+      );
+    },
+  );
+
   it("names each chip the server sends, two at most", () => {
     renderTable({ source: "live" });
     const address = rowOf("Change delivery address");

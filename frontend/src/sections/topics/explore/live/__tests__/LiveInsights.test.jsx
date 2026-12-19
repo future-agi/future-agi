@@ -431,6 +431,30 @@ describe("What moved", () => {
     // The whole step is faded (it lifts when hovered, as any step does).
     expect(refund).toHaveStyle({ opacity: "0.45" });
   });
+
+  // The page's filters are on: as the design's Why links say under a
+  // filter, a saved explanation opens worked out on every session.
+  it("says a step's saved explanation opens unfiltered", () => {
+    const why = {
+      explanation_id: "e1",
+      cause: "Prompt v2.4",
+      confidence: "likely",
+      clickable: true,
+    };
+    reads.views.moved = envelope("moved", {
+      ...moved,
+      items: moved.items.map((item) =>
+        item.topic_id === "refund" ? { ...item, why } : item,
+      ),
+    });
+    setup("moved");
+    const cause = screen.getByTestId("why-moved-cause");
+    expect(cause).toHaveTextContent("Prompt v2.4");
+    expect(cause).toHaveAttribute(
+      "title",
+      "See why this changed: Prompt v2.4 · Likely. Opens the explanation for all sessions. Your filters are not applied there.",
+    );
+  });
 });
 
 describe("Trends", () => {

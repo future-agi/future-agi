@@ -1,0 +1,169 @@
+"""A number that held is looked up in the saved explanations only: its
+normal ups and downs open from the map's Why different?, and no series or
+change events are read for it."""
+
+from datetime import timedelta
+from types import SimpleNamespace
+from uuid import uuid4
+
+import pytest
+from django.utils import timezone
+
+from tracer.models.why import COMPLETED, WhyExplanation
+from tracer.services.topics import analytics
+from tracer.services.why import explain, lookup
+
+
+class _Cache:
+    """The lookup's cache, counting its round trips."""
+
+    def __init__(self):
+        self.kept = {}
+        self.trips = 0
+
+    def get_many(self, keys):
+        self.trips += 1
+        return {key: self.kept[key] for key in keys if key in self.kept}
+
+    def set_many(self, values, _timeout=None):
+        self.trips += 1
+        self.kept.update(values)
+
+
+@pytest.fixture
+def now():
+    return timezone.now()
+
+
+@pytest.fixture
+def window(now):
+    return {"start": now - timedelta(days=7), "end": now}
+
+
+@pytest.fixture
+def timed(monkeypatch):
+    """The timing reads, counted; each answers a fit by timing."""
+    asked = []
+
+    def by_timing(_project, queries, _topics):
+        asked.extend(query["key"] for query in queries)
+        ref = lookup._ref(
+            confidence=explain.TIMING_ONLY, direction="down", clickable=True, fits=1
+        )
+        return [(dict(ref), ["event"]) for _ in queries]
+
+    monkeypatch.setattr(lookup, "_by_timing", by_timing)
+    return asked
+
+
+@pytest.fixture(autouse=True)
+def kept(monkeypatch):
+    found = _Cache()
+    monkeypatch.setattr(lookup, "cache", found)
+    return found
+
+
+def _noise(metric, window):
+    return WhyExplanation(
+        id=uuid4(),
+        status=COMPLETED,
+        request={
+            "metric": metric,
+            "window": {k: v.isoformat() for k, v in window.items()},
+            "scope": {},
+        },
+        result={"family": explain.NOISE, "verdict": {"kind": explain.NOISE}},
+    )
+
+
+def test_a_number_that_held_opens_its_saved_normal_ups_and_downs(
+    monkeypatch, timed, window
+):
+    metric = {"type": "system_metric", "id": "resolution_rate"}
+    saved = _noise(metric, window)
+    monkeypatch.setattr(lookup, "_saved", lambda *_: [saved])
+    project = SimpleNamespace(pk=uuid4())
+    found = lookup.lookup(
+        project, [{"key": "held", "metric": metric, **window, "saved_only": True}]
+    )
+    ref = found["held"]
+    assert ref["explanation_id"] == str(saved.pk)
+    assert ref["cause"] == lookup.NOISE_WORD
+    assert ref["clickable"] is True
+    # No series and no change events were read for it.
+    assert timed == []
+
+
+def test_a_saved_only_miss_reads_no_series_and_never_hides_the_timed_answer(
+    monkeypatch, timed, kept, window
+):
+    metric = {"type": "system_metric", "id": "error_rate"}
+    monkeypatch.setattr(lookup, "_saved", lambda *_: [])
+    project = SimpleNamespace(pk=uuid4())
+    held = {"key": "held", "metric": metric, **window, "saved_only": True}
+    ref = lookup.lookup(project, [held])["held"]
+    assert ref["clickable"] is False and ref["explanation_id"] is None
+    assert timed == []
+    # The same number asked in full (it moved) still reads its timing: the
+    # saved-only miss is kept apart from it.
+    moved = {"key": "moved", "metric": metric, **window}
+    ref = lookup.lookup(project, [moved])["moved"]
+    assert ref["clickable"] is True and ref["fits"] == 1
+    assert timed == ["moved"]
+    # Asked again, each reads its own kept answer, in one cache read.
+    trips = kept.trips
+    again = lookup.lookup(project, [held, moved])
+    assert again["held"]["clickable"] is False
+    assert again["moved"]["clickable"] is True
+    assert timed == ["moved"]
+    assert kept.trips == trips + 1
+
+
+def test_why_refs_looks_up_moved_rows_in_full_then_held_rows_saved_only(
+    monkeypatch, now
+):
+    asked = []
+
+    def fake_lookup(_project, queries):
+        asked.extend(queries)
+        return {query["key"]: {"clickable": True} for query in queries}
+
+    monkeypatch.setattr(lookup, "lookup", fake_lookup)
+    rows = [
+        {"id": "a", "measure": {"significant": False, "value": 0.8}},
+        {"id": "b", "measure": {"significant": True, "value": 0.6}},
+        # No reading: nothing to explain.
+        {"id": "c", "measure": None},
+        {"id": "d", "measure": {"significant": False, "value": 0.7}},
+    ]
+    window = (now - timedelta(days=7), now)
+    refs = analytics.why_refs(
+        SimpleNamespace(pk=uuid4()), "want", rows, window, "resolution_rate"
+    )
+    assert [query["key"] for query in asked] == ["b", "a", "d"]
+    assert [query.get("saved_only", False) for query in asked] == [False, True, True]
+    assert set(refs) == {"a", "b", "d"}
+
+
+def test_why_refs_keeps_the_moved_rows_within_the_cap(monkeypatch, now):
+    asked = []
+
+    def fake_lookup(_project, queries):
+        asked.extend(queries)
+        return {}
+
+    monkeypatch.setattr(lookup, "lookup", fake_lookup)
+    monkeypatch.setattr(analytics, "MAX_WHY_QUERIES", 2)
+    rows = [
+        {"id": "held", "measure": {"significant": False, "value": 0.8}},
+        {"id": "m1", "measure": {"significant": True, "value": 0.6}},
+        {"id": "m2", "measure": {"significant": True, "value": 0.5}},
+    ]
+    analytics.why_refs(
+        SimpleNamespace(pk=uuid4()),
+        "want",
+        rows,
+        (now - timedelta(days=7), now),
+        "resolution_rate",
+    )
+    assert [query["key"] for query in asked] == ["m1", "m2"]

@@ -22,6 +22,7 @@ import {
   causeTip,
   evalChangeRequest,
   evalChangeTip,
+  filteredWhyTip,
   openInPage,
   pillText,
   pillTip,
@@ -63,6 +64,19 @@ describe("the cause an entry point names", () => {
     );
     expect(unfilteredTip(null, "calls")).toBe(
       "Opens the explanation for all calls. Your filters are not applied there.",
+    );
+  });
+
+  it("warns a filtered chip opens its saved explanation unfiltered", () => {
+    // The design's chips under a filter: the cause, then that the
+    // explanation covers every unit and the filter is not applied there.
+    expect(filteredWhyTip(SAVED, "Sessions")).toBe(
+      "See why this changed: Prompt v2.4 · Likely. Opens the explanation for all sessions. Your filters are not applied there.",
+    );
+    // With none saved, the chip explains the filtered units.
+    const timing = { ...SAVED, explanation_id: null, cause: null, fits: 1 };
+    expect(filteredWhyTip(timing, "calls")).toBe(
+      "Explain this change for the filtered calls",
     );
   });
 

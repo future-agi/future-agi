@@ -1051,25 +1051,37 @@ def _prev_unit_ids(project, config, filters, prev_window):
 
 
 def why_refs(project, lens: str, rows: list[dict], window, measure_id: str) -> dict:
-    """{topic_id: WhyRef} for the rows whose change is significant, from the
-    why lookup (why-explainer-4); {} where it isn't installed."""
+    """{topic_id: WhyRef} from the why lookup (why-explainer-4); {} where it
+    isn't installed. A row whose change is significant is looked up in
+    full; one that held, after those, in the saved explanations only (its
+    normal ups and downs), so the map's Why different? reaches it without
+    reading a series."""
     try:
         from tracer.services.why.lookup import lookup
     except ImportError:
         return {}
     start, end = window
-    queries = [
-        {
+
+    def query(row, saved_only):
+        return {
             "key": str(row["id"]),
             "metric": {"type": "topic_measure", "id": measure_id},
             "topic_id": str(row["id"]),
             "lens": lens,
             "start": _iso(start),
             "end": _iso(end),
+            **({"saved_only": True} if saved_only else {}),
         }
+
+    moved = [row for row in rows if (row.get("measure") or {}).get("significant")]
+    held = [
+        row
         for row in rows
-        if (row.get("measure") or {}).get("significant")
-    ][:MAX_WHY_QUERIES]
+        if row.get("measure") and not row["measure"].get("significant")
+    ]
+    queries = [query(row, False) for row in moved]
+    queries += [query(row, True) for row in held]
+    queries = queries[:MAX_WHY_QUERIES]
     if not queries:
         return {}
     try:

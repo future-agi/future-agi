@@ -89,13 +89,32 @@ export const UNFILTERED_WHY = "Why (unfiltered)";
  */
 export function unfilteredTip(ref, units = "sessions") {
   const cause = causeTip(ref);
-  const many = isText(units) ? units.trim().toLowerCase() : "sessions";
-  return [
-    cause ? `Without the filter: ${cause}.` : "",
-    `Opens the explanation for all ${many}. Your filters are not applied there.`,
-  ]
+  return [cause ? `Without the filter: ${cause}.` : "", unfilteredNote(units)]
     .filter(Boolean)
     .join(" ");
+}
+
+// "Opens the explanation for all sessions. Your filters are not applied
+// there."
+function unfilteredNote(units) {
+  const many = isText(units) ? units.trim().toLowerCase() : "sessions";
+  return `Opens the explanation for all ${many}. Your filters are not applied there.`;
+}
+
+/**
+ * A change chip's tooltip with filters on. A saved explanation opens as it
+ * was worked out, on every unit, and says so, as the design's chips do:
+ * "See why this changed: Prompt v2.4 · Likely. Opens the explanation for
+ * all sessions. Your filters are not applied there." Without one, the
+ * chip explains the filtered units: "Explain this change for the filtered
+ * sessions".
+ */
+export function filteredWhyTip(ref, units = "sessions") {
+  if (isText(ref?.explanation_id)) {
+    return `${seeWhyTip(ref)}. ${unfilteredNote(units)}`;
+  }
+  const many = isText(units) ? units.trim().toLowerCase() : "sessions";
+  return `Explain this change for the filtered ${many}`;
 }
 
 /**
