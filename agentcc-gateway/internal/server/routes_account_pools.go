@@ -47,15 +47,14 @@ func hasTrustedAccountPoolAdminContext(ctx context.Context) bool {
 
 // initAccountPools initializes the encrypted multi-account provider pool engine.
 func (s *Server) initAccountPools(redisClient *redisstate.Client) {
+	// Never derive the vault master key from the admin token; fail closed in hosted/cloud production (P1-5).
+	requireDurable := s.hosted || config.IsCloudDeployment()
 	storePath := strings.TrimSpace(os.Getenv("GATEWAY_POOL_STORE_PATH"))
-	if storePath == "" && s.configPath != "" {
+	if storePath == "" && !requireDurable && s.configPath != "" {
 		if wd, err := os.Getwd(); err == nil && wd != "" {
 			storePath = filepath.Join(wd, "account-pools.json")
 		}
 	}
-
-	// Never derive the vault master key from the admin token; fail closed in hosted/cloud production (P1-5).
-	requireDurable := s.hosted || config.IsCloudDeployment()
 	vault, err := accountpool.NewVaultFromEnvRequired(requireDurable)
 	if err != nil {
 		s.accountPoolInitErr = err

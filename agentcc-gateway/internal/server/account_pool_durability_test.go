@@ -21,13 +21,23 @@ import (
 func TestInitAccountPoolsFailsClosedInHostedWithoutDurableStore(t *testing.T) {
 	t.Setenv("GATEWAY_POOL_MASTER_KEY", "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
 	t.Setenv("GATEWAY_POOL_STORE_PATH", "")
-	s := &Server{hosted: true}
-	s.initAccountPools(nil)
-	if !errors.Is(s.accountPoolInitErr, accountpool.ErrDurableStoreRequired) {
-		t.Fatalf("expected ErrDurableStoreRequired in hosted mode without Redis/store path, got %v", s.accountPoolInitErr)
-	}
-	if s.accountPoolMgr != nil {
-		t.Fatalf("expected nil accountPoolMgr when durable store is missing in hosted mode")
+	for _, tc := range []struct {
+		name       string
+		configPath string
+	}{
+		{name: "no_config_path", configPath: ""},
+		{name: "with_config_path_no_cwd_fallback", configPath: filepath.Join(t.TempDir(), "config.yaml")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := &Server{hosted: true, configPath: tc.configPath}
+			s.initAccountPools(nil)
+			if !errors.Is(s.accountPoolInitErr, accountpool.ErrDurableStoreRequired) {
+				t.Fatalf("expected ErrDurableStoreRequired in hosted mode without Redis/store path, got %v", s.accountPoolInitErr)
+			}
+			if s.accountPoolMgr != nil {
+				t.Fatalf("expected nil accountPoolMgr when durable store is missing in hosted mode")
+			}
+		})
 	}
 }
 

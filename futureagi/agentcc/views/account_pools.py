@@ -21,6 +21,7 @@ from rest_framework.views import APIView
 
 from accounts.utils import get_request_organization
 from agentcc import permissions as agentcc_perms
+from agentcc.admin_token import insecure_admin_token_allowed, usable_admin_token
 from agentcc.serializers.account_pools import (
     AccountPoolCreateRequestSerializer,
     AccountPoolMutationResponseSerializer,
@@ -1254,10 +1255,15 @@ def _verify_internal_admin_token(request) -> bool:
     ).strip()
     if not sent:
         return False
-    expected = (getattr(agentcc_perms, "AGENTCC_ADMIN_TOKEN", "") or "").strip()
-    previous = (
-        getattr(agentcc_perms, "AGENTCC_ADMIN_TOKEN_PREVIOUS", "") or ""
-    ).strip()
+    allow_insecure = insecure_admin_token_allowed()
+    expected = usable_admin_token(
+        (getattr(agentcc_perms, "AGENTCC_ADMIN_TOKEN", "") or "").strip(),
+        allow_insecure,
+    )
+    previous = usable_admin_token(
+        (getattr(agentcc_perms, "AGENTCC_ADMIN_TOKEN_PREVIOUS", "") or "").strip(),
+        allow_insecure,
+    )
     if expected and hmac.compare_digest(sent.encode("utf-8"), expected.encode("utf-8")):
         return True
     if previous and hmac.compare_digest(sent.encode("utf-8"), previous.encode("utf-8")):
@@ -1290,7 +1296,9 @@ def account_pools_internal_state(request):
             },
             status=401,
         )
-    return JsonResponse(export_internal_rehydration_state(), status=200)
+    resp = JsonResponse(export_internal_rehydration_state(), status=200)
+    resp["Cache-Control"] = "no-store"
+    return resp
 
 
 @csrf_exempt

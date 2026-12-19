@@ -163,10 +163,13 @@ def test_oauth_exchange_and_refresh_strip_browser_secrets_and_support_store_wipe
             }
         ),
         content_type="application/json",
-        HTTP_X_AGENTCC_ADMIN_TOKEN="test-admin-tok-strong",
+        HTTP_X_AGENTCC_ADMIN_TOKEN="synthetic-strong-admin-token-0123456789abcdef",
     )
     unauth_req = APIRequestFactory().get("/agentcc/account-pools/internal/state/")
-    with patch("agentcc.permissions.AGENTCC_ADMIN_TOKEN", "test-admin-tok-strong"):
+    with patch(
+        "agentcc.permissions.AGENTCC_ADMIN_TOKEN",
+        "synthetic-strong-admin-token-0123456789abcdef",
+    ):
         assert pool_views.account_pools_internal_state(unauth_req).status_code == 401
         m_resp = pool_views.account_pools_internal_mirror(mirror_req)
         assert m_resp.status_code == 200
@@ -175,10 +178,11 @@ def test_oauth_exchange_and_refresh_strip_browser_secrets_and_support_store_wipe
         # 5. Internal startup rehydration endpoint exports durable policy + rotated OAuth account.
         state_req = APIRequestFactory().get(
             "/agentcc/account-pools/internal/state/",
-            HTTP_X_AGENTCC_ADMIN_TOKEN="test-admin-tok-strong",
+            HTTP_X_AGENTCC_ADMIN_TOKEN="synthetic-strong-admin-token-0123456789abcdef",
         )
         s_resp = pool_views.account_pools_internal_state(state_req)
         assert s_resp.status_code == 200
+        assert s_resp["Cache-Control"] == "no-store"
         state_data = json.loads(s_resp.content)
 
     pol_rows = [p for p in state_data["policies"] if p["workspace_id"] == str(org.id)]
@@ -255,3 +259,75 @@ def test_export_internal_rehydration_state_preserves_all_policy_fields_and_skips
     assert default_row["soft_balance_cap_pct"] == 80.0
     assert default_row["sticky_affinity_ttl_sec"] == 600
     assert default_row["fallback_to_byok"] is True
+
+
+@pytest.mark.django_db
+def test_internal_endpoints_reject_published_or_weak_admin_token_without_insecure_opt_in(
+    monkeypatch, organization
+):
+    """Published default or weak admin tokens must fail closed (401) unless
+    AGENTCC_ALLOW_INSECURE_ADMIN_TOKEN is explicitly enabled."""
+    from agentcc.admin_token import (
+        ENV_ALLOW_INSECURE_ADMIN_TOKEN,
+        PUBLISHED_ADMIN_TOKENS,
+    )
+
+    monkeypatch.delenv(ENV_ALLOW_INSECURE_ADMIN_TOKEN, raising=False)
+    published_tok = PUBLISHED_ADMIN_TOKENS[0]
+    mirror_body = json.dumps(
+        {
+            "workspace_id": str(organization.id),
+            "account_id": "acc-published-guard-1",
+            "credentials": {"access_token": "tok-1", "refresh_token": "ref-1"},
+        }
+    )
+
+    # Current token is a published default -> 401 on both internal endpoints.
+    with (
+        patch("agentcc.permissions.AGENTCC_ADMIN_TOKEN", published_tok),
+        patch("agentcc.permissions.AGENTCC_ADMIN_TOKEN_PREVIOUS", ""),
+    ):
+        state_req = APIRequestFactory().get(
+            "/agentcc/account-pools/internal/state/",
+            HTTP_X_AGENTCC_ADMIN_TOKEN=published_tok,
+        )
+        mirror_req = APIRequestFactory().post(
+            "/agentcc/account-pools/internal/mirror/",
+            data=mirror_body,
+            content_type="application/json",
+            HTTP_X_AGENTCC_ADMIN_TOKEN=published_tok,
+        )
+        assert pool_views.account_pools_internal_state(state_req).status_code == 401
+        assert pool_views.account_pools_internal_mirror(mirror_req).status_code == 401
+
+    # Previous token is a published default -> also 401 on both internal endpoints.
+    with (
+        patch("agentcc.permissions.AGENTCC_ADMIN_TOKEN", ""),
+        patch("agentcc.permissions.AGENTCC_ADMIN_TOKEN_PREVIOUS", published_tok),
+    ):
+        state_req = APIRequestFactory().get(
+            "/agentcc/account-pools/internal/state/",
+            HTTP_X_AGENTCC_ADMIN_TOKEN=published_tok,
+        )
+        mirror_req = APIRequestFactory().post(
+            "/agentcc/account-pools/internal/mirror/",
+            data=mirror_body,
+            content_type="application/json",
+            HTTP_X_AGENTCC_ADMIN_TOKEN=published_tok,
+        )
+        assert pool_views.account_pools_internal_state(state_req).status_code == 401
+        assert pool_views.account_pools_internal_mirror(mirror_req).status_code == 401
+
+    # Explicit strong token succeeds and returns Cache-Control: no-store on /internal/state/.
+    strong_tok = "synthetic-rotated-strong-admin-token-9876543210fedcba"
+    with (
+        patch("agentcc.permissions.AGENTCC_ADMIN_TOKEN", ""),
+        patch("agentcc.permissions.AGENTCC_ADMIN_TOKEN_PREVIOUS", strong_tok),
+    ):
+        state_req = APIRequestFactory().get(
+            "/agentcc/account-pools/internal/state/",
+            HTTP_X_AGENTCC_ADMIN_TOKEN=strong_tok,
+        )
+        resp = pool_views.account_pools_internal_state(state_req)
+        assert resp.status_code == 200
+        assert resp["Cache-Control"] == "no-store"
