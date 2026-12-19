@@ -1,6 +1,7 @@
 import React from "react";
 import PropTypes from "prop-types";
-import { Box, Button, Tab, Tabs } from "@mui/material";
+import { LoadingButton } from "@mui/lab";
+import { Box, Tab, Tabs } from "@mui/material";
 import TabSvgIcon from "src/components/tabs/tab-svg-icon";
 import SvgColor from "src/components/svg-color";
 import { useTestDetailStoreShallow } from "./states";
@@ -22,7 +23,7 @@ const TestExecutionDetailTabsComponent = ({
 
   const { executionId } = useParams();
 
-  const { disabled, reason } = useFixMyAgentBlocked(executionId);
+  const { disabled, reason, checking } = useFixMyAgentBlocked(executionId);
 
   const { setOpenSection } = useFixMyAgentDrawerStoreShallow((s) => ({
     setOpenSection: s.setOpenSection,
@@ -68,7 +69,7 @@ const TestExecutionDetailTabsComponent = ({
       </Tabs>
 
       <CustomTooltip
-        show={disabled}
+        show={disabled && Boolean(reason)}
         title={reason}
         placement="bottom"
         arrow
@@ -76,10 +77,12 @@ const TestExecutionDetailTabsComponent = ({
         type="black"
       >
         <Box>
-          <Button
+          <LoadingButton
             variant="contained"
             color="primary"
             size="small"
+            loading={checking}
+            loadingPosition="start"
             startIcon={<SvgColor src="/assets/icons/navbar/ic_optimize.svg" />}
             onClick={() => {
               setFixMyAgentDrawerOpen(true);
@@ -90,7 +93,7 @@ const TestExecutionDetailTabsComponent = ({
             disabled={disabled}
           >
             Debug failures
-          </Button>
+          </LoadingButton>
         </Box>
       </CustomTooltip>
     </Box>

@@ -8,6 +8,7 @@ import { resetUserStore } from "./userStoreResets";
 import { resetAllStates as resetDevelopDetailStates } from "src/sections/develop-detail/states";
 import { forgetKey as forgetOmegaCodeKey } from "src/sections/omega/code/keyStore";
 import { forgetAllAccessTokens as forgetOmegaDeploymentTokens } from "src/sections/omega/deployments/lib/accessTokens";
+import { clearBuildDrafts } from "src/sections/simulate/environments/buildDrawer/buildDraft";
 import logger from "src/utils/logger";
 import { resetAllStores } from "src/utils/zustand";
 
@@ -51,6 +52,7 @@ export const resetAllUserStores = () => {
     ["attachment-media", () => resetUserStore("attachment-media")],
     ["omega-code-key", forgetOmegaCodeKey],
     ["omega-deployment-tokens", forgetOmegaDeploymentTokens],
+    ["environments-build-drafts", () => clearBuildDrafts()],
   ];
 
   for (const [name, reset] of resets) {

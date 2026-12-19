@@ -11,10 +11,16 @@ import {
 } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { parseDotEnv } from "src/pages/dashboard/harness/dotenv";
+import { isSecretEnvName } from "../buildDraft";
 import { T12 } from "../drawerStyles";
 import DrawerEnvValues from "./DrawerEnvValues";
 import { HintLine, MONO } from "./formBits";
-import { ENV_ACTION_LABELS, LIVEKIT_NAME, envValuesNote, livekitValuesNote } from "../../panels/preflightCopy";
+import {
+  ENV_ACTION_LABELS,
+  LIVEKIT_NAME,
+  envValuesNote,
+  livekitValuesNote,
+} from "../../panels/preflightCopy";
 import {
   choiceKey,
   choiceNeededText,
@@ -26,7 +32,6 @@ import {
 
 const KEY_W = 210;
 const MAX_FILE = 5 * 1024 * 1024;
-const SECRET_NAME = /(KEY|SECRET|TOKEN|PASSWORD|PASS|DSN|CREDENTIAL|AUTH)/i;
 const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 const shortcutSx = {
@@ -47,6 +52,7 @@ export default function CodeEnvValues({
   requiredNames = [],
   missingNames = [],
   rejectedNames = [],
+  reenterNames = [],
   choiceGroups = [],
   requiredChoices = [],
   values,
@@ -70,6 +76,7 @@ export default function CodeEnvValues({
   const groupedSet = new Set(groups.flatMap((group) => group.names));
   const missingSet = new Set(missingNames.filter((n) => !groupedSet.has(n)));
   const rejectedSet = new Set(rejectedNames);
+  const reenterSet = new Set(reenterNames);
   const requiredSet = new Set(
     [...requiredNames, ...missingNames].filter((n) => !groupedSet.has(n)),
   );
@@ -325,7 +332,9 @@ export default function CodeEnvValues({
           sx={{ border: "1px solid", borderColor: "divider", borderRadius: 1 }}
         >
           {rows.map((name, i) => {
-            const secret = SECRET_NAME.test(name);
+            const secret = isSecretEnvName(name);
+            const rowReenter =
+              reenterSet.has(name) && !String(values[name] ?? "").trim();
             const scanned = scannedSet.has(name);
             const required = requiredSet.has(name);
             const rowMissing =
@@ -448,6 +457,20 @@ export default function CodeEnvValues({
                     )}
                   </Stack>
                 </Stack>
+                {rowReenter && !rowRejected && !rowMissing && (
+                  <Typography
+                    role="status"
+                    data-testid={`env-reenter-${name}`}
+                    sx={{
+                      ...T12,
+                      color: "status.warning.fg",
+                      mt: 0.5,
+                      pl: { sm: `${KEY_W + 12}px` },
+                    }}
+                  >
+                    {`Re-enter: ${name}`}
+                  </Typography>
+                )}
                 {rowRejected && (
                   <Typography
                     role="alert"
@@ -577,6 +600,7 @@ CodeEnvValues.propTypes = {
   requiredNames: PropTypes.arrayOf(PropTypes.string),
   missingNames: PropTypes.arrayOf(PropTypes.string),
   rejectedNames: PropTypes.arrayOf(PropTypes.string),
+  reenterNames: PropTypes.arrayOf(PropTypes.string),
   choiceGroups: PropTypes.arrayOf(
     PropTypes.shape({
       names: PropTypes.arrayOf(PropTypes.string).isRequired,
