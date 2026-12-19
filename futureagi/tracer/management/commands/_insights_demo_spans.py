@@ -921,18 +921,38 @@ EVERY_SAME_END = (
     "written once a --end: run again with --reset and a later --end (or "
     "none, for now)."
 )
-BURY_SETTINGS = {"insert_allow_materialized_columns": 1, "async_insert": 0}
+BURY_SETTINGS = {
+    "insert_allow_materialized_columns": 1,
+    "async_insert": 0,
+    "max_threads": 2,
+}
+# Spans in one insert: small enough for the live stack's ClickHouse memory,
+# large enough to keep the parts few.
+EVERY_INSERT = 10_000
 
 
 class Refused(CommandError):
     """ClickHouse refused a write while the Topics rows were being made."""
 
 
+# Each table's time column and how much of the project's time one burial
+# statement reads, so ClickHouse's memory for FINAL stays small whatever the
+# run's size (the live stack gives it a few GiB).
+BURY_SLICES = {
+    "spans": ("start_time", timedelta(hours=2)),
+    "traces": ("created_at", timedelta(hours=6)),
+    "trace_sessions": ("first_seen", timedelta(days=1)),
+    "end_users": ("first_seen", timedelta(days=7)),
+}
+
+
 def _bury_sql(table: str, columns: tuple[str, ...]) -> str:
-    """One INSERT ... SELECT that writes every live row of a project in
-    ``table`` again with ``is_deleted = 1`` and a newer version. ``table``
-    and ``columns`` come only from this module and the writers' own lists."""
+    """One INSERT ... SELECT that writes the live rows of a project in
+    ``table`` begun in one slice of time again with ``is_deleted = 1`` and a
+    newer version. ``table`` and ``columns`` come only from this module and
+    the writers' own lists."""
     version = "_version" if "_version" in columns else "version"
+    since = BURY_SLICES[table][0]
     picks = []
     for column in columns:
         if column == "is_deleted":
@@ -950,16 +970,34 @@ def _bury_sql(table: str, columns: tuple[str, ...]) -> str:
     return (
         f"INSERT INTO {table} ({', '.join(columns)}) "
         f"SELECT {', '.join(picks)} FROM {table} FINAL "
-        "WHERE project_id = {project:UUID} AND is_deleted = 0"
+        "WHERE project_id = {project:UUID} AND is_deleted = 0 "
+        f"AND {since} >= fromUnixTimestamp64Micro({{lo:Int64}}, 'UTC') "
+        f"AND {since} < fromUnixTimestamp64Micro({{hi:Int64}}, 'UTC')"
     )
+
+
+def _bury_range(client, table: str, project_id: str) -> tuple | None:
+    """The first and last time of the project's rows in ``table``, live or
+    not (no FINAL, so it reads the key range alone); None with no rows."""
+    since = BURY_SLICES[table][0]
+    rows = client.query(
+        f"SELECT min({since}), max({since}), count() FROM {table} "
+        "WHERE project_id = {project:UUID}",
+        parameters={"project": project_id},
+    ).result_rows
+    if not rows or not rows[0][2]:
+        return None
+    low, high = rows[0][0], rows[0][1]
+    return _aware(low), _aware(high)
 
 
 def bury_project(client, project_id: str) -> int:
     """Writes every live span, trace, session and end user of the seeded
-    project again deleted, in ClickHouse itself: one INSERT ... SELECT a
-    table, scoped to the project, so a whole run's millions of rows go in
-    seconds. Inserts only, as the app's tombstone helper writes; no DELETE
-    or ALTER. Returns the spans buried."""
+    project again deleted, in ClickHouse itself: an INSERT ... SELECT for
+    each slice of time a table's rows cover (``BURY_SLICES``), scoped to the
+    project, so a whole run's millions of rows go in a minute or two with
+    little memory. Inserts only, as the app's tombstone helper writes; no
+    DELETE or ALTER. Returns the spans buried."""
     from tracer.services.clickhouse.v2.adapter import CH_INSERT_COLUMNS
     from tracer.services.clickhouse.v2.curated_writer import (
         _END_USER_COLUMNS,
@@ -967,11 +1005,11 @@ def bury_project(client, project_id: str) -> int:
     )
     from tracer.services.clickhouse.v2.trace_writer import _TRACE_COLUMNS
 
-    params = {"project": project_id, "now": time.time_ns()}
+    now = time.time_ns()
     found = client.query(
-        "SELECT count() FROM spans FINAL "
+        "SELECT count() FROM spans "
         "WHERE project_id = {project:UUID} AND is_deleted = 0",
-        parameters=params,
+        parameters={"project": project_id},
     ).result_rows
     tables = (
         ("spans", (*CH_INSERT_COLUMNS, "trace_name", "_version")),
@@ -980,9 +1018,23 @@ def bury_project(client, project_id: str) -> int:
         ("end_users", _END_USER_COLUMNS),
     )
     for table, columns in tables:
-        client.command(
-            _bury_sql(table, columns), parameters=params, settings=BURY_SETTINGS
-        )
+        span = _bury_range(client, table, project_id)
+        if span is None:
+            continue
+        sql, step = _bury_sql(table, columns), BURY_SLICES[table][1]
+        at, last = span
+        while at <= last:
+            client.command(
+                sql,
+                parameters={
+                    "project": project_id,
+                    "now": now,
+                    "lo": _micros(at),
+                    "hi": _micros(at + step),
+                },
+                settings=BURY_SETTINGS,
+            )
+            at += step
     return int(found[0][0]) if found else 0
 
 
@@ -1068,17 +1120,20 @@ class Every:
                 CH_INSERT_COLUMNS,
                 self.version,
                 types=self.types,
-                batch=EVERY_BATCH,
+                batch=EVERY_INSERT,
             )
             self.counts["spans"] += len(rows)
-        if plan.traces:
+        for start in range(0, len(plan.traces), EVERY_INSERT):
             client.insert(
                 "traces",
-                [_trace_to_row(trace) for trace in plan.traces],
+                [
+                    _trace_to_row(trace)
+                    for trace in plan.traces[start : start + EVERY_INSERT]
+                ],
                 column_names=list(_TRACE_COLUMNS),
                 settings={"async_insert": 0},
             )
-            self.counts["traces"] += len(plan.traces)
+        self.counts["traces"] += len(plan.traces)
         if plan.sessions:
             client.insert(
                 "trace_sessions",
@@ -1096,10 +1151,13 @@ class Every:
         )
 
         users = list(self.plan.end_users.values())
-        for start in range(0, len(users), EVERY_BATCH):
+        for start in range(0, len(users), EVERY_INSERT):
             self.client.insert(
                 "end_users",
-                [end_user_to_row(user) for user in users[start : start + EVERY_BATCH]],
+                [
+                    end_user_to_row(user)
+                    for user in users[start : start + EVERY_INSERT]
+                ],
                 column_names=list(_END_USER_COLUMNS),
                 settings={"async_insert": 0},
             )

@@ -509,6 +509,7 @@ def test_a_session_cut_short_at_the_end_is_never_shorter_than_its_turns():
 
 # ── Every unit ──────────────────────────────────────────────────────────────
 INSERT_INTO = re.compile(r"^INSERT INTO (\w+) ")
+SPAN_OF_TIME = re.compile(r"^SELECT min\((\w+)\), max\(\w+\), count\(\) FROM (\w+) ")
 
 
 class EveryClickHouse(FakeClickHouse):
@@ -520,25 +521,37 @@ class EveryClickHouse(FakeClickHouse):
         super().__init__()
         self.commands: list[tuple[str, dict]] = []
 
+    def _mine(self, table: str, project: str, live: bool = True) -> list[dict]:
+        rows = self.live(table) if live else self.tables[table]
+        return [row for row in rows if str(row["project_id"]) == project]
+
     def query(self, sql, parameters=None):
-        if sql.startswith("SELECT count() FROM spans FINAL"):
-            params = dict(parameters or {})
+        params = dict(parameters or {})
+        if sql.startswith("SELECT count() FROM spans WHERE"):
             self.queries.append((sql, params))
-            live = [
-                row
-                for row in self.live("spans")
-                if str(row["project_id"]) == params["project"]
+            return SimpleNamespace(
+                result_rows=[(len(self._mine("spans", params["project"])),)]
+            )
+        found = SPAN_OF_TIME.match(sql)
+        if found:
+            self.queries.append((sql, params))
+            column, table = found.group(1), found.group(2)
+            times = [
+                row[column]
+                for row in self._mine(table, params["project"], live=False)
             ]
-            return SimpleNamespace(result_rows=[(len(live),)])
+            if not times:
+                return SimpleNamespace(result_rows=[(None, None, 0)])
+            return SimpleNamespace(result_rows=[(min(times), max(times), len(times))])
         return super().query(sql, parameters)
 
     def command(self, sql, parameters=None, settings=None):
         params = dict(parameters or {})
         self.commands.append((sql, params))
         table = INSERT_INTO.match(sql).group(1)
-        _, version, _ = TABLES[table]
-        for row in self.live(table):
-            if str(row["project_id"]) != params["project"]:
+        _, version, since = TABLES[table]
+        for row in self._mine(table, params["project"]):
+            if not params["lo"] <= _micros(row[since]) < params["hi"]:
                 continue
             newer = (
                 row[version] + 1
@@ -619,19 +632,17 @@ def test_a_rerun_buries_the_whole_earlier_run_in_clickhouse(
     )
     assert after == units
     assert not before & after
-    # One INSERT ... SELECT a table and project, scoped to the project.
-    buried = [
+    # INSERT ... SELECTs, each scoped to the project and a slice of its time;
+    # the first run found nothing to bury.
+    buried = {
         INSERT_INTO.match(sql).group(1)
         for sql, params in every_clickhouse.commands
         if params["project"] == ids["support"]
-    ]
-    assert sorted(buried) == sorted(
-        ["spans", "traces", "trace_sessions", "end_users"] * 2
-    )
-    assert all(
-        "WHERE project_id = {project:UUID}" in sql
-        for sql, _ in every_clickhouse.commands
-    )
+    }
+    assert buried == {"spans", "traces", "trace_sessions", "end_users"}
+    for sql, params in every_clickhouse.commands:
+        assert "WHERE project_id = {project:UUID}" in sql
+        assert params["lo"] < params["hi"]
 
 
 def test_every_unit_is_written_once_a_run(organization, workspace, every_clickhouse):
