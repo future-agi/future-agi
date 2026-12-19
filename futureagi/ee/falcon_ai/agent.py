@@ -39,6 +39,7 @@ from ee.falcon_ai.prompt_builder import REPLAYED_BLOCK_NOTICE, PromptBuilder
 from ee.falcon_ai.tool_scope import authenticated_tool_scope, workspace_access_allowed
 from ee.falcon_ai.user_content import join_user_content
 from ee.licensing.activation_client import ManagedServiceError
+from mcp_server.usage_helpers import redact_params
 
 logger = structlog.get_logger(__name__)
 
@@ -1176,6 +1177,8 @@ class AgentLoop:
                 )
                 exec_info["tool_description"] = tool_description
 
+                safe_params = redact_params(exec_info["args"])
+                exec_info["safe_params"] = safe_params
                 await send_callback(
                     {
                         "type": "tool_call_start",
@@ -1184,7 +1187,7 @@ class AgentLoop:
                             "call_id": exec_info["call_id"],
                             "tool_name": exec_info["tool_name"],
                             "tool_description": tool_description,
-                            "params": exec_info["args"],
+                            "params": safe_params,
                             "step": exec_info["step"],
                         },
                     }
@@ -1307,7 +1310,9 @@ class AgentLoop:
                                     "message_id": assistant_message_id,
                                     "call_id": exec_info["call_id"],
                                     "tool_name": exec_info["tool_name"],
-                                    "params": exec_info["args"],
+                                    "params": exec_info.get(
+                                        "safe_params", redact_params(exec_info["args"])
+                                    ),
                                     "step": exec_info["step"],
                                 },
                             }
@@ -1321,7 +1326,10 @@ class AgentLoop:
                     return exec_info["refused_access_change"], True
                 if exec_info.get("requires_confirmation"):
                     proposed_args = json.dumps(
-                        exec_info["args"] or {}, sort_keys=True, default=str
+                        exec_info.get("safe_params", redact_params(exec_info["args"]))
+                        or {},
+                        sort_keys=True,
+                        default=str,
                     )
                     return (
                         f"Confirmation required before executing destructive tool "
@@ -1494,7 +1502,9 @@ class AgentLoop:
                         "call_id": exec_info["call_id"],
                         "tool_name": exec_info["tool_name"],
                         "tool_description": exec_info["tool_description"],
-                        "params": exec_info["args"],
+                        "params": exec_info.get(
+                            "safe_params", redact_params(exec_info["args"])
+                        ),
                         "status": "error" if is_error else "completed",
                         "result_summary": result_summary,
                         "result_full": result_text[:2000],
