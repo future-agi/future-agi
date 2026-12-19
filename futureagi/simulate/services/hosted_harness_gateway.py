@@ -5901,11 +5901,47 @@ def _validate_egress_domains(domains: list[str]) -> None:
         _validate_egress_host(domain)
 
 
+_GITHUB_SUBDOMAIN_COMPACTIONS: tuple[tuple[frozenset[str], str], ...] = (
+    (frozenset({"codeload.github.com", "api.github.com"}), "*.github.com"),
+    (
+        frozenset({"objects.githubusercontent.com", "raw.githubusercontent.com"}),
+        "*.githubusercontent.com",
+    ),
+)
+
+
+def _compact_egress_domains(
+    domains: Iterable[str], *, max_domains: int | None = None
+) -> set[str]:
+    """Deduplicate wildcard-covered subdomains and compact GitHub pairs under finite caps."""
+    normalized = _normalize_egress_domains(domains)
+    wildcard_suffixes = tuple(
+        entry[1:] for entry in normalized if entry.startswith("*.")
+    )
+    if wildcard_suffixes:
+        compacted = {
+            entry
+            for entry in normalized
+            if entry.startswith("*.") or not entry.endswith(wildcard_suffixes)
+        }
+    else:
+        compacted = set(normalized)
+
+    if max_domains is not None and len(compacted) > max_domains:
+        for members, wildcard in _GITHUB_SUBDOMAIN_COMPACTIONS:
+            if members <= compacted:
+                compacted.difference_update(members)
+                compacted.add(wildcard)
+            if len(compacted) <= max_domains:
+                break
+    return compacted
+
+
 def _validate_resolved_egress_domains(
     domains: Iterable[str], *, max_domains: int | None = _MAX_EGRESS_DOMAINS
 ) -> None:
     """Enforce the selected sandbox provider's resolved-domain limit and host rules."""
-    normalized = _normalize_egress_domains(domains)
+    normalized = _compact_egress_domains(domains, max_domains=max_domains)
     for domain in normalized:
         _validate_egress_host(domain)
     if max_domains is not None and len(normalized) > max_domains:
@@ -5913,7 +5949,8 @@ def _validate_resolved_egress_domains(
             "egress_domain_limit_exceeded",
             "resolved sandbox egress requires "
             f"{len(normalized)} domains after normalization; "
-            f"the selected sandbox provider supports at most {max_domains}",
+            f"the selected sandbox provider supports at most {max_domains}. "
+            "Reduce security.allowed_egress_domains or browser.allowed_sites.",
             status_code=400,
         )
 
@@ -6307,6 +6344,7 @@ def _authoring_egress_domains(
     provider_profile: bool,
     job: Any = None,
     language: str | None = None,
+    include_source_hosts: bool = True,
 ) -> list[str]:
     """What authoring reaches: the source host, AgentCC and package indexes.
 
@@ -6319,12 +6357,19 @@ def _authoring_egress_domains(
         if job is not None
         else "python"
     )
+    source_hosts = (
+        [
+            "github.com",
+            "codeload.github.com",
+            "api.github.com",
+            "objects.githubusercontent.com",
+            "raw.githubusercontent.com",
+        ]
+        if include_source_hosts
+        else []
+    )
     default_authoring_egress = [
-        "github.com",
-        "codeload.github.com",
-        "api.github.com",
-        "objects.githubusercontent.com",
-        "raw.githubusercontent.com",
+        *source_hosts,
         *_default_package_install_egress_domains(resolved_language),
     ]
     gateway_host = next(
@@ -6416,19 +6461,29 @@ def _with_certify_egress(
     simulator_env: Mapping[str, str],
     *,
     max_domains: int | None,
+    language: str | None = None,
+    include_source_hosts: bool = True,
 ) -> set[str]:
     """A cache miss certifies in the run sandbox, so it also needs authoring's egress."""
-    merged = _normalize_egress_domains(
+    merged = _compact_egress_domains(
         [
             *allowed_domains,
-            *_authoring_egress_domains(simulator_env, "", provider_profile=False),
-        ]
+            *_authoring_egress_domains(
+                simulator_env,
+                "",
+                provider_profile=False,
+                language=language,
+                include_source_hosts=include_source_hosts,
+            ),
+        ],
+        max_domains=max_domains,
     )
     if max_domains is not None and len(merged) > max_domains:
         raise HostedHarnessError(
             "bundle_cache_miss_egress",
             "this run has to rebuild its environment bundle, which needs "
-            f"{len(merged)} egress domains; the sandbox provider allows {max_domains}",
+            f"{len(merged)} egress domains; the sandbox provider allows {max_domains}. "
+            "Reduce security.allowed_egress_domains or browser.allowed_sites.",
             status_code=422,
         )
     return merged
@@ -6451,12 +6506,15 @@ def _with_package_install_egress(
             "index setting has no valid host",
             status_code=422,
         )
-    merged = _normalize_egress_domains([*allowed_domains, *package_hosts])
+    merged = _compact_egress_domains(
+        [*allowed_domains, *package_hosts], max_domains=max_domains
+    )
     if max_domains is not None and len(merged) > max_domains:
         raise HostedHarnessError(
             "agent_install_egress",
             "this run installs its agent's packages, which needs "
-            f"{len(merged)} egress domains; the sandbox provider allows {max_domains}",
+            f"{len(merged)} egress domains; the sandbox provider allows {max_domains}. "
+            "Reduce security.allowed_egress_domains or browser.allowed_sites.",
             status_code=422,
         )
     return merged
@@ -7965,10 +8023,18 @@ class HostedHarnessGateway:
                 connector_error or assembly_error or seed_error or install_egress_error
             ):
                 try:
+                    source = payload.get("source")
+                    source_kind = (
+                        str(source.get("kind") or "").strip().lower()
+                        if isinstance(source, Mapping)
+                        else ""
+                    )
                     allowed_domains = _with_certify_egress(
                         allowed_domains,
                         simulator_env,
                         max_domains=self.client.max_egress_domains,
+                        language=_code_agent_runtime_language(payload),
+                        include_source_hosts=(source_kind == "github"),
                     )
                 except HostedHarnessError as exc:
                     certify_egress_error = exc

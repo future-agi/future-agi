@@ -48,6 +48,7 @@ def _load_egress_helpers(
         "_NODE_RUNTIME_LANGUAGES",
         "_DNS_LABEL",
         "_NOT_IN_A_HOSTNAME",
+        "_GITHUB_SUBDOMAIN_COMPACTIONS",
     }
     wanted_funcs = {
         "_code_agent_runtime_language",
@@ -57,6 +58,8 @@ def _load_egress_helpers(
         "_authoring_egress_domains",
         "_package_install_egress_domains",
         "_is_plain_dns_hostname",
+        "_compact_egress_domains",
+        "_with_certify_egress",
         "_with_package_install_egress",
     }
 
@@ -184,3 +187,133 @@ def test_replacement_override_preserves_private_mirror_behavior():
     assert ns["_package_install_egress_domains"](language="node") == [
         "pkgs.example-mirror.test"
     ]
+
+
+def test_certify_egress_for_non_github_browser_node_fits_within_daytona_20_cap():
+    ns = _load_egress_helpers()
+    browser_sites = {f"site{i}.example.test" for i in range(10)}
+    base = browser_sites | {
+        "api.openai.com",
+        "gateway.example.test",
+        "callback.example.test",
+    }
+    merged = ns["_with_certify_egress"](
+        base,
+        {},
+        max_domains=20,
+        language="node",
+        include_source_hosts=False,
+    )
+    assert len(merged) == 17
+    assert {
+        "pypi.org",
+        "files.pythonhosted.org",
+        "registry.npmjs.org",
+        "registry.yarnpkg.com",
+    } <= merged
+    assert "github.com" not in merged
+
+
+def test_certify_egress_for_github_browser_node_compacts_github_subdomains_to_fit_20_cap():
+    ns = _load_egress_helpers()
+    browser_sites = {f"site{i}.example.test" for i in range(10)}
+    base = browser_sites | {
+        "api.openai.com",
+        "gateway.example.test",
+        "callback.example.test",
+    }
+    merged = ns["_with_certify_egress"](
+        base,
+        {},
+        max_domains=20,
+        language="node",
+        include_source_hosts=True,
+    )
+    assert len(merged) == 20
+    assert {"github.com", "*.github.com", "*.githubusercontent.com"} <= merged
+    assert {"registry.npmjs.org", "registry.yarnpkg.com"} <= merged
+
+
+def test_compact_egress_domains_deduplicates_wildcard_covered_subdomains_only():
+    ns = _load_egress_helpers()
+    compacted = ns["_compact_egress_domains"](
+        {"*.example.test", "api.example.test", "deep.sub.example.test", "example.test"}
+    )
+    assert compacted == {"*.example.test", "example.test"}
+
+
+def test_certify_egress_over_cap_raises_actionable_error():
+    ns = _load_egress_helpers()
+    too_many = {f"site{i}.example.test" for i in range(19)}
+    with pytest.raises(_HostedHarnessError) as exc_info:
+        ns["_with_certify_egress"](
+            too_many,
+            {},
+            max_domains=20,
+            language="node",
+            include_source_hosts=False,
+        )
+    assert exc_info.value.code == "bundle_cache_miss_egress"
+    assert "allowed_egress_domains" in str(exc_info.value)
+    assert "browser.allowed_sites" in str(exc_info.value)
+
+
+def test_daytona_validate_allowed_domains_deduplicates_and_enforces_20_cap():
+    daytona_path = (
+        Path(__file__).resolve().parents[1]
+        / "services"
+        / "hosted_sandbox"
+        / "daytona.py"
+    )
+    source = daytona_path.read_text(encoding="utf-8")
+    tree = ast.parse(source, filename=str(daytona_path))
+
+    class _ConfigErr(Exception):
+        pass
+
+    wanted_assigns = {
+        "_DNS_LABEL",
+        "_ALLOWED_DOMAIN_PATTERN",
+        "_DAYTONA_MAX_EGRESS_DOMAINS",
+    }
+    selected: list[ast.stmt] = []
+    for node in tree.body:
+        if (
+            isinstance(node, ast.FunctionDef)
+            and node.name == "_validate_daytona_allowed_domains"
+        ):
+            selected.append(node)
+        elif isinstance(node, ast.Assign):
+            if any(
+                isinstance(t, ast.Name) and t.id in wanted_assigns for t in node.targets
+            ):
+                selected.append(node)
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+            if node.target.id in wanted_assigns:
+                selected.append(node)
+
+    ns: dict[str, Any] = {
+        "ipaddress": ipaddress,
+        "re": re,
+        "SandboxProviderConfigurationError": _ConfigErr,
+    }
+    exec(
+        compile(ast.Module(body=selected, type_ignores=[]), str(daytona_path), "exec"),
+        ns,
+    )
+    validate = ns["_validate_daytona_allowed_domains"]
+
+    deduped = validate(
+        (
+            "pypi.org",
+            "PYPI.ORG.",
+            "*.github.com",
+            "api.github.com",
+            "github.com",
+        )
+    )
+    assert deduped == ("pypi.org", "*.github.com", "github.com")
+
+    over_cap = tuple(f"host{i}.example.test" for i in range(21))
+    with pytest.raises(_ConfigErr, match="at most 20 egress domains"):
+        validate(over_cap)
