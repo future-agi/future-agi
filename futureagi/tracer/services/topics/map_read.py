@@ -1279,6 +1279,7 @@ def _focus(project, lens, model: dict, topic_id: str, this_start, end) -> dict:
         project, lens, window=(this_start, end), include_other=True
     )
     _subtopics(base, by_id, clusters, members, topic_id, this_start, end)
+    _counted_parts(project, lens, focus, topic_id, (this_start, end))
     keep = {topic_id, *(focus.get("neighbors") or [])[:FOCUS_NEIGHBOURS]}
     return {
         **model,
@@ -1287,6 +1288,43 @@ def _focus(project, lens, model: dict, topic_id: str, this_start, end) -> dict:
         ],
         "points": [p for p in model["points"] if p["cluster_id"] in keep],
     }
+
+
+def _counted_parts(project, lens, focus: dict, topic_id: str, window) -> None:
+    """A topic page's failing parts named after a topic of the paired
+    grouping carry the count the page's Breakdown gives that pair: the
+    topic's units of the week that the paired topic also holds, counted
+    rather than added up from the dots' weights. At most MAX_LOBES counts."""
+    from tracer.services.topics import store
+
+    lobes = list(focus.get("lobes") or [])
+    linked = [
+        lobe for lobe in lobes if (lobe.get("rule") or {}).get("source") == "link"
+    ]
+    if not linked:
+        return
+    mine = (
+        store.assignments(
+            project, lens, window=window, topic_ids=[topic_id], include_other=False
+        )
+        .order_by()
+        .values("fact_id")
+    )
+    counted = {}
+    for lobe in linked:
+        rule = lobe["rule"]
+        counted[lobe.get("id")] = (
+            store.assignments(
+                project, str(rule.get("key")), window=window, include_other=False
+            )
+            .filter(topic_id=rule.get("v"), fact_id__in=mine)
+            .count()
+        )
+    # New dicts: the build these came from may be the hour's kept one.
+    for index, lobe in enumerate(lobes):
+        if lobe.get("id") in counted:
+            lobes[index] = {**lobe, "size": counted[lobe.get("id")]}
+    focus["lobes"] = lobes
 
 
 def _matched(project, lens, model: dict, unit_ids, window, this_start) -> dict:
