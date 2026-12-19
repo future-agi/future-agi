@@ -10,6 +10,7 @@ import PropTypes from "prop-types";
 import SvgColor from "src/components/svg-color";
 import { ShowComponent } from "src/components/show";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { enqueueSnackbar } from "notistack";
 import axios, { endpoints } from "src/utils/axios";
 import { useParams } from "react-router";
 
@@ -40,10 +41,26 @@ const PromptLabel = ({ name, id, version, viewOnly, showRemove, disabled }) => {
         version: version.template_version,
       }),
 
-    onSuccess: () => {
+    onSuccess: (response) => {
       queryClient.invalidateQueries({
         queryKey: ["prompt-versions", promptId],
       });
+      const payload = response?.data?.result ?? response?.data ?? {};
+      const movedFrom = Array.isArray(payload.moved_from_versions)
+        ? payload.moved_from_versions.filter(Boolean)
+        : [];
+      const labelName = payload.label_name || name;
+      const targetVersion = payload.version || version?.template_version;
+      if (movedFrom.length > 0) {
+        enqueueSnackbar(
+          `Moved "${labelName}" from ${movedFrom.join(", ")} to ${targetVersion}`,
+          { variant: "info" },
+        );
+      } else {
+        enqueueSnackbar(`Assigned "${labelName}" to ${targetVersion}`, {
+          variant: "success",
+        });
+      }
     },
   });
 
