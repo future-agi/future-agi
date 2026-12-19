@@ -297,6 +297,11 @@ export default function SetupTopics({ projectId, config, canWrite }) {
   const week = setupWeek(data);
   const perWeek = data?.estimate?.credits_per_week;
   const month = data?.estimate?.credits_30_days;
+  // A deployment that never bills says so at once, whether or not the
+  // sample preview runs.
+  const notBilled =
+    !Number.isFinite(perWeek) &&
+    (data?.status === "done" || config.credits?.billed === false);
   const busy = save.isPending || enable.isPending;
   // Basic reads with local embeddings: only AI-assisted costs credits.
   const showCredits =
@@ -389,7 +394,7 @@ export default function SetupTopics({ projectId, config, canWrite }) {
                 {`~${formatCount(Math.ceil(perWeek))} credits a week`}
               </Typography>
             )}
-            {data?.status === "done" && !Number.isFinite(perWeek) && (
+            {notBilled && (
               <Stack direction="row" alignItems="center" gap={0.5}>
                 <Typography variant="s1" color="text.secondary">
                   No credits on this deployment
