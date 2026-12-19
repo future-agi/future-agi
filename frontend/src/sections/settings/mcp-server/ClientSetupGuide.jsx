@@ -16,39 +16,8 @@ import {
 } from "@mui/material";
 import Section from "src/components/section";
 import Iconify from "src/components/iconify";
+import CodeBlock from "src/components/code-block/CodeBlock";
 import { enqueueSnackbar } from "notistack";
-
-CopyButton.propTypes = {
-  text: PropTypes.string,
-};
-
-function CopyButton({ text }) {
-  const theme = useTheme();
-
-  const handleCopy = () => {
-    navigator.clipboard.writeText(text).then(() => {
-      enqueueSnackbar("Copied to clipboard", { variant: "success" });
-    });
-  };
-
-  return (
-    <Tooltip title="Copy">
-      <IconButton
-        size="small"
-        onClick={handleCopy}
-        sx={{
-          position: "absolute",
-          top: 8,
-          right: 8,
-          color: theme.palette.text.secondary,
-          "&:hover": { bgcolor: "action.hover" },
-        }}
-      >
-        <Iconify icon="solar:copy-linear" width={16} />
-      </IconButton>
-    </Tooltip>
-  );
-}
 
 TabPanel.propTypes = {
   children: PropTypes.node,
@@ -213,20 +182,8 @@ export default function ClientSetupGuide({ config }) {
     },
   ];
 
-  // Theme-aware styles
-  const codeBlockSx = {
-    bgcolor: "background.neutral",
-    color: "text.primary",
-    p: 2,
-    borderRadius: 1,
-    fontFamily: "monospace",
-    fontSize: 12,
-    overflow: "auto",
-    whiteSpace: "pre",
-    position: "relative",
-    lineHeight: 1.6,
-    border: "1px solid",
-    borderColor: "divider",
+  const handleCopied = () => {
+    enqueueSnackbar("Copied to clipboard", { variant: "success" });
   };
 
   return (
@@ -444,10 +401,12 @@ export default function ClientSetupGuide({ config }) {
           >
             {item.filePath}
           </Typography>
-          <Box sx={codeBlockSx}>
-            <CopyButton text={item.code} />
-            {item.code}
-          </Box>
+          <CodeBlock
+            code={item.code}
+            label={`${item.label} setup`}
+            ariaLabel="Copy"
+            onCopy={handleCopied}
+          />
           {item.then && (
             <>
               <Typography
@@ -455,10 +414,12 @@ export default function ClientSetupGuide({ config }) {
               >
                 {item.then.text}
               </Typography>
-              <Box sx={codeBlockSx}>
-                <CopyButton text={item.then.code} />
-                {item.then.code}
-              </Box>
+              <CodeBlock
+                code={item.then.code}
+                label={`${item.label} login command`}
+                ariaLabel="Copy"
+                onCopy={handleCopied}
+              />
             </>
           )}
         </TabPanel>
