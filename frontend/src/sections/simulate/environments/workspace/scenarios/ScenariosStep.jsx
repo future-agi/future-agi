@@ -313,6 +313,7 @@ export default function ScenariosStep({
   );
   const setQualityReview = useSetScenarioQualityReview(env?.id ?? null);
   const { canEdit } = useSimulationAccess();
+  const isBenchmark = Boolean(env?.benchmarkRelease);
   const benchmarkLocked = Boolean(env?.benchmarkRelease?.isLocked);
   const lockedRepeats =
     benchmarkLocked && env?.benchmarkRelease?.repeats > 0
@@ -672,7 +673,9 @@ export default function ScenariosStep({
   };
 
   // Only versioned environments carry lifecycle counts; unversioned ones show no line and no State filter.
-  const countsText = countsLine(pageData.proofCounts);
+  const countsText = isBenchmark
+    ? "Graded by the benchmark"
+    : countsLine(pageData.proofCounts);
   const reduceMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   // The rows a running validation is proving read Validating.
   const { data: runningValidation } = useRunningScenarioValidation(
@@ -1915,13 +1918,19 @@ export default function ScenariosStep({
               onToggleArchived={toggleArchived}
               mustPassFilterActive={mustPassFilterActive}
               onToggleMustPassFilter={handleToggleMustPassFilter}
-              onFilterNotProved={hasStates ? handleFilterNotProved : undefined}
+              onFilterNotProved={
+                hasStates && !isBenchmark ? handleFilterNotProved : undefined
+              }
               showValidateControls={Boolean(
-                versioningEnabled && !rowsLocked && env?.id && pageData.proofCounts,
+                !isBenchmark &&
+                  versioningEnabled &&
+                  !rowsLocked &&
+                  env?.id &&
+                  pageData.proofCounts,
               )}
               reproveCount={reproveCount}
             />
-            {!rowsLocked && env?.id && !versioningEnabled && (
+            {!isBenchmark && !rowsLocked && env?.id && !versioningEnabled && (
               <Typography sx={{ typography: "s3", color: "text.secondary", pb: 1 }}>
                 Validating scenarios requires environment versioning.
               </Typography>
@@ -1957,7 +1966,9 @@ export default function ScenariosStep({
                   canEditMustPass ? toggleRowMustPass : undefined
                 }
                 onValidateRow={
-                  pageData.proofCounts ? validateSingleRow : undefined
+                  !isBenchmark && pageData.proofCounts
+                    ? validateSingleRow
+                    : undefined
                 }
                 onArchiveRow={
                   pageData.proofCounts ? archiveRowAction : undefined
@@ -2014,6 +2025,7 @@ export default function ScenariosStep({
       <ScenarioDrawer
         envId={env?.id}
         worldSurface={env?.worldSurface || null}
+        isBenchmark={isBenchmark}
         onLifecycleChange={(lifecycle) =>
           setOpenRow((prev) =>
             prev && lifecycle ? { ...prev, lifecycle } : prev,
