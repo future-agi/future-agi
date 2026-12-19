@@ -741,6 +741,7 @@ def advance_reproduce(evidence_import_id: str) -> bool:
     now = timezone.now()
     still_running = False
     active_chunk_indices: set[int] = set()
+    cancelled_chunk_indices: set[int] = set()
 
     for repro_run in existing_runs:
         run = repro_run.run
@@ -757,8 +758,16 @@ def advance_reproduce(evidence_import_id: str) -> bool:
             if run.state not in _TERMINAL_STATES:
                 if not chunk_cases:
                     _cancel_run_safe(str(run.id))
+                    cancelled_chunk_indices.add(repro_run.chunk_index)
                 else:
                     active_chunk_indices.add(repro_run.chunk_index)
+            continue
+        if run.state == HostedHarnessJob.State.CANCELED:
+            # Restored DRAFTED cases (e.g. after unreject_cases) should relaunch instead of
+            # settling as failed against an earlier canceled run.
+            repro_run.delete()
+            existing_by_chunk.pop(repro_run.chunk_index, None)
+            cancelled_chunk_indices.add(repro_run.chunk_index)
             continue
         timed_out = now - repro_run.created_at > REPRODUCE_TIMEOUT
         evals_done = (
@@ -791,7 +800,10 @@ def advance_reproduce(evidence_import_id: str) -> bool:
         for idx in range(expected_chunks)
     )
     has_undispatched = any(
-        rr.run.state == HostedHarnessJob.State.QUEUED for rr in existing_runs
+        rr.run.state == HostedHarnessJob.State.QUEUED
+        and rr.chunk_index not in cancelled_chunk_indices
+        and any(cid in cases_by_id for cid in (rr.case_ids or []))
+        for rr in existing_runs
     )
     if not existing_runs or has_unlaunched or has_undispatched:
         any_active = _launch_reproduce_chunks(

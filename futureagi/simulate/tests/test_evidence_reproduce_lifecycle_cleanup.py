@@ -2,208 +2,17 @@
 
 from __future__ import annotations
 
-import ast
-import importlib
-import importlib.util
-import sys
-import types
 from contextlib import nullcontext
 from datetime import UTC, datetime
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
-
-def _has_real_django() -> bool:
-    existing = sys.modules.get("django")
-    if existing is not None:
-        return getattr(existing, "__spec__", None) is not None
-    return importlib.util.find_spec("django") is not None
-
-
-def _ensure_pkg(name: str) -> types.ModuleType:
-    mod = sys.modules.get(name)
-    if mod is None:
-        mod = types.ModuleType(name)
-        mod.__path__ = []  # type: ignore[attr-defined]
-        sys.modules[name] = mod
-    elif not hasattr(mod, "__path__"):
-        mod.__path__ = []  # type: ignore[attr-defined]
-    if "." in name:
-        parent_name, child = name.rsplit(".", 1)
-        parent = _ensure_pkg(parent_name)
-        setattr(parent, child, mod)
-    return mod
-
-
-def _stub_common_standalone_deps() -> None:
-    _ensure_pkg("django")
-    django_conf = _ensure_pkg("django.conf")
-    if not hasattr(django_conf, "settings"):
-        django_conf.settings = SimpleNamespace(
-            HARNESS_MAX_EXECUTIONS_PER_RUN=100,
-            HARNESS_SCENARIO_PASS_THRESHOLD=0.5,
-        )
-
-    django_db = _ensure_pkg("django.db")
-    if not hasattr(django_db, "transaction"):
-        django_db.transaction = SimpleNamespace(atomic=lambda: nullcontext())
-    django_db_models = _ensure_pkg("django.db.models")
-    if not hasattr(django_db_models, "Q"):
-        django_db_models.Q = MagicMock()
-
-    _ensure_pkg("django.utils")
-    django_tz = _ensure_pkg("django.utils.timezone")
-    if not hasattr(django_tz, "now"):
-        django_tz.now = lambda: datetime(2026, 12, 19, tzinfo=UTC)
-
-    if "structlog" not in sys.modules:
-        structlog_mod = types.ModuleType("structlog")
-        structlog_mod.get_logger = lambda *_a, **_kw: MagicMock()
-        sys.modules["structlog"] = structlog_mod
-
-    _ensure_pkg("simulate")
-    models_mod = _ensure_pkg("simulate.models")
-
-    class _ImportStatus:
-        DRAFTING = "drafting"
-        READY = "ready"
-        FAILED = "failed"
-        CANCELED = "canceled"
-
-    class _SourceKind:
-        OBSERVE = "observe"
-        SESSION = "session"
-        CALL = "call"
-        TRACE = "trace"
-        DATASET = "dataset"
-        TRANSCRIPT = "transcript"
-        ERROR_FEED = "error_feed"
-        FAILING_CASE = "failing_case"
-
-    class _CaseStatus:
-        PENDING = "pending"
-        QUEUED = "queued"
-        DRAFTED = "drafted"
-        BLOCKED = "blocked"
-        ADDED = "added"
-        REJECTED = "rejected"
-        MERGED = "merged"
-        DISCARDED = "discarded"
-
-    class _JobState:
-        QUEUED = "queued"
-        PENDING = "pending"
-        RUNNING = "running"
-        COMPLETED = "completed"
-        FAILED = "failed"
-        CANCELED = "canceled"
-
-    if not hasattr(models_mod, "EvidenceImport"):
-        models_mod.EvidenceImport = SimpleNamespace(
-            Status=_ImportStatus,
-            SourceKind=_SourceKind,
-            StopReason=SimpleNamespace(USER="user", USAGE_LIMIT="usage_limit"),
-            Goal=SimpleNamespace(REPRODUCE="reproduce", PREVENT="prevent"),
-            StartingData=SimpleNamespace(SYNTHETIC="synthetic", REAL="real"),
-            no_workspace_objects=MagicMock(),
-            objects=MagicMock(),
-        )
-    pii_mod = _ensure_pkg("tracer.utils.pii_scrubber")
-    if not hasattr(pii_mod, "REDACTION_TOKENS"):
-        pii_mod.REDACTION_TOKENS = ("<PERSON>",)
-    if not hasattr(models_mod, "EvidenceImportCase"):
-        models_mod.EvidenceImportCase = SimpleNamespace(
-            Status=_CaseStatus,
-            no_workspace_objects=MagicMock(),
-            objects=MagicMock(),
-        )
-    if not hasattr(models_mod, "EvidenceReproduceRun"):
-        models_mod.EvidenceReproduceRun = SimpleNamespace(
-            no_workspace_objects=MagicMock(),
-        )
-    if not hasattr(models_mod, "HostedHarnessJob"):
-        models_mod.HostedHarnessJob = SimpleNamespace(
-            State=_JobState,
-            no_workspace_objects=MagicMock(),
-        )
-    if not hasattr(models_mod, "AgentFixIssueJob"):
-        models_mod.AgentFixIssueJob = SimpleNamespace(
-            no_workspace_objects=MagicMock(),
-        )
-
-
-def _load_standalone_module(mod_name: str, src_path: Path):
-    if _has_real_django():
-        return importlib.import_module(mod_name)
-
-    existing = sys.modules.get(mod_name)
-    if existing is not None and getattr(existing, "__file__", None) == str(src_path):
-        return existing
-
-    _stub_common_standalone_deps()
-
-    tree = ast.parse(src_path.read_text())
-    for node in ast.walk(tree):
-        if isinstance(node, ast.ImportFrom) and node.module:
-            if node.module.startswith(
-                (
-                    "simulate.",
-                    "futureagi.",
-                    "django.",
-                    "model_hub.",
-                    "tracer.",
-                    "common.",
-                    "utils.",
-                    "core.",
-                )
-            ):
-                mod = _ensure_pkg(node.module)
-                for alias in node.names:
-                    if alias.name != "*" and not hasattr(mod, alias.name):
-                        setattr(mod, alias.name, MagicMock())
-
-    ev_imp_sel = sys.modules.get("simulate.selectors.evidence_import")
-    if ev_imp_sel is not None and not isinstance(
-        getattr(ev_imp_sel, "DRAFT_BATCH", None), int
-    ):
-        ev_imp_sel.DRAFT_BATCH = 20
-
-    spec = importlib.util.spec_from_file_location(mod_name, src_path)
-    assert spec is not None and spec.loader is not None
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules[mod_name] = mod
-    try:
-        spec.loader.exec_module(mod)
-    except Exception:
-        sys.modules.pop(mod_name, None)
-        raise
-    return mod
-
-
-def _import_reproduce_module():
-    return _load_standalone_module(
-        "simulate.services.evidence_reproduce",
-        Path(__file__).resolve().parents[1] / "services" / "evidence_reproduce.py",
-    )
-
-
-def _import_review_module():
-    return _load_standalone_module(
-        "simulate.selectors.evidence_review",
-        Path(__file__).resolve().parents[1] / "selectors" / "evidence_review.py",
-    )
-
-
-def _import_evidence_import_module():
-    return _load_standalone_module(
-        "simulate.services.evidence_import",
-        Path(__file__).resolve().parents[1] / "services" / "evidence_import.py",
-    )
+from simulate.selectors import evidence_review as rev
+from simulate.services import evidence_import as ei
+from simulate.services import evidence_reproduce as er
 
 
 def test_advance_reproduce_cancels_active_runs_when_import_deleted() -> None:
-    er = _import_reproduce_module()
     active_run = SimpleNamespace(
         run_id="run-deleted-1",
         run=SimpleNamespace(
@@ -220,7 +29,9 @@ def test_advance_reproduce_cancels_active_runs_when_import_deleted() -> None:
     qs_runs.filter.return_value = qs_runs
     qs_runs.select_related.return_value = [active_run]
 
-    import_model = SimpleNamespace(no_workspace_objects=qs_import)
+    import_model = SimpleNamespace(
+        Status=er.EvidenceImport.Status, no_workspace_objects=qs_import
+    )
     run_model = SimpleNamespace(no_workspace_objects=qs_runs)
 
     with (
@@ -234,7 +45,6 @@ def test_advance_reproduce_cancels_active_runs_when_import_deleted() -> None:
 
 
 def test_advance_reproduce_cancels_active_runs_when_no_drafted_cases_remain() -> None:
-    er = _import_reproduce_module()
     imp = SimpleNamespace(id="imp-1", reproduce_trials=2)
     active_run = SimpleNamespace(
         run_id="run-orphan-1",
@@ -254,7 +64,9 @@ def test_advance_reproduce_cancels_active_runs_when_no_drafted_cases_remain() ->
     qs_runs.filter.return_value = qs_runs
     qs_runs.select_related.return_value = [active_run]
 
-    import_model = SimpleNamespace(no_workspace_objects=qs_import)
+    import_model = SimpleNamespace(
+        Status=er.EvidenceImport.Status, no_workspace_objects=qs_import
+    )
     case_model = SimpleNamespace(
         Status=er.EvidenceImportCase.Status, no_workspace_objects=qs_cases
     )
@@ -274,7 +86,6 @@ def test_advance_reproduce_cancels_active_runs_when_no_drafted_cases_remain() ->
 def test_advance_reproduce_cancels_chunk_run_when_all_chunk_cases_left_drafted() -> (
     None
 ):
-    er = _import_reproduce_module()
     imp = SimpleNamespace(id="imp-1", reproduce_trials=1)
     kept_case = SimpleNamespace(
         id="case-kept",
@@ -288,7 +99,7 @@ def test_advance_reproduce_cancels_chunk_run_when_all_chunk_cases_left_drafted()
         created_at=datetime(2026, 12, 19, tzinfo=UTC),
         run=SimpleNamespace(
             id="run-chunk-0",
-            state=er.HostedHarnessJob.State.RUNNING,
+            state=er.HostedHarnessJob.State.QUEUED,
             test_execution_id=None,
             test_execution=None,
         ),
@@ -308,7 +119,9 @@ def test_advance_reproduce_cancels_chunk_run_when_all_chunk_cases_left_drafted()
     qs_runs.select_related.return_value = qs_runs
     qs_runs.order_by.return_value = [orphaned_chunk]
 
-    import_model = SimpleNamespace(no_workspace_objects=qs_import)
+    import_model = SimpleNamespace(
+        Status=er.EvidenceImport.Status, no_workspace_objects=qs_import
+    )
     case_model = SimpleNamespace(
         Status=er.EvidenceImportCase.Status, no_workspace_objects=qs_cases
     )
@@ -319,14 +132,76 @@ def test_advance_reproduce_cancels_chunk_run_when_all_chunk_cases_left_drafted()
         patch.object(er, "EvidenceImportCase", case_model),
         patch.object(er, "EvidenceReproduceRun", run_model),
         patch.object(er, "_cancel_run_safe") as cancel_mock,
+        patch.object(er, "_launch_reproduce_chunks") as launch_mock,
     ):
-        er.advance_reproduce("imp-1")
+        done = er.advance_reproduce("imp-1")
 
     cancel_mock.assert_called_once_with(str(orphaned_chunk.run.id))
+    launch_mock.assert_not_called()
+    assert done is True
+
+
+def test_advance_reproduce_relaunches_canceled_chunk_when_rejected_case_restored() -> (
+    None
+):
+    imp = SimpleNamespace(id="imp-1", reproduce_trials=1)
+    restored_case = SimpleNamespace(
+        id="case-restored",
+        proposal_object_key="obj/restored",
+        scenario_key="scen-restored",
+        reproduction=None,
+    )
+    canceled_chunk = SimpleNamespace(
+        chunk_index=0,
+        case_ids=["case-restored"],
+        created_at=datetime(2026, 12, 19, tzinfo=UTC),
+        delete=MagicMock(),
+        run=SimpleNamespace(
+            id="run-canceled-0",
+            state=er.HostedHarnessJob.State.CANCELED,
+            test_execution_id=None,
+            test_execution=None,
+        ),
+    )
+
+    qs_import = MagicMock()
+    qs_import.select_related.return_value = qs_import
+    qs_import.filter.return_value = qs_import
+    qs_import.first.return_value = imp
+
+    qs_cases = MagicMock()
+    qs_cases.filter.return_value = qs_cases
+    qs_cases.order_by.return_value = [restored_case]
+
+    qs_runs = MagicMock()
+    qs_runs.filter.return_value = qs_runs
+    qs_runs.select_related.return_value = qs_runs
+    qs_runs.order_by.return_value = [canceled_chunk]
+
+    import_model = SimpleNamespace(
+        Status=er.EvidenceImport.Status, no_workspace_objects=qs_import
+    )
+    case_model = SimpleNamespace(
+        Status=er.EvidenceImportCase.Status, no_workspace_objects=qs_cases
+    )
+    run_model = SimpleNamespace(no_workspace_objects=qs_runs)
+
+    with (
+        patch.object(er, "EvidenceImport", import_model),
+        patch.object(er, "EvidenceImportCase", case_model),
+        patch.object(er, "EvidenceReproduceRun", run_model),
+        patch.object(er, "_settle_chunk") as settle_mock,
+        patch.object(er, "_launch_reproduce_chunks", return_value=True) as launch_mock,
+    ):
+        done = er.advance_reproduce("imp-1")
+
+    settle_mock.assert_not_called()
+    canceled_chunk.delete.assert_called_once()
+    launch_mock.assert_called_once()
+    assert done is False
 
 
 def test_evidence_review_counts_reproducing_only_for_drafted_cases() -> None:
-    rev = _import_review_module()
     case_status = rev.EvidenceImportCase.Status
     now = datetime(2026, 12, 19, tzinfo=UTC)
 
@@ -355,9 +230,6 @@ def test_evidence_review_counts_reproducing_only_for_drafted_cases() -> None:
         source_kind="observe",
         project_id="proj-1",
         dataset_id=None,
-        agent_version_id=None,
-        organization_id="org-1",
-        workspace_id="ws-1",
         created_at=now,
         drafting_job_id=None,
         drafting_batches_done=1,
@@ -368,7 +240,7 @@ def test_evidence_review_counts_reproducing_only_for_drafted_cases() -> None:
         starting_data={},
         suite="default",
         tags=[],
-        environment=SimpleNamespace(id="env-1", agent_version_id=None),
+        environment=SimpleNamespace(id="env-1"),
     )
 
     non_drafted_cases = [
@@ -444,17 +316,16 @@ def test_evidence_review_counts_reproducing_only_for_drafted_cases() -> None:
     assert result_active["reproduce_progress"]["done"] == 1
 
 
-def test_evidence_import_clears_inflight_reproduction_on_case_transitions() -> None:
-    ei = _import_evidence_import_module()
+def test_evidence_import_clears_inflight_reproduction_on_all_case_transitions() -> None:
     now = datetime(2026, 12, 19, tzinfo=UTC)
 
+    # 1. Direct _clear_pending_reproduction behavior
     qs_objects = MagicMock()
     qs_filtered = MagicMock()
     qs_objects.filter.return_value = qs_filtered
     case_model = SimpleNamespace(
         Status=ei.EvidenceImportCase.Status, objects=qs_objects
     )
-
     with patch.object(ei, "EvidenceImportCase", case_model):
         ei._clear_pending_reproduction([], now)
         qs_objects.filter.assert_not_called()
@@ -466,16 +337,17 @@ def test_evidence_import_clears_inflight_reproduction_on_case_transitions() -> N
         )
         qs_filtered.update.assert_called_once_with(reproduction=None, updated_at=now)
 
-    imp = SimpleNamespace(id="imp-1", environment_id="env-1")
+    # 2. merge_cases
+    imp = SimpleNamespace(id="imp-1", pk="imp-1", environment_id="env-1", selection={})
     locked_cases = [SimpleNamespace(id="keep-1"), SimpleNamespace(id="drop-2")]
     qs_merge = MagicMock()
     qs_merge.filter.return_value = qs_merge
-    case_model_merge = SimpleNamespace(
-        Status=ei.EvidenceImportCase.Status, objects=qs_merge
-    )
-
     with (
-        patch.object(ei, "EvidenceImportCase", case_model_merge),
+        patch.object(
+            ei,
+            "EvidenceImportCase",
+            SimpleNamespace(Status=ei.EvidenceImportCase.Status, objects=qs_merge),
+        ),
         patch.object(ei.transaction, "atomic", return_value=nullcontext()),
         patch.object(ei, "lock_import_environment", MagicMock()),
         patch.object(ei, "_locked_cases", return_value=locked_cases),
@@ -483,5 +355,107 @@ def test_evidence_import_clears_inflight_reproduction_on_case_transitions() -> N
         patch.object(ei, "_clear_pending_reproduction") as clear_mock,
     ):
         ei.merge_cases(imp, ["keep-1", "drop-2"], keep="keep-1")
-
     clear_mock.assert_called_once_with(["drop-2"], now)
+
+    # 3. discard_open_cases
+    qs_open = MagicMock()
+    qs_open.filter.return_value = qs_open
+    qs_open.select_for_update.return_value = qs_open
+    qs_open.values_list.return_value = ["open-1", "open-2"]
+    with (
+        patch.object(
+            ei,
+            "EvidenceImportCase",
+            SimpleNamespace(Status=ei.EvidenceImportCase.Status, objects=qs_open),
+        ),
+        patch.object(ei.transaction, "atomic", return_value=nullcontext()),
+        patch.object(ei, "lock_import_environment", MagicMock()),
+        patch.object(ei, "_promote_duplicates", MagicMock()),
+        patch.object(ei.timezone, "now", return_value=now),
+        patch.object(ei, "_clear_pending_reproduction") as clear_mock,
+    ):
+        ei.discard_open_cases(imp, repeat_reads=ei.RepeatReads())
+    clear_mock.assert_called_once_with(["open-1", "open-2"], now)
+
+    # 4. discard_evidence_import (non-deleted branch with open cases)
+    qs_disc = MagicMock()
+    qs_disc.filter.return_value = qs_disc
+    qs_disc.select_for_update.return_value = qs_disc
+    qs_disc.values_list.return_value = ["disc-1"]
+    qs_disc.exists.return_value = True
+    qs_imp_disc = MagicMock()
+    qs_imp_disc.select_for_update.return_value = qs_imp_disc
+    qs_imp_disc.filter.return_value = qs_imp_disc
+    qs_imp_disc.first.return_value = imp
+    with (
+        patch.object(
+            ei,
+            "EvidenceImport",
+            SimpleNamespace(
+                Status=ei.EvidenceImport.Status, no_workspace_objects=qs_imp_disc
+            ),
+        ),
+        patch.object(
+            ei,
+            "EvidenceImportCase",
+            SimpleNamespace(Status=ei.EvidenceImportCase.Status, objects=qs_disc),
+        ),
+        patch.object(ei.transaction, "atomic", return_value=nullcontext()),
+        patch.object(ei, "lock_import_environment", MagicMock()),
+        patch.object(ei, "stop_drafting", MagicMock()),
+        patch.object(ei, "_promote_duplicates", MagicMock()),
+        patch.object(ei.timezone, "now", return_value=now),
+        patch.object(ei, "_clear_pending_reproduction") as clear_mock,
+    ):
+        deleted = ei.discard_evidence_import(imp, repeat_reads=ei.RepeatReads())
+    assert deleted is False
+    clear_mock.assert_called_once_with(["disc-1"], now)
+
+    # 5. redraft_stale_cases
+    qs_stale = MagicMock()
+    qs_stale.filter.return_value = qs_stale
+    qs_stale.values_list.return_value = ["stale-1"]
+    with (
+        patch.object(
+            ei,
+            "EvidenceImportCase",
+            SimpleNamespace(Status=ei.EvidenceImportCase.Status, objects=qs_stale),
+        ),
+        patch.object(ei.transaction, "atomic", return_value=nullcontext()),
+        patch.object(
+            ei, "lock_import_environment", return_value=SimpleNamespace(id="env-1")
+        ),
+        patch.object(ei, "_stale_drafts", return_value=MagicMock()),
+        patch.object(ei.timezone, "now", return_value=now),
+        patch.object(ei, "_clear_pending_reproduction") as clear_mock,
+    ):
+        ei.redraft_stale_cases(imp)
+    clear_mock.assert_called_once_with(["stale-1"], now)
+
+    # 6. reject_cases
+    rej_case = SimpleNamespace(
+        id="rej-1",
+        status=ei.EvidenceImportCase.Status.DRAFTED,
+        reason="",
+        reason_code="",
+        updated_at=now,
+    )
+    qs_rej = MagicMock()
+    qs_rej.filter.return_value = qs_rej
+    with (
+        patch.object(
+            ei,
+            "EvidenceImportCase",
+            SimpleNamespace(Status=ei.EvidenceImportCase.Status, objects=qs_rej),
+        ),
+        patch.object(ei.transaction, "atomic", return_value=nullcontext()),
+        patch.object(ei, "lock_import_environment", MagicMock()),
+        patch.object(ei, "_locked_cases", return_value=[rej_case]),
+        patch.object(ei, "_promote_duplicates", return_value=[]),
+        patch.object(ei.timezone, "now", return_value=now),
+        patch.object(ei, "_clear_pending_reproduction") as clear_mock,
+    ):
+        ei.reject_cases(
+            imp, ["rej-1"], reason="not relevant", repeat_reads=ei.RepeatReads()
+        )
+    clear_mock.assert_called_once_with(["rej-1"], now)

@@ -1499,9 +1499,12 @@ def redraft_stale_cases(evidence_import: EvidenceImport) -> None:
     Under the environment's lock, as a discard is."""
     with transaction.atomic():
         environment = lock_import_environment(evidence_import.environment_id)
-        EvidenceImportCase.objects.filter(
+        stale = EvidenceImportCase.objects.filter(
             _stale_drafts(environment), evidence_import=evidence_import
-        ).update(
+        )
+        now = timezone.now()
+        stale_ids = list(stale.values_list("id", flat=True))
+        stale.update(
             status=EvidenceImportCase.Status.PENDING,
             scenario_key="",
             scenario_name="",
@@ -1509,8 +1512,9 @@ def redraft_stale_cases(evidence_import: EvidenceImport) -> None:
             environment_hash="",
             new_sub_goals=[],
             draft_notes=None,
-            updated_at=timezone.now(),
+            updated_at=now,
         )
+        _clear_pending_reproduction(stale_ids, now)
 
 
 def _promotion_candidates(duplicates: list[EvidenceImportCase], *, reads: RepeatReads):
