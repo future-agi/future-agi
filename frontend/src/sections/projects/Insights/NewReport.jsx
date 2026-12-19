@@ -69,6 +69,7 @@ import {
   sampleSentence,
   sampleSizeOptions,
   scopeHeadline,
+  scopeRest,
   seedTopic,
   shownScopeLabel,
   spreadPick,
@@ -644,6 +645,9 @@ export default function NewReport({
   const estimate = Number.isFinite(shownTotal)
     ? estimateMinutes(effectiveSample(shownTotal, draft.sampleSize))
     : "";
+  // Outside the hub, what the handed-over label adds to its source, so a
+  // category's rows name their report once.
+  const seedRest = scopeRest(seed?.label, seed?.source);
   // Inside the hub the scope reads as one line, its count first.
   const headline = fixed
     ? scopeHeadline({
@@ -823,9 +827,7 @@ export default function NewReport({
                     {unitWord(draft.unit, fixedPopulation.length)}
                   </strong>
                   {seed?.source ? ` from ${seed.source}` : ""}
-                  {seed?.label && seed.label !== seed?.source
-                    ? ` · ${seed.label}`
-                    : ""}
+                  {seedRest ? ` · ${seedRest}` : ""}
                 </Typography>
               )}
             </Section>

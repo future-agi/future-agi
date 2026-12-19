@@ -24,6 +24,7 @@ import {
   savedDateOption,
   scopeDateLabel,
   scopeHeadline,
+  scopeRest,
   seedTopic,
   shownScopeLabel,
   spreadPick,
@@ -435,6 +436,18 @@ describe("scopeHeadline", () => {
         scopeText: "Was it resolved?",
       }).detail,
     ).toBe(" from Instant eval: Was it resolved?");
+  });
+
+  it("gives what a handed-over label adds to its source", () => {
+    expect(scopeRest("Refund status · Weekly review", "Weekly review")).toBe(
+      "Refund status",
+    );
+    expect(scopeRest("Weekly review", "Weekly review")).toBe("");
+    expect(scopeRest("Refunds", "Topics: Refunds")).toBe("");
+    expect(scopeRest("Past 7D · 1 filter", undefined)).toBe(
+      "Past 7D · 1 filter",
+    );
+    expect(scopeRest(undefined, "Weekly review")).toBe("");
   });
 
   it("has nothing to say before the count", () => {

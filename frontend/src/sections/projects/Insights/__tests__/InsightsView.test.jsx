@@ -2295,6 +2295,25 @@ describe("InsightsView", () => {
     );
   });
 
+  it("names a category's report once in its scope line", async () => {
+    const key = "seedcategory1";
+    sessionStorage.setItem(
+      `observe-handoff:${key}`,
+      JSON.stringify({
+        unit: "sessions",
+        population: population.slice(0, 12),
+        question: "Within “Refund status”, what distinct patterns are there?",
+        label: "Refund status · Weekly review",
+        source: "Weekly review",
+      }),
+    );
+    renderAt(`?new=1&seed=${key}`);
+    const count = await screen.findByText("12 sessions");
+    expect(count.parentElement).toHaveTextContent(
+      /^12 sessions from Weekly review · Refund status$/,
+    );
+  });
+
   it("opens a Users hand-over on the view's date, filters and search", async () => {
     // Users checked one by one are counted a few seconds at a time.
     const counts = [

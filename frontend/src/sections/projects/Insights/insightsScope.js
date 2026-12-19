@@ -354,6 +354,20 @@ export function seedTopic(seed) {
 }
 
 /**
+ * What a hand-off's label says beyond its source: "Refund status" for the
+ * label "Refund status · Support report" from "Support report". Empty when
+ * the label only names the source again.
+ */
+export function scopeRest(scopeText, source) {
+  const rest =
+    source && scopeText?.endsWith(` · ${source}`)
+      ? scopeText.slice(0, -` · ${source}`.length)
+      : scopeText;
+  const named = rest === source || Boolean(source?.endsWith(`: ${rest}`));
+  return rest && !named ? rest : "";
+}
+
+/**
  * The scope in one line, its count first: "184,230 sessions" and
  * " · Past 7D · 1 filter"; rows from a topic read " in topic Refunds", other
  * rows handed over " from <source> · <label>", naming the source once.
@@ -368,12 +382,8 @@ export function scopeHeadline({
 }) {
   if (!Number.isFinite(total)) return null;
   const count = `${formatCount(total)}${isLowerBound ? "+" : ""} ${unitWord(unit, total)}`;
-  const rest =
-    source && scopeText?.endsWith(` · ${source}`)
-      ? scopeText.slice(0, -` · ${source}`.length)
-      : scopeText;
-  const named = rest === source || Boolean(source?.endsWith(`: ${rest}`));
-  const label = rest && !named ? ` · ${rest}` : "";
+  const rest = scopeRest(scopeText, source);
+  const label = rest ? ` · ${rest}` : "";
   const detail = topic
     ? ` in topic ${topic}`
     : source
