@@ -1,6 +1,4 @@
-# Merge migration for the round-14 integration: joins the MCP approvals
-# (#12543), SIEM export (#12548), managed-tool price rates (#12555) and MCP
-# vendor connections (#12583) leaves with the round-13 merge.
+# Merge migration joining 0042 approval/siem/price-rate, 0043 vendor, and 0045.
 
 from django.db import migrations
 
@@ -11,7 +9,7 @@ class Migration(migrations.Migration):
         ("prism", "0042_agentcc_siem"),
         ("prism", "0042_managed_tool_price_rate"),
         ("prism", "0043_agentcc_mcp_vendor"),
-        ("prism", "0045_merge_r13_prism"),
+        ("prism", "0045_merge_0042_credits_signer_0043_upstream_oauth_and_0044"),
     ]
 
     operations = []

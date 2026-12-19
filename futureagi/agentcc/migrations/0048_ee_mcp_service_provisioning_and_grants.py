@@ -11,7 +11,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("accounts", "0050_merge_r13_accounts"),
+        ("accounts", "0050_merge_0048_and_0049_omega_host_events_capture_triggers"),
         ("prism", "0047_hosted_connect_end_user_oauth"),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]

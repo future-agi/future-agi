@@ -5,7 +5,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("accounts", "0050_merge_r13_accounts"),
+        ("accounts", "0050_merge_0048_and_0049_omega_host_events_capture_triggers"),
     ]
 
     operations = [

@@ -7,7 +7,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("accounts", "0046_merge_round2_accounts_leaves"),
+        ("accounts", "0046_merge_0045_interactive_auth_and_orgapikey_seal"),
     ]
 
     operations = [

@@ -9,7 +9,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("accounts", "0050_merge_r13_accounts"),
+        ("accounts", "0050_merge_0048_and_0049_omega_host_events_capture_triggers"),
         ("prism", "0048_ee_mcp_service_provisioning_and_grants"),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]

@@ -1,5 +1,4 @@
-# Merge migration for the round-7 integration: joins the instant eval row
-# excerpt_unavailable field (#9905) with dev's 0159 tracer merge leaf.
+# Merge migration joining instantevalrow_excerpt_unavailable and 0159_merge_20261217_0525.
 
 from django.db import migrations
 

@@ -5,7 +5,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("model_hub", "0138_merge_r3_pr10439"),
+        ("model_hub", "0138_merge_0135_promptevalconfig_pinned_version_and_0137"),
     ]
 
     operations = [

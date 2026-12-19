@@ -34,7 +34,7 @@ def test_tab_order_migration_creates_table_with_revision_db_default():
     loader = MigrationLoader(connection=None, ignore_no_migrations=True)
     assert MIGRATION in loader.graph.nodes
     migration = loader.graph.nodes[MIGRATION]
-    assert ("tracer", "0167_merge_r12_tracer") in migration.dependencies
+    assert ("tracer", "0167_merge_0162_savedview_revision_and_0166") in migration.dependencies
     (operation,) = migration.operations
     assert isinstance(operation, migrations.CreateModel)
     assert operation.name == "SavedViewTabOrder"

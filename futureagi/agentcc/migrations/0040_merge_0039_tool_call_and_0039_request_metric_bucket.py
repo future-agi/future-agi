@@ -1,4 +1,4 @@
-# Merge migration for the round-2 integration: joins the two prism 0039 leaves.
+# Merge migration joining the two prism 0039 leaves.
 
 from django.db import migrations
 

@@ -1,5 +1,4 @@
-# Merge migration for the round-13 integration: joins the RL training run
-# db_default migration (#12626) with the release org publishing leaf.
+# Merge migration joining RL training run db_defaults and release org publishing.
 
 from django.db import migrations
 

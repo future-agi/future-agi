@@ -16,8 +16,8 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("accounts", "0048_merge_r8_accounts"),
-        ("tracer", "0167_merge_r12_tracer"),
+        ("accounts", "0048_merge_0047_auth_scope_revision_and_0047_ssostepupstate"),
+        ("tracer", "0167_merge_0162_savedview_revision_and_0166"),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]
 

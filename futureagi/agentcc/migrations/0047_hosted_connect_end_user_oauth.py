@@ -8,8 +8,8 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("accounts", "0050_merge_r13_accounts"),
-        ("prism", "0046_merge_r14_prism"),
+        ("accounts", "0050_merge_0048_and_0049_omega_host_events_capture_triggers"),
+        ("prism", "0046_merge_0042_approval_siem_rates_0043_vendor_and_0045"),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]
 

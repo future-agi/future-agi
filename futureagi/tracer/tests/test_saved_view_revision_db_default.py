@@ -22,7 +22,7 @@ def test_saved_view_revision_migration_adds_db_default_on_latest_tracer_leaf():
     key = ("tracer", "0162_savedview_revision_db_default")
     assert key in loader.graph.nodes
     migration = loader.graph.nodes[key]
-    assert migration.dependencies == [("tracer", "0161_merge_r7_tracer")]
+    assert migration.dependencies == [("tracer", "0161_merge_0160_excerpt_unavailable_and_0160_paused_reason")]
     (operation,) = migration.operations
     assert (operation.model_name, operation.name) == ("savedview", "revision")
     assert (operation.field.default, operation.field.db_default) == (1, 1)

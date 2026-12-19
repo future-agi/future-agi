@@ -1,4 +1,4 @@
-# Merge migration for the round-2 integration: joins the two accounts 0045 leaves.
+# Merge migration joining the two accounts 0045 leaves.
 
 from django.db import migrations
 

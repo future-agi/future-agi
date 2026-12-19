@@ -1,5 +1,4 @@
-# Merge migration for the round-8 integration: joins the auth scope revision
-# leaf (round 7) with the SSO step-up state (#11155).
+# Merge migration joining auth_scope_revision and ssostepupstate.
 
 from django.db import migrations
 

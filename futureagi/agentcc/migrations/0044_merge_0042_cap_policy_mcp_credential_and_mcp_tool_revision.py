@@ -1,6 +1,4 @@
-# Merge migration for the round-12 integration: joins the per-tool MCP
-# credential (#12547) and MCP tool revision (#12550) leaves with the
-# cap-policy leaf carried by round 11.
+# Merge migration joining 0042 cap_policy, mcp_credential, and mcp_tool_revision.
 
 from django.db import migrations
 

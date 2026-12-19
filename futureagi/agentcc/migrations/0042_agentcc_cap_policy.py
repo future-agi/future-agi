@@ -7,8 +7,8 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("accounts", "0046_merge_round2_accounts_leaves"),
-        ("prism", "0041_merge_r5_prism"),
+        ("accounts", "0046_merge_0045_interactive_auth_and_orgapikey_seal"),
+        ("prism", "0041_merge_0037_20261215_1819_and_0040"),
     ]
 
     operations = [

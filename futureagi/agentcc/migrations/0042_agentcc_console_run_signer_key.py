@@ -5,7 +5,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("prism", "0041_merge_r5_prism"),
+        ("prism", "0041_merge_0037_20261215_1819_and_0040"),
     ]
 
     operations = [

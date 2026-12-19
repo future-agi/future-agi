@@ -1,5 +1,4 @@
-# Merge migration for the round-14 integration: joins the round-13 simulate
-# leaf with the #10262 upgrade-safety leaf landed from #12696.
+# Merge migration joining the two 0193 simulate merge leaves.
 
 from django.db import migrations
 
@@ -7,7 +6,7 @@ from django.db import migrations
 class Migration(migrations.Migration):
     dependencies = [
         ("simulate", "0193_merge_0189_upgrade_safety_and_0192"),
-        ("simulate", "0193_merge_r13_simulate"),
+        ("simulate", "0193_merge_0190_rl_training_runs_and_0192_release_org_publishing"),
     ]
 
     operations = []

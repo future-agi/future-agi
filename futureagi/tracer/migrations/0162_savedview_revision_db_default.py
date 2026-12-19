@@ -5,7 +5,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("tracer", "0161_merge_r7_tracer"),
+        ("tracer", "0161_merge_0160_excerpt_unavailable_and_0160_paused_reason"),
     ]
 
     operations = [
