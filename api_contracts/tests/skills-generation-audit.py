@@ -52,7 +52,7 @@ SKILLS_TOOLS = {
     "get_agent_context_snapshot": "171ce3dda9081296436fdd669654a6bb43005603f54ab7ae97c0ceeea8ab632e",
     "get_latest_skill_load": "1540f065db9b8602c71ed001cb0ac2accf87bd49ab2402591a4747f32bc8660c",
     "get_skill": "f00414ff86489b232d0b3db05e8377ee5f07f0463f3e82082200b15ec0a94b88",
-    "get_skill_usage": "182ae449403008552e0920f9ad6204c3d306c2998ae28a66293f365721caf414",
+    "get_skill_usage": "f6d157e813fde1297d7525a03d862c142a2fc5f27fb1412dc2f0af08bf24eb5b",
     "list_agent_context_versions": "0e44a0db0f11fb610a213ef2f51a97729e1d0d330f07b783803ac273084b2baf",
     "list_agent_contexts": "8157951ca6e27e788cf15b54fc5627054ee0da40e5c4f8b32bd125c732857e72",
     "list_skill_versions": "d488562eb8d5efa13d27de4102d4000f2ad1d93e56ff5096295b25740e4432f7",
