@@ -185,6 +185,10 @@ def test_a_version_diff_lists_only_changed_lines_and_stays_short():
     diff = prompt.version_diff(snapshot(), longer)
     assert len(diff) == prompt.DIFF_LINES
     assert diff[0] == {"op": "+", "text": "line 0"}
+    # A very long line is cut, so a one-line prompt never rides whole.
+    [wide] = prompt.version_diff(snapshot("a"), snapshot("x" * 5000))[1:]
+    assert len(wide["text"]) == prompt.LINE_CHARS
+    assert wide["text"].endswith("…")
 
 
 @pytest.mark.django_db

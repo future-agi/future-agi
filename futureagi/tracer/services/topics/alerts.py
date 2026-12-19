@@ -825,14 +825,11 @@ def process_topic_monitor(monitor: UserAlertMonitor, now) -> None:
         value = current_value(project, topic_id, lens, measure_id, window)
         if value is None:
             return None
-        # A step someone marked as expected in the last week is the reason
-        # the number crossed: no alert on it until it leaves those days, as
-        # the drop alert skips it. Read only once the number has crossed.
-        def marked() -> bool:
-            return expected_step(project, topic_id, measure_id, base[0], now)
-
+        # A level against a fixed line, not a step against the days before:
+        # a change marked as expected does not mute it (the drop alert and
+        # Observe's percentage-change eval monitors skip the step).
         if kind == "measure_below":
-            if not value < threshold or marked():
+            if not value < threshold:
                 return None
             message = (
                 f"{where}: {label} is {fmt_value(measure_id, value)} over the last "
@@ -842,12 +839,8 @@ def process_topic_monitor(monitor: UserAlertMonitor, now) -> None:
         else:
             state = "above" if value > threshold else "below"
             previous = _last_state(monitor.logs)
-            # The state is kept either way, so a marked step that leaves
-            # the days compares from where the number really stood.
             _append(monitor, {"state": state, "value": value, "at": now.isoformat()})
             if not (previous and previous.get("state") == "below" and state == "above"):
-                return None
-            if marked():
                 return None
             message = (
                 f"{where}: {label} is back above {fmt_value(measure_id, threshold)} "

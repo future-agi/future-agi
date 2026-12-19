@@ -58,7 +58,8 @@ describe("chartMarks", () => {
       ["eval", "Tone v4"],
       ["release", "Prompt v2.4"],
     ]);
-    expect(marks[1].at).toBeCloseTo(6.999, 3);
+    // Each on its own day's point: Dec 7 and Dec 3.
+    expect(marks.map((mark) => mark.at)).toEqual([2, 6]);
   });
 
   it("has no eval mark without a named change inside the days", () => {

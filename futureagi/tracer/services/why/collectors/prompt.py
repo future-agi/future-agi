@@ -77,10 +77,17 @@ def _label_moves(template_ids, start, end) -> list[dict]:
     ]
 
 
-# A version's text is read for at most this many lines, and its diff keeps at
-# most this many changed lines: the explainer shows the change, not a file.
+# A version's text is read for at most this many lines, its diff keeps at
+# most this many changed lines, each cut to this many characters: the
+# explainer shows the change, not a file, and the diff rides in every read
+# of the lane and every saved explanation.
 TEXT_LINES = 400
 DIFF_LINES = 60
+LINE_CHARS = 300
+
+
+def _cut(line: str) -> str:
+    return line if len(line) <= LINE_CHARS else line[: LINE_CHARS - 1] + "…"
 
 
 def _text_lines(snapshot) -> list[str]:
@@ -111,8 +118,8 @@ def version_diff(before, after) -> list[dict] | None:
     for tag, i1, i2, j1, j2 in matcher.get_opcodes():
         if tag == "equal":
             continue
-        changed.extend({"op": "-", "text": line} for line in old[i1:i2])
-        changed.extend({"op": "+", "text": line} for line in new[j1:j2])
+        changed.extend({"op": "-", "text": _cut(line)} for line in old[i1:i2])
+        changed.extend({"op": "+", "text": _cut(line)} for line in new[j1:j2])
     return changed[:DIFF_LINES] or None
 
 

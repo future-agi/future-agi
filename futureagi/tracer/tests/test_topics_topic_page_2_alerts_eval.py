@@ -302,11 +302,11 @@ def _same_topic(topic_obj):
     }
 
 
-def test_a_below_alert_skips_a_step_marked_as_expected(
+def test_a_below_alert_reads_the_level_whatever_was_marked(
     observe_project, monkeypatch, senders
 ):
-    """The design's Mark as expected stops alerts on the step: a static
-    below alert too, until the step leaves the week it looks back on."""
+    """A static threshold reads a level, not a step: a change marked as
+    expected does not mute it (it would never fire again)."""
     live(observe_project)
     refunds = topic(observe_project, "Refund status")
     Store(monkeypatch, value=0.61)
@@ -315,31 +315,10 @@ def test_a_below_alert_skips_a_step_marked_as_expected(
 
     run(watch)
 
-    assert fired(watch) == 0
-    assert senders.sent == []
-    run(watch, NOW + timedelta(days=7))
     assert fired(watch) == 1
 
 
-def test_an_above_alert_keeps_its_state_through_a_marked_step(
-    observe_project, monkeypatch, senders
-):
-    live(observe_project)
-    refunds = topic(observe_project, "Refund status")
-    store = Store(monkeypatch, value=0.6)
-    watch = monitor_for(observe_project, refunds, "measure_above", 0.87)
-    watch = run(watch)
-    assert watch.logs[-1]["state"] == "below"
-    _marked(observe_project, _same_topic(refunds), NOW)
-
-    # Back above because of the marked change: recorded, not sent.
-    store.values["day"] = 0.9
-    watch = run(watch, NOW + timedelta(hours=1))
-    assert fired(watch) == 0
-    assert watch.logs[-1]["state"] == "above"
-
-
-def _eval_monitor(project, eval_id, threshold_type="static"):
+def _eval_monitor(project, eval_id, threshold_type="percentage_change"):
     return UserAlertMonitor.objects.create(
         name="Tone",
         metric_type="evaluation_metrics",
@@ -356,14 +335,12 @@ def _eval_monitor(project, eval_id, threshold_type="static"):
     )
 
 
-@pytest.mark.parametrize("threshold_type", ["static", "percentage_change"])
-def test_an_eval_monitor_skips_its_evals_marked_change(
-    observe_project, monkeypatch, threshold_type
-):
-    """Observe's eval monitors skip the eval's own change marked as
-    expected, before reading anything from ClickHouse."""
+def test_an_eval_monitor_skips_its_evals_marked_change(observe_project, monkeypatch):
+    """Observe's percentage-change eval monitors skip the eval's own change
+    marked as expected while it is in the days they compare, before reading
+    anything from ClickHouse."""
     tone = "7d9f3c1e-0000-4000-8000-000000000001"
-    watch = _eval_monitor(observe_project, tone, threshold_type)
+    watch = _eval_monitor(observe_project, tone)
     _marked(
         observe_project, {"type": "eval_metric", "id": tone}, NOW - timedelta(days=2)
     )
@@ -376,14 +353,25 @@ def test_an_eval_monitor_skips_its_evals_marked_change(
     assert monitor_utils._eval_step_marked_expected(
         watch, NOW - timedelta(hours=1), NOW
     )
-    # Past the days the check reads, or another eval's change: it runs.
-    later = NOW + timedelta(days=9 if threshold_type == "static" else 10)
+    # Past the days the check compares, or another eval's change: it runs.
+    later = NOW + timedelta(days=10)
     assert not monitor_utils._eval_step_marked_expected(
         watch, later - timedelta(hours=1), later
     )
     other = _eval_monitor(observe_project, "7d9f3c1e-0000-4000-8000-000000000002")
     assert not monitor_utils._eval_step_marked_expected(
         other, NOW - timedelta(hours=1), NOW
+    )
+
+
+def test_a_static_eval_monitor_reads_the_level_whatever_was_marked(observe_project):
+    tone = "7d9f3c1e-0000-4000-8000-000000000001"
+    watch = _eval_monitor(observe_project, tone, "static")
+    _marked(
+        observe_project, {"type": "eval_metric", "id": tone}, NOW - timedelta(days=2)
+    )
+    assert not monitor_utils._eval_step_marked_expected(
+        watch, NOW - timedelta(hours=1), NOW
     )
 
 

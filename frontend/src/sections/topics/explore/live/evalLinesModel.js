@@ -42,8 +42,9 @@ const dayIndex = (position) => Math.floor(position);
 
 /**
  * The marks the chart draws: the releases (`{ id, name, t }`) inside its
- * days and the eval's version change (`{ label, at }`), each with its
- * position, oldest first.
+ * days and the eval's version change (`{ label, at }`), each on its own
+ * day's point (`at`, the day's index), as its label and hover name that
+ * day, oldest first.
  */
 export function chartMarks(series, releases, evalChange) {
   const marks = [];
@@ -55,7 +56,7 @@ export function chartMarks(series, releases, evalChange) {
         kind: "release",
         name: release.name,
         t: release.t,
-        at,
+        at: dayIndex(at),
       });
     }
   });
@@ -68,10 +69,10 @@ export function chartMarks(series, releases, evalChange) {
       kind: "eval",
       name: evalName,
       t: changed,
-      at: evalAt,
+      at: dayIndex(evalAt),
     });
   }
-  return marks.sort((a, b) => a.at - b.at);
+  return marks.sort((a, b) => a.at - b.at || a.t - b.t);
 }
 
 /**

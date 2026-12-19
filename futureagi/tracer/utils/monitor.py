@@ -557,21 +557,19 @@ def _process_monitor(monitor: UserAlertMonitor, now: datetime) -> None:
     _check_thresholds_and_alert(monitor, metric_value, time_window_start, now, builder)
 
 
-# How long a static eval check skips a step marked as expected: the week a
-# topic alert compares, and the day it reads.
-EXPECTED_STEP_SKIP = timedelta(days=8)
-
-
 def _eval_step_marked_expected(
     monitor: UserAlertMonitor, time_window_start: datetime, now: datetime
 ) -> bool:
-    """Whether an eval monitor's eval changed version, marked as expected
-    from an explanation of that eval, inside the days its check reads: the
-    previous period and the window for a percentage change, the last
-    EXPECTED_STEP_SKIP for a static threshold. False for any other monitor,
-    and when the marks cannot be read (the check then runs as before)."""
+    """Whether a percentage-change eval monitor's eval changed version,
+    marked as expected from an explanation of that eval, inside the days
+    its check compares (the previous period and the window): that step is
+    the change the check would send. A static threshold reads a level, not
+    a step, so it is never skipped. False for any other monitor, and when
+    the marks cannot be read (the check then runs as before)."""
+    percentage = ThresholdCalculationMethodChoices.PERCENTAGE_CHANGE
     if (
         monitor.metric_type != MonitorMetricTypeChoices.EVALUATION_METRICS
+        or monitor.threshold_type != percentage
         or not monitor.metric
         or monitor.project_id is None
     ):
@@ -580,12 +578,9 @@ def _eval_step_marked_expected(
         from tracer.services.topics.alerts import eval_expected_step
     except ImportError:
         return False
-    percentage = ThresholdCalculationMethodChoices.PERCENTAGE_CHANGE
     try:
-        since = now - EXPECTED_STEP_SKIP
-        if monitor.threshold_type == percentage:
-            previous = timedelta(minutes=monitor.auto_threshold_time_window)
-            since = time_window_start - previous
+        previous = timedelta(minutes=monitor.auto_threshold_time_window)
+        since = time_window_start - previous
         found = eval_expected_step(monitor.project, str(monitor.metric), since, now)
         return bool(found)
     except Exception:  # noqa: BLE001 - a mark that can't be read never stops a check
