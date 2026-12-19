@@ -292,9 +292,9 @@ describe("topic list history", () => {
     ]);
   });
   it("keeps time order where a version number comes back", () => {
-    const at = (op, version, time) => ({
-      ...edit(op, version, { from: "A", name: op }),
-      id: `${op}-${time}`,
+    const at = (name, version, time) => ({
+      ...edit("rename", version, { from: "A", name }),
+      id: `${name}-${time}`,
       at: `2026-12-1${time}T10:00:00Z`,
     });
     const versions = historyVersions({
