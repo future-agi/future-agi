@@ -582,7 +582,10 @@ def test_set_enabled_clears_sync_backoff_and_serializer_keeps_fields_read_only()
 
 
 def test_retell_backoff_skip_does_not_record_sync_success(monkeypatch) -> None:
-    monkeypatch.setattr(provider_utils, "collector_grants_enabled", lambda: False)
+    monkeypatch.setattr(
+        "tracer.services.collector_ingest.collector_grants_enabled",
+        lambda: True,
+    )
     provider_id = uuid.uuid4()
     now = datetime(2026, 12, 19, 12, 0, 0, tzinfo=UTC)
     provider = SimpleNamespace(
@@ -635,7 +638,10 @@ def test_retell_backoff_skip_does_not_record_sync_success(monkeypatch) -> None:
 
 
 def test_manual_sync_records_key_validation_error_instead_of_ok(monkeypatch) -> None:
-    monkeypatch.setattr(provider_utils, "collector_grants_enabled", lambda: False)
+    monkeypatch.setattr(
+        "tracer.services.collector_ingest.collector_grants_enabled",
+        lambda: True,
+    )
     provider_id = uuid.uuid4()
     provider = SimpleNamespace(
         id=provider_id,

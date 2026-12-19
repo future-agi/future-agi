@@ -445,7 +445,9 @@ def _credential_fingerprint(provider) -> str:
             "agent_provider": getattr(agent, "provider", None),
             "deleted": bool(getattr(agent, "deleted", False)),
             "updated_at": (
-                updated_at.isoformat() if hasattr(updated_at, "isoformat") else ""
+                updated_at.isoformat()
+                if updated_at is not None and hasattr(updated_at, "isoformat")
+                else ""
             ),
             "metadata": getattr(provider, "metadata", None),
         }
