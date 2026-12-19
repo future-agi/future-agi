@@ -1199,13 +1199,43 @@ export function metricLabel(explanation) {
   return measure ? `${topic} · ${measure}` : topic;
 }
 
+// A group comparison: the number on one group's sessions against the
+// rest's over the same days, split as a report's compare is (its `split`,
+// `{ lane, value, label }`: a prompt version or a model), instead of the
+// days after a change against the days before. The request says
+// `compare: "groups"`; the change reads the rest's level as `before` and
+// the group's as `after`. The design writes such a comparison with "vs".
+export const COMPARE_GROUPS = "groups";
+
+/**
+ * The two groups of a group comparison, `{ a, b }`: the group's name
+ * ("Prompt v2.4") and the rest's ("Other versions"); null for any other
+ * explanation.
+ */
+export function compareGroups(explanation) {
+  const request = explanation?.request;
+  const split = request?.split;
+  if (request?.compare !== COMPARE_GROUPS || !isRow(split)) return null;
+  const b = OTHER_GROUP[split.lane];
+  const a = isText(split.label) ? split.label.trim() : textOf(split.value);
+  return a && b ? { a, b } : null;
+}
+
 /**
  * The page title: the question, with the level before and after when
- * something moved, e.g. "Why did error rate rise from 2.1% to 35%?".
+ * something moved, e.g. "Why did error rate rise from 2.1% to 35%?". A
+ * group comparison asks about the gap: "Why is Refund status lower on
+ * Prompt v2.4 than on other versions?".
  */
 export function questionOf(explanation) {
   const result = explanation?.result;
   const change = changeOf(result);
+  const groups = compareGroups(explanation);
+  if (groups && change) {
+    const label = metricLabel(explanation) || "this number";
+    const side = change.delta < 0 ? "lower" : "higher";
+    return `Why is ${label} ${side} on ${groups.a} than on ${groups.b.toLowerCase()}?`;
+  }
   if (!change) return shortQuestionOf(explanation);
   const label = metricLabel(explanation) || "this number";
   const unit = unitOf(result);
@@ -1223,6 +1253,10 @@ export function shortQuestionOf(explanation) {
   const label = metricLabel(explanation) || "this number";
   const result = explanation?.result;
   const change = changeOf(result);
+  const groups = compareGroups(explanation);
+  if (groups && change) {
+    return `Why is ${label} ${change.delta < 0 ? "lower" : "higher"} on ${groups.a}?`;
+  }
   if (change) return `Why did ${label} ${change.delta < 0 ? "drop" : "rise"}?`;
   // The change point ran and found nothing that moved.
   if (result?.change) return `Did ${label} change?`;
@@ -1331,6 +1365,15 @@ export function deltaTip(explanation) {
   const change = changeOf(result);
   if (!change) return "";
   const unit = unitOf(result);
+  const groups = compareGroups(explanation);
+  if (groups) {
+    // The rest against the group, same days: "91% vs 55% · Other versions
+    // vs Prompt v2.4, Dec 12–18".
+    const pair = formatPair(change.before, change.after, unit).join(" vs ");
+    const days = windowLabel(explanation?.request);
+    const sides = `${groups.b} vs ${groups.a}${days ? `, ${days}` : ""}`;
+    return `${pair} · ${sides}`;
+  }
   const levels = formatPair(change.before, change.after, unit).join(" → ");
   const windows = changeDayWindows(explanation);
   if (!windows) return levels;

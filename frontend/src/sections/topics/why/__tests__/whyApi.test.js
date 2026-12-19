@@ -20,6 +20,7 @@ import {
   actionWorse,
   canMarkExpected,
   causeRows,
+  compareGroups,
   changeIsWorse,
   changeDayWindows,
   chipName,
@@ -2617,6 +2618,42 @@ describe("verdictSentence", () => {
     );
     expect(verdictSentence(rate)).toBe(
       "Error rate on Dec 1 is inside its normal range, 3.1% to 4.2%.",
+    );
+  });
+});
+
+describe("A group comparison", () => {
+  // The number on Prompt v2.4's sessions against other versions', same
+  // days: the request names the split as a report's compare does.
+  const grouped = (split = { lane: "prompt", value: "v24", label: "v2.4" }) => {
+    const base = explanation();
+    return {
+      ...base,
+      request: { ...base.request, compare: "groups", split },
+    };
+  };
+
+  it("names its two groups, the group and the rest", () => {
+    expect(compareGroups(grouped())).toEqual({
+      a: "v2.4",
+      b: "Other versions",
+    });
+    expect(
+      compareGroups(grouped({ lane: "model", value: "claude-haiku-5-5" })),
+    ).toEqual({ a: "claude-haiku-5-5", b: "Other models" });
+    expect(compareGroups(explanation())).toBeNull();
+    expect(compareGroups(grouped({ lane: "tool", value: "x" }))).toBeNull();
+  });
+
+  it("asks about the gap, and writes the two levels with vs", () => {
+    expect(questionOf(grouped())).toBe(
+      "Why is Task completion lower on v2.4 than on other versions?",
+    );
+    expect(shortQuestionOf(grouped())).toBe(
+      "Why is Task completion lower on v2.4?",
+    );
+    expect(deltaTip(grouped())).toBe(
+      "92% vs 61% · Other versions vs v2.4, Nov 18 – Dec 1",
     );
   });
 });
