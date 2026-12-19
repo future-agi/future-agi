@@ -542,6 +542,7 @@ export default function RunDetail({
         useFlexGap
         columnGap={2}
         rowGap={1}
+        data-testid="run-detail-header"
         sx={{
           px: 3,
           py: 1.25,
@@ -550,24 +551,37 @@ export default function RunDetail({
           flexShrink: 0,
         }}
       >
-        <IconButton size="small" onClick={back} aria-label="Back">
-          <Iconify
-            icon="solar:alt-arrow-left-linear"
-            width={18}
-            sx={{ color: "text.subtitle" }}
-          />
-        </IconButton>
-
-        {/* Its own width first, so the buttons wrap before the title row does. */}
-        <Box sx={{ flex: "1 0 auto", maxWidth: "100%" }}>
-          <Stack
-            direction="row"
-            alignItems="center"
-            flexWrap="wrap"
-            useFlexGap
-            columnGap={1}
-            rowGap={0.5}
+        {/* Keep the Back button paired with a shrinkable title/status group so narrow headers wrap actions underneath without stranding Back or overflowing. */}
+        <Stack
+          direction="row"
+          alignItems="center"
+          spacing={1.5}
+          data-testid="run-detail-header-identity"
+          sx={{ flex: "1 1 320px", minWidth: 0 }}
+        >
+          <IconButton
+            size="small"
+            onClick={back}
+            aria-label="Back"
+            sx={{ flexShrink: 0 }}
           >
+            <Iconify
+              icon="solar:alt-arrow-left-linear"
+              width={18}
+              sx={{ color: "text.subtitle" }}
+            />
+          </IconButton>
+
+          <Box sx={{ flex: 1, minWidth: 0 }}>
+            <Stack
+              direction="row"
+              alignItems="center"
+              flexWrap="wrap"
+              useFlexGap
+              columnGap={1}
+              rowGap={0.5}
+              sx={{ minWidth: 0 }}
+            >
             {identity && !fixRun && identity.ordinal != null && (
               <Box
                 sx={{
@@ -764,16 +778,17 @@ export default function RunDetail({
               </Typography>
             </Tooltip>
           )}
-          {identity?.buildNotice && (
-            <Alert
-              severity="warning"
-              sx={{ mt: 1 }}
-              data-testid="run-build-notice"
-            >
-              {identity.buildNotice}
-            </Alert>
-          )}
-        </Box>
+            {identity?.buildNotice && (
+              <Alert
+                severity="warning"
+                sx={{ mt: 1 }}
+                data-testid="run-build-notice"
+              >
+                {identity.buildNotice}
+              </Alert>
+            )}
+          </Box>
+        </Stack>
 
         {/* The actions wrap as one group, under the title when they don't fit beside it. */}
         <Stack
@@ -782,6 +797,8 @@ export default function RunDetail({
           flexWrap="wrap"
           useFlexGap
           gap={2}
+          data-testid="run-detail-header-actions"
+          sx={{ flexShrink: 0 }}
         >
           {/* A backed run opens its evals, to grade again or add to; a
             client-only env keeps its store picker. */}

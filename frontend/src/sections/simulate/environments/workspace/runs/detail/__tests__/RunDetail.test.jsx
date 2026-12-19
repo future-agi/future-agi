@@ -7,6 +7,7 @@ import {
   screen,
   waitFor,
   waitForElementToBeRemoved,
+  within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
@@ -3277,5 +3278,75 @@ describe("RunDetail — waiting for capacity", () => {
     const fallbackNotice = screen.getByTestId("run-capacity-queue-notice");
     expect(fallbackNotice).toHaveTextContent(/Waiting longer than expected/i);
     expect(fallbackNotice).not.toHaveTextContent(/NaN/);
+  });
+});
+
+describe("RunDetail header layout", () => {
+  it("groups the Back button with the shrinkable run status bar and wraps header actions separately", () => {
+    useRunDetail.mockReturnValue({
+      identity: {
+        ...IDENTITY,
+        ordinal: 2,
+        letter: "2",
+        status: "failed",
+        executionStatus: "failed",
+        runCost: { credits: 0, state: "final" },
+      },
+      stats: STATS,
+      isLoading: false,
+    });
+    renderDetail({ onStartRun: vi.fn() });
+
+    const header = screen.getByTestId("run-detail-header");
+    const identityGroup = screen.getByTestId("run-detail-header-identity");
+    const actionsGroup = screen.getByTestId("run-detail-header-actions");
+
+    expect(window.getComputedStyle(header).flexWrap).toBe("wrap");
+    expect(window.getComputedStyle(identityGroup).minWidth).toMatch(/^0(px)?$/);
+    expect(window.getComputedStyle(actionsGroup).flexWrap).toBe("wrap");
+
+    expect(
+      within(identityGroup).getByRole("button", { name: "Back" }),
+    ).toBeInTheDocument();
+    expect(within(identityGroup).getByText("2")).toBeInTheDocument();
+    expect(within(identityGroup).getByText("Run 2")).toBeInTheDocument();
+    expect(within(identityGroup).getByText("Completed")).toBeInTheDocument();
+
+    expect(
+      within(actionsGroup).getByRole("button", { name: /Run evals/ }),
+    ).toBeInTheDocument();
+    expect(
+      within(actionsGroup).getByRole("button", { name: /Export/ }),
+    ).toBeInTheDocument();
+    expect(
+      within(actionsGroup).getByRole("button", { name: /Run again/ }),
+    ).toBeInTheDocument();
+  });
+
+  it("keeps the Back button paired with a long subtitle inside the identity container", () => {
+    useRunDetail.mockReturnValue({
+      identity: {
+        ...IDENTITY,
+        ordinal: 2,
+        letter: "2",
+        agentName: "Very Long Customer Support Voice Agent Name v12",
+        environmentVersionLabel: "env v14",
+        suiteVersionLabel: "scenarios v22",
+      },
+      stats: STATS,
+      isLoading: false,
+    });
+    renderDetail({ onStartRun: vi.fn() });
+
+    const header = screen.getByTestId("run-detail-header");
+    const identityGroup = screen.getByTestId("run-detail-header-identity");
+    const actionsGroup = screen.getByTestId("run-detail-header-actions");
+
+    expect(header.children).toHaveLength(2);
+    expect(header.children[0]).toBe(identityGroup);
+    expect(header.children[1]).toBe(actionsGroup);
+    expect(
+      within(identityGroup).getByRole("button", { name: "Back" }),
+    ).toBeInTheDocument();
   });
 });
