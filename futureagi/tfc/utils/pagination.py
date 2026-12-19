@@ -1,4 +1,5 @@
 from base64 import b64decode
+from typing import Any, cast
 from urllib.parse import parse_qs, urlparse
 
 from rest_framework.exceptions import APIException, ValidationError
@@ -123,7 +124,7 @@ class StableCursorPagination(CursorPagination):
             position = tokens.get("p", [None])[0]
         except (TypeError, ValueError) as exc:
             raise ValidationError({"cursor": "Invalid cursor."}) from exc
-        return Cursor(offset=offset, reverse=reverse, position=position)
+        return Cursor(offset=offset, reverse=reverse, position=cast(Any, position))
 
     def encode_cursor(self, cursor: Cursor) -> str:
         url = super().encode_cursor(cursor)
