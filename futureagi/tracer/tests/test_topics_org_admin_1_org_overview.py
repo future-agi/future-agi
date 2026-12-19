@@ -332,7 +332,7 @@ def test_the_last_seven_days_are_zero_filled(auth_client, observe_project, fake)
     live(observe_project)
     _fact(observe_project, "today-1", END - timedelta(hours=1))
     _fact(observe_project, "today-2", END - timedelta(hours=2))
-    _fact(observe_project, "three-days", END - timedelta(days=3))
+    _fact(observe_project, "three-days", END - timedelta(days=3, hours=1))
     _fact(observe_project, "before", END - timedelta(days=9))
 
     [row] = _result(auth_client.get(URL, query()))["projects"]
@@ -341,6 +341,46 @@ def test_the_last_seven_days_are_zero_filled(auth_client, observe_project, fake)
     assert row["previous_sessions"] == 1
     assert row["measure"]["id"] == "resolution_rate"
     assert row["measure"]["value"] == pytest.approx(1.0)
+
+
+def test_the_daily_bars_cover_the_counted_week(auth_client, observe_project, fake):
+    """A window ending just after midnight: the bars are the seven 24-hour
+    spans ending at its end, so they add up to the week's count and the last
+    bar is a whole day, not the hour of today."""
+    live(observe_project)
+    end = datetime(2026, 12, 9, 1, 0, tzinfo=UTC)
+    _fact(observe_project, "just-now", end - timedelta(minutes=30))
+    _fact(observe_project, "last-night", end - timedelta(hours=2))
+    _fact(observe_project, "first-hour", end - timedelta(days=6, hours=23))
+    _fact(observe_project, "too-old", end - timedelta(days=7, hours=1))
+
+    window = {"start": iso(end - timedelta(days=7)), "end": iso(end)}
+    [row] = _result(auth_client.get(URL, query(**window)))["projects"]
+
+    assert row["sessions"] == 3
+    assert row["daily"] == [1, 0, 0, 0, 0, 0, 2]
+    assert sum(row["daily"]) == row["sessions"]
+
+
+def test_a_project_week_tests_a_one_point_move(
+    auth_client, observe_project, fake, monkeypatch
+):
+    """A project's whole week is big enough that a few points' move can be
+    real: the change is tested from a one-point floor, not five."""
+    live(observe_project)
+    _fact(observe_project, "now", END - timedelta(hours=1))
+    _fact(observe_project, "before", END - timedelta(days=9))
+    asked = []
+
+    def significant(k1, n1, k0, n0, **kwargs):
+        asked.append(kwargs)
+        return True
+
+    monkeypatch.setattr(fake, "significant_rate_change", significant)
+    [row] = _result(auth_client.get(URL, query()))["projects"]
+
+    assert row["measure"]["significant"] is True
+    assert asked == [{"min_points": 0.01}]
 
 
 def test_new_topics_and_suggestions_are_counted(auth_client, observe_project, fake):

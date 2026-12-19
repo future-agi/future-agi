@@ -287,6 +287,40 @@ describe("labels and marks", () => {
     expect(labelCandidates(base).find((c) => c.key === "0").count).toBe(1000);
   });
 
+  it("never drops a capped group's label: it moves out past the crowd", () => {
+    const groups = Array.from({ length: 20 }, (_, i) =>
+      group(String(i), 40 * i, 200, { size: 1000 - i }),
+    );
+    const candidates = labelCandidates({
+      projected: groups,
+      width: 900,
+      height: 400,
+      exact: true,
+    });
+    const kept = candidates.filter((c) => c.keep).map((c) => c.key);
+    expect(kept).toHaveLength(18);
+    expect(kept).not.toContain("18");
+    // Every clean spot sits on another group's dots.
+    const crowd = [{ id: "z", x: 300, y: 200, r: 250 }];
+    const label = (keep) => ({
+      key: "a",
+      owner: "a",
+      x: 300,
+      y: 200,
+      r: 30,
+      w: 80,
+      h: 18,
+      priority: 50,
+      keep,
+    });
+    const dropped = placeLabels([label(false)], crowd, 600, 400, new Map());
+    expect(dropped).toEqual([]);
+    const [moved] = placeLabels([label(true)], crowd, 600, 400, new Map());
+    expect(moved).toBeDefined();
+    expect(moved.left).toBeGreaterThanOrEqual(4);
+    expect(moved.left + moved.w).toBeLessThanOrEqual(596);
+  });
+
   it("names a feeling's biggest requests once zoomed in", () => {
     const feeling = {
       ...group("f", 300, 200, {

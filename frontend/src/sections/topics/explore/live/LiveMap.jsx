@@ -45,6 +45,7 @@ export default function LiveMap({
   onLens,
   onWhy,
   baseline = null,
+  onCounts,
 }) {
   // Map layout is explicitly limited to the most recent two weeks, even
   // when the table is on a longer window. Label the narrower range.
@@ -63,6 +64,18 @@ export default function LiveMap({
   });
   const payload = read.data,
     meta = payload?.meta;
+  // The week's count and, under filters, how many match, for the hub's
+  // status ("758 of 55.3k sessions"); none while the map has no count.
+  const all = meta?.state === "ok" ? meta.total : undefined;
+  const matched = meta?.state === "ok" ? meta.matched : undefined;
+  useEffect(() => {
+    if (!onCounts) return;
+    onCounts(
+      Number.isFinite(all)
+        ? { all, matched: Number.isFinite(matched) ? matched : undefined }
+        : null,
+    );
+  }, [all, matched, onCounts]);
   // Each mapped session already carries its own cross-lens assignments.
   // Read only a small map for the behaviour names. Its independent sample
   // must never add, remove, or supply evidence for any of these sessions.
@@ -238,6 +251,8 @@ LiveMap.propTypes = {
   onExample: PropTypes.func.isRequired,
   // Leaves the map for the topic list, as every other Explore view can.
   onBack: PropTypes.func,
+  // Gets the map's count ({all, matched}), or null while it has none.
+  onCounts: PropTypes.func,
   // "did": the map-only What the AI did, picked from Group by on the map.
   lens: PropTypes.string,
   // The hub's toolbar row ({lead, end}): the map's controls go there.

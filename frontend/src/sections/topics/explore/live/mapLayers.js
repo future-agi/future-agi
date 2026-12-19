@@ -261,6 +261,9 @@ export function labelCandidates({
         w,
         h: callout ? 20 : 18,
         remember: true,
+        // The biggest groups under the cap are always named: crowded, the
+        // label moves out on a leader rather than going missing.
+        keep: order < LABEL_LIMIT[mode],
         priority: priorityOf(id, kind, order, { selected, hovered, answerId }),
       });
     }

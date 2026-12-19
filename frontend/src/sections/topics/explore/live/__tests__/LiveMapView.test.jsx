@@ -422,24 +422,19 @@ describe("live conversation map", () => {
     );
   });
 
-  it("opens Review new topics on the suggestion from its panel", () => {
-    const onOpenTopic = vi.fn();
-    view({ onOpenTopic });
+  it("offers only Add as topic, Merge into and Ignore on a suggestion", () => {
+    view();
     fireEvent.click(
       screen.getByRole("button", { name: /Price match request, 1,180/ }),
     );
     const panel = screen.getByRole("complementary", {
       name: "Suggested group",
     });
-    fireEvent.click(
-      within(panel).getByRole("button", { name: "Open in Review" }),
-    );
-    // LiveMap opens Review focused on an emerging topic's review item.
-    expect(onOpenTopic).toHaveBeenCalledWith(
-      expect.objectContaining({
-        emerging: expect.objectContaining({ review_id: "r1" }),
-      }),
-    );
+    for (const name of ["Add as topic", "Merge into", "Ignore"])
+      expect(within(panel).getByRole("button", { name })).toBeVisible();
+    expect(
+      within(panel).queryByRole("button", { name: "Open in Review" }),
+    ).toBeNull();
   });
 
   it("ignores a suggestion with an Undo that reopens it", async () => {
