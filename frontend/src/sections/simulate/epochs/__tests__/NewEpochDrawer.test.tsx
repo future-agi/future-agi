@@ -745,7 +745,7 @@ describe("NewEpochDrawer", () => {
     ).not.toHaveAttribute("aria-disabled", "true");
   });
 
-  it("falls back to the newest completed run when last_run is still running", async () => {
+  it("falls back to the newest finished run when last_run is still running", async () => {
     const user = userEvent.setup();
     environments[RETURNS.id] = [
       {
@@ -766,20 +766,51 @@ describe("NewEpochDrawer", () => {
       { id: "exec-running-2", status: "running", run_number: 2 },
       { id: "exec-finished-1", status: "completed", run_number: 1 },
     ];
-    fixtureLaunchOptions("exec-running-2", {
-      blocked: { code: "fix_source_running", message: "This run is still going." },
-    });
-    fixtureLaunchOptions("exec-finished-1", {
-      blocked: null,
-      run: { id: "exec-finished-1", number: 1 },
-    });
+    fixtureLaunchOptions("exec-finished-1");
 
     show(RETURNS);
 
     await waitFor(() =>
       expect(screen.getByRole("button", { name: /run epoch/i })).toBeEnabled(),
     );
-    expect(screen.queryByText("This run is still going.")).toBeNull();
+    expect(optionsAskedFor()).toContain("exec-finished-1");
+    expect(optionsAskedFor()).not.toContain("exec-running-2");
+    await user.click(screen.getByRole("button", { name: /run epoch/i }));
+    await waitFor(() => expect(navigate).toHaveBeenCalled());
+  });
+
+  it("falls back to the newest failed run when last_run is still running", async () => {
+    const user = userEvent.setup();
+    environments[RETURNS.id] = [
+      {
+        id: "env-returns-1",
+        name: "Returns line",
+        status: "completed",
+        epoch_pickable: true,
+        created_at: "2026-11-01T10:00:00Z",
+        last_run: {
+          test_execution_id: "exec-running-3",
+          run_test_id: "rt-returns-1",
+          run_number: 3,
+          status: "running",
+        } as unknown as ReturnType<typeof run>,
+      },
+    ];
+    fallbackExecutions.byRunTest["rt-returns-1"] = [
+      { id: "exec-running-3", status: "running", run_number: 3 },
+      { id: "exec-failed-2", status: "failed", run_number: 2 },
+      { id: "exec-completed-1", status: "completed", run_number: 1 },
+    ];
+    fixtureLaunchOptions("exec-failed-2");
+
+    show(RETURNS);
+
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /run epoch/i })).toBeEnabled(),
+    );
+    expect(optionsAskedFor()).toContain("exec-failed-2");
+    expect(optionsAskedFor()).not.toContain("exec-running-3");
+    expect(optionsAskedFor()).not.toContain("exec-completed-1");
     await user.click(screen.getByRole("button", { name: /run epoch/i }));
     await waitFor(() => expect(navigate).toHaveBeenCalled());
   });
@@ -807,20 +838,15 @@ describe("NewEpochDrawer", () => {
         { id: `exec-${status}-2`, status, run_number: 2 },
         { id: "exec-older-1", status: "completed", run_number: 1 },
       ];
-      fixtureLaunchOptions(`exec-${status}-2`, {
-        blocked: null,
-        run: { id: `exec-${status}-2`, number: 2 },
-      });
-      fixtureLaunchOptions("exec-older-1", {
-        blocked: { code: "wrong_source", message: "Should not use older run." },
-      });
+      fixtureLaunchOptions(`exec-${status}-2`);
 
       show(RETURNS);
 
       await waitFor(() =>
         expect(screen.getByRole("button", { name: /run epoch/i })).toBeEnabled(),
       );
-      expect(screen.queryByText("Should not use older run.")).toBeNull();
+      expect(optionsAskedFor()).toContain(`exec-${status}-2`);
+      expect(optionsAskedFor()).not.toContain("exec-older-1");
       await user.click(screen.getByRole("button", { name: /run epoch/i }));
       await waitFor(() => expect(navigate).toHaveBeenCalled());
     },
