@@ -2122,6 +2122,8 @@ def main(argv=None):
         registry = document(root / DATA / "high-volume-tables.json")
         changes = changed_paths(root, args.base)
         baseline = base_commit(root, args.base)
+        if baseline:
+            print(f"update-safety: comparing against base {baseline}", file=sys.stderr)
         migrations = []
         for status, path in changes:
             if not migration_path(path):
