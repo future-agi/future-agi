@@ -450,8 +450,21 @@ def check_usage(org_id: str, event_type: str, amount: float = 0) -> CheckResult:
 
     # Get plan
     plan = get_cached_plan(org_id)
-    plan_config = config.get_plan(plan)
     period = _get_current_period()
+    try:
+        plan_config = config.get_plan(plan)
+    except KeyError:
+        if not v2_only_call_type:
+            raise
+        # Call types resolved via the V2 fallback (for example under an empty V1
+        # billing config in test_the_credits_are_what_jev_is_charged) delegate
+        # directly to Cloud V2 admission when V1 plan definitions are absent.
+        v2_result = _check_cloud_v2_usage_admission(
+            org_id, dimension, resolved_amount, period
+        )
+        if v2_result is not None:
+            return v2_result
+        return CheckResult(allowed=True, dimension=dimension)
 
     # Check free tier hard cap
     if plan_config.usage_caps == "hard":

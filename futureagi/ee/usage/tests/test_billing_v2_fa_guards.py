@@ -840,3 +840,71 @@ async def test_voice_cost_activity_emits_model_credits_for_v2_native_voice_call(
     assert by_type["rl_environment_model_micros"].event_id == (
         voice_billing.native_voice_model_usage_event_id(voice_call)
     )
+
+
+def test_check_usage_v2_fallback_missing_v1_plan_delegates_to_v2_admission(
+    monkeypatch,
+):
+    """When a call type resolves via the V2 catalog fallback and V1 billing
+    plans are absent (get_plan raises KeyError), check_usage delegates to Cloud
+    V2 admission while non-fallback call types still propagate KeyError."""
+    from unittest.mock import MagicMock
+
+    from ee.usage.services import metering
+
+    fake_redis = MagicMock()
+    fake_redis.get.return_value = None
+    monkeypatch.setattr(metering, "get_redis", lambda: fake_redis)
+    monkeypatch.setattr(metering, "get_cached_plan", lambda _org_id: "free")
+    monkeypatch.setattr(
+        metering, "_get_cached_billing_status", lambda _org_id: "active"
+    )
+    monkeypatch.setattr(
+        "ee.usage.services.balance_cache.admission_refusal", lambda *_a, **_kw: None
+    )
+
+    fake_cfg = MagicMock()
+    fake_cfg.get_call_type.side_effect = lambda et: (
+        SimpleNamespace(dimension="eval_runs", per_call=1)
+        if et == "v1_call_type"
+        else (_ for _ in ()).throw(KeyError(et))
+    )
+    fake_cfg.get_plan.side_effect = KeyError("Plan 'free' not found. Valid plans: []")
+    monkeypatch.setattr(
+        metering.BillingConfig, "get", classmethod(lambda cls: fake_cfg)
+    )
+    monkeypatch.setattr(
+        metering,
+        "_resolve_v2_call_type_fallback",
+        lambda et: ("ai_credits", None, 1.0) if et == "jev_evaluator" else None,
+    )
+    monkeypatch.setattr(metering, "_get_current_period", lambda: "2026-12")
+
+    # 1. V2-fallback call type allows cleanly when V2 admission returns None.
+    calls: list[tuple[str, str, float, str]] = []
+
+    def _allow_none(org_id, dimension, amount, period):
+        calls.append((org_id, dimension, amount, period))
+        return None
+
+    monkeypatch.setattr(metering, "_check_cloud_v2_usage_admission", _allow_none)
+    res_allow = metering.check_usage("org-empty-v1", "jev_evaluator", amount=2.5)
+    assert res_allow == metering.CheckResult(allowed=True, dimension="ai_credits")
+    assert calls == [("org-empty-v1", "ai_credits", 2.5, "2026-12")]
+
+    # 2. V2-fallback call type propagates denial when V2 admission denies.
+    denied = metering.CheckResult(
+        allowed=False,
+        error_code="DEVELOPER_CREDITS_EXHAUSTED",
+        reason="Developer wallet credits exhausted for ai_credits.",
+        dimension="ai_credits",
+    )
+    monkeypatch.setattr(
+        metering, "_check_cloud_v2_usage_admission", lambda *_a, **_kw: denied
+    )
+    res_deny = metering.check_usage("org-empty-v1", "jev_evaluator", amount=2.5)
+    assert res_deny == denied
+
+    # 3. Non-fallback V1 call type still raises KeyError when the plan is missing.
+    with pytest.raises(KeyError, match="Plan 'free' not found"):
+        metering.check_usage("org-empty-v1", "v1_call_type")
