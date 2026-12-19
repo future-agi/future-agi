@@ -69,3 +69,23 @@ def tag_validation_error(tags):
             elif isinstance(child, list | dict):
                 pending.append((child, depth + 1))
     return None
+
+
+def apply_project_tag_ops(
+    existing_tags: list[object] | None,
+    *,
+    add: list[object] | None = None,
+    remove: list[object] | None = None,
+) -> list[object]:
+    """Apply incremental add/remove tag operations while preserving tag order.
+
+    Removes any entries matching ``remove``, then appends entries from ``add``
+    that are not already present (deduplicating repeated additions as well).
+    """
+    current = list(existing_tags) if isinstance(existing_tags, list) else []
+    remove_items = list(remove) if remove else []
+    result = [tag for tag in current if tag not in remove_items]
+    for tag in add or []:
+        if tag not in result:
+            result.append(tag)
+    return result

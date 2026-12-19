@@ -124,7 +124,11 @@ from tracer.utils.helper import (
 )
 from tracer.utils.parsers import NestingSafeJSONParser
 from tracer.utils.pii_settings import invalidate_pii_cache_on_commit
-from tracer.utils.project_tags import TAGS_TOO_DEEP_TO_STORE, tag_validation_error
+from tracer.utils.project_tags import (
+    TAGS_TOO_DEEP_TO_STORE,
+    apply_project_tag_ops,
+    tag_validation_error,
+)
 from tracer.utils.property_registry import validate_property_graph_namespace
 from tracer.utils.sdk_urls import sdk_url_lines, sdk_urls
 
@@ -1171,27 +1175,74 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
     )
     @action(detail=True, methods=["patch"], url_path="tags")
     def update_tags(self, request, *args, **kwargs):
-        """Update tags for a project."""
+        """Update tags for a project (full replacement or atomic add/remove ops)."""
         project = self.get_object()
         if not isinstance(request.data, dict):
             return self._gm.bad_request("Request body must be an object")
-        tags = request.data.get("tags")
-        if tags is None:
-            return self._gm.bad_request("tags field is required")
-        if not isinstance(tags, list):
-            return self._gm.bad_request("tags must be a list")
-        error = tag_validation_error(tags)
-        if error:
-            return self._gm.bad_request(error)
-        project.tags = tags
+        has_tags = "tags" in request.data and request.data.get("tags") is not None
+        has_add = "add" in request.data and request.data.get("add") is not None
+        has_remove = "remove" in request.data and request.data.get("remove") is not None
+        use_ops = has_add or has_remove
+        if has_tags and use_ops:
+            return self._gm.bad_request(
+                "Provide either tags or add/remove operations, not both"
+            )
+        if not has_tags and not use_ops:
+            return self._gm.bad_request("tags or add/remove field is required")
+        replacement_tags: list[object] | None = None
+        add_tags: list[object] | None = None
+        remove_tags: list[object] | None = None
+        if has_tags:
+            raw_tags = request.data.get("tags")
+            if not isinstance(raw_tags, list):
+                return self._gm.bad_request("tags must be a list")
+            error = tag_validation_error(raw_tags)
+            if error:
+                return self._gm.bad_request(error)
+            replacement_tags = raw_tags
+        else:
+            if has_add:
+                raw_add = request.data.get("add")
+                if not isinstance(raw_add, list):
+                    return self._gm.bad_request("add must be a list")
+                error = tag_validation_error(raw_add)
+                if error:
+                    return self._gm.bad_request(error)
+                add_tags = raw_add
+            if has_remove:
+                raw_remove = request.data.get("remove")
+                if not isinstance(raw_remove, list):
+                    return self._gm.bad_request("remove must be a list")
+                error = tag_validation_error(raw_remove)
+                if error:
+                    return self._gm.bad_request(error)
+                remove_tags = raw_remove
         try:
-            project.save(update_fields=["tags", "updated_at"])
+            with transaction.atomic():
+                locked_project = Project.no_workspace_objects.select_for_update().get(
+                    pk=project.pk
+                )
+                if replacement_tags is not None:
+                    next_tags = replacement_tags
+                else:
+                    next_tags = apply_project_tag_ops(
+                        locked_project.tags,
+                        add=add_tags,
+                        remove=remove_tags,
+                    )
+                    error = tag_validation_error(next_tags)
+                    if error:
+                        return self._gm.bad_request(error)
+                locked_project.tags = next_tags
+                locked_project.save(update_fields=["tags", "updated_at"])
         except RecursionError:
             # Defensive: the nesting limit keeps accepted tags far below the
             # depth where the database adapter's JSON encoder runs out of
             # stack. If it does, it fails before any query is sent.
             return self._gm.bad_request(TAGS_TOO_DEEP_TO_STORE)
-        return self._gm.success_response({"id": str(project.id), "tags": project.tags})
+        return self._gm.success_response(
+            {"id": str(locked_project.id), "tags": locked_project.tags}
+        )
 
     @validated_request(
         query_serializer=ProjectGraphDataQuerySerializer,
