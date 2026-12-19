@@ -263,4 +263,39 @@ describe("DashboardsListView — keyboard access", () => {
     expect(within(betaRow).getByText("04-11-2026")).toBeInTheDocument();
     expect(within(betaRow).getByText("Bob Lee")).toBeInTheDocument();
   });
+
+  it("renders only the creator avatar and name when updated_by differs from created_by", () => {
+    const editedByBob = {
+      ...ALPHA,
+      created_by: ALICE,
+      updated_by: BOB,
+    };
+    h.list = listResult({ data: [editedByBob] });
+    render(<DashboardsListView />);
+
+    const alphaRow = screen.getByRole("button", {
+      name: "Open dashboard Alpha",
+    });
+    expect(within(alphaRow).getByText("Alice Park")).toBeInTheDocument();
+    expect(within(alphaRow).getByText("AP")).toBeInTheDocument();
+    expect(within(alphaRow).queryByText("BL")).not.toBeInTheDocument();
+    expect(within(alphaRow).queryByText("Bob Lee")).not.toBeInTheDocument();
+  });
+
+  it("renders Unknown without the last editor avatar when created_by is null", () => {
+    const orphanEditedByBob = {
+      ...ALPHA,
+      created_by: null,
+      updated_by: BOB,
+    };
+    h.list = listResult({ data: [orphanEditedByBob] });
+    render(<DashboardsListView />);
+
+    const alphaRow = screen.getByRole("button", {
+      name: "Open dashboard Alpha",
+    });
+    expect(within(alphaRow).getByText("Unknown")).toBeInTheDocument();
+    expect(within(alphaRow).queryByText("BL")).not.toBeInTheDocument();
+    expect(within(alphaRow).queryByText("Bob Lee")).not.toBeInTheDocument();
+  });
 });

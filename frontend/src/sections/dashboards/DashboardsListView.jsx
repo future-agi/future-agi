@@ -5,7 +5,6 @@ import PageHeader from "src/components/page-header";
 import PropTypes from "prop-types";
 import {
   Avatar,
-  AvatarGroup,
   Box,
   Button,
   Checkbox,
@@ -38,7 +37,7 @@ import EmptyLayout from "src/components/EmptyLayout/EmptyLayout";
 import { ConfirmDialog } from "src/components/custom-dialog";
 import { useSnackbar } from "src/components/snackbar";
 import CustomTooltip from "src/components/tooltip/CustomTooltip";
-import { formatDistanceToNowStrict, format } from "date-fns";
+import { format } from "date-fns";
 import useCanEditDashboard from "./hooks/useCanEditDashboard";
 
 const DASHBOARD_DOCS_URL =
@@ -51,15 +50,6 @@ function getInitials(name) {
   return name.slice(0, 2).toUpperCase();
 }
 
-function timeAgo(date) {
-  if (!date) return "";
-  try {
-    return formatDistanceToNowStrict(new Date(date), { addSuffix: true });
-  } catch {
-    return "";
-  }
-}
-
 function formatDashboardDate(date) {
   if (!date) return "";
   try {
@@ -69,27 +59,9 @@ function formatDashboardDate(date) {
   }
 }
 
-// The last editor (with the edit time) and the creator (with the creation
-// time). Nothing records who viewed a dashboard, so never label these viewers.
-function getDashboardViewers(db) {
-  const users = [];
-  const seen = new Set();
-  const addUser = (u, time) => {
-    if (!u || !u.email || seen.has(u.email)) return;
-    seen.add(u.email);
-    users.push({ ...u, displayName: u.name || u.email, time });
-  };
-  addUser(db.updated_by, db.updated_at);
-  addUser(db.created_by, db.created_at);
-  return users;
-}
-
-function ViewerAvatars({ db }) {
-  const viewers = getDashboardViewers(db);
-  if (!viewers.length) return null;
-
-  const shown = viewers.slice(0, 3);
-  const extra = viewers.length - 3;
+function CreatorAvatar({ db }) {
+  const creatorName = db.created_by?.name || db.created_by?.email || "";
+  if (!creatorName) return null;
 
   return (
     <Tooltip
@@ -110,110 +82,44 @@ function ViewerAvatars({ db }) {
       }}
       title={
         <Box>
-          {/* Created by */}
-          {db.created_by && (
-            <Stack
-              direction="row"
-              alignItems="center"
-              gap={1.5}
-              sx={{ mb: 1.5 }}
+          <Stack direction="row" alignItems="center" gap={1.5}>
+            <Avatar
+              sx={{
+                width: 24,
+                height: 24,
+                fontSize: "12px",
+                fontWeight: 600,
+              }}
             >
-              <Avatar
+              {getInitials(creatorName)}
+            </Avatar>
+            <Box>
+              <Typography
+                variant="body2"
                 sx={{
-                  width: 24,
-                  height: 24,
-                  fontSize: "12px",
-                  fontWeight: 600,
+                  fontWeight: 500,
+                  color: "text.primary",
+                  lineHeight: 1.3,
                 }}
               >
-                {getInitials(db.created_by.name || db.created_by.email)}
-              </Avatar>
-              <Box>
-                <Typography
-                  variant="body2"
-                  sx={{
-                    fontWeight: 500,
-                    color: "text.primary",
-                    lineHeight: 1.3,
-                  }}
-                >
-                  Created by {db.created_by.name || db.created_by.email}
-                </Typography>
-                <Typography
-                  variant="caption"
-                  sx={{
-                    color: "text.secondary",
-                  }}
-                >
-                  {db.created_at
-                    ? format(
-                        new Date(db.created_at),
-                        "MMM d, yyyy \u00b7 h:mm a",
-                      )
-                    : ""}
-                </Typography>
-              </Box>
-            </Stack>
-          )}
-
-          {/* Divider */}
-          <Box
-            sx={{
-              borderTop: "1px solid",
-              borderColor: "divider",
-              mb: 1.5,
-            }}
-          />
-
-          {/* Created and last edited by */}
-          <Typography
-            variant="caption"
-            sx={{
-              color: "text.disabled",
-              fontWeight: 600,
-              mb: 1.5,
-              display: "block",
-            }}
-          >
-            Created and last edited by:
-          </Typography>
-          <Stack gap={1.5}>
-            {viewers.map((v, i) => (
-              <Stack key={i} direction="row" alignItems="center" gap={1.5}>
-                <Avatar
-                  sx={{
-                    width: 24,
-                    height: 24,
-                    fontSize: "12px",
-                    fontWeight: 600,
-                  }}
-                >
-                  {getInitials(v.displayName)}
-                </Avatar>
-                <Typography
-                  variant="body2"
-                  sx={{
-                    flex: 1,
-                    fontWeight: 500,
-                    color: "text.primary",
-                  }}
-                >
-                  {v.displayName}
-                </Typography>
-                <Typography
-                  variant="caption"
-                  sx={{
-                    color: "text.secondary",
-                    whiteSpace: "nowrap",
-                  }}
-                >
-                  {timeAgo(v.time)}
-                </Typography>
-              </Stack>
-            ))}
+                Created by {creatorName}
+              </Typography>
+              <Typography
+                variant="caption"
+                sx={{
+                  color: "text.secondary",
+                }}
+              >
+                {db.created_at
+                  ? format(
+                      new Date(db.created_at),
+                      "MMM d, yyyy \u00b7 h:mm a",
+                    )
+                  : ""}
+              </Typography>
+            </Box>
           </Stack>
 
-          {/* Last edited footer */}
           {db.updated_by && (
             <Box
               sx={{
@@ -247,40 +153,26 @@ function ViewerAvatars({ db }) {
         </Box>
       }
     >
-      <Stack
-        direction="row"
-        alignItems="center"
-        gap={0.5}
+      <Box
         onClick={(e) => e.stopPropagation()}
-        sx={{ cursor: "default" }}
+        sx={{ display: "inline-flex", flexShrink: 0, cursor: "default" }}
       >
-        <AvatarGroup
-          max={3}
+        <Avatar
           sx={{
-            "& .MuiAvatar-root": {
-              width: 26,
-              height: 26,
-              fontSize: "12px",
-              fontWeight: 600,
-              borderWidth: 2,
-            },
+            width: 26,
+            height: 26,
+            fontSize: "12px",
+            fontWeight: 600,
           }}
         >
-          {shown.map((v, i) => (
-            <Avatar key={i}>{getInitials(v.displayName)}</Avatar>
-          ))}
-        </AvatarGroup>
-        {extra > 0 && (
-          <Typography variant="caption" color="text.secondary">
-            + {extra}
-          </Typography>
-        )}
-      </Stack>
+          {getInitials(creatorName)}
+        </Avatar>
+      </Box>
     </Tooltip>
   );
 }
 
-ViewerAvatars.propTypes = {
+CreatorAvatar.propTypes = {
   db: PropTypes.shape({
     created_by: PropTypes.shape({
       name: PropTypes.string,
@@ -733,15 +625,26 @@ export default function DashboardsListView() {
                     spacing={1}
                     sx={{ width: 180, mr: 1, flexShrink: 0, minWidth: 0 }}
                   >
-                    <ViewerAvatars db={db} />
-                    {creatorName && (
+                    {creatorName ? (
+                      <>
+                        <CreatorAvatar db={db} />
+                        <Typography
+                          variant="caption"
+                          color="text.secondary"
+                          noWrap
+                          sx={{ minWidth: 0 }}
+                        >
+                          {creatorName}
+                        </Typography>
+                      </>
+                    ) : (
                       <Typography
                         variant="caption"
                         color="text.secondary"
                         noWrap
                         sx={{ minWidth: 0 }}
                       >
-                        {creatorName}
+                        Unknown
                       </Typography>
                     )}
                   </Stack>
