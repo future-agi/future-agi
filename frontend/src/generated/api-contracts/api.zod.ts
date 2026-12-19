@@ -61886,6 +61886,7 @@ export const ModelHubSkillsFilterValuesListQueryParams = zod.object({
     "skill.service",
     "skill.requested_label",
     "skill.context_id",
+    "skill.file",
   ]),
   skill_id: zod.guid().optional(),
   load_result: zod
@@ -67982,7 +67983,7 @@ export const ModelHubSkillsRuntimeUsageListQueryParams = zod.object({
     .enum(["skill", "agent_context"])
     .default(modelHubSkillsRuntimeUsageListQueryKindDefault),
   group_by: zod
-    .enum(["skill", "version", "agent", "context"])
+    .enum(["skill", "version", "agent", "context", "file"])
     .default(modelHubSkillsRuntimeUsageListQueryGroupByDefault),
   project_ids: zod
     .string()
@@ -187476,6 +187477,7 @@ export const TracerTraceSkillProjectionCreateResponse = zod.object({
               agent: zod.string(),
               agent_key: zod.array(zod.string()),
               evidence: zod.string(),
+              root_file: zod.boolean(),
               digest_status: zod.enum(["verified", "mismatch"]),
               loads: zod.number(),
               span_ids: zod.array(zod.string().min(1)),
@@ -187504,6 +187506,7 @@ export const TracerTraceSkillProjectionCreateResponse = zod.object({
           agent: zod.string(),
           agent_key: zod.array(zod.string()),
           evidence: zod.string(),
+          root_file: zod.boolean(),
           digest_status: zod.enum(["verified", "mismatch"]),
           loads: zod.number(),
           span_ids: zod.array(zod.string().min(1)),

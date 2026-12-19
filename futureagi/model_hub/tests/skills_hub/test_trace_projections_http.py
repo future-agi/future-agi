@@ -343,21 +343,59 @@ def test_cursor_is_query_bound_and_pages_detail(http, seeded, ch):
             seeded.span(
                 "load2",
                 name="skill.load",
-                span_attributes={**seeded.attrs, "gen_ai.agent.name": "second"},
-            )
+                span_attributes={
+                    **seeded.attrs,
+                    "gen_ai.agent.name": "second",
+                    "fi.skill.load.evidence": "agent_read",
+                },
+            ),
+            seeded.span(
+                "load3",
+                name="skill.load",
+                span_attributes={
+                    **seeded.attrs,
+                    "gen_ai.agent.name": "another",
+                    "fi.skill.load.root_file": True,
+                    "fi.skill.files_read.ordinal": [0],
+                },
+            ),
+            seeded.span(
+                "count-only",
+                name="skill.load",
+                span_attributes={
+                    **seeded.attrs,
+                    "fi.skill.files_read.unmanaged_count": 1,
+                    "fi.skill.load.evidence": "declared",
+                },
+            ),
         ],
         client=ch,
         version_from_created_at=True,
     )
-    first = http(projection="detail", trace_id=seeded.trace, limit=1).data["result"]
-    assert len(first["skills"]) == 1 and first["next_cursor"]
+    first = http(projection="detail", trace_id=seeded.trace, limit=2).data["result"]
+    assert len(first["skills"]) == 2 and first["next_cursor"]
     second = http(
-        projection="detail", trace_id=seeded.trace, limit=1, cursor=first["next_cursor"]
+        projection="detail", trace_id=seeded.trace, limit=2, cursor=first["next_cursor"]
     ).data["result"]
     assert len(second["skills"]) == 1 and second["next_cursor"] is None
     assert second["skills"][0]["agent"] != first["skills"][0]["agent"]
+    page = http(projection="page", trace_ids=[seeded.trace]).data["result"]
+    rows = page["traces"][seeded.trace]["skills"]
+    assert rows == first["skills"] + second["skills"]
+    # Two agents loading the same version with the same evidence keep one row
+    # each, with their own agent link and load count.
+    assert [row["agent"] for row in rows] == ["worker", "second", "another"]
+    assert [
+        (row["evidence"], row["span_ids"], row["root_file"], row["loads"])
+        for row in rows
+    ] == [
+        ("delivered", ["load"], False, 1),
+        ("agent_read", ["load2"], False, 1),
+        ("delivered", ["load3"], True, 1),
+    ]
+    assert rows[0]["agent_key"] != rows[2]["agent_key"]
     changed = http(
-        projection="detail", trace_id=str(uuid4()), limit=1, cursor=first["next_cursor"]
+        projection="detail", trace_id=str(uuid4()), limit=2, cursor=first["next_cursor"]
     )
     assert (
         changed.status_code == 400 and changed.data["code"] == "invalid_runtime_query"
