@@ -237,7 +237,8 @@ def test_v2_environment_and_release_filters_read_column_then_attributes():
         _trace_filter("environment", "equals", "prod")
     )
     assert ENVIRONMENT_READ_SQL in env_sql
-    assert "environment NOT IN ('', 'default')" in env_sql
+    assert "trimBoth(toString(environment)," in env_sql
+    assert "NOT IN ('', 'default')" in env_sql
     assert "deployment.environment" in env_sql
     assert "prod" in env_params.values()
 
@@ -246,7 +247,8 @@ def test_v2_environment_and_release_filters_read_column_then_attributes():
         _trace_filter("release", "equals", "r1")
     )
     assert RELEASE_READ_SQL in rel_sql
-    assert "release != ''" in rel_sql
+    assert "trimBoth(toString(release)," in rel_sql
+    assert "!= ''" in rel_sql
     assert "service.version" in rel_sql
     assert "r1" in rel_params.values()
 

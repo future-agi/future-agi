@@ -77,13 +77,23 @@ RELEASE_FROM_ATTRS_SQL: Final[str] = _build_from_attrs_sql(_RELEASE_KEYS, "''")
 # column even when its attributes name a value: parts merged under 028 keep
 # the constant, and 039 changes only the DEFAULT. Those rows fall back to the
 # attributes, so every reader sees the same value 039 computes for new rows.
+_TRIMMED_ENVIRONMENT_COL_SQL: Final[str] = (
+    f"trimBoth(toString(environment), {_WHITESPACE_TRIM_SQL})"
+)
+_TRIMMED_RELEASE_COL_SQL: Final[str] = (
+    f"trimBoth(toString(release), {_WHITESPACE_TRIM_SQL})"
+)
+
 ENVIRONMENT_READ_SQL: Final[str] = (
-    "if(environment NOT IN ('', 'default'), toString(environment), "
+    f"if({_TRIMMED_ENVIRONMENT_COL_SQL} NOT IN ('', 'default'), "
+    f"{_TRIMMED_ENVIRONMENT_COL_SQL}, "
     f"{ENVIRONMENT_FROM_ATTRS_SQL})"
 )
 
 RELEASE_READ_SQL: Final[str] = (
-    f"if(release != '', toString(release), {RELEASE_FROM_ATTRS_SQL})"
+    f"if({_TRIMMED_RELEASE_COL_SQL} != '', "
+    f"{_TRIMMED_RELEASE_COL_SQL}, "
+    f"{RELEASE_FROM_ATTRS_SQL})"
 )
 
 __all__ = [
