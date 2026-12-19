@@ -1,0 +1,265 @@
+"""Tests for Item #4: per-deployment gateway grants and legacy parent-key adoption."""
+
+from __future__ import annotations
+
+import secrets
+import time
+import uuid
+
+import pytest
+from cryptography.hazmat.primitives.asymmetric import rsa
+from django.urls import include, path
+from django.utils import timezone
+
+from accounts.models.auth_token import AuthToken, AuthTokenType
+from accounts.omega_session import (
+    AUDIENCE,
+    PURPOSE_DEPLOYMENT_GRANTS_MINT,
+    HostAssertionSigner,
+)
+from agentcc.models import AgentccAPIKey, AgentccDeploymentGrant
+from agentcc.models.mcp_service_provisioning import AgentccEEAgentKey
+from agentcc.services import deployment_grants as grants
+from agentcc.services import ee_host_assertion
+from agentcc.services import mcp_service_provisioning as provisioning
+from agentcc.tests.test_mcp_service_provisioning import (
+    FakeGateway,
+    _bearer,
+    _ee,
+    _member,
+    _mint,
+    _org,
+    _seed,
+)
+
+urlpatterns = [
+    path("agentcc/", include("agentcc.urls_mcp_service_provisioning")),
+    path("", include("tfc.urls")),
+]
+
+pytestmark = [
+    pytest.mark.integration,
+    pytest.mark.django_db,
+    pytest.mark.urls(__name__),
+]
+
+
+@pytest.fixture
+def signer(monkeypatch):
+    private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    s = HostAssertionSigner(
+        issuer="https://host.example.com",
+        key_id="kid-test-1",
+        private_key=private_key,
+    )
+    monkeypatch.setattr(ee_host_assertion, "load_signer", lambda: s)
+    return s
+
+
+@pytest.fixture
+def gateway(monkeypatch, settings):
+    settings.EE_SERVICE_PROVISIONING_ENABLED = True
+    settings.AGENTCC_MCP_VIRTUAL_SERVERS_ENABLED = True
+    settings.AGENTCC_DEPLOYMENT_GRANT_MINT_ENABLED = True
+    monkeypatch.setattr(provisioning, "agent_key_minting_enabled", lambda: True)
+    fake = FakeGateway()
+    for target in (
+        "agentcc.services.auth_bridge.get_gateway_client",
+        "agentcc.services.config_push.get_gateway_client",
+        "agentcc.services.mcp_service_provisioning.get_gateway_client",
+        "agentcc.services.deployment_grants.get_gateway_client",
+    ):
+        monkeypatch.setattr(target, lambda: fake)
+    return fake
+
+
+def _uuidv7() -> str:
+    ms = time.time_ns() // 1_000_000
+    rand_a = secrets.randbits(12)
+    rand_b = secrets.randbits(62)
+    value = (ms << 80) | (0x7 << 76) | (rand_a << 64) | (0b10 << 62) | rand_b
+    return str(uuid.UUID(int=value))
+
+
+def _assertion_for(
+    signer, user, org, workspace, *, purpose=PURPOSE_DEPLOYMENT_GRANTS_MINT
+):
+    session = AuthToken.objects.create(
+        user=user,
+        auth_type=AuthTokenType.ACCESS.value,
+        is_active=True,
+        last_used_at=timezone.now(),
+    )
+    issued = signer.issue(
+        subject=str(user.id),
+        organization_id=str(org.id),
+        workspace_id=str(workspace.id),
+        role="owner",
+        audience=AUDIENCE,
+        now=int(time.time()),
+        auth_method="session",
+        credential_id=str(session.id),
+        purpose=purpose,
+    )
+    return issued["accessToken"]
+
+
+def test_adopt_legacy_parent_key_and_mint_list_revoke_grant(gateway, signer):
+    org, owner, workspace = _org()
+    _seed(org)
+    ee, _ = _ee(org, owner)
+    parent_id = _mint(ee, workspace)["agent_key_id"]
+    parent_binding = AgentccEEAgentKey.objects.select_related("api_key").get(
+        api_key__gateway_key_id=parent_id
+    )
+    assert parent_binding.api_key.user is None
+    assert parent_binding.adopted_by is None
+
+    # A non-admin Member cannot adopt a legacy parent key.
+    member = _member(org, workspace)
+    r_mem = _bearer(member).post(
+        f"/agentcc/agent-keys/{parent_id}/adopt/", {}, format="json"
+    )
+    assert r_mem.status_code == 403
+
+    # Owner adopts the unowned legacy parent key.
+    r_adopt = _bearer(owner).post(
+        f"/agentcc/agent-keys/{parent_id}/adopt/", {}, format="json"
+    )
+    assert r_adopt.status_code == 200
+    assert r_adopt.json()["result"] == {
+        "agent_key_id": parent_id,
+        "owner": str(owner.id),
+    }
+    parent_binding.refresh_from_db()
+    assert parent_binding.adopted_by_id == owner.id
+
+    # Minting without X-Host-Assertion is refused 403 admin_attestation_required.
+    idem = _uuidv7()
+    body = {
+        "deployment": "dep_alpha",
+        "revision": 2,
+        "spend_cap_micros": 5_000_000,
+        "ttl_seconds": 3600,
+    }
+    r_no_assert = ee.post(
+        f"/agentcc/agent-keys/{parent_id}/grants/",
+        body,
+        format="json",
+        HTTP_IDEMPOTENCY_KEY=idem,
+    )
+    assert r_no_assert.status_code == 403
+    assert r_no_assert.json()["code"] == "admin_attestation_required"
+
+    # Minting with a fresh host assertion succeeds (201) and returns the raw key once.
+    tok1 = _assertion_for(signer, owner, org, workspace)
+    r_mint = ee.post(
+        f"/agentcc/agent-keys/{parent_id}/grants/",
+        body,
+        format="json",
+        HTTP_IDEMPOTENCY_KEY=idem,
+        HTTP_X_HOST_ASSERTION=tok1,
+    )
+    assert r_mint.status_code == 201, r_mint.json()
+    res = r_mint.json()["result"]
+    grant_id = res["grant_id"]
+    assert res["deployment"] == "dep_alpha"
+    assert res["revision"] == 2
+    assert res["spend_cap_micros"] == 5_000_000
+    assert res["key"].startswith("sk-agentcc-")
+    assert AgentccDeploymentGrant.objects.filter(pk=grant_id).exists()
+
+    # Replaying the same Idempotency-Key with a new assertion returns 409 conflict without raw key.
+    tok2 = _assertion_for(signer, owner, org, workspace)
+    r_replay = ee.post(
+        f"/agentcc/agent-keys/{parent_id}/grants/",
+        body,
+        format="json",
+        HTTP_IDEMPOTENCY_KEY=idem,
+        HTTP_X_HOST_ASSERTION=tok2,
+    )
+    assert r_replay.status_code == 409
+    assert "key" not in r_replay.json()
+
+    # Listing grants returns the grant metadata (and never the secret).
+    r_list = ee.get(f"/agentcc/agent-keys/{parent_id}/grants/")
+    assert r_list.status_code == 200
+    listed = r_list.json()["result"]["grants"]
+    assert len(listed) == 1
+    assert listed[0]["grant_id"] == grant_id
+    assert "key" not in listed[0]
+
+    # Revoking the grant marks it revoked locally and revokes its key on gateway.
+    r_rev = ee.delete(
+        f"/agentcc/agent-keys/{parent_id}/grants/{grant_id}/",
+        {"reason": grants.SUBJECTLESS_REASONS[0]},
+        format="json",
+    )
+    assert r_rev.status_code == 200
+    grant_row = AgentccDeploymentGrant.objects.select_related("api_key").get(
+        pk=grant_id
+    )
+    assert grant_row.revoked_at is not None
+    assert grant_row.revoked_reason == grants.SUBJECTLESS_REASONS[0]
+    assert grant_row.api_key.status == AgentccAPIKey.REVOKED
+
+
+def test_grant_cascade_on_parent_revoke_delete_and_workspace_deactivation(
+    gateway, signer
+):
+    org, owner, workspace = _org()
+    _seed(org)
+    ee, _ = _ee(org, owner)
+    parent_id = _mint(ee, workspace)["agent_key_id"]
+    assert (
+        _bearer(owner)
+        .post(f"/agentcc/agent-keys/{parent_id}/adopt/", {}, format="json")
+        .status_code
+        == 200
+    )
+
+    def _make_grant(dep: str):
+        tok = _assertion_for(signer, owner, org, workspace)
+        resp = ee.post(
+            f"/agentcc/agent-keys/{parent_id}/grants/",
+            {"deployment": dep, "spend_cap_micros": 1_000_000, "ttl_seconds": 3600},
+            format="json",
+            HTTP_IDEMPOTENCY_KEY=_uuidv7(),
+            HTTP_X_HOST_ASSERTION=tok,
+        )
+        assert resp.status_code == 201, resp.json()
+        return AgentccDeploymentGrant.objects.select_related("api_key").get(
+            pk=resp.json()["result"]["grant_id"]
+        )
+
+    # 1. Hard deleting a grant triggers pre_delete signal revoking its gateway key.
+    g1 = _make_grant("dep_delete")
+    g1_key_id = g1.api_key_id
+    g1.delete()
+    assert AgentccAPIKey._base_manager.get(pk=g1_key_id).status == AgentccAPIKey.REVOKED
+
+    # 2. Deactivating the workspace triggers post_save signal revoking workspace grants.
+    g2 = _make_grant("dep_ws_inactive")
+    workspace.is_active = False
+    workspace.save(update_fields=["is_active"])
+    g2.refresh_from_db()
+    assert g2.revoked_at is not None
+    assert (
+        AgentccAPIKey._base_manager.get(pk=g2.api_key_id).status
+        == AgentccAPIKey.REVOKED
+    )
+
+    # 3. Re-activating workspace & revoking parent key cascades to live grants.
+    workspace.is_active = True
+    workspace.save(update_fields=["is_active"])
+    g3 = _make_grant("dep_parent_revoke")
+    r_parent_rev = ee.post(
+        f"/agentcc/mcp/service/agent-keys/{parent_id}/revoke/", {}, format="json"
+    )
+    assert r_parent_rev.status_code == 200
+    g3.refresh_from_db()
+    assert g3.revoked_at is not None
+    assert (
+        AgentccAPIKey._base_manager.get(pk=g3.api_key_id).status
+        == AgentccAPIKey.REVOKED
+    )

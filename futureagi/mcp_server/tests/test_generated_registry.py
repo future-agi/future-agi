@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 
 import pytest
 from django.test import override_settings
@@ -10,13 +11,33 @@ from mcp_server.generated_registry import (
     GeneratedToolRegistry,
     GeneratedToolRegistryError,
 )
+from mcp_server.tool_generation import _load_document
 from tfc.ee_gating import EE_FEATURES_OSS
+
+CATALOG_PATH = Path(__file__).resolve().parents[1] / "catalog/tools.yaml"
 
 
 def test_committed_generated_registry_loads_all_tools():
     registry = GeneratedToolRegistry.from_manifest()
+    manifest = json.loads(DEFAULT_MANIFEST_PATH.read_text(encoding="utf-8"))
+    catalog_tools = _load_document(CATALOG_PATH)["tools"]
 
-    assert registry.count() == 249
+    all_tools = registry.list_all()
+    tool_names = [tool.name for tool in all_tools]
+    assert registry.count() == manifest["tool_count"] == len(manifest["tools"]) > 0
+    assert registry.count() == len(catalog_tools)
+    assert len(tool_names) == len(set(tool_names))
+    assert set(tool_names) == {t["name"] for t in manifest["tools"]}
+    assert set(tool_names) == {t["name"] for t in catalog_tools}
+    for tool in all_tools:
+        assert tool.group
+        assert tool.input_schema.get("type") == "object"
+        assert tool.request.get("method")
+        assert tool.request.get("path")
+        mcp_tool = tool.to_mcp_tool()
+        assert mcp_tool.name == tool.name
+        assert mcp_tool.inputSchema["type"] == "object"
+
     for name in ("run_sql", "get_sql_result", "cancel_sql", "get_sql_catalog"):
         assert registry.get(name).group == "observability"
     for name, group in [
@@ -78,120 +99,22 @@ def test_agents_group_matches_legacy_agents_category():
         "get_agent",
         "list_test_executions",
     }
-    assert {tool.name for tool in registry.list_by_groups(["simulation"])} == {
+    catalog_simulation_tools = {
+        entry["name"]
+        for entry in _load_document(CATALOG_PATH)["tools"]
+        if entry["group"] == "simulation"
+    }
+    simulation_tools = {tool.name for tool in registry.list_by_groups(["simulation"])}
+    assert simulation_tools == catalog_simulation_tools
+    assert {
         "create_agent",
-        "update_agent",
-        "archive_agent",
-        "list_integration_connections",
-        "list_source_repositories",
-        "list_source_branches",
-        "scan_agent_source",
-        "get_agent_scan",
-        "connect_agent",
-        "get_agent_reading",
-        "confirm_agent_found_check",
-        "change_agent_version",
-        "list_agent_versions",
-        "get_agent_version",
-        "get_agent_version_values",
-        "retry_agent_version",
-        "discard_agent_version",
-        "set_production_version",
-        "list_agent_runs",
-        "get_build_preflight",
-        "find_connected_agent",
-        "check_agent_version_compatibility",
-        "get_agent_connect_availability",
-        "get_agent_version_code_tree",
-        "get_agent_version_code_file",
-        "list_agent_version_code_changes",
-        "compare_agent_version_code",
-        "get_agent_version_code_patches",
         "list_harness_environments",
         "create_environment_build",
-        "get_environment_build",
-        "cancel_environment_build",
-        "get_harness_environment",
-        "preflight_environment_build",
-        "list_environment_actors",
-        "get_environment_actor",
-        "validate_environment_actor",
-        "create_environment_actor",
-        "update_environment_actor",
-        "delete_environment_actor",
-        "set_environment_actor_limits",
-        "accept_environment_actor_unresolved",
-        "list_environment_drafts",
-        "save_environment_drafts",
-        "review_environment_drafts",
-        "validate_environment_drafts",
-        "get_environment_run_plan",
-        "run_environment",
-        "get_call_execution",
-        "get_call_workers",
-        "list_harness_scenarios",
-        "list_environment_versions",
-        "get_environment_source_changes",
-        "validate_environment_scenarios",
-        "get_scenario_validation",
-        "get_running_scenario_validation",
-        "archive_environment_scenario",
-        "restore_environment_scenario",
-        "get_scenario_records",
-        "list_scenario_revisions",
-        "get_environment_readiness",
-        "get_environment_readiness_for_scenarios",
-        "list_environment_readiness_cases",
-        "recheck_environment_readiness",
-        "list_certified_pairings",
-        "create_environment_agent_version",
-        "retry_environment_agent_version",
-        "discard_environment_agent_version",
-        "set_environment_default_version",
-        "get_environment_version_diff",
-        "list_suite_version_members",
-        "set_environment_agent_policy",
-        "preview_environment_lock",
-        "lock_environment_versions",
-        "unlock_environment_version",
-        "list_environment_nudges",
-        "answer_environment_nudge",
-        "stop_environment_nudge",
-        "amend_environment_scenarios",
-        "get_scenario_coverage",
-        "get_scenario_starting_records",
-        "rework_scenario_starting_record",
-        "decide_environment_draft_changes",
-        "discard_environment_draft",
-        "get_environment_design_review",
-        "edit_environment_design",
-        "undo_environment_design_edit",
-        "get_environment_design_impact",
-        "approve_environment_design",
-        "retry_environment_design_source",
-        "remove_environment_design_source",
-        "discard_environment_design",
-        "get_scratch_design_edits",
-        "edit_scratch_design",
-        "undo_scratch_design_edit",
-        "get_scratch_design_impact",
-        "approve_scratch_design",
-        "retry_environment_build",
-        "list_environment_scenario_tags",
-        "change_environment_scenario_tags",
-        "set_scenario_tags",
         "list_environment_runs",
-        "list_run_calls",
         "get_run_analytics",
-        "get_run_reliability",
-        "get_run_trial_routes",
-        "get_run_call_traces",
-        "compare_environment_runs",
-        "add_run_evaluation",
-        "rerun_run_evaluations",
         "create_rl_run",
         "list_rl_run_episodes",
-    }
+    } <= simulation_tools
     assert not {tool.name for tool in registry.list_by_groups(["agents"])} & {
         tool.name for tool in registry.list_by_groups(["simulation"])
     }

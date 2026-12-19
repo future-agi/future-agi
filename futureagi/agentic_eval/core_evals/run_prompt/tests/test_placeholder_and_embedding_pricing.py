@@ -81,7 +81,7 @@ def test_image_input_per_image_alias_is_priced(monkeypatch):
     )
     monkeypatch.setattr(
         "agentic_eval.core_evals.run_prompt.model_pricing.get_model_pricing",
-        lambda _name: dict(catalog_entry["pricing"]),
+        lambda _name, at=None: dict(catalog_entry["pricing"]),
     )
     result = calculate_total_cost(
         "vertex_ai/meta/llama-3.2-90b-vision-instruct-maas",

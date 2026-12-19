@@ -35,6 +35,8 @@ import { ItemsMenu } from "src/sections/common/ux/oneview/MenuItems";
 import DuplicateDataset from "src/sections/develop/DuplicateDataset/DuplicateDataset";
 import ConfirmDialog from "src/sections/common/ux/ConfirmDialog";
 import { deleteConfirmCopy } from "./deleteConfirmCopy";
+import { deleteConfirmCopyWithDependencies } from "./deleteConfirmCopy";
+import { useDatasetDeleteDependencies } from "src/sections/develop/hooks/useDatasetDeleteDependencies";
 import { copyText, useCopiedFlash } from "src/sections/common/ux/CopyButton";
 import { notify } from "src/sections/common/ux/toast";
 import { useRegisterCommands } from "src/sections/common/CommandPalette/commandRegistry";
@@ -111,6 +113,19 @@ const headerDeleteProps = (row) => {
   };
 };
 
+const headerDeleteDependencyProps = (row, options = {}) => {
+  const c = deleteConfirmCopyWithDependencies([row], options);
+  return {
+    title: c.title,
+    body: c.body,
+    items: [],
+    typedConfirm: c.typedConfirm,
+    confirmLabel: c.confirmLabel,
+    confirmDisabled: c.blocked,
+    cancelLabel: c.blocked ? "Close" : undefined,
+  };
+};
+
 const OUTLINED_ICON_SX = { border: 1, borderColor: "divider", borderRadius: 1 };
 
 export default function DatasetHeaderBar({
@@ -156,6 +171,28 @@ export default function DatasetHeaderBar({
   const item = useMemo(
     () => list?.items?.find((d) => d.id === dataset) ?? null,
     [list, dataset],
+  );
+  const deleteTargetId = item?.id ?? dataset;
+  const deleteTargets = useMemo(
+    () => (dialog === "delete" && deleteTargetId ? [{ id: deleteTargetId }] : []),
+    [dialog, deleteTargetId],
+  );
+  const deleteDeps = useDatasetDeleteDependencies(deleteTargets, {
+    enabled: dialog === "delete",
+  });
+  const deleteDialogOptions = useMemo(
+    () => ({
+      leaderboards: deleteDeps.leaderboards,
+      results: deleteDeps.results,
+      includeUnknownDownstreamWarning:
+        !deleteDeps.loading && deleteDeps.isUnknown,
+    }),
+    [
+      deleteDeps.leaderboards,
+      deleteDeps.results,
+      deleteDeps.loading,
+      deleteDeps.isUnknown,
+    ],
   );
   const { data: details } = useDatasetDetails(dataset, real);
   const name =
@@ -784,6 +821,10 @@ export default function DatasetHeaderBar({
         <ConfirmDialog
           open
           {...headerDeleteProps(item ?? { id: dataset, name })}
+          {...headerDeleteDependencyProps(
+            item ?? { id: dataset, name },
+            deleteDialogOptions,
+          )}
           onConfirm={async () => {
             if (
               deleting ||

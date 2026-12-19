@@ -2,15 +2,12 @@ package connectors
 
 import (
 	"os"
+	"slices"
 	"testing"
 
 	"github.com/futureagi/agentcc-gateway/internal/connectorcatalog/manifest"
 )
 
-// TestMarketplaceTwinsConsolidatedAndAliasResolvable pins the seven vendor
-// MCP twins consolidated into their product: each twin stays in the catalog
-// as a sunset alias whose replacedBy resolves to the product, and the
-// product carries the twin's provider, so one card lists every auth method.
 func TestMarketplaceTwinsConsolidatedAndAliasResolvable(t *testing.T) {
 	cat, err := manifest.LoadDir(os.DirFS("."))
 	if err != nil {
@@ -44,5 +41,69 @@ func TestMarketplaceTwinsConsolidatedAndAliasResolvable(t *testing.T) {
 		if resolved.Provider("vendor-mcp") == nil {
 			t.Fatalf("canonical app %s missing consolidated vendor-mcp provider", canonID)
 		}
+	}
+}
+
+func TestPopularConnectorOperationsAndTriggersPresent(t *testing.T) {
+	cat, err := manifest.LoadDir(os.DirFS("."))
+	if err != nil {
+		t.Fatalf("LoadCatalog: %v", err)
+	}
+
+	gmail := cat.App("gmail")
+	if gmail == nil {
+		t.Fatal("gmail app missing")
+	}
+	gmailRest := gmail.Provider("futureagi-rest")
+	if gmailRest == nil {
+		t.Fatal("gmail/futureagi-rest provider missing")
+	}
+	gmailTools := map[string]bool{}
+	for _, tool := range gmailRest.AllTools() {
+		gmailTools[tool.Name] = true
+	}
+	for _, want := range []string{"list_filters", "create_filter", "delete_filter"} {
+		if !gmailTools[want] {
+			t.Errorf("gmail/futureagi-rest missing expected operation %q", want)
+		}
+	}
+	if !slices.Contains(gmailRest.Auth.OAuth2.Scopes, "https://www.googleapis.com/auth/gmail.settings.basic") {
+		t.Error("gmail/futureagi-rest missing gmail.settings.basic OAuth scope")
+	}
+	if gmailRest.Triggers == nil || len(gmailRest.Triggers.Events) == 0 || gmailRest.Triggers.Events[0].Event != "new_email" {
+		t.Errorf("gmail/futureagi-rest missing new_email trigger: %+v", gmailRest.Triggers)
+	}
+
+	twilio := cat.App("twilio")
+	if twilio == nil {
+		t.Fatal("twilio app missing")
+	}
+	if twilio.Lifecycle.Status != "active" {
+		t.Errorf("twilio lifecycle status = %q, want active", twilio.Lifecycle.Status)
+	}
+	twilioRest := twilio.Provider("futureagi-rest")
+	if twilioRest == nil {
+		t.Fatal("twilio/futureagi-rest provider missing")
+	}
+	twilioTools := map[string]bool{}
+	for _, tool := range twilioRest.AllTools() {
+		twilioTools[tool.Name] = true
+	}
+	for _, want := range []string{"list_recordings", "get_recording", "get_recording_media"} {
+		if !twilioTools[want] {
+			t.Errorf("twilio/futureagi-rest missing expected operation %q", want)
+		}
+	}
+
+	jira := cat.App("jira")
+	if jira == nil {
+		t.Fatal("jira app missing")
+	}
+	jiraRest := jira.Provider("futureagi-rest")
+	if jiraRest == nil {
+		t.Fatal("jira/futureagi-rest provider missing")
+	}
+	if jiraRest.Triggers == nil || len(jiraRest.Triggers.Events) == 0 || jiraRest.Triggers.Events[0].Event != "issue_created" {
+		t.Errorf("jira/futureagi-rest missing issue_created trigger: %+v", jiraRest.Triggers)
 	}
 }

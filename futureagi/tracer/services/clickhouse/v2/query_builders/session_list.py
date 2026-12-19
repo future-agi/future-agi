@@ -597,6 +597,8 @@ def hydrate_session_page_rows(
     state: Any,
     surface: str,
     csv: bool = False,
+    project_id: str | None = None,
+    project_ids: Any = None,
 ) -> list[dict[str, Any]]:
     """Turn a page hydration's content refs back into content, in place.
 
@@ -651,11 +653,23 @@ def hydrate_session_page_rows(
     if not inputs:
         return rows
     hydrated_in = hydrate_refs(
-        inputs, column="input", query_fn=query_fn, state=state, surface=surface
+        inputs,
+        column="input",
+        query_fn=query_fn,
+        state=state,
+        surface=surface,
+        project_id=project_id,
+        project_ids=project_ids,
     )
     hydrated_out = (
         hydrate_refs(
-            outputs, column="output", query_fn=query_fn, state=state, surface=surface
+            outputs,
+            column="output",
+            query_fn=query_fn,
+            state=state,
+            surface=surface,
+            project_id=project_id,
+            project_ids=project_ids,
         )
         if outputs
         else []
