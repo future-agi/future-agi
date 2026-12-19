@@ -108,6 +108,26 @@ def test_undoing_a_rename_restores_the_name(auth_client, observe_project):
     assert recorded.payload["op"] == "rename"
 
 
+def test_an_undo_that_keeps_the_version_drops_the_kept_split_suggestion(
+    auth_client, observe_project
+):
+    from django.core.cache import cache
+
+    from tracer.views.topics.edit_tools import split_cache_key
+
+    refunds = topic(observe_project, "Refunds")
+    change = done(
+        auth_client, observe_project, "rename", topic_ids=ids(refunds), name="A"
+    )
+    key = split_cache_key(refunds.id, change["taxonomy_version"])
+    cache.set(key, {"suggestions": []}, timeout=60)
+
+    undone(auth_client, observe_project, change)
+
+    # Kept per topic and version, it was read for the list the undo left.
+    assert cache.get(key) is None
+
+
 def test_undoing_an_older_change_makes_a_new_version(auth_client, observe_project):
     refunds = topic(observe_project, "Refunds")
     orders = topic(observe_project, "Orders")

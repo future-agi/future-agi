@@ -76,8 +76,13 @@ PREVIEW_LIMIT = "Preview limit reached. Try again shortly."
 MODEL_UNAVAILABLE = "The model couldn't suggest a split right now. Try again shortly."
 
 
+def split_cache_key(topic_id, version: int) -> str:
+    """Where a topic's split suggestion is kept for one taxonomy version."""
+    return f"topics-split-suggest:{topic_id}:{version}"
+
+
 def _split_cache_key(topic, version: int) -> str:
-    return f"topics-split-suggest:{topic.id}:{version}"
+    return split_cache_key(topic.id, version)
 
 
 def _still_sorting(topic) -> bool:

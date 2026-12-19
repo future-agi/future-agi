@@ -787,6 +787,16 @@ class _Change:
             if target.op in KEEP_VERSION_OPS or kept
             else self.next_version()
         )
+        if kept:
+            # A split suggestion is kept per topic and version: one read
+            # since the change no longer fits the list the undo restored.
+            from django.core.cache import cache
+
+            from tracer.views.topics.edit_tools import split_cache_key
+
+            cache.delete_many(
+                [split_cache_key(key, version) for key in _touched(payload)]
+            )
         record = {"edit_id": str(target.id), "op": target.op, "applied": applied}
         # Undoing a hide, merge or split shows its topics again (a split's
         # source); those back on the list get their alerts back.
