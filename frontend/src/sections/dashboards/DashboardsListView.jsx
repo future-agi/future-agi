@@ -705,18 +705,9 @@ export default function DashboardsListView() {
         fullWidth
       >
         <DialogTitle sx={{ pb: 0 }}>
-          <Stack
-            direction="row"
-            justifyContent="space-between"
-            alignItems="center"
-          >
-            <Typography variant="h6" fontWeight="fontWeightSemiBold">
-              Create Custom Dashboard
-            </Typography>
-            <IconButton onClick={() => setCreateOpen(false)} size="small">
-              <Iconify icon="solar:close-linear" />
-            </IconButton>
-          </Stack>
+          <Typography variant="h6" fontWeight="fontWeightSemiBold">
+            Create Custom Dashboard
+          </Typography>
           <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
             {
               "Enter the details for your new dashboard. You'll be able to add widgets after creation."

@@ -16,6 +16,10 @@ from typing import TypedDict
 from accounts.models import Organization, User
 from agentcc.models import AgentccOrgConfig
 from agentcc.models.mcp_credential import AgentccMCPCredential
+from agentcc.serializers.org_config import (
+    allow_server_addition,
+    connector_server_addition,
+)
 from agentcc.services import config_push
 from agentcc.services import connector_catalog_oauth as catalog
 from agentcc.services import connector_oauth_clients as clients
@@ -250,6 +254,7 @@ def configure(
             mcp["enabled"] = True
             outcome["turned_on"] = True
         servers_dict = dict(catalog.mcp_servers(mcp))
+        allow_server_addition(app_id, plan.catalog_ref)
         servers_dict[app_id] = server
         mcp["servers"] = servers_dict
         virtual_dict = dict(catalog.mcp_virtual_servers(mcp))
@@ -310,13 +315,14 @@ def configure(
         )
         return bool(config_push.push_org_config(str(org.pk), config))
 
-    config, warnings = write_config_version_with(
-        org,
-        update,
-        user=actor,
-        description=f"Configure MCP OAuth app {app_id}",
-        push=push,
-    )
+    with connector_server_addition():
+        config, warnings = write_config_version_with(
+            org,
+            update,
+            user=actor,
+            description=f"Configure MCP OAuth app {app_id}",
+            push=push,
+        )
     result = configuration(org, app_id)
     result["version"] = config.version
     result["gateway_synced"] = is_gateway_synced(warnings)

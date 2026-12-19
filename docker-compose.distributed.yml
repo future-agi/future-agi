@@ -72,6 +72,7 @@ x-backend-env: &backend-env
   FUTURE_AGI_VERSION: ${FUTURE_AGI_VERSION:-unknown}
   FUTURE_AGI_DEPLOYMENT_TYPE: ${FUTURE_AGI_DEPLOYMENT_TYPE:-docker}
   FUTURE_AGI_TELEMETRY_DISABLED: ${FUTURE_AGI_TELEMETRY_DISABLED:-false}
+  FUTURE_AGI_TELEMETRY_SHARE_ADMIN_EMAILS: ${FUTURE_AGI_TELEMETRY_SHARE_ADMIN_EMAILS:-false}
   FUTURE_AGI_TELEMETRY_JITTER_SECONDS: ${FUTURE_AGI_TELEMETRY_JITTER_SECONDS:-1800}
   FUTURE_AGI_TELEMETRY_BUFFER_DIR: ${FUTURE_AGI_TELEMETRY_BUFFER_DIR:-/data/telemetry}
   # The next three are forwarded so staging/test installs can redirect the
@@ -297,6 +298,10 @@ services:
       SERVICE_TYPE: bootstrap
       FAST_STARTUP: "false"
       NO_STARTUP_DB_MUTATIONS: "false"
+      # Upgrade data reconciliation here makes only the changes earlier
+      # releases still read; post-rollout-reconcile does the rest once this
+      # release's backend, workers and fi-collector run.
+      FI_UPGRADE_RECONCILE_PHASE: expand
       # Preserve the existing application schedules; workers only start after
       # CDC readiness. This is not a catalog refresh/backfill scheduler.
       REGISTER_TEMPORAL_SCHEDULES: "true"
@@ -359,6 +364,61 @@ services:
       clickhouse-cdc-bootstrap:
         condition: service_completed_successfully
 
+  # The post-rollout step of upgrade data reconciliation, as the Helm chart's
+  # post-upgrade Job runs it: once this release's backend, workers and
+  # fi-collector have started, it encrypts at rest the credentials earlier
+  # releases stored in plaintext (OrgApiKey secrets, monitor delivery URLs and,
+  # with FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET=true, Model Hub provider
+  # credentials). postgres-schema-bootstrap runs only the expand step.
+  # Idempotent: a fresh install or a restart finds nothing to change. The
+  # frontend waits for it, so `up --wait` reports its result.
+  post-rollout-reconcile:
+    <<: *backend-bootstrap
+    entrypoint: ["python", "manage.py", "reconcile_oss_upgrade_data"]
+    command: ["--phase", "post-rollout"]
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      <<: *backend-env
+      SERVICE_TYPE: bootstrap
+      STARTUP_DB_MUTATION_MODE: operator
+      NO_STARTUP_DB_MUTATIONS: "false"
+      FI_UPGRADE_RECONCILE_PHASE: post-rollout
+    depends_on:
+      backend:
+        condition: service_started
+      worker:
+        condition: service_started
+      worker-exact-aggregation:
+        condition: service_started
+      worker-sql-workbench:
+        condition: service_started
+      fi-collector:
+        condition: service_started
+      # The per-queue workers, when their profile is active.
+      worker-default:
+        condition: service_started
+        required: false
+      worker-tasks-s:
+        condition: service_started
+        required: false
+      worker-tasks-l:
+        condition: service_started
+        required: false
+      worker-tasks-xl:
+        condition: service_started
+        required: false
+      worker-trace-ingestion:
+        condition: service_started
+        required: false
+      worker-agent-compass:
+        condition: service_started
+        required: false
+      worker-simulation-runner:
+        condition: service_started
+        required: false
+
   # ==========================================================================
   # Application
   # ==========================================================================
@@ -387,7 +447,15 @@ services:
       OMEGA_GATEWAY_UPSTREAM: ${OMEGA_GATEWAY_UPSTREAM:-}
       OMEGA_CONSOLE_UPSTREAM: ${OMEGA_CONSOLE_UPSTREAM:-}
     depends_on:
-      - backend
+      backend:
+        condition: service_started
+      # The UI starts once post-rollout-reconcile has finished, and
+      # `up --wait` waits for it through this dependency. Optional: if the
+      # step fails the UI still starts, while `up --wait` and
+      # `docker compose ps -a` report the failure.
+      post-rollout-reconcile:
+        condition: service_completed_successfully
+        required: false
     restart: unless-stopped
 
   backend:

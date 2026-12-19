@@ -80,6 +80,7 @@ if TYPE_CHECKING:
     )
     from simulate.services.harness_actor_rules import ActorRecord
     from simulate.services.harness_credential_probes import ProbeResult
+    from simulate.services.harness_sandbox import HarnessSandboxClient
     from simulate.services.harness_scenario_lifecycle import (
         LifecycleView,
         NegativeControl,
@@ -128,10 +129,11 @@ _SOURCE_ARCHIVE_SUFFIXES = (".zip", ".tar", ".tar.gz", ".tgz", ".rar", ".7z")
 _SOURCE_ARCHIVE_DETAIL = (
     "upload the expanded project folder; archives are not supported"
 )
+_MIB = 1024 * 1024
 _SOURCE_UPLOAD_MAX_BYTES = PREBUILD_MAX_BYTES
 _SOURCE_UPLOAD_MAX_FILES = PREBUILD_MAX_FILES
 # Multipart framing and one `paths` field per file, on top of the files themselves.
-_SOURCE_UPLOAD_FRAMING_BYTES = 8 * 1024 * 1024
+_SOURCE_UPLOAD_FRAMING_BYTES = 8 * _MIB
 
 
 def _receive_source_zip(request, store) -> Response:
@@ -184,13 +186,19 @@ def declared_length_over(request, max_bytes: int) -> bool:
     return declared > max_bytes
 
 
+def _format_upload_limit(max_bytes: int) -> str:
+    if max_bytes % _MIB == 0:
+        return f"{max_bytes // _MIB} MiB"
+    return f"{max_bytes:,} bytes"
+
+
 def _oversized_upload(request) -> Response | None:
     """Refuse on the declared length, before Django reads the body."""
-    if declared_length_over(
-        request, _SOURCE_UPLOAD_MAX_BYTES + _SOURCE_UPLOAD_FRAMING_BYTES
-    ):
+    max_bytes = _SOURCE_UPLOAD_MAX_BYTES + _SOURCE_UPLOAD_FRAMING_BYTES
+    if declared_length_over(request, max_bytes):
+        limit = _format_upload_limit(max_bytes)
         return Response(
-            {"detail": "source may not exceed 256 MiB"},
+            {"detail": f"source upload request may not exceed {limit}"},
             status=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
         )
     return None
@@ -216,9 +224,10 @@ def _unparsable_upload(request) -> Response | None:
             status=status.HTTP_400_BAD_REQUEST,
         )
     except RequestDataTooBig:
+        limit = _format_upload_limit(settings.DATA_UPLOAD_MAX_MEMORY_SIZE)
         return Response(
             build_error_envelope(
-                "source may not exceed 256 MiB",
+                f"source upload fields may not exceed {limit}",
                 status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
             ),
             status=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
@@ -915,7 +924,8 @@ def _usage_limit_response(exc: Exception) -> Response | None:
         return None
     from tfc.utils.general_methods import GeneralMethods
 
-    return GeneralMethods().usage_limit_response(exc.check_result)
+    response: Response = GeneralMethods().usage_limit_response(exc.check_result)
+    return response
 
 
 def call_usage_response(
@@ -2943,7 +2953,7 @@ def credential_probe_results(
             if target_kind == "provider_target":
                 target = probe_provider_target(
                     connector,
-                    config.get(target_field),
+                    str(config.get(target_field) or ""),
                     normalized_secrets,
                 )
             else:
@@ -4315,6 +4325,8 @@ def _rerun_credentials_agent(
         if default is None or not own_credential_set(default):
             return None
         parent_id = environment.agent_version_id
+    if parent_id is None:
+        return None
     parent = (
         AgentVersion.no_workspace_objects.select_related("agent_definition")
         .filter(
@@ -4774,7 +4786,7 @@ class HostedHarnessProvider:
                 suite = connect_target(target, data.get("suite_id"))
                 refuse_pending_connect(target)
             else:
-                suite = visible_suite(organization, data["suite_id"])
+                suite = visible_suite(organization, data["suite_id"], workspace)
             if is_public_benchmark_suite(suite):
                 composition = create_public_benchmark_adaptation(
                     organization,
@@ -4901,7 +4913,7 @@ class HostedHarnessProvider:
                 require_source_scope(request, write=True)
             payload = customization_payload(
                 organization,
-                suite=visible_suite(organization, data["suite_id"]),
+                suite=visible_suite(organization, data["suite_id"], workspace),
                 name=data["name"],
                 change=data["change"],
                 idempotency_key=idempotency_key,
@@ -5074,7 +5086,11 @@ class HostedHarnessProvider:
                 personal_data_mode=data.get("personal_data_mode"),
                 modality=data.get("modality"),
                 template_suite=(
-                    visible_suite(organization, data["template_suite_id"])
+                    visible_suite(
+                        organization,
+                        data["template_suite_id"],
+                        request_workspace(request),
+                    )
                     if data.get("template_suite_id")
                     else None
                 ),
@@ -7199,13 +7215,14 @@ class HostedHarnessProvider:
                     "message": "Hosted rerun could not be scheduled",
                 },
             )
-            TestExecution.no_workspace_objects.filter(
-                id=child.test_execution_id
-            ).update(
-                status=TestExecution.ExecutionStatus.FAILED,
-                completed_at=timezone.now(),
-                error_reason="Hosted rerun could not be scheduled",
-            )
+            if child.test_execution_id is not None:
+                TestExecution.no_workspace_objects.filter(
+                    id=child.test_execution_id
+                ).update(
+                    status=TestExecution.ExecutionStatus.FAILED,
+                    completed_at=timezone.now(),
+                    error_reason="Hosted rerun could not be scheduled",
+                )
             raise
         child.refresh_from_db()
         return serialize_job(child, audience="customer")
@@ -7603,6 +7620,11 @@ class HostedHarnessProvider:
                 if is_environment and group_by == "batch"
                 else None
             ),
+            suites=(
+                _suite_names_by_key(job, all_filtered_keys)
+                if is_environment and group_by == "suite"
+                else None
+            ),
         )
         if is_environment:
             if lifecycle is not None:
@@ -7853,7 +7875,7 @@ class HostedHarnessProvider:
             # Fields set earlier in this batch: an equal value repeats that edit.
             fields_set: set[tuple[str, str]] = set()
             # One change may name many scenarios; each gets its own receipt.
-            spread = []
+            spread: list[dict[str, Any]] = []
             for change in changes:
                 said = change.get("scenarios") or change.get("scenario")
                 # Resolve numbers against stored numbering, not list position.
@@ -7976,10 +7998,10 @@ class HostedHarnessProvider:
                             source_problems,
                         )
 
-                        problems = source_problems(
-                            change.get("value"), require_one=True
-                        )
-                        if problems:
+                        sources = change.get("value")
+                        problems = source_problems(sources, require_one=True)
+                        # No problems means a non-empty list; the check narrows it.
+                        if problems or not isinstance(sources, list):
                             receipts.append(
                                 {
                                     "scenario": name,
@@ -8610,8 +8632,9 @@ class HostedHarnessProvider:
         paths = [pair[1] for pair in filtered_pairs]
         total = sum(int(getattr(uploaded, "size", 0) or 0) for uploaded in files)
         if total > _SOURCE_UPLOAD_MAX_BYTES:
+            limit = _format_upload_limit(_SOURCE_UPLOAD_MAX_BYTES)
             return Response(
-                {"detail": "source may not exceed 256 MiB"},
+                {"detail": f"source may not exceed {limit}"},
                 status=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
             )
         try:
@@ -8661,7 +8684,7 @@ class SandboxHarnessProvider:
 
     name = "sandbox"
 
-    def _client(self):
+    def _client(self) -> HarnessSandboxClient:
         from simulate.services.harness_sandbox import HarnessSandboxClient
 
         return HarnessSandboxClient()
@@ -9245,6 +9268,18 @@ def _effective_draft_must_pass(
     if view is not None:
         return bool(view.get("must_pass"))
     return bool(getattr(row, "draft_must_pass", False))
+
+
+def _suite_names_by_key(job, scenario_keys) -> dict[str, list[str]]:
+    """Named-suite names for each scenario key, for the suite grouping's totals."""
+    from simulate.selectors.harness_named_suites import page_named_suite_members
+
+    names: dict[str, list[str]] = {}
+    for member in page_named_suite_members(
+        environment=job, scenario_keys=scenario_keys
+    ):
+        names.setdefault(member.scenario_key, []).append(member.named_suite.name)
+    return names
 
 
 def _effective_lifecycle_views(

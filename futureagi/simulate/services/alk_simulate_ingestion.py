@@ -161,6 +161,7 @@ _RESERVED_CALL_METADATA_KEYS = frozenset(
         "chat_session_id",
         "voice_cost_charged_attempt",
         "text_cost_charged_attempt",
+        "system_engine_costs_verified",
         # Server-owned template-row reconciliation markers used for batch slot
         # deduplication and serializer leak guards.
         "persona_attribution",
@@ -737,6 +738,11 @@ def _provision_agent_definition(
             raise ALKSimulateIngestionError(
                 "agent definition modality does not match the ALK run modality"
             )
+        # A run recorded against an existing agent is use of it: the Agents
+        # list orders by this.
+        AgentDefinition.no_workspace_objects.filter(id=agent_definition.id).update(
+            updated_at=timezone.now()
+        )
         return agent_definition
     return AgentDefinition.objects.create(
         agent_name=agent_name or "alk-sdk-agent",
@@ -878,6 +884,7 @@ def provision_alk_sim_run_test(
                     f"scenario(s) not found: {', '.join(missing)}"
                 )
 
+        supplied_agent = agent_definition is not None
         agent_definition = agent_definition or _provision_agent_definition(
             organization,
             agent_definition_id,
@@ -897,6 +904,12 @@ def provision_alk_sim_run_test(
         ):
             raise ALKSimulateIngestionError(
                 "Tool-call evaluation is not available for a voice environment yet"
+            )
+        if supplied_agent:
+            # A run recorded against an agent the caller handed in is use of it
+            # too, as when it is found by id: the Agents list orders by this.
+            AgentDefinition.no_workspace_objects.filter(id=agent_definition.id).update(
+                updated_at=timezone.now()
             )
 
         if scenario_ids:
@@ -2537,6 +2550,8 @@ def _apply_payload(
             existing["livekit"] = provider_data
         call_execution.provider_call_data = existing
 
+    from simulate.services.voice_billing import SYSTEM_ENGINE_COSTS_METADATA_KEY
+
     if payload.get("call_metadata"):
         # Caller-wins merge, so drop the backend-owned bookkeeping keys first —
         # the caller must not release a claimed row or reset cost/CSAT flags.
@@ -2545,9 +2560,17 @@ def _apply_payload(
             for k, v in payload["call_metadata"].items()
             if not _is_reserved_result_metadata_key(k)
         }
-        merged = call_execution.call_metadata or {}
+        merged = dict(call_execution.call_metadata or {})
         merged.update(incoming)
+        merged.pop(SYSTEM_ENGINE_COSTS_METADATA_KEY, None)
         call_execution.call_metadata = merged
+    elif (
+        isinstance(call_execution.call_metadata, dict)
+        and SYSTEM_ENGINE_COSTS_METADATA_KEY in call_execution.call_metadata
+    ):
+        cleaned = dict(call_execution.call_metadata)
+        cleaned.pop(SYSTEM_ENGINE_COSTS_METADATA_KEY, None)
+        call_execution.call_metadata = cleaned
 
     _reconcile_template_row_attribution(call_execution, payload, sdk_caller=sdk_caller)
 
@@ -3421,6 +3444,7 @@ def _apply_harness_evaluation_outputs(
     # Nobody reads the localizer on a fix's check run, so it is not paid for there.
     # Asked once, and only when a localizer would run.
     check_run: bool | None = None
+    keeps_recordings: bool | None = None
     for evaluation in evaluations:
         if not isinstance(evaluation, dict):
             continue
@@ -3505,9 +3529,16 @@ def _apply_harness_evaluation_outputs(
         if localize_errors and config is not None and config.error_localizer:
             if check_run is None:
                 check_run = is_fix_check_run(call_execution.test_execution_id)
+            if keeps_recordings is None:
+                from simulate.utils.recording_visibility import call_recordings_kept
+
+                try:
+                    keeps_recordings = call_recordings_kept(call_execution)
+                except Exception:  # noqa: BLE001 - fail closed when visibility cannot be read
+                    keeps_recordings = False
             transcript = (
                 ""
-                if check_run
+                if check_run or not keeps_recordings
                 else _render_harness_transcript(transcript_segments or [])
             )
             if transcript:

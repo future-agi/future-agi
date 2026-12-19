@@ -188,6 +188,11 @@ MUTATION_ALLOWLIST = {
         "existing soft_delete_vectors path",
     ),
     # Not ClickHouse: PostgreSQL DELETE FROM.
+    "futureagi/accounts/services/envelope_store.py": (
+        {_DELETE_FROM: 1},
+        "PostgreSQL: bounded cleanup of expired envelope replay nonces "
+        "(exp < now-300, LIMIT 500); no tenant or customer data",
+    ),
     "futureagi/tracer/services/instant_eval_answers.py": (
         {_DELETE_FROM: 1},
         "PostgreSQL: DELETE ... USING on the eval answer table",

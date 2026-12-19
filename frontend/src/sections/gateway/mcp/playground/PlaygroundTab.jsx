@@ -612,7 +612,7 @@ const PlaygroundRunner = ({
         <Alert
           severity={mcpTools ? "warning" : "error"}
           action={
-            <Button
+            <Button variant="outlined"
               aria-label="Retry tools"
               disabled={isFetching}
               onClick={() => refetch()}
@@ -880,7 +880,15 @@ const PlaygroundRunner = ({
                   label={`Result part ${index + 1}`}
                 />
               ))}
-              <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap", pt: 0.5 }}>
+              <Box
+                sx={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 1,
+                  flexWrap: "wrap",
+                  pt: 0.5,
+                }}
+              >
                 {resultTraceId && (
                   <Button
                     size="small"
@@ -903,14 +911,14 @@ const PlaygroundRunner = ({
                 >
                   {resultCopied ? "Copied JSON" : "Copy result JSON"}
                 </Button>
-                <Button
+                <Link
                   component={RouterLink}
                   to={`${paths.dashboard.gateway.mcp}?tab=calls`}
-                  size="small"
-                  variant="text"
+                  underline="always"
+                  typography="s2"
                 >
                   View in Tool calls
-                </Button>
+                </Link>
               </Box>
             </>
           )}

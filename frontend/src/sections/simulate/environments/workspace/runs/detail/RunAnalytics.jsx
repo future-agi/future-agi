@@ -198,7 +198,7 @@ function AnalyticsDashboard({ executionId, onOpenCall, onOpenCalls }) {
           icon="solar:danger-triangle-linear"
           title="Analytics could not be loaded"
         />
-        <Button onClick={() => refetch()}>Retry</Button>
+        <Button variant="outlined" onClick={() => refetch()}>Retry</Button>
       </Stack>
     );
   if (!data?.summary?.total)

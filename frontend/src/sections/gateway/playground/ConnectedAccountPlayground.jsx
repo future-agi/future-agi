@@ -3,6 +3,7 @@ import PropTypes from "prop-types";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
+import Link from "@mui/material/Link";
 import ListSubheader from "@mui/material/ListSubheader";
 import MenuItem from "@mui/material/MenuItem";
 import Stack from "@mui/material/Stack";
@@ -139,13 +140,14 @@ export default function ConnectedAccountPlayground({
             </Typography>
             <ConnectedAccountBadge />
           </Stack>
-          <Button
-            size="small"
+          <Link
             component={RouterLink}
             href={CONNECTED_ACCOUNTS_MANAGE_PATH}
+            underline="always"
+            typography="s2"
           >
             Manage →
-          </Button>
+          </Link>
         </Stack>
         <Typography typography="s1" color="text.secondary">
           Runs go through your connected accounts with your balancing policy and

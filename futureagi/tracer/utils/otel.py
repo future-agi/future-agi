@@ -67,6 +67,7 @@ from tracer.utils.skill_attributes import (
 )
 from tracer.utils.skill_files_read import (
     events_as_sent,
+    file_attributes_as_sent,
     nonspan_attributes,
     sanitize_skill_files_read,
 )
@@ -1118,6 +1119,8 @@ def convert_otel_span_to_observation_span(
             workspace=getattr(project, "workspace", None),
             dropped_counts=dropped_token_count,
             at=priced_at,
+            observation_type=get_observation_type(span_kind),
+            total_tokens=total_tokens,
         )
         cost = _resolve_converted_span_cost(
             cost,
@@ -1144,8 +1147,10 @@ def convert_otel_span_to_observation_span(
 
         # Parse attributes once for both fields (backward compatibility)
         parsed_attributes = _parse_span_attributes(attributes)
-        # JSON decoding can change a value's type; check the stored form again.
-        parsed_attributes = sanitize_skill_files_read(parsed_attributes)
+        # JSON decoding can change a value's type, and turns a text
+        # eval_attributes into an object; check the stored form again,
+        # eval_attributes included.
+        parsed_attributes = file_attributes_as_sent(parsed_attributes)
 
         observation_span = {
             "id": span_id,
@@ -1904,6 +1909,8 @@ def _convert_single_span(
         workspace=getattr(project, "workspace", None),
         dropped_counts=dropped_token_count,
         at=priced_at,
+        observation_type=get_observation_type(span_kind),
+        total_tokens=total_tokens,
     )
     cost = _resolve_converted_span_cost(
         cost,
@@ -1930,8 +1937,9 @@ def _convert_single_span(
 
     # Parse attributes once for both fields (backward compatibility)
     parsed_attributes = _parse_span_attributes(attributes)
-    # JSON decoding can change a value's type; check the stored form again.
-    parsed_attributes = sanitize_skill_files_read(parsed_attributes)
+    # JSON decoding can change a value's type, and turns a text eval_attributes
+    # into an object; check the stored form again, eval_attributes included.
+    parsed_attributes = file_attributes_as_sent(parsed_attributes)
 
     observation_span_dict = {
         "id": otel_span.get("span_id"),
@@ -2178,6 +2186,8 @@ def calculate_cost(
     workspace: Workspace | None = None,
     dropped_counts: bool = False,
     at: datetime | None = None,
+    observation_type: str = "",
+    total_tokens: int | None = None,
 ):
     """
     Calculates cost for a span. Checks user-provided cost attributes first
@@ -2194,6 +2204,8 @@ def calculate_cost(
         workspace=workspace,
         dropped_counts=dropped_counts,
         at=at,
+        observation_type=observation_type,
+        total_tokens=total_tokens,
     )[0]
 
 
@@ -2208,6 +2220,8 @@ def calculate_cost_with_availability(
     workspace: Workspace | None = None,
     dropped_counts: bool = False,
     at: datetime | None = None,
+    observation_type: str = "",
+    total_tokens: int | None = None,
 ) -> tuple[float, bool]:
     """calculate_cost, plus whether a price is known: a reported amount (an
     explicit zero included) or a finite token estimate at a configured rate.
@@ -2218,6 +2232,10 @@ def calculate_cost_with_availability(
     ``workspace`` is the span's own project workspace, as stored: only a custom
     rate visible from it applies. ``at`` is the span's start, the instant a
     token estimate is priced at (the clock when None).
+
+    ``observation_type`` and ``total_tokens`` let an unqualified LLM span with
+    token usage and no price be labelled unknown, as the collector does, so
+    its zero is read as no price rather than as free usage.
     """
     if attributes.get("fi.usage.contribution") == "none":
         attributes["fi.cost.kind"] = "unknown"
@@ -2225,6 +2243,12 @@ def calculate_cost_with_availability(
 
     # Producer qualification enables cost provenance, not immutable admission.
     track_cost = bool(attributes.get("fi.normalization.profile"))
+    # The collector's rule: an LLM span with token usage carries a cost label
+    # even without a producer profile. Only the unknown label is added here;
+    # qualified-only rules (detailed usage) keep keying on track_cost.
+    llm_usage = observation_type == "llm" and any(
+        (count or 0) > 0 for count in (prompt_tokens, completion_tokens, total_tokens)
+    )
 
     # A user-provided gen_ai.cost.* / llm.cost.* amount wins, then a sender's
     # billed gen_ai.usage.*_cost. Malformed, non-finite, negative or boolean
@@ -2259,7 +2283,7 @@ def calculate_cost_with_availability(
     # a reported amount, treat the span's cost as unknown rather than pricing
     # from the remaining side alone.
     if dropped_counts or attributes.get(DROPPED_TOKEN_COUNT_KEY):
-        if track_cost:
+        if track_cost or llm_usage:
             attributes["fi.cost.kind"] = "unknown"
         return 0, False
 
@@ -2279,6 +2303,8 @@ def calculate_cost_with_availability(
         value = None
     if track_cost:
         attributes["fi.cost.kind"] = "estimated" if value is not None else "unknown"
+    elif value is None and llm_usage:
+        attributes["fi.cost.kind"] = "unknown"
     return (0, False) if value is None else (value, True)
 
 

@@ -7,6 +7,7 @@ import DialogActions from "@mui/material/DialogActions";
 import DialogContent from "@mui/material/DialogContent";
 import DialogTitle from "@mui/material/DialogTitle";
 import IconButton from "@mui/material/IconButton";
+import Link from "@mui/material/Link";
 import MenuItem from "@mui/material/MenuItem";
 import Stack from "@mui/material/Stack";
 import Tab from "@mui/material/Tab";
@@ -288,6 +289,7 @@ function FirstRequest({ reveal, gatewayId, baseUrl, onNavigate, keyVisible }) {
         severity="warning"
         action={
           <Button
+            variant="outlined"
             color="inherit"
             onClick={() => query.refetch()}
             disabled={query.isFetching}
@@ -311,14 +313,16 @@ function FirstRequest({ reveal, gatewayId, baseUrl, onNavigate, keyVisible }) {
               ? "Your organization has no own-provider models ready yet. Pick a credit-eligible model on Models, or add a provider."
               : "Your organization has no own-provider models ready yet. Add and apply a provider, or discover models before sending a request."}
         </Typography>
-        <Button
+        <Link
           component={RouterLink}
           href={paths.dashboard.gateway.models}
           onClick={onNavigate}
+          underline="always"
+          typography="s1"
           sx={{ alignSelf: "flex-start" }}
         >
           Discover models
-        </Button>
+        </Link>
       </Stack>
     );
   }
@@ -573,21 +577,25 @@ export default function OneTimeKeyReveal({
               Copy your key before leaving. Opening setup, models or logs
               forgets the secret here.
             </Typography>
-            <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap">
-              <Button
+            <Stack direction="row" spacing={2} useFlexGap flexWrap="wrap">
+              <Link
                 component={RouterLink}
                 href={paths.dashboard.gateway.overview}
                 onClick={onNavigate}
+                underline="always"
+                typography="s1"
               >
                 Open request setup
-              </Button>
-              <Button
+              </Link>
+              <Link
                 component={RouterLink}
                 href={logsHref}
                 onClick={onNavigate}
+                underline="always"
+                typography="s1"
               >
                 {gatewayKeyId ? "View logs for this key" : "View logs"}
-              </Button>
+              </Link>
             </Stack>
           </Stack>
         </DialogContent>

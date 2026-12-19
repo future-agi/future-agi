@@ -7,14 +7,12 @@ import {
   DialogActions,
   DialogContent,
   DialogTitle,
-  IconButton,
   TextField,
   Typography,
   useTheme,
 } from "@mui/material";
 import { LoadingButton } from "@mui/lab";
 import { Controller, useForm } from "react-hook-form";
-import Iconify from "src/components/iconify";
 
 export default function DuplicateTaskDialog({
   open,
@@ -68,7 +66,12 @@ export default function DuplicateTaskDialog({
   };
 
   return (
-    <ClosableDialog open={open} onClose={onClose} fullWidth maxWidth="sm">
+    <ClosableDialog
+      open={open}
+      onClose={isSubmitting ? undefined : onClose}
+      fullWidth
+      maxWidth="sm"
+    >
       <DialogTitle
         id="duplicate-task-dialog-title"
         sx={{
@@ -79,29 +82,13 @@ export default function DuplicateTaskDialog({
           paddingBottom: theme.spacing(0),
         }}
       >
-        <Box
-          sx={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-          }}
+        <Typography
+          variant="m3"
+          color="text.primary"
+          fontWeight="fontWeightSemiBold"
         >
-          <Typography
-            variant="m3"
-            color="text.primary"
-            fontWeight="fontWeightSemiBold"
-          >
-            Duplicate Task
-          </Typography>
-          <IconButton onClick={onClose} disabled={isSubmitting}>
-            <Iconify
-              icon="solar:close-linear"
-              width={24}
-              height={24}
-              color="text.primary"
-            />
-          </IconButton>
-        </Box>
+          Duplicate Task
+        </Typography>
       </DialogTitle>
 
       <DialogContent

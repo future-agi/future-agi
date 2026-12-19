@@ -8,22 +8,12 @@ import structlog
 from django.db import transaction
 from django.utils import timezone
 
-try:
-    from accounts.models.service_grant import (
-        BatchCancellationIntent,
-        BatchSubmissionIntent,
-        ServiceGrant,
-    )
-except ImportError:
-    from agentcc._compat.external import (
-        BatchCancellationIntent,
-        BatchSubmissionIntent,
-        ServiceGrant,
-    )
-try:
-    from accounts.services.service_grants import issue_person_grant, revoke_grants
-except ImportError:
-    from agentcc._compat.external import issue_person_grant, revoke_grants
+from accounts.models.service_grant import (
+    BatchCancellationIntent,
+    BatchSubmissionIntent,
+    ServiceGrant,
+)
+from accounts.services.service_grants import issue_person_grant, revoke_grants
 from agentcc.models.batch_job import AgentccBatchJob
 from agentcc.services.delegated_calls import CHAT_TIMEOUT, Delegation
 from agentcc.services.gateway_client import GatewayClientError

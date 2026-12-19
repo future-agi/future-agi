@@ -16,11 +16,42 @@ page size, and carrying the last row's ``(created_at, id)``.
 from datetime import UTC, datetime
 
 from django.db.models import Q
-from model_hub.services.annotation_labels import (
-    LabelRefused,
-    labels_for_request,
-    save_new_label,
-)
+
+try:
+    from model_hub.services.annotation_labels import (
+        LabelRefused,
+        labels_for_request,
+        save_new_label,
+    )
+except ImportError:
+    from django.core.exceptions import ValidationError as _DjangoValidationError
+    from rest_framework import serializers as _drf_serializers
+
+    from accounts.utils import get_request_organization as _get_org
+    from model_hub.models.develop_annotations import AnnotationsLabels
+    from model_hub.utils.workspace_scope import request_workspace_filter
+
+    class LabelRefused(Exception):  # type: ignore[no-redef]
+        """The label was not created; ``str(exc)`` is the message for the caller."""
+
+    def save_new_label(serializer, organization):
+        try:
+            return serializer.save(organization=organization)
+        except _drf_serializers.ValidationError as exc:
+            raise LabelRefused(
+                f"Annotation label creation failed: {exc.detail}"
+            ) from exc
+        except _DjangoValidationError as exc:
+            detail = exc.message_dict if hasattr(exc, "message_dict") else exc.messages
+            raise LabelRefused(f"Annotation label creation failed: {detail}") from exc
+
+    def labels_for_request(request):
+        return AnnotationsLabels.no_workspace_objects.filter(
+            organization=_get_org(request),
+            deleted=False,
+        ).filter(request_workspace_filter(request))
+
+
 from rest_framework import status
 from rest_framework.exceptions import NotFound
 from rest_framework.permissions import IsAuthenticated

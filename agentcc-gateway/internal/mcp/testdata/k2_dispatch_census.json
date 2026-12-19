@@ -75,9 +75,9 @@
     "count": 1,
     "reason": "Account pool live model discovery HTTP dispatch"
   },
-  "internal/alerting/alerting.go|*WebhookChannel.Send|Do": {
+  "internal/alerting/alerting.go|*WebhookChannel.Deliver|Do": {
     "count": 1,
-    "reason": "Existing non-personal-MCP module owner at this exact function/count; adding another sender anywhere requires explicit review."
+    "reason": "Alert webhook delivery; moved from Send, which now wraps Deliver so a test notification can report the destination status. Still the one sender."
   },
   "internal/auth/sync.go|SyncKeysFromControlPlane|AuthorizationSet": {
     "count": 1,
@@ -302,6 +302,10 @@
   "internal/connectortriggers/gmail_poller.go|*GmailPollAdapter.doGmailJSON|Do": {
     "count": 1,
     "reason": "Gmail poll trigger adapter calls Gmail REST v1 profile/history/messages endpoints via SSRF-guarded public-address HTTP client with no redirects; exact function/count only."
+  },
+  "internal/connectortriggers/poll_control_plane.go|*HTTPPollControlPlane.doJSON|Do": {
+    "count": 1,
+    "reason": "Production connector trigger poll control plane calls Django internal poll-targets and upstream-token endpoints exclusively with X-Agentcc-MCP-Internal (never Authorization or admin token), bounded timeout/body size, and no redirects; exact function/count only."
   },
   "internal/guardrails/external/crowdstrike.go|*crowdstrikeAdapter.getToken|Do": {
     "count": 1,

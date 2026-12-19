@@ -17,6 +17,7 @@ from simulate.models import (
 )
 from simulate.services import harness_releases
 from simulate.services.harness_releases import (
+    ANY_WORKSPACE,
     complete_customization,
     customization_launch_for,
     design_name,
@@ -284,9 +285,17 @@ class TestSettleCustomization:
     ):
         registered = {}
 
-        def register(environment_dir, suite_dir, *, organization, expected_design=None):
+        def register(
+            environment_dir,
+            suite_dir,
+            *,
+            organization,
+            workspace=None,
+            expected_design=None,
+        ):
             environment = HarnessEnvironmentRelease.no_workspace_objects.create(
                 organization=organization,
+                workspace=workspace,
                 digest="sha256:" + "c" * 64,
                 name=job.payload["metadata"]["design"]["name"],
                 object_key="releases/copy",
@@ -300,6 +309,7 @@ class TestSettleCustomization:
             )
             suite = HarnessSuiteRelease.no_workspace_objects.create(
                 organization=organization,
+                workspace=workspace,
                 digest="sha256:" + "d" * 64,
                 name=f"{environment.name}_base",
                 environment=environment,
@@ -324,16 +334,18 @@ class TestSettleCustomization:
         assert result["environment_release_id"] == str(registered["environment"].id)
         assert result["suite_release_id"] == str(registered["suite"].id)
         assert result["scenario_count"] == 1
+        # The copy stays in the workspace it was made in.
+        assert registered["suite"].workspace_id == job.workspace_id
         copy = next(
             entry
-            for entry in list_releases(organization)
+            for entry in list_releases(organization, ANY_WORKSPACE)
             if entry["id"] == str(registered["environment"].id)
         )
         assert copy["system"] is False
         assert copy["derived_from"]["digest"] == retail.environment.digest
         original = next(
             entry
-            for entry in list_releases(organization)
+            for entry in list_releases(organization, ANY_WORKSPACE)
             if entry["id"] == str(retail.environment.id)
         )
         assert original["derived_from"] is None
@@ -673,7 +685,14 @@ def test_a_parked_copy_continues_and_seals(
     assert len(scheduled) == 2
 
     # 5. Answered and approved in the chat, the design seals the copy.
-    def register(environment_dir, suite_dir, *, organization, expected_design=None):
+    def register(
+        environment_dir,
+        suite_dir,
+        *,
+        organization,
+        workspace=None,
+        expected_design=None,
+    ):
         environment = HarnessEnvironmentRelease.no_workspace_objects.create(
             organization=organization,
             digest="sha256:" + "c" * 64,

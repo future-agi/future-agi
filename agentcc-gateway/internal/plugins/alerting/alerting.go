@@ -2,6 +2,7 @@ package alerting
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"strconv"
 	"sync"
@@ -11,6 +12,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/mcp/egress"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
+	"github.com/futureagi/agentcc-gateway/internal/routing"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
@@ -52,6 +54,15 @@ func New(manager *alertpkg.Manager, enabled bool, tenantStore *tenant.Store, dia
 	}
 }
 
+// Dialer is the guarded egress dialer the plugin sends an organization's
+// alerts through, so a channel test can send through the very same one.
+func (p *Plugin) Dialer() *egress.Dialer {
+	if p == nil {
+		return nil
+	}
+	return p.dialer
+}
+
 func (p *Plugin) Name() string         { return "alerting" }
 func (p *Plugin) Priority() int        { return 997 }
 func (p *Plugin) IsPostParallel() bool { return true } // Metrics recording, safe to parallelize.
@@ -82,9 +93,7 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 			if orgCfg != nil && orgCfg.Alerting != nil && orgCfg.Alerting.Enabled {
 				orgMgr := p.getOrgManager(orgID, orgCfg.Alerting)
 				if orgMgr != nil {
-					for metric, value := range metrics {
-						orgMgr.Record(metric, value)
-					}
+					orgMgr.RecordRequest(requestFacts(rc), metrics)
 					orgMgr.Evaluate()
 				}
 			}
@@ -130,6 +139,61 @@ func (p *Plugin) collectMetrics(rc *models.RequestContext) map[string]float64 {
 	return metrics
 }
 
+// requestFacts is what an org rule's filter reads from the request: its
+// gateway key, its metadata (x-agentcc-metadata included) and, when it
+// failed, its status class.
+func requestFacts(rc *models.RequestContext) alertpkg.Request {
+	return alertpkg.Request{
+		KeyID:       rc.Metadata["auth_key_id"],
+		KeyName:     rc.Metadata["auth_key_name"],
+		Metadata:    rc.Metadata,
+		StatusClass: statusClass(rc),
+	}
+}
+
+// statusClass is the class of the request's last error: provider when a
+// provider answered with an error (or badly, or not at all), else 4xx or
+// 5xx by the status the gateway answered with. A request that did not fail,
+// or that the caller ended, has none. It reads the error the way the request
+// log does (its error_source and error_category), so a rule and a webhook
+// filter on the same status class agree.
+func statusClass(rc *models.RequestContext) string {
+	if len(rc.Errors) == 0 {
+		return ""
+	}
+	lastErr := rc.Errors[len(rc.Errors)-1]
+	if rc.Metadata["call_end"] == "client_cancelled" || errors.Is(lastErr, context.Canceled) {
+		return ""
+	}
+	var apiErr *models.APIError
+	if !errors.As(lastErr, &apiErr) {
+		return alertpkg.StatusClassServer
+	}
+	if apiErr.ProviderStatus > 0 || apiErr.ProviderRejected ||
+		(apiErr.UpstreamStatus > 0 && !routing.IsModelOrPolicyRefusal(apiErr)) {
+		return alertpkg.StatusClassProvider
+	}
+	if apiErr.Status == 499 {
+		return ""
+	}
+	if apiErr.Status >= 400 && apiErr.Status < 500 {
+		return alertpkg.StatusClassClient
+	}
+	return alertpkg.StatusClassServer
+}
+
+// ruleFilter is an org rule's filter for the alerting manager, or nil.
+func ruleFilter(f *tenant.AlertRuleFilter) *alertpkg.Filter {
+	if f == nil {
+		return nil
+	}
+	return &alertpkg.Filter{
+		APIKeys:       f.APIKeys,
+		Metadata:      f.Metadata,
+		StatusClasses: f.StatusClasses,
+	}
+}
+
 // getOrgManager returns a lazily-built alerting manager for an org.
 func (p *Plugin) getOrgManager(orgID string, alertCfg *tenant.AlertingConfig) *alertpkg.Manager {
 	if v, ok := p.orgManagers.Load(orgID); ok {
@@ -145,16 +209,12 @@ func (p *Plugin) getOrgManager(orgID string, alertCfg *tenant.AlertingConfig) *a
 		if ch == nil {
 			continue
 		}
-		switch ch.Type {
-		case "webhook":
-			channels[ch.Name] = alertpkg.NewWebhookChannelWithClient(client, ch.URL, ch.Headers)
-		case "slack":
-			channels[ch.Name] = alertpkg.NewSlackChannelWithClient(client, ch.URL)
-		case "log":
-			channels[ch.Name] = &alertpkg.LogChannel{}
-		default:
+		built, ok := alertpkg.NewOrgChannel(client, ch.Type, ch.URL, ch.Headers)
+		if !ok {
 			slog.Warn("unknown org alert channel type", "org_id", orgID, "name", ch.Name, "type", ch.Type)
+			continue
 		}
+		channels[ch.Name] = built
 	}
 
 	// Build rules from org config. Each rule carries its severity
@@ -189,7 +249,7 @@ func (p *Plugin) getOrgManager(orgID string, alertCfg *tenant.AlertingConfig) *a
 		rules = append(rules, alertpkg.NewRule(
 			rc.Name, rc.Metric, rc.Condition, rc.Threshold,
 			window, cooldown, rc.Channels,
-		).WithSeverity(severity).WithCooldownState(states[i]))
+		).WithSeverity(severity).WithCooldownState(states[i]).WithFilter(ruleFilter(rc.Filters)))
 		i++
 	}
 

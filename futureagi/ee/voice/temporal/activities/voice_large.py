@@ -1248,18 +1248,23 @@ async def fetch_and_persist_call_result(
             else:
                 costs = None
 
+            wrote_cost_columns = False
             if costs is not None and costs.total is not None:
                 call.cost_cents = int(round(costs.total * 100))
                 update_fields.append("cost_cents")
+                wrote_cost_columns = True
             if costs is not None and costs.stt is not None:
                 call.stt_cost_cents = int(round(costs.stt * 100))
                 update_fields.append("stt_cost_cents")
+                wrote_cost_columns = True
             if costs is not None and costs.llm is not None:
                 call.llm_cost_cents = int(round(costs.llm * 100))
                 update_fields.append("llm_cost_cents")
+                wrote_cost_columns = True
             if costs is not None and costs.tts is not None:
                 call.tts_cost_cents = int(round(costs.tts * 100))
                 update_fields.append("tts_cost_cents")
+                wrote_cost_columns = True
             if costs is not None and costs.transport is not None:
                 call.vapi_cost_cents = int(round(costs.transport * 100))
                 update_fields.append("vapi_cost_cents")
@@ -1325,6 +1330,31 @@ async def fetch_and_persist_call_result(
                     )
             if update_fields:
                 await call.asave(update_fields=update_fields)
+
+            from simulate.services.scoring_status import locked_call_metadata_update
+            from simulate.services.voice_billing import (
+                SYSTEM_ENGINE_COSTS_METADATA_KEY,
+            )
+
+            if wrote_cost_columns and not use_customer_account:
+
+                def _mark_system_engine_costs(meta: dict[str, Any]) -> None:
+                    meta[SYSTEM_ENGINE_COSTS_METADATA_KEY] = True
+
+                await sync_to_async(locked_call_metadata_update)(
+                    input.call_id, _mark_system_engine_costs
+                )
+            else:
+
+                def _clear_system_engine_costs(meta: dict[str, Any]) -> bool:
+                    if SYSTEM_ENGINE_COSTS_METADATA_KEY not in meta:
+                        return False
+                    meta.pop(SYSTEM_ENGINE_COSTS_METADATA_KEY, None)
+                    return True
+
+                await sync_to_async(locked_call_metadata_update)(
+                    input.call_id, _clear_system_engine_costs
+                )
 
             heartbeater.details = (
                 f"updating CreateCallExecution status for {input.call_id}",
@@ -1499,7 +1529,11 @@ async def deduct_call_cost(input: DeductCostInput) -> None:
         except ImportError:
             return
 
-        from simulate.services.voice_billing import billable_voice_sim_seconds
+        from simulate.services.voice_billing import (
+            billable_voice_sim_seconds,
+            emit_native_voice_model_usage,
+            native_voice_model_usage_event_id,
+        )
 
         org_id = str(call.test_execution.run_test.organization_id)
 
@@ -1507,6 +1541,9 @@ async def deduct_call_cost(input: DeductCostInput) -> None:
         # it, and a rerun that reuses the row gets its own.
         run_id = activity.info().workflow_run_id
         event_id = str(uuid5(NAMESPACE_URL, f"simulate:call-usage:{call.id}:{run_id}"))
+        model_event_id = str(
+            uuid5(NAMESPACE_URL, f"simulate:call-model-usage:{call.id}:{run_id}")
+        )
         billable_secs = billable_voice_sim_seconds(call.duration_seconds)
         billable_mins = billable_voice_sim_minutes(call.duration_seconds)
         if billable_secs <= 0 or billable_mins <= 0:
@@ -1521,6 +1558,7 @@ async def deduct_call_cost(input: DeductCostInput) -> None:
         voice_event_id = event_id
         if call.started_at is not None:
             voice_event_id = voice_call_usage_event_id(call)
+            model_event_id = native_voice_model_usage_event_id(call)
             if activity.info().attempt <= 1:
                 claimed = await sync_to_async(claim_voice_call_charge)(call)
                 if not claimed:
@@ -1543,6 +1581,16 @@ async def deduct_call_cost(input: DeductCostInput) -> None:
                         "billable_seconds": float(billable_secs),
                     },
                 )
+            )
+        model_usage_emitted = await sync_to_async(emit_native_voice_model_usage)(
+            call,
+            org_id=org_id,
+            event_id=model_event_id,
+        )
+        if not model_usage_emitted:
+            activity.logger.warning(
+                "Native voice model usage not emitted: "
+                f"call_id={input.call_id}, org_id={org_id}"
             )
 
         activity.logger.info(

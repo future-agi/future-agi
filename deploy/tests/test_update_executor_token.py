@@ -21,19 +21,27 @@ class ExecutorTokenPolicyTests(unittest.TestCase):
     def test_absent_and_empty_request_generate(self):
         self.assertEqual(executor_token.decide({}, {}), executor_token.GENERATE)
         self.assertEqual(executor_token.decide({KEY: ""}, {}), executor_token.GENERATE)
-        self.assertEqual(executor_token.decide({KEY: "   "}, {}), executor_token.GENERATE)
+        self.assertEqual(
+            executor_token.decide({KEY: "   "}, {}), executor_token.GENERATE
+        )
 
     def test_any_non_empty_existing_token_is_kept(self):
         for val in (SHORT, "x", OPERATOR):
             with self.subTest(val=val):
-                self.assertEqual(executor_token.decide({KEY: val}, {}), executor_token.KEEP)
+                self.assertEqual(
+                    executor_token.decide({KEY: val}, {}), executor_token.KEEP
+                )
 
     def test_shell_export_rules(self):
         # Usable (even short) export over absent env -> SHELL
         self.assertEqual(executor_token.decide({}, {KEY: SHORT}), executor_token.SHELL)
-        self.assertEqual(executor_token.decide({}, {KEY: EXPORTED}), executor_token.SHELL)
+        self.assertEqual(
+            executor_token.decide({}, {KEY: EXPORTED}), executor_token.SHELL
+        )
         # Matching export -> KEEP
-        self.assertEqual(executor_token.decide({KEY: SHORT}, {KEY: SHORT}), executor_token.KEEP)
+        self.assertEqual(
+            executor_token.decide({KEY: SHORT}, {KEY: SHORT}), executor_token.KEEP
+        )
         # Empty/blank export -> refused without leaking
         for blank in ("", "   "):
             with self.assertRaises(executor_token.ExecutorTokenRefused) as caught:
@@ -56,7 +64,14 @@ class ExecutorTokenUpdaterTests(UpdaterCase):
             f"{extra}"
         )
 
-    def _run_apply(self, plan=None, *, stage: bool = False, dry_run: bool = False, backup_command=BACKUP):
+    def _run_apply(
+        self,
+        plan=None,
+        *,
+        stage: bool = False,
+        dry_run: bool = False,
+        backup_command=BACKUP,
+    ):
         plan = self.plan() if plan is None else plan
         return self.updater().apply(
             lambda _history: plan,
@@ -95,7 +110,9 @@ class ExecutorTokenUpdaterTests(UpdaterCase):
                 self.apply()
                 self.assertEqual(
                     self.env_bytes(),
-                    text.replace("FUTURE_AGI_VERSION=v1.0.0", "FUTURE_AGI_VERSION=v1.1.0").encode(),
+                    text.replace(
+                        "FUTURE_AGI_VERSION=v1.0.0", "FUTURE_AGI_VERSION=v1.1.0"
+                    ).encode(),
                 )
                 self.assertNotIn(KEY, self.out.getvalue())
 
@@ -163,7 +180,7 @@ class ExecutorTokenUpdaterTests(UpdaterCase):
         self.assertNotIn(KEY, self.out.getvalue())
         self.assertEqual(self.env_bytes(), before)
 
-    def test_production_apply_after_stage_never_writes_and_names_setup(self):
+    def test_production_stage_never_writes_and_apply_generates_token(self):
         text = self._env_without_token()
         self.build("production", env_text=text)
         self._run_apply(stage=True)
@@ -175,6 +192,85 @@ class ExecutorTokenUpdaterTests(UpdaterCase):
         plan = self.plan()
         plan["resume"] = True
         self._run_apply(plan=plan)
-        self.assertNotIn(KEY, read_env(self.env_path))
+        token = read_env(self.env_path)[KEY]
+        self.assertRegex(token, HEX64)
+        self.assertNotIn(token, self.out.getvalue())
         self.assertIn(KEY, self.out.getvalue())
-        self.assertIn("deploy/setup.sh", self.out.getvalue())
+
+        # Subsequent production apply preserves the generated token unchanged.
+        self.out.seek(0)
+        self.out.truncate(0)
+        plan2 = self.plan(target="v1.2.0")
+        plan2["resume"] = True
+        self._run_apply(plan=plan2)
+        self.assertEqual(read_env(self.env_path)[KEY], token)
+        self.assertNotIn(f"Generated {KEY}", self.out.getvalue())
+
+    def test_unattended_automatic_apply_generates_token_atomically(self):
+        import hashlib
+        from deploy.update.apply import Updater
+        from deploy.update.contracts import ReasonCode
+        from deploy.update.orchestrator import GuardRefused
+        from deploy.update.settings import load_settings
+
+        class _AllowGuard:
+            def __init__(self, approved_sha: str):
+                self.approved_env_sha256 = approved_sha
+                self.automatic = None
+                self.events = []
+
+            def validate(self, boundary, context):
+                self.events.append(boundary)
+
+            def metadata(self):
+                return {"policy_sha256": "0" * 64, "run_mode": "unattended"}
+
+        def _make_unattended_updater(guard):
+            settings = load_settings(
+                self.root,
+                {"FUTURE_AGI_UPDATE_BACKUP_COMMAND": BACKUP},
+                environ={},
+            )
+            return Updater(
+                self.inst,
+                settings,
+                self.state,
+                out=self.out,
+                readiness=self.ready,
+                hook_runner=self.hook,
+                automation_guard=guard,
+                guard_context=lambda _engine: "locked",
+            )
+
+        text = self._env_without_token()
+        self.build(env_text=text)
+        approved_sha = hashlib.sha256(self.env_bytes()).hexdigest()
+        guard = _AllowGuard(approved_sha)
+        updater = _make_unattended_updater(guard)
+        plan = self.plan()
+        updater.apply(
+            lambda _history: plan,
+            {"version": plan["target_version"]},
+            allow_no_backup=False,
+            backup_command=BACKUP,
+        )
+        token = read_env(self.env_path)[KEY]
+        self.assertRegex(token, HEX64)
+        self.assertNotIn(token, self.out.getvalue())
+        self.assertIn(KEY, self.out.getvalue())
+
+        # Conflicting shell export under unattended guard raises GuardRefused without mutating env.
+        self.build(env_text=self._env_without_token(f"{KEY}={OPERATOR}\n"))
+        self.inst.environ[KEY] = EXPORTED
+        before = self.env_bytes()
+        guard2 = _AllowGuard(hashlib.sha256(before).hexdigest())
+        updater2 = _make_unattended_updater(guard2)
+        with self.assertRaises(GuardRefused) as caught:
+            updater2.apply(
+                lambda _history: self.plan(),
+                {"version": self.plan()["target_version"]},
+                allow_no_backup=False,
+                backup_command=BACKUP,
+            )
+        self.assertEqual(caught.exception.reason_code, ReasonCode.REQUIRED_ENV_MISSING)
+        self.assertEqual(self.env_bytes(), before)

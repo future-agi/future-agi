@@ -63,7 +63,7 @@ from tracer.services.analysis_retention import (
     fence_analysis_sources,
     retire_instant_tasks_for_spans,
 )
-from tracer.services.clickhouse.v2 import get_reader
+from tracer.services.clickhouse.v2 import get_reader, span_writer
 from tracer.services.eval_tasks.entries import soft_delete_eval_results
 from tracer.utils.bounded_csv import escape_csv_formula
 from tracer.utils.filters import ColType, FilterEngine
@@ -221,9 +221,18 @@ def _soft_delete_project_version_tree(project_versions):
             # Span and trace version FKs are independently nullable. Preserve
             # the direct version cascade even for spans outside its trace set.
             # Spans of another project keep their own lifecycle.
-            project_version.observation_spans.filter(
+            version_spans = project_version.observation_spans.filter(
                 project_id=project_version.project_id
-            ).update(deleted=True, deleted_at=now)
+            )
+            # Their traces stay live, so no trace tombstone covers them: the
+            # deleted rows go to ClickHouse ``spans`` after commit.
+            span_ids = (
+                list(version_spans.values_list("pk", flat=True))
+                if span_writer.span_dual_write_enabled()
+                else []
+            )
+            version_spans.update(deleted=True, deleted_at=now, updated_at=now)
+            span_writer.mirror_stored_spans_on_commit(span_ids)
 
             project_version.deleted = True
             project_version.deleted_at = now

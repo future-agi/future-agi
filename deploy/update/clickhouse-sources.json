@@ -383,9 +383,14 @@
       "sha256": "9c2fbfde35ad9b35ff4db59c2cdd62e94726d2a1e6f8665e09dfe53c7eddfda1"
     },
     {
+      "pattern": "fi-collector/pkg/auth/key_scope_test.go",
+      "reason": "Inspected `routingDatabase(t)` (pgresolver_test.go): runs only against a disposable per-test database on the loopback PostgreSQL named by OBS_TEST_PG_DSN. The ALTER TABLE statements add/drop secret_key_hash, scope, and retired_at on accounts_orgapikey and CREATE TABLE creates other.accounts_orgapikey only inside that fixture database to test key scope, retirement, and pre-migration/rollback fallback; never sent to ClickHouse and dropped with FORCE in t.Cleanup. No prior blob or removed operation.",
+      "sha256": "a003264265d59be4dded94d0247e141235ccec63e6b532418fea7e6120fd9296"
+    },
+    {
       "pattern": "fi-collector/pkg/auth/metering_pg_test.go",
-      "reason": "Inspected `routingDatabase(t)` (pgresolver_test.go): both tests run in the disposable per-test PostgreSQL database named by OBS_TEST_PG_DSN. Each CREATE VIEW is executed by pgx there to stand in for the subscription table (one with pg_sleep to delay the plan lookup); it is never sent to ClickHouse. The database is dropped with FORCE during t.Cleanup.",
-      "sha256": "08c8df5c9c53d20d12b8b968693abe07c9b0aab6fdf42895d147b5a85ad3c7fa"
+      "reason": "Inspected `routingDatabase(t)` (pgresolver_test.go): all three tests run in the disposable per-test PostgreSQL database named by OBS_TEST_PG_DSN. Each CREATE VIEW is executed by pgx there to stand in for the subscription table (one with pg_sleep to delay the plan lookup, one raising an error to exercise plan-read error handling); it is never sent to ClickHouse. The database is dropped with FORCE during t.Cleanup.",
+      "sha256": "7f2a8bedf527b11053028e577cd0d9d5921998432408232f9f210ad34dcc6315"
     },
     {
       "pattern": "fi-collector/pkg/auth/pgresolver_test.go",
@@ -541,6 +546,11 @@
       "pattern": "futureagi/accounts/lifecycle/capture_sql.py",
       "reason": "Inspected PostgreSQL PL/pgSQL trigger functions for workspace and organization deletion into accounts_host_event_outbox; installed only through host_events.capture_sql.install_triggers (Django schema_editor, postgresql vendor only) from accounts migration 0049. Never sent to ClickHouse.",
       "sha256": "f7febded0f4311ab447c372c8008468d28799d8356b6f96c7bd7cd7c646b5575"
+    },
+    {
+      "pattern": "futureagi/accounts/services/envelope_store.py",
+      "reason": "Inspected added blob: DurableNonceStore._prune_expired executes bounded DELETE FROM accounts_envelope_nonce (exp < now-300, LIMIT 500) via connections[default].copy(alias=envelope_nonce_primary).cursor(); tfc.settings.settings._pg_config fixes the default alias ENGINE to django.db.backends.postgresql. All queries run against PostgreSQL only, never against ClickHouse. No prior blob or removed operation.",
+      "sha256": "56ae2b5d0fde5cdad9b5106f924a55415650716b06795cf4afcfb3fb186e38b6"
     }
   ]
 }

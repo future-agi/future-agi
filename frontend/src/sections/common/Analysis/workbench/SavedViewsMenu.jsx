@@ -224,9 +224,8 @@ const SavedViewsMenu = ({ datasetId, display, defaultName, onApply }) => {
               setAnchor(null);
               onApply(v.config?.display ?? {}, v.name);
             }}
-            sx={{ gap: 1 }}
           >
-            <ListItemIcon sx={{ minWidth: "24px !important" }}>
+            <ListItemIcon>
               <Iconify
                 icon={
                   v.visibility === "project"
@@ -248,7 +247,7 @@ const SavedViewsMenu = ({ datasetId, display, defaultName, onApply }) => {
                 e.stopPropagation();
                 setItemMenu({ anchor: e.currentTarget, view: v });
               }}
-              sx={{ p: 0.25 }}
+              sx={{ p: 0.25, ml: 1 }}
             >
               <Iconify icon="solar:menu-dots-linear" width={16} />
             </IconButton>

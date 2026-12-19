@@ -278,7 +278,8 @@ export function getFeatureGroups(formatCompact) {
 // Limits read the keys the plans reply sends for each V2 plan (or the
 // pricing_v2 catalog entry); "allPlans" rows are the capabilities
 // billing.yaml turns on for every plan.
-const formatV2Count = (v) => (v === -1 ? "Unlimited" : v.toLocaleString("en-US"));
+const formatV2Count = (v) =>
+  v === -1 ? "Unlimited" : v.toLocaleString("en-US");
 const formatV2Custom = (v) => (v === -1 ? "Custom" : v.toLocaleString("en-US"));
 const formatV2Days = (days) =>
   days >= 365 && days % 365 === 0
@@ -361,8 +362,16 @@ export function getV2FeatureGroups() {
         { label: "SAML SSO", key: "has_saml_sso", type: "securityPack" },
         { label: "HIPAA BAA", key: "has_hipaa_baa", type: "securityPack" },
         { label: "Audit Logs", key: "has_audit_logs", type: "securityPack" },
-        { label: "Data Masking", key: "has_data_masking", type: "securityPack" },
-        { label: "Custom Roles", key: "has_custom_roles", type: "securityPack" },
+        {
+          label: "Data Masking",
+          key: "has_data_masking",
+          type: "securityPack",
+        },
+        {
+          label: "Custom Roles",
+          key: "has_custom_roles",
+          type: "securityPack",
+        },
       ],
     },
   ];
@@ -391,15 +400,8 @@ export const PLATFORM_RATE_CARD_ROWS = Object.freeze([
     key: "rl_environments",
     surface: "RL Environments & Simulate",
     rate: "Active sandbox compute + model credits + Evals",
-    allowance: "Active sandbox compute rates",
-    rule: "Active sandbox time ($0.048/vCPU-hr + $0.015/GiB-hr) + model credits + Evals",
-  }),
-  Object.freeze({
-    key: "voice_simulation",
-    surface: "Voice Simulation",
-    rate: "$0.25/min Dev & Team · $0.20/min Business",
-    allowance: "Billed per second (10s min)",
-    rule: "All AI tokens included · real-call scoring $0.02/min",
+    allowance: "Includes Text & Voice Simulation",
+    rule: "Active sandbox time ($0.048/vCPU-hr + $0.015/GiB-hr) + model credits + Evals · real-call scoring $0.02/min",
   }),
   Object.freeze({
     key: "evals",

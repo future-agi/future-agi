@@ -100,20 +100,50 @@ export default function BulkSuitePopover({
       return;
     }
 
-    const existingSuite = suites.find(
-      (suite) => suite.name.toLowerCase() === trimmedName.toLowerCase(),
-    );
+    const uniqueKeys = Array.from(new Set(scenarioKeys));
+    const existingSuite = suites.find((suite) => suite.name === trimmedName);
 
     if (existingSuite) {
       const existingSet = new Set(existingSuite.scenario_keys);
-      const changedKeys = scenarioKeys.filter((key) => !existingSet.has(key));
+      const changedKeys = uniqueKeys.filter((key) => !existingSet.has(key));
+
+      if (changedKeys.length === 0) {
+        enqueueSnackbar(
+          (uniqueKeys.length === 1
+            ? "Selected scenario is already in "
+            : "All selected scenarios are already in ") +
+            existingSuite.name +
+            ".",
+          {
+            variant: "info",
+            action: onSelectSuite
+              ? (snackbarKey) => (
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    color="inherit"
+                    onClick={() => {
+                      closeSnackbar(snackbarKey);
+                      onSelectSuite(existingSuite.id);
+                    }}
+                  >
+                    View suite
+                  </Button>
+                )
+              : undefined,
+          },
+        );
+        handleClose();
+        onDone?.();
+        return;
+      }
 
       updateSuite.mutate(
-        { suiteId: existingSuite.id, add_keys: scenarioKeys },
+        { suiteId: existingSuite.id, add_keys: uniqueKeys },
         {
           onSuccess: () => {
             enqueueSnackbar(
-              formatScenarioCount(scenarioKeys.length) +
+              formatScenarioCount(changedKeys.length) +
                 " added to " +
                 existingSuite.name +
                 ".",
@@ -121,29 +151,27 @@ export default function BulkSuitePopover({
                 variant: "success",
                 action: (snackbarKey) => (
                   <Stack direction="row" spacing={0.75}>
-                    {changedKeys.length > 0 && (
-                      <Button
-                        size="small"
-                        variant="outlined"
-                        color="inherit"
-                        onClick={async () => {
-                          closeSnackbar(snackbarKey);
-                          try {
-                            await updateSuite.mutateAsync({
-                              suiteId: existingSuite.id,
-                              remove_keys: changedKeys,
-                            });
-                          } catch {
-                            enqueueSnackbar(
-                              "Couldn't undo the suite change. Try again",
-                              { variant: "error" },
-                            );
-                          }
-                        }}
-                      >
-                        Undo
-                      </Button>
-                    )}
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      color="inherit"
+                      onClick={async () => {
+                        closeSnackbar(snackbarKey);
+                        try {
+                          await updateSuite.mutateAsync({
+                            suiteId: existingSuite.id,
+                            remove_keys: changedKeys,
+                          });
+                        } catch {
+                          enqueueSnackbar(
+                            "Couldn't undo the suite change. Try again",
+                            { variant: "error" },
+                          );
+                        }
+                      }}
+                    >
+                      Undo
+                    </Button>
                     {onSelectSuite && (
                       <Button
                         size="small"
@@ -175,11 +203,11 @@ export default function BulkSuitePopover({
     }
 
     createSuite.mutate(
-      { name: trimmedName, scenario_keys: scenarioKeys },
+      { name: trimmedName, scenario_keys: uniqueKeys },
       {
         onSuccess: (created) => {
           enqueueSnackbar(
-            formatScenarioCount(scenarioKeys.length) +
+            formatScenarioCount(uniqueKeys.length) +
               " added to " +
               trimmedName +
               ".",
@@ -284,12 +312,14 @@ export default function BulkSuitePopover({
       </Typography>
 
       <Typography sx={{ typography: "s2", color: "text.secondary", mt: 1 }}>
-        The same scenarios, not copies — they stay in any other suite too.
+        The same scenarios, not copies. They stay in any other suite too.
       </Typography>
 
       <Box sx={{ mt: 1.5 }}>
         <Autocomplete
           freeSolo
+          // The field takes focus on open, so the existing suites show at once.
+          openOnFocus
           size="small"
           loading={loading}
           disabled={busy}

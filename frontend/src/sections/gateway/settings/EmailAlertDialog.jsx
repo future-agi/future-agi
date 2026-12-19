@@ -20,6 +20,8 @@ import {
 import { LoadingButton } from "@mui/lab";
 import { ClosableDialog } from "src/components/custom-dialog";
 import Iconify from "src/components/iconify";
+import NotificationFilters from "../notification-filters/NotificationFilters";
+import { cleanFilters } from "../notification-filters/filterModel";
 import {
   useCreateEmailAlert,
   useUpdateEmailAlert,
@@ -120,6 +122,7 @@ export default function EmailAlertDialog({ open, onClose, alert }) {
     alert?.cooldownMinutes ?? alert?.cooldown_minutes ?? 5,
   );
   const [isActive, setIsActive] = useState(alert?.is_active !== false);
+  const [filters, setFilters] = useState(alert?.filters || {});
   const [thresholds, setThresholds] = useState(() =>
     thresholdState(alert?.thresholds),
   );
@@ -147,6 +150,7 @@ export default function EmailAlertDialog({ open, onClose, alert }) {
       setProvider(alert.provider || "sendgrid");
       setCooldownMinutes(alert.cooldownMinutes ?? alert.cooldown_minutes ?? 5);
       setIsActive(alert.is_active !== false);
+      setFilters(alert.filters || {});
       setThresholds(thresholdState(alert.thresholds));
       // Provider config is masked, so we don't pre-fill sensitive fields
       const cfg = alert.providerConfig || alert.provider_config || {};
@@ -163,6 +167,7 @@ export default function EmailAlertDialog({ open, onClose, alert }) {
       setProvider("sendgrid");
       setCooldownMinutes(5);
       setIsActive(true);
+      setFilters({});
       setThresholds(thresholdState());
       setApiKey("");
       setFromEmail("");
@@ -244,6 +249,7 @@ export default function EmailAlertDialog({ open, onClose, alert }) {
       provider_config: buildProviderConfig(),
       cooldown_minutes: cooldownMinutes,
       is_active: isActive,
+      filters: cleanFilters(filters),
     };
 
     const handler = {
@@ -397,6 +403,14 @@ export default function EmailAlertDialog({ open, onClose, alert }) {
               again after each cooldown while the threshold is still crossed.
             </Typography>
           </Box>
+
+          <NotificationFilters
+            key={`${alert?.id ?? "new"}-${open}`}
+            value={filters}
+            onChange={setFilters}
+            subject="this alert's emails"
+            statusNote="Narrows Error occurred only. Filters apply to the events sent when the gateway logs a request."
+          />
 
           {shownThresholds.length > 0 && (
             <Box>

@@ -189,6 +189,12 @@ describe("ScenariosStep", () => {
       );
       expect(rowHeight()).toBe(height);
     }
+    // List view has no row height: the options lock and say why.
+    fireEvent.click(within(panel).getByRole("tab", { name: "List" }));
+    expect(within(panel).getByRole("tab", { name: "Short" })).toBeDisabled();
+    expect(
+      within(panel).getByLabelText("Row height applies to Table view."),
+    ).toContainElement(within(panel).getByRole("tab", { name: "Short" }));
     closeDisplay();
   });
 

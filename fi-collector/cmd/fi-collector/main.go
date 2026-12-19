@@ -359,6 +359,12 @@ func applyEnvOverrides(log *slog.Logger, c *rootConfig) error {
 	if v := os.Getenv("FI_CH_PASSWORD"); v != "" {
 		c.Writer.Password = v
 	}
+	if v := os.Getenv("FI_CH_AUTH_MODE"); v != "" {
+		c.Writer.AuthMode = v
+	}
+	if v := os.Getenv("FI_CH_TOKEN_FILE"); v != "" {
+		c.Writer.TokenFile = v
+	}
 	for _, o := range []struct {
 		env    string
 		target *int

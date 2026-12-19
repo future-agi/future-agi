@@ -528,7 +528,9 @@ def ingest_result_receipt(
                 )
                 update_execution_counts(attempt.job)
             if replay_usage:
-                transaction.on_commit(lambda: replay_harness_usage(attempt))
+                transaction.on_commit(
+                    lambda: replay_harness_usage(attempt, incremental=True)
+                )
             return existing, False
         _assert_receipt_artifacts(attempt.job, body)
         if existing:
@@ -596,7 +598,9 @@ def ingest_result_receipt(
         if attempt.cleanup_verified_at is not None:
             settle_late_run_delivery(attempt)
         if replay_usage:
-            transaction.on_commit(lambda: replay_harness_usage(attempt))
+            transaction.on_commit(
+                lambda: replay_harness_usage(attempt, incremental=True)
+            )
         job = attempt.job
     metadata = (job.payload or {}).get("metadata") or {}
     if not metadata.get("policy_routed_seen"):

@@ -202,7 +202,7 @@ export default function MustPassProtectionBar({
                 describeChild
                 title={LIFECYCLE_COPY.countsArchivedHint(showingArchived)}
               >
-                <Button
+                <Button variant="outlined"
                   size="small"
                   color="inherit"
                   aria-pressed={showingArchived}

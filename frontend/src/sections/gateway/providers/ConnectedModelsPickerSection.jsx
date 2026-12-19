@@ -1,8 +1,8 @@
 import React, { useMemo } from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
-import Button from "@mui/material/Button";
 import ButtonBase from "@mui/material/ButtonBase";
+import Link from "@mui/material/Link";
 import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
 
@@ -71,19 +71,18 @@ export default function ConnectedModelsPickerSection({
         </Typography>
         <ConnectedAccountBadge />
         <Box sx={{ flex: 1 }} />
-        <Button
-          size="small"
-          variant="text"
+        <Link
           component={linkComponent}
           href={CONNECTED_ACCOUNTS_MANAGE_PATH}
           onClick={(e) => {
             e.stopPropagation();
             onManage?.();
           }}
-          sx={{ minWidth: 0, px: 0.5, typography: "s2" }}
+          underline="always"
+          typography="s2"
         >
           Manage →
-        </Button>
+        </Link>
       </Stack>
       {shown.slice(0, MAX_ROWS).map((m) => (
         <ButtonBase

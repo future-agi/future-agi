@@ -1542,6 +1542,170 @@ class TestFetchAndPersistCallResultActivity:
         # not by this activity.
         await sync_to_async(call_execution.refresh_from_db)()
 
+    @pytest.mark.django_db(transaction=True)
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("call_type", "expect_marker", "expected_usd_str", "expected_micros"),
+        [
+            pytest.param(
+                CallType.OUTBOUND,
+                False,
+                "0.060000",
+                60_000,
+                id="sip-outbound-customer-account-uses-duration-floor",
+            ),
+            pytest.param(
+                CallType.INBOUND,
+                True,
+                "0.230000",
+                230_000,
+                id="system-engine-step4-uses-verified-cents",
+            ),
+        ],
+    )
+    async def test_step4_cost_trust_marker_outbound_vs_system_engine(
+        self,
+        call_execution,
+        monkeypatch,
+        call_type,
+        expect_marker,
+        expected_usd_str,
+        expected_micros,
+    ):
+        """SIP outbound (use_customer_account=True) populates cost columns from
+        the customer's provider account and must NOT set the system-engine marker,
+        so billing and native_sim_usage use the 120s duration floor ($0.06)
+        instead of the customer's $0.23. System-engine step-4 extraction
+        (use_customer_account=False) sets the marker and bills max(cents, floor)."""
+        import sys
+        import types
+        from datetime import UTC, datetime
+        from decimal import Decimal
+        from types import SimpleNamespace
+
+        expected_usd = Decimal(expected_usd_str)
+
+        from temporalio.testing import ActivityEnvironment
+
+        from ee.voice.services.types.voice import CostBreakdown, RecordingUrls
+        from ee.voice.temporal.activities import voice_large
+        from simulate.services import harness_usage, test_executor, voice_billing
+        from simulate.temporal.types.activities import (
+            DeductCostInput,
+            FetchAndPersistCallResultInput,
+        )
+
+        call_execution.duration_seconds = 120
+        call_execution.started_at = datetime(2026, 4, 2, 12, 0, 0, tzinfo=UTC)
+        call_execution.simulation_call_type = CallExecution.SimulationCallType.VOICE
+        call_execution.call_metadata = {}
+        await sync_to_async(call_execution.save)(
+            update_fields=[
+                "duration_seconds",
+                "started_at",
+                "simulation_call_type",
+                "call_metadata",
+            ]
+        )
+
+        mock_vsm = MagicMock()
+        mock_vsm.engine = MagicMock()
+        mock_vsm.fetch_and_store_call_data = AsyncMock(return_value=(4, True, True))
+        mock_vsm.extract_and_persist_recordings = AsyncMock(
+            return_value=RecordingUrls()
+        )
+        mock_vsm.extract_costs = AsyncMock(
+            return_value=CostBreakdown(
+                total=0.23,
+                stt=0.05,
+                llm=0.10,
+                tts=0.08,
+                transport=0.0,
+                storage=0.0,
+            )
+        )
+
+        with patch(
+            "ee.voice.services.voice_service_manager.VoiceServiceManager",
+            return_value=mock_vsm,
+        ):
+            result = await ActivityEnvironment().run(
+                voice_large.fetch_and_persist_call_result,
+                FetchAndPersistCallResultInput(
+                    call_id=str(call_execution.id),
+                    provider_call_id="provider-call-120s",
+                    status="COMPLETED",
+                    provider="vapi",
+                    client_provider="vapi",
+                    call_type=call_type,
+                    provider_config={"api_key": "customer-key"},
+                ),
+            )
+
+        assert result.success is True, result.error
+        await sync_to_async(call_execution.refresh_from_db)()
+        assert call_execution.cost_cents == 23
+        assert call_execution.stt_cost_cents == 5
+        assert call_execution.llm_cost_cents == 10
+        assert call_execution.tts_cost_cents == 8
+        assert (
+            voice_billing.has_verified_system_engine_costs(call_execution.call_metadata)
+            is expect_marker
+        )
+        assert (
+            voice_billing.native_voice_call_provider_cost_usd(call_execution)
+            == expected_usd
+        )
+
+        usage = await sync_to_async(harness_usage.native_sim_usage)(
+            call_execution.test_execution_id
+        )
+        assert usage["rl_environment_model_usd"] == expected_usd
+
+        # Verify deduct_call_cost emits the exact expected model-credit micros under V2
+        retired_cat = SimpleNamespace(
+            usage_rates={
+                "rl_environment_model_usd": SimpleNamespace(
+                    plan_usd={}, usd=Decimal("1"), tiers=()
+                )
+            }
+        )
+        pv2_mod = types.ModuleType("ee.cloud.billing.pricing_v2")
+        pv2_mod.load_catalog = lambda: retired_cat
+        pv2_mod.V2_RETIRED_LEGACY_DIMENSIONS = frozenset({"voice_sim_minutes"})
+        consumer_mod = types.ModuleType("ee.cloud.billing.consumer")
+        consumer_mod._org_uses_v2_first = lambda _org_id: True
+        billing_pkg = types.ModuleType("ee.cloud.billing")
+        billing_pkg.pricing_v2 = pv2_mod
+        billing_pkg.consumer = consumer_mod
+        cloud_pkg = types.ModuleType("ee.cloud")
+        cloud_pkg.billing = billing_pkg
+
+        monkeypatch.setitem(sys.modules, "ee.cloud", cloud_pkg)
+        monkeypatch.setitem(sys.modules, "ee.cloud.billing", billing_pkg)
+        monkeypatch.setitem(sys.modules, "ee.cloud.billing.pricing_v2", pv2_mod)
+        monkeypatch.setitem(sys.modules, "ee.cloud.billing.consumer", consumer_mod)
+        monkeypatch.setattr(harness_usage, "is_oss", lambda: False)
+        monkeypatch.setattr(test_executor, "claim_voice_call_charge", lambda _c: True)
+
+        emitted = []
+        monkeypatch.setattr("ee.usage.services.emitter.emit", emitted.append)
+
+        org_id = str(
+            await sync_to_async(
+                lambda: call_execution.test_execution.run_test.organization_id
+            )()
+        )
+        await ActivityEnvironment().run(
+            voice_large.deduct_call_cost,
+            DeductCostInput(call_id=str(call_execution.id), org_id=org_id, cost=0),
+        )
+        model_events = [
+            ev for ev in emitted if ev.event_type == "rl_environment_model_micros"
+        ]
+        assert len(model_events) == 1
+        assert model_events[0].amount == expected_micros
+
     @pytest.mark.asyncio
     async def test_fetch_and_persist_call_result_returns_error_for_missing_call(
         self, db
@@ -4211,9 +4375,27 @@ class TestVerifiedDerivations:
             await _result_read_env(attempt=2, workflow_run_id="run-1").run(deduct, arg)
             await _result_read_env(workflow_run_id="run-2").run(deduct, arg)
 
-        first, retry, rerun = (call.args[0].event_id for call in emit.call_args_list)
+        from ee.usage.schemas.event_types import BillingEventType
+        from simulate.services.voice_billing import is_voice_per_minute_retired
+
+        events = [call.args[0] for call in emit.call_args_list]
+        voice_ids = [
+            e.event_id for e in events if e.event_type == BillingEventType.VOICE_CALL
+        ]
+        model_ids = [
+            e.event_id for e in events if e.event_type == "rl_environment_model_micros"
+        ]
+        first, retry, rerun = voice_ids
         assert first == retry
         assert rerun != first
+        org_id = str(events[0].org_id)
+        if is_voice_per_minute_retired(org_id):
+            m_first, m_retry, m_rerun = model_ids
+            assert m_first == m_retry
+            assert m_rerun != m_first
+            assert m_first != first
+        else:
+            assert model_ids == []
 
     @pytest.mark.django_db(transaction=True)
     @pytest.mark.asyncio
@@ -4242,10 +4424,29 @@ class TestVerifiedDerivations:
         with patch("ee.usage.services.emitter.emit") as emit:
             await _result_read_env(workflow_run_id="run-1").run(deduct, arg)
 
-        (call,) = emit.call_args_list
-        event = call.args[0]
+        from ee.usage.schemas.event_types import BillingEventType
+        from simulate.services.voice_billing import is_voice_per_minute_retired
+
+        events = [c.args[0] for c in emit.call_args_list]
+        voice_events = [
+            e for e in events if e.event_type == BillingEventType.VOICE_CALL
+        ]
+        model_events = [
+            e for e in events if e.event_type == "rl_environment_model_micros"
+        ]
+        (event,) = voice_events
         assert event.amount == pytest.approx(minutes, abs=1e-6)
         assert event.properties["duration_seconds"] == duration_seconds
+        org_id = str(event.org_id)
+        if is_voice_per_minute_retired(org_id):
+            (model_event,) = model_events
+            assert model_event.amount > 0
+            assert model_event.properties["duration_seconds"] == duration_seconds
+            assert model_event.properties["call_type"] == "native_voice"
+            assert len(events) == 2
+        else:
+            assert model_events == []
+            assert len(events) == 1
 
     @pytest.mark.django_db(transaction=True)
     @pytest.mark.asyncio
@@ -5001,6 +5202,45 @@ class TestCallResultTrustWorkflow:
         assert failed_reads == [cleanup]
         assert cancelled_reads == [cleanup]
 
+    def _assert_voice_billing_events(
+        self,
+        emit: MagicMock,
+        call_execution: CallExecution,
+        *,
+        duration_seconds: int | None = None,
+        expected_minutes: float | None = None,
+    ) -> None:
+        from ee.usage.schemas.event_types import BillingEventType
+        from simulate.services.voice_billing import is_voice_per_minute_retired
+
+        events = [c.args[0] for c in emit.call_args_list]
+        voice_events = [
+            e for e in events if e.event_type == BillingEventType.VOICE_CALL
+        ]
+        model_events = [
+            e for e in events if e.event_type == "rl_environment_model_micros"
+        ]
+        (voice_event,) = voice_events
+        if duration_seconds is not None:
+            assert voice_event.properties["duration_seconds"] == duration_seconds
+        if expected_minutes is not None:
+            assert voice_event.amount == expected_minutes
+        org_id = str(voice_event.org_id)
+        if is_voice_per_minute_retired(org_id):
+            from uuid import UUID
+
+            (model_event,) = model_events
+            assert UUID(model_event.event_id).version == 5
+            assert model_event.amount > 0
+            assert model_event.properties["call_type"] == "native_voice"
+            assert model_event.properties["source_id"] == str(call_execution.id)
+            if duration_seconds is not None:
+                assert model_event.properties["duration_seconds"] == duration_seconds
+            assert len(events) == 2
+        else:
+            assert model_events == []
+            assert len(events) == 1
+
     def _assert_unavailable(
         self,
         result: Any,
@@ -5025,9 +5265,8 @@ class TestCallResultTrustWorkflow:
         assert call_execution.status == CallExecution.CallStatus.FAILED
         assert call_execution.ended_reason == error
         if billed_seconds:
-            emit.assert_called_once()
-            assert emit.call_args.args[0].properties["duration_seconds"] == (
-                billed_seconds
+            self._assert_voice_billing_events(
+                emit, call_execution, duration_seconds=billed_seconds
             )
         else:
             emit.assert_not_called()
@@ -5232,7 +5471,7 @@ class TestCallResultTrustWorkflow:
         names = _names(calls)
         assert result.status == CallExecution.CallStatus.COMPLETED
         assert names.count("deduct_call_cost") == 1
-        emit.assert_called_once()
+        self._assert_voice_billing_events(emit, call_execution)
         # The leg is read once, and only after the metrics activity finished.
         assert leg_read_after_metrics == [True]
         metrics = names.index("calculate_conversation_metrics")
@@ -5463,10 +5702,12 @@ class TestCallResultTrustWorkflow:
         assert call_execution.duration_seconds == monitor_duration
         assert create_call.status == CreateCallExecution.CallStatus.CANCELLED
         if billed_minutes is not None:
-            emit.assert_called_once()
-            event = emit.call_args.args[0]
-            assert event.properties["duration_seconds"] == monitor_duration
-            assert event.amount == billed_minutes
+            self._assert_voice_billing_events(
+                emit,
+                call_execution,
+                duration_seconds=monitor_duration,
+                expected_minutes=billed_minutes,
+            )
         else:
             emit.assert_not_called()
 

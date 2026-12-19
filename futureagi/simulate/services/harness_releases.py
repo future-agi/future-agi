@@ -27,11 +27,11 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, TypeVar
 
 import structlog
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import F, Q
 from django.utils import timezone
 from minio.error import S3Error
 
@@ -39,6 +39,7 @@ from simulate.constants.harness_environment import (
     ADAPTATION_APPROVAL_PREFIX,
     ADAPTATION_APPROVALS,
 )
+from simulate.constants.hosted_harness import PROVIDER_IMPORT_CONNECTORS
 from simulate.models import (
     AgentDefinition,
     AgentVersion,
@@ -52,6 +53,9 @@ from simulate.models import (
     HostedHarnessJob,
     HostedHarnessScenario,
 )
+from simulate.models.harness_release import PUBLISHED_VISIBILITIES
+from simulate.selectors.agent_environments import in_scope
+from simulate.services.harness_credentials import ANY_WORKSPACE
 from simulate.services.harness_storage import put_private
 from simulate.services.harness_versioning.world_sqlite import (
     UnquotableNameError,
@@ -96,9 +100,7 @@ MCP_CLIENT = "mcp_client"
 CODE_AGENT = "code_agent"
 HTTP_CHAT_CONNECTORS = frozenset({"http", "chat_endpoint"})
 COMPOSABLE = {
-    ("retell_chat", "provider_import"),
-    ("retell", "provider_import"),
-    ("vapi", "provider_import"),
+    *((connector, "provider_import") for connector in PROVIDER_IMPORT_CONNECTORS),
     ("http", "connect_only"),
     ("chat_endpoint", "connect_only"),
     ("http", None),
@@ -317,6 +319,40 @@ def owned_by_organization(organization):
 _owned_by = owned_by_organization
 
 
+def _in_workspace(workspace, prefix: str = "") -> Q:
+    """Environment releases `workspace` may see: its own, those with no workspace, and those
+    published to the organization, which are all organization-wide. A design's or
+    customization's releases otherwise stay in the workspace it was built in."""
+    if workspace is ANY_WORKSPACE:
+        return Q()
+    published = Q(**{f"{prefix}visibility__in": PUBLISHED_VISIBILITIES})
+    if not prefix:
+        return in_scope(workspace) | Q(workspace__isnull=True) | published
+    if workspace is None:
+        return Q(**{f"{prefix}workspace__isnull": True}) | published
+    return (
+        Q(**{f"{prefix}workspace": workspace})
+        | Q(**{f"{prefix}workspace__isnull": True})
+        | published
+    )
+
+
+def _suite_in_workspace(workspace) -> Q:
+    """Suite releases `workspace` may see: its own and those with no workspace, plus the suites
+    sealed with a published environment in that environment's workspace. A suite another
+    workspace customized on top of a published environment stays in that workspace."""
+    if workspace is ANY_WORKSPACE:
+        return Q()
+    return (
+        in_scope(workspace)
+        | Q(workspace__isnull=True)
+        | Q(
+            environment__visibility__in=PUBLISHED_VISIBILITIES,
+            workspace=F("environment__workspace"),
+        )
+    )
+
+
 def _visible(model, organization, digest: str):
     """The release `organization` may build on: its own first, otherwise a system release.
     Never another organization's, whatever digest it holds."""
@@ -325,15 +361,34 @@ def _visible(model, organization, digest: str):
     return own or candidates.filter(organization__isnull=True).first()
 
 
-def _usable(model, organization):
+def _usable(model, organization, workspace):
+    """System releases and `organization`'s releases that `workspace` may see. Pass
+    `ANY_WORKSPACE` only where no workspace exists; it is never a default."""
+    scope = (
+        _suite_in_workspace(workspace)
+        if model is HarnessSuiteRelease
+        else _in_workspace(workspace)
+    )
     return model.no_workspace_objects.filter(
-        Q(organization=organization) | Q(organization__isnull=True), deleted=False
+        Q(organization__isnull=True) | (Q(organization=organization) & scope),
+        deleted=False,
     )
 
 
-def visible_suite(organization, suite_id) -> HarnessSuiteRelease:
+def visible_suite(organization, suite_id, workspace) -> HarnessSuiteRelease:
+    """A suite release the caller in `workspace` may build on, by id, or 404."""
+    env_in_scope = (
+        Q()
+        if workspace is ANY_WORKSPACE
+        else Q(environment__organization__isnull=True)
+        | (
+            Q(environment__organization=organization)
+            & _in_workspace(workspace, prefix="environment__")
+        )
+    )
     suite: HarnessSuiteRelease | None = (
-        _usable(HarnessSuiteRelease, organization)
+        _usable(HarnessSuiteRelease, organization, workspace)
+        .filter(env_in_scope)
         .select_related("environment", "environment__parent")
         .filter(id=suite_id)
         .first()
@@ -409,15 +464,16 @@ def base_suite_of(suites: Sequence[Mapping[str, Any]]) -> dict[str, Any] | None:
 
 
 def serialize_releases(
-    organization, environments: Sequence[HarnessEnvironmentRelease]
+    organization, environments: Sequence[HarnessEnvironmentRelease], workspace
 ) -> list[dict[str, Any]]:
-    """Serialize a list of environment releases with suites, locks, and metadata for `organization`."""
+    """Serialize environment releases with the suites `workspace` may use, their locks and
+    metadata. `workspace` is required: pass `ANY_WORKSPACE` only where no workspace exists."""
     envs = list(environments)
     if not envs:
         return []
     suites: dict[Any, list[HarnessSuiteRelease]] = {}
     for suite in (
-        _usable(HarnessSuiteRelease, organization)
+        _usable(HarnessSuiteRelease, organization, workspace)
         .filter(environment__in=envs)
         .order_by("name", "created_at")
     ):
@@ -495,12 +551,12 @@ def serialize_releases(
     return results
 
 
-def list_releases(organization) -> list[dict[str, Any]]:
+def list_releases(organization, workspace) -> list[dict[str, Any]]:
     """The environment releases `organization` may compose (contract §7.6): system releases and
     its own, each with the suites it may use. A release sealed again under its name replaces the
     earlier one in the list; what was made from the earlier one still finds it by digest."""
     usable = list(
-        _usable(HarnessEnvironmentRelease, organization)
+        _usable(HarnessEnvironmentRelease, organization, workspace)
         .select_related("parent")
         .order_by("name", "created_at", "id")
     )
@@ -513,7 +569,7 @@ def list_releases(organization) -> list[dict[str, Any]]:
         for one in newest.values()
         if one.organization_id is None or one.digest not in published
     ]
-    return serialize_releases(organization, environments)
+    return serialize_releases(organization, environments, workspace)
 
 
 def container_image_provenance(
@@ -697,13 +753,14 @@ def _store_suite(
     suite: dict[str, Any],
     personas: list[dict[str, Any]],
     environment: HarnessEnvironmentRelease,
+    workspace=None,
 ) -> HarnessSuiteRelease:
     """Insert the suite row unless it exists; the caller holds `owned_by_organization(organization)`."""
     existing = HarnessSuiteRelease.no_workspace_objects.filter(
         organization=organization, digest=suite["digest"]
     ).first()
     if existing is not None:
-        return existing
+        return _shared_with(existing, workspace)
     parent = None
     if suite.get("parent"):
         parent = _visible(HarnessSuiteRelease, organization, suite["parent"]["digest"])
@@ -713,6 +770,7 @@ def _store_suite(
     _upload(object_key, _archive(suite_dir))
     return HarnessSuiteRelease.no_workspace_objects.create(
         organization=organization,
+        workspace=workspace,
         digest=suite["digest"],
         name=suite["name"],
         environment=environment,
@@ -766,6 +824,7 @@ def _store_environment(
     organization,
     environment_dir: Path,
     release: dict[str, Any],
+    workspace=None,
 ) -> HarnessEnvironmentRelease:
     """Insert the environment row unless it exists; the caller holds `owned_by_organization(organization)`."""
     parent = None
@@ -779,11 +838,12 @@ def _store_environment(
         organization=organization, digest=release["digest"]
     ).first()
     if existing is not None:
-        return existing
+        return _shared_with(existing, workspace)
     object_key = _key(organization, "environment", release["digest"])
     _upload(object_key, _archive(environment_dir))
     return HarnessEnvironmentRelease.no_workspace_objects.create(
         organization=organization,
+        workspace=workspace,
         digest=release["digest"],
         name=release["name"],
         parent=parent,
@@ -792,6 +852,20 @@ def _store_environment(
         tools=_read(environment_dir, "tools.json"),
         policy=_read(environment_dir, "policy.json"),
     )
+
+
+_Release = TypeVar("_Release", HarnessEnvironmentRelease, HarnessSuiteRelease)
+
+
+def _shared_with(existing: _Release, workspace) -> _Release:
+    """An identical release sealed again: still the one row. Sealed again outside the
+    workspace that holds it, it becomes organization-wide, so both callers can use it."""
+    if existing.workspace_id is not None and existing.workspace_id != getattr(
+        workspace, "id", None
+    ):
+        existing.workspace = None
+        existing.save(update_fields=["workspace", "updated_at"])
+    return existing
 
 
 def register_environment_release(
@@ -810,14 +884,20 @@ def register_environment_release(
 
 
 def register_release(
-    environment_dir: Path, suite_dir: Path, *, organization=None, expected_design=None
+    environment_dir: Path,
+    suite_dir: Path,
+    *,
+    organization=None,
+    workspace=None,
+    expected_design=None,
 ) -> tuple[HarnessEnvironmentRelease, HarnessSuiteRelease]:
     """Store one sealed environment release and a suite proved against it.
 
     Both digests are recomputed and every file is checked against its manifest. The suite must
     carry a passing PostgreSQL proof, because hosted runs refuse one without it. An extension's
     parent must already be registered. Re-registering identical releases returns the existing
-    rows.
+    rows. `workspace` keeps the releases in the workspace that built them; `None` makes them
+    organization-wide.
     """
     environment_dir, suite_dir = Path(environment_dir), Path(suite_dir)
     release = _checked_environment(environment_dir)
@@ -866,9 +946,11 @@ def register_release(
                 )
 
     with owned_by_organization(organization), transaction.atomic():
-        environment = _store_environment(organization, environment_dir, release)
+        environment = _store_environment(
+            organization, environment_dir, release, workspace
+        )
         return environment, _store_suite(
-            organization, suite_dir, suite, personas, environment
+            organization, suite_dir, suite, personas, environment, workspace
         )
 
 
@@ -2188,7 +2270,9 @@ def connect_target(
     suite = (
         _visible(HarnessSuiteRelease, job.organization, current["digest"])
         if current.get("digest")
-        else visible_suite(job.organization, metadata["design_result"]["suite"]["id"])
+        else visible_suite(
+            job.organization, metadata["design_result"]["suite"]["id"], ANY_WORKSPACE
+        )
     )
     if suite is None or (suite_id and str(suite.id) != str(suite_id)):
         raise _error(
@@ -2649,6 +2733,11 @@ def _settle_adaptation(
             "updated_at",
         ]
     )
+    from simulate.services.hosted_harness_key_retirement import (
+        schedule_job_sandbox_key_retirement,
+    )
+
+    schedule_job_sandbox_key_retirement(job.id)
     # The builder has finished; nothing it asked is left to answer.
     HostedHarnessConversation.no_workspace_objects.filter(job=job).update(
         blocking_input=None, updated_at=now
@@ -3706,6 +3795,7 @@ def _customized(
         output / "environment",
         output / "suite",
         organization=job.organization,
+        workspace=job.workspace,
         expected_design=_expected_design(job, result)
         if job.payload["metadata"].get("design_source_selection")
         else None,
@@ -3776,6 +3866,11 @@ def _settle_customization(
             "updated_at",
         ]
     )
+    from simulate.services.hosted_harness_key_retirement import (
+        schedule_job_sandbox_key_retirement,
+    )
+
+    schedule_job_sandbox_key_retirement(job.id)
     HostedHarnessConversation.no_workspace_objects.filter(job=job).update(
         blocking_input=None, updated_at=now
     )
