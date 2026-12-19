@@ -277,7 +277,10 @@ export function readChangesSeen(projectId) {
 export function markChangesSeen(projectId, at = Date.now()) {
   if (!projectId) return;
   try {
-    window.localStorage.setItem(SEEN_KEY(projectId), new Date(at).toISOString());
+    window.localStorage.setItem(
+      SEEN_KEY(projectId),
+      new Date(at).toISOString(),
+    );
   } catch {
     return;
   }

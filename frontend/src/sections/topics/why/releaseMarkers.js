@@ -208,7 +208,9 @@ const EXPECTED_NEAR_MS = 2 * DAY_MS;
  * useExpectedMarks, or null: one named the same, within two days of it.
  */
 export function expectedFor(release, marks) {
-  const name = String(release?.name ?? "").trim().toLowerCase();
+  const name = String(release?.name ?? "")
+    .trim()
+    .toLowerCase();
   if (!name || typeof release?.t !== "number") return null;
   return (
     (Array.isArray(marks) ? marks : []).find(
