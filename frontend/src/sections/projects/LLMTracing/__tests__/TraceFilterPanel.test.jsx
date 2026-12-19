@@ -5893,6 +5893,22 @@ describe("exact manual attribute fallback", () => {
     ).toEqual(["status", "first_page_key", "catalog_sample_key"]);
   });
 
+  it("keeps the caller's own attributes beside canonical pages", () => {
+    const clinic = {
+      id: "clinic",
+      name: "clinic",
+      category: "attribute",
+      catalogSearchFallback: true,
+    };
+    expect(
+      mergeRetainedAttributeProperties(
+        [clinic, { id: "sampled_key", category: "attribute" }],
+        [],
+        { canonical: true },
+      ).map((property) => property.id),
+    ).toEqual(["clinic"]);
+  });
+
   it("retains raw attributes whose id matches a system metric", () => {
     expect(
       mergeRetainedAttributeProperties(

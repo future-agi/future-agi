@@ -236,10 +236,10 @@ function countText(config, view) {
   const week = Number.isFinite(sorted) ? units(sorted) : null;
   if (defaultScope(view)) return week;
   const { all, matched } = view;
-  // Both counts compact ("1.3k of 184k sessions"); "Filtered" and the
-  // filters in words sit in the tooltip.
+  // Both counts compact ("Filtered · 1.3k of 184k sessions"), as the
+  // design's count line reads; the filters in words sit in the tooltip.
   if (view.filtered && Number.isFinite(matched) && Number.isFinite(all))
-    return `${compactCount(matched)} of ${units(all)}`;
+    return `Filtered · ${compactCount(matched)} of ${units(all)}`;
   if (!view.filtered && Number.isFinite(all)) return units(all);
   return week && `${week} · last 7 days`;
 }
@@ -999,8 +999,11 @@ function ReadyDashboard({
     b.id === compare.id && comparedWith ? { ...b, label: comparedWith } : b,
   );
   // Topics in scope, none with a session: the page says so rather than
-  // list every topic at 0.
-  const noSessions = topics.length > 0 && !topics.some((t) => t.sessions > 0);
+  // list every topic at 0. Filters that match no session say so too, with
+  // or without topic rows.
+  const noSessions =
+    (topics.length > 0 && !topics.some((t) => t.sessions > 0)) ||
+    (filters.length > 0 && source?.totals?.matched_sessions === 0);
   const counted = unitWords(config);
   // The toolbar's menus in the page's words: what each grouping holds, the
   // views by their pictures and questions, the measures by group, and the
@@ -1639,7 +1642,7 @@ function ReadyDashboard({
     counted,
   );
   // On the map the status counts the map's own week, as its read does
-  // whatever the period ("758 of 55.3k sessions" under filters): the map
+  // whatever the period ("Filtered · 758 of 55.3k sessions"): the map
   // always reads the 7 days before its end as this week.
   const statusView = {
     days: map ? "7" : periods.id,

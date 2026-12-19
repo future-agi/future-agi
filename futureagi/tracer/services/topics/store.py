@@ -605,6 +605,16 @@ def suggestion_units(project, lens: str, review_id, *, window: Window | None = N
     return qs.filter(other, **lookup).exclude(assigned_by=HUMAN)
 
 
+def sql_of(qs) -> tuple[str, tuple]:
+    """``qs`` as SQL and its parameters, for a read that wraps it in grouped
+    SQL of its own (the Topics list's users, Split by, Who is hit hardest
+    and its grid). A queryset that can match nothing, as the reads of hub
+    filters that keep no unit are (``unit_id IN ()``), compiles to a WHERE
+    that is never true, so the read answers its empty result:
+    ``query.sql_with_params()`` raises EmptyResultSet there instead."""
+    return qs.query.get_compiler(using=qs.db, elide_empty=False).as_sql()
+
+
 def with_fact_scope(qs, project, window: Window | None = None):
     """The assignments ``qs`` joined to their facts as ``facts`` reads them:
     of the project, live, and (with a window) started in it. A read of the

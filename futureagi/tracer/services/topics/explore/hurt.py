@@ -818,7 +818,7 @@ def value_counts(project, config, window, unit_ids, keys) -> tuple[dict, int]:
         )
         columns[f"h{i}"] = HasKey(F("attrs"), key)
     inner = facts.order_by().values(**columns)
-    inner_sql, params = inner.query.sql_with_params()
+    inner_sql, params = store.sql_of(inner)
     values_sql = ", ".join(
         f'({i}, u."t{i}", u."y{i}", u."h{i}")' for i in range(len(keys))
     )

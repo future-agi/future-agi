@@ -676,9 +676,11 @@ describe("the status line", () => {
       liveCohorts,
       config: { coverage: { sessions_sorted: 184230 } },
     });
-    // Both numbers compact; "Filtered" and the filters are in the tooltip.
+    // Both numbers compact, after "Filtered" as the design's count line
+    // reads; the filters are in the tooltip.
     await waitFor(
-      () => expect(status()).toHaveTextContent(/^0 of 184k sessions$/),
+      () =>
+        expect(status()).toHaveTextContent(/^Filtered · 0 of 184k sessions$/),
       { timeout: 8000 },
     );
     expect(status()).toHaveAccessibleDescription(
@@ -717,7 +719,10 @@ describe("the status line", () => {
       },
     });
     await waitFor(
-      () => expect(status()).toHaveTextContent(/^758 of 55\.3k sessions$/),
+      () =>
+        expect(status()).toHaveTextContent(
+          /^Filtered · 758 of 55\.3k sessions$/,
+        ),
       { timeout: 8000 },
     );
     expect(status()).toHaveAccessibleDescription(
@@ -1130,6 +1135,31 @@ describe("a scope with no sessions", () => {
     expect(empty.getByRole("button", { name: "Edit filters" })).toBeVisible();
     expect(empty.getByRole("button", { name: "Clear filters" })).toBeVisible();
     expect(screen.queryByRole("link", { name: /^Refunds/ })).toBeNull();
+  });
+
+  it("says no sessions match when the filters leave no topic row", async () => {
+    const liveCohorts = createLiveCohorts("one", "ws");
+    const cohort = liveCohorts.save([
+      {
+        field: "duration",
+        fieldType: "number",
+        apiColType: "SYSTEM_METRIC",
+        operator: "greater_than",
+        value: "99999999",
+      },
+    ]);
+    serve({
+      overview: () =>
+        ok(overviewOf([], { sessions: 184230, matched_sessions: 0 })),
+    });
+    setup({ entry: `/?cohort=${cohort}`, liveCohorts });
+    const title = await screen.findByText("No matching sessions", undefined, {
+      timeout: 8000,
+    });
+    const empty = within(title.closest('[role="status"]'));
+    expect(empty.getByRole("button", { name: "Edit filters" })).toBeVisible();
+    expect(empty.getByRole("button", { name: "Clear filters" })).toBeVisible();
+    expect(screen.queryByText("No topics in this period")).toBeNull();
   });
 });
 

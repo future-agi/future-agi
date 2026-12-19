@@ -414,6 +414,14 @@ describe("PropertyPicker keys", () => {
     expect(handled).toBe(true);
   });
 
+  it("closes on Esc from the category rail too, and the Esc goes no further", () => {
+    const { onClose } = renderPicker();
+    const all = screen.getByRole("button", { name: /^All/ });
+    const handled = !fireEvent.keyDown(all, { key: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(handled).toBe(true);
+  });
+
   it("reaches the category rail with Tab and picks a category with Enter", async () => {
     const user = userEvent.setup();
     renderPicker();
@@ -519,6 +527,74 @@ describe("PropertyPicker for Split by", () => {
     fireEvent.click(row);
     fireEvent.click(screen.getByRole("button", { name: "Show less" }));
     expect(screen.queryByText("Trace ID")).toBeNull();
+  });
+
+  // Voice: the span key catalog holds none of the attributes the calls'
+  // topic units carry (clinic, language). Split by lists them as its own
+  // rows; a search found only "Use exact attribute" once the attribute
+  // read settled empty.
+  it("finds the topics' own attributes by search once the attribute read settles empty", async () => {
+    legacyAttributeMetricsMock.mockReturnValue({
+      ...idleLegacyAttributeMetrics,
+      isSuccess: true,
+    });
+    exactAttributePropertiesMock.mockReturnValue(
+      exactAttributeState({ data: [], totalCount: 0 }),
+    );
+    const clinic = {
+      id: "clinic",
+      registryId: "custom_attribute:clinic",
+      name: "clinic",
+      category: "attribute",
+      rawCategory: "custom_attribute",
+      type: "string",
+      apiColType: "SPAN_ATTRIBUTE",
+      catalogSearchFallback: true,
+    };
+    renderPicker({
+      splitMode: splitMode(),
+      properties: [...PROPERTIES, clinic],
+      source: "spans",
+      pickerSource: "spans",
+      unifiedCatalogActive: true,
+    });
+    typeSearch("clinic");
+    await waitFor(() => expect(visibleOptionIds()).toEqual(["clinic"]), {
+      timeout: 3000,
+    });
+  });
+
+  it("counts what can't split only once the catalog is read whole", () => {
+    renderPicker({ splitMode: splitMode(), hasNextCatalogPage: true });
+    expect(screen.getByRole("button", { name: "Show more" })).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: /^Show \d+ more$/ }),
+    ).toBeNull();
+  });
+
+  it("lists each System field once when the catalog names it twice", () => {
+    const system = (name, source) => ({
+      name,
+      display_name: "Model",
+      type: "string",
+      category: "system_metric",
+      source,
+      property_id: `system_attribute:${source}:${name}`,
+    });
+    propertyCatalogMock.mockReturnValue({
+      ...settledCatalog,
+      metrics: [system("model", "traces"), system("llm_model", "spans")],
+      queryProvenance: "current_property_catalog",
+    });
+    renderPicker({
+      splitMode: splitMode(),
+      properties: [
+        { id: "model", name: "Model", category: "system", type: "string" },
+      ],
+      unifiedCatalogActive: true,
+      catalogQueryProvenance: "current_property_catalog",
+    });
+    expect(screen.getAllByText("Model")).toHaveLength(1);
   });
 
   it("picks None from the keys too", () => {

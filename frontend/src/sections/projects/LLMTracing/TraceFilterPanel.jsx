@@ -807,6 +807,10 @@ const CATEGORIES = [
   },
   { key: "attribute", label: "Attributes", icon: "solar:code-linear" },
 ];
+// How many catalog pages the designed All reads on its own to list the
+// evals, annotations and attributes its rail counts; later ones wait for a
+// scroll, as elsewhere.
+const ALL_FILL_MAX_PAGES = 10;
 // Added while the skillTraces flag is on (SKILL-TRACES §7.1).
 const SKILLS_CATEGORY = {
   key: "skills",
@@ -1995,11 +1999,14 @@ const AI_SYSTEM_SOURCES = {
 /**
  * Whether the AI filter request for `source` can bind a schema row: a
  * System row whose definition belongs to another source is refused by the
- * server, and with it the whole request. Rows with no registry id, and
- * every other kind, are left to the server.
+ * server, and with it the whole request; so is a Skills row (a skill-load
+ * item, which no property definition binds), which is why the coding
+ * hub's and Observe's trace panels were refused. Rows with no registry id,
+ * and every other kind, are left to the server.
  */
 // eslint-disable-next-line react-refresh/only-export-components
-export function aiSchemaAccepts(registryId, source) {
+export function aiSchemaAccepts(registryId, source, category) {
+  if (category === "skills") return false;
   const [kind, definition] = String(registryId ?? "").split(":");
   if (kind !== "system_attribute" || !definition) return true;
   const allowed = AI_SYSTEM_SOURCES[source] ?? new Set([source]);
@@ -2456,12 +2463,15 @@ export function mergeRetainedAttributeProperties(
   const retainedIds = new Set(
     retainedAttributes.map((property) => property.id),
   );
-  const catalogAttributeFallback = canonical
-    ? []
-    : catalog.filter(
-        (property) =>
-          property.category === "attribute" && !retainedIds.has(property.id),
-      );
+  // Canonical pages replace the catalog's attribute sample, never the
+  // caller's own attributes (`catalogSearchFallback`): Split by's keys the
+  // topics' units hold, which a voice project's span keys don't list.
+  const catalogAttributeFallback = catalog.filter(
+    (property) =>
+      property.category === "attribute" &&
+      !retainedIds.has(property.id) &&
+      (!canonical || property.catalogSearchFallback),
+  );
   return [...nonAttributes, ...retainedAttributes, ...catalogAttributeFallback];
 }
 
@@ -2689,6 +2699,7 @@ export function PropertyPicker({
     PROPERTY_PICKER_RENDER_BATCH_SIZE,
   );
   const hasCategorySidebar = categories && categories.length > 0;
+  const splitPicker = Boolean(splitMode);
   const trimmedSearch = search.trim();
   const debouncedCatalogSearch = useDebounce(
     trimmedSearch,
@@ -2810,8 +2821,10 @@ export function PropertyPicker({
         : nativeProperties,
       search: "",
     });
-    // The designed picker counts and lists each system field once.
-    return designed ? designedPickerProperties(merged) : merged;
+    // The designed picker, and Split by's (the same picker), count and list
+    // each system field once: the catalog names some from traces and from
+    // spans.
+    return designed || splitPicker ? designedPickerProperties(merged) : merged;
   }, [
     systemCatalog.metrics,
     isSimulator,
@@ -2819,6 +2832,7 @@ export function PropertyPicker({
     properties,
     propertyFilter,
     designed,
+    splitPicker,
   ]);
   const searchedCatalogProperties = useMemo(() => {
     const catalogProperties = buildTraceFilterProperties(
@@ -3156,8 +3170,9 @@ export function PropertyPicker({
           : [],
     });
     // A search's catalog rows can bring back a field the designed picker
-    // lists once ("Session" beside "Session ID"): the list is read again.
-    return designed ? designedPickerProperties(listed) : listed;
+    // (and Split by's) lists once ("Session" beside "Session ID"; Model
+    // from traces and from spans): the list is read again.
+    return designed || splitPicker ? designedPickerProperties(listed) : listed;
   }, [
     propertiesWithExactAttribute,
     category,
@@ -3167,6 +3182,7 @@ export function PropertyPicker({
     searchedCatalogProperties,
     trimmedSearch,
     designed,
+    splitPicker,
   ]);
 
   // The recovered rows belong to the search, not to the selected category.
@@ -3260,10 +3276,19 @@ export function PropertyPicker({
           c.annotation = null;
           c.attribute = null;
         }
+        // The Skills fields are the panel's own, listed under All too: All
+        // counts the ones the search keeps, as the list shows them.
+        const skills = filterPropertiesForPicker({
+          properties: properties.filter(
+            (property) => property.category === "skills",
+          ),
+          search,
+        }).length;
+        if (c.skills !== undefined) c.skills = skills;
         c.all = [c.system, c.eval, c.annotation, c.attribute].every(
           Number.isSafeInteger,
         )
-          ? c.system + c.eval + c.annotation + c.attribute
+          ? c.system + c.eval + c.annotation + c.attribute + skills
           : null;
       }
       return withLegacyAttributes(c);
@@ -3316,6 +3341,57 @@ export function PropertyPicker({
     properties,
     propertyFilter,
     search,
+  ]);
+  // The designed All lists every category at once, its System fields from
+  // their own complete read. The catalog's first pages hold mostly System
+  // fields, so the evals, annotations and attributes the rail counts would
+  // wait for a scroll that reads more pages (the coding hub's All listed
+  // 37 of 41). While the pages read hold fewer of them than the counts,
+  // the next page is read, a bounded few.
+  const allFillPages = useRef(0);
+  const catalogRowsListed = properties.filter(
+    (property) =>
+      ["eval", "annotation", "attribute"].includes(property.category) &&
+      !property.catalogSearchFallback,
+  ).length;
+  const catalogRowsCounted =
+    catalogCategoryCountsExact && catalogCategoryCounts
+      ? (catalogCategoryCounts.eval_metric || 0) +
+        (catalogCategoryCounts.annotation_metric || 0) +
+        (catalogCategoryCounts.custom_attribute || 0)
+      : 0;
+  useEffect(() => {
+    if (!open) allFillPages.current = 0;
+  }, [open]);
+  useEffect(() => {
+    if (
+      !open ||
+      !designed ||
+      !currentCatalogActive ||
+      category !== "all" ||
+      trimmedSearch ||
+      !hasNextCatalogPage ||
+      isFetchingNextCatalogPage ||
+      catalogNextPageError ||
+      typeof loadNextCatalogPage !== "function" ||
+      catalogRowsListed >= catalogRowsCounted ||
+      allFillPages.current >= ALL_FILL_MAX_PAGES
+    )
+      return;
+    allFillPages.current += 1;
+    loadNextCatalogPage();
+  }, [
+    open,
+    designed,
+    currentCatalogActive,
+    category,
+    trimmedSearch,
+    hasNextCatalogPage,
+    isFetchingNextCatalogPage,
+    catalogNextPageError,
+    loadNextCatalogPage,
+    catalogRowsListed,
+    catalogRowsCounted,
   ]);
   // The designed rail's totals: the counts read with no search, kept while
   // a search narrows the list.
@@ -3736,6 +3812,14 @@ export function PropertyPicker({
       <ClickAwayListener onClickAway={onClose}>
         <Paper
           elevation={8}
+          // Esc anywhere in the picker (on the category rail too) closes
+          // this picker only, never the panel it opened from.
+          onKeyDown={(event) => {
+            if (event.key !== "Escape" || event.defaultPrevented) return;
+            event.preventDefault();
+            event.stopPropagation();
+            onClose();
+          }}
           sx={{
             width: paperWidth,
             // A phone narrower than the picker gets it at the screen's width,
@@ -4381,9 +4465,13 @@ export function PropertyPicker({
                     onClick={() => setShowUnavailable((shown) => !shown)}
                     sx={{ px: 0, minWidth: 0 }}
                   >
+                    {/* The count once the catalog is read whole: while
+                        pages remain it would grow as they load. */}
                     {showUnavailable
                       ? "Show less"
-                      : `Show ${splitMode.unavailable.length} more`}
+                      : hasNextCatalogPage || catalogLoading
+                        ? "Show more"
+                        : `Show ${splitMode.unavailable.length} more`}
                   </Button>
                 </Box>
               )}
@@ -6024,6 +6112,9 @@ function FilterRow({
       : {};
     return (
       <PickerComponent
+        // A new property is a new list: what the last one read (and
+        // whether it was opened) never carries over to its trigger.
+        key={`${filter.fieldCategory ?? ""}:${filter.field}`}
         {...skillPickerProps}
         propertyId={filter.field}
         propertyCategory={filter.fieldCategory}
@@ -6449,7 +6540,7 @@ const TraceFilterPanel = ({
         // Only fields the request's source can bind: a sessions panel's
         // trace-level System fields are refused, and one refused row
         // refuses the whole request.
-        .filter((p) => aiSchemaAccepts(p.registryId, source))
+        .filter((p) => aiSchemaAccepts(p.registryId, source, p.category))
         .map((p) => {
           const type = ["number", "integer", "float"].includes(p.type)
             ? "number"
@@ -6725,10 +6816,14 @@ const TraceFilterPanel = ({
     ]) {
       selectedAttributesById.set(property.id, property);
     }
-    return mergeRetainedAttributeProperties(discovered, [
+    const merged = mergeRetainedAttributeProperties(discovered, [
       ...selectedAttributesById.values(),
     ]);
+    // The hub's Query lists the properties Basic lists: a catalog search
+    // brings back "Trace Id" as Basic's "Trace ID", each System field once.
+    return designedPicker ? designedPickerProperties(merged) : merged;
   }, [
+    designedPicker,
     pinnedQueryAttributeProperties,
     properties,
     queryCatalogProperties,
@@ -7315,8 +7410,15 @@ const TraceFilterPanel = ({
     onClose();
   }, [onApply, onClose, effectiveDefaultRow]);
   // Whether any row is a whole filter (a property and, unless its operator
-  // takes none, a value): Clear all and the match count wait for one.
-  const hasCompleteFilter = Boolean(computeValidFilters(rows));
+  // takes none, a value that reads: never "abc" in a number box): Clear all
+  // and the match count wait for one.
+  const hasCompleteFilter = Boolean(
+    computeValidFilters(
+      rows.filter(
+        (row) => !hasIncompleteNumericRow([row]) && !hasIncompleteMapRow([row]),
+      ),
+    ),
+  );
   // The count shows for a whole filter, and keeps showing while a row being
   // edited holds the filters already applied (a range with one end).
   const holdingApplied =

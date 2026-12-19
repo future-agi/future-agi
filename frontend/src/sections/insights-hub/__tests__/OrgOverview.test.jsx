@@ -407,6 +407,9 @@ describe("orgOverviewModel", () => {
     expect(changeText(120, 100)).toBe("+20% vs last week");
     expect(changeText(80, 100)).toBe("-20% vs last week");
     expect(changeText(5, 0)).toBe("New this week");
+    // Under filters, no match last week is not a new project.
+    expect(changeText(5, 0, { filtered: true })).toBe("");
+    expect(changeText(120, 100, { filtered: true })).toBe("+20% vs last week");
     expect(changeText(null, 3)).toBe("");
     expect(measureText(0.712)).toBe("71%");
     expect(measureText(null)).toBe("–");

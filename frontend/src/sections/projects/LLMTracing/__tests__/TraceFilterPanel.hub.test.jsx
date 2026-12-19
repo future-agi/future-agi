@@ -9,6 +9,7 @@ import {
   within,
 } from "src/utils/test-utils";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { setSkillTracesOverride } from "src/sections/skills/runtime/skillTracesFlag";
 import TraceFilterPanel, {
   aiSchemaAccepts,
   buildQueryPropertyEntries,
@@ -140,6 +141,138 @@ describe("Clear all", () => {
   });
 });
 
+describe("Clear all with a number that does not read", () => {
+  it("waits until the number reads", () => {
+    panel({
+      currentFilters: [
+        {
+          field: "latency",
+          fieldName: "Latency",
+          fieldCategory: "system",
+          fieldType: "number",
+          operator: "greater_than",
+          value: "abc",
+        },
+      ],
+    });
+    expect(screen.queryByRole("button", { name: "Clear all" })).toBeNull();
+  });
+});
+
+describe("the Skills fields", () => {
+  beforeEach(() => setSkillTracesOverride(true));
+  afterEach(() => setSkillTracesOverride(null));
+
+  it("count in All, as All lists them", () => {
+    const quality = {
+      name: "quality",
+      property_id: "eval_metric:quality",
+      category: "eval_metric",
+      source: "traces",
+      type: "string",
+    };
+    // One answer per read, the same between renders, as the hook's is.
+    const read = (metrics) => ({
+      ...idle,
+      metrics,
+      categoryCounts: {
+        all: 1,
+        system_metric: 0,
+        eval_metric: 1,
+        annotation_metric: 0,
+        custom_attribute: 0,
+        custom_column: 0,
+      },
+      categoryCountsExact: true,
+      queryProvenance: "current_property_catalog",
+    });
+    const systemRead = read([]);
+    const catalogRead = read([quality]);
+    propertyCatalogMock.mockImplementation(({ category = "" }) =>
+      category === "system_metric" ? systemRead : catalogRead,
+    );
+    panel({ properties: undefined, tab: "trace", source: "traces" });
+    fireEvent.click(screen.getByRole("button", { name: "Property" }));
+    const count = (label) =>
+      Number(screen.getByLabelText(`${label} property count`).textContent);
+    const listed = ["System", "Evals", "Annotations", "Attributes", "Skills"];
+    expect(count("Skills")).toBeGreaterThan(0);
+    expect(count("All")).toBe(
+      listed.reduce((sum, label) => sum + count(label), 0),
+    );
+  });
+});
+
+// The coding hub's All listed 37 of 41: its catalog's first page held only
+// System fields, so its evals and attributes waited for a scroll.
+describe("the designed All", () => {
+  it("reads the catalog pages that hold the evals it counts", async () => {
+    const system = Array.from({ length: 22 }, (_, i) => ({
+      name: `field_${i}`,
+      display_name: `Field ${i}`,
+      category: "system_metric",
+      source: "traces",
+      type: "string",
+      property_id: `system_attribute:traces:field_${i}`,
+    }));
+    const fetchNextPage = vi.fn();
+    // One answer per read, the same between renders, as the hook's is.
+    const read = (metrics, hasNextPage) => ({
+      ...idle,
+      metrics,
+      categoryCounts: {
+        all: 23,
+        system_metric: 22,
+        eval_metric: 1,
+        annotation_metric: 0,
+        custom_attribute: 0,
+        custom_column: 0,
+      },
+      categoryCountsExact: true,
+      queryProvenance: "current_property_catalog",
+      hasNextPage,
+      fetchNextPage,
+    });
+    const systemRead = read(system, false);
+    const firstPage = read(system.slice(0, 20), true);
+    propertyCatalogMock.mockImplementation(({ category = "" }) =>
+      category === "system_metric" ? systemRead : firstPage,
+    );
+    panel({ properties: undefined, designedPicker: true });
+    fireEvent.click(screen.getByRole("button", { name: "Property" }));
+    await waitFor(() => expect(fetchNextPage).toHaveBeenCalled());
+  });
+});
+
+// Stands in for a value list that remembers it was opened.
+function RemembersOpening({ propertyId }) {
+  const [opened, setOpened] = React.useState(false);
+  return (
+    <button type="button" onClick={() => setOpened(true)}>
+      {`${opened ? "opened" : "fresh"} ${propertyId}`}
+    </button>
+  );
+}
+RemembersOpening.propTypes = { propertyId: PropTypes.string };
+
+describe("a new property on a row", () => {
+  it("starts a fresh value list", () => {
+    panel({
+      ValuePickerOverride: RemembersOpening,
+      properties: [
+        ...PROPERTIES,
+        { id: "tag", name: "Tag", category: "system", type: "string" },
+      ],
+      currentFilters: [modelRow([])],
+    });
+    fireEvent.click(screen.getByRole("button", { name: "fresh model" }));
+    expect(screen.getByRole("button", { name: "opened model" })).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Model" }));
+    fireEvent.click(screen.getByText("Tag"));
+    expect(screen.getByRole("button", { name: "fresh tag" })).toBeVisible();
+  });
+});
+
 describe("the empty value", () => {
   it("opens the row's property picker", () => {
     panel();
@@ -198,6 +331,33 @@ describe("Basic or Query", () => {
     expect(screen.getByText(/^Latency greater than 2000$/)).toBeVisible();
     expect(screen.queryByText("AND")).toBeNull();
     expect(screen.queryByText(/equals/)).toBeNull();
+  });
+
+  it("lists the properties by Basic's names", async () => {
+    panel({
+      showQueryTab: true,
+      designedPicker: true,
+      properties: [
+        { id: "name", name: "Trace Name", category: "system", type: "string" },
+        {
+          id: "trace_id",
+          name: "Trace Id",
+          category: "system",
+          type: "string",
+        },
+        ...PROPERTIES,
+      ],
+    });
+    fireEvent.click(screen.getByRole("tab", { name: "Query" }));
+    const input = screen.getByRole("combobox");
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: "trace" } });
+    const names = () =>
+      screen.getAllByRole("option").map((option) => option.textContent);
+    await waitFor(() =>
+      expect(names().some((name) => name.includes("Trace ID"))).toBe(true),
+    );
+    expect(names().some((name) => name.includes("Trace Id"))).toBe(false);
   });
 
   it("opens on Basic where nothing is kept", () => {
@@ -502,5 +662,16 @@ describe("the Ask AI schema", () => {
     // Evals, annotations and rows with no registry id are the server's call.
     expect(aiSchemaAccepts("eval_config:abc", "sessions")).toBe(true);
     expect(aiSchemaAccepts(undefined, "sessions")).toBe(true);
+  });
+
+  // The server binds no Skills row, and one refused row refused the coding
+  // hub's whole request (422 ai_filter_grounding_too_broad).
+  it("leaves the Skills rows out", () => {
+    expect(
+      aiSchemaAccepts("system_attribute:traces:skill.id", "traces", "skills"),
+    ).toBe(false);
+    expect(
+      aiSchemaAccepts("system_attribute:traces:model", "traces", "system"),
+    ).toBe(true);
   });
 });

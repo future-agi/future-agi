@@ -269,7 +269,9 @@ export default function OrgOverview({
                             component="div"
                             color="text.tertiary"
                           >
-                            {changeText(row.sessions, row.previous_sessions)}
+                            {changeText(row.sessions, row.previous_sessions, {
+                              filtered: filters?.length > 0,
+                            })}
                           </Typography>
                         </Box>
                         {(row.daily ?? []).length > 0 && (

@@ -7,9 +7,12 @@ when they are off. Every Topics read path is read once on a database with
 enough memory and once on the short one, and must answer the same numbers,
 with each failed query read again with parallel workers off.
 
-These tests commit (``transaction=True``): the retry runs only on a
-connection in autocommit, as a request's reads are, and the readers
-``analytics.prefetch`` starts read on connections of their own.
+These tests commit (``transaction=True``): a request's reads run on a
+connection in autocommit, and the readers ``analytics.prefetch`` starts
+read on connections of their own. Inside the caller's transaction (a view
+under ``transaction.atomic``, the demo seed) the failed query aborts that
+transaction for real here, so a read again only answers when it runs after
+the read's own savepoint.
 """
 
 from __future__ import annotations
@@ -21,6 +24,7 @@ from django.core.cache import cache
 from django.db import connection, transaction
 from django.db.backends.utils import CursorWrapper
 from django.db.utils import OperationalError
+from django.test.utils import CaptureQueriesContext
 
 from tracer.services.topics import (
     changes,
@@ -57,15 +61,31 @@ def _shortage() -> OperationalError:
         return wrapped
 
 
+def _abort_transaction(db) -> None:
+    """Fail one statement for real on ``db``, as a query short of shared
+    memory does: the transaction it runs in is aborted."""
+    import psycopg
+
+    with db.connection.cursor() as raw:
+        try:
+            raw.execute("SELECT 1 / 0")
+        except psycopg.Error:
+            pass
+
+
 class ShortOfSharedMemory:
     """Postgres without the shared memory a parallel read needs: a SELECT on
-    a Topics table, outside a caller's transaction, fails with 53100 while
-    parallel workers are on and reads when they are off. Counts both, on
-    every thread's connection."""
+    a Topics table fails with 53100 while parallel workers are on and reads
+    when they are off. Counts both, on every thread's connection.
 
-    def __init__(self):
+    Outside a caller's transaction only, unless ``in_transaction``: then a
+    read inside one fails too, aborting that transaction as the real
+    failure does."""
+
+    def __init__(self, in_transaction: bool = False):
         self.failed = 0
         self.serial = 0
+        self.in_transaction = in_transaction
         self._lock = threading.Lock()
 
     def install(self, monkeypatch) -> None:
@@ -81,9 +101,11 @@ class ShortOfSharedMemory:
                 if workers == "0":
                     with short._lock:
                         short.serial += 1
-                elif not cursor.db.in_atomic_block:
+                elif short.in_transaction or not cursor.db.in_atomic_block:
                     with short._lock:
                         short.failed += 1
+                    if cursor.db.in_atomic_block:
+                        _abort_transaction(cursor.db)
                     raise _shortage()
             return original(cursor, sql, params, *args)
 
@@ -156,22 +178,81 @@ def test_without_the_helper_the_query_fails(short, monkeypatch):
     assert short.serial == 0
 
 
-def test_a_query_in_the_callers_transaction_is_not_read_again():
-    """Inside the caller's transaction the failure has aborted it: the error
-    is the caller's to handle, never retried in a transaction it owns."""
+# Inside the caller's transaction a failed query aborts it. The query was
+# left failing there; it now runs under a savepoint of its own, so the
+# shortage rolls back to the savepoint and the read answers (the demo seed
+# and its tests read Topics inside a transaction).
+def test_a_query_in_the_callers_transaction_is_read_again_after_its_savepoint(
+    monkeypatch,
+):
+    short = ShortOfSharedMemory(in_transaction=True)
+    short.install(monkeypatch)
+    default = _workers()
+    assert default != "0"
+
+    with transaction.atomic():
+        with pg_memory.parallel_fallback():
+            with connection.cursor() as cursor:
+                cursor.execute('SELECT COUNT(*) FROM "tracer_topic"')
+                assert cursor.fetchone() == (0,)
+        # The caller's transaction is still live, with parallel workers
+        # back on for its next statements.
+        assert _workers() == default
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT 1")
+            assert cursor.fetchone() == (1,)
+
+    assert short.failed == 1
+    assert short.serial == 1
+    assert _workers() == default
+
+
+def test_a_read_in_the_callers_transaction_logs_only_its_own_query():
+    """The savepoint is the helper's bookkeeping: a read's query counts are
+    the same inside a transaction as outside."""
+    with transaction.atomic():
+        with pg_memory.parallel_fallback():
+            with CaptureQueriesContext(connection) as queries:
+                with connection.cursor() as cursor:
+                    cursor.execute('SELECT COUNT(*) FROM "tracer_topic"')
+                    assert cursor.fetchone() == (0,)
+    (query,) = queries.captured_queries
+    assert query["sql"].startswith('SELECT COUNT(*) FROM "tracer_topic"')
+
+
+def test_other_failures_in_the_callers_transaction_are_not_read_again():
+    calls = []
+
+    def failing(execute, sql, params, many, context):
+        calls.append(sql)
+        raise OperationalError("connection closed")
+
+    with pytest.raises(OperationalError) as raised:
+        with transaction.atomic():
+            with pg_memory.parallel_fallback():
+                with connection.execute_wrapper(failing):
+                    with connection.cursor() as cursor:
+                        cursor.execute("SELECT 1")
+    assert not pg_memory.short_of_memory(raised.value)
+    assert calls == ["SELECT 1"]
+
+
+def test_a_query_short_twice_in_the_callers_transaction_raises():
+    """Read again once only: a second shortage is the caller's error."""
     calls = []
 
     def failing(execute, sql, params, many, context):
         calls.append(sql)
         raise _shortage()
 
-    with pytest.raises(OperationalError):
+    with pytest.raises(OperationalError) as raised:
         with transaction.atomic():
             with pg_memory.parallel_fallback():
                 with connection.execute_wrapper(failing):
                     with connection.cursor() as cursor:
                         cursor.execute("SELECT 1")
-    assert calls == ["SELECT 1"]
+    assert pg_memory.short_of_memory(raised.value)
+    assert calls == ["SELECT 1", "SELECT 1"]
 
 
 def test_other_failures_are_not_read_again():
@@ -283,6 +364,26 @@ def test_each_read_answers_the_same_numbers_when_short(path, world, short, monke
     clean, shorted = read_clean_then_short(
         lambda: READS[path](world), short, monkeypatch
     )
+
+    assert clean, "the read answered no numbers"
+    assert shorted == clean
+    assert short.failed > 0
+    assert short.serial >= short.failed
+
+
+@pytest.mark.parametrize("path", sorted(READS))
+def test_each_read_in_the_callers_transaction_answers_the_same_numbers_when_short(
+    path, world, monkeypatch
+):
+    """As a view under transaction.atomic or the demo seed reads: the
+    failed query aborts the caller's transaction, and the read answers."""
+    short = ShortOfSharedMemory(in_transaction=True)
+
+    def read():
+        with transaction.atomic():
+            return READS[path](world)
+
+    clean, shorted = read_clean_then_short(read, short, monkeypatch)
 
     assert clean, "the read answered no numbers"
     assert shorted == clean

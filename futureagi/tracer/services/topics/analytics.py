@@ -673,15 +673,15 @@ def _users_by_topic(qs, project, window) -> dict:
     (topic, user) pairs are hashed once, then counted."""
     from django.db import connections
 
+    store = _store()
     pairs = (
-        _store()
-        .with_fact_scope(qs, project, window)
+        store.with_fact_scope(qs, project, window)
         .exclude(fact__user_id="")
         .order_by()
         .values(u_topic=F("topic_id"), u_user=F("fact__user_id"))
         .distinct()
     )
-    sql, params = pairs.query.sql_with_params()
+    sql, params = store.sql_of(pairs)
     with connections[pairs.db].cursor() as cursor:
         cursor.execute(
             f'SELECT s."u_topic", COUNT(*) FROM ({sql}) AS s GROUP BY 1', params
