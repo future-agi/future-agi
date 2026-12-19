@@ -458,7 +458,17 @@ describe("live topics table", () => {
               row("satisfied", "Satisfied", 750, 0.9, 0.9),
               row("frustrated", "Frustrated", 250, 0.2, 0.2),
             ]}
-            model={{ measure, splits: [], source: "live" }}
+            model={{
+              measure,
+              splits: [],
+              source: "live",
+              feelings: {
+                satisfied: 750,
+                neutral: 0,
+                confused: 0,
+                frustrated: 250,
+              },
+            }}
             view="bars"
             lens={{ id: "feel", name: "How users feel" }}
             topicPath={(t) => `/topics/${t.id}`}
@@ -478,7 +488,7 @@ describe("live topics table", () => {
     expect(feelings).toHaveTextContent(
       "Frustrated25%Complained, swore, or gave up angry",
     );
-    expect(feelings).toHaveTextContent("NeutralNo clear feeling either way");
+    expect(feelings).toHaveTextContent("Neutral0%No clear feeling either way");
   });
 
   it("says New where a new topic's change would be", () => {

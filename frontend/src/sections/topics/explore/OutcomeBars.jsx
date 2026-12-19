@@ -106,9 +106,15 @@ export function OutcomeLegend({
   live = false,
   labels = null,
   feel = false,
+  feelings = null,
 }) {
   const theme = useTheme();
   const popover = usePopover();
+  // How users feel: the read's count of each feeling, for its share.
+  const feelingsTotal = Object.values(feelings ?? {})
+    .map(Number)
+    .filter(Number.isFinite)
+    .reduce((sum, n) => sum + n, 0);
   const keyId = useId();
   const total = { sessions: 0, outcomes: {} };
   topics.forEach((topic) => {
@@ -242,13 +248,11 @@ export function OutcomeLegend({
                 The feelings
               </Typography>
               {FEELINGS.map(([name, line]) => {
-                const row = topics.find(
-                  (topic) =>
-                    String(topic.name).toLowerCase() === name.toLowerCase(),
-                );
-                const share = total.sessions
-                  ? (row?.sessions ?? 0) / total.sessions
-                  : null;
+                const count = Number(feelings?.[name.toLowerCase()]);
+                const share =
+                  feelingsTotal > 0 && Number.isFinite(count)
+                    ? count / feelingsTotal
+                    : null;
                 return (
                   <Stack
                     key={name}
@@ -259,7 +263,7 @@ export function OutcomeLegend({
                     <Typography variant="s1" sx={{ fontWeight: 500 }}>
                       {name}
                     </Typography>
-                    {row && Number.isFinite(share) && (
+                    {share !== null && (
                       <Typography variant="s1" color="text.secondary">
                         {formatPercent(share)}
                       </Typography>
@@ -302,6 +306,8 @@ OutcomeLegend.propTypes = {
   labels: PropTypes.object,
   // How users feel: also say what each feeling (each row) means.
   feel: PropTypes.bool,
+  // {satisfied, neutral, confused, frustrated}: the read's counts.
+  feelings: PropTypes.object,
 };
 
 // A click that opens a new tab or window is left to the row's link.

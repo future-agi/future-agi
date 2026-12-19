@@ -847,6 +847,7 @@ export function Results({ lens, releases, crossScope = null, ...props }) {
                 live={model.source === "live"}
                 labels={model.outcome_labels}
                 feel={model.source === "live" && lens.id === "feel"}
+                feelings={model.feelings}
               />
             )}
           </Box>

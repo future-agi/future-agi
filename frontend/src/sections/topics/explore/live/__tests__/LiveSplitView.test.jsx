@@ -180,6 +180,14 @@ describe("a split with nothing to split", () => {
       /nothing to split\. Remove the filter to compare every Model value/,
     );
     expect(screen.getByText("One value of Model")).toBeVisible();
+    // Each is titled as the Split by trigger titles the same key.
+    expect(
+      screen.getByRole("button", { name: "Prompt version" }),
+    ).toHaveAttribute("title", "prompt_version (Prompt version) · System");
+    expect(screen.getByRole("button", { name: "Plan tier" })).toHaveAttribute(
+      "title",
+      "metadata.plan_tier (Plan tier) · Attribute",
+    );
     fireEvent.click(screen.getByRole("button", { name: "Plan tier" }));
     expect(onSplit).toHaveBeenCalledWith({
       key: "metadata.plan_tier",

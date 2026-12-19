@@ -16,7 +16,12 @@ import { seriesColor } from "src/theme/data-colors";
 import { formatCount } from "src/sections/projects/Insights/insightsFormat";
 import { metric } from "../exploreModel";
 import { panel, titleStyle } from "../TopicAttention";
-import { cutMiddle, splitBadge } from "../api/splitApi";
+import {
+  cutMiddle,
+  propertyFromSuggestion,
+  splitBadge,
+} from "../api/splitApi";
+import { splitTriggerTip } from "./splitPicker";
 import {
   OTHER_NAME,
   blockedSuggestions,
@@ -613,8 +618,13 @@ function Blocked({
                 key={item.key}
                 size="small"
                 variant="outlined"
-                // A System key reads as one (prompt_version · System).
-                title={`${item.key} · ${splitBadge({ key: item.key, type: item.type })}`}
+                // Titled as the Split by trigger titles the same key, with
+                // its name and the picker's kind ("prompt_version (Prompt
+                // version) · System").
+                title={splitTriggerTip({
+                  ...propertyFromSuggestion(item),
+                  ...(item.type && { type: item.type }),
+                })}
                 onClick={() => onSplit(item)}
               >
                 {cutMiddle(item.label || item.key, 28)}

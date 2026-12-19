@@ -209,6 +209,43 @@ function useHeld(query, key, cached) {
   return held.current?.key === key ? held.current.data : undefined;
 }
 
+// Hide takes a topic's row off the page's lists at once, and Undo puts it
+// back where it was, before the server answers; the reads that follow
+// confirm either. Passed to `runTopicEdit` as its `optimistic`.
+function hideInLists(client, projectId, topicId) {
+  const placed = [];
+  const lists = () =>
+    client.getQueryCache().findAll({
+      queryKey: [...topicsKeys.all, projectId, "overview"],
+    });
+  return {
+    apply: () => {
+      placed.length = 0;
+      for (const query of lists()) {
+        const data = query.state.data;
+        const rows = Array.isArray(data?.topics) ? data.topics : [];
+        const index = rows.findIndex((row) => row?.id === topicId);
+        if (index < 0) continue;
+        placed.push({ key: query.queryKey, index, row: rows[index] });
+        client.setQueryData(query.queryKey, {
+          ...data,
+          topics: rows.filter((row) => row?.id !== topicId),
+        });
+      }
+    },
+    revert: () => {
+      for (const { key, index, row } of placed) {
+        const data = client.getQueryData(key);
+        if (!Array.isArray(data?.topics)) continue;
+        if (data.topics.some((item) => item?.id === topicId)) continue;
+        const topics = [...data.topics];
+        topics.splice(Math.min(index, topics.length), 0, row);
+        client.setQueryData(key, { ...data, topics });
+      }
+    },
+  };
+}
+
 // Whether the page shows the default scope: Past 7D and no filters.
 const defaultScope = (view) => !view || (view.days === "7" && !view.filtered);
 
@@ -1078,6 +1115,7 @@ function ReadyDashboard({
       return;
     }
     setSplit(null);
+    setTableSort(null);
     change({ lens: id, measure: null, map: null });
   };
   // A view, with any other page params it sets (Fix first's Others row opens
@@ -1277,6 +1315,8 @@ function ReadyDashboard({
             lens: lensId,
             body: { op: "hide", topic_ids: [topic.id] },
             message: `Hid "${topic.name}". Its ${counted.many} still count under Other.`,
+            // The row goes at once, and comes back at once on Undo.
+            optimistic: hideInLists(client, projectId, topic.id),
           })
       : undefined,
   };
@@ -1683,7 +1723,11 @@ function ReadyDashboard({
               label="Measure"
               value={measure}
               options={measureEntries.length ? measureEntries : measures}
-              onSelect={(id) => change({ measure: id })}
+              onSelect={(id) => {
+                // A Table header sort named the measure it sorted by.
+                setTableSort(null);
+                change({ measure: id });
+              }}
               search="Search measures"
               caption={measureCaption}
             />
@@ -1725,22 +1769,26 @@ function ReadyDashboard({
               <Box ref={setMapEnd} sx={{ display: "contents" }} />
             </>
           )}
-          {/* The row's end: the live status and its changes, Sort and Find,
-              as the design's one toolbar row ends. They wrap as one group
-              held at the right, so the open search box stays in place next
-              to Sort rather than dropping alone to a new row. */}
+          {/* The row's end: the live status and its changes, then Sort and
+              Find, as the design's one toolbar row ends. Sort and Find wrap
+              as one group held at the right (the design's .ov-tb-end), so
+              the open search box stays beside Sort rather than dropping
+              alone to the left of a new row. */}
+          {!map && (
+            <>
+              <Box sx={{ flex: 1 }} />
+              <StatusItem config={config} view={statusView} />
+              {why.on && <ChangesPill projectId={projectId} />}
+            </>
+          )}
           {!map && (
             <Stack
               direction="row"
               alignItems="center"
-              justifyContent="flex-end"
-              flexWrap="wrap"
               gap={1}
               data-testid="topics-toolbar-end"
-              sx={{ ml: "auto", minWidth: 0 }}
+              sx={{ ml: "auto" }}
             >
-              <StatusItem config={config} view={statusView} />
-              {why.on && <ChangesPill projectId={projectId} />}
               {grid && (
                 <SortButton
                   sort={sortShown}

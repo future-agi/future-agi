@@ -194,9 +194,11 @@ describe("a suggested split", () => {
 
   it("shows its gap as a chip, the sentence behind it on hover", () => {
     const onSelect = vi.fn();
+    // An attribute the catalog does not list keeps its raw key, as the
+    // trigger and the list read it.
     expect(splitSuggestionOption(item, 1, onSelect)).toEqual({
       id: "gen_ai.guardrail.result",
-      label: "Result",
+      label: "gen_ai.guardrail.result",
       chip: "↓11",
       chipLabel: "Biggest gap ↓11",
       top: false,
@@ -206,6 +208,27 @@ describe("a suggested split", () => {
     const first = splitSuggestionOption({ ...item, top: true }, 0, onSelect);
     expect(first.top).toBe(true);
     expect(first.tip).toMatch(/^Explains most · /);
+  });
+
+  it("names a suggestion as the list names the same property", () => {
+    const catalog = [
+      { id: "prompt_version", name: "Prompt Version", category: "system" },
+    ];
+    const option = splitSuggestionOption(
+      { key: "prompt_version", label: "Prompt version", type: "system" },
+      0,
+      vi.fn(),
+      catalog,
+    );
+    expect(option.label).toBe("Prompt Version");
+    // A raw key the server title-cases ("Ide") reads raw.
+    expect(
+      splitSuggestionOption(
+        { key: "ide", label: "Ide", type: "attribute" },
+        1,
+        vi.fn(),
+      ).label,
+    ).toBe("ide");
   });
 });
 

@@ -54,6 +54,10 @@ export async function undoTopicChange({
  * the result) with an Undo button. Undo posts the change's undo ref,
  * refreshes everything and calls `onUndone`. A failure shows the server's
  * reason. Resolves the result, or null when the change failed.
+ *
+ * `optimistic` ({apply, revert}) draws the change before the server has it:
+ * `apply` runs at once and `revert` when the change fails or on Undo (and
+ * `apply` again if the undo is refused); the refreshed reads confirm it.
  */
 export async function runTopicEdit({
   client,
@@ -65,20 +69,31 @@ export async function runTopicEdit({
   onDone,
   onUndone,
   openTopic,
+  optimistic,
 }) {
   let result;
+  optimistic?.apply();
   try {
     result = await postTopicEdit({ project_id: projectId, lens, ...body });
   } catch (error) {
+    optimistic?.revert();
     enqueueSnackbar(editErrorText(error), { variant: "error" });
     return null;
   }
   refresh(client, projectId, skip);
   onDone?.(result);
   const editId = result?.undo?.edit_id;
-  const undo = (key) => {
+  const undo = async (key) => {
     closeSnackbar(key);
-    undoTopicChange({ client, projectId, lens, editId, onUndone });
+    optimistic?.revert();
+    const undone = await undoTopicChange({
+      client,
+      projectId,
+      lens,
+      editId,
+      onUndone,
+    });
+    if (!undone) optimistic?.apply();
   };
   // A topic the change made (an added one) opens from the toast too.
   const made = result?.topic_ids?.[0];
