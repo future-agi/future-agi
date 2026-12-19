@@ -342,6 +342,9 @@ describe("settingsModel", () => {
     expect(environmentChoices(pages)).toEqual(["staging"]);
     expect(environmentChoices(pages, "qa")).toEqual(["qa", "staging"]);
     expect(environmentChoices(undefined, "")).toEqual([]);
+    // Longer than a save takes (32 characters): not offered.
+    const long = [{ values: ["x".repeat(33), "prod"] }];
+    expect(environmentChoices(long)).toEqual(["prod"]);
   });
 
   it("labels Read with the project's word for the unit it reads", () => {

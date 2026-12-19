@@ -46,6 +46,8 @@ export function weekCredits({ units, rate, per1k, basic }) {
 // What Observe calls a span with no environment; Topics reads the
 // environment a span names, so this one matches nothing there.
 const UNSET_ENVIRONMENT = "default";
+// The longest environment the settings save takes.
+const MAX_ENVIRONMENT = 32;
 
 /**
  * The environments the What to read menu offers: the project's own, read
@@ -61,7 +63,8 @@ export function environmentChoices(pages, saved = "") {
           ? option.value
           : option;
       const text = value === null || value === undefined ? "" : String(value);
-      if (text.trim() && text !== UNSET_ENVIRONMENT) seen.add(text);
+      const fits = text.trim() && text.trim().length <= MAX_ENVIRONMENT;
+      if (fits && text !== UNSET_ENVIRONMENT) seen.add(text.trim());
     }),
   );
   const kept = String(saved ?? "").trim();
