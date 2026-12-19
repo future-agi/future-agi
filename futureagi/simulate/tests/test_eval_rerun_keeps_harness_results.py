@@ -436,6 +436,8 @@ def test_test_detail_refuses_editing_a_harness_owned_eval(
     organization, workspace, auth_client
 ):
     call, column = _call(organization, workspace)
+    column.harness_managed = True
+    column.save(update_fields=["harness_managed"])
     original_name = column.name
     url = (
         f"/simulate/run-tests/{call.test_execution.run_test.id}"
@@ -445,7 +447,8 @@ def test_test_detail_refuses_editing_a_harness_owned_eval(
     with patch("simulate.views.run_test.is_harness_run_test", return_value=True):
         response = auth_client.post(url, {"name": "Changed by user"}, format="json")
 
-    assert response.status_code == 400, response.content
+    assert response.status_code == 409, response.content
+    assert response.json()["code"] == "harness_result_column"
     assert b"is set by the harness and can't be edited here." in response.content
     column.refresh_from_db()
     assert column.name == original_name
@@ -459,6 +462,8 @@ def test_test_detail_refuses_rerunning_a_harness_owned_eval(
     organization, workspace, auth_client
 ):
     call, column = _call(organization, workspace)
+    column.harness_managed = True
+    column.save(update_fields=["harness_managed"])
     execution = call.test_execution
     url = (
         f"/simulate/run-tests/{execution.run_test.id}/eval-configs/{column.id}/update/"
@@ -474,8 +479,9 @@ def test_test_detail_refuses_rerunning_a_harness_owned_eval(
             format="json",
         )
 
-    assert response.status_code == 400, response.content
-    assert b"is set by the harness and can't be edited here." in response.content
+    assert response.status_code == 409, response.content
+    assert response.json()["code"] == "harness_result_column"
+    assert b"is set by the harness and can't be re-run here." in response.content
     task.apply_async.assert_not_called()
     call.refresh_from_db()
     assert call.eval_outputs[str(column.id)] == HARNESS
