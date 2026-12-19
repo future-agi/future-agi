@@ -20,8 +20,9 @@ from __future__ import annotations
 
 import json
 import re
+import uuid
 from collections import OrderedDict
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from threading import Lock
@@ -29,6 +30,7 @@ from typing import Any, Generic, TypeVar
 from urllib.parse import urlparse
 
 from django.core.exceptions import ObjectDoesNotExist
+from django.db.models import Q
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
@@ -216,6 +218,70 @@ class SandboxLogFilters:
     trial_key: str = ""
     limit: int = DEFAULT_LOG_LIMIT
     cursor: int = 0
+    after_sequence: int | None = None
+    before_sequence: int | None = None
+    tail: bool | None = None
+
+
+def _has_content_filters(filters: SandboxLogFilters) -> bool:
+    return bool(
+        filters.levels
+        or filters.sources
+        or filters.q
+        or filters.world
+        or filters.trial_key
+    )
+
+
+def _use_tail_window(filters: SandboxLogFilters, *, live: bool) -> bool:
+    if filters.after_sequence is not None or filters.before_sequence is not None:
+        return False
+    if int(filters.cursor or 0) > 0:
+        return False
+    if filters.tail is not None:
+        return bool(filters.tail)
+    return bool(live)
+
+
+def _load_attempt_events(
+    attempt: HostedHarnessAttempt | None,
+    *,
+    filters: SandboxLogFilters,
+    live: bool,
+) -> list[HostedHarnessEvent]:
+    """Load accepted attempt events with SQL sequence cursor or tail pushdown."""
+    if attempt is None:
+        return []
+    qs = HostedHarnessEvent.no_workspace_objects.filter(attempt=attempt, accepted=True)
+    requested_limit = max(
+        1, min(int(filters.limit or DEFAULT_LOG_LIMIT), MAX_HOSTED_EVENTS)
+    )
+    fetch_limit = (
+        MAX_HOSTED_EVENTS if _has_content_filters(filters) else requested_limit
+    )
+
+    if filters.after_sequence is not None:
+        return list(
+            qs.filter(sequence__gt=filters.after_sequence).order_by("sequence")[
+                :fetch_limit
+            ]
+        )
+
+    if filters.before_sequence is not None:
+        older = list(
+            qs.filter(sequence__lt=filters.before_sequence).order_by("-sequence")[
+                :fetch_limit
+            ]
+        )
+        older.reverse()
+        return older
+
+    if _use_tail_window(filters, live=live):
+        newest = list(qs.order_by("-sequence")[:fetch_limit])
+        newest.reverse()
+        return newest
+
+    return list(qs.order_by("sequence")[:MAX_HOSTED_EVENTS])
 
 
 def clear_diagnostics_cache() -> None:
@@ -1200,6 +1266,7 @@ def finalize_steps(
     started_at: datetime | None = None,
     finished_at: datetime | None = None,
     filters: SandboxLogFilters | None = None,
+    tail: bool = False,
 ) -> dict[str, Any]:
     """Normalize steps: defense-in-depth redaction, summaries, warning promotion,
     error/warning counts, duration shares, slowest-step winner, filtering & pagination."""
@@ -1321,26 +1388,46 @@ def finalize_steps(
     total_warning_count = sum(s["warning_count"] for s in normalized_steps)
 
     # Apply query filters & cursor/limit pagination across flattened entry positions.
-    total_matching = 0
-    returned_entries = 0
     cursor = max(0, int(active_filters.cursor or 0))
     limit = max(1, int(active_filters.limit or DEFAULT_LOG_LIMIT))
-    window_end = cursor + limit
+    use_tail = _use_tail_window(active_filters, live=tail)
 
-    paged_steps: list[dict[str, Any]] = []
+    matching_per_step: list[list[dict[str, Any]]] = []
+    total_matching = 0
     for step in normalized_steps:
+        matched = [
+            entry
+            for entry in step["entries"]
+            if _entry_matches_filters(entry, active_filters)
+        ]
+        matching_per_step.append(matched)
+        total_matching += len(matched)
+
+    if use_tail and total_matching > limit:
+        window_start = total_matching - limit
+        window_end = total_matching
+    else:
+        window_start = cursor
+        window_end = cursor + limit
+
+    returned_entries = 0
+    seen_matching = 0
+    paged_steps: list[dict[str, Any]] = []
+    for step, matched in zip(normalized_steps, matching_per_step, strict=True):
         kept_entries: list[dict[str, Any]] = []
-        for entry in step["entries"]:
-            if not _entry_matches_filters(entry, active_filters):
-                continue
-            if cursor <= total_matching < window_end:
+        for entry in matched:
+            if window_start <= seen_matching < window_end:
                 kept_entries.append(entry)
                 returned_entries += 1
-            total_matching += 1
+            seen_matching += 1
         paged_steps.append({**step, "entries": kept_entries})
 
-    truncated = (cursor + returned_entries) < total_matching
-    next_cursor = (cursor + returned_entries) if truncated else None
+    if use_tail:
+        truncated = total_matching > returned_entries
+        next_cursor = None
+    else:
+        truncated = (cursor + returned_entries) < total_matching
+        next_cursor = (cursor + returned_entries) if truncated else None
 
     return {
         "steps": paged_steps,
@@ -1625,30 +1712,83 @@ def _events_to_steps(
     return steps
 
 
-def _job_trial_metadata(job: HostedHarnessJob) -> dict[str, dict[str, str]]:
+def _referenced_trial_keys(steps: Sequence[Mapping[str, Any]]) -> set[str]:
+    """Return the distinct non-empty ``trial_key`` values present in *steps*."""
+    return {
+        str(entry["trial_key"])
+        for step in steps
+        for entry in (step.get("entries") or ())
+        if entry.get("trial_key")
+    }
+
+
+def _parse_uuid_keys(keys: Iterable[str]) -> list[uuid.UUID]:
+    parsed: list[uuid.UUID] = []
+    for raw in keys:
+        try:
+            parsed.append(uuid.UUID(str(raw)))
+        except (ValueError, TypeError, AttributeError):
+            continue
+    return parsed
+
+
+def _job_trial_metadata(
+    job: HostedHarnessJob,
+    *,
+    trial_keys: Collection[str] | None = None,
+) -> dict[str, dict[str, str]]:
     """Map unambiguous trial keys (execution_key, call_execution_id, and single-trial
-    scenario_key) to ``{call_execution_id, title}`` from persisted execution/scenario rows."""
+    scenario_key) to ``{call_execution_id, title}`` using narrow ``.values(...)``
+    projections scoped strictly to *trial_keys* when supplied."""
+    if trial_keys is not None and not trial_keys:
+        return {}
+
+    key_list = (
+        sorted({str(k) for k in trial_keys if k}) if trial_keys is not None else None
+    )
+    uuid_keys = _parse_uuid_keys(key_list) if key_list is not None else []
+
     lookup: dict[str, dict[str, str]] = {}
     scenario_infos: dict[str, list[dict[str, str]]] = {}
-    executions = HostedHarnessExecution.no_workspace_objects.filter(
-        job=job
-    ).select_related("call_execution", "source_scenario", "call_execution__scenario")
-    for hh_exec in executions:
-        exec_call = hh_exec.call_execution
-        source_scenario = hh_exec.source_scenario
-        title = str(
-            (source_scenario.name if source_scenario is not None else "")
-            or getattr(exec_call.scenario, "name", "")
-            or (source_scenario.scenario_key if source_scenario is not None else "")
-            or hh_exec.execution_key
-            or f"Trial {str(exec_call.id)[:8]}"
+
+    exec_qs = HostedHarnessExecution.no_workspace_objects.filter(job=job)
+    if key_list is not None:
+        exec_filter = Q(execution_key__in=key_list) | Q(
+            source_scenario__scenario_key__in=key_list
         )
-        info = {"call_execution_id": str(exec_call.id), "title": title}
-        if hh_exec.execution_key:
-            lookup[hh_exec.execution_key] = info
-        lookup[str(exec_call.id)] = info
-        if source_scenario is not None and source_scenario.scenario_key:
-            scenario_infos.setdefault(source_scenario.scenario_key, []).append(info)
+        if uuid_keys:
+            exec_filter |= Q(call_execution_id__in=uuid_keys)
+        exec_qs = exec_qs.filter(exec_filter)
+
+    executions = exec_qs.values(
+        "execution_key",
+        "call_execution_id",
+        "source_scenario__name",
+        "source_scenario__scenario_key",
+        "call_execution__scenario__name",
+    )
+    for exec_row in executions:
+        call_id_raw: object = exec_row.get("call_execution_id")
+        if call_id_raw is None:
+            continue
+        call_id = str(call_id_raw)
+        execution_key = str(exec_row.get("execution_key") or "")
+        source_scen_name = str(exec_row.get("source_scenario__name") or "")
+        source_scen_key = str(exec_row.get("source_scenario__scenario_key") or "")
+        call_scen_name = str(exec_row.get("call_execution__scenario__name") or "")
+        title = str(
+            source_scen_name
+            or call_scen_name
+            or source_scen_key
+            or execution_key
+            or f"Trial {call_id[:8]}"
+        )
+        info = {"call_execution_id": call_id, "title": title}
+        if execution_key:
+            lookup[execution_key] = info
+        lookup[call_id] = info
+        if source_scen_key:
+            scenario_infos.setdefault(source_scen_key, []).append(info)
 
     # Only map bare scenario_key when the job has a single trial for that scenario;
     # otherwise sibling trials share the same scenario_key and must resolve by execution_key.
@@ -1656,23 +1796,34 @@ def _job_trial_metadata(job: HostedHarnessJob) -> dict[str, dict[str, str]]:
         if len(infos) == 1:
             lookup.setdefault(scen_key, infos[0])
 
-    registrations = HostedHarnessScenario.no_workspace_objects.filter(
+    reg_qs = HostedHarnessScenario.no_workspace_objects.filter(
         job=job, call_execution__isnull=False
-    ).select_related("call_execution", "scenario")
-    for reg in registrations:
-        reg_call: CallExecution | None = reg.call_execution
-        if reg_call is None:
+    )
+    if key_list is not None:
+        reg_filter = Q(scenario_key__in=key_list)
+        if uuid_keys:
+            reg_filter |= Q(call_execution_id__in=uuid_keys)
+        reg_qs = reg_qs.filter(reg_filter)
+
+    registrations = reg_qs.values(
+        "call_execution_id",
+        "name",
+        "scenario_key",
+        "scenario__name",
+    )
+    for reg_row in registrations:
+        reg_call_id_raw: object = reg_row.get("call_execution_id")
+        if reg_call_id_raw is None:
             continue
-        title = str(
-            reg.name
-            or getattr(reg.scenario, "name", "")
-            or reg.scenario_key
-            or f"Trial {str(reg_call.id)[:8]}"
-        )
-        info = {"call_execution_id": str(reg_call.id), "title": title}
-        if reg.scenario_key and len(scenario_infos.get(reg.scenario_key, ())) <= 1:
-            lookup.setdefault(reg.scenario_key, info)
-        lookup.setdefault(str(reg_call.id), info)
+        reg_call_id = str(reg_call_id_raw)
+        reg_name = str(reg_row.get("name") or "")
+        scen_name = str(reg_row.get("scenario__name") or "")
+        scen_key = str(reg_row.get("scenario_key") or "")
+        title = str(reg_name or scen_name or scen_key or f"Trial {reg_call_id[:8]}")
+        info = {"call_execution_id": reg_call_id, "title": title}
+        if scen_key and len(scenario_infos.get(scen_key, ())) <= 1:
+            lookup.setdefault(scen_key, info)
+        lookup.setdefault(reg_call_id, info)
 
     return lookup
 
@@ -2022,15 +2173,7 @@ def build_job_sandbox_logs(
             kept_days=DEFAULT_KEPT_DAYS,
         )
 
-    events = (
-        list(
-            HostedHarnessEvent.no_workspace_objects.filter(
-                attempt=attempt, accepted=True
-            ).order_by("sequence")[:MAX_HOSTED_EVENTS]
-        )
-        if attempt is not None
-        else []
-    )
+    events = _load_attempt_events(attempt, filters=active_filters, live=live)
     diag_key = attempt.diagnostics_object_key if attempt is not None else None
     diag_sha = attempt.diagnostics_sha256 if attempt is not None else None
     diagnostics = _load_cached_diagnostics(diag_key, diag_sha) if diag_key else None
@@ -2076,13 +2219,16 @@ def build_job_sandbox_logs(
             host=host,
         )
 
-    trial_metadata = _job_trial_metadata(job)
+    trial_metadata = _job_trial_metadata(
+        job, trial_keys=_referenced_trial_keys(raw_steps)
+    )
     trial_spans = _collect_trial_spans(raw_steps, trial_metadata=trial_metadata)
     finalized = finalize_steps(
         raw_steps,
         started_at=started_at,
         finished_at=finished_at,
         filters=active_filters,
+        tail=live,
     )
 
     exit_code = (diagnostics or {}).get("exit_code")
@@ -2456,15 +2602,7 @@ def build_trial_sandbox_logs(
     job_origin: datetime | None = call_start
 
     if job is not None:
-        events = (
-            list(
-                HostedHarnessEvent.no_workspace_objects.filter(
-                    attempt=attempt, accepted=True
-                ).order_by("sequence")[:MAX_HOSTED_EVENTS]
-            )
-            if attempt is not None
-            else []
-        )
+        events = _load_attempt_events(attempt, filters=active_filters, live=live)
         diag_key = attempt.diagnostics_object_key if attempt is not None else None
         diag_sha = attempt.diagnostics_sha256 if attempt is not None else None
         diagnostics = _load_cached_diagnostics(diag_key, diag_sha) if diag_key else None
@@ -2624,6 +2762,7 @@ def build_trial_sandbox_logs(
         started_at=call_start,
         finished_at=call_end,
         filters=active_filters,
+        tail=live,
     )
 
     all_entries = [e for s in raw_steps for e in s.get("entries") or []]
