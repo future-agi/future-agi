@@ -1187,7 +1187,11 @@ class RunTestDetailView(APIView):
             )
 
             run_test = get_object_or_404(
-                RunTest, id=run_test_id, organization=user_organization, deleted=False
+                RunTest,
+                run_test_workspace_filter(request),
+                id=run_test_id,
+                organization=user_organization,
+                deleted=False,
             )
 
             refusal = _environment_owned_refusal(self.gm, run_test)
@@ -4990,6 +4994,7 @@ class TestExecutionBulkDeleteView(APIView):
 
             run_test = get_object_or_404(
                 RunTest,
+                run_test_workspace_filter(request),
                 id=run_test_id,
                 organization=user_organization,
                 deleted=False,
@@ -5180,7 +5185,11 @@ class RunTestDeleteView(APIView):
 
             # Get the run test
             run_test = get_object_or_404(
-                RunTest, id=run_test_id, organization=user_organization, deleted=False
+                RunTest,
+                run_test_workspace_filter(request),
+                id=run_test_id,
+                organization=user_organization,
+                deleted=False,
             )
 
             # Check if run test has any running test executions
@@ -5638,7 +5647,11 @@ class AddEvalConfigView(APIView):
 
             # Get the run test and verify it belongs to the user's organization
             run_test = get_object_or_404(
-                RunTest, id=run_test_id, organization=user_organization, deleted=False
+                RunTest,
+                run_test_workspace_filter(request),
+                id=run_test_id,
+                organization=user_organization,
+                deleted=False,
             )
 
             evaluations_config = request.validated_data["evaluations_config"]
@@ -6042,7 +6055,11 @@ class UpdateEvalConfigView(APIView):
 
             # Get the run test and verify it belongs to the user's organization
             run_test = get_object_or_404(
-                RunTest, id=run_test_id, organization=user_organization, deleted=False
+                RunTest,
+                run_test_workspace_filter(request),
+                id=run_test_id,
+                organization=user_organization,
+                deleted=False,
             )
 
             # Get the eval config and verify it belongs to the run test
@@ -6193,6 +6210,8 @@ class UpdateEvalConfigView(APIView):
                 status=status.HTTP_200_OK,
             )
 
+        except Http404:
+            return self._gm.not_found("Run test or evaluation config not found")
         except Exception as e:
             logger.exception(f"Error in updating the evaluation config: {str(e)}")
             traceback.print_exc()
