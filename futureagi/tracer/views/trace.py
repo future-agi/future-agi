@@ -9432,18 +9432,20 @@ with using_attributes(
 def _resolve_recorded_experiment_trace(request, trace_id):
     if not trace_id:
         return None
-    org = getattr(request, "organization", None) or getattr(
-        getattr(request, "user", None), "organization", None
-    )
-    if org is None:
+    try:
+        org = _get_request_organization(request)
+    except ValueError:
         return None
-    workspace = getattr(request, "workspace", None)
     from model_hub.services.experiment_run_traces import (
         resolve_recorded_trace_detail,
     )
+    from tracer.utils.request_authority import project_workspace_scope_q
 
+    dataset_scope_q = project_workspace_scope_q(
+        request, project_prefix="run__dataset_version__dataset__"
+    )
     return resolve_recorded_trace_detail(
         trace_id=str(trace_id),
         organization_id=org.id,
-        workspace_id=getattr(workspace, "id", None),
+        dataset_scope_q=dataset_scope_q,
     )

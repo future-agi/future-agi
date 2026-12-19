@@ -311,8 +311,10 @@ def record_attempt(
     For a completed output, every pinned evaluator must have an explicit
     assessed/not_assessed/error/etc reference before sealing. This prevents
     late evaluation from silently overwriting an immutable terminal receipt.
-    Trace IDs are actual provider/worker evidence, never invented here; P07
-    independently checks project authorization and the root's run-id stamp.
+    When OTEL is enabled, trace IDs are actual provider/worker evidence and are
+    never invented here; P07 independently checks project authorization and the
+    root's run-id stamp. When OTEL is disabled, deterministic recorded_trace
+    fallback IDs and payloads may be persisted on prompt items.
     """
     dataset, run, binding = _bound_run(dataset, run_id)
     link = _example(binding, run, snapshot_row_id, trial_number)
@@ -361,18 +363,15 @@ def record_attempt(
         from model_hub.services.stored_graph_evaluations import carried_graph_evidence
 
         graph_evidence = carried_graph_evidence(item, graph_outputs)
-    from django.conf import settings
-
     from model_hub.services.experiment_run_traces import (
         deterministic_recorded_trace_ids,
+        is_otel_enabled,
         record_item_recorded_trace,
     )
 
-    otel_enabled = bool(getattr(settings, "OTEL_ENABLED", False))
-    should_record_fallback = (
-        bool(trace_id)
-        or isinstance(recorded_trace, dict)
-        or (prompt_evidence is not None and not otel_enabled)
+    otel_enabled = is_otel_enabled()
+    should_record_fallback = isinstance(recorded_trace, dict) or (
+        not otel_enabled and (prompt_evidence is not None or bool(trace_id))
     )
     effective_trace_id = trace_id
     effective_root_span_id = root_span_id
@@ -409,6 +408,7 @@ def record_attempt(
                 recorded_trace if isinstance(recorded_trace, dict) else None
             ),
             model=prompt_model,
+            lock=False,
         )
     return recorded_item
 

@@ -25,6 +25,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
+from django.db import transaction
 from django.db.models import Q
 
 from model_hub.models.experiments import ExperimentRun, ExperimentRunItem
@@ -48,6 +49,26 @@ _OTEL_TRACE_ID = re.compile(r"[0-9a-fA-F]{32}")
 RECORDED_TRACE_METADATA_KEY = "recorded_trace"
 _RECORDED_TRACE_NAMESPACE = uuid.UUID("7f3b5e1d-9c4a-4b82-9e6a-2b1c4d8e0f31")
 DEFAULT_RECORDED_SPAN_NAME = "native.prompt.trial"
+
+
+def is_otel_enabled() -> bool:
+    """Return whether OpenTelemetry tracing is currently enabled.
+
+    Respects an explicit Django ``settings.OTEL_ENABLED`` setting/override
+    first, then falls back to ``tfc.telemetry.config.OTEL_ENABLED``.
+    """
+    from django.conf import settings
+
+    sentinel = object()
+    configured = getattr(settings, "OTEL_ENABLED", sentinel)
+    if configured is not sentinel:
+        return bool(configured)
+    try:
+        from tfc.telemetry import config as telemetry_config
+
+        return bool(getattr(telemetry_config, "OTEL_ENABLED", False))
+    except ImportError:
+        return False
 
 
 def deterministic_recorded_trace_ids(
@@ -124,84 +145,105 @@ def record_item_recorded_trace(
     model: str | None = None,
     project_id: str | None = None,
     root_span_name: str = DEFAULT_RECORDED_SPAN_NAME,
+    lock: bool = True,
 ) -> dict[str, Any]:
-    """Persist metadata['recorded_trace'] (and deterministic trace/span IDs if absent)."""
-    det_tid, det_sid = deterministic_recorded_trace_ids(
-        item.run_id, item.example_id, item.trial_number
-    )
-    raw_tid = (
-        (recorded_trace or {}).get("trace_id")
-        if isinstance(recorded_trace, dict)
-        else None
-    ) or item.trace_id
-    canonical_tid = store_trace_id(raw_tid) if raw_tid else det_tid
-    raw_sid = (
-        (recorded_trace or {}).get("root_span_id")
-        if isinstance(recorded_trace, dict)
-        else None
-    ) or item.root_span_id
-    span_id = str(raw_sid).strip() if raw_sid else det_sid
+    """Persist metadata['recorded_trace'] (and deterministic trace/span IDs if absent).
 
-    payload = build_recorded_trace_payload(
-        trace_id=canonical_tid,
-        root_span_id=span_id,
-        run_id=item.run_id,
-        example_id=item.example_id,
-        trial_number=item.trial_number,
-        root_span_name=(
-            (recorded_trace or {}).get("root_span_name")
-            if isinstance(recorded_trace, dict)
-            else None
-        )
-        or root_span_name,
-        start_time=(
-            (recorded_trace or {}).get("start_time")
-            if isinstance(recorded_trace, dict)
-            else None
-        )
-        or _iso(getattr(item, "created_at", None)),
-        end_time=(
-            (recorded_trace or {}).get("end_time")
-            if isinstance(recorded_trace, dict)
-            else None
-        )
-        or _iso(getattr(item, "updated_at", None)),
-        latency_ms=item.latency_ms,
-        model=model
-        or (
-            (recorded_trace or {}).get("model")
-            if isinstance(recorded_trace, dict)
-            else None
-        ),
-        input_payload=item.input,
-        output_payload=item.output,
-        error_payload=item.error,
-        status=str(item.status),
-        project_id=project_id
-        or (
-            (recorded_trace or {}).get("project_id")
-            if isinstance(recorded_trace, dict)
-            else None
-        ),
-        attributes=(
-            (recorded_trace or {}).get("attributes")
-            if isinstance(recorded_trace, dict)
-            else None
-        ),
-    )
+    When ``lock=True`` (default), the read-modify-write runs inside an atomic
+    transaction under ``select_for_update()`` so concurrent metadata updates
+    cannot clobber each other. Pass ``lock=False`` only when the caller
+    already holds the row lock inside an active transaction.
+    """
 
-    meta = dict(item.metadata or {})
-    meta[RECORDED_TRACE_METADATA_KEY] = payload
-    update_fields = ["metadata"]
-    item.metadata = meta
-    if item.trace_id != canonical_tid:
-        item.trace_id = canonical_tid
-        update_fields.append("trace_id")
-    if item.root_span_id != span_id:
-        item.root_span_id = span_id
-        update_fields.append("root_span_id")
-    item.save(update_fields=update_fields)
-    return payload
+    def _apply(target: ExperimentRunItem) -> dict[str, Any]:
+        det_tid, det_sid = deterministic_recorded_trace_ids(
+            target.run_id, target.example_id, target.trial_number
+        )
+        raw_tid = (
+            (recorded_trace or {}).get("trace_id")
+            if isinstance(recorded_trace, dict)
+            else None
+        ) or target.trace_id
+        canonical_tid = store_trace_id(raw_tid) if raw_tid else det_tid
+        raw_sid = (
+            (recorded_trace or {}).get("root_span_id")
+            if isinstance(recorded_trace, dict)
+            else None
+        ) or target.root_span_id
+        span_id = str(raw_sid).strip() if raw_sid else det_sid
+
+        payload = build_recorded_trace_payload(
+            trace_id=canonical_tid,
+            root_span_id=span_id,
+            run_id=target.run_id,
+            example_id=target.example_id,
+            trial_number=target.trial_number,
+            root_span_name=(
+                (recorded_trace or {}).get("root_span_name")
+                if isinstance(recorded_trace, dict)
+                else None
+            )
+            or root_span_name,
+            start_time=(
+                (recorded_trace or {}).get("start_time")
+                if isinstance(recorded_trace, dict)
+                else None
+            )
+            or _iso(getattr(target, "created_at", None)),
+            end_time=(
+                (recorded_trace or {}).get("end_time")
+                if isinstance(recorded_trace, dict)
+                else None
+            )
+            or _iso(getattr(target, "updated_at", None)),
+            latency_ms=target.latency_ms,
+            model=model
+            or (
+                (recorded_trace or {}).get("model")
+                if isinstance(recorded_trace, dict)
+                else None
+            ),
+            input_payload=target.input,
+            output_payload=target.output,
+            error_payload=target.error,
+            status=str(target.status),
+            project_id=project_id
+            or (
+                (recorded_trace or {}).get("project_id")
+                if isinstance(recorded_trace, dict)
+                else None
+            ),
+            attributes=(
+                (recorded_trace or {}).get("attributes")
+                if isinstance(recorded_trace, dict)
+                else None
+            ),
+        )
+
+        meta = dict(target.metadata or {})
+        meta[RECORDED_TRACE_METADATA_KEY] = payload
+        update_fields = ["metadata"]
+        target.metadata = meta
+        if target.trace_id != canonical_tid:
+            target.trace_id = canonical_tid
+            update_fields.append("trace_id")
+        if target.root_span_id != span_id:
+            target.root_span_id = span_id
+            update_fields.append("root_span_id")
+        target.save(update_fields=update_fields)
+        if target is not item:
+            item.metadata = target.metadata
+            item.trace_id = target.trace_id
+            item.root_span_id = target.root_span_id
+        return payload
+
+    if not lock:
+        return _apply(item)
+    with transaction.atomic():
+        locked = ExperimentRunItem.no_workspace_objects.select_for_update().get(
+            pk=item.pk
+        )
+        return _apply(locked)
 
 
 def _recorded_trace_for_item(
@@ -228,8 +270,15 @@ def resolve_recorded_trace_detail(
     trace_id: str,
     organization_id: Any,
     workspace_id: Any = None,
+    workspace_is_default: bool = False,
+    dataset_scope_q: Q | None = None,
+    allow_org_wide: bool = False,
 ) -> dict[str, Any] | None:
-    """Resolve a TraceDetail-shaped payload from ExperimentRunItem.metadata['recorded_trace']."""
+    """Resolve a TraceDetail-shaped payload from ExperimentRunItem.metadata['recorded_trace'].
+
+    Fails closed when no caller workspace scope is provided (unless
+    ``allow_org_wide=True`` is explicitly set by an authorized caller).
+    """
     if not trace_id or organization_id is None:
         return None
     canonical_tid = store_trace_id(trace_id)
@@ -246,15 +295,21 @@ def resolve_recorded_trace_detail(
         .filter(
             deleted=False,
             run__deleted=False,
+            run__dataset_version__deleted=False,
+            run__dataset_version__dataset__deleted=False,
             run__dataset_version__dataset__organization_id=organization_id,
         )
         .filter(Q(trace_id__in=candidates))
     )
-    if workspace_id is not None:
-        qs = qs.filter(
-            Q(run__dataset_version__dataset__workspace_id=workspace_id)
-            | Q(run__dataset_version__dataset__workspace_id__isnull=True)
-        )
+    if dataset_scope_q is not None:
+        qs = qs.filter(dataset_scope_q)
+    elif workspace_id is not None:
+        ws_filter = Q(run__dataset_version__dataset__workspace_id=workspace_id)
+        if workspace_is_default:
+            ws_filter |= Q(run__dataset_version__dataset__workspace_id__isnull=True)
+        qs = qs.filter(ws_filter)
+    elif not allow_org_wide:
+        return None
 
     item = qs.order_by("-updated_at", "-created_at").first()
     if item is None:
@@ -458,9 +513,13 @@ def list_run_traces(
         for item, (trace_id, _) in zip(page, wanted, strict=True)
     )
     if wanted:
+        from tracer.services.clickhouse.v2.trace_detail_reads import (
+            TraceDetailReadUnavailable,
+        )
+
         try:
             stored = reader(wanted)
-        except Exception:  # noqa: BLE001
+        except TraceDetailReadUnavailable:
             if read_traces is None and has_recorded_fallback:
                 stored = {}
             else:
@@ -499,6 +558,7 @@ def list_run_traces(
                             else str(item.example_id)
                         ),
                         "trace_trial": recorded.get("trial_number", item.trial_number),
+                        "source": RECORDED_TRACE_METADATA_KEY,
                     }
                 )
                 continue
