@@ -16596,6 +16596,58 @@ export interface DatasetRunsResponseApi {
   result: DatasetRunsResultApi;
 }
 
+export type DatasetPreviewPromoteRequestApiColumnMapping = {
+  [key: string]: string;
+};
+
+export interface DatasetPreviewPromoteRequestApi {
+  /** @maxLength 255 */
+  name?: string;
+  eval_template_id?: string;
+  custom_eval_config_id?: string;
+  dataset_version_id?: string;
+  column_mapping?: DatasetPreviewPromoteRequestApiColumnMapping;
+  /** @maxItems 500 */
+  row_ids?: string[];
+  run_id?: string;
+}
+
+export interface DatasetPreviewPromoteProgressApi {
+  /** @minLength 1 */
+  status: string;
+  total_rows: number;
+  scored_rows: number;
+  failed_rows: number;
+  pending_rows: number;
+  percent_complete: number;
+}
+
+export interface DatasetPreviewPromoteResultApi {
+  id: string;
+  run_id: string;
+  ordinal: number;
+  /** @minLength 1 */
+  label: string;
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  status: string;
+  dataset_id: string;
+  dataset_version_id: string;
+  evaluator_metric_id: string;
+  evaluator_version_id: string;
+  metric_key: string;
+  /** @minLength 1 */
+  app_url: string;
+  persisted_score: number;
+  progress: DatasetPreviewPromoteProgressApi;
+}
+
+export interface DatasetPreviewPromoteResponseApi {
+  status: boolean;
+  result: DatasetPreviewPromoteResultApi;
+}
+
 export interface ExperimentTrendRunApi {
   run_id: string;
   /** @minLength 1 */
