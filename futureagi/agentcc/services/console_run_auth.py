@@ -17,7 +17,10 @@ from django.db import transaction
 from django.http import HttpRequest
 from rest_framework.request import Request
 
-from accounts.services.service_grants import issue_person_grant
+try:
+    from accounts.services.service_grants import issue_person_grant
+except ImportError:
+    from agentcc._compat.external import issue_person_grant
 from agentcc._compat.external import DelegationUnavailable
 from agentcc.services.console_models import (
     ConsoleModelsUnavailable,

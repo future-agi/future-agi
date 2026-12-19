@@ -9,12 +9,9 @@ Registered in accounts/apps.py ready().
 """
 
 from collections.abc import Iterable
-from threading import local as _thread_local
 from typing import Any
 
 import structlog
-from django.core.exceptions import ObjectDoesNotExist
-from django.db import connection as _db_connection
 from django.db.models import Model, Q
 from django.db.models.signals import post_delete, post_save, pre_delete, pre_save
 from django.dispatch import receiver
@@ -22,62 +19,6 @@ from django.dispatch import receiver
 from tfc.utils.audit import get_current_actor, is_audit_muted, log_audit
 
 logger = structlog.get_logger(__name__)
-
-_deleting = _thread_local()
-
-
-def _organizations_being_deleted():
-    """Organization id -> the database transaction deleting it, for this thread."""
-    if not hasattr(_deleting, "ids"):
-        _deleting.ids = {}
-    return _deleting.ids
-
-
-def _transaction_id():
-    if _db_connection.vendor != "postgresql":
-        return None
-    with _db_connection.cursor() as cursor:
-        cursor.execute("SELECT txid_current()")
-        return cursor.fetchone()[0]
-
-
-def _organization_being_deleted(organization_id) -> bool:
-    deleting = _organizations_being_deleted()
-    if organization_id not in deleting:
-        return False
-    if deleting[organization_id] == _transaction_id():
-        return True
-    deleting.pop(organization_id, None)
-    return False
-
-
-def _workspace_org_being_deleted(membership) -> bool:
-    if not _organizations_being_deleted():
-        return False
-    try:
-        organization_id = membership.workspace.organization_id
-    except (ObjectDoesNotExist, AttributeError):
-        return True
-    return _organization_being_deleted(organization_id)
-
-
-@receiver(pre_delete, sender="accounts.Organization")
-def organization_pre_delete(sender, instance, **kwargs):
-    _organizations_being_deleted()[instance.pk] = _transaction_id()
-
-
-@receiver(post_delete, sender="accounts.Organization")
-def organization_post_delete(sender, instance, **kwargs):
-    _organizations_being_deleted().pop(instance.pk, None)
-
-
-@receiver(pre_delete, sender="accounts.WorkspaceMembership")
-def revoke_deleted_workspace_grants(sender, instance, using, **kwargs):
-    from accounts.services.service_grants import revoke_person_grants
-
-    revoke_person_grants(
-        instance.user_id, workspace_id=instance.workspace_id, using=using
-    )
 
 
 @receiver(pre_delete, sender="accounts.User")
@@ -154,9 +95,7 @@ def org_membership_post_delete(sender, instance, **kwargs):
         logger.exception("Error clearing Redis cache in org_membership_post_delete")
 
     # 2. Audit log
-    if not is_audit_muted() and not _organization_being_deleted(
-        instance.organization_id
-    ):
+    if not is_audit_muted():
         try:
             actor = get_current_actor()
             if actor is not None and getattr(actor, "pk", None) == instance.user_id:
@@ -183,7 +122,7 @@ def ws_membership_post_delete(sender, instance, **kwargs):
     Redis cache clearing is handled by the org membership signal
     (since ws memberships CASCADE from org memberships).
     """
-    if not is_audit_muted() and not _workspace_org_being_deleted(instance):
+    if not is_audit_muted():
         try:
             actor = get_current_actor()
             if actor is not None and getattr(actor, "pk", None) == instance.user_id:

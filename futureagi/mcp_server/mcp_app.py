@@ -119,8 +119,6 @@ def _authenticate_and_set_context(
     Raises ``APIKeyExpired`` for an expired key so the caller can answer with
     the same distinct error the REST API gives instead of "Invalid credentials".
     """
-    from accounts.api_key_policy import reject_if_retired
-    from accounts.key_scopes import refuse_scoped_key_request
     from accounts.models.user import OrgApiKey
     from accounts.models.workspace import Workspace
     from accounts.services.api_key_user import api_key_user
@@ -143,7 +141,6 @@ def _authenticate_and_set_context(
     if org_api_key.is_expired:
         logger.warning("mcp_auth_key_expired", api_key_prefix=api_key[:8])
         raise APIKeyExpired
-    reject_if_retired(org_api_key)
     if not org_api_key.enabled:
         logger.warning("mcp_auth_failed", api_key_prefix=api_key[:8])
         return None
@@ -198,9 +195,6 @@ def _authenticate_and_set_context(
             org=str(organization),
         )
         return None
-
-    # Narrow-scope keys (e.g. observe:read, evaluations:run) cannot access MCP tools.
-    refuse_scoped_key_request(None, org_api_key)
 
     # Only a workspace-bound key is fixed to its stored workspace. The system
     # key uses its stored workspace when no header is sent and that workspace
@@ -1105,11 +1099,7 @@ async def _mcp_streamable_with_auth(scope, receive, send):
 
     Supports: Bearer token (OAuth) or X-Api-Key + X-Secret-Key headers.
     """
-    from rest_framework.exceptions import PermissionDenied
     from starlette.responses import Response as StarletteResponse
-
-    from accounts.api_key_policy import APIKeyRetired
-    from accounts.key_scopes import REFUSED_CODE
 
     method = scope.get("method", "GET")
 
@@ -1182,39 +1172,6 @@ async def _mcp_streamable_with_auth(scope, receive, send):
                 content='{"error":"access_denied","error_description":"Access denied to this workspace"}',
                 status_code=403,
                 headers={"Content-Type": "application/json"},
-            )
-            await response(scope, receive, send)
-            return
-        except PermissionDenied as exc:
-            logger.warning("mcp_auth_scope_refused", api_key_prefix=api_key[:8])
-            response = StarletteResponse(
-                content=json.dumps(
-                    {
-                        "error": "access_denied",
-                        "error_description": str(exc.detail),
-                        "code": str(getattr(exc.detail, "code", None) or REFUSED_CODE),
-                    }
-                ),
-                status_code=403,
-                headers={"Content-Type": "application/json"},
-            )
-            await response(scope, receive, send)
-            return
-        except APIKeyRetired as exc:
-            logger.warning("mcp_auth_key_retired", api_key_prefix=api_key[:8])
-            response = StarletteResponse(
-                content=json.dumps(
-                    {
-                        "error": "invalid_token",
-                        "error_description": str(exc.detail),
-                        "code": exc.default_code,
-                    }
-                ),
-                status_code=401,
-                headers={
-                    "Content-Type": "application/json",
-                    "WWW-Authenticate": www_auth,
-                },
             )
             await response(scope, receive, send)
             return

@@ -21,10 +21,6 @@ playback grants are bound to that session and die with it.
 from dataclasses import dataclass
 from uuid import UUID
 
-from rest_framework.exceptions import PermissionDenied
-
-from accounts.api_key_policy import is_retired_key
-from accounts.key_scopes import refuse_scoped_key_request
 from accounts.models import OrgApiKey
 from accounts.models.workspace import Workspace
 from accounts.services.org_api_key_secret import get_org_api_key_for_secret
@@ -118,17 +114,8 @@ def identity(request):
         )
     except OrgApiKey.DoesNotExist:
         raise AttachmentError("unauthenticated", 401) from None
-    if (
-        not key.enabled
-        or key.is_expired
-        or is_retired_key(key)
-        or key.organization_id is None
-    ):
+    if not key.enabled or key.is_expired or key.organization_id is None:
         raise AttachmentError("unauthenticated", 401)
-    try:
-        refuse_scoped_key_request(None, key)
-    except PermissionDenied:
-        raise AttachmentError("credential_scope_unsupported", 403) from None
     return Principal(
         kind="api_key", id=key.pk, organization_id=key.organization_id, api_key=key
     )
