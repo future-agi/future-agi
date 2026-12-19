@@ -68,8 +68,8 @@ test('INSIGHTSHUB-E2E-019: ask a question in the hub, see the run say its answer
       'send 3 traces to a new Observe project',
       'save the org TypeSafe key through the endpoint AI Providers uses',
       'open the project\'s Ask tab in the Insights hub and choose Ask about recent traces',
-      'press Enter on the dimmed Ask Jev button with no question written',
-      'type a yes/no question, hover Ask Jev and click it',
+      'press Enter on the dimmed Ask button with no question written',
+      'type a yes/no question, hover Ask and click it',
       'wait on the run page for the run to finish',
       'click Keep answering new traces, then Start',
     ],
@@ -81,7 +81,7 @@ test('INSIGHTSHUB-E2E-019: ask a question in the hub, see the run say its answer
     ],
     browserChecks: [
       'the Ask tab opens inside the hub\'s tab row',
-      'with no question the Ask Jev button is aria-disabled but not disabled, and Enter on it toasts "Write a question first" and moves focus to Question 1',
+      'with no question the Ask button is aria-disabled but not disabled, and Enter on it toasts "Write a question first" and moves focus to Question 1',
       'with a question the Ask tooltip says it is saved as a reusable Jev evaluator, and the Observe caption under the button is absent',
       'the run opens at /dashboard/insights/:id/ask?run=<task id>, headed by the question',
       'one success toast names the question and says 3 traces were answered, and the status line agrees',
@@ -128,7 +128,8 @@ test('INSIGHTSHUB-E2E-019: ask a question in the hub, see the run say its answer
   await test.step('seed: the org TypeSafe key', () => ensureTypesafeKey(actor));
 
   const actions = page.getByTestId('ask-actions');
-  const askJev = actions.getByRole('button', { name: `Ask Jev about ${TRACES} traces`, exact: true });
+  // In the hub the button reads "Ask"; the rows it reads are its tooltip's.
+  const ask = actions.getByRole('button', { name: 'Ask', exact: true });
   const question1 = page.getByRole('textbox', { name: 'Question 1' });
 
   await test.step('UI: the hub\'s Ask tab opens a new traces question', async () => {
@@ -140,17 +141,17 @@ test('INSIGHTSHUB-E2E-019: ask a question in the hub, see the run say its answer
     await ui(question1).toBeVisible();
   });
 
-  await test.step('UI + API: with no question, Enter on the dimmed Ask Jev says what is missing', async () => {
+  await test.step('UI + API: with no question, Enter on the dimmed Ask says what is missing', async () => {
     const starts: string[] = [];
     const onRequest = (r: { url(): string; method(): string }) => {
       if (new URL(r.url()).pathname === START && r.method() === 'POST') starts.push(r.url());
     };
     page.on('request', onRequest);
     // Dimmed, not disabled: it stays in the tab order and can be pressed.
-    await ui(askJev).toHaveAttribute('aria-disabled', 'true');
-    await expect.poll(() => askJev.evaluate(button => (button as HTMLButtonElement).disabled),
+    await ui(ask).toHaveAttribute('aria-disabled', 'true');
+    await expect.poll(() => ask.evaluate(button => (button as HTMLButtonElement).disabled),
       { timeout: UI_READY }).toBe(false);
-    await askJev.focus();
+    await ask.focus();
     await page.keyboard.press('Enter');
     await ui(page.getByText(WRITE_A_QUESTION, { exact: true })).toBeVisible();
     await ui(question1).toBeFocused();
@@ -159,19 +160,22 @@ test('INSIGHTSHUB-E2E-019: ask a question in the hub, see the run say its answer
     await testInfo.attach('no-question', { body: await page.screenshot(), contentType: 'image/png' });
   });
 
-  await test.step('UI: with a question, Ask Jev is live and its tooltip says what it saves', async () => {
+  await test.step('UI: with a question, Ask is live and its tooltip says what it reads and saves', async () => {
     await question1.fill(question);
-    await ui(askJev).not.toHaveAttribute('aria-disabled', 'true');
-    await ui(askJev).toBeEnabled();
-    await askJev.hover();
-    await ui(page.getByRole('tooltip').filter({ hasText: TOOLTIP_LINE })).toBeVisible();
+    await ui(ask).not.toHaveAttribute('aria-disabled', 'true');
+    await ui(ask).toBeEnabled();
+    await ask.hover();
+    const tip = page.getByRole('tooltip').filter({ hasText: TOOLTIP_LINE });
+    await ui(tip).toBeVisible();
+    // What the Observe button names, the hub's tooltip says first.
+    await ui(tip).toContainText(`Reads ${TRACES} traces`);
     await expect(actions.getByText(OBSERVE_CAPTION)).toHaveCount(0);
   });
 
-  const run = await test.step('UI + API: Ask Jev starts the run and opens it in the hub', async () => {
+  const run = await test.step('UI + API: Ask starts the run and opens it in the hub', async () => {
     const started = page.waitForResponse(r => new URL(r.url()).pathname === START
       && r.request().method() === 'POST', { timeout: UI_READY });
-    await askJev.click();
+    await ask.click();
     const response = await started;
     const sent = response.request().postDataJSON() as { config_ids: string[] };
     const body = await response.json() as { result: { task_id: string } };

@@ -71,9 +71,10 @@ func quotaUnavailable(dimension string) CheckResult {
 
 // Metering enforces pre-check quota limits before ingestion.
 type Metering struct {
-	rdb *redis.Client
-	pg  *pgxpool.Pool
-	log *slog.Logger
+	rdb                *redis.Client
+	pg                 *pgxpool.Pool
+	log                *slog.Logger
+	allowanceOverrides map[string]int64
 }
 
 // NewMetering creates a metering instance. Returns nil if rdb is nil.
@@ -90,7 +91,7 @@ func NewMetering(rdb *redis.Client, pgRead *pgxpool.Pool, log *slog.Logger) *Met
 		log.Warn("metering lua script load failed, the first quota check loads it", "err", err)
 	}
 
-	return &Metering{rdb: rdb, pg: pgRead, log: log}
+	return &Metering{rdb: rdb, pg: pgRead, log: log, allowanceOverrides: loadEnvAllowanceOverrides()}
 }
 
 // CheckUsage checks if an org can perform a billable action. A nil Metering
@@ -116,9 +117,8 @@ func (m *Metering) CheckUsage(ctx context.Context, orgID, eventType string, amou
 	}
 
 	if hardCapPlans[plan] {
-		allowance, hasAllowance := freeTierAllowances[dimension]
-		// Honor explicit Cloud EE per-org quota override (including strict 0)
-		// and non-expiring lifetime counter when present (OME-1595).
+		// Honor explicit per-org quota overrides (including strict 0), canonical
+		// PlanEntitlement limits, and non-expiring lifetime counters when present.
 		qMetaCtx, qMetaCancel := context.WithTimeout(ctx, redisRequestTimeout)
 		metaPipe := m.rdb.Pipeline()
 		quotaOverrideCmd := metaPipe.Get(qMetaCtx, fmt.Sprintf("quota:%s:%s", orgID, dimension))
@@ -129,23 +129,17 @@ func (m *Metering) CheckUsage(ctx context.Context, orgID, eventType string, amou
 			m.log.Warn("quota metadata read failed, refusing", "err", metaErr, "org", orgID)
 			return quotaUnavailable(dimension)
 		}
-		if overrideRaw, oErr := quotaOverrideCmd.Result(); oErr == nil && overrideRaw != "" {
-			var parsed int64
-			if _, scanErr := fmt.Sscanf(overrideRaw, "%d", &parsed); scanErr == nil {
-				allowance = parsed
-				hasAllowance = true
-			}
+		overrideRaw, oErr := quotaOverrideCmd.Result()
+		allowance, hasAllowance, allowErr := m.resolveHardCapAllowance(
+			ctx, orgID, plan, dimension, overrideRaw, oErr == nil && overrideRaw != "",
+		)
+		if allowErr != nil {
+			m.log.Warn("allowance lookup failed, refusing", "err", allowErr, "org", orgID, "dimension", dimension)
+			return quotaUnavailable(dimension)
 		}
 		if hasAllowance && allowance >= 0 {
 			now := time.Now().UTC()
-			var usageKey string
-			if lifetimeExistsCmd.Val() > 0 {
-				usageKey = LifetimeUsageKey(orgID, dimension)
-			} else if dimension == "observe_ingest_gb" {
-				usageKey = ObserveIngestKey(orgID, now)
-			} else {
-				usageKey = fmt.Sprintf("usage:%s:%s:%s", orgID, dimension, now.Format("2006-01"))
-			}
+			usageKey := ResolveUsageKey(orgID, dimension, now, lifetimeExistsCmd.Val() > 0)
 
 			quotaCtx, cancel := context.WithTimeout(ctx, redisRequestTimeout)
 			result, err := checkQuota.Run(quotaCtx, m.rdb, []string{usageKey},
@@ -319,11 +313,30 @@ func ObserveIngestKey(orgID string, at time.Time) string {
 	return fmt.Sprintf("obsbytes:%s:%s", orgID, at.UTC().Format("2006-01"))
 }
 
+// MonthlyUsageKey returns the UTC monthly Redis counter key shared with Python
+// metering and the Go gateway.
+func MonthlyUsageKey(orgID, dimension string, at time.Time) string {
+	return fmt.Sprintf("usage:%s:%s:%s", orgID, dimension, at.UTC().Format("2006-01"))
+}
+
 // LifetimeUsageKey returns the non-expiring Developer lifetime counter key
 // written by Cloud EE so UTC month rollover does not restore exhausted signup
 // allowances (OME-1595).
 func LifetimeUsageKey(orgID, dimension string) string {
 	return fmt.Sprintf("usage:%s:%s:lifetime", orgID, dimension)
+}
+
+// ResolveUsageKey picks the single authoritative Redis counter key for a quota
+// check: the lifetime key when present, otherwise ObserveIngestKey for
+// observe_ingest_gb or MonthlyUsageKey for all other dimensions.
+func ResolveUsageKey(orgID, dimension string, at time.Time, hasLifetime bool) string {
+	if hasLifetime {
+		return LifetimeUsageKey(orgID, dimension)
+	}
+	if dimension == "observe_ingest_gb" {
+		return ObserveIngestKey(orgID, at)
+	}
+	return MonthlyUsageKey(orgID, dimension, at)
 }
 
 // getCachedPlan returns the org's billing plan from the Redis cache, reading

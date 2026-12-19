@@ -22,7 +22,6 @@ from tfc.deployment_telemetry.collectors import collect_counts
 from tfc.deployment_telemetry.config import (
     REGISTRATION_CLAIM_TIMEOUT_SECONDS,
     get_telemetry_interval_hours,
-    get_telemetry_jitter_seconds,
     get_telemetry_url,
     is_self_hosted_deployment,
     telemetry_is_disabled,
@@ -34,7 +33,7 @@ from tfc.deployment_telemetry.payloads import (
     build_minimal_registration_payload,
 )
 from tfc.deployment_telemetry.state import get_or_create_telemetry_state
-from tfc.deployment_telemetry.transport import TelemetryClient
+from tfc.deployment_telemetry.transport import TelemetryClient, is_final_rejection
 
 logger = structlog.get_logger(__name__)
 
@@ -389,12 +388,21 @@ def _flush_buffer() -> tuple[int, bool]:
         _record_heartbeat_attempt(payload_instance_id)
         response = client.post("/telemetry/heartbeat/", payload)
         if not response.ok:
-            if response.status_code == 401:
+            if response.status_code in (401, 403):
                 logger.warning(
                     "deployment_telemetry_heartbeat_unauthorized",
                     instance_id=str(owner_instance_id),
                     status_code=response.status_code,
                 )
+                return sent_count, False
+            if is_final_rejection(response.status_code):
+                logger.warning(
+                    "deployment_telemetry_heartbeat_rejected",
+                    status_code=response.status_code,
+                    window_start=payload.get("window_start"),
+                )
+                delete_window(path)
+                continue
             return sent_count, False
 
         _record_heartbeat_success(payload)
@@ -507,7 +515,7 @@ def maybe_trigger_fallback_heartbeat(now: datetime | None = None) -> bool:
     still register on signup and flush events in-process, but never run
     ``send_deployment_telemetry_heartbeat``. This fallback checks whether a
     registered install is overdue for its current UTC window and, if so, claims
-    the attempt in the database and runs ``run_telemetry_cycle`` on a daemon
+    at most one attempt for that window in the database and runs ``run_telemetry_cycle`` on a daemon
     thread. Respects all telemetry opt-out flags and never races a healthy
     Temporal schedule.
     """
@@ -530,6 +538,8 @@ def maybe_trigger_fallback_heartbeat(now: datetime | None = None) -> bool:
         _fallback_heartbeat_state.last_check_monotonic = mono_now
 
     try:
+        from tfc.deployment_telemetry.config import get_telemetry_jitter_seconds
+
         state = DeploymentTelemetryState.objects.values(
             "instance_id",
             "registered_at",
@@ -556,9 +566,9 @@ def maybe_trigger_fallback_heartbeat(now: datetime | None = None) -> bool:
             return False
 
         retry_cutoff = current - timedelta(seconds=FALLBACK_HEARTBEAT_RETRY_SECONDS)
-        if (
-            state["last_heartbeat_attempt_at"] is not None
-            and state["last_heartbeat_attempt_at"] > retry_cutoff
+        if state["last_heartbeat_attempt_at"] is not None and (
+            state["last_heartbeat_attempt_at"] >= window_end
+            or state["last_heartbeat_attempt_at"] > retry_cutoff
         ):
             return False
 
@@ -574,8 +584,15 @@ def maybe_trigger_fallback_heartbeat(now: datetime | None = None) -> bool:
                 instance_id=state["instance_id"],
             )
             .filter(
+                Q(last_heartbeat_window_end__isnull=True)
+                | Q(last_heartbeat_window_end__lt=window_end)
+            )
+            .filter(
                 Q(last_heartbeat_attempt_at__isnull=True)
-                | Q(last_heartbeat_attempt_at__lte=retry_cutoff)
+                | (
+                    Q(last_heartbeat_attempt_at__lt=window_end)
+                    & Q(last_heartbeat_attempt_at__lte=retry_cutoff)
+                )
             )
             .update(
                 last_heartbeat_attempt_at=current,

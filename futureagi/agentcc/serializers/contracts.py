@@ -162,6 +162,14 @@ class GatewayStatusSerializer(serializers.Serializer):
     triggers_enabled = serializers.BooleanField(required=False)
 
 
+class GatewayConfigLoggingSerializer(serializers.Serializer):
+    request_logging = serializers.BooleanField()
+    storage_mode = serializers.CharField()
+    level = serializers.CharField(required=False, allow_blank=True)
+    include_bodies = serializers.BooleanField(required=False)
+    content_mode = serializers.CharField(required=False, allow_blank=True)
+
+
 class GatewayConfigResultSerializer(serializers.Serializer):
     id = serializers.UUIDField(required=False)
     organization = serializers.UUIDField(required=False)
@@ -189,6 +197,7 @@ class GatewayConfigResultSerializer(serializers.Serializer):
     created_at = serializers.DateTimeField(required=False)
     updated_at = serializers.DateTimeField(required=False)
     providers = serializers.DictField(child=GatewayConfigProviderSerializer())
+    logging = GatewayConfigLoggingSerializer(required=False)
     gateway = GatewayStatusSerializer()
 
 
@@ -507,6 +516,9 @@ class GatewayPlaygroundTestRequestSerializer(serializers.Serializer):
     prompt = serializers.CharField(trim_whitespace=False)
     model = serializers.CharField(required=False, allow_blank=True)
     system_prompt = serializers.CharField(required=False, allow_blank=True)
+    temperature = serializers.FloatField(required=False, min_value=0.0, max_value=2.0)
+    max_tokens = serializers.IntegerField(required=False, min_value=1)
+    top_p = serializers.FloatField(required=False, min_value=0.0, max_value=1.0)
     tools = serializers.ListField(
         child=serializers.DictField(child=JsonValueField()),
         required=False,

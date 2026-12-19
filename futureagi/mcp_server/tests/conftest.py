@@ -1,9 +1,12 @@
+import datetime
+
 import pytest
 from django.core.cache import cache
 
 from mcp_server.models.connection import MCPConnection
 from mcp_server.models.session import MCPSession
 from mcp_server.models.tool_config import MCPToolGroupConfig
+from mcp_server.rate_limiter import _day_key
 from tfc.middleware.workspace_context import (
     clear_workspace_context,
     set_workspace_context,
@@ -23,7 +26,7 @@ def _fresh_cache():
 def seed_call_counts(organization):
     def seed(count):
         minute_key = f"mcp_rl:min:{organization.id}"
-        day_key = f"mcp_rl:day:{organization.id}"
+        day_key = _day_key(str(organization.id), datetime.datetime.now(datetime.UTC))
         cache.delete(minute_key)
         cache.set(day_key, count, timeout=None)
         return minute_key, day_key

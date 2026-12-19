@@ -33,6 +33,17 @@ SIGNATURE_HEADER = "X-FAGI-Telemetry-Signature"
 
 _MAX_ATTEMPTS = 3
 _RETRY_DELAYS_SECONDS = (0.2, 0.5)
+# A 4xx means the receiver rejected this request; sending it again gets the
+# same answer. Only a timeout (408) or a rate limit (429) is worth retrying.
+_RETRYABLE_CLIENT_ERRORS = frozenset({408, 429})
+
+
+def is_final_rejection(status_code: int | None) -> bool:
+    return (
+        status_code is not None
+        and 400 <= status_code < 500
+        and status_code not in _RETRYABLE_CLIENT_ERRORS
+    )
 
 
 def compute_signature(secret: str, body: bytes) -> str:
@@ -87,9 +98,11 @@ class TelemetryClient:
         if self._secret:
             headers[SIGNATURE_HEADER] = compute_signature(self._secret, body)
 
-        last_status_code: int | None = None
         url = f"{self._base_url}{path}"
+        last_status_code: int | None = None
         for attempt in range(_MAX_ATTEMPTS):
+            if telemetry_is_disabled():
+                return TelemetryResponse(ok=False)
             try:
                 response = requests.post(
                     url, data=body, headers=headers, timeout=self._timeout
@@ -112,7 +125,10 @@ class TelemetryClient:
                     status_code=response.status_code,
                     attempt=attempt + 1,
                 )
+                if is_final_rejection(response.status_code):
+                    return TelemetryResponse(ok=False, status_code=response.status_code)
             except requests.RequestException:
+                last_status_code = None
                 logger.warning(
                     "deployment_telemetry_request_unreachable",
                     endpoint=path,

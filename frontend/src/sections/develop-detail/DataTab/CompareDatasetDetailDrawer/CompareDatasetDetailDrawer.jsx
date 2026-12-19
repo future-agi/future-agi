@@ -1,11 +1,9 @@
-import { Drawer } from "@mui/material";
 import PropTypes from "prop-types";
 import React, { useEffect, useState } from "react";
 import CompareDatasetDetailContent from "./CompareDatasetDetailContent";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
-
+import SideDrawer from "src/components/side-drawer";
 export default function CompareDatasetDetailDrawer({
   open,
   row,
@@ -68,15 +66,15 @@ export default function CompareDatasetDetailDrawer({
     });
   }, [nextRowId, prevRowId, compareId, queryClient]);
 
-  const covered = useDrawerCovered(open);
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
+      size="lg"
       open={open}
-      sx={coveredDrawerSx(covered)}
       onClose={onClose}
       PaperProps={{
         sx: {
+          width: "100vw",
+          maxWidth: "100vw",
           height: "100vh",
           position: "fixed",
           left: 0,
@@ -84,8 +82,6 @@ export default function CompareDatasetDetailDrawer({
           top: 0,
           bottom: 0,
           zIndex: 9999,
-          borderRadius: "8px",
-          backgroundColor: "background.paper",
           overflowX: "hidden",
         },
       }}
@@ -108,7 +104,7 @@ export default function CompareDatasetDetailDrawer({
         setShowDiff={setShowDiff}
         handleToggleDiff={handleToggleDiff}
       />
-    </Drawer>
+    </SideDrawer>
   );
 }
 

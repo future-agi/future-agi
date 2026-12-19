@@ -160,7 +160,8 @@ class RehearsalDriverTests(unittest.TestCase):
                      'ERROR_FEED_REFERENCE_PREPARE','ERROR_FEED_REFERENCE_CHUNK','ERROR_FEED_REFERENCE_VERIFY',
                      'MODEL_HUB_ROW_REFERENCE_PREPARE','MODEL_HUB_ROW_REFERENCE_CHUNK','MODEL_HUB_ROW_REFERENCE_VERIFY',
                      'MODEL_HUB_QUEUEITEM_REFERENCE_PREPARE','MODEL_HUB_QUEUEITEM_REFERENCE_CHUNK','MODEL_HUB_QUEUEITEM_REFERENCE_VERIFY',
-                     'MODEL_HUB_SCORE_REFERENCE_PREPARE','MODEL_HUB_SCORE_REFERENCE_CHUNK','MODEL_HUB_SCORE_REFERENCE_VERIFY'):
+                     'MODEL_HUB_SCORE_REFERENCE_PREPARE','MODEL_HUB_SCORE_REFERENCE_CHUNK','MODEL_HUB_SCORE_REFERENCE_VERIFY',
+                     'MODEL_HUB_CELL_REFERENCE_PREPARE','MODEL_HUB_CELL_REFERENCE_CHUNK','MODEL_HUB_CELL_REFERENCE_VERIFY'):
             with self.subTest(name=name): compile(getattr(shipping,name),'<fixed-product-operation>','exec')
 
     def test_call_snapshot_dispatches_at_registered_scale(self):
@@ -366,11 +367,12 @@ class RehearsalDriverTests(unittest.TestCase):
             row_plan = shipping.model_hub_row_reference_plan(rows)
             qi_plan = shipping.model_hub_queueitem_reference_plan(rows)
             sc_plan = shipping.model_hub_score_reference_plan(rows)
-            for plan in (row_plan, qi_plan, sc_plan):
+            cell_plan = shipping.model_hub_cell_reference_plan(rows)
+            for plan in (row_plan, qi_plan, sc_plan, cell_plan):
                 self.assertEqual(sum(plan.values()), rows)
                 self.assertTrue(all(v > 0 for v in plan.values()))
         from scripts import update_rehearsal_model_hub_reference as model_hub_reference
-        for name in ('ROW', 'QUEUEITEM', 'SCORE'):
+        for name in ('ROW', 'QUEUEITEM', 'SCORE', 'CELL'):
             verify = getattr(shipping, f'MODEL_HUB_{name}_REFERENCE_VERIFY')[len(model_hub_reference._MODEL_HUB_REFERENCE_COMMON):]
             self.assertIn('with transaction.atomic():\n    read_only()', verify)
             self.assertLess(verify.index('read_only()'), verify.index('instances('))
@@ -416,6 +418,47 @@ class RehearsalDriverTests(unittest.TestCase):
         self.assertTrue(all(prog == shipping.DJANGO_PREFIX + shipping.MODEL_HUB_ROW_REFERENCE_VERIFY for prog, _ in calls))
         self.assertEqual(driver.verify_model_hub_queueitem_reference(), shipping.model_hub_queueitem_reference_plan(100002))
         self.assertEqual(driver.verify_model_hub_score_reference(), shipping.model_hub_score_reference_plan(100002))
+
+    def test_seed_reference_table_seeds_model_hub_row_before_cell(self):
+        driver = object.__new__(shipping.ShippingRehearsal)
+        driver.corpus = {}
+        driver.witnesses = SimpleNamespace(
+            namespaces={
+                'source': {
+                    'namespace': 'ns-mh-cell',
+                    'headers': {'X-Organization-Id': 'org', 'X-Workspace-Id': 'ws'},
+                }
+            }
+        )
+        plans = {
+            shipping.DJANGO_PREFIX + shipping.MODEL_HUB_ROW_REFERENCE_VERIFY: shipping.model_hub_row_reference_plan,
+            shipping.DJANGO_PREFIX + shipping.MODEL_HUB_CELL_REFERENCE_VERIFY: shipping.model_hub_cell_reference_plan,
+        }
+        def fake_app_python(program, arguments):
+            if program in plans:
+                start, stop = arguments['start'], arguments['stop']
+                plan_fn = plans[program]
+                hi = plan_fn(stop)
+                lo = plan_fn(start)
+                return {'cohorts': {k: hi[k] - lo.get(k, 0) for k in hi if hi[k] - lo.get(k, 0) > 0}}
+            if 'start' not in arguments:
+                return {'ready': True}
+            return {'skipped': False}
+        driver.app_python = fake_app_python
+        cell_entry = next(
+            r
+            for r in rehearsal.load_high_volume_registry()
+            if r['database'] == 'postgres' and r.get('table') == 'model_hub_cell'
+        )
+        driver.reference_registry = (cell_entry,)
+        driver.seed_reference_table(copy.deepcopy(cell_entry), 100002)
+        ops = driver.corpus['reference_seed_operations']
+        self.assertEqual([op['table'] for op in ops], ['model_hub_row', 'model_hub_cell'])
+        self.assertTrue(all(op['chunks'] == 41 for op in ops))
+        self.assertEqual(
+            driver.verify_model_hub_cell_reference(),
+            shipping.model_hub_cell_reference_plan(100002),
+        )
 
     def test_missing_reference_workload_cannot_seed_arbitrary_defaults(self):
         driver=object.__new__(shipping.ShippingRehearsal)

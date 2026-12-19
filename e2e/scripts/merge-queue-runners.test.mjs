@@ -89,6 +89,7 @@ const MOVED = {
     "agentic-eval",
     "slim-smoke",
     "code-executor-base-pin",
+    "attachment-schema-isolated",
     "collection",
     "terminal-parity",
     "backend-tests",
@@ -534,6 +535,8 @@ test("all eligible backend, E2E and Python types queue jobs use the selected poo
       "${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/dev' }}",
     "backend-ci/contract-drift":
       "${{ !cancelled() && github.workflow == 'Backend CI' && github.event_name == 'push' && github.ref == 'refs/heads/dev' && needs.test.result != 'skipped' }}",
+    "backend-ci/released-migrations-dev":
+      "${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/dev' }}",
     // The release gate's forced full run only (release-images.yml backend_tests), never a merge group.
     "backend-ci/certification": "${{ !cancelled() && inputs.scope == 'full' }}",
     // Log mode for coverage-based selection: pull requests only, never a merge group.
@@ -564,6 +567,7 @@ test("all eligible backend, E2E and Python types queue jobs use the selected poo
     "backend-ci/test",
     "backend-ci/saml-multiworker",
     "backend-ci/agentic-eval",
+    "backend-ci/attachment-schema-isolated",
   ]);
   // Only the report job's harness install changes its Yarn cache off pool.
   const yarnJobs = new Set(["e2e-ci/report"]);

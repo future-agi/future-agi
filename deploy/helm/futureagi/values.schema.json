@@ -2723,6 +2723,24 @@
           "type": "string",
           "description": "Optional typed deployment environment (for example `staging` or `production`) paired with hosted qualification digests [AGENTCC_DEPLOYMENT_ENVIRONMENT]. Empty leaves it unset."
         },
+        "mcpFeatures": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "upstreamOAuth": {
+              "type": "boolean",
+              "description": "[AGENTCC_MCP_UPSTREAM_OAUTH_ENABLED] Enable upstream OAuth sign-in for catalog connectors. Self-hosted default: `true`; hosted default: `false` until platform OAuth apps are registered and installed."
+            },
+            "clientOAuth": {
+              "type": "boolean",
+              "description": "[AGENTCC_MCP_CLIENT_OAUTH_ENABLED] Enable MCP OAuth authorization server for MCP clients. Self-hosted default: `true`; hosted default: `false` until hosted OAuth issuer and consent rollout is enabled."
+            },
+            "k2Apps": {
+              "type": "boolean",
+              "description": "[AGENTCC_MCP_K2_APPS_ENABLED] Enable K2 pilot REST OAuth connectors (Gmail, Google Calendar, Docs, Drive, Sheets, Slides). Self-hosted default: `true`; hosted default: `false` until Google vendor review completes."
+            }
+          }
+        },
         "redis": {
           "type": "object",
           "additionalProperties": false,
@@ -3702,6 +3720,20 @@
             }
           }
         },
+        "internalToken": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "existingSecret": {
+              "type": "string",
+              "description": "[OMEGA_EE_INTERNAL_TOKEN] Existing Secret with the shared service token authenticating internal ownership verification requests with Omega EE when `omega.enabled` is true. Empty: falls back to `secrets.omegaEeInternalToken` when set."
+            },
+            "secretKey": {
+              "type": "string",
+              "description": "Key of the shared service token in `existingSecret`."
+            }
+          }
+        },
         "internalTls": {
           "type": "object",
           "additionalProperties": false,
@@ -3958,7 +3990,7 @@
               "properties": {
                 "enabled": {
                   "type": "boolean",
-                  "description": "Serve the Omega Console on its own origin from the gateway's second listener [OMEGA_CONSOLE_ORIGIN] (Console plan P6, D1): its own CSP with `frame-ancestors` the UI origin, pre-minted keys only. Needs `host`, and a gateway image that holds the Console build (`staticDir`)."
+                  "description": "Serve the Omega Console on its own origin from the gateway's second listener [OMEGA_CONSOLE_ORIGIN] (Console plan P6, D1): its own CSP with `frame-ancestors` the UI origin, pre-minted keys only. Needs `host`, and either a gateway image that holds the Console build (`staticDir`) or an opt-in `bundleImage.repository` (initContainer unpacking an `omega-console-static` bundle into a read-only emptyDir once published)."
                 },
                 "host": {
                   "type": "string",
@@ -3966,11 +3998,51 @@
                 },
                 "staticDir": {
                   "type": "string",
-                  "description": "[OMEGA_CONSOLE_STATIC_DIR] Absolute path of the Console build inside the image. Empty: the Console origin serves its API only."
+                  "description": "[OMEGA_CONSOLE_STATIC_DIR] Absolute path of the Console build inside the gateway container. Defaults to `/srv/omega-console` when `bundleImage.repository` is set; empty with no `bundleImage.repository` serves the Console origin API only."
                 },
                 "trustedTypes": {
                   "type": "string",
                   "description": "[OMEGA_CONSOLE_TRUSTED_TYPES] `report` or `enforce`."
+                },
+                "bundleImage": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "registry": {
+                      "type": "string",
+                      "description": "Registry of the opt-in Omega Console static bundle image (once published by omega-ee's `publish-ee-registry` workflow). Empty: `image.registry`."
+                    },
+                    "repository": {
+                      "type": "string",
+                      "description": "Opt-in repository of the prebuilt Omega Console static bundle image (empty by default so `omega.gateway.console.enabled=true` never pulls an unpublished image or shadows `staticDir`). Once published, set e.g. `futureagiprimary/omega-ee/omega-console-static` (and pin `digest`) to enable an initContainer that copies `sourceDir` into an emptyDir mounted read-only at `staticDir` (default `/srv/omega-console`)."
+                    },
+                    "tag": {
+                      "type": [
+                        "string",
+                        "number"
+                      ],
+                      "description": "Tag of the Console bundle image when `repository` is set (required with `repository` unless `digest` is set)."
+                    },
+                    "digest": {
+                      "type": "string",
+                      "pattern": "^(sha256:[a-f0-9]{64})?$",
+                      "description": "Digest of the Console bundle image (`sha256:...`; recommended once published)."
+                    },
+                    "pullPolicy": {
+                      "type": "string",
+                      "enum": [
+                        "",
+                        "Always",
+                        "IfNotPresent",
+                        "Never"
+                      ],
+                      "description": "Pull policy of the Console bundle image. Empty: `image.pullPolicy`."
+                    },
+                    "sourceDir": {
+                      "type": "string",
+                      "description": "Absolute path of the built Console files inside `bundleImage`."
+                    }
+                  }
                 }
               }
             },

@@ -13,7 +13,7 @@ export const StaticColumns = [
   },
   {
     label: "Boolean",
-    icon: "material-symbols:toggle-on-outline",
+    icon: "solar:settings-minimalistic-linear",
     value: "boolean",
     helpingText: "Generate a column of boolean values.",
   },
@@ -25,7 +25,7 @@ export const StaticColumns = [
   },
   {
     label: "Float",
-    icon: "tabler:decimal",
+    icon: "solar:hashtag-linear",
     value: "float",
     helpingText: "Generate a column of float values.",
   },

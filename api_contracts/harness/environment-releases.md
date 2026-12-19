@@ -980,7 +980,7 @@ Under `/simulate/api/`, organization-scoped like the other harness routes.
  "comparability": {"baseline_run_id", "baseline_trials": 3, "comparable": false, "differing": ["simulator"]},
  "coverage": {"runnable": 7, "suite_scenarios": 7, "base_scenarios": 8,
               "unscorable": ["intake-forms-fallback-to-email"], "extension_tools": []},
- "use_cases": [{"use_case", "scenarios": 3, "trials": 3, "pass_1": 0.78, "pass_k": 0.67}],
+ "use_cases": [{"use_case", "scenarios": 3, "trials": 3, "pass_1": 0.78, "pass_k": 0.67, "pass_k_excluded": 0}],
  "scenarios": [{"scenario_key", "name", "use_case", "origin": "base",
                 "trials": ["passed", "failed", "passed"], "pass_1": 0.67, "passed_all": false}],
  "environment_faults": 1}
@@ -1179,6 +1179,15 @@ organization. To offer one to every organization, an operator runs
 registered, recomputes both digests, checks every file and registers them again as system
 releases. A design never publishes itself. The release list (§7.6) shows only the newest
 release of each name per owner; an older one stays usable by the compositions bound to it.
+
+**Organization release publishing and side-by-side workspace installs.** A workspace admin may
+publish an organization-owned release (`POST /simulate/api/harness-releases/publishing/publish/`),
+setting `visibility="org"` and freezing its manifest, tools, policy, and visibility against edits.
+Versions under `(organization, name)` are numbered `1, 2, ...` in sealing order
+(`GET /simulate/api/harness-releases/publishing/versions/?name=...`). Teammates in any workspace of
+the organization may install any published version (`POST /simulate/api/harness-releases/publishing/install/`)
+and switch between or run installed versions side by side from
+`GET /simulate/api/harness-releases/publishing/installs/`.
 
 ### 7.10 Published ready-release locks
 

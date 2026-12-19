@@ -861,6 +861,27 @@ def test_reregistration_signs_the_posted_body(monkeypatch):
     )
 
 
+@pytest.fixture(autouse=True)
+def _drain_telemetry_background_threads():
+    from tfc.deployment_telemetry import events as telemetry_events
+    from tfc.deployment_telemetry.sender import _fallback_heartbeat_state
+
+    def _join_active() -> None:
+        with telemetry_events._flush_thread_lock:
+            flush_thread = telemetry_events._flush_thread
+        if flush_thread is not None and flush_thread.is_alive():
+            flush_thread.join(timeout=10)
+        with _fallback_heartbeat_state.lock:
+            fallback_thread = _fallback_heartbeat_state.thread
+        if fallback_thread is not None and fallback_thread.is_alive():
+            fallback_thread.join(timeout=10)
+        _reset_fallback_heartbeat_state()
+
+    _join_active()
+    yield
+    _join_active()
+
+
 @pytest.mark.parametrize(
     ("env_updates",),
     [
@@ -1017,7 +1038,7 @@ def test_fallback_heartbeat_skips_while_schedule_within_interval_plus_jitter():
 @pytest.mark.django_db
 def test_fallback_heartbeat_rate_limited_in_process_and_across_workers():
     _reset_fallback_heartbeat_state()
-    now = datetime(2026, 6, 7, 13, 0, tzinfo=UTC)
+    now = datetime(2026, 6, 7, 17, 50, tzinfo=UTC)
     state = get_or_create_telemetry_state()
     state.registered_at = now - timedelta(hours=1)
     state.registration_kind = DeploymentTelemetryState.RegistrationKind.FULL
@@ -1032,10 +1053,14 @@ def test_fallback_heartbeat_rate_limited_in_process_and_across_workers():
         patch("tfc.deployment_telemetry.sender.threading.Thread") as thread,
     ):
         thread.return_value.is_alive.return_value = False
+        # First attempt in the [06:00, 12:00) window (at 17:50, window_end=12:00).
         assert maybe_trigger_fallback_heartbeat(now=now) is True
         # Second call inside in-process cooldown is suppressed immediately.
         assert maybe_trigger_fallback_heartbeat(now=now + timedelta(minutes=1)) is False
-        # Simulate another worker process inside DB retry window.
+        # Another worker in the same window is suppressed even if it bypasses in-process cooldown.
+        _reset_fallback_heartbeat_state()
+        assert maybe_trigger_fallback_heartbeat(now=now + timedelta(minutes=5)) is False
+        # Right across the next window boundary (18:00, window_end=18:00), DB retry gap still suppresses.
         _reset_fallback_heartbeat_state()
         assert (
             maybe_trigger_fallback_heartbeat(
@@ -1043,7 +1068,7 @@ def test_fallback_heartbeat_rate_limited_in_process_and_across_workers():
             )
             is False
         )
-        # Once DB retry window passes, another worker may retry.
+        # Once both the next window starts and DB retry gap passes, another worker may run.
         _reset_fallback_heartbeat_state()
         assert (
             maybe_trigger_fallback_heartbeat(
@@ -1053,6 +1078,86 @@ def test_fallback_heartbeat_rate_limited_in_process_and_across_workers():
         )
 
     assert thread.call_count == 2
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("status_code", [400, 401, 403, 422])
+def test_fallback_heartbeat_does_not_rerun_same_window_after_4xx_or_auth_failure(
+    telemetry_buffer_dir,
+    status_code,
+):
+    _reset_fallback_heartbeat_state()
+    now = datetime(2026, 6, 7, 13, 0, tzinfo=UTC)
+    state = get_or_create_telemetry_state()
+    state.registered_at = now - timedelta(days=2)
+    state.registration_kind = DeploymentTelemetryState.RegistrationKind.FULL
+    state.instance_secret = "test-secret"
+    state.last_heartbeat_at = now - timedelta(hours=8)
+    state.last_heartbeat_window_end = datetime(2026, 6, 7, 6, 0, tzinfo=UTC)
+    state.save()
+
+    with (
+        patch(
+            "tfc.deployment_telemetry.sender.is_self_hosted_deployment",
+            return_value=True,
+        ),
+        patch(
+            "tfc.deployment_telemetry.sender.collect_counts",
+            return_value={"active_users_count": 1},
+        ),
+        patch(
+            "tfc.deployment_telemetry.sender.compute_previous_utc_window",
+            return_value=(
+                datetime(2026, 6, 7, 6, 0, tzinfo=UTC),
+                datetime(2026, 6, 7, 12, 0, tzinfo=UTC),
+            ),
+        ),
+        patch(
+            "tfc.deployment_telemetry.sender.django_timezone.now",
+            return_value=now,
+        ),
+        patch(
+            "tfc.deployment_telemetry.transport.requests.post",
+            return_value=MagicMock(status_code=status_code),
+        ),
+        patch("tfc.deployment_telemetry.transport.time.sleep"),
+    ):
+        result = run_telemetry_cycle()
+
+    assert result["sent"] is False
+    state.refresh_from_db()
+    assert state.last_heartbeat_attempt_at == now
+    assert state.last_heartbeat_window_end == datetime(2026, 6, 7, 6, 0, tzinfo=UTC)
+    if status_code in (400, 422):
+        assert list(telemetry_buffer_dir.glob("*.json")) == []
+    else:
+        assert len(list(telemetry_buffer_dir.glob("*.json"))) == 1
+
+    # Even after FALLBACK_HEARTBEAT_RETRY_SECONDS and across worker processes,
+    # the fallback must not re-run the same [06:00, 12:00) window (window_end=12:00).
+    with (
+        patch(
+            "tfc.deployment_telemetry.sender.is_self_hosted_deployment",
+            return_value=True,
+        ),
+        patch("tfc.deployment_telemetry.sender.threading.Thread") as thread,
+    ):
+        _reset_fallback_heartbeat_state()
+        assert (
+            maybe_trigger_fallback_heartbeat(
+                now=now + timedelta(seconds=FALLBACK_HEARTBEAT_RETRY_SECONDS + 60)
+            )
+            is False
+        )
+        _reset_fallback_heartbeat_state()
+        assert maybe_trigger_fallback_heartbeat(now=now + timedelta(hours=3)) is False
+        thread.assert_not_called()
+
+        # Once the next UTC window opens (18:00 -> window_end=18:00), a new attempt is allowed.
+        _reset_fallback_heartbeat_state()
+        next_window_now = datetime(2026, 6, 7, 19, 0, tzinfo=UTC)
+        assert maybe_trigger_fallback_heartbeat(now=next_window_now) is True
+        thread.assert_called_once()
 
 
 @pytest.mark.django_db

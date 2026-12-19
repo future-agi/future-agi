@@ -17,7 +17,7 @@ if [[ "${1:-}" == --host-status-help || "${1:-}" == --prepare-host-status ]]; th
   exec bash "${REPO_ROOT}/bin/install" "$@"
 fi
 ENV_FILE="${SCRIPT_DIR}/.env.production"
-INITIAL_SECRET_NAMES=(SECRET_KEY AGENTCC_INTERNAL_API_KEY AGENTCC_ADMIN_TOKEN
+INITIAL_SECRET_NAMES=(SECRET_KEY FI_API_SECRET_PEPPER AGENTCC_INTERNAL_API_KEY AGENTCC_ADMIN_TOKEN
   AGENTCC_WEBHOOK_SECRET PG_PASSWORD CH_PASSWORD REDIS_PASSWORD
   MINIO_ROOT_PASSWORD PEERDB_CATALOG_PASSWORD PEERDB_MINIO_ROOT_PASSWORD
   PEERDB_SERVER_PASSWORD PEERDB_UI_PASSWORD PEERDB_UI_NEXTAUTH_SECRET
@@ -114,6 +114,65 @@ dotenv_literal() {
   printf '"'
 }
 
+# Raw value text of the last NAME=... line in ENV_FILE (empty if absent).
+setting_text() { # NAME
+  local name="$1" line raw=""
+  local pattern="^[[:space:]]*(export[[:space:]]+)?${name}[[:space:]]*=[[:space:]]*(.*)$"
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    line=${line%$'\r'}
+    if [[ "$line" =~ $pattern ]]; then
+      raw=${BASH_REMATCH[2]}
+    fi
+  done < "$ENV_FILE"
+  printf '%s' "$raw"
+}
+
+setting_missing() { # NAME
+  local raw
+  raw=$(setting_text "$1")
+  [[ -z "$raw" || "$raw" == '""' || "$raw" == "''" ]]
+}
+
+setting_literal() { # NAME
+  local raw value
+  local single="^'([^'\\\\]*)'[[:space:]]*(#.*)?$" double='^"([^"\\$]*)"[[:space:]]*(#.*)?$'
+  raw=$(setting_text "$1")
+  if [[ "$raw" =~ $single || "$raw" =~ $double ]]; then
+    value=${BASH_REMATCH[1]}
+  elif [[ "$raw" != [\"\']* && "$raw" != *'$'* ]]; then
+    value=${raw%%[[:space:]]#*}
+    value="${value%"${value##*[![:space:]]}"}"
+  else
+    return 1
+  fi
+  printf '%s' "$value"
+}
+
+PUBLISHED_PEPPER=local-dev-only-api-secret-pepper-replace-me
+
+pepper_replaced() { # VALUE
+  [[ -z "$1" || "$1" == "$PUBLISHED_PEPPER" || "$1" == CHANGEME-* ]]
+}
+
+retired_with() { # RETIRED VALUE
+  local part list=""
+  local -a entries=()
+  IFS=, read -r -a entries <<< "$1,$2"
+  for part in "${entries[@]}"; do
+    part="${part#"${part%%[![:space:]]*}"}"
+    part="${part%"${part##*[![:space:]]}"}"
+    [[ -n "$part" && ",$list," != *,"$part",* ]] || continue
+    if [[ "$part" == *\'* || "$part" == *\\\\* || "$part" == *\\ ]]; then return 1; fi
+    list+="${list:+,}$part"
+  done
+  printf '%s' "$list"
+}
+
+append_setting() { # NAME VALUE
+  if [[ -s "$ENV_FILE" && -n "$(tail -c 1 "$ENV_FILE")" ]]; then printf '\n' >> "$ENV_FILE"; fi
+  { printf '%s=' "$1"; dotenv_literal "$2"; printf '\n'; } >> "$ENV_FILE"
+}
+
 if [[ -f "$ENV_FILE" ]]; then
   # The file holds the installation's credentials: only its owner may open it.
   # Exit 0 when its group or other users have any access.
@@ -121,8 +180,33 @@ if [[ -f "$ENV_FILE" ]]; then
     err "$ENV_FILE is open to other users and holds the installation's credentials: run chmod 600 $ENV_FILE"
     exit 1
   fi
-  say "Keeping existing $ENV_FILE unchanged; reuse its installed credentials."
-  say "Missing settings must be added explicitly; setup never rotates retained credentials."
+  added=0
+  if pepper=$(setting_literal FI_API_SECRET_PEPPER) && pepper_replaced "$pepper"; then
+    if ! retired=$(setting_literal FI_API_SECRET_PEPPERS_RETIRED) \
+      || ! retired=$(retired_with "$retired" "${pepper:-$PUBLISHED_PEPPER}"); then
+      err "Cannot safely read FI_API_SECRET_PEPPERS_RETIRED in $ENV_FILE to add the previous FI_API_SECRET_PEPPER to it: write it as one literal value (entries without \$, quotes or escapes), then run setup again. Nothing was changed."
+      exit 1
+    fi
+    new_pepper=""
+    if [[ -z "$pepper" ]] && ! pepper_replaced "${FI_API_SECRET_PEPPER:-}"; then
+      new_pepper=$FI_API_SECRET_PEPPER
+    fi
+    new_pepper=${new_pepper:-$(openssl rand -hex 32)}
+    append_setting FI_API_SECRET_PEPPERS_RETIRED "$retired"
+    append_setting FI_API_SECRET_PEPPER "$new_pepper"
+    ok "Set a new FI_API_SECRET_PEPPER in $ENV_FILE and kept the previous value in FI_API_SECRET_PEPPERS_RETIRED; every other setting is unchanged."
+    added=1
+  fi
+  if setting_missing CODE_EXECUTOR_API_TOKEN; then
+    CODE_EXECUTOR_API_TOKEN=${CODE_EXECUTOR_API_TOKEN:-$(openssl rand -hex 32)}
+    append_setting CODE_EXECUTOR_API_TOKEN "$CODE_EXECUTOR_API_TOKEN"
+    ok "Added the missing CODE_EXECUTOR_API_TOKEN to $ENV_FILE; every other setting is unchanged."
+    added=1
+  fi
+  if (( ! added )); then
+    say "Keeping existing $ENV_FILE unchanged; reuse its installed credentials."
+  fi
+  say "Other missing settings must be added explicitly; apart from a published API secret pepper, setup never rotates retained credentials."
 else
   warn "New configuration only: for retained data, restore the original environment file instead."
   say ""
@@ -140,6 +224,10 @@ else
     local|latest|local@*|latest@*) err "FI_COLLECTOR_VERSION must select a reviewed release, not local/latest"; exit 1 ;;
   esac
   AGENTCC_GATEWAY_VERSION=$(prompt_required AGENTCC_GATEWAY_VERSION "Gateway release (futureagi/agentcc-gateway)")
+  if ! gw_order_err=$(python3 -I "${REPO_ROOT}/deploy/update/gateway_order.py" --backend "$FUTURE_AGI_VERSION" --gateway "$AGENTCC_GATEWAY_VERSION" 2>&1); then
+    err "$gw_order_err"
+    exit 1
+  fi
   SERVING_VERSION=$(prompt_required SERVING_VERSION "Serving release (futureagi/serving)")
   CODE_EXECUTOR_VERSION=$(prompt_required CODE_EXECUTOR_VERSION "Code-executor release (futureagi/code-executor)")
   SIMULATION_RUNNER_VERSION=$(prompt_required SIMULATION_RUNNER_VERSION "Simulation SDK runner release (futureagi/future-agi-simulation-runner)")
@@ -153,6 +241,7 @@ else
   say ""
   say "${BOLD}== Preparing new application secrets ==${RESET}"
   SECRET_KEY=${SECRET_KEY:-$(openssl rand -hex 32)}
+  FI_API_SECRET_PEPPER=${FI_API_SECRET_PEPPER:-$(openssl rand -hex 32)}
   AGENTCC_INTERNAL_API_KEY=${AGENTCC_INTERNAL_API_KEY:-$(openssl rand -hex 32)}
   AGENTCC_ADMIN_TOKEN=${AGENTCC_ADMIN_TOKEN:-$(openssl rand -hex 32)}
   # Shared by the gateway and the backend for request-log delivery.
@@ -232,6 +321,10 @@ while IFS= read -r image; do
   esac
 done <<< "$images"
 (( collector_found )) || { err "Missing production collector image"; exit 1; }
+if ! gw_order_err=$(python3 -I "${REPO_ROOT}/deploy/update/gateway_order.py" --env-file "$ENV_FILE" 2>&1); then
+  err "$gw_order_err"
+  exit 1
+fi
 
 if (( SKIP_UP )); then
   say ""

@@ -64,14 +64,15 @@ export const ADDON_ICONS = {
 // ── Security Pack contents ──────────────────────────────────────────────
 // What the Security Pack turns on, in billing.yaml order. The plans reply
 // sends these keys as the add-on's `included_features`; this list is the
-// fallback when it does not.
+// fallback when it does not. IP allow-listing is not listed here: no
+// Security Pack entitlement enforces it, so it shows only when the reply
+// names it.
 export const SECURITY_PACK_FEATURE_KEYS = Object.freeze([
   "saml_sso",
   "hipaa_baa",
   "audit_logs",
   "data_masking",
   "custom_roles",
-  "ip_allowlist",
   "zdr_attestation",
   "siem_export",
 ]);
@@ -391,7 +392,7 @@ export const PLATFORM_RATE_CARD_ROWS = Object.freeze([
     surface: "RL Environments & Simulate",
     rate: "Active sandbox compute + model credits + Evals",
     allowance: "Active sandbox compute rates",
-    rule: "Active sandbox time ($0.048/vCPU-hr + $0.015/GiB-hr) + model credits ($0 model fee on BYOK) + Evals",
+    rule: "Active sandbox time ($0.048/vCPU-hr + $0.015/GiB-hr) + model credits + Evals",
   }),
   Object.freeze({
     key: "voice_simulation",

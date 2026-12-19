@@ -34,7 +34,7 @@ from agentcc.org_config_defaults import (
     default_cost_tracking_config,
     normalize_cost_tracking_config,
 )
-from agentcc.permissions import IsOrgGatewayAdmin
+from agentcc.permissions import IsOrgGatewayAdmin, may_change_gateway
 from agentcc.serializers.contracts import AgentccErrorResponseSerializer
 from agentcc.services import connector_catalog_parts as catalog_parts_svc
 from agentcc.services import connector_virtual_bundles as virtual_bundles
@@ -49,8 +49,12 @@ from agentcc.services.config_push import (
 from agentcc.services.connector_catalog_filter import (
     filter_app_providers,
     is_rest_provider,
+    is_sunset_app,
     resolve_app_alias,
     search_and_paginate_catalog,
+)
+from agentcc.services.connector_oauth_readiness import (
+    installed_client_groups_fingerprint,
 )
 from agentcc.services.gateway_client import GatewayClientError, get_gateway_client
 from tfc.constants.levels import Level
@@ -72,7 +76,7 @@ _GATEWAY_FALLBACK_BUNDLE_PATH = (
     / "catalog.json.gz"
 )
 _CACHE_LOCK = threading.Lock()
-_CACHED_KEY: tuple[str, int, int, bool | None] | None = None
+_CACHED_KEY: tuple[str, int, int, bool | None, tuple[str, ...]] | None = None
 _CACHED_BUNDLE: dict[str, Any] | None = None
 
 _ERRORS = dict.fromkeys((400, 401, 403, 404), AgentccErrorResponseSerializer)
@@ -137,7 +141,8 @@ def _load_catalog_bundle() -> dict[str, Any]:
         }
 
     runtime_configured = _rest_runtime_configured()
-    key = (str(path), stat.st_mtime_ns, stat.st_size, runtime_configured)
+    clients_fp = installed_client_groups_fingerprint()
+    key = (str(path), stat.st_mtime_ns, stat.st_size, runtime_configured, clients_fp)
     with _CACHE_LOCK:
         if _CACHED_KEY == key and _CACHED_BUNDLE is not None:
             return _CACHED_BUNDLE
@@ -383,6 +388,9 @@ class ConnectorCatalogQuerySerializer(serializers.Serializer):
     q = serializers.CharField(max_length=100, required=False)
     kind = serializers.CharField(max_length=64, required=False)
     tier = serializers.CharField(max_length=32, required=False)
+    auth_mode = serializers.ChoiceField(
+        choices=["oauth", "api_key", "managed", "no_auth"], required=False
+    )
     connected = serializers.ChoiceField(choices=["true", "false"], required=False)
     page = serializers.IntegerField(min_value=1, required=False, default=1)
     limit = serializers.IntegerField(
@@ -499,6 +507,7 @@ class ConnectorCatalogListView(_ConnectorCatalogBaseView):
             apps,
             query=query.get("q") or "",
             category=query.get("category") or "",
+            auth_mode=query.get("auth_mode") or "",
             page=page_num,
             limit=limit,
             rest_runtime_configured=_rest_runtime_configured(),
@@ -537,7 +546,7 @@ class ConnectorCatalogAppView(_ConnectorCatalogBaseView):
         # A retired twin id (for example grafana-mcp) resolves to the app that
         # replaced it, so old links and connections open the product's card.
         app, chain = resolve_app_alias(app_id, apps_by_id)
-        if app is None:
+        if app is None or is_sunset_app(app):
             return self.gm.not_found(f"Connector app '{app_id}' not found.")
         servers_by_app = _org_catalog_servers_by_app(org, apps_by_id)
         connected_ids = _connected_app_ids(org, apps_by_id, servers_by_app)
@@ -579,6 +588,12 @@ class ConnectorVirtualBundleRequestSerializer(serializers.Serializer):
         required=False, allow_null=True, default=None
     )
     approval_policy = serializers.DictField(required=False)
+    allowed_groups = serializers.ListField(
+        child=serializers.CharField(min_length=1, max_length=128),
+        required=False,
+        allow_empty=True,
+        max_length=64,
+    )
 
 
 class ConnectorVirtualBundleSummarySerializer(serializers.Serializer):
@@ -591,6 +606,9 @@ class ConnectorVirtualBundleSummarySerializer(serializers.Serializer):
     mode = serializers.CharField()
     require_approval_for_write = serializers.BooleanField()
     approval = serializers.DictField(required=False)
+    allowed_groups = serializers.ListField(
+        child=serializers.CharField(), required=False
+    )
 
 
 class ConnectorVirtualBundleResultSerializer(ConnectorVirtualBundleSummarySerializer):
@@ -632,7 +650,13 @@ class ConnectorVirtualBundleView(_ConnectorCatalogBaseView):
         if err is not None:
             return err
         return self.gm.success_response(
-            {"bundles": virtual_bundles.list_virtual_bundles(org)}
+            {
+                "bundles": virtual_bundles.list_virtual_bundles(
+                    org,
+                    user=request.user,
+                    is_admin=may_change_gateway(request.user, org),
+                )
+            }
         )
 
     @validated_request(
@@ -668,6 +692,7 @@ class ConnectorVirtualBundleView(_ConnectorCatalogBaseView):
                 connectors=data["connectors"],
                 mode=data.get("mode", "search"),
                 require_approval_for_write=bool(req_write),
+                allowed_groups=data.get("allowed_groups"),
                 actor=request.user,
             )
         except virtual_bundles.VirtualBundleError as exc:
@@ -685,14 +710,74 @@ _URL_VAR_RE = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)\}")
 _SERVER_ID_CLEAN_RE = re.compile(r"[^a-z0-9_-]+")
 
 
+def _annotate_managed_provider_readiness(
+    app_id: str,
+    provider: Mapping[str, Any],
+    *,
+    rest_runtime_configured: bool | None = None,
+) -> dict[str, Any]:
+    """Attach per-provider ``credential`` and ``managed_ready`` metadata for
+    ``managed_vendor`` providers without mutating cached catalog entries."""
+    if not managed_catalog.is_managed_vendor_provider(provider):
+        return dict(provider)
+
+    problem = managed_catalog.managed_provider_readiness_problem(
+        app_id,
+        provider,
+        rest_runtime_configured=rest_runtime_configured,
+    )
+    existing_connect = provider.get("connect")
+    connect_blocked = (
+        isinstance(existing_connect, Mapping)
+        and existing_connect.get("served") is False
+    )
+    is_ready = problem is None and not connect_blocked
+
+    spec = managed_catalog.managed_vendor_spec(provider) or {}
+    existing_cred = provider.get("credential")
+    cred: dict[str, Any] = (
+        dict(existing_cred) if isinstance(existing_cred, Mapping) else {}
+    )
+    cred.setdefault("mode", "none")
+    cred.setdefault("label", "Managed by Future AGI")
+    if spec.get("managed_by"):
+        cred.setdefault("managed_by", spec["managed_by"])
+    if spec.get("billing_model"):
+        cred.setdefault("billing_model", spec["billing_model"])
+    cred["kind"] = managed_catalog.MANAGED_VENDOR_AUTH_KIND
+    cred["managed_by_platform"] = True
+    cred["managed_ready"] = is_ready
+
+    connect: dict[str, Any] = (
+        dict(existing_connect) if isinstance(existing_connect, Mapping) else {}
+    )
+    if is_ready:
+        connect["served"] = True
+        connect.setdefault("state", "ready")
+        connect.pop("reason", None)
+    else:
+        connect["served"] = False
+        connect.setdefault("state", "unavailable")
+        if problem is not None:
+            connect["reason"] = problem[0]
+
+    return {
+        **provider,
+        "managed_ready": is_ready,
+        "credential": cred,
+        "connect": connect,
+    }
+
+
 def _apply_effective_managed_readiness(
     app: Mapping[str, Any],
     *,
     rest_runtime_configured: bool | None = None,
 ) -> dict[str, Any]:
-    """Re-rank an app card against live managed-provider readiness so
-    ``default_provider`` and ``supports_managed_instant`` reflect whether
-    platform keys, the gateway managed-key channel, and REST runtime are wired."""
+    """Re-rank an app card against live managed-provider readiness and emit
+    per-provider ``credential.kind="managed_vendor"`` + ``managed_ready`` so
+    ``default_provider``, ``supports_managed_instant``, and frontend provider
+    readiness checks reflect live server configuration."""
     app_id = str(app.get("id") or "")
     providers = [p for p in (app.get("providers") or []) if isinstance(p, dict)]
     has_managed = any(managed_catalog.is_managed_vendor_provider(p) for p in providers)
@@ -705,7 +790,13 @@ def _apply_effective_managed_readiness(
         else _rest_runtime_configured()
     )
 
-    def _ready_fn(prov: dict[str, Any]) -> bool:
+    def _ready_fn(prov: Mapping[str, Any]) -> bool:
+        existing_connect = prov.get("connect")
+        if (
+            isinstance(existing_connect, Mapping)
+            and existing_connect.get("served") is False
+        ):
+            return False
         return managed_catalog.is_managed_provider_ready(
             app_id,
             prov,
@@ -717,9 +808,18 @@ def _apply_effective_managed_readiness(
         rest_runtime_configured=runtime_flag,
         managed_ready_fn=_ready_fn,
     )
-    eff_providers = effective.get("providers") or []
+    eff_providers = [
+        _annotate_managed_provider_readiness(
+            app_id,
+            p,
+            rest_runtime_configured=runtime_flag,
+        )
+        for p in (effective.get("providers") or [])
+        if isinstance(p, Mapping)
+    ]
+    effective["providers"] = eff_providers
     managed_ready = any(
-        managed_catalog.is_managed_vendor_provider(p) and _ready_fn(p)
+        managed_catalog.is_managed_vendor_provider(p) and p.get("managed_ready") is True
         for p in eff_providers
     )
     default_id = effective.get("default_provider")
@@ -1527,4 +1627,228 @@ class ConnectorAddView(_ConnectorCatalogBaseView):
                 "version": new_config.version,
                 "gateway_synced": synced,
             }
+        )
+
+
+# --- Connector catalog parity views (part-values, connection-scope, router, parity-summary) ---
+from agentcc.services import connector_catalog as _catalog_service  # noqa: E402
+from agentcc.services import connector_tool_router as _tool_router  # noqa: E402
+from agentcc.services.org_config_writer import GATEWAY_SYNC_FAILED_MESSAGE  # noqa: E402
+from agentcc.services.routing_key_rules import with_rejection_param  # noqa: E402
+from agentcc.views.mcp_probe import MCPProbeOrgThrottle  # noqa: E402
+
+_PARITY_STATUS = (
+    (_catalog_service.CatalogUnavailable, 503),
+    (_catalog_service.ConnectorNotFound, 404),
+    (_catalog_service.ConnectorInvalid, 400),
+    (_catalog_service.ConnectorForbidden, 403),
+    (_catalog_service.ConnectorConflict, 409),
+    (_catalog_service.ConnectorListingFailed, 502),
+)
+_PARITY_ERRORS = {
+    400: AgentccErrorResponseSerializer,
+    403: AgentccErrorResponseSerializer,
+    404: AgentccErrorResponseSerializer,
+    409: AgentccErrorResponseSerializer,
+    502: AgentccErrorResponseSerializer,
+    503: AgentccErrorResponseSerializer,
+}
+
+
+class _CatalogParityView(APIView):
+    """Reads need a login in the org; writes an org gateway admin."""
+
+    permission_classes = [IsAuthenticated]
+    write_methods = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+    _gm = GeneralMethods()
+
+    def get_permissions(self):
+        permissions = super().get_permissions()
+        if self.request.method in self.write_methods:
+            permissions.append(IsOrgGatewayAdmin())  # type: ignore[attr-defined]
+        return permissions
+
+    def _refused(self, error):
+        if isinstance(error, OrgConfigRejected):
+            return with_rejection_param(self._gm.bad_request(error), error)
+        status_code = next(
+            code for kind, code in _PARITY_STATUS if isinstance(error, kind)
+        )
+        return with_rejection_param(
+            self._gm.custom_error_response(status_code, str(error), code=error.code),
+            error,
+        )
+
+    def _no_org(self):
+        return self._gm.bad_request("Organization context is required")
+
+    def _written(self, result, status=None):
+        if not result["gateway_synced"]:
+            result.setdefault("gateway_warning", GATEWAY_SYNC_FAILED_MESSAGE)
+        if status is None:
+            return self._gm.success_response(result)
+        return self._gm.success_response(result, status=status)
+
+
+class _StrictString(serializers.CharField):
+    """A JSON string as sent: a number or a boolean is refused, not coerced,
+    and spaces are kept, so the catalog's own rules see the value as sent."""
+
+    def __init__(self, **kwargs):
+        kwargs.setdefault("trim_whitespace", False)
+        super().__init__(**kwargs)
+
+    def to_internal_value(self, data):
+        if not isinstance(data, str):
+            self.fail("invalid")
+        return super().to_internal_value(data)
+
+
+class ConnectorPartValuesRequestSerializer(serializers.Serializer):
+    """Every customer-set part of the provider, with its value."""
+
+    part_values = serializers.DictField(child=_StrictString())
+
+
+class ConnectorPartValuesResultSerializer(serializers.Serializer):
+    app = serializers.CharField()
+    provider = serializers.CharField()
+    catalog_ref = serializers.CharField()
+    server_id = serializers.CharField()
+    part_values = serializers.DictField(child=serializers.CharField())
+    credential_detached = serializers.BooleanField(
+        help_text="True when the edit changed a host selector, so the stored key "
+        "was detached and must be entered again; false for an edit of "
+        "organization IDs or slugs, which keeps it."
+    )
+    version = serializers.IntegerField()
+    gateway_synced = serializers.BooleanField()
+    gateway_warning = serializers.CharField(required=False)
+
+
+class ConnectorPartValuesResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = ConnectorPartValuesResultSerializer()
+
+
+class ConnectorConnectionScopeRequestSerializer(serializers.Serializer):
+    connection_scope = serializers.ChoiceField(choices=["personal", "workspace"])
+
+
+class ConnectorConnectionScopeResultSerializer(serializers.Serializer):
+    app = serializers.CharField()
+    server_id = serializers.CharField()
+    connection_scope = serializers.ChoiceField(choices=["personal", "workspace"])
+    credential_mode = serializers.ChoiceField(choices=["per_user", "shared"])
+    version = serializers.IntegerField()
+    gateway_synced = serializers.BooleanField()
+    gateway_warning = serializers.CharField(required=False)
+
+
+class ConnectorConnectionScopeResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = ConnectorConnectionScopeResultSerializer()
+
+
+class ConnectorToolRouterQuerySerializer(serializers.Serializer):
+    q = serializers.CharField(max_length=256, required=True)
+    top_k = serializers.IntegerField(
+        min_value=1, max_value=50, required=False, default=8
+    )
+    vertical = serializers.RegexField(r"^[a-z_]{1,32}$", required=False)
+    read_only = serializers.ChoiceField(choices=["true", "false"], required=False)  # type: ignore[assignment]
+
+
+class ConnectorPartValuesView(_CatalogParityView):
+    """Replace an added connector's customer-set part values, after one
+    successful probe with them. An edit calls the gateway's probe, so it
+    spends the probe's budget too."""
+
+    write_methods = frozenset({"PUT"})
+
+    def get_throttles(self):
+        throttles = super().get_throttles()
+        if self.request.method == "PUT":
+            throttles.append(MCPProbeOrgThrottle())
+        return throttles
+
+    @validated_request(
+        request_serializer=ConnectorPartValuesRequestSerializer,
+        responses={200: ConnectorPartValuesResponseSerializer, **_PARITY_ERRORS},
+        request_methods=["PUT"],
+        reject_unknown_fields=True,
+    )
+    def put(self, request, app_id):
+        org = getattr(request, "organization", None)
+        if org is None:
+            return self._no_org()
+        try:
+            result = _catalog_service.edit_part_values(
+                org,
+                app_id,
+                part_values=request.validated_data["part_values"],
+                actor=request.user,
+            )
+        except (_catalog_service.ConnectorCatalogError, OrgConfigRejected) as e:
+            return self._refused(e)
+        return self._written(result)
+
+
+class ConnectorConnectionScopeView(_CatalogParityView):
+    """PATCH ``/agentcc/connectors/apps/<app_id>/connection/`` — switch a
+    connected app between Personal (``per_user``) and Workspace (``shared``) scope.
+    """
+
+    write_methods = frozenset({"PATCH"})
+
+    @validated_request(
+        request_serializer=ConnectorConnectionScopeRequestSerializer,
+        responses={200: ConnectorConnectionScopeResponseSerializer, **_PARITY_ERRORS},
+        request_methods=["PATCH"],
+        reject_unknown_fields=True,
+    )
+    def patch(self, request, app_id):
+        org = getattr(request, "organization", None)
+        if org is None:
+            return self._no_org()
+        try:
+            result = _catalog_service.update_connection_scope(
+                org,
+                app_id,
+                connection_scope=request.validated_data["connection_scope"],
+                actor=request.user,
+            )
+        except (_catalog_service.ConnectorCatalogError, OrgConfigRejected) as e:
+            return self._refused(e)
+        return self._written(result)
+
+
+class ConnectorToolRouterView(_CatalogParityView):
+    """Dynamic BM25-IDF tool routing over catalog-listed connector tool schemas."""
+
+    def get(self, request):
+        serializer = ConnectorToolRouterQuerySerializer(data=request.query_params)
+        if not serializer.is_valid():
+            return self._gm.bad_request(
+                {
+                    "message": "Invalid tool router parameters.",
+                    "errors": serializer.errors,
+                }
+            )
+        params = serializer.validated_data
+        result = _tool_router.get_connector_tool_router().route(
+            params["q"],
+            top_k=params.get("top_k", 8),
+            vertical=params.get("vertical"),
+            read_only_only=params.get("read_only") == "true",
+        )
+        return self._gm.success_response(result)
+
+
+class ConnectorParitySummaryView(_CatalogParityView):
+    """Return catalog scale and category breakdown across all enterprise connectors."""
+
+    def get(self, request):
+        return self._gm.success_response(
+            _tool_router.get_connector_tool_router().parity_summary()
         )

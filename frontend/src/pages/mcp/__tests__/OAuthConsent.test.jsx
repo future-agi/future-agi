@@ -449,3 +449,67 @@ describe("More permissions below", () => {
     expect(screen.queryByTestId("mcp-consent-more")).toBeNull();
   });
 });
+
+describe("Legacy OAuth consent page PKCE forwarding", () => {
+  const CHALLENGE = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
+
+  it("forwards code_challenge and code_challenge_method to authorize and consent", async () => {
+    axios.get.mockResolvedValue(approveInfo());
+    axios.post.mockResolvedValue(
+      redirectResponse(`${REDIRECT}?code=pkce-code-1&state=st-1`),
+    );
+
+    mount(
+      `client_id=legacy-client&redirect_uri=${encodeURIComponent(REDIRECT)}&response_type=code&scope=read&state=st-1&code_challenge=${CHALLENGE}&code_challenge_method=S256`,
+    );
+
+    expect(await screen.findByText("Synthetic Editor")).toBeInTheDocument();
+    expect(axios.get).toHaveBeenCalledTimes(1);
+    const authorizeUrl = axios.get.mock.calls[0][0];
+    const query = new URLSearchParams(authorizeUrl.split("?")[1]);
+    expect(query.get("code_challenge")).toBe(CHALLENGE);
+    expect(query.get("code_challenge_method")).toBe("S256");
+
+    fireEvent.click(screen.getByRole("button", { name: "Authorize" }));
+
+    await waitFor(() => {
+      expect(axios.post).toHaveBeenCalledWith(
+        "/mcp/oauth/consent/",
+        expect.objectContaining({
+          client_id: "legacy-client",
+          redirect_uri: REDIRECT,
+          state: "st-1",
+          approved: true,
+          code_challenge: CHALLENGE,
+          code_challenge_method: "S256",
+        }),
+      );
+    });
+  });
+
+  it("omits PKCE fields when the legacy authorize URL has none", async () => {
+    axios.get.mockResolvedValue(approveInfo());
+    axios.post.mockResolvedValue(
+      redirectResponse(`${REDIRECT}?code=plain-code-1&state=st-2`),
+    );
+
+    mount(
+      `client_id=legacy-client&redirect_uri=${encodeURIComponent(REDIRECT)}&response_type=code&scope=read&state=st-2`,
+    );
+
+    expect(await screen.findByText("Synthetic Editor")).toBeInTheDocument();
+    const authorizeUrl = axios.get.mock.calls[0][0];
+    const query = new URLSearchParams(authorizeUrl.split("?")[1]);
+    expect(query.get("code_challenge")).toBeNull();
+    expect(query.get("code_challenge_method")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Authorize" }));
+
+    await waitFor(() => {
+      expect(axios.post).toHaveBeenCalledTimes(1);
+    });
+    const postedBody = axios.post.mock.calls[0][1];
+    expect(postedBody).not.toHaveProperty("code_challenge");
+    expect(postedBody).not.toHaveProperty("code_challenge_method");
+  });
+});
