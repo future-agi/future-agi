@@ -925,6 +925,27 @@ describe("releaseNotes", () => {
     expect(note).toMatchObject({ text: url, href: null });
   });
 
+  it("lists the summary first as prose, and not what only names the release", () => {
+    const notes = releaseNotes(
+      release({
+        current: "Agent 1.9",
+        previous: "Agent 1.8",
+        component: "code",
+        commit: "abc123",
+        summary: "Swaps docs_lookup for code_search",
+      }),
+    );
+    expect(notes).toEqual([
+      {
+        key: "summary",
+        name: "",
+        text: "Swaps docs_lookup for code_search",
+        href: null,
+      },
+      { key: "commit", name: "commit", text: "abc123", href: null },
+    ]);
+  });
+
   it("links no address inside another note", () => {
     const [note] = releaseNotes(
       release({ notes: "fixed refunds, see https://ci.example.com/run/42" }),

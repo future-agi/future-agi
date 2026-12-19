@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useId } from "react";
 import PropTypes from "prop-types";
 import { Box, Stack, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
@@ -16,75 +16,87 @@ const lineColors = {
   same: { bgcolor: "transparent", color: "text.secondary" },
 };
 
+// The block's heading, as the design names it above the diff.
+const PROMPT_DIFF_HEADING = "What changed in the prompt";
+
 export default function PromptDiff({ lines, title = "" }) {
+  const headingId = useId();
   if (!Array.isArray(lines) || !lines.length) return null;
   return (
-    <Box
-      role="group"
-      aria-label="What changed in the prompt"
-      data-testid="why-prompt-diff"
-      sx={{
-        py: 0.5,
-        border: "1px solid",
-        borderColor: "divider",
-        borderRadius: 1,
-        overflow: "hidden",
-      }}
-    >
-      {title && (
-        <Stack
-          direction="row"
-          alignItems="center"
-          gap={0.75}
-          data-testid="why-prompt-diff-title"
-          sx={{
-            px: 1.5,
-            pb: 0.5,
-            mb: 0.5,
-            borderBottom: "1px solid",
-            borderColor: "divider",
-          }}
-        >
-          <Iconify
-            icon="solar:notes-linear"
-            width={14}
-            aria-hidden
-            sx={{ color: "text.tertiary", flexShrink: 0 }}
-          />
-          <Typography
-            variant="s3"
-            component="span"
-            sx={{ color: "text.secondary", overflowWrap: "anywhere" }}
+    <Box role="group" aria-labelledby={headingId} data-testid="why-prompt-diff">
+      <Typography
+        id={headingId}
+        variant="s1"
+        component="p"
+        sx={{ fontWeight: 500, mb: 0.75 }}
+        data-testid="why-prompt-diff-heading"
+      >
+        {PROMPT_DIFF_HEADING}
+      </Typography>
+      <Box
+        sx={{
+          py: 0.5,
+          border: "1px solid",
+          borderColor: "divider",
+          borderRadius: 1,
+          overflow: "hidden",
+        }}
+      >
+        {title && (
+          <Stack
+            direction="row"
+            alignItems="center"
+            gap={0.75}
+            data-testid="why-prompt-diff-title"
+            sx={{
+              px: 1.5,
+              pb: 0.5,
+              mb: 0.5,
+              borderBottom: "1px solid",
+              borderColor: "divider",
+            }}
           >
-            {title}
-          </Typography>
-        </Stack>
-      )}
-      {lines.map((line, i) => (
-        <Stack
-          // Lines repeat, and their order is the diff's: the index is the
-          // line's identity.
-          key={i}
-          direction="row"
-          data-op={line.op}
-          sx={{ px: 1.5, ...lineColors[line.op] }}
-        >
-          <Typography
-            variant="code_sm"
-            component="span"
-            sx={{ width: 16, flexShrink: 0 }}
+            <Iconify
+              icon="solar:notes-linear"
+              width={14}
+              aria-hidden
+              sx={{ color: "text.tertiary", flexShrink: 0 }}
+            />
+            <Typography
+              variant="s3"
+              component="span"
+              sx={{ color: "text.secondary", overflowWrap: "anywhere" }}
+            >
+              {title}
+            </Typography>
+          </Stack>
+        )}
+        {lines.map((line, i) => (
+          <Stack
+            // Lines repeat, and their order is the diff's: the index is the
+            // line's identity.
+            key={i}
+            direction="row"
+            data-op={line.op}
+            sx={{ px: 1.5, ...lineColors[line.op] }}
           >
-            {MARK[line.op]}
-          </Typography>
-          <Typography
-            variant="code_sm"
-            component="span"
-            sx={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}
-          >
-            {line.text}
-          </Typography>
-        </Stack>
-      ))}
+            <Typography
+              variant="code_sm"
+              component="span"
+              sx={{ width: 16, flexShrink: 0 }}
+            >
+              {MARK[line.op]}
+            </Typography>
+            <Typography
+              variant="code_sm"
+              component="span"
+              sx={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}
+            >
+              {line.text}
+            </Typography>
+          </Stack>
+        ))}
+      </Box>
     </Box>
   );
 }

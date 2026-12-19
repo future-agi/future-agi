@@ -2373,20 +2373,36 @@ export function releaseTools(event) {
   return { added: names(TOOLS_ADDED), removed: names(TOOLS_REMOVED) };
 }
 
+// The marker metadata that only says what the release is, which its row's
+// name already says ("Agent 1.9", from "Agent 1.8"): not a note.
+const BOOKKEEPING_KEYS = ["current", "previous", "component"];
+// The notes that are prose, listed as their text alone.
+const PROSE_KEYS = ["summary", "notes", "description"];
+
 /**
  * A release's notes from its marker's `metadata`, `{ key, name, text,
- * href }`: at most ten string values, each shown as text. Only the `url`
- * note links, and only to an http(s) address. [] for any other change.
+ * href }`: at most ten string values, each shown as text, its summary and
+ * notes first and without a name ("Waits for refund.create before saying
+ * done"). What only names the release (its current and previous version
+ * and component) is left out. Only the `url` note links, and only to an
+ * http(s) address. [] for any other change.
  */
 export function releaseNotes(event) {
   const metadata = event?.kind === "agent" ? event.metadata : null;
   if (!isRow(metadata) || Array.isArray(metadata)) return [];
+  const prose = (name) => (PROSE_KEYS.includes(name) ? 0 : 1);
   return Object.entries(metadata)
-    .filter(([name, value]) => isText(value) && !TOOL_KEYS.includes(name))
+    .filter(
+      ([name, value]) =>
+        isText(value) &&
+        !TOOL_KEYS.includes(name) &&
+        !BOOKKEEPING_KEYS.includes(name),
+    )
+    .sort(([a], [b]) => prose(a) - prose(b))
     .slice(0, MAX_NOTES)
     .map(([name, value]) => ({
       key: name,
-      name,
+      name: PROSE_KEYS.includes(name) ? "" : name,
       text: value.trim(),
       href: name === "url" ? httpLink(value) : null,
     }));

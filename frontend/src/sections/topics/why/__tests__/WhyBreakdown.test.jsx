@@ -645,8 +645,10 @@ describe("The cause rows", () => {
       "id",
       button.getAttribute("aria-controls"),
     );
-    // No caption sentence: the +/− tints say old → new.
-    expect(diff).not.toHaveTextContent("What changed in the prompt");
+    // The design's heading sits above the diff, which names the group.
+    expect(screen.getByTestId("why-prompt-diff-heading")).toHaveTextContent(
+      "What changed in the prompt",
+    );
     const lines = [...diff.querySelectorAll("[data-op]")];
     expect(lines.map((line) => line.dataset.op)).toEqual([
       "same",

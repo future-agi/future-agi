@@ -3332,9 +3332,10 @@ describe("A strip chip's way to its change", () => {
     renderPage();
     fireEvent.click(chipOf("agent"));
     const popover = screen.getByTestId("why-chip-popover");
-    expect(within(popover).getByTestId("why-release-notes")).toHaveTextContent(
-      "summaryNew dependency resolver.",
-    );
+    // The summary reads as prose, with no key name before it.
+    const releaseNotesShown = within(popover).getByTestId("why-release-notes");
+    expect(releaseNotesShown).toHaveTextContent("New dependency resolver.");
+    expect(releaseNotesShown).not.toHaveTextContent("summary");
     const tools = within(popover).getByRole("list", { name: "Tools changed" });
     expect(
       within(tools)
