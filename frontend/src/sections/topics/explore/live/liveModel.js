@@ -44,7 +44,21 @@ export function periodChoices(days, shortView = false) {
   const chosen =
     options.find((period) => period.id === want) ??
     options.find((period) => period.id === DEFAULT_PERIOD);
-  return { options, chosen };
+  // The longer range asked for, which this view shortened; the link keeps
+  // it, so the other views show it again.
+  const longer = PERIODS.find((period) => period.id === asked);
+  const shortened = want !== asked && longer ? longer : null;
+  return { options, chosen, shortened };
+}
+
+/**
+ * What the time range says when its view shortened a longer range, so the
+ * change is never silent: its tooltip and the line atop its menu. Null when
+ * nothing was shortened.
+ */
+export function shortenedNote(shortened, chosen) {
+  if (!shortened || !chosen) return null;
+  return `This view shows ${chosen.label} at most. ${shortened.label} stays chosen for the other views.`;
 }
 
 /** The preset whose window is exactly `start` to `end`, else null. */

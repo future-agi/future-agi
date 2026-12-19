@@ -62,6 +62,7 @@ import { useLiveRead } from "./liveApi";
 import {
   periodChoices,
   periodDays,
+  shortenedNote,
   BASELINES,
   DIAGNOSTICS,
   LIVE_SORTS,
@@ -835,10 +836,13 @@ function ReadyDashboard({
   const [mapCounts, setMapCounts] = useState(null);
   const volumeView = view === "time" || view === "matrix";
   // The map and the volume views draw two weeks at most.
-  const { options: periodsAvailable, chosen: periods } = periodChoices(
-    params.get("days"),
-    volumeView || map,
-  );
+  const {
+    options: periodsAvailable,
+    chosen: periods,
+    shortened,
+  } = periodChoices(params.get("days"), volumeView || map);
+  // A longer range this view shortened is said on the range, not dropped.
+  const periodNote = shortenedNote(shortened, periods);
   const date = reportWindow(periods.id, stamp);
   const diagnostic = DIAGNOSTICS.some((entry) => entry.id === view);
   const grid = !map && !diagnostic;
@@ -875,11 +879,11 @@ function ReadyDashboard({
     compare.id,
     cohort ?? "",
   ]);
-  // Over time keeps its own order: the biggest change first. It also draws
-  // each topic's measure a day, which only its read asks for; the other
-  // views' trend counts sessions a day alone.
+  // Over time keeps its own order: the biggest change first. It and the
+  // Table's Trend draw each topic's measure a day, with the release the
+  // topic is worse on, which only their reads ask for.
   const sortId = view === "time" ? "change" : sort?.id;
-  const dailyMeasure = view === "time";
+  const dailyMeasure = view === "time" || view === "table";
   const overviewParams = {
     ...scope,
     sort: sortId,
@@ -1758,6 +1762,8 @@ function ReadyDashboard({
               value={periods.id}
               onSelect={(days) => change({ days })}
               minWidth={HUB_DATE_PILL_WIDTH}
+              title={periodNote ?? undefined}
+              caption={periodNote ?? undefined}
             />
             <ScopeFilter
               projectId={projectId}

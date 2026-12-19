@@ -281,7 +281,11 @@ export default function LiveTopicTable({
                 </TableCell>
                 <TableCell sx={right}>
                   <Box sx={{ display: "inline-flex" }}>
-                    <TopicTrend sparkline={topic.sparkline ?? []} />
+                    <TopicTrend
+                      sparkline={topic.sparkline ?? []}
+                      measure={topic.measure_daily}
+                      release={topic.release ?? undefined}
+                    />
                   </Box>
                 </TableCell>
                 <TableCell sx={{ width: 40, p: 0 }}>
