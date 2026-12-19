@@ -156,14 +156,6 @@ def _receipt_unfinished_reason(
     return None
 
 
-def _job_row_has_usage_refusal(job: dict[str, Any]) -> bool:
-    return (
-        job.get("limit_reached_at") is not None
-        or _str_or_none(job.get("usage_limit_allowed")) == "false"
-        or bool(_str_or_none(job.get("usage_limit_error_code")))
-    )
-
-
 def _job_unfinished_reason(job: dict[str, Any]) -> UnfinishedReason:
     cancel_reason = _str_or_none(job.get("cancel_reason"))
     attempt_reason = _str_or_none(job.get("attempt_reason"))
@@ -327,13 +319,7 @@ def _unfinished_from_job_rows(
             count=sum(reason_counts.values()),
             total=total,
             reasons=ordered_reasons,
-            resumable=(
-                job_row["state"] in INTERRUPTED_JOB_STATES
-                or (
-                    job_row["state"] in TERMINAL_JOB_STATES
-                    and _job_row_has_usage_refusal(job_row)
-                )
-            ),
+            resumable=job_row["state"] in TERMINAL_JOB_STATES,
         )
     return summaries
 
@@ -520,10 +506,9 @@ def check_resume(
     test_execution: TestExecution, job: HostedHarnessJob | None = _READ_JOB
 ) -> Resumable | ResumeRefused:
     """Whether a run can resume, the one rule its read and the POST share. Its transport and
-    grading have ended, its job stopped or failed before every call finished (or reached a
-    usage limit in any terminal state), and some call was not charged. The job decides, not
-    the run: after an in-run re-run the run settles from its calls, so a resume that was
-    itself cut short leaves a completed run."""
+    grading have ended, its job reached a terminal state (completed, failed, or canceled),
+    and some call was not charged. The job decides, not the run: after an in-run re-run the
+    run settles from its calls, so a resume that was itself cut short leaves a completed run."""
     if test_execution.status not in SETTLED_RUN_STATUSES:
         return ResumeRefused(
             "rerun_in_progress",
@@ -533,13 +518,10 @@ def check_resume(
         job = resumable_job(test_execution)
     if job is None:
         return ResumeRefused("run_not_resumable", "this run cannot be resumed")
-    stopped_by_limit = job_has_usage_refusal(job)
-    if job.state not in INTERRUPTED_JOB_STATES and not (
-        job.state in TERMINAL_JOB_STATES and stopped_by_limit
-    ):
+    if job.state not in TERMINAL_JOB_STATES:
         return ResumeRefused(
             "run_not_interrupted",
-            "only a run that stopped or failed before it finished can be resumed",
+            "only a finished, stopped, or failed run with unfinished calls can be resumed",
         )
     unfinished = unfinished_executions(job)
     if not unfinished:

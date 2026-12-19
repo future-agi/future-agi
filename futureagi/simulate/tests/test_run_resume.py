@@ -278,13 +278,70 @@ def test_a_resume_that_was_itself_cut_short_can_resume_again(
 
 
 @pytest.mark.django_db
-def test_a_run_that_completed_cannot_be_resumed(
+def test_a_completed_run_with_unfinished_calls_can_be_resumed(
+    auth_client,
+    finished_run,  # noqa: F811
+    calls,  # noqa: F811
+    workflow,  # noqa: F811
+):
+    first, second = calls
+    _, start = workflow
+    _result(finished_run, first, status="passed")
+    _result(
+        finished_run,
+        second,
+        status="errored",
+        body={
+            "call": CALL,
+            "failure": _failure("platform_sync", "result_not_received"),
+        },
+    )
+
+    assert _read(auth_client, finished_run) == {
+        "resumable": True,
+        "finished": 1,
+        "unfinished": 1,
+        "history": [],
+    }
+
+    response = _resume(auth_client, finished_run)
+
+    assert response.status_code == 202, response.content
+    assert response.json()["successful_reruns"] == [str(second.id)]
+    start.assert_called_once()
+
+
+@pytest.mark.django_db
+def test_a_run_that_completed_with_all_calls_finished_cannot_be_resumed(
+    auth_client,
+    finished_run,  # noqa: F811
+    calls,  # noqa: F811
+    workflow,  # noqa: F811
+):
+    first, second = calls
+    _, start = workflow
+    _result(finished_run, first, status="passed")
+    _result(finished_run, second, status="passed")
+
+    response = _resume(auth_client, finished_run)
+
+    assert response.status_code == 409, response.content
+    assert response.json()["error"] == "nothing_to_resume"
+    start.assert_not_called()
+    assert _read(auth_client, finished_run)["resumable"] is False
+
+
+@pytest.mark.django_db
+def test_a_non_terminal_job_cannot_be_resumed(
     auth_client,
     finished_run,  # noqa: F811
     calls,  # noqa: F811
     workflow,  # noqa: F811
 ):
     _, start = workflow
+    HostedHarnessJob.no_workspace_objects.filter(id=finished_run.id).update(
+        state=HostedHarnessJob.State.RUNNING
+    )
 
     response = _resume(auth_client, finished_run)
 
