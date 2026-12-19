@@ -6698,146 +6698,120 @@ def _persist_bundle_stage_outputs(
     """Persist authoritative contract/environment/scenario snapshots from verified bundle."""
     from simulate.models import HostedHarnessStageOutput
 
-    desired: list[tuple[str, str, str, Any]] = []
+    existing = set(
+        HostedHarnessStageOutput.no_workspace_objects.filter(job=job).values_list(
+            "kind", flat=True
+        )
+    )
+    outputs: list[HostedHarnessStageOutput] = []
     # Contract stage output — from contract.json referenced in manifest.files.
-    contract_data = _load_bundle_file(manifest, "contract.json", job)
-    if contract_data is not None:
-        desired.append(
-            (
-                "contract",
-                "Contract",
-                (
-                    contract_data.get("one_liner", "")
-                    if isinstance(contract_data, dict)
-                    else ""
-                ),
-                contract_data,
-            )
-        )
-    # Environment stage output — bundle runtime/capabilities/seed.
-    processes = manifest.get("processes") or []
-    capabilities = manifest.get("capabilities") or {}
-    overrides = (
-        {
-            capability.get("configuration_name", slug): capability.get("protocol", "")
-            for slug, capability in capabilities.items()
-            if isinstance(capability, dict)
-        }
-        if isinstance(capabilities, dict)
-        else {}
-    )
-    desired.append(
-        (
-            "environment",
-            "Environment",
-            manifest.get("name", ""),
-            {
-                "services": [
-                    process.get("name")
-                    for process in processes
-                    if isinstance(process, dict) and process.get("name")
-                ],
-                "project": manifest.get("name", ""),
-                "managed": True,
-                "overrides": overrides,
-                "configuration_names": _bundle_configuration_names(manifest),
-                "runtime": manifest.get("runtime"),
-                "processes": processes,
-                "capabilities": capabilities,
-                "seed": manifest.get("seed"),
-                "readiness": manifest.get("readiness"),
-            },
-        )
-    )
-    # Scenarios stage output — from scenarios/ directories.
-    scenario_docs = _load_bundle_scenarios(manifest, job)
-    if scenario_docs:
-        from simulate.services.harness_scenarios import index_scenarios
-
-        indexed_bundle_scenarios = False
-        try:
-            with transaction.atomic():
-                index_scenarios(job, scenario_docs)
-            indexed_bundle_scenarios = True
-        except Exception:  # noqa: BLE001 - indexing must not block a run
-            logger.exception("could not index bundle scenarios job=%s", job.id)
-        if indexed_bundle_scenarios:
-            scenario_data = [
-                {
-                    **doc,
-                    "name": doc.get("name") or doc.get("scenario_key"),
-                    "use_case": doc.get("use_case") or doc.get("tests") or "",
-                }
-                for doc in scenario_docs
-            ]
-            desired.append(
-                (
-                    "scenarios",
-                    "Scenarios",
-                    f"{len(scenario_data)} pre-authored scenarios",
-                    scenario_data,
-                )
-            )
-    catalogue = _load_bundle_file(manifest, "sub_goals.json", job)
-    if isinstance(catalogue, dict):
-        goals = catalogue.get("sub_goals") or []
-        desired.append(
-            (
-                "sub_goals",
-                "Sub-goal catalogue",
-                f"{len(goals)} sub-goals",
-                catalogue,
-            )
-        )
-    listing = all_actors(_load_bundle_file(manifest, "actors.json", job))
-    if isinstance(listing, dict) and listing.get("call_actors"):
-        desired.append(
-            (
-                "call_actors",
-                "Actors",
-                call_actors_summary(listing),
-                listing,
-            )
-        )
-    existing_by_kind: dict[str, HostedHarnessStageOutput] = {}
-    for row in HostedHarnessStageOutput.no_workspace_objects.filter(
-        job=job,
-        kind__in=[kind for kind, _, _, _ in desired],
-        deleted=False,
-    ).order_by("-created_at", "-id"):
-        existing_by_kind.setdefault(row.kind, row)
-    to_create: list[HostedHarnessStageOutput] = []
-    to_update: list[HostedHarnessStageOutput] = []
-    now = timezone.now()
-    for kind, title, summary, data in desired:
-        existing_row = existing_by_kind.get(kind)
-        if existing_row is not None:
-            if (
-                existing_row.title != title
-                or existing_row.summary != summary
-                or existing_row.data != data
-            ):
-                existing_row.title = title
-                existing_row.summary = summary
-                existing_row.data = data
-                existing_row.updated_at = now
-                to_update.append(existing_row)
-        else:
-            to_create.append(
+    if "contract" not in existing:
+        contract_data = _load_bundle_file(manifest, "contract.json", job)
+        if contract_data is not None:
+            outputs.append(
                 HostedHarnessStageOutput(
                     job=job,
-                    title=title,
-                    summary=summary,
-                    kind=kind,
-                    data=data,
+                    title="Contract",
+                    summary=(
+                        contract_data.get("one_liner", "")
+                        if isinstance(contract_data, dict)
+                        else ""
+                    ),
+                    kind="contract",
+                    data=contract_data,
                 )
             )
-    if to_update:
-        HostedHarnessStageOutput.no_workspace_objects.bulk_update(
-            to_update, ["title", "summary", "data", "updated_at"]
+    # Environment stage output — bundle runtime/capabilities/seed.
+    if "environment" not in existing:
+        processes = manifest.get("processes") or []
+        capabilities = manifest.get("capabilities") or {}
+        outputs.append(
+            HostedHarnessStageOutput(
+                job=job,
+                title="Environment",
+                summary=manifest.get("name", ""),
+                kind="environment",
+                data={
+                    "services": [
+                        process.get("name")
+                        for process in processes
+                        if isinstance(process, dict) and process.get("name")
+                    ],
+                    "project": manifest.get("name", ""),
+                    "managed": True,
+                    "overrides": {
+                        capability.get("configuration_name", slug): capability.get(
+                            "protocol", ""
+                        )
+                        for slug, capability in capabilities.items()
+                        if isinstance(capability, dict)
+                    },
+                    "runtime": manifest.get("runtime"),
+                    "processes": processes,
+                    "capabilities": capabilities,
+                    "seed": manifest.get("seed"),
+                    "readiness": manifest.get("readiness"),
+                },
+            )
         )
-    if to_create:
-        HostedHarnessStageOutput.no_workspace_objects.bulk_create(to_create)
+    # Scenarios stage output — from scenarios/ directories.
+    if "scenarios" not in existing:
+        scenario_docs = _load_bundle_scenarios(manifest, job)
+        if scenario_docs:
+            from simulate.services.harness_scenarios import index_scenarios
+
+            indexed_bundle_scenarios = False
+            try:
+                with transaction.atomic():
+                    index_scenarios(job, scenario_docs)
+                indexed_bundle_scenarios = True
+            except Exception:  # noqa: BLE001 - indexing must not block a run
+                logger.exception("could not index bundle scenarios job=%s", job.id)
+            if indexed_bundle_scenarios:
+                scenario_data = [
+                    {
+                        **doc,
+                        "name": doc.get("name") or doc.get("scenario_key"),
+                        "use_case": doc.get("use_case") or doc.get("tests") or "",
+                    }
+                    for doc in scenario_docs
+                ]
+                outputs.append(
+                    HostedHarnessStageOutput(
+                        job=job,
+                        title="Scenarios",
+                        summary=f"{len(scenario_data)} pre-authored scenarios",
+                        kind="scenarios",
+                        data=scenario_data,
+                    )
+                )
+    if "sub_goals" not in existing:
+        catalogue = _load_bundle_file(manifest, "sub_goals.json", job)
+        if isinstance(catalogue, dict):
+            goals = catalogue.get("sub_goals") or []
+            outputs.append(
+                HostedHarnessStageOutput(
+                    job=job,
+                    title="Sub-goal catalogue",
+                    summary=f"{len(goals)} sub-goals",
+                    kind="sub_goals",
+                    data=catalogue,
+                )
+            )
+    if "call_actors" not in existing:
+        listing = all_actors(_load_bundle_file(manifest, "actors.json", job))
+        if isinstance(listing, dict) and listing.get("call_actors"):
+            outputs.append(
+                HostedHarnessStageOutput(
+                    job=job,
+                    title="Actors",
+                    summary=call_actors_summary(listing),
+                    kind="call_actors",
+                    data=listing,
+                )
+            )
+    if outputs:
+        HostedHarnessStageOutput.no_workspace_objects.bulk_create(outputs)
 
 
 def _load_bundle_file(manifest: dict, relative_path: str, job: HostedHarnessJob):
