@@ -2614,6 +2614,13 @@ PROVIDER_KEY_AUTH_EMAIL_ENABLED = (
 )
 
 REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
+AGENTCC_BILLING_REDIS_URL = os.getenv("AGENTCC_BILLING_REDIS_URL", "").strip()
+AGENTCC_BILLING_REDIS_REQUIRED = (
+    os.getenv("AGENTCC_BILLING_REDIS_REQUIRED", "false").lower() == "true"
+)
+AGENTCC_BILLING_REDIS_ALLOW_SHARED = (
+    os.getenv("AGENTCC_BILLING_REDIS_ALLOW_SHARED", "false").lower() == "true"
+)
 
 # Billing usage events go to the Redis stream usage:events, which only the
 # UsageConsumerWorkflow of Future AGI Cloud (ee.cloud) drains. Without it the

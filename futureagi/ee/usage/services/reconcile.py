@@ -332,6 +332,25 @@ def check_i6(org: Any, gateway_state: dict[str, Any] | None) -> InvariantResult:
     return _result("I6", 3, failures)
 
 
+DEFAULT_OUTBOX_MAX_LAG_MS = 300_000
+DEFAULT_OUTBOX_MAX_PENDING = 100
+DEFAULT_MAX_UNSETTLED_DELTA_MICROS = 10_000_000
+
+
+def _reconcile_setting_int(name: str, default: int) -> int:
+    from django.conf import settings
+
+    return max(0, int(getattr(settings, name, default)))
+
+
+def _outbox_lag_ms(gateway_state: dict[str, Any]) -> int | None:
+    for key in ("outbox_oldest_age_ms", "outbox_lag_ms"):
+        val = _gateway_int(gateway_state, key)
+        if val is not None:
+            return val
+    return None
+
+
 def check_i11(org: Any, gateway_state: dict[str, Any] | None) -> InvariantResult:
     account = _account(org)
     if (
@@ -340,11 +359,47 @@ def check_i11(org: Any, gateway_state: dict[str, Any] | None) -> InvariantResult
         or account.gateway_push_state == "na_managed_off"
     ):
         return _result("I11", 0, [], exempt=True)
-    pending = gateway_state.get("outbox_pending")
-    if account.gateway_acked_version != account.version or (
-        isinstance(pending, int) and pending > 0
-    ):
-        return _result("I11", 0, [])  # not quiescent: pushes or settlements in flight
+    pending = _gateway_int(gateway_state, "outbox_pending") or 0
+    if pending > 0:
+        max_lag_ms = _reconcile_setting_int(
+            "RECONCILE_OUTBOX_MAX_LAG_MS", DEFAULT_OUTBOX_MAX_LAG_MS
+        )
+        max_pending = _reconcile_setting_int(
+            "RECONCILE_OUTBOX_MAX_PENDING", DEFAULT_OUTBOX_MAX_PENDING
+        )
+        max_delta = _reconcile_setting_int(
+            "RECONCILE_MAX_UNSETTLED_DELTA_MICROS", DEFAULT_MAX_UNSETTLED_DELTA_MICROS
+        )
+        lag_ms = _outbox_lag_ms(gateway_state)
+        spent = _gateway_int(gateway_state, "spent_micros")
+        outbox_failures: list[str] = []
+        if lag_ms is not None and lag_ms > max_lag_ms:
+            outbox_failures.append(
+                f"gateway outbox stuck: pending={pending}, lag_ms={lag_ms} > {max_lag_ms}"
+            )
+        if pending > max_pending:
+            outbox_failures.append(
+                f"gateway outbox backlog exceeded: pending={pending} > {max_pending}"
+            )
+        if spent is not None:
+            s_in_flight = _sums(org)
+            if (spent - s_in_flight["S"]) > max_delta:
+                outbox_failures.append(
+                    f"unsettled spend delta {spent - s_in_flight['S']} exceeds tolerance"
+                    f" {max_delta} (pending={pending})"
+                )
+        if outbox_failures:
+            logger.error(
+                "reconcile_outbox_stuck",
+                org_id=str(org.pk),
+                outbox_pending=pending,
+                outbox_lag_ms=lag_ms,
+                failures=outbox_failures,
+            )
+            return _result("I11", 1, outbox_failures)
+        return _result("I11", 0, [])  # not quiescent: settlements in flight
+    if account.gateway_acked_version != account.version:
+        return _result("I11", 0, [])  # not quiescent: pushes in flight
     s = _sums(org)
     held = _gateway_int(gateway_state, "held_micros") or 0
     available = _gateway_int(gateway_state, "available_micros")

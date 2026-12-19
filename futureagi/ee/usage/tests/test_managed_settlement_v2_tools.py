@@ -540,13 +540,17 @@ def test_an_evictable_redis_is_warned_about_once_per_run(rds, reply, expected):
         )
     )
     with config, capture_logs() as logs:
-        ms.drain_managed_settlements(rds)
+        if expected:
+            with pytest.raises(ms.BillingRedisEvictableError):
+                ms.drain_managed_settlements(rds)
+        else:
+            ms.drain_managed_settlements(rds)
 
-    warned = _named(logs, "managed_settlement_redis_evictable")
-    assert [w["maxmemory_policy"] for w in warned] == expected
+    refused = _named(logs, "managed_settlement_redis_evictable")
+    assert [w["maxmemory_policy"] for w in refused] == expected
     unknown = _named(logs, "managed_settlement_redis_policy_unknown")
     assert len(unknown) == (1 if reply is None else 0)
-    assert all(w["log_level"] == "warning" for w in warned)
+    assert all(w["log_level"] == "error" for w in refused)
 
 
 # --- booked keys (the usage view) -------------------------------------------------------
