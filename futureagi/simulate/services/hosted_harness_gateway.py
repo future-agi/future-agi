@@ -4522,6 +4522,55 @@ _SOURCE_REPOSITORY = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 _SOURCE_REF = re.compile(r"^[A-Za-z0-9._/-]+$")
 
 
+class _ArchiveSizeLimitExceeded(Exception):
+    """Raised immediately when compressed archive output exceeds max_bytes."""
+
+
+class _BoundedWriteStream:
+    """Binary write wrapper that aborts as soon as written bytes exceed max_bytes."""
+
+    def __init__(self, target: Any, max_bytes: int) -> None:
+        self._target = target
+        self._max_bytes = max_bytes
+        self.written = 0
+
+    def write(self, data: bytes | bytearray | memoryview) -> int:
+        size = len(data)
+        if self.written + size > self._max_bytes:
+            raise _ArchiveSizeLimitExceeded
+        written = self._target.write(data)
+        self.written += written
+        return written
+
+    def flush(self) -> None:
+        self._target.flush()
+
+    def tell(self) -> int:
+        return self.written
+
+
+def _build_bounded_checkout_archive(
+    checkout: Path, *, max_bytes: int, temp_dir: str
+) -> tuple[bytes, TreeSize]:
+    """Compress a checkout directory into a spooled temp file, aborting at max_bytes."""
+    spool_limit = min(8 * 1024 * 1024, max_bytes) if max_bytes > 0 else 0
+    with tempfile.SpooledTemporaryFile(max_size=spool_limit, dir=temp_dir) as spool:
+        bounded = _BoundedWriteStream(spool, max_bytes=max_bytes)
+        try:
+            with tarfile.open(fileobj=bounded, mode="w:gz") as tar:
+                tar.add(checkout, arcname="source", recursive=True)
+                counts = TreeSize.from_members(tar.getmembers(), stop_at_limit=False)
+        except _ArchiveSizeLimitExceeded as exc:
+            raise HostedHarnessError(
+                "source_archive_too_large",
+                "The GitHub repository exceeds the hosted source size limit."
+                " Upload only the agent's folder as an archive.",
+                status_code=413,
+            ) from exc
+        spool.seek(0)
+        return spool.read(), counts
+
+
 def acquire_source_archive(
     organization_id: Any,
     workspace_id: Any,
@@ -4609,19 +4658,10 @@ def acquire_source_archive(
                 status_code=409,
             )
         shutil.rmtree(checkout / ".git", ignore_errors=True)
-        archive = io.BytesIO()
-        with tarfile.open(fileobj=archive, mode="w:gz") as tar:
-            tar.add(checkout, arcname="source", recursive=True)
-            counts = TreeSize.from_members(tar.getmembers(), stop_at_limit=False)
         max_bytes = getattr(settings, "ALK_HOSTED_SOURCE_MAX_BYTES", 256 * 1024 * 1024)
-        if archive.tell() > max_bytes:
-            raise HostedHarnessError(
-                "source_archive_too_large",
-                "The GitHub repository exceeds the hosted source size limit."
-                " Upload only the agent's folder as an archive.",
-                status_code=413,
-            )
-        body = archive.getvalue()
+        body, counts = _build_bounded_checkout_archive(
+            checkout, max_bytes=max_bytes, temp_dir=temp
+        )
         keep_size(
             checkout_size_key(
                 organization_id, workspace_id, installation_id, repository, commit_sha
@@ -17220,30 +17260,32 @@ def store_source_archive(
     links = links or {}
     validate_source_links(members.keys(), links)
     fingerprint = SourceFingerprint()
+    max_bytes = getattr(settings, "ALK_HOSTED_SOURCE_MAX_BYTES", 256 * 1024 * 1024)
+    bounded_archive = _BoundedWriteStream(archive, max_bytes=max_bytes)
     # Use fast gzip compression (level 1) instead of stdlib's default level 9 so
     # synchronous source folder uploads do not stall on CPU compression.
-    with tarfile.open(fileobj=archive, mode="w:gz", compresslevel=1) as tar:
-        for relative in sorted([*members, *links], key=path_order):
-            if relative in links:
-                target = links[relative]
-                fingerprint.add_symlink(relative, target)
-                tar.addfile(source_link_member(relative, target))
-                continue
-            data = members[relative].read()
-            fingerprint.add(relative, data)
-            total += len(data)
-            info = tarfile.TarInfo(f"source/{relative}")
-            info.size = len(data)
-            info.mode = 0o755 if data[:2] == b"#!" else 0o644
-            tar.addfile(info, io.BytesIO(data))
-    body = archive.getvalue()
-    max_bytes = getattr(settings, "ALK_HOSTED_SOURCE_MAX_BYTES", 256 * 1024 * 1024)
-    if len(body) > max_bytes:
+    try:
+        with tarfile.open(fileobj=bounded_archive, mode="w:gz", compresslevel=1) as tar:
+            for relative in sorted([*members, *links], key=path_order):
+                if relative in links:
+                    target = links[relative]
+                    fingerprint.add_symlink(relative, target)
+                    tar.addfile(source_link_member(relative, target))
+                    continue
+                data = members[relative].read()
+                fingerprint.add(relative, data)
+                total += len(data)
+                info = tarfile.TarInfo(f"source/{relative}")
+                info.size = len(data)
+                info.mode = 0o755 if data[:2] == b"#!" else 0o644
+                tar.addfile(info, io.BytesIO(data))
+    except _ArchiveSizeLimitExceeded as exc:
         raise HostedHarnessError(
             "source_archive_too_large",
             "compressed source exceeds the hosted source limit",
             status_code=413,
-        )
+        ) from exc
+    body = archive.getvalue()
     folder = (name or "uploaded-agent")[:255]
     while len(quote(folder)) > _FOLDER_NAME_BYTES:
         folder = folder[:-1]
