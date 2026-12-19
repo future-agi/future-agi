@@ -560,7 +560,10 @@ from simulate.models import (
 )
 from simulate.models.eval_config import resolve_eval_config_kb_id
 from simulate.models.run_test import CreateCallExecution
-from simulate.models.scenarios import run_test_scenario_scope
+from simulate.models.scenarios import (
+    run_test_column_scope,
+    run_test_scenario_scope,
+)
 from simulate.models.simulator_agent import (
     SimulatorAgent,
     run_test_simulator_agent_scope,
@@ -6434,7 +6437,11 @@ class TestExecutor:
                         column_scenario_name = None
                         try:
                             column = Column.objects.select_related("dataset").get(
-                                id=value, deleted=False
+                                run_test_column_scope(
+                                    call_execution.test_execution.run_test
+                                ),
+                                id=value,
+                                deleted=False,
                             )
                             column_name = column.name
                             if column.dataset:
