@@ -7742,6 +7742,7 @@ class HostedHarnessGateway:
             and build_checkpoint_archive is None
             and customization is None
             and benchmark_job is None
+            and not url_gym.is_website_job(job)
             and not (payload.get("metadata") or {}).get("simulation_only")
             and getattr(settings, "ALK_HOSTED_BUILDER_SESSION", True)
         ):
@@ -9022,6 +9023,7 @@ class HostedHarnessGateway:
                 and design is None
                 and customization is None
                 and benchmark_job is None
+                and not url_gym.is_website_job(job)
                 and getattr(settings, "ALK_HOSTED_BUILDER_SESSION", True)
             )
             bundle_command = (
