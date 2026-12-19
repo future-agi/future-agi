@@ -23,12 +23,13 @@ _ensure_futureagi_on_path()
 
 
 def _load_export_scope():
-    try:
+    cached = sys.modules.get("tracer.services.dataset_export_scope")
+    if cached is not None:
+        return cached
+    if importlib.util.find_spec("django") is not None:
         from tracer.services import dataset_export_scope
 
         return dataset_export_scope
-    except Exception:
-        pass
 
     def _mod(name: str, **attrs):
         m = types.ModuleType(name)
@@ -155,18 +156,30 @@ def test_lock_export_scope_rows_locks_all_scope_rows_in_order():
     ws_mod = importlib.import_module("accounts.models.workspace")
 
     with (
-        patch.object(des.Dataset, "no_workspace_objects", _make_manager("dataset")),
-        patch.object(des.Project, "no_workspace_objects", _make_manager("project")),
-        patch.object(des.Workspace, "no_workspace_objects", _make_manager("workspace")),
         patch.object(
-            org_mem_mod.OrganizationMembership,
-            "_base_manager",
-            _make_manager("org_membership"),
+            des,
+            "Dataset",
+            SimpleNamespace(no_workspace_objects=_make_manager("dataset")),
         ),
         patch.object(
-            ws_mod.WorkspaceMembership,
-            "_base_manager",
-            _make_manager("ws_membership"),
+            des,
+            "Project",
+            SimpleNamespace(no_workspace_objects=_make_manager("project")),
+        ),
+        patch.object(
+            des,
+            "Workspace",
+            SimpleNamespace(no_workspace_objects=_make_manager("workspace")),
+        ),
+        patch.object(
+            org_mem_mod,
+            "OrganizationMembership",
+            SimpleNamespace(_base_manager=_make_manager("org_membership")),
+        ),
+        patch.object(
+            ws_mod,
+            "WorkspaceMembership",
+            SimpleNamespace(_base_manager=_make_manager("ws_membership")),
         ),
     ):
         des._lock_export_scope_rows(
@@ -208,18 +221,30 @@ def test_lock_export_scope_rows_skips_workspace_locks_for_org_wide_scope():
     ws_mod = importlib.import_module("accounts.models.workspace")
 
     with (
-        patch.object(des.Dataset, "no_workspace_objects", _make_manager("dataset")),
-        patch.object(des.Project, "no_workspace_objects", _make_manager("project")),
-        patch.object(des.Workspace, "no_workspace_objects", _make_manager("workspace")),
         patch.object(
-            org_mem_mod.OrganizationMembership,
-            "_base_manager",
-            _make_manager("org_membership"),
+            des,
+            "Dataset",
+            SimpleNamespace(no_workspace_objects=_make_manager("dataset")),
         ),
         patch.object(
-            ws_mod.WorkspaceMembership,
-            "_base_manager",
-            _make_manager("ws_membership"),
+            des,
+            "Project",
+            SimpleNamespace(no_workspace_objects=_make_manager("project")),
+        ),
+        patch.object(
+            des,
+            "Workspace",
+            SimpleNamespace(no_workspace_objects=_make_manager("workspace")),
+        ),
+        patch.object(
+            org_mem_mod,
+            "OrganizationMembership",
+            SimpleNamespace(_base_manager=_make_manager("org_membership")),
+        ),
+        patch.object(
+            ws_mod,
+            "WorkspaceMembership",
+            SimpleNamespace(_base_manager=_make_manager("ws_membership")),
         ),
     ):
         des._lock_export_scope_rows(
