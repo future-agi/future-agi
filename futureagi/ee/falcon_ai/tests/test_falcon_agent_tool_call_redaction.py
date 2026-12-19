@@ -341,6 +341,8 @@ def test_agent_loop_redacts_secret_values_in_confirmation_prompt_and_metadata():
 
     conversation = SimpleNamespace(
         id="conv-confirm-1",
+        pk="conv-confirm-1",
+        title="Existing",
         context_summary="",
         metadata={},
     )
