@@ -5,12 +5,15 @@ import Iconify from "src/components/iconify";
 import { ReleaseNotes, ReleaseTools } from "./ReleaseDetail";
 import { PairedBars } from "./ChipPopover";
 import InteractionGrid from "./InteractionGrid";
+import LaneDetail from "./LaneDetail";
 import ToolSpeedProof from "./ToolSpeedProof";
+import { laneDetail } from "./markedDetail";
 import { flashSx, useLeadFocus } from "./leadFocus";
 import {
   LANE_ICON,
   STATE,
   STATE_WORD,
+  eventById,
   gridIsWhole,
   sourceTip,
   toolProofOf,
@@ -52,6 +55,8 @@ function RuledOutRow({
   const notes = row.notes ?? [];
   const tools = row.tools ?? null;
   const toolCount = (tools?.added?.length ?? 0) + (tools?.removed?.length ?? 0);
+  // A gateway's rule or a knowledge-base document, as marked.
+  const detail = laneDetail(eventById(result, row.eventId));
   // One that came after keeps to when it landed, as its chip does.
   const toolProof =
     row.lane === "tool" && row.state !== STATE.AFTER
@@ -63,6 +68,7 @@ function RuledOutRow({
     Boolean(row.reason) ||
     notes.length > 0 ||
     toolCount > 0 ||
+    Boolean(detail) ||
     Boolean(toolProof);
   const { ref, flash } = useLeadFocus(
     focus,
@@ -188,6 +194,11 @@ function RuledOutRow({
               <ReleaseTools tools={tools} />
             </Box>
           )}
+          {detail && (
+            <Box sx={{ mb: proof || toolProof ? 0.5 : 0 }}>
+              <LaneDetail detail={detail} noun={noun} />
+            </Box>
+          )}
           {/* One proof: a whole grid already holds both groups. The design
               puts nothing between the reason and the bars; the gaps and
               the balance check stay in the change's own popover. */}
@@ -287,7 +298,10 @@ RuledOut.propTypes = {
   unit: PropTypes.string,
   /** lowerIsWorse(request): which side of the measure is worse, if any. */
   lowerWorse: PropTypes.bool,
-  /** The explanation's snapshot, for a tool change's proof. */
+  /**
+   * The explanation's snapshot, for a tool change's proof and a gateway's
+   * rule or a knowledge-base document.
+   */
   result: PropTypes.object,
   /**
    * `{ eventId, n }`: the change a strip chip was double-clicked on; its

@@ -260,7 +260,31 @@ export function rescoredResult(explanation) {
     backed && result.confidence === "timing_only"
       ? "likely"
       : result.confidence;
-  return { ...result, checks, confidence };
+  const odds = result.odds ?? signOdds(explanation.rescore, model.new);
+  return { ...result, checks, confidence, odds };
+}
+
+/**
+ * How sure a finished re-score of a pass/fail eval is, as the "how sure"
+ * tiles read `result.odds`: the server's sign test on the runs that flipped
+ * (`rescore.odds`), with the method in words for the tile's ⓘ, "Sign test:
+ * 36 re-scored sessions got worse under Tone v4, 0 better.". Null without
+ * one.
+ */
+export function signOdds(rescore, newLabel = "the new version") {
+  const odds = rescore?.odds;
+  const flips = rescore?.flips;
+  if (!isRow(odds) || !isText(odds.bucket) || !isRow(flips)) return null;
+  const worse = Number(flips.worse) || 0;
+  const better = Number(flips.better) || 0;
+  const rows = isText(rescore.unit) ? rescore.unit : "rows";
+  return {
+    p: isNumber(odds.p) ? odds.p : null,
+    bucket: odds.bucket,
+    range: isNumber(odds.range) ? odds.range : null,
+    method: "sign",
+    tip: `Sign test: ${worse} re-scored ${rows} got worse under ${newLabel}, ${better} better.`,
+  };
 }
 
 /**

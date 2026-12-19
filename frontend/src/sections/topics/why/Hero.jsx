@@ -283,14 +283,15 @@ export default function Hero({
           sx={{ mt: 2 }}
         >
           <FactorBars model={factors} />
-          {oddsTiles(result).length > 0 && (
+          {oddsTiles(proved).length > 0 && (
             <Box sx={{ flex: "1 1 280px", minWidth: 0, maxWidth: 432 }}>
-              <NumberTiles result={result} />
+              <NumberTiles result={proved} />
             </Box>
           )}
         </Stack>
       ) : (
-        <NumberTiles result={result} />
+        // A finished re-score adds its sign test where the run had none.
+        <NumberTiles result={proved} />
       )}
     </Box>
   );

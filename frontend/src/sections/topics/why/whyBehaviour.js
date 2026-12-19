@@ -523,6 +523,24 @@ export function flipsOf(result) {
 }
 
 /**
+ * When the eval changed how the number is measured, the flip counts of its
+ * finished re-score (`explanation.rescore.flips`), as flipsOf gives them: the
+ * same runs scored by both versions, worse when only the new version fails
+ * one. Null for any other verdict, until the re-score is done, or for an eval
+ * with no verdict to flip.
+ */
+export function rescoreFlipsOf(result, explanation) {
+  const changed =
+    result?.verdict?.kind === "eval_changed" &&
+    result?.family === "measurement";
+  const rescore = explanation?.rescore;
+  if (!changed || !isObject(rescore) || rescore.status !== "completed") {
+    return null;
+  }
+  return flipsOf({ flips: rescore.flips });
+}
+
+/**
  * The flip bar's parts in legend order, each with the word after its count
  * in the legend ("165 same") and in the bar's name for a screen reader
  * ("165 unchanged").

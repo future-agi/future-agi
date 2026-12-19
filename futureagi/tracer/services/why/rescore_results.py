@@ -17,6 +17,15 @@ one result a row from each version).
   the old one before it) in two parts that add up to it on the sample: the
   eval's own part, the new version against the old on the rows after the
   onset, and the rows' part, the old version after against before.
+- ``flips``: for a pass/fail eval, how many of the rows both versions
+  answered pass under the old version and fail under the new (``worse``),
+  the other way (``better``) or got the same verdict (``same``); None for a
+  score, which has no verdict to flip.
+- ``odds``: how sure the flips are, by the sign test: ``p``, the chance that
+  the rows that flipped would split this unevenly between worse and better
+  by chance alone (two-sided, exact), its ``bucket`` in the page's words, and
+  ``range``, the 95% range of the share of rows that got worse, in points.
+  None without flips.
 """
 
 from __future__ import annotations
@@ -30,7 +39,7 @@ from django.utils import timezone
 from tracer.models.eval_task import EvalTaskStatus
 from tracer.models.instant_eval import InstantEvalRow
 from tracer.models.why import COMPLETED, FAILED, RUNNING, WhyRescore
-from tracer.services.why import lanes, rescore
+from tracer.services.why import explain, lanes, rescore
 
 PASS_FAIL = "PASS_FAIL"
 SCORE = "SCORE"
@@ -93,6 +102,44 @@ def _scores(rescore_row: WhyRescore, output) -> list[tuple[str, str, float]]:
 
 def _mean(values: list[float]) -> float | None:
     return sum(values) / len(values) if values else None
+
+
+def _flips(both: list[dict], output, unit) -> dict | None:
+    """The rows both versions answered, by how their verdict moved: worse
+    when only the new version fails one, better when only the old one does.
+    None for a score or with no such rows."""
+    if output != PASS_FAIL or not both:
+        return None
+    worse = sum(1 for e in both if e[rescore.OLD] > e[rescore.NEW])
+    better = sum(1 for e in both if e[rescore.OLD] < e[rescore.NEW])
+    rows = unit if unit in ("sessions", "traces", "spans") else "rows"
+    return {
+        "worse": worse,
+        "better": better,
+        "same": len(both) - worse - better,
+        "matched_on": f"the same {rows}, scored by both versions",
+    }
+
+
+def sign_odds(flips: dict | None) -> dict | None:
+    """The sign test on ``flips`` (see the module): ``{p, bucket, range}``, or
+    None without rows. With no row flipped either way, nothing is uneven and
+    ``p`` is 1."""
+    if not flips:
+        return None
+    worse, better = flips["worse"], flips["better"]
+    n = worse + better + flips["same"]
+    if not n:
+        return None
+    flipped = worse + better
+    tail = sum(math.comb(flipped, k) for k in range(max(worse, better), flipped + 1))
+    p = min(1.0, 2 * tail / 2**flipped) if flipped else 1.0
+    share = worse / n
+    return {
+        "p": p,
+        "bucket": explain.odds(p),
+        "range": 1.96 * math.sqrt(share * (1 - share) / n) * 100,
+    }
 
 
 def _version(rescore_row: WhyRescore, version) -> dict:
@@ -193,6 +240,7 @@ def read(rescore_row: WhyRescore, output) -> dict:
             "reported": after[rescore.NEW] - before[rescore.OLD],
         }
     status, error = _status(rescore_row, len(both), expected)
+    flips = _flips(both, output, rescore_row.unit)
     return {
         "id": str(rescore_row.id),
         "status": status,
@@ -212,6 +260,8 @@ def read(rescore_row: WhyRescore, output) -> dict:
         "scores": scores,
         "days": days,
         "split": split,
+        "flips": flips,
+        "odds": sign_odds(flips),
     }
 
 
