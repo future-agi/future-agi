@@ -96,7 +96,9 @@ def test_benchmark_import_reports_explicit_and_implicit_grader_substitutions() -
     ]
 
 
-def test_vendor_sanitization_handles_underscore_tokens_plurals_and_identifiers() -> None:
+def test_vendor_sanitization_handles_underscore_tokens_plurals_and_identifiers() -> (
+    None
+):
     unadapted, substitutions = extract_benchmark_adaptation_notices(
         expected_grader_kind="numeric_exact",
         parity={
