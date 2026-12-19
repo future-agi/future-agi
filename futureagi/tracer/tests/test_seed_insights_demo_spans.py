@@ -552,6 +552,13 @@ class EveryClickHouse(FakeClickHouse):
     def command(self, sql, parameters=None, settings=None):
         params = dict(parameters or {})
         self.commands.append((sql, params))
+        if sql == demo_spans.PURGE_TRACES:
+            self.tables["traces"] = [
+                row
+                for row in self.tables["traces"]
+                if str(row["project_id"]) != params["project"]
+            ]
+            return
         table = INSERT_INTO.match(sql).group(1)
         _, version, since = TABLES[table]
         for row in self._mine(table, params["project"]):
@@ -638,15 +645,28 @@ def test_a_rerun_buries_the_whole_earlier_run_in_clickhouse(
     assert not before & after
     # INSERT ... SELECTs, each scoped to the project and a slice of its time;
     # the first run found nothing to bury.
-    buried = {
-        INSERT_INTO.match(sql).group(1)
+    support = [
+        sql
         for sql, params in every_clickhouse.commands
         if params["project"] == ids["support"]
-    }
-    assert buried == {"spans", "traces", "trace_sessions", "end_users"}
+    ]
+    inserts = [INSERT_INTO.match(sql) for sql in support]
+    buried = {found.group(1) for found in inserts if found}
+    assert buried == {"spans", "trace_sessions", "end_users"}
     for sql, params in every_clickhouse.commands:
         assert "WHERE project_id = {project:UUID}" in sql
-        assert params["lo"] < params["hi"]
+        if sql != demo_spans.PURGE_TRACES:
+            assert params["lo"] < params["hi"]
+    # The earlier run's traces are gone, not buried: the trace dictionary
+    # would hold buried ones in memory for good.
+    assert support.count(demo_spans.PURGE_TRACES) == 2
+    traces = [
+        row
+        for row in every_clickhouse.tables["traces"]
+        if str(row["project_id"]) == ids["support"]
+    ]
+    assert traces and not any(row.get("is_deleted") for row in traces)
+    assert {str(row["session_id"]) for row in traces} == units
 
 
 def test_every_unit_is_written_once_a_run(organization, workspace, every_clickhouse):

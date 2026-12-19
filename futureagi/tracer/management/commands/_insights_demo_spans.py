@@ -11,9 +11,10 @@ With ``--every-unit`` (``Every``), every unit the Topics rows count gets its
 rows instead, both weeks, so every view reads the population Topics counts.
 The units are kept while the Topics rows are made and written after the
 commit, the project's earlier rows buried first in ClickHouse itself, in
-small statements: a span costs ClickHouse about 50 KB while it goes in, and
-each trace about 2 KB of the trace dictionary it then holds in memory, so
-pick ``--scale`` for the ClickHouse at hand.
+small statements (its earlier traces removed: ``PURGE_TRACES``): a span
+costs ClickHouse about 50 KB while it goes in, and each trace about 1.3 KB
+of the trace dictionary it then holds in memory, twice that while the
+dictionary reloads, so pick ``--scale`` for the ClickHouse at hand.
 
 Which units otherwise: for each want topic, this week's newest, as many as
 its share of ``--span-units`` (at least ``FLOOR``, or the topic's whole week
@@ -968,12 +969,18 @@ EVERY_PAUSE = 0.25
 # views and projections), and the live stack gives ClickHouse 3 GiB.
 BURY_SLICES = {
     "spans": "start_time",
-    "traces": "created_at",
     "trace_sessions": "first_seen",
     "end_users": "first_seen",
 }
 BURY_ROWS = 1_000
 BURY_BUCKET = timedelta(minutes=10)
+# Traces are removed, not buried: the trace dictionary (trace_dict) loads
+# every row of traces, deleted or not, so buried traces of earlier runs
+# would stay in ClickHouse's memory for good (about 1.3 KB a trace; a run of
+# every unit writes hundreds of thousands). One lightweight DELETE scoped to
+# the project; traces is a small table with no projections.
+PURGE_TRACES = "DELETE FROM traces WHERE project_id = {project:UUID}"
+PURGE_SETTINGS = {"max_threads": 1, "max_memory_usage": SEED_MEMORY}
 
 
 def _bury_sql(table: str, columns: tuple[str, ...]) -> str:
@@ -1036,18 +1043,16 @@ def _bury_windows(client, table: str, project_id: str) -> list[tuple]:
 
 
 def bury_project(client, project_id: str) -> int:
-    """Writes every live span, trace, session and end user of the seeded
-    project again deleted, in ClickHouse itself: an INSERT ... SELECT for
-    each window of about ``BURY_ROWS`` rows a table holds
-    (``_bury_windows``), scoped to the project, so each statement stays
-    small. Inserts only, as the app's tombstone helper writes; no DELETE or
-    ALTER. Returns the spans buried."""
+    """Writes every live span, session and end user of the seeded project
+    again deleted, in ClickHouse itself: an INSERT ... SELECT for each
+    window of about ``BURY_ROWS`` rows a table holds (``_bury_windows``),
+    scoped to the project, so each statement stays small; then removes the
+    project's traces (``PURGE_TRACES``). Returns the spans buried."""
     from tracer.services.clickhouse.v2.adapter import CH_INSERT_COLUMNS
     from tracer.services.clickhouse.v2.curated_writer import (
         _END_USER_COLUMNS,
         _TRACE_SESSION_COLUMNS,
     )
-    from tracer.services.clickhouse.v2.trace_writer import _TRACE_COLUMNS
 
     now = time.time_ns()
     found = client.query(
@@ -1057,7 +1062,6 @@ def bury_project(client, project_id: str) -> int:
     ).result_rows
     tables = (
         ("spans", (*CH_INSERT_COLUMNS, "trace_name", "_version")),
-        ("traces", _TRACE_COLUMNS),
         ("trace_sessions", _TRACE_SESSION_COLUMNS),
         ("end_users", _END_USER_COLUMNS),
     )
@@ -1075,6 +1079,9 @@ def bury_project(client, project_id: str) -> int:
                 },
                 settings=BURY_SETTINGS,
             )
+    client.command(
+        PURGE_TRACES, parameters={"project": project_id}, settings=PURGE_SETTINGS
+    )
     return int(found[0][0]) if found else 0
 
 
