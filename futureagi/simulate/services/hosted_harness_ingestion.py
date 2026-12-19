@@ -4,8 +4,11 @@ import hashlib
 import json
 import logging
 import math
+import random
 import re
 import tempfile
+import threading
+import time
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -340,6 +343,11 @@ def _signal_terminal_best_effort(job_id: str, attempt_id: str) -> None:
 DEFAULT_INGESTION_LOCK_TIMEOUT_MS = 2000
 DEFAULT_INGESTION_STATEMENT_TIMEOUT_MS = 15000
 DEFAULT_INGESTION_BUSY_RETRY_AFTER_SECONDS = 2
+DEFAULT_INGESTION_BUSY_RETRY_AFTER_JITTER_SECONDS = 2
+DEFAULT_INGESTION_STATEMENT_TIMEOUT_MAX_RETRIES = 3
+_STATEMENT_TIMEOUT_WINDOW_SECONDS = 300.0
+_STATEMENT_TIMEOUT_TRACKER_LOCK = threading.Lock()
+_STATEMENT_TIMEOUT_HITS: dict[tuple[str, str], list[float]] = {}
 _LOCK_OR_TIMEOUT_SQLSTATES = frozenset({"55P03", "57014"})
 _LOCK_OR_TIMEOUT_CLASS_NAMES = frozenset({"LockNotAvailable", "QueryCanceled"})
 _LOCK_OR_TIMEOUT_MESSAGES = (
@@ -350,6 +358,11 @@ _LOCK_OR_TIMEOUT_MESSAGES = (
 )
 _PREFETCH_READ_ARTIFACT_KINDS = (
     "transcript",
+    "tool_trace",
+    "visual_timeline",
+    "cua_guards",
+)
+_PREFETCH_SCENARIO_ARTIFACT_KINDS = (
     "tool_trace",
     "visual_timeline",
     "cua_guards",
@@ -383,7 +396,7 @@ def _ingestion_statement_timeout_ms() -> int:
 
 
 def _ingestion_busy_retry_after_seconds() -> int:
-    return max(
+    base = max(
         1,
         int(
             getattr(
@@ -393,6 +406,73 @@ def _ingestion_busy_retry_after_seconds() -> int:
             )
         ),
     )
+    jitter = max(
+        0,
+        int(
+            getattr(
+                settings,
+                "HOSTED_HARNESS_INGESTION_RETRY_AFTER_JITTER_SECONDS",
+                DEFAULT_INGESTION_BUSY_RETRY_AFTER_JITTER_SECONDS,
+            )
+        ),
+    )
+    if jitter <= 0:
+        return base
+    return base + random.randint(0, jitter)
+
+
+def _ingestion_statement_timeout_max_retries() -> int:
+    return max(
+        1,
+        int(
+            getattr(
+                settings,
+                "HOSTED_HARNESS_INGESTION_STATEMENT_TIMEOUT_MAX_RETRIES",
+                DEFAULT_INGESTION_STATEMENT_TIMEOUT_MAX_RETRIES,
+            )
+        ),
+    )
+
+
+def _reset_statement_timeout_tracker() -> None:
+    with _STATEMENT_TIMEOUT_TRACKER_LOCK:
+        _STATEMENT_TIMEOUT_HITS.clear()
+
+
+def is_ingestion_statement_timeout_error(exc: BaseException) -> bool:
+    seen: set[int] = set()
+    cur: BaseException | None = exc
+    while cur is not None and id(cur) not in seen:
+        seen.add(id(cur))
+        sqlstate = getattr(cur, "sqlstate", None) or getattr(cur, "pgcode", None)
+        if sqlstate == "57014":
+            return True
+        if type(cur).__name__ == "QueryCanceled":
+            return True
+        if "statement timeout" in str(cur).lower():
+            return True
+        cur = cur.__cause__ or cur.__context__
+    return False
+
+
+def _record_statement_timeout_hit(attempt_id: Any, scenario_key: str | None) -> int:
+    key = (str(attempt_id or ""), str(scenario_key or ""))
+    now = time.monotonic()
+    cutoff = now - _STATEMENT_TIMEOUT_WINDOW_SECONDS
+    with _STATEMENT_TIMEOUT_TRACKER_LOCK:
+        if len(_STATEMENT_TIMEOUT_HITS) > 2048:
+            for tracked_key in list(_STATEMENT_TIMEOUT_HITS):
+                kept = [
+                    ts for ts in _STATEMENT_TIMEOUT_HITS[tracked_key] if ts >= cutoff
+                ]
+                if kept:
+                    _STATEMENT_TIMEOUT_HITS[tracked_key] = kept
+                else:
+                    del _STATEMENT_TIMEOUT_HITS[tracked_key]
+        hits = [ts for ts in _STATEMENT_TIMEOUT_HITS.get(key, ()) if ts >= cutoff]
+        hits.append(now)
+        _STATEMENT_TIMEOUT_HITS[key] = hits
+        return len(hits)
 
 
 def is_ingestion_lock_timeout_error(exc: BaseException) -> bool:
@@ -422,11 +502,22 @@ def ingestion_busy_error() -> HostedHarnessError:
     )
 
 
+def _ingestion_statement_timeout_capped_error() -> HostedHarnessError:
+    return HostedHarnessError(
+        "ingestion_statement_timeout",
+        "Ingestion repeatedly exceeded the database statement timeout.",
+        status_code=503,
+        retryable=False,
+    )
+
+
 _DEFAULT_LOCAL_LIMITS = local_limits
 
 
 @contextmanager
-def _bounded_ingestion_transaction():
+def _bounded_ingestion_transaction(
+    *, attempt_id: Any = None, scenario_key: str | None = None
+):
     try:
         with transaction.atomic():
             if (
@@ -441,6 +532,28 @@ def _bounded_ingestion_transaction():
             else:
                 yield
     except OperationalError as exc:
+        if is_ingestion_statement_timeout_error(exc):
+            hits = _record_statement_timeout_hit(attempt_id, scenario_key)
+            max_retries = _ingestion_statement_timeout_max_retries()
+            if hits >= max_retries:
+                logger.error(
+                    "hosted harness ingestion statement timeout retry cap exceeded "
+                    "attempt=%s scenario=%s hits=%d max_retries=%d",
+                    attempt_id,
+                    scenario_key,
+                    hits,
+                    max_retries,
+                )
+                raise _ingestion_statement_timeout_capped_error() from exc
+            logger.warning(
+                "hosted harness ingestion statement timeout "
+                "attempt=%s scenario=%s hits=%d/%d",
+                attempt_id,
+                scenario_key,
+                hits,
+                max_retries,
+            )
+            raise ingestion_busy_error() from exc
         if is_ingestion_lock_timeout_error(exc):
             raise ingestion_busy_error() from exc
         raise
@@ -465,7 +578,7 @@ def _read_storage_object_bytes(object_key: str) -> bytes:
 
 
 def _prefetch_receipt_artifact_bytes(
-    job_id: Any,
+    attempt: HostedHarnessAttempt,
     body: dict[str, Any],
     *,
     recovered_artifact_ids: list[str] | None = None,
@@ -473,6 +586,7 @@ def _prefetch_receipt_artifact_bytes(
     call_data = body.get("call")
     if not isinstance(call_data, dict):
         return {}
+    job_id = attempt.job_id
     scenario_key = str(body.get("scenario_key") or "")
     digests: list[str] = []
     transcript_id = call_data.get("transcript_artifact")
@@ -491,13 +605,27 @@ def _prefetch_receipt_artifact_bytes(
             ).values_list("object_key", "kind")
         )
     if scenario_key:
-        rows.extend(
-            HostedHarnessArtifact.no_workspace_objects.filter(
+        job_ref = getattr(attempt, "job", None)
+        rerun_start = (
+            _rerun_started_at(job_ref, body.get("attempt_id"))
+            if job_ref is not None
+            else None
+        )
+        for kind in _PREFETCH_SCENARIO_ARTIFACT_KINDS:
+            qs = HostedHarnessArtifact.no_workspace_objects.filter(
                 job_id=job_id,
                 scenario_key=scenario_key,
-                kind__in=("tool_trace", "visual_timeline", "cua_guards"),
-            ).values_list("object_key", "kind")
-        )
+                kind=kind,
+            )
+            if kind == "tool_trace" and rerun_start is not None:
+                qs = qs.filter(created_at__gte=rerun_start)
+            newest_key = (
+                qs.order_by("-created_at", "-id")
+                .values_list("object_key", flat=True)
+                .first()
+            )
+            if newest_key:
+                rows.append((newest_key, kind))
 
     prefetched: dict[str, bytes] = {}
     for object_key, kind in rows:
@@ -530,7 +658,7 @@ def ingest_event_batch(
         field="events",
     )
     rejected: list[dict[str, Any]] = []
-    with _bounded_ingestion_transaction():
+    with _bounded_ingestion_transaction(attempt_id=attempt.id):
         attempt = (
             HostedHarnessAttempt.no_workspace_objects.select_for_update()
             .select_related("job")
@@ -642,6 +770,7 @@ def ingest_result_receipt(
     # call timestamps before receipt writes, while retaining the original wire body.
     if body.get("call") is not None:
         receipt_call_times(body["call"])
+    _assert_current_attempt(attempt)
     skip_prefetch = (
         not repair_existing
         and not recovered_artifact_ids
@@ -653,12 +782,14 @@ def ingest_result_receipt(
         {}
         if skip_prefetch
         else _prefetch_receipt_artifact_bytes(
-            attempt.job_id,
+            attempt,
             body,
             recovered_artifact_ids=recovered_artifact_ids,
         )
     )
-    with _bounded_ingestion_transaction():
+    with _bounded_ingestion_transaction(
+        attempt_id=attempt.id, scenario_key=body.get("scenario_key")
+    ):
         attempt = (
             HostedHarnessAttempt.no_workspace_objects.select_for_update()
             .select_related("job")
@@ -720,19 +851,12 @@ def ingest_result_receipt(
                 or _receipt_needs_recovered_media(allocation, recovered_artifact_ids)
             ):
                 _assert_receipt_artifacts(attempt.job, body)
-                if prefetched_bytes:
-                    _apply_receipt_to_call(
-                        allocation,
-                        body,
-                        recovered_artifact_ids=recovered_artifact_ids,
-                        prefetched_bytes=prefetched_bytes,
-                    )
-                else:
-                    _apply_receipt_to_call(
-                        allocation,
-                        body,
-                        recovered_artifact_ids=recovered_artifact_ids,
-                    )
+                _apply_receipt_to_call(
+                    allocation,
+                    body,
+                    recovered_artifact_ids=recovered_artifact_ids,
+                    prefetched_bytes=prefetched_bytes,
+                )
                 update_execution_counts(attempt.job)
             if replay_usage:
                 transaction.on_commit(lambda: replay_harness_usage(attempt))
@@ -796,19 +920,12 @@ def ingest_result_receipt(
                 status=body["status"],
                 body=_sanitize_receipt_for_storage(body),
             )
-        if prefetched_bytes:
-            _apply_receipt_to_call(
-                allocation,
-                body,
-                recovered_artifact_ids=recovered_artifact_ids,
-                prefetched_bytes=prefetched_bytes,
-            )
-        else:
-            _apply_receipt_to_call(
-                allocation,
-                body,
-                recovered_artifact_ids=recovered_artifact_ids,
-            )
+        _apply_receipt_to_call(
+            allocation,
+            body,
+            recovered_artifact_ids=recovered_artifact_ids,
+            prefetched_bytes=prefetched_bytes,
+        )
         update_execution_counts(attempt.job)
         if attempt.cleanup_verified_at is not None:
             settle_late_run_delivery(attempt)
@@ -1105,7 +1222,7 @@ def ingest_manifest(
             "digest_mismatch", "manifest digest did not match", status_code=422
         )
     _assert_body_binding(attempt, body)
-    with _bounded_ingestion_transaction():
+    with _bounded_ingestion_transaction(attempt_id=attempt.id):
         attempt = (
             HostedHarnessAttempt.no_workspace_objects.select_for_update()
             .select_related("job")
@@ -1901,43 +2018,26 @@ def _apply_receipt_to_call(
         )
         base_time = None
         if transcript is not None:
-            if prefetched_bytes:
-                base_time = _ingest_hosted_transcript(
-                    call,
-                    transcript,
-                    metadata,
-                    prefetched_bytes=prefetched_bytes,
-                )
-            else:
-                base_time = _ingest_hosted_transcript(
-                    call,
-                    transcript,
-                    metadata,
-                )
+            base_time = _ingest_hosted_transcript(
+                call,
+                transcript,
+                metadata,
+                prefetched_bytes=prefetched_bytes,
+            )
             chat_stored = (
                 call.simulation_call_type == CallExecution.SimulationCallType.TEXT
             )
             call.transcript_available = True
             update_fields.append("transcript_available")
-        if prefetched_bytes:
-            tool_trace, tool_calls = _select_and_read_hosted_tool_trace(
-                job,
-                scenario_key,
-                base_time,
-                str(call.id),
-                attempt_id=body.get("attempt_id"),
-                lookup=tool_trace_lookup,
-                prefetched_bytes=prefetched_bytes,
-            )
-        else:
-            tool_trace, tool_calls = _select_and_read_hosted_tool_trace(
-                job,
-                scenario_key,
-                base_time,
-                str(call.id),
-                attempt_id=body.get("attempt_id"),
-                lookup=tool_trace_lookup,
-            )
+        tool_trace, tool_calls = _select_and_read_hosted_tool_trace(
+            job,
+            scenario_key,
+            base_time,
+            str(call.id),
+            attempt_id=body.get("attempt_id"),
+            lookup=tool_trace_lookup,
+            prefetched_bytes=prefetched_bytes,
+        )
         if tool_trace is not None and tool_calls is not None:
             if all(artifact.id != tool_trace.id for artifact in artifacts):
                 artifacts.append(tool_trace)
@@ -1952,12 +2052,9 @@ def _apply_receipt_to_call(
             call.provider_call_data = provider_data
             update_fields.append("provider_call_data")
             tool_calls_projected = True
-        if prefetched_bytes:
-            _ingest_hosted_visual_artifacts(
-                artifacts, metadata, prefetched_bytes=prefetched_bytes
-            )
-        else:
-            _ingest_hosted_visual_artifacts(artifacts, metadata)
+        _ingest_hosted_visual_artifacts(
+            artifacts, metadata, prefetched_bytes=prefetched_bytes
+        )
         record_harness_target(metadata, call, job=job)
         if (
             call.status == CallExecution.CallStatus.COMPLETED
@@ -3373,14 +3470,10 @@ def _ingest_hosted_visual_artifacts(
             rec_video["recording_url"] = vurl
         visual["recording_video"] = rec_video
     if timeline_art is not None:
-        parsed_tl = (
-            _read_hosted_json_artifact(
-                timeline_art,
-                field="visual timeline",
-                prefetched_bytes=prefetched_bytes,
-            )
-            if prefetched_bytes
-            else _read_hosted_json_artifact(timeline_art, field="visual timeline")
+        parsed_tl = _read_hosted_json_artifact(
+            timeline_art,
+            field="visual timeline",
+            prefetched_bytes=prefetched_bytes,
         )
         if isinstance(parsed_tl, (dict, list)):
             if isinstance(parsed_tl, dict) and "remote_browser" in parsed_tl:
@@ -3406,12 +3499,8 @@ def _ingest_hosted_visual_artifacts(
                 if isinstance(parsed_tl.get("allowed_sites"), list):
                     visual["allowed_sites"] = parsed_tl["allowed_sites"]
     if guards_art is not None:
-        parsed_guards = (
-            _read_hosted_json_artifact(
-                guards_art, field="cua guards", prefetched_bytes=prefetched_bytes
-            )
-            if prefetched_bytes
-            else _read_hosted_json_artifact(guards_art, field="cua guards")
+        parsed_guards = _read_hosted_json_artifact(
+            guards_art, field="cua guards", prefetched_bytes=prefetched_bytes
         )
         if isinstance(parsed_guards, dict):
             visual["cua_guards"] = parsed_guards
@@ -3673,17 +3762,11 @@ def _select_and_read_hosted_tool_trace(
             job, scenario_key, attempt_id=attempt_id
         )
         if manifest_artifact is not None:
-            if prefetched_bytes:
-                return manifest_artifact, _read_hosted_tool_trace(
-                    manifest_artifact,
-                    base_time,
-                    call_execution_id=call_execution_id,
-                    prefetched_bytes=prefetched_bytes,
-                )
             return manifest_artifact, _read_hosted_tool_trace(
                 manifest_artifact,
                 base_time,
                 call_execution_id=call_execution_id,
+                prefetched_bytes=prefetched_bytes,
             )
 
     artifacts = HostedHarnessArtifact.no_workspace_objects.filter(
@@ -3701,6 +3784,7 @@ def _select_and_read_hosted_tool_trace(
             latest_artifact,
             base_time,
             call_execution_id=call_execution_id,
+            prefetched_bytes=prefetched_bytes,
         )
 
     if not manifest_present and attempt_id is None:
@@ -3708,17 +3792,11 @@ def _select_and_read_hosted_tool_trace(
             job, scenario_key
         )
         if manifest_artifact is not None:
-            if prefetched_bytes:
-                return manifest_artifact, _read_hosted_tool_trace(
-                    manifest_artifact,
-                    base_time,
-                    call_execution_id=call_execution_id,
-                    prefetched_bytes=prefetched_bytes,
-                )
             return manifest_artifact, _read_hosted_tool_trace(
                 manifest_artifact,
                 base_time,
                 call_execution_id=call_execution_id,
+                prefetched_bytes=prefetched_bytes,
             )
 
     if manifest_present:
@@ -3730,12 +3808,8 @@ def _select_and_read_hosted_tool_trace(
     ]:
         scanned += 1
         try:
-            rows = (
-                parse_hosted_tool_trace_rows(
-                    artifact, prefetched_bytes=prefetched_bytes
-                )
-                if prefetched_bytes
-                else parse_hosted_tool_trace_rows(artifact)
+            rows = parse_hosted_tool_trace_rows(
+                artifact, prefetched_bytes=prefetched_bytes
             )
         except (HostedHarnessError, S3Error):
             if lookup is not None:
@@ -3769,11 +3843,7 @@ def _read_hosted_tool_trace(
     A call's epoch ``at`` is rebased onto the transcript's clock, so the call
     sits at its turn in the transcript and playback reaches it.
     """
-    rows = (
-        parse_hosted_tool_trace_rows(artifact, prefetched_bytes=prefetched_bytes)
-        if prefetched_bytes
-        else parse_hosted_tool_trace_rows(artifact)
-    )
+    rows = parse_hosted_tool_trace_rows(artifact, prefetched_bytes=prefetched_bytes)
     if call_execution_id is not None:
         rows = filter_tool_calls_for_call(rows, call_execution_id)
     calls = [_rebased(value, base_time, field="tool trace artifact") for value in rows]
