@@ -311,6 +311,13 @@ def resolve_org_plan_config(
 
             v2_sub = _v2_subscription(organization)
             v2_state = _v2_state_for(organization, v2_sub, _v2_catalog())
+            if (
+                strict
+                and isinstance(v2_state, dict)
+                and v2_state.get("state_unverified")
+            ):
+                # state_for() swallows billing errors and maps the legacy plan.
+                raise LookupError("cloud v2 plan state unverified")
             v2_plan = v2_state.get("plan") if isinstance(v2_state, dict) else None
             if v2_plan:
                 raw_plan = str(v2_plan)

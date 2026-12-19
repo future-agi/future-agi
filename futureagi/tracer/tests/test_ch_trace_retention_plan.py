@@ -669,6 +669,71 @@ def test_cloud_v2_business_org_with_legacy_payg_keeps_business_floor():
         assert actions[0].windows == ((str(org.id), 90, "2026-06-18 12:00:00.000000"),)
 
 
+@pytest.mark.django_db
+def test_unverified_cloud_v2_plan_state_keeps_the_org():
+    from accounts.models.organization import Organization
+    from ee.usage.models.usage import (
+        OrganizationSubscription,
+        PlanChoices,
+        SubscriptionTier,
+    )
+    from ee.usage.services.retention_policy import resolve_org_plan_config
+
+    org = Organization.objects.create(name="Cloud V2 Unverified Retention Org")
+    tier, _ = SubscriptionTier.objects.get_or_create(name="payg")
+    OrganizationSubscription.objects.create(
+        organization=org,
+        subscription_tier=tier,
+        plan=PlanChoices.PAYG,
+        status="active",
+    )
+    entitlements = mock.Mock()
+    entitlements.get_limit.return_value = 30
+    entitlements_mod = mock.Mock(Entitlements=entitlements)
+
+    # What state_for() returns when its billing lookup fails: no raise, the
+    # legacy-mapped plan and state_unverified.
+    billing_v2 = types.ModuleType("ee.cloud.billing.billing_v2_views")
+    billing_v2._subscription = lambda organization: object()  # type: ignore[attr-defined]
+    billing_v2.catalog = lambda: {}  # type: ignore[attr-defined]
+    billing_v2.state_for = lambda organization, sub, cat: {  # type: ignore[attr-defined]
+        "plan": "team",
+        "state_unverified": True,
+    }
+    billing_pkg = types.ModuleType("ee.cloud.billing")
+    billing_pkg.billing_v2_views = billing_v2  # type: ignore[attr-defined]
+
+    with mock.patch.dict(
+        "sys.modules",
+        {
+            "ee.usage.services.entitlements": entitlements_mod,
+            "ee.cloud.billing": billing_pkg,
+            "ee.cloud.billing.billing_v2_views": billing_v2,
+        },
+    ):
+        with pytest.raises(LookupError):
+            retention.policy_window(str(org.id))
+
+        ch = FakeCH(
+            partitions={"spans": [("20250101", 100)]},
+            projects={("spans", "20250101"): ["p1"]},
+        )
+        plan = Planner(
+            ch,
+            mode="policy",
+            now=NOW,
+            grace_days=90,
+            fixed_days=0,
+            resolver=retention.policy_window,
+            project_orgs=lambda ids: {"p1": str(org.id)},
+        )
+        assert plan.plan(SPANS) == []
+        assert plan.stats.counts()["unresolved_orgs"] == 1
+
+        # Non-strict callers keep the unverified legacy-mapped plan.
+        assert resolve_org_plan_config(org).plan_key == "team"
+
+
 def test_missing_or_failed_plan_config_is_unresolved():
     with pytest.raises(retention.RetentionUnresolved):
         _window(plan="payg", plan_config=None)
