@@ -5,35 +5,11 @@ turn them on. Do not apply the vault switch to encryption, assembly or legacy
 update-mcp-server: those paths already implement static authentication.
 """
 
-import os
-
-from django.conf import settings
 from django.http import JsonResponse
 from rest_framework.exceptions import ValidationError
 
 from agentcc import mcp_features as features
 from tfc.utils.api_errors import build_error_envelope
-
-_MISSING = object()
-
-
-def _gate_enabled(name: str) -> bool:
-    """Return whether release gate name is enabled on this deployment.
-
-    Matches the deployment default-on contract used by views/gateway.py and
-    connector_virtual_bundles.virtual_servers_enabled(): enabled unless
-    explicitly turned off via Django settings or environment variable.
-    """
-    configured = getattr(settings, name, _MISSING)
-    if configured is not _MISSING and configured is not None:
-        if isinstance(configured, bool):
-            return configured
-        return str(configured).strip().lower() in {"true", "1", "yes", "on"}
-    env_val = os.environ.get(name)
-    if env_val is not None:
-        return env_val.strip().lower() in {"true", "1", "yes", "on"}
-    return True
-
 
 # NEW: minimal off-state copy; site gate review required.
 OFF = {
@@ -54,7 +30,7 @@ CONNECT = (features.CATALOG, features.CREDENTIAL_VAULT, features.VIRTUAL_SERVERS
 
 
 def disabled(*names):
-    return next((OFF[name] for name in names if not _gate_enabled(name)), None)
+    return next((OFF[name] for name in names if not features.enabled(name)), None)
 
 
 def unavailable(*names):
@@ -123,12 +99,12 @@ def refuse_disabled_config(value, stored, *, activation=False):
     # when present (including None/{}), not merely when truthy.
     new_virtual = value.get("virtual_servers", value.get("virtualServers")) or {}
     old_virtual = stored.get("virtual_servers", stored.get("virtualServers")) or {}
-    if not _gate_enabled(features.VIRTUAL_SERVERS) and (
+    if not features.enabled(features.VIRTUAL_SERVERS) and (
         (activation and new_virtual) or new_virtual != old_virtual
     ):
         code, message = OFF[features.VIRTUAL_SERVERS]
         raise ValidationError(message, code=code)
-    if _gate_enabled(features.CATALOG):
+    if features.enabled(features.CATALOG):
         return
     new_servers = value.get("servers") or {}
     old_servers = stored.get("servers") or {}

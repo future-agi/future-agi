@@ -41,8 +41,6 @@ from agentcc.serializers.org_config import (
 )
 from agentcc.services import auth_bridge
 from agentcc.services.credential_manager import ENCRYPTED_PREFIX, encrypt_token
-from agentcc.services.webhook_credential_updates import update_webhook
-from agentcc.services.webhook_delivery import shown_delivery_error
 
 PLATFORM_OAUTH_CALLBACK_BASE = "https://api.futureagi.com/agentcc/connect/callback"
 
@@ -377,35 +375,7 @@ class AgentccWebhookAdmin(admin.ModelAdmin):
     list_display = ("name", "url", "is_active", "created_at")
     list_filter = ("is_active",)
     search_fields = ("name", "url")
-    fields = (
-        "id",
-        "organization",
-        "name",
-        "url",
-        "events",
-        "is_active",
-        "description",
-        "created_at",
-        "updated_at",
-    )
-    readonly_fields = ("id", "organization", "url", "created_at", "updated_at")
-
-    def has_add_permission(self, request):
-        # Credentials and destination changes use the authorized API boundary.
-        return False
-
-    def save_model(self, request, obj, form, change):
-        if not change:
-            return
-        # Never let a stale admin instance save context, storage or internal state.
-        update_webhook(
-            obj,
-            {
-                name: form.cleaned_data[name]
-                for name in ("name", "events", "is_active", "description")
-                if name in form.changed_data
-            },
-        )
+    readonly_fields = ("created_at", "updated_at")
 
 
 @admin.register(AgentccWebhookEvent)
@@ -413,30 +383,7 @@ class AgentccWebhookEventAdmin(admin.ModelAdmin):
     list_display = ("event_type", "webhook", "status", "attempts", "created_at")
     list_filter = ("status", "event_type")
     search_fields = ("event_type",)
-    fields = (
-        "deleted",
-        "deleted_at",
-        "organization",
-        "webhook",
-        "event_type",
-        "payload",
-        "status",
-        "attempts",
-        "max_attempts",
-        "last_attempt_at",
-        "last_response_code",
-        "display_last_error",
-        "next_retry_at",
-        "created_at",
-        "updated_at",
-    )
-    readonly_fields = ("created_at", "updated_at", "display_last_error")
-
-    @admin.display(
-        description=AgentccWebhookEvent._meta.get_field("last_error").verbose_name
-    )
-    def display_last_error(self, obj):
-        return shown_delivery_error(obj.last_error)
+    readonly_fields = ("created_at", "updated_at")
 
 
 @admin.register(AgentccCustomPropertySchema)
