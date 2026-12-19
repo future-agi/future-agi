@@ -392,7 +392,11 @@ def _matches_blocked_host(text: str, blocked_hosts: tuple[str, ...]) -> bool:
         candidate = host.strip().lower()
         if not candidate:
             continue
-        pattern = r"(?:^|[\s:/@\[\(\'\"`])" + re.escape(candidate) + r"(?:$|[\s:/\]\),;\'\"`])"
+        pattern = (
+            r"(?:^|[\s:/@\[\(\'\"`])"
+            + re.escape(candidate)
+            + r"(?:$|[\s:/\]\),;\'\"`])"
+        )
         if re.search(pattern, lowered):
             return True
     return False
@@ -496,11 +500,7 @@ def _extract_pip_multiline_refusal(
         is_pip_index = "/simple/" in line.lower() or bool(
             _PUBLIC_PACKAGE_REGISTRY_RE.search(line)
         )
-        if (
-            is_explicit
-            or is_pip_index
-            or _matches_blocked_host(line, blocked_hosts)
-        ):
+        if is_explicit or is_pip_index or _matches_blocked_host(line, blocked_hosts):
             excerpt_text = f"{line} | {lines[failed_idx]}"
             return _sanitize_excerpt(excerpt_text, secret_values)[:400]
     return None
@@ -518,7 +518,9 @@ def _extract_install_network_failure(
     if not _is_customer_install_step(code, primary_failure_text):
         return None
 
-    normalized_hosts = tuple(h for h in blocked_hosts if isinstance(h, str) and h.strip())
+    normalized_hosts = tuple(
+        h for h in blocked_hosts if isinstance(h, str) and h.strip()
+    )
     has_blocked_hosts = bool(normalized_hosts)
     combined = "\n".join(text for text in raw_sources if text)
     if not combined:
