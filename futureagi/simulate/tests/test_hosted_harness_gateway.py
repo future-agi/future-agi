@@ -17800,6 +17800,11 @@ def test_start_chat_sandbox_discards_sandbox_safely_when_lease_expired_mid_start
     settings.HOSTED_SANDBOX_PLATFORM_HEADROOM_PERCENT = 0
     settings.HOSTED_SANDBOX_MAX_JOBS_PER_ORG_DEFAULT = 5
 
+    platform_org_id = uuid.uuid4()
+    monkeypatch.setattr(
+        "simulate.services.rl_gateway_metering.platform_org",
+        lambda: SimpleNamespace(id=platform_org_id),
+    )
     monkeypatch.setenv("AGENTCC_ADMIN_TOKEN", "admin-token-start-fence")
     monkeypatch.delenv("AGENTCC_SANDBOX_EPHEMERAL_KEYS", raising=False)
     monkeypatch.setenv("AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY", "false")
@@ -17873,6 +17878,7 @@ def test_start_chat_sandbox_discards_sandbox_safely_when_lease_expired_mid_start
                 issue_ephemeral_sandbox_key(
                     run_id=f"chat-{conversation.id}",
                     models=["openai/gpt-4o-mini"],
+                    organization_id=organization.id,
                     ttl_seconds=600,
                 )
 
