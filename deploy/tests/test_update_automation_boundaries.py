@@ -1234,6 +1234,7 @@ class HostRuntimeProgressTests(unittest.TestCase):
             if args[0] == 'logs':
                 return NS(returncode=0, stdout='', stderr='')
             if args[-1] == '/run/futureagi/status.json':
+                self.status_read_args = args
                 return exec_result
             return NS(returncode=0, stdout=json.dumps(postgres), stderr='')
         readonly = mock.Mock()
@@ -1252,6 +1253,14 @@ class HostRuntimeProgressTests(unittest.TestCase):
         self.assertEqual((phase, migration), ('starting', ''))
         self.assertEqual(len(pg), 64)
 
+    def test_the_status_read_pins_the_locale_so_its_error_text_can_be_matched(self):
+        from types import SimpleNamespace as NS
+        self._progress_with_status(NS(returncode=1, stdout='',
+            stderr='cat: /run/futureagi/status.json: No such file or directory\n'))
+        args = self.status_read_args
+        self.assertEqual(args[:3], ('exec', '-e', 'LC_ALL=C'))
+        self.assertEqual(args[-2:], ('cat', '/run/futureagi/status.json'))
+
     def test_any_other_failed_status_read_is_still_a_refusal(self):
         from types import SimpleNamespace as NS
         from deploy.update.automatic_runtime import RuntimeRefused
@@ -1262,6 +1271,7 @@ class HostRuntimeProgressTests(unittest.TestCase):
             NS(returncode=1, stdout='', stderr='cat: /run/futureagi/other.json: No such file or directory\n'),
             NS(returncode=126, stdout='', stderr='cat: /run/futureagi/status.json: No such file or directory\n'),
             NS(returncode=137, stdout='', stderr=''),
+            NS(returncode=1, stdout='', stderr=None),
         ):
             with self.subTest(result.stderr, code=result.returncode):
                 with self.assertRaises(RuntimeRefused) as caught:
