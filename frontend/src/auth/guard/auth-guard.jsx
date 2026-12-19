@@ -68,7 +68,17 @@ function Container({ children }) {
   const postLoginPath = usePostLoginPath();
   const { enqueueSnackbar } = useSnackbar();
 
-  const [checked, setChecked] = useState(false);
+  const [checked, setChecked] = useState(() => {
+    if (!authenticated) return false;
+    try {
+      return (
+        sessionStorage.getItem("fai_saml_next") === null &&
+        sessionStorage.getItem("fai_oauth_handoff") === null
+      );
+    } catch {
+      return true;
+    }
+  });
   const hydrateAttempted = useRef(false);
   const handoffAttempted = useRef(false);
 

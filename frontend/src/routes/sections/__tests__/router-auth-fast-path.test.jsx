@@ -43,6 +43,11 @@ vi.mock("src/pages/auth/jwt/register", () => ({
     <div data-testid="register-page-rendered">Register form ready</div>
   ),
 }));
+vi.mock("src/sections/auth/jwt/setup-org", () => ({
+  default: () => (
+    <div data-testid="setup-org-page-rendered">Setup org ready</div>
+  ),
+}));
 vi.mock("src/components/loading-screen", () => ({
   SplashScreen: () => <div data-testid="splash-screen">Loading...</div>,
   LoadingScreen: () => <div data-testid="loading-screen">Loading...</div>,
@@ -90,8 +95,17 @@ describe("Router auth fast path", () => {
     expect(preloadAuthRouteForPath("/dashboard/develop")).toBeNull();
     const loginPreload = preloadAuthRouteForPath("/auth/jwt/login");
     const registerPreload = preloadAuthRouteForPath("/auth/jwt/register");
+    const setupOrgPreload = preloadAuthRouteForPath("/auth/jwt/setup-org");
+    const bareSetupOrgPreload = preloadAuthRouteForPath("/setup-org");
     expect(loginPreload).toBeInstanceOf(Promise);
     expect(registerPreload).toBeInstanceOf(Promise);
-    await Promise.all([loginPreload, registerPreload]);
+    expect(setupOrgPreload).toBeInstanceOf(Promise);
+    expect(bareSetupOrgPreload).toBeInstanceOf(Promise);
+    await Promise.all([
+      loginPreload,
+      registerPreload,
+      setupOrgPreload,
+      bareSetupOrgPreload,
+    ]);
   });
 });
