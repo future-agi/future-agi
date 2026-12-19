@@ -2311,12 +2311,21 @@ def _project_event(
 
 def conversation_run_status(
     conversation: HostedHarnessConversation,
+    *,
+    audience: str = "customer",
 ) -> dict[str, Any]:
+    from simulate.services.harness_provider import _sanitize_customer_receipt
+
     job = HostedHarnessJob.no_workspace_objects.get(id=conversation.job_id)
-    receipts = list(
+    raw_receipts = list(
         HostedHarnessReceipt.no_workspace_objects.filter(job=job)
         .order_by("created_at")
         .values_list("body", flat=True)[: job.scenario_count]
+    )
+    receipts = (
+        [_sanitize_customer_receipt(body) for body in raw_receipts]
+        if audience != "staff"
+        else raw_receipts
     )
     return {
         "job_id": str(job.id),
@@ -3032,7 +3041,7 @@ def conversation_runs(
             else receipt.status
         )
         call = body.get("call") or {}
-        shown_body = _sanitize_customer_receipt(body) if customer_view else body
+        shown_body = _sanitize_customer_receipt(body) if audience != "staff" else body
         calls.append(
             {
                 "number": receipt.scenario.number,
