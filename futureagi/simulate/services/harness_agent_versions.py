@@ -4125,7 +4125,9 @@ def _still_waiting(runtime: HarnessAgentVersionRuntime, by_environment: Any) -> 
         ):
             continue
         if outcome == "validating":
-            waiting = validating(environment.id, version.id)
+            waiting = environment.state not in UNREADY_STATES and validating(
+                environment.id, version.id
+            )
         elif outcome == "environment_busy":
             # Moved by rebuild.retry_deferred_activations once it finishes.
             # A failed or canceled build is not finishing: nothing will move it.
