@@ -301,7 +301,7 @@ def test_e2b_adapter_combines_domain_and_cidr_egress(settings, monkeypatch):
 
     assert sandbox.id == "e2b-sandbox"
     assert _E2BSandboxClass.created["template"] == "alk-hosted-e2b:build-123"
-    assert _E2BSandboxClass.created["timeout"] == 1800
+    assert _E2BSandboxClass.created["timeout"] == 7200
     assert _E2BSandboxClass.created["network"] == {
         "allow_public_traffic": False,
         "deny_out": ["0.0.0.0/0"],
@@ -331,7 +331,7 @@ def test_e2b_adapter_combines_domain_and_cidr_egress(settings, monkeypatch):
     assert preview.headers == {"E2B-Traffic-Access-Token": "traffic-token"}
 
     provider.renew_ttl(sandbox, 7200)
-    assert _E2BSandboxClass.sandbox.renewed_timeout == 1800
+    assert _E2BSandboxClass.sandbox.renewed_timeout == 7200
 
     assert provider.delete(sandbox, timeout=1, wait=True) is True
     assert sandbox._sandbox.killed is True

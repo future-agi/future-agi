@@ -189,6 +189,7 @@ from simulate.services.hosted_sandbox import (
     SandboxProviderConfigurationError,
     SandboxProviderError,
     SandboxProviderUnavailableError,
+    effective_e2b_lease_ttl,
     get_sandbox_provider,
     read_event_window,
     read_file_head,
@@ -8101,6 +8102,7 @@ class HostedHarnessGateway:
                 allowed_cidrs=allowed_cidrs,
                 unrestricted_egress=unrestricted,
                 runtime_name=selected_snapshot,
+                bounded_lease=True,
             )
             # Acquire or refresh the ACQUIRING slot immediately before provider.create().
             _raise_if_cancelled(cancel_event)
@@ -8703,7 +8705,12 @@ class HostedHarnessGateway:
             )
             # Provider creation and uploads can consume much of the initial lease. Re-arm
             # providers with mutable leases before exposing a full-duration capability.
-            self.client.renew_ttl(sandbox, ttl_seconds)
+            rearm_ttl = (
+                effective_e2b_lease_ttl(ttl_seconds)
+                if getattr(self.client, "name", None) == "e2b"
+                else ttl_seconds
+            )
+            self.client.renew_ttl(sandbox, rearm_ttl)
             renew_slot_lease(str(sandbox.id), ttl_seconds)
             # The guest has not received its token yet. Start the runnable deadline here,
             # after E2B/Daytona creation and source/secret uploads, which can consume many
@@ -10760,11 +10767,7 @@ class HostedHarnessGateway:
         if command.exit_code is None:
             question_renewed = self._sync_build_questions(attempt, sandbox)
             if not question_renewed:
-                renew_active_sandbox_lease(
-                    self.client,
-                    sandbox,
-                    current_expires_at=getattr(attempt, "expires_at", None),
-                )
+                renew_active_sandbox_lease(self.client, sandbox)
         final = command.exit_code is not None
         diagnostics_throttled = bool(
             not final

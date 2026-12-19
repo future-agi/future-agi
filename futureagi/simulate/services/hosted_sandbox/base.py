@@ -20,6 +20,7 @@ class SandboxLaunchSpec:
     allowed_cidrs: tuple[str, ...] = ()
     unrestricted_egress: bool = False
     runtime_name: str | None = None
+    bounded_lease: bool = False
 
 
 @dataclass(frozen=True)

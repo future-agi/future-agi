@@ -734,6 +734,12 @@ keeps its default below, so parallelism stays off until you turn it on.
     text = "Your E2B plan's limit on a sandbox's lifetime. Required for E2B: at `0` every E2B job fails with a configuration error. A simulation run must fit in it: 360 seconds for each wave of scenarios the sandbox runs at once, so a larger run is refused with `run_too_large`."
 
     [[part.section.row]]
+    keys = ["ALK_E2B_LEASE_TTL_SECONDS"]
+    default = "`1800`"
+    setups = ["S", "D", "H"]
+    text = "Bounded E2B sandbox lease duration in seconds for hosted runs with active poll renewal. Initial launch and poll renewals cap the provider timeout at this window while long runs keep renewing until their job deadline."
+
+    [[part.section.row]]
     keys = ["AGENT_FIX_E2B_TEMPLATE_REFERENCE"]
     default = "empty"
     setups = ["S", "D", "H"]
