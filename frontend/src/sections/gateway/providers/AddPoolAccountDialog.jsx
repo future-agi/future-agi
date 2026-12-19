@@ -28,6 +28,8 @@ import {
 } from "./providerBrands";
 import {
   extractPoolError,
+  isBrowserOAuthCallbackSupported,
+  normalizeOAuthProviderId,
   useCreatePoolAccount,
   useExchangePoolOAuth,
   useSaveOAuthClientConfig,
@@ -145,9 +147,15 @@ export default function AddPoolAccountDialog({
   );
 
   const savedClientConfig = useMemo(() => {
-    const key = selectedProviderMeta?.oauthProvider;
+    const key = normalizeOAuthProviderId(
+      selectedProviderMeta?.oauthProvider || selectedProviderMeta?.id,
+    );
     if (!key || !Array.isArray(oauthClientConfigs)) return null;
-    return oauthClientConfigs.find((c) => c.provider === key) || null;
+    return (
+      oauthClientConfigs.find(
+        (c) => normalizeOAuthProviderId(c?.provider) === key,
+      ) || null
+    );
   }, [oauthClientConfigs, selectedProviderMeta]);
 
   useEffect(() => {
@@ -218,9 +226,12 @@ export default function AddPoolAccountDialog({
   };
 
   const isCodexProvider = selectedProviderMeta.id === "openai";
-  const insecureOrigin =
-    typeof window !== "undefined" && window.location.protocol !== "https:";
-  const httpBlocked = insecureOrigin && !isCodexProvider;
+  const callbackSupported =
+    typeof window === "undefined"
+      ? true
+      : isBrowserOAuthCallbackSupported(window.location.href) &&
+        isBrowserOAuthCallbackSupported(callbackUri);
+  const httpBlocked = !callbackSupported && !isCodexProvider;
   const usesCustomClientId = Boolean(oauthClientId.trim());
   const isManualCallbackFlow = Boolean(
     oauthSession &&
@@ -562,9 +573,9 @@ export default function AddPoolAccountDialog({
 
             {httpBlocked && (
               <Alert severity="info" data-testid="oauth-http-warning">
-                Browser sign-in for this provider needs this app to be served over
-                HTTPS on a public hostname. Open the dashboard through its HTTPS
-                URL, or use OpenAI Codex.
+                Browser sign-in for this provider needs this app to be served
+                over HTTPS on a public hostname (or localhost). Open the
+                dashboard through its HTTPS URL, or use OpenAI Codex.
               </Alert>
             )}
 

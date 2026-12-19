@@ -1,4 +1,4 @@
-import React, { useContext, useMemo, useState } from "react";
+import React, { useContext, useEffect, useMemo, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import { useQueryClient } from "@tanstack/react-query";
 import Alert from "@mui/material/Alert";
@@ -49,11 +49,15 @@ import {
 } from "./providerBrands";
 import useAccountPoolPolicy from "./hooks/useAccountPoolPolicy";
 import {
+  ACCOUNT_POOL_HEALTH_QUERY_KEY,
+  ACCOUNT_POOL_MODELS_QUERY_KEY,
+  ACCOUNT_POOLS_QUERY_KEY,
   extractPoolError,
   POOL_MODELS_ROUTES_AVAILABLE,
   useAccountPoolModels,
   useAccountPools,
   useDeletePoolAccount,
+  useExchangePoolOAuth,
   useRefreshPoolOAuth,
   useUpdatePoolAccount,
   useUpdatePoolPolicy,
@@ -337,8 +341,85 @@ export default function AccountPoolsPanel({
   });
   const updateAccount = useUpdatePoolAccount();
   const deleteAccount = useDeletePoolAccount();
+  const queryClient = useQueryClient();
   const updatePolicy = useUpdatePoolPolicy();
   const refreshOAuth = useRefreshPoolOAuth();
+  const exchangeOAuth = useExchangePoolOAuth();
+  const [oauthNotice, setOauthNotice] = useState(null);
+  const handledCallbackRef = useRef(false);
+
+  useEffect(() => {
+    if (handledCallbackRef.current || typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search || "");
+    const oauthOutcome = params.get("oauth");
+    const code = params.get("code");
+    const state = params.get("state");
+    const oauthError = params.get("error");
+    const oauthErrorDesc = params.get("error_description");
+    if (!oauthOutcome && !oauthError && !(code && state)) return;
+
+    handledCallbackRef.current = true;
+    const callbackUrl = window.location.href;
+    const cleaned = new URLSearchParams(params);
+    ["oauth", "code", "state", "error", "error_description"].forEach((key) =>
+      cleaned.delete(key),
+    );
+    const nextSearch = cleaned.toString();
+    const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ""}${window.location.hash || ""}`;
+    try {
+      window.history.replaceState({}, "", nextUrl);
+    } catch {
+      // ignore history errors in restricted frames
+    }
+
+    if (oauthOutcome === "connected") {
+      const msg = "Connected account OAuth sign-in completed.";
+      setOauthNotice({ severity: "success", message: msg });
+      enqueueSnackbar(msg, { variant: "success" });
+      queryClient.invalidateQueries({ queryKey: ACCOUNT_POOLS_QUERY_KEY });
+      queryClient.invalidateQueries({ queryKey: ACCOUNT_POOL_MODELS_QUERY_KEY });
+      queryClient.invalidateQueries({ queryKey: ACCOUNT_POOL_HEALTH_QUERY_KEY });
+      return;
+    }
+
+    if (oauthOutcome === "error") {
+      const msg = "OAuth sign-in did not complete. Please try again.";
+      setOauthNotice({ severity: "error", message: msg });
+      enqueueSnackbar(msg, { variant: "error" });
+      return;
+    }
+
+    if (oauthError) {
+      const msg = String(oauthErrorDesc || oauthError).trim();
+      setOauthNotice({ severity: "error", message: msg });
+      enqueueSnackbar(msg, { variant: "error" });
+      return;
+    }
+
+    if (code && state) {
+      let active = true;
+      exchangeOAuth
+        .mutateAsync({ code, state, callback_url: callbackUrl })
+        .then(() => {
+          if (!active) return;
+          const msg = "Connected account OAuth sign-in completed.";
+          setOauthNotice({ severity: "success", message: msg });
+          enqueueSnackbar(msg, { variant: "success" });
+        })
+        .catch((err) => {
+          if (!active) return;
+          const msg = extractPoolError(
+            err,
+            "Could not complete OAuth sign-in. Please try again.",
+          );
+          setOauthNotice({ severity: "error", message: msg });
+          enqueueSnackbar(msg, { variant: "error" });
+        });
+      return () => {
+        active = false;
+      };
+    }
+  }, [exchangeOAuth, queryClient]);
 
   const canMutateAccount = (account) => {
     const isWorkspace =
@@ -733,6 +814,16 @@ export default function AccountPoolsPanel({
           </Button>
         </Stack>
       </Box>
+
+      {oauthNotice && (
+        <Alert
+          severity={oauthNotice.severity}
+          onClose={() => setOauthNotice(null)}
+          data-testid="oauth-callback-notice"
+        >
+          {oauthNotice.message}
+        </Alert>
+      )}
 
       {!ownerNoticeDismissed && (
         <Alert
