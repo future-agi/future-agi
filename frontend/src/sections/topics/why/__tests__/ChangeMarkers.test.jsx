@@ -588,10 +588,11 @@ describe("All changes", () => {
     const rows = within(dialog).getAllByTestId("why-all-changes-row");
     expect(rows).toHaveLength(5);
     expect(rows[2]).toHaveTextContent("Prompt v2.4");
-    expect(rows[2]).toHaveTextContent("Prompt · Cause");
+    // Each lane by its full name, as What changed this week's list says it.
+    expect(rows[2]).toHaveTextContent("Prompts · Cause");
     expect(rows[2]).toHaveTextContent("Nov 24");
     expect(rows[0]).toHaveTextContent("Docs index");
-    expect(rows[0]).toHaveTextContent(/^Docs indexKBNov 19$/);
+    expect(rows[0]).toHaveTextContent(/^Docs indexKnowledge baseNov 19$/);
   });
 
   it("says what a change with no row on the page is, in a toast", () => {

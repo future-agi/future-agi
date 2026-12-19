@@ -40,8 +40,10 @@ import {
 
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
+// eslint-disable-next-line react-refresh/only-export-components
 export const MAX_MARKERS = 3;
 // Changes less than this apart landed together, as the explainer groups them.
+// eslint-disable-next-line react-refresh/only-export-components
 export const TOGETHER_MS = HOUR_MS;
 // A change other than a cause or part cause counts as near the onset only
 // inside these: the explainer's own timing window before it, a day after it.
@@ -205,6 +207,7 @@ function mergeClose(groups, width) {
  * then causes and part causes, then the other changes near the onset, those
  * the strip names but has not ruled out first; ties go to the nearest one.
  */
+// eslint-disable-next-line react-refresh/only-export-components
 export function changeMarkers(result, { from, to, width = null } = {}) {
   const onset = timeOf(result?.change?.onset?.t);
   if (
@@ -294,6 +297,7 @@ export function changeMarkers(result, { from, to, width = null } = {}) {
  * found nothing. A change with no time or no id is left out, and so is a
  * release saved beside the prompt version or model it names.
  */
+// eslint-disable-next-line react-refresh/only-export-components
 export function allChanges(result) {
   const causeId = isText(result?.cause_event_id) ? result.cause_event_id : null;
   const roles = rolesByEvent(result);
@@ -341,6 +345,7 @@ const LABEL_MOVE = /^prompt:label-/;
  * the change's row on the page opens; `key` is the change's own. Null
  * without a list: the page then lists the run's own changes (allChanges).
  */
+// eslint-disable-next-line react-refresh/only-export-components
 export function projectChanges(result, events) {
   if (!Array.isArray(events)) return null;
   const own = new Map(allChanges(result).map((change) => [change.id, change]));
@@ -405,6 +410,7 @@ const labelWidth = (label) => label.length * CHAR_PX;
  * kept marker gains `x` (its centre, px), `onLeft` and `maxWidth` (px),
  * left to right.
  */
+// eslint-disable-next-line react-refresh/only-export-components
 export function placeLabels(markers, plot) {
   const lo = plot.left - 2;
   const hi = isFiniteNumber(plot.limit)
@@ -481,6 +487,7 @@ function unplaced(markers) {
  * The row a change has on the page, if the page shows one: its cause row
  * under the waterfall, or its row among the changes checked and ruled out.
  */
+// eslint-disable-next-line react-refresh/only-export-components
 export function causeRowOf(eventId, root = globalThis.document) {
   const rows =
     root?.querySelectorAll?.(
@@ -520,7 +527,8 @@ const scrollToRow = (row) =>
 // the run found about it. A change with a cause row on the page goes there;
 // any other says what it is in a toast.
 function ChangeRow({ change, onOpen = null }) {
-  const lane = LANE_WORD[change.kind];
+  // The lane by its full name, as What changed this week's list names it.
+  const lane = LANE_LABEL[change.kind];
   const toast = () =>
     enqueueSnackbar(
       changeDetails({ ...change, laneLabel: LANE_LABEL[change.kind] }),
@@ -757,6 +765,7 @@ AllChangesButton.propTypes = {
  * reports the plot and its whole box (`outer`); 0 until then. The row spans
  * the chart's whole box, which runs wider than the plot.
  */
+// eslint-disable-next-line react-refresh/only-export-components
 export function plotRightGap(plot) {
   const sizes = [plot?.outer, plot?.left, plot?.width];
   if (!sizes.every(isFiniteNumber)) return 0;
