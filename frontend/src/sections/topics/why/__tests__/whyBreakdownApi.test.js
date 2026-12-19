@@ -1550,6 +1550,9 @@ describe("the hand-off seeds", () => {
       question:
         "What do Prompt v2.4 traces do differently from earlier versions?",
     });
+    // The split reads both groups over the same days, which a topic's
+    // sessions handed over by id do not carry.
+    expect(seed.compare.split.window).toEqual([BEFORE[0], AFTER[1]]);
     const scope = scopeFromSeed(seed, "traces");
     expect(scope.window).toEqual([BEFORE[0], AFTER[1]]);
     expect(scope.filters).toEqual([]);
@@ -1581,7 +1584,11 @@ describe("the hand-off seeds", () => {
     expect(seed.compare).toEqual({
       a: { label: "claude-haiku-5-5" },
       b: { label: "other models" },
-      split: { lane: "model", value: "claude-haiku-5-5" },
+      split: {
+        lane: "model",
+        value: "claude-haiku-5-5",
+        window: [BEFORE[0], AFTER[1]],
+      },
     });
   });
 
@@ -1601,6 +1608,7 @@ describe("the hand-off seeds", () => {
     expect(reportSeed(named).compare.split).toEqual({
       lane: "model",
       value: "anthropic/claude-haiku-5-5",
+      window: [BEFORE[0], AFTER[1]],
     });
   });
 

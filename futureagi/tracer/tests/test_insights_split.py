@@ -127,6 +127,22 @@ def test_classify_says_when_the_spans_cannot_be_read():
     with pytest.raises(insights_split.SplitUnavailable):
         insights_split.classify("p1", "traces", ["t1"], FOUND, start, end, run=offline)
 
+    # A read the cluster stopped for its budget may work again.
+    from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
+
+    def slow(sql, params):
+        raise ReadDeadlineExceeded("too slow")
+
+    with pytest.raises(insights_split.SplitUnavailable):
+        insights_split.classify("p1", "traces", ["t1"], FOUND, start, end, run=slow)
+
+    # Anything else is a fault, not a retry.
+    def broken(sql, params):
+        raise KeyError("unit_id")
+
+    with pytest.raises(KeyError):
+        insights_split.classify("p1", "traces", ["t1"], FOUND, start, end, run=broken)
+
 
 def _split_body(project, compare=COMPARE, unit="sessions", sample_size=10):
     return {
@@ -203,6 +219,40 @@ def test_a_split_report_draws_half_its_sample_from_each_group(
 
 
 @pytest.mark.django_db
+def test_a_topics_rows_handed_over_are_split_over_the_splits_days(
+    auth_client, observe_project, scope_view, split
+):
+    # A change explanation's report on a topic hands the topic's sessions
+    # over by id; the split reads their spans over its own days.
+    handed = population(12)
+    body = _split_body(observe_project)
+    body["population"] = handed
+    body["scope"] = {
+        "label": "12 sessions from Change explanation",
+        "preset": "fixed",
+        "compare": {**COMPARE, "split": {**COMPARE["split"], "window": WINDOW}},
+    }
+    response = auth_client.post(RUNS, body, format="json")
+    assert response.status_code == status.HTTP_200_OK, response.content
+    run = InsightRun.objects.get(id=response.json()["result"]["run_id"])
+    # The scope is not read again; every row handed over is put in a group.
+    assert scope_view["pick"] == []
+    assert sorted(split[0]["ids"]) == sorted(entry["id"] for entry in handed)
+    assert split[0]["ids"] == insights_split.hash_order(e["id"] for e in handed)
+    groups = list(
+        InsightUnit.objects.filter(run=run).values_list("metrics__group", flat=True)
+    )
+    # Four of the twelve ran the version: all four, and six of the rest.
+    assert sorted(groups) == ["a"] * 4 + ["b"] * 6
+    assert run.population_size == 12
+    assert run.sample_size == 10
+    # Each unit keeps the time it was handed over with.
+    times = {entry["id"]: entry["time"] for entry in handed}
+    for unit in InsightUnit.objects.filter(run=run):
+        assert unit.time.isoformat().replace("+00:00", "Z") == times[unit.unit_id]
+
+
+@pytest.mark.django_db
 def test_a_report_without_a_split_picks_only_its_sample(
     auth_client, observe_project, scope_view, split
 ):
@@ -252,8 +302,18 @@ def test_a_split_that_cannot_be_read_is_refused_with_503(
 @pytest.mark.parametrize(
     "change, said",
     [
-        # Rows handed over can't be split.
-        ({"population": population(12)}, "not rows handed over"),
+        # Rows handed over carry no days of their own: the split needs its own.
+        (
+            {
+                "population": population(12),
+                "scope": {
+                    "label": "12 sessions",
+                    "preset": "fixed",
+                    "compare": COMPARE,
+                },
+            },
+            "needs the days its rows ran in",
+        ),
         # Users have no spans of their own to split by.
         ({"config": report("users")}, "traces or sessions"),
         # Without a split, both groups need their days.

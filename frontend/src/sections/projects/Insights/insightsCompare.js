@@ -27,12 +27,16 @@ function isoPair(window) {
   return [new Date(start).toISOString(), new Date(end).toISOString()];
 }
 
+// The split, with the days it reads each unit over when it has them (rows
+// handed over by id have none of their own).
 function splitOf(value) {
   const lane = value?.lane;
   const id = String(value?.value ?? "")
     .trim()
     .slice(0, VALUE_MAX);
-  return SPLIT_LANES.includes(lane) && id ? { lane, value: id } : null;
+  if (!SPLIT_LANES.includes(lane) || !id) return null;
+  const window = isoPair(value?.window);
+  return window ? { lane, value: id, window } : { lane, value: id };
 }
 
 // A group needs its days unless a split tells the groups apart.

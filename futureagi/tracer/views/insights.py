@@ -202,6 +202,17 @@ class InsightCompareSplitSerializer(serializers.Serializer):
 
     lane = serializers.ChoiceField(choices=insights_split.LANES)
     value = serializers.CharField(max_length=255)
+    # The [start, end) the split reads each unit's spans in, as ISO times:
+    # rows handed over by id carry no window of their own.
+    window = serializers.ListField(
+        child=serializers.CharField(max_length=64),
+        min_length=2,
+        max_length=2,
+        required=False,
+    )
+
+    def validate_window(self, value):
+        return InsightCompareGroupSerializer().validate_window(value)
 
 
 class InsightCompareSerializer(serializers.Serializer):
@@ -284,11 +295,14 @@ class InsightRunCreateSerializer(serializers.Serializer):
                     "again, or choose a date range to run it on."
                 )
         elif ((attrs.get("scope") or {}).get("compare") or {}).get("split"):
-            # A split's groups are drawn from the scope's own rows.
-            raise serializers.ValidationError(
-                "A report split by version or model reads its scope's own rows, "
-                "not rows handed over."
-            )
+            # Rows handed over are put in their groups by their spans, read
+            # over the split's days: they carry none of their own.
+            split = attrs["scope"]["compare"]["split"]
+            if not (split.get("window") or attrs["scope"].get("window")):
+                raise serializers.ValidationError(
+                    "A report split by version or model needs the days its "
+                    "rows ran in."
+                )
         return attrs
 
 
@@ -1274,16 +1288,27 @@ def _population_error(gm, exc):
     )
 
 
-def _split_population(gm, project, unit, scope, picked, found, resolved, wanted):
-    """The sample of a split report, each unit with its group ("a" ran the
-    candidate, "b" another version or model), half from each group; or the
-    response refusing it: the units' spans can't be read (503), or a group
-    has no unit in the scope (400)."""
-    ids = [str(rid) for rid, _ in picked]
+def _split_window(split, scope):
+    """The [start, end) a split reads its units' spans in: its own days, else
+    the scope's; (None, None) when neither reads as ISO times."""
+    window = (split or {}).get("window") or scope.get("window") or []
+    if len(window) != 2:
+        return None, None
+    start, end = (_group_time(item) for item in window)
+    if start is None or end is None or start >= end:
+        return None, None
+    return start, end
+
+
+def _split_population(gm, project, unit, scope, ids, found, window, wanted, entries=None):
+    """The sample of a split report from ``ids`` (in the order to keep them),
+    each unit with its group ("a" ran the candidate, "b" another version or
+    model), half from each group, read over ``window``; each keeps its
+    handed-over entry (``entries``). Or the response refusing it: the units'
+    spans can't be read (503), or a group has no unit (400)."""
+    entries = entries or {}
     try:
-        groups = insights_split.classify(
-            project.id, unit, ids, found, resolved.date_from, resolved.date_to
-        )
+        groups = insights_split.classify(project.id, unit, ids, found, *window)
     except insights_split.SplitUnavailable:
         return gm.custom_error_response(
             status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -1299,7 +1324,9 @@ def _split_population(gm, project, unit, scope, picked, found, resolved, wanted)
                 f"No {unit} in this scope are in {label}, so there is nothing "
                 "to compare. Widen the date range."
             )
-    return [{"id": rid, "group": group} for rid, group in chosen]
+    return [
+        {**entries.get(rid, {}), "id": rid, "group": group} for rid, group in chosen
+    ]
 
 
 def _window(population) -> dict:
@@ -1741,7 +1768,7 @@ class InsightRunCreateView(InsightsLicenseRequired, APIView):
         # explanations compare it.
         split = (scope.get("compare") or {}).get("split")
         found = None
-        if split and not population:
+        if split:
             if unit not in insights_split.SPLIT_UNITS:
                 return self._gm.bad_request(
                     "A report split by version or model reads traces or sessions."
@@ -1751,6 +1778,30 @@ class InsightRunCreateView(InsightsLicenseRequired, APIView):
                 return self._gm.bad_request(
                     "This prompt version isn't one this project can see."
                 )
+        # How many rows were handed over, for a split that keeps a sample.
+        handed = None
+        if population and found is not None:
+            # Rows handed over (a topic's sessions) are put in their groups
+            # over the split's days, in a uniform order, half from each.
+            start, end = _split_window(split, scope)
+            if start is None:
+                return self._gm.bad_request("Use ISO times for the split's days.")
+            entries = {str(entry["id"]): entry for entry in population}
+            grouped = _split_population(
+                self._gm,
+                project,
+                unit,
+                scope,
+                insights_split.hash_order(entries)[: insights_split.MAX_PICK],
+                found,
+                (start, end),
+                min(int(data.get("sample_size") or size), len(entries)),
+                entries=entries,
+            )
+            if not isinstance(grouped, list):
+                return grouped
+            handed = len(entries)
+            population = grouped
         if not population:
             # The scope's own rows: every unit of it counted, and a sample of
             # them read in hash order (a uniform sample, the same every time).
@@ -1785,7 +1836,14 @@ class InsightRunCreateView(InsightsLicenseRequired, APIView):
                 )
             if found is not None:
                 grouped = _split_population(
-                    self._gm, project, unit, scope, picked, found, resolved, wanted
+                    self._gm,
+                    project,
+                    unit,
+                    scope,
+                    [str(rid) for rid, _ in picked],
+                    found,
+                    (resolved.date_from, resolved.date_to),
+                    wanted,
                 )
                 if not isinstance(grouped, list):
                     return grouped
@@ -1853,7 +1911,7 @@ class InsightRunCreateView(InsightsLicenseRequired, APIView):
                 population=population,
                 sample_size=data.get("sample_size") or locked.sample_size,
                 user=request.user,
-                population_size=resolved.count if resolved is not None else None,
+                population_size=resolved.count if resolved is not None else handed,
                 discover=bool(data.get("reset_taxonomy")),
                 engine=engine,
                 retention_cutoff=retention_cutoff,

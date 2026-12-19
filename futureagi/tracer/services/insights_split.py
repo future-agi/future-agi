@@ -14,6 +14,7 @@ pick's own uniform order.
 
 from __future__ import annotations
 
+import hashlib
 import uuid
 
 from tracer.services.clickhouse.v2.query_builders import insights_split
@@ -75,6 +76,7 @@ def classify(project_id, unit, unit_ids, found, start, end, run=None) -> dict:
     ids = [str(unit_id) for unit_id in unit_ids]
     if not ids:
         return {}
+    from tracer.services.clickhouse.read_budget import is_read_budget_error
     from tracer.services.why import events
 
     read = run or events.connected_rows
@@ -82,12 +84,25 @@ def classify(project_id, unit, unit_ids, found, start, end, run=None) -> dict:
         rows = read(*insights_split.ran_query(project_id, unit, ids, start, end))
     except events.NotConnected as exc:
         raise SplitUnavailable() from exc
+    except Exception as exc:
+        # A read the cluster stopped for its time or byte budget: try again.
+        if is_read_budget_error(exc):
+            raise SplitUnavailable() from exc
+        raise
     groups = {}
     for row in rows:
         group = side(found, row.get("prompts"), row.get("models"))
         if group is not None:
             groups[str(row["unit_id"])] = group
     return groups
+
+
+def hash_order(unit_ids) -> list[str]:
+    """``unit_ids`` once each, in the order of a hash of each: a uniform
+    order, the same every time, for rows handed over in no order of their
+    own."""
+    unique = dict.fromkeys(str(unit_id) for unit_id in unit_ids if unit_id)
+    return sorted(unique, key=lambda unit_id: hashlib.sha1(unit_id.encode()).digest())
 
 
 def balanced(picked: list[str], groups: dict, size: int) -> list[tuple[str, str]]:

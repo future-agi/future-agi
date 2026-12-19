@@ -3352,7 +3352,13 @@ export function reportGroups(seed) {
       b: {
         label: split.lane === "prompt" ? EARLIER_VERSIONS : OTHER_SIDE.model,
       },
-      split: { lane: split.lane, value: split.value },
+      // The days both groups are read over: a topic's sessions are handed
+      // over by id, with no days of their own.
+      split: {
+        lane: split.lane,
+        value: split.value,
+        window: [before[0], after[1]],
+      },
     };
   }
   return {

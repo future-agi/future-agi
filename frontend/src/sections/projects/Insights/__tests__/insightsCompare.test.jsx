@@ -229,6 +229,13 @@ describe("a report split by version", () => {
       compareGroups({ ...SPLIT, split: { lane: "tool", value: "x" } }),
     ).toBeNull();
     expect(compareGroups({ ...SPLIT, split: { lane: "prompt" } })).toBeNull();
+    // The days the split reads its units over ride along when given.
+    const windowed = { ...SPLIT, split: { ...SPLIT.split, window: AFTER } };
+    expect(compareGroups(windowed).split).toEqual({
+      lane: "prompt",
+      value: "v24",
+      window: AFTER,
+    });
   });
 
   it("reads the run's contrast: the groups, the top categories and what differs", () => {
