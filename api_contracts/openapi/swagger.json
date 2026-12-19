@@ -54267,8 +54267,7 @@
             },
             "put": {
                 "operationId": "model-hub_experiments_v2_update",
-                "summary": "Update a V2 experiment with diff-based selective re-run.",
-                "description": "Editable fields: column_id, prompt_config, user_eval_metrics.\nRe-run triggers (determined by fingerprint diffs, not field presence):\n- prompt_config has new/modified entries → re-run those configs + ALL dependent evals\n- user_eval_metrics has new/modified entries → re-run only those evals\n- column_id changed → delete old base eval columns, re-run base evals\n- If FE sends unchanged data, diffs return empty → no re-run",
+                "description": "",
                 "parameters": [
                     {
                         "name": "data",
@@ -54283,7 +54282,7 @@
                     "200": {
                         "description": "",
                         "schema": {
-                            "$ref": "#/definitions/ExperimentV2DetailResponse"
+                            "$ref": "#/definitions/ExperimentUpdateV2Response"
                         }
                     },
                     "400": {
@@ -57990,15 +57989,14 @@
         "/model-hub/experiments/v2/{experiment_id}/stop/": {
             "post": {
                 "operationId": "model-hub_experiments_v2_stop_create",
-                "summary": "Stop a running V2 experiment.",
-                "description": "Cancels all Temporal workflows (main + reruns). DB cleanup (marking\nRUNNING cells as ERROR, columns/EDTs as FAILED, experiment as CANCELLED)\nis handled by each workflow's CancelledError handler via the\nstop_experiment_cleanup_activity.",
+                "description": "Stop selected variants cooperatively without discarding completed cells.",
                 "parameters": [
                     {
                         "name": "data",
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/ModelHubEmptyRequest"
+                            "$ref": "#/definitions/ExperimentRunSelection"
                         }
                     }
                 ],
@@ -58007,6 +58005,12 @@
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/ExperimentStopResponse"
+                        }
+                    },
+                    "202": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ExperimentRunControlResponse"
                         }
                     },
                     "400": {
@@ -232133,6 +232137,12 @@
                     "title": "Composite weight overrides",
                     "type": "object",
                     "x-nullable": true
+                },
+                "pinned_version_id": {
+                    "title": "Pinned version id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
                 }
             }
         },
@@ -241194,6 +241204,414 @@
                 }
             }
         },
+        "HarnessLimits": {
+            "type": "object",
+            "properties": {
+                "max_turns": {
+                    "title": "Max turns",
+                    "type": "integer",
+                    "maximum": 10000,
+                    "minimum": 1
+                },
+                "timeout_s": {
+                    "title": "Timeout s",
+                    "type": "integer",
+                    "maximum": 86400,
+                    "minimum": 1
+                },
+                "max_cost_usd": {
+                    "title": "Max cost usd",
+                    "type": "number",
+                    "maximum": 100000,
+                    "minimum": 0
+                }
+            }
+        },
+        "HarnessConfig": {
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "maxLength": 200
+                },
+                "model": {
+                    "title": "Model",
+                    "type": "string",
+                    "maxLength": 200
+                },
+                "sandbox": {
+                    "title": "Sandbox",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
+                    },
+                    "x-nullable": true
+                },
+                "mcp_servers": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "object",
+                            "x-json-value": true,
+                            "description": "Any valid JSON value."
+                        }
+                    },
+                    "maxItems": 64
+                },
+                "user_sim": {
+                    "title": "User sim",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
+                    },
+                    "x-nullable": true
+                },
+                "limits": {
+                    "$ref": "#/definitions/HarnessLimits"
+                },
+                "instructions": {
+                    "title": "Instructions",
+                    "type": "string",
+                    "maxLength": 200000
+                },
+                "secrets": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "object",
+                            "x-json-value": true,
+                            "description": "Any valid JSON value."
+                        }
+                    },
+                    "maxItems": 64
+                }
+            }
+        },
+        "HttpExperimentHeader": {
+            "required": [
+                "name"
+            ],
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "pattern": "^[!#$%&'*+.^_`|~0-9A-Za-z-]+$",
+                    "maxLength": 255,
+                    "minLength": 1
+                },
+                "value": {
+                    "title": "Value",
+                    "type": "string",
+                    "maxLength": 16384
+                },
+                "secret": {
+                    "title": "Secret",
+                    "type": "string",
+                    "maxLength": 255
+                },
+                "secret_ref": {
+                    "title": "Secret ref",
+                    "type": "string",
+                    "maxLength": 255
+                },
+                "scheme": {
+                    "title": "Scheme",
+                    "description": "bearer sends the secret's value as 'Bearer <value>'. Needs a secret reference.",
+                    "type": "string",
+                    "enum": [
+                        "bearer"
+                    ]
+                }
+            }
+        },
+        "HttpExperimentSettings": {
+            "type": "object",
+            "properties": {
+                "url": {
+                    "title": "Url",
+                    "type": "string",
+                    "maxLength": 4096,
+                    "minLength": 1
+                },
+                "method": {
+                    "title": "Method",
+                    "type": "string",
+                    "enum": [
+                        "GET",
+                        "POST",
+                        "PUT",
+                        "PATCH",
+                        "DELETE",
+                        "HEAD",
+                        "OPTIONS"
+                    ],
+                    "default": "POST"
+                },
+                "headers": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/HttpExperimentHeader"
+                    },
+                    "default": []
+                },
+                "body_template": {
+                    "title": "Body template",
+                    "type": "string",
+                    "default": "",
+                    "maxLength": 2097152
+                },
+                "output_path": {
+                    "title": "Output path",
+                    "type": "string",
+                    "default": "$.reply"
+                },
+                "streaming": {
+                    "title": "Streaming",
+                    "type": "boolean",
+                    "default": false
+                },
+                "audio": {
+                    "title": "Audio",
+                    "type": "string",
+                    "enum": [
+                        "text"
+                    ],
+                    "default": "text"
+                },
+                "timeout_seconds": {
+                    "title": "Timeout seconds",
+                    "type": "integer",
+                    "maximum": 30,
+                    "minimum": 1
+                },
+                "protocol": {
+                    "title": "Protocol",
+                    "description": "a2a: each row sends one A2A JSON-RPC message/send; the reply's text is the output. mcp_tool: each row sends one MCP JSON-RPC tools/call; the tool result is the output. voice: each row starts one simulated call to the voice agent; the transcript is the output.",
+                    "type": "string",
+                    "enum": [
+                        "a2a",
+                        "voice",
+                        "mcp_tool"
+                    ]
+                },
+                "mcp_tool": {
+                    "title": "Mcp tool",
+                    "description": "mcp_tool only: tool name and argument bindings for MCP tools/call.",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
+                    }
+                },
+                "agent_definition_id": {
+                    "title": "Agent definition id",
+                    "description": "voice only: the voice agent definition each row's call goes to.",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "scenario_id": {
+                    "title": "Scenario id",
+                    "description": "voice only: the scenario the simulated caller follows.",
+                    "type": "string",
+                    "format": "uuid"
+                }
+            }
+        },
+        "A2aExperimentSettings": {
+            "required": [
+                "card",
+                "text_column"
+            ],
+            "type": "object",
+            "properties": {
+                "card_url": {
+                    "title": "Card url",
+                    "type": "string",
+                    "maxLength": 4096
+                },
+                "card": {
+                    "title": "Card",
+                    "description": "The agent card the form discovered. Its JSON-RPC URL is where each row's message goes.",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
+                    }
+                },
+                "skill_id": {
+                    "title": "Skill id",
+                    "type": "string",
+                    "maxLength": 255,
+                    "x-nullable": true
+                },
+                "text_column": {
+                    "title": "Text column",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "data_columns": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "maxItems": 64
+                },
+                "context_column": {
+                    "title": "Context column",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "auth": {
+                    "title": "Auth",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
+                    },
+                    "x-nullable": true
+                }
+            }
+        },
+        "McpToolServer": {
+            "type": "object",
+            "properties": {
+                "transport": {
+                    "title": "Transport",
+                    "type": "string",
+                    "enum": [
+                        "http",
+                        "stdio"
+                    ],
+                    "default": "http"
+                },
+                "url": {
+                    "title": "Url",
+                    "type": "string",
+                    "default": "",
+                    "maxLength": 4096
+                },
+                "command": {
+                    "title": "Command",
+                    "type": "string",
+                    "default": "",
+                    "maxLength": 4096
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "maxLength": 255,
+                    "x-nullable": true
+                },
+                "known": {
+                    "title": "Known",
+                    "type": "boolean",
+                    "x-nullable": true
+                },
+                "env_secret": {
+                    "title": "Env secret",
+                    "type": "string",
+                    "maxLength": 255,
+                    "x-nullable": true
+                },
+                "env": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "object",
+                            "x-json-value": true,
+                            "description": "Any valid JSON value."
+                        }
+                    },
+                    "maxItems": 64
+                }
+            }
+        },
+        "McpToolExperimentSettings": {
+            "required": [
+                "server",
+                "tool"
+            ],
+            "type": "object",
+            "properties": {
+                "server": {
+                    "$ref": "#/definitions/McpToolServer"
+                },
+                "tool": {
+                    "title": "Tool",
+                    "type": "string",
+                    "maxLength": 255
+                },
+                "arguments": {
+                    "title": "Arguments",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
+                    },
+                    "default": {}
+                },
+                "side_effects": {
+                    "title": "Side effects",
+                    "type": "string",
+                    "enum": [
+                        "real",
+                        "stubs",
+                        "dry_run"
+                    ]
+                },
+                "auth": {
+                    "title": "Auth",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
+                    },
+                    "x-nullable": true
+                },
+                "headers": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/HttpExperimentHeader"
+                    },
+                    "default": []
+                }
+            }
+        },
+        "PromptCopyOf": {
+            "required": [
+                "experiment_id",
+                "prompt_index"
+            ],
+            "type": "object",
+            "properties": {
+                "experiment_id": {
+                    "title": "Experiment id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "prompt_index": {
+                    "title": "Prompt index",
+                    "type": "integer",
+                    "minimum": 0
+                }
+            }
+        },
         "PromptModelParams": {
             "type": "object",
             "properties": {
@@ -241323,6 +241741,39 @@
                     "title": "Name",
                     "type": "string"
                 },
+                "target_type": {
+                    "title": "Target type",
+                    "type": "string",
+                    "enum": [
+                        "prompt",
+                        "agent",
+                        "http",
+                        "a2a",
+                        "mcp_tool",
+                        "harness"
+                    ]
+                },
+                "harness_config": {
+                    "$ref": "#/definitions/HarnessConfig"
+                },
+                "http": {
+                    "$ref": "#/definitions/HttpExperimentSettings"
+                },
+                "variable_mapping": {
+                    "title": "Variable mapping",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
+                    }
+                },
+                "a2a": {
+                    "$ref": "#/definitions/A2aExperimentSettings"
+                },
+                "mcp_tool": {
+                    "$ref": "#/definitions/McpToolExperimentSettings"
+                },
                 "prompt_id": {
                     "title": "Prompt id",
                     "type": "string",
@@ -241334,6 +241785,9 @@
                     "type": "string",
                     "format": "uuid",
                     "x-nullable": true
+                },
+                "copy_of": {
+                    "$ref": "#/definitions/PromptCopyOf"
                 },
                 "agent_id": {
                     "title": "Agent id",
@@ -241379,6 +241833,65 @@
                 }
             }
         },
+        "ExperimentSample": {
+            "description": "Experiment run settings are on by default. When a server turns them off, a create request that sends this field is refused (HTTP 400) and experiment detail responses leave it out.",
+            "required": [
+                "size",
+                "seed"
+            ],
+            "type": "object",
+            "properties": {
+                "size": {
+                    "title": "Size",
+                    "type": "integer",
+                    "maximum": 100000,
+                    "minimum": 1
+                },
+                "seed": {
+                    "title": "Seed",
+                    "type": "integer",
+                    "maximum": 2147483647,
+                    "minimum": 0
+                }
+            }
+        },
+        "ExperimentLimits": {
+            "description": "Per-row limits. tokens caps each model call's reply to the tokens the row has left; messages counts the messages sent on each model call plus its reply, summed over the row; cost_usd caps each reply to the price figure the row has left, from the model's per-token price. A call that would go over a limit is not sent, and a row whose reported usage goes over one stops with an error naming it. Token and price limits need a model with a known per-token price (cost_usd) and a provider that reports usage. timeout_s is checked before and after each model call, not during one. Experiment run settings are on by default. When a server turns them off, a create request that sends this field is refused (HTTP 400) and experiment detail responses leave it out.",
+            "type": "object",
+            "properties": {
+                "tokens": {
+                    "title": "Tokens",
+                    "type": "integer",
+                    "maximum": 10000000,
+                    "minimum": 1
+                },
+                "messages": {
+                    "title": "Messages",
+                    "type": "integer",
+                    "maximum": 100000,
+                    "minimum": 1
+                },
+                "cost_usd": {
+                    "title": "Cost usd",
+                    "type": "number",
+                    "maximum": 100000,
+                    "minimum": 1e-06
+                },
+                "max_cost_usd": {
+                    "title": "Max cost usd",
+                    "description": "Run-level spend cap in USD. When cumulative spend reaches this cap, the run stops with typed reason spend_cap_reached.",
+                    "type": "number",
+                    "maximum": 100000,
+                    "minimum": 1e-06
+                },
+                "timeout_s": {
+                    "title": "Timeout s",
+                    "type": "integer",
+                    "maximum": 43200,
+                    "minimum": 1
+                }
+            }
+        },
         "ExperimentCreateV2": {
             "required": [
                 "name",
@@ -241388,14 +241901,42 @@
             ],
             "type": "object",
             "properties": {
+                "record": {
+                    "title": "Record",
+                    "type": "boolean"
+                },
+                "start_from_experiment_id": {
+                    "title": "Start from experiment id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "carry_over_from_experiment_id": {
+                    "title": "Carry over from experiment id",
+                    "description": "An earlier experiment on this dataset to carry results over from. Rows with the same text, run with the same prompt settings and the same evaluator versions, keep that experiment's result instead of running again; every other row runs. Leave it out (or null) to run every row. When start_from_experiment_id is also sent, both must name the same experiment.",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
                 "name": {
                     "title": "Name",
                     "type": "string",
                     "maxLength": 255,
                     "minLength": 1
                 },
+                "description": {
+                    "title": "Description",
+                    "type": "string",
+                    "maxLength": 4000
+                },
                 "dataset_id": {
                     "title": "Dataset id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "dataset_version_id": {
+                    "title": "Dataset version id",
+                    "description": "An earlier version of this dataset to run on, from GET /model-hub/datasets/{dataset_id}/versions/. The experiment copies that version's rows instead of the dataset's current rows and its runs use that version. Leave it out to run on the current rows. It cannot be combined with row_ids, split_ids or sample. A version of another dataset answers 404; a version whose rows or columns were deleted from the dataset after it was saved is refused (HTTP 400).",
                     "type": "string",
                     "format": "uuid"
                 },
@@ -241427,6 +241968,62 @@
                     "items": {
                         "$ref": "#/definitions/EvalMetricEntry"
                     }
+                },
+                "row_ids": {
+                    "description": "Experiment run settings are on by default. When a server turns them off, a create request that sends this field is refused (HTTP 400).",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "maxItems": 100000
+                },
+                "split_ids": {
+                    "description": "Union of live dataset splits, intersected with row_ids before sampling.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "maxItems": 100
+                },
+                "sample": {
+                    "$ref": "#/definitions/ExperimentSample"
+                },
+                "metadata": {
+                    "title": "Metadata",
+                    "description": "Experiment run settings are on by default. When a server turns them off, only {} is accepted for this field, as a no-op; any other value is refused (HTTP 400).",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "maxLength": 1000
+                    }
+                },
+                "error_policy": {
+                    "title": "Error policy",
+                    "description": "How a row whose model call failed is scored. Omitted, the row gets no score and stays out of averages; \"zero\" scores it 0; \"exclude\" marks it left out of scores. Experiment run settings are on by default. When a server turns them off, a create request that sends this field is refused (HTTP 400).",
+                    "type": "string",
+                    "enum": [
+                        "zero",
+                        "exclude"
+                    ]
+                },
+                "limits": {
+                    "$ref": "#/definitions/ExperimentLimits"
+                },
+                "trials": {
+                    "title": "Trials",
+                    "description": "Number of attempts to run per row (1 to 10). Omitted, each row runs once.",
+                    "type": "integer",
+                    "maximum": 10,
+                    "minimum": 1
+                },
+                "max_concurrency": {
+                    "title": "Max concurrency",
+                    "description": "Maximum number of rows to run at once (1 to 50). Omitted, up to 10 rows run at once.",
+                    "type": "integer",
+                    "maximum": 50,
+                    "minimum": 1
                 }
             }
         },
@@ -241512,21 +242109,49 @@
         },
         "ExperimentCarryOverPreview": {
             "required": [
+                "carry_over_from_experiment_id",
                 "dataset_id",
-                "prompt_config",
-                "carry_over_from_experiment_id"
+                "prompt_config"
             ],
             "type": "object",
             "properties": {
+                "record": {
+                    "title": "Record",
+                    "type": "boolean"
+                },
+                "start_from_experiment_id": {
+                    "title": "Start from experiment id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "carry_over_from_experiment_id": {
+                    "title": "Carry over from experiment id",
+                    "description": "The earlier experiment on this dataset to carry results over from.",
+                    "type": "string",
+                    "format": "uuid"
+                },
                 "name": {
                     "title": "Name",
                     "type": "string",
                     "maxLength": 255
                 },
+                "description": {
+                    "title": "Description",
+                    "type": "string",
+                    "maxLength": 4000
+                },
                 "dataset_id": {
                     "title": "Dataset id",
                     "type": "string",
                     "format": "uuid"
+                },
+                "dataset_version_id": {
+                    "title": "Dataset version id",
+                    "description": "Optional saved dataset version to preview carrying over onto.",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
                 },
                 "column_id": {
                     "title": "Column id",
@@ -241558,18 +242183,35 @@
                     },
                     "default": []
                 },
-                "dataset_version_id": {
-                    "title": "Dataset version id",
-                    "description": "Optional saved dataset version to preview carrying over onto.",
-                    "type": "string",
-                    "format": "uuid",
-                    "x-nullable": true
+                "row_ids": {
+                    "description": "Experiment run settings are on by default. When a server turns them off, a create request that sends this field is refused (HTTP 400).",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "maxItems": 100000
                 },
-                "carry_over_from_experiment_id": {
-                    "title": "Carry over from experiment id",
-                    "description": "The earlier experiment on this dataset to carry results over from.",
-                    "type": "string",
-                    "format": "uuid"
+                "split_ids": {
+                    "description": "Union of live dataset splits, intersected with row_ids before sampling.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "maxItems": 100
+                },
+                "sample": {
+                    "$ref": "#/definitions/ExperimentSample"
+                },
+                "metadata": {
+                    "title": "Metadata",
+                    "description": "Experiment run settings are on by default. When a server turns them off, only {} is accepted for this field, as a no-op; any other value is refused (HTTP 400).",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "maxLength": 1000
+                    }
                 },
                 "error_policy": {
                     "title": "Error policy",
@@ -241578,6 +242220,9 @@
                         "zero",
                         "exclude"
                     ]
+                },
+                "limits": {
+                    "$ref": "#/definitions/ExperimentLimits"
                 },
                 "trials": {
                     "title": "Trials",
@@ -241693,6 +242338,11 @@
                     "maxLength": 255,
                     "minLength": 1
                 },
+                "description": {
+                    "title": "Description",
+                    "type": "string",
+                    "maxLength": 4000
+                },
                 "status": {
                     "title": "Status",
                     "type": "string",
@@ -241752,6 +242402,12 @@
                     "title": "Dataset",
                     "type": "string",
                     "format": "uuid"
+                },
+                "opens_in_full_results": {
+                    "title": "Opens in full results",
+                    "description": "True when the runs view can show the whole experiment: it has a NativeExperimentSnapshot and every live variant has at least one counted run, including coverage of each HTTP source's current admission. False otherwise: the experiment opens in the original results view, where all of its variants show (it reads their rows and stats). This includes experiments created before runs were recorded, and experiments with a variant that has no counted run: one that calls an HTTP endpoint, one run with an unversioned prompt, or one added by a classic rerun or append. On the detail it is null in a create, update or append response when it could not be read.",
+                    "type": "boolean",
+                    "readOnly": true
                 }
             }
         },
@@ -241816,6 +242472,117 @@
                 }
             }
         },
+        "InlinePromptConfigOutput": {
+            "required": [
+                "name",
+                "prompt_index",
+                "model",
+                "model_display_name",
+                "model_params",
+                "configuration",
+                "output_format",
+                "messages"
+            ],
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "prompt_index": {
+                    "title": "Prompt index",
+                    "type": "integer"
+                },
+                "model": {
+                    "title": "Model",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "model_display_name": {
+                    "title": "Model display name",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "model_params": {
+                    "title": "Model params",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    }
+                },
+                "configuration": {
+                    "title": "Configuration",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    }
+                },
+                "output_format": {
+                    "title": "Output format",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "messages": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "string",
+                            "x-nullable": true
+                        }
+                    }
+                }
+            }
+        },
+        "HttpExperimentConfigOutput": {
+            "required": [
+                "target_type",
+                "http"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "maxLength": 2000
+                },
+                "target_type": {
+                    "title": "Target type",
+                    "type": "string",
+                    "enum": [
+                        "http"
+                    ]
+                },
+                "http": {
+                    "$ref": "#/definitions/HttpExperimentSettings"
+                },
+                "variable_mapping": {
+                    "title": "Variable mapping",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
+                    },
+                    "default": {}
+                },
+                "order": {
+                    "title": "Order",
+                    "type": "integer",
+                    "readOnly": true
+                }
+            }
+        },
         "RunsAvailability": {
             "required": [
                 "available",
@@ -241857,6 +242624,11 @@
                     "maxLength": 255,
                     "minLength": 1
                 },
+                "description": {
+                    "title": "Description",
+                    "type": "string",
+                    "maxLength": 4000
+                },
                 "dataset_id": {
                     "title": "Dataset id",
                     "type": "string",
@@ -241869,6 +242641,23 @@
                     "format": "uuid",
                     "readOnly": true,
                     "x-nullable": true
+                },
+                "source_column_id": {
+                    "title": "Source column id",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "source_column_ids": {
+                    "title": "Source column ids",
+                    "description": "Exact snapshot-to-source identities for copied evaluator mappings.",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    },
+                    "readOnly": true
                 },
                 "experiment_type": {
                     "title": "Experiment type",
@@ -241911,13 +242700,93 @@
                     "readOnly": true,
                     "x-nullable": true
                 },
+                "run_scope": {
+                    "title": "Run scope",
+                    "type": "object",
+                    "readOnly": true
+                },
+                "record": {
+                    "title": "Record",
+                    "type": "boolean",
+                    "readOnly": true
+                },
+                "start_from_experiment_id": {
+                    "title": "Start from experiment id",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "row_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "sample": {
+                    "$ref": "#/definitions/ExperimentSample"
+                },
+                "metadata": {
+                    "title": "Metadata",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "maxLength": 1000
+                    },
+                    "readOnly": true
+                },
+                "error_policy": {
+                    "title": "Error policy",
+                    "type": "string",
+                    "enum": [
+                        "zero",
+                        "exclude"
+                    ],
+                    "readOnly": true
+                },
+                "limits": {
+                    "$ref": "#/definitions/ExperimentLimits"
+                },
+                "trials": {
+                    "title": "Trials",
+                    "type": "integer",
+                    "readOnly": true
+                },
+                "max_concurrency": {
+                    "title": "Max concurrency",
+                    "type": "integer",
+                    "readOnly": true
+                },
                 "prompt_configs": {
                     "title": "Prompt configs",
                     "type": "string",
                     "readOnly": true
                 },
+                "inline_prompt_configs": {
+                    "description": "An experiment from before snapshots keeps its prompts only inline:\n        one entry per prompt and model, for a copy to run them. Empty for any\n        other experiment. Reading creates nothing.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/InlinePromptConfigOutput"
+                    },
+                    "readOnly": true
+                },
                 "agent_configs": {
                     "title": "Agent configs",
+                    "type": "string",
+                    "readOnly": true
+                },
+                "http_configs": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/HttpExperimentConfigOutput"
+                    },
+                    "readOnly": true
+                },
+                "harness_configs": {
+                    "title": "Harness configs",
                     "type": "string",
                     "readOnly": true
                 },
@@ -241960,6 +242829,22 @@
                 },
                 "runs_availability": {
                     "$ref": "#/definitions/RunsAvailability"
+                },
+                "results_availability": {
+                    "title": "Results availability",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    },
+                    "readOnly": true
+                },
+                "opens_in_full_results": {
+                    "title": "Opens in full results",
+                    "description": "True when the runs view can show the whole experiment: it has a NativeExperimentSnapshot and every live variant has at least one counted run, including coverage of each HTTP source's current admission. False otherwise: the experiment opens in the original results view, where all of its variants show (it reads their rows and stats). This includes experiments created before runs were recorded, and experiments with a variant that has no counted run: one that calls an HTTP endpoint, one run with an unversioned prompt, or one added by a classic rerun or append. On the detail it is null in a create, update or append response when it could not be read.",
+                    "type": "boolean",
+                    "readOnly": true,
+                    "x-nullable": true
                 }
             }
         },
@@ -241979,9 +242864,60 @@
                 }
             }
         },
+        "HttpAppendSelection": {
+            "required": [
+                "parent_run_id",
+                "scope"
+            ],
+            "type": "object",
+            "properties": {
+                "parent_run_id": {
+                    "title": "Parent run id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "scope": {
+                    "title": "Scope",
+                    "type": "string",
+                    "enum": [
+                        "rows",
+                        "failed"
+                    ]
+                },
+                "example_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "maxItems": 10000
+                }
+            }
+        },
         "ExperimentUpdateV2": {
             "type": "object",
             "properties": {
+                "record": {
+                    "title": "Record",
+                    "type": "boolean"
+                },
+                "start_from_experiment_id": {
+                    "title": "Start from experiment id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                },
+                "description": {
+                    "title": "Description",
+                    "type": "string",
+                    "maxLength": 4000
+                },
                 "column_id": {
                     "title": "Column id",
                     "type": "string",
@@ -241999,6 +242935,335 @@
                     "items": {
                         "$ref": "#/definitions/EvalMetricEntry"
                     }
+                },
+                "append_only": {
+                    "title": "Append only",
+                    "type": "boolean"
+                },
+                "http_selection": {
+                    "$ref": "#/definitions/HttpAppendSelection"
+                },
+                "preview": {
+                    "title": "Preview",
+                    "description": "With append_only=true and row_ids, return an HTTP add-rows preview without saving or sending requests.",
+                    "type": "boolean",
+                    "default": false
+                },
+                "row_ids": {
+                    "description": "HTTP append only: candidate original source-dataset row IDs. Preview returns the exact new IDs to submit; an empty candidate list is allowed only for preview.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "maxItems": 10000
+                },
+                "metadata": {
+                    "title": "Metadata",
+                    "description": "Replaces the experiment's metadata; {} clears it. Experiment run settings are on by default. When a server turns them off, only {} is accepted for this field, as a no-op; any other value is refused (HTTP 400).",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "maxLength": 1000
+                    }
+                },
+                "error_policy": {
+                    "title": "Error policy",
+                    "description": "How the next run scores a row whose model call failed. null restores the default: the row gets no score and stays out of averages; \"zero\" scores it 0; \"exclude\" marks it left out of scores. Finished runs keep the policy they ran with. When a server turns run settings off, an update that sends this field is refused (HTTP 400).",
+                    "type": "string",
+                    "enum": [
+                        "zero",
+                        "exclude"
+                    ],
+                    "x-nullable": true
+                },
+                "limits": {
+                    "$ref": "#/definitions/ExperimentLimits"
+                }
+            }
+        },
+        "ExperimentUpdateV2Result": {
+            "description": "Experiment detail, or {preview, new_row_ids, request_count, held_count, limit} for an HTTP add-rows preview.",
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                },
+                "description": {
+                    "title": "Description",
+                    "type": "string",
+                    "maxLength": 4000
+                },
+                "dataset_id": {
+                    "title": "Dataset id",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true
+                },
+                "column_id": {
+                    "title": "Column id",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "source_column_id": {
+                    "title": "Source column id",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "source_column_ids": {
+                    "title": "Source column ids",
+                    "description": "Exact snapshot-to-source identities for copied evaluator mappings.",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    },
+                    "readOnly": true
+                },
+                "experiment_type": {
+                    "title": "Experiment type",
+                    "description": "Determines how the experiment executes: llm, tts, stt, or image.",
+                    "type": "string",
+                    "enum": [
+                        "llm",
+                        "tts",
+                        "stt",
+                        "image"
+                    ]
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "enum": [
+                        "NotStarted",
+                        "Queued",
+                        "Running",
+                        "Completed",
+                        "Editing",
+                        "Inactive",
+                        "Failed",
+                        "PartialRun",
+                        "ExperimentEvaluation",
+                        "Uploading",
+                        "PartialExtracted",
+                        "Processing",
+                        "Deleting",
+                        "PartialCompleted",
+                        "OptimizationEvaluation",
+                        "Error",
+                        "Cancelled"
+                    ]
+                },
+                "snapshot_dataset_id": {
+                    "title": "Snapshot dataset id",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "run_scope": {
+                    "title": "Run scope",
+                    "type": "object",
+                    "readOnly": true
+                },
+                "record": {
+                    "title": "Record",
+                    "type": "boolean",
+                    "readOnly": true
+                },
+                "start_from_experiment_id": {
+                    "title": "Start from experiment id",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "row_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "sample": {
+                    "$ref": "#/definitions/ExperimentSample"
+                },
+                "metadata": {
+                    "title": "Metadata",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "maxLength": 1000
+                    },
+                    "readOnly": true
+                },
+                "error_policy": {
+                    "title": "Error policy",
+                    "type": "string",
+                    "enum": [
+                        "zero",
+                        "exclude"
+                    ],
+                    "readOnly": true
+                },
+                "limits": {
+                    "$ref": "#/definitions/ExperimentLimits"
+                },
+                "trials": {
+                    "title": "Trials",
+                    "type": "integer",
+                    "readOnly": true
+                },
+                "max_concurrency": {
+                    "title": "Max concurrency",
+                    "type": "integer",
+                    "readOnly": true
+                },
+                "prompt_configs": {
+                    "title": "Prompt configs",
+                    "type": "string",
+                    "readOnly": true
+                },
+                "inline_prompt_configs": {
+                    "description": "An experiment from before snapshots keeps its prompts only inline:\n        one entry per prompt and model, for a copy to run them. Empty for any\n        other experiment. Reading creates nothing.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/InlinePromptConfigOutput"
+                    },
+                    "readOnly": true
+                },
+                "agent_configs": {
+                    "title": "Agent configs",
+                    "type": "string",
+                    "readOnly": true
+                },
+                "http_configs": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/HttpExperimentConfigOutput"
+                    },
+                    "readOnly": true
+                },
+                "harness_configs": {
+                    "title": "Harness configs",
+                    "type": "string",
+                    "readOnly": true
+                },
+                "user_eval_metrics": {
+                    "title": "User eval metrics",
+                    "type": "string",
+                    "readOnly": true
+                },
+                "created_at": {
+                    "title": "Created at",
+                    "type": "string",
+                    "format": "date-time",
+                    "readOnly": true
+                },
+                "runs": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/CanonicalRun"
+                    },
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "runs_total": {
+                    "title": "Runs total",
+                    "type": "integer",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "runs_has_more": {
+                    "title": "Runs has more",
+                    "type": "boolean",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "runs_next": {
+                    "title": "Runs next",
+                    "type": "integer",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "runs_availability": {
+                    "$ref": "#/definitions/RunsAvailability"
+                },
+                "results_availability": {
+                    "title": "Results availability",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    },
+                    "readOnly": true
+                },
+                "opens_in_full_results": {
+                    "title": "Opens in full results",
+                    "description": "True when the runs view can show the whole experiment: it has a NativeExperimentSnapshot and every live variant has at least one counted run, including coverage of each HTTP source's current admission. False otherwise: the experiment opens in the original results view, where all of its variants show (it reads their rows and stats). This includes experiments created before runs were recorded, and experiments with a variant that has no counted run: one that calls an HTTP endpoint, one run with an unversioned prompt, or one added by a classic rerun or append. On the detail it is null in a create, update or append response when it could not be read.",
+                    "type": "boolean",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "preview": {
+                    "title": "Preview",
+                    "type": "boolean"
+                },
+                "new_row_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "maxItems": 10000
+                },
+                "request_count": {
+                    "title": "Request count",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "held_count": {
+                    "title": "Held count",
+                    "type": "integer",
+                    "maximum": 10000,
+                    "minimum": 0
+                },
+                "limit": {
+                    "title": "Limit",
+                    "type": "integer",
+                    "maximum": 10000,
+                    "minimum": 10000
+                }
+            }
+        },
+        "ExperimentUpdateV2Response": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/ExperimentUpdateV2Result"
                 }
             }
         },
@@ -242859,8 +244124,7 @@
         },
         "RerunCellEntry": {
             "required": [
-                "column_id",
-                "row_id"
+                "column_id"
             ],
             "type": "object",
             "properties": {
@@ -242871,6 +244135,16 @@
                 },
                 "row_id": {
                     "title": "Row id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "run_id": {
+                    "title": "Run id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "example_id": {
+                    "title": "Example id",
                     "type": "string",
                     "format": "uuid"
                 }
@@ -242902,6 +244176,20 @@
                     },
                     "default": []
                 },
+                "evaluator_version_ids": {
+                    "title": "Evaluator version ids",
+                    "description": "Local evaluator UUID to saved version UUID for this scoring run.",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "format": "uuid"
+                    }
+                },
+                "acknowledge_http_side_effects": {
+                    "title": "Acknowledge http side effects",
+                    "description": "Required true for HTTP retries: a prior attempt may have had side effects even after a timeout.",
+                    "type": "boolean"
+                },
                 "failed_only": {
                     "title": "Failed only",
                     "type": "boolean",
@@ -242912,6 +244200,18 @@
                     "type": "integer",
                     "default": 10,
                     "minimum": 1
+                },
+                "dry_run": {
+                    "title": "Dry run",
+                    "description": "Validate and return the scores that would change without writing or starting a re-score workflow.",
+                    "type": "boolean",
+                    "default": false
+                },
+                "confirm_overwrite": {
+                    "title": "Confirm overwrite",
+                    "description": "When false, refuse overwriting existing scores with HTTP 409 so the caller can confirm before overwriting.",
+                    "type": "boolean",
+                    "x-nullable": true
                 }
             }
         },
