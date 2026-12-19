@@ -511,6 +511,7 @@ def _ensure_eval_version(
         user=user,
         organization=template.organization,
         workspace=template.workspace,
+        make_default=True,
     )
     return cast(EvalTemplateVersion, created_version)
 

@@ -229,13 +229,6 @@ RuleEditor.propTypes = {
 
 export default function ProjectAutomationRules({ projectId }) {
   const [open, setOpen] = useState(false);
-  if (
-    typeof endpoints.project?.automationRules !== "function" ||
-    typeof endpoints.project?.automationRule !== "function" ||
-    typeof endpoints.project?.automationRuleRun !== "function"
-  ) {
-    return null;
-  }
   return (
     <>
       <Button size="small" color="inherit" onClick={() => setOpen(true)}>

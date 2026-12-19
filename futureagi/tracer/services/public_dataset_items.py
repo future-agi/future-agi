@@ -23,20 +23,8 @@ from typing import Any, cast
 import structlog
 from django.conf import settings
 from django.db import OperationalError, connection, transaction
-
-try:
-    from model_hub.services.row_source_gate import row_source_enabled
-except ImportError:
-    from tfc.utils.default_on import on_unless_turned_off
-
-    def row_source_enabled() -> bool:
-        return on_unless_turned_off("DSX_DATASET_ROW_SOURCE_ENABLED")
-
-
-try:
-    from model_hub.services.row_sources import SOURCE_CONTEXT_VERSION
-except ImportError:
-    SOURCE_CONTEXT_VERSION = 1
+from model_hub.services.row_source_gate import row_source_enabled
+from model_hub.services.row_sources import SOURCE_CONTEXT_VERSION
 
 import tracer.tasks.dataset as _dataset_tasks
 from accounts.models.audit_log import AuditAction, AuditLog, AuditScope
