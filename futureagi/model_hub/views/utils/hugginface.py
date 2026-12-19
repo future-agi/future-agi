@@ -5,15 +5,14 @@ import mimetypes
 import os
 import traceback
 import uuid
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
+from typing import Any
 from urllib.parse import urlparse
 
-import pandas as pd
 import requests
 import structlog
 from django.db import close_old_connections
 
-logger = structlog.get_logger(__name__)
 from model_hub.models.api_key import ApiKey
 from model_hub.models.choices import CellStatus, DataTypeChoices, StatusType
 from model_hub.models.develop_dataset import Cell, Column, Dataset
@@ -27,6 +26,8 @@ from tfc.utils.storage import (
     upload_document_to_s3,
     upload_image_to_s3,
 )
+
+logger = structlog.get_logger(__name__)
 
 _HUGGINGFACE_DATASET_INFO_TIMEOUT_SECONDS = 30
 
@@ -156,106 +157,184 @@ def get_huggingface_dataset_info(dataset_path, organization_id):
     return dataset_info
 
 
+HUGGINGFACE_CELL_BULK_BATCH_SIZE = 500
+HUGGINGFACE_ROW_CHUNK_SIZE = 500
+
+
+def _normalize_huggingface_row(item):
+    """Strip whitespace from column names and string values without DataFrame overhead."""
+    if not isinstance(item, dict):
+        return {}
+    return {
+        (k.strip() if isinstance(k, str) else str(k).strip()): (
+            v.strip() if isinstance(v, str) else v
+        )
+        for k, v in item.items()
+    }
+
+
+def _extract_row_dict(data_dict):
+    """Extract a single row mapping from either a columnar dict or a single-row records list."""
+    if isinstance(data_dict, dict):
+        return {
+            k: (v[0] if isinstance(v, list) and len(v) == 1 else v)
+            for k, v in data_dict.items()
+        }
+    if (
+        isinstance(data_dict, (list, tuple))
+        and data_dict
+        and isinstance(data_dict[0], dict)
+    ):
+        return data_dict[0]
+    return {}
+
+
+def _build_huggingface_cell_fields(row_data, dataset, column, rows, index):
+    """Build Cell field values for one (row, column), uploading media when needed."""
+    col_key = str(column.name)
+    value = row_data[col_key] if col_key in row_data else ""
+    cell_value_infos = {}
+    column_metadata = {}
+
+    if column.data_type == DataTypeChoices.IMAGE.value:
+        try:
+            image_key = f"images/{dataset.id}/{uuid.uuid4()}"
+            image_url = upload_image_to_s3(
+                value,
+                os.getenv("S3_FOR_DATA"),
+                image_key,
+                org_id=str(dataset.organization_id),
+            )
+            cell_value = image_url
+            cell_status = CellStatus.PASS.value
+        except ValueError as e:
+            logger.exception(f"huggingface: Error uploading image: {str(e)}")
+            cell_value = ""
+            cell_value_infos["reason"] = str(e)
+            cell_status = CellStatus.ERROR.value
+        except Exception as e:
+            logger.exception(f"huggingface: Error uploading image: {str(e)}")
+            cell_value = ""
+            cell_value_infos["reason"] = str(e)
+            cell_status = CellStatus.ERROR.value
+
+    elif column.data_type == DataTypeChoices.AUDIO.value:
+        try:
+            audio_key = f"audio/{dataset.id}/{uuid.uuid4()}"
+            audio_url, duration = upload_audio_to_s3_duration(
+                value,
+                os.getenv("S3_FOR_DATA"),
+                audio_key,
+                org_id=str(dataset.organization_id),
+            )
+            cell_value = audio_url
+            cell_status = CellStatus.PASS.value
+            if duration:
+                column_metadata = {"audio_duration_seconds": duration}
+        except Exception as e:
+            traceback.print_exc()
+            logger.exception(f"huggingface: Error uploading audio: {str(e)}")
+            cell_value = ""
+            cell_value_infos["reason"] = str(e)
+            cell_status = CellStatus.ERROR.value
+
+    elif column.data_type == DataTypeChoices.DOCUMENT.value:
+        try:
+            document_key = f"documents/{dataset.id}/{uuid.uuid4()}"
+            document_input, document_name = _coerce_huggingface_document_for_upload(
+                value, fallback_name=f"{column.name}.pdf"
+            )
+            document_url = upload_document_to_s3(
+                document_input,
+                bucket_name=os.getenv("S3_FOR_DATA"),
+                object_key=document_key,
+                org_id=str(dataset.organization_id),
+            )
+            cell_value = document_url
+            cell_value_infos["document_url"] = document_url
+            cell_value_infos["document_name"] = document_name[:400]
+            cell_status = CellStatus.PASS.value
+        except Exception as e:
+            logger.exception(f"huggingface: Error uploading document: {str(e)}")
+            cell_value = ""
+            cell_value_infos["reason"] = str(e)
+            cell_status = CellStatus.ERROR.value
+
+    else:
+        cell_value = str(value)
+        cell_status = CellStatus.PASS.value
+
+    # Note: rows dict keys may be strings after JSON serialization (via Temporal)
+    row_id = rows.get(index) or rows.get(str(index))
+    return {
+        "id": uuid.uuid4(),
+        "row_id": row_id,
+        "value": cell_value,
+        "value_infos": json.dumps(cell_value_infos),
+        "column_metadata": column_metadata,
+        "status": cell_status,
+    }
+
+
+def _build_huggingface_cell_safe(row_data, dataset, column, rows, index):
+    try:
+        close_old_connections()
+        fields = _build_huggingface_cell_fields(row_data, dataset, column, rows, index)
+        return Cell(dataset_id=dataset.id, column_id=column.id, **fields)
+    except Exception as e:
+        traceback.print_exc()
+        logger.exception("huggingface_add_cell_failed", error=str(e))
+        return None
+    finally:
+        close_old_connections()
+
+
+def _flush_huggingface_cells(cells_to_create):
+    if not cells_to_create:
+        return
+    try:
+        Cell.objects.bulk_create(
+            cells_to_create, batch_size=HUGGINGFACE_CELL_BULK_BATCH_SIZE
+        )
+    except Exception as e:
+        logger.exception(
+            "huggingface_bulk_create_failed",
+            cell_count=len(cells_to_create),
+            error=str(e),
+        )
+        for cell in cells_to_create:
+            try:
+                Cell.objects.create(
+                    id=cell.id,
+                    dataset_id=cell.dataset_id,
+                    column_id=cell.column_id,
+                    row_id=cell.row_id,
+                    value=cell.value,
+                    value_infos=cell.value_infos,
+                    column_metadata=cell.column_metadata,
+                    status=cell.status,
+                )
+            except Exception as cell_err:
+                logger.exception(
+                    "huggingface_single_cell_create_failed",
+                    column_id=str(cell.column_id),
+                    row_id=str(cell.row_id),
+                    error=str(cell_err),
+                )
+
+
 # Function to create cells for dataset imported from huggingface
 def process_huggingface_columns(data_dict, dataset_id, column_id, rows, index):
     try:
         close_old_connections()
-        data = pd.DataFrame(data_dict)
+        row_data = _extract_row_dict(data_dict)
         column = Column.objects.get(id=column_id)
         dataset = Dataset.objects.get(id=dataset_id)
-        if str(column.name) in data:
-            value = data[str(column.name)][0]
-        else:
-            value = ""
-        cell_value_infos = {}
-        column_metadata = {}
-        # Handle image and audio data types outside the inner loop
-        if column.data_type == DataTypeChoices.IMAGE.value:
-            # Handle image data type for all values in this column
-            try:
-                image_key = f"images/{dataset.id}/{uuid.uuid4()}"
-                image_url = upload_image_to_s3(
-                    value,
-                    os.getenv("S3_FOR_DATA"),
-                    image_key,
-                    org_id=str(dataset.organization_id),
-                )
-                cell_value = image_url
-                cell_status = CellStatus.PASS.value
-            except ValueError as e:
-                logger.exception(f"huggingface: Error uploading image: {str(e)}")
-                cell_value = ""
-                cell_value_infos["reason"] = str(e)
-                cell_status = CellStatus.ERROR.value
-            except Exception as e:
-                logger.exception(f"huggingface: Error uploading image: {str(e)}")
-                cell_value = ""
-                cell_value_infos["reason"] = str(e)
-                cell_status = CellStatus.ERROR.value
-
-        elif column.data_type == DataTypeChoices.AUDIO.value:
-            # Handle audio data type for all values in this column
-            try:
-                audio_key = f"audio/{dataset.id}/{uuid.uuid4()}"
-                audio_url, duration = upload_audio_to_s3_duration(
-                    value,
-                    os.getenv("S3_FOR_DATA"),
-                    audio_key,
-                    org_id=str(dataset.organization_id),
-                )
-                cell_value = audio_url
-                cell_status = CellStatus.PASS.value
-                if duration:
-                    column_metadata = {"audio_duration_seconds": duration}
-            except Exception as e:
-                traceback.print_exc()
-                logger.exception(f"huggingface: Error uploading audio: {str(e)}")
-                cell_value = ""
-                cell_value_infos["reason"] = str(e)
-                cell_status = CellStatus.ERROR.value
-
-        elif column.data_type == DataTypeChoices.DOCUMENT.value:
-            try:
-                document_key = f"documents/{dataset.id}/{uuid.uuid4()}"
-                document_input, document_name = _coerce_huggingface_document_for_upload(
-                    value, fallback_name=f"{column.name}.pdf"
-                )
-                document_url = upload_document_to_s3(
-                    document_input,
-                    bucket_name=os.getenv("S3_FOR_DATA"),
-                    object_key=document_key,
-                    org_id=str(dataset.organization_id),
-                )
-                cell_value = document_url
-                cell_value_infos["document_url"] = document_url
-                cell_value_infos["document_name"] = document_name[:400]
-                cell_status = CellStatus.PASS.value
-            except Exception as e:
-                logger.exception(f"huggingface: Error uploading document: {str(e)}")
-                cell_value = ""
-                cell_value_infos["reason"] = str(e)
-                cell_status = CellStatus.ERROR.value
-
-        else:
-            cell_value = str(value)
-            cell_status = CellStatus.PASS.value
-
-        # Create cell
-        # Note: rows dict keys may be strings after JSON serialization (via Temporal)
-        row_id = rows.get(index) or rows.get(str(index))
-        Cell.objects.create(
-            id=uuid.uuid4(),
-            dataset=dataset,
-            column=column,
-            row_id=row_id,
-            value=cell_value,
-            value_infos=json.dumps(cell_value_infos),
-            column_metadata=column_metadata,
-            status=cell_status,
-        )
+        fields = _build_huggingface_cell_fields(row_data, dataset, column, rows, index)
+        Cell.objects.create(dataset=dataset, column=column, **fields)
     except Exception as e:
         traceback.print_exc()
-        logger.exception(f"huggingface: Exception in Adding cell {e}")
+        logger.exception("huggingface_add_cell_failed", error=str(e))
     finally:
         close_old_connections()
 
@@ -271,6 +350,10 @@ def process_huggingface_dataset(
     column_order,
     rows,
 ):
+    columns = None
+    any_chunk_flushed = False
+    submitted_row_indices: set[int] = set()
+    final_column_status = StatusType.COMPLETED.value
     try:
         hug_dataset = load_hf_dataset_with_retries(
             huggingface_dataset_name,
@@ -278,63 +361,95 @@ def process_huggingface_dataset(
             huggingface_dataset_split,
             organization_id,
         )
+        dataset = Dataset.objects.get(id=dataset_id)
+        columns = list(Column.objects.filter(id__in=column_order))
+        chunk_rows = 0
+        futures: list[Future[Any]] = []
+
+        def _flush_pending_chunk():
+            nonlocal any_chunk_flushed, chunk_rows
+            chunk_cells = [
+                cell for future in futures if (cell := future.result()) is not None
+            ]
+            futures.clear()
+            if chunk_cells:
+                _flush_huggingface_cells(chunk_cells)
+                any_chunk_flushed = True
+            chunk_rows = 0
+
         with ThreadPoolExecutor(max_workers=10) as executor:
-            futures = []
-            for i, item in enumerate(hug_dataset):
-                try:
+            try:
+                for i, item in enumerate(hug_dataset):
                     if i >= num_rows:
                         gc.collect()
                         break
-                    data = pd.DataFrame([item])
-                    data.columns = data.columns.str.strip()
-                    data = data.map(lambda x: x.strip() if isinstance(x, str) else x)
-                    data_dict = data.to_dict(orient="records")
-                    columns = Column.objects.filter(id__in=column_order)
-                    for column in columns:
-                        future = executor.submit(
-                            process_huggingface_columns,
-                            data_dict,
-                            dataset_id,
-                            str(column.id),
-                            rows,
-                            i,
+                    try:
+                        row_data = _normalize_huggingface_row(item)
+                        for column in columns:
+                            future = executor.submit(
+                                _build_huggingface_cell_safe,
+                                row_data,
+                                dataset,
+                                column,
+                                rows,
+                                i,
+                            )
+                            futures.append(future)
+                        submitted_row_indices.add(i)
+                        chunk_rows += 1
+                        if chunk_rows >= HUGGINGFACE_ROW_CHUNK_SIZE:
+                            _flush_pending_chunk()
+                    except Exception as e:
+                        logger.exception(
+                            "huggingface_add_row_failed",
+                            row_index=i,
+                            error=str(e),
                         )
-                        futures.append(future)
-                except Exception as e:
-                    logger.exception(
-                        f"huggingface: Error in adding cell to huggingface dataset: {str(e)}"
-                    )
+            except Exception:
+                _flush_pending_chunk()
+                raise
 
-            for future in futures:
-                future.result()
-
-            gc.collect()
+            _flush_pending_chunk()
+        gc.collect()
 
     except Exception as e:
+        final_column_status = (
+            StatusType.PARTIAL_COMPLETED.value
+            if any_chunk_flushed
+            else StatusType.FAILED.value
+        )
+        cell_value_infos = {
+            "reason": get_error_message("FAILED_TO_GET_DATA_FROM_HUGGINGFACE")
+        }
+        cell_status = CellStatus.ERROR.value
+        if columns is None:
+            columns = list(Column.objects.filter(id__in=column_order))
+        error_cells = []
         for i in range(num_rows):
-            cell_value_infos = {}
-            cell_value_infos["reason"] = get_error_message(
-                "FAILED_TO_GET_DATA_FROM_HUGGINGFACE"
-            )
-            cell_status = CellStatus.ERROR.value
-            columns = Column.objects.filter(id__in=column_order)
+            if i in submitted_row_indices:
+                continue
+            row_id = rows.get(i) or rows.get(str(i))
             for column in columns:
-                Cell.objects.create(
-                    dataset_id=dataset_id,
-                    column=column,
-                    row_id=rows[i],
-                    value="",
-                    value_infos=json.dumps(cell_value_infos),
-                    column_metadata={},
-                    status=cell_status,
+                error_cells.append(
+                    Cell(
+                        dataset_id=dataset_id,
+                        column_id=column.id,
+                        row_id=row_id,
+                        value="",
+                        value_infos=json.dumps(cell_value_infos),
+                        column_metadata={},
+                        status=cell_status,
+                    )
                 )
+        if error_cells:
+            _flush_huggingface_cells(error_cells)
         logger.exception(
-            f"huggingface: Error in processing huggingface dataset: {str(e)}"
+            "huggingface_dataset_processing_failed",
+            partial_write=any_chunk_flushed,
+            error=str(e),
         )
 
     finally:
-        Column.objects.filter(id__in=column_order).update(
-            status=StatusType.COMPLETED.value
-        )
+        Column.objects.filter(id__in=column_order).update(status=final_column_status)
         gc.collect()
         # insert_embeddings_task.delay(dataset_id=dataset_id, column_ids=column_order)
