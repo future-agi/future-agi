@@ -41537,6 +41537,26 @@ export const ModelHubExperimentsV2ReadParams = zod.object({
   experiment_id: zod.string(),
 });
 
+export const modelHubExperimentsV2ReadQueryLimitDefault = 500;
+export const modelHubExperimentsV2ReadQueryLimitMax = 500;
+
+export const modelHubExperimentsV2ReadQueryOffsetDefault = 0;
+export const modelHubExperimentsV2ReadQueryOffsetMin = 0;
+export const modelHubExperimentsV2ReadQueryOffsetMax = 1000000;
+
+export const ModelHubExperimentsV2ReadQueryParams = zod.object({
+  limit: zod
+    .number()
+    .min(1)
+    .max(modelHubExperimentsV2ReadQueryLimitMax)
+    .default(modelHubExperimentsV2ReadQueryLimitDefault),
+  offset: zod
+    .number()
+    .min(modelHubExperimentsV2ReadQueryOffsetMin)
+    .max(modelHubExperimentsV2ReadQueryOffsetMax)
+    .default(modelHubExperimentsV2ReadQueryOffsetDefault),
+});
+
 export const modelHubExperimentsV2ReadResponseResultNameMax = 255;
 
 export const ModelHubExperimentsV2ReadResponse = zod.object({
@@ -41581,6 +41601,67 @@ export const ModelHubExperimentsV2ReadResponse = zod.object({
     agent_configs: zod.string().optional(),
     user_eval_metrics: zod.string().optional(),
     created_at: zod.iso.datetime({ offset: true }).optional(),
+    runs: zod
+      .array(
+        zod.object({
+          run_id: zod.guid(),
+          dataset_id: zod.guid(),
+          experiment_id: zod.guid(),
+          experiment_name: zod.string(),
+          experiment_description: zod.string(),
+          dataset_version_id: zod.guid(),
+          comparison_group: zod.string().min(1).optional(),
+          dataset_version: zod.looseObject({}),
+          task_kind: zod.string().min(1),
+          ordinal: zod.number(),
+          label: zod.string().min(1),
+          name: zod.string(),
+          status: zod.string().min(1),
+          final: zod.boolean(),
+          listed: zod.boolean(),
+          recorded: zod.boolean(),
+          expires_at: zod.iso.datetime({ offset: true }),
+          start_from_experiment_id: zod.guid(),
+          kind: zod.string().min(1),
+          trials: zod.number(),
+          concurrency: zod.number(),
+          trial_reducer: zod.looseObject({}),
+          error_policy: zod.looseObject({}),
+          requested_settings: zod.looseObject({}),
+          effective_settings: zod.looseObject({}),
+          availability: zod.looseObject({}),
+          counts: zod.looseObject({}),
+          progress: zod.looseObject({}),
+          first_error: zod.string().optional(),
+          success_rate: zod.looseObject({}).optional(),
+          latency_p50_ms: zod.number().optional(),
+          metrics: zod.looseObject({}),
+          eval_versions: zod.array(zod.record(zod.string(), zod.string())),
+          config: zod.looseObject({}).optional(),
+          source: zod.looseObject({}).optional(),
+          output_column_id: zod.guid().optional(),
+          prompt_config_id: zod.guid().optional(),
+          agent_config_id: zod.guid().optional(),
+          splits: zod.looseObject({}).optional(),
+          sample: zod.looseObject({}).optional(),
+          parent_run_id: zod.guid().optional(),
+          iteration: zod.looseObject({}).optional(),
+          started_at: zod.iso.datetime({ offset: true }),
+          completed_at: zod.iso.datetime({ offset: true }),
+          created_at: zod.iso.datetime({ offset: true }),
+        }),
+      )
+      .optional(),
+    runs_total: zod.number().optional(),
+    runs_has_more: zod.boolean().optional(),
+    runs_next: zod.number().optional(),
+    runs_availability: zod
+      .object({
+        available: zod.boolean(),
+        status: zod.number(),
+        reason: zod.string(),
+      })
+      .optional(),
   }),
 });
 
@@ -41764,6 +41845,67 @@ export const ModelHubExperimentsV2UpdateResponse = zod.object({
     agent_configs: zod.string().optional(),
     user_eval_metrics: zod.string().optional(),
     created_at: zod.iso.datetime({ offset: true }).optional(),
+    runs: zod
+      .array(
+        zod.object({
+          run_id: zod.guid(),
+          dataset_id: zod.guid(),
+          experiment_id: zod.guid(),
+          experiment_name: zod.string(),
+          experiment_description: zod.string(),
+          dataset_version_id: zod.guid(),
+          comparison_group: zod.string().min(1).optional(),
+          dataset_version: zod.looseObject({}),
+          task_kind: zod.string().min(1),
+          ordinal: zod.number(),
+          label: zod.string().min(1),
+          name: zod.string(),
+          status: zod.string().min(1),
+          final: zod.boolean(),
+          listed: zod.boolean(),
+          recorded: zod.boolean(),
+          expires_at: zod.iso.datetime({ offset: true }),
+          start_from_experiment_id: zod.guid(),
+          kind: zod.string().min(1),
+          trials: zod.number(),
+          concurrency: zod.number(),
+          trial_reducer: zod.looseObject({}),
+          error_policy: zod.looseObject({}),
+          requested_settings: zod.looseObject({}),
+          effective_settings: zod.looseObject({}),
+          availability: zod.looseObject({}),
+          counts: zod.looseObject({}),
+          progress: zod.looseObject({}),
+          first_error: zod.string().optional(),
+          success_rate: zod.looseObject({}).optional(),
+          latency_p50_ms: zod.number().optional(),
+          metrics: zod.looseObject({}),
+          eval_versions: zod.array(zod.record(zod.string(), zod.string())),
+          config: zod.looseObject({}).optional(),
+          source: zod.looseObject({}).optional(),
+          output_column_id: zod.guid().optional(),
+          prompt_config_id: zod.guid().optional(),
+          agent_config_id: zod.guid().optional(),
+          splits: zod.looseObject({}).optional(),
+          sample: zod.looseObject({}).optional(),
+          parent_run_id: zod.guid().optional(),
+          iteration: zod.looseObject({}).optional(),
+          started_at: zod.iso.datetime({ offset: true }),
+          completed_at: zod.iso.datetime({ offset: true }),
+          created_at: zod.iso.datetime({ offset: true }),
+        }),
+      )
+      .optional(),
+    runs_total: zod.number().optional(),
+    runs_has_more: zod.boolean().optional(),
+    runs_next: zod.number().optional(),
+    runs_availability: zod
+      .object({
+        available: zod.boolean(),
+        status: zod.number(),
+        reason: zod.string(),
+      })
+      .optional(),
   }),
 });
 

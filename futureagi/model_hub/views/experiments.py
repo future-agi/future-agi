@@ -76,6 +76,7 @@ from model_hub.serializers.experiment_contracts import (
     ExperimentV2DetailResponseSerializer,
     ExperimentWorkflowResponseSerializer,
 )
+from model_hub.serializers.results_runs import ExperimentDetailV2QuerySerializer
 from model_hub.serializers.experiments import (
     ExperimentCarryOverPreviewSerializer,
     ExperimentCreateV2Serializer,
@@ -4170,16 +4171,26 @@ class ExperimentsTableV2View(APIView):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
 
-    @swagger_auto_schema(
+    @validated_request(
+        query_serializer=ExperimentDetailV2QuerySerializer,
         responses={
             200: ExperimentV2DetailResponseSerializer,
             **MODEL_HUB_ERROR_RESPONSES,
-        }
+        },
+        reject_unknown_fields=True,
     )
     def get(self, request, experiment_id):
-        organization = (
-            getattr(request, "organization", None) or request.user.organization
+        from model_hub.services.results_catalog import (
+            ResultsReadError,
+            detail_results_projection,
         )
+        from model_hub.services.results_grid import bound_response
+        from model_hub.utils.workspace_scope import request_organization
+        from tfc.utils.api_errors import build_error_envelope
+
+        organization = request_organization(request)
+        if organization is None:
+            return self._gm.not_found("Experiment not found")
 
         try:
             experiment = (
@@ -4202,17 +4213,35 @@ class ExperimentsTableV2View(APIView):
                 .get(
                     id=experiment_id,
                     dataset__organization=organization,
+                    dataset__deleted=False,
                     deleted=False,
                 )
             )
         except ExperimentsTable.DoesNotExist:
             return self._gm.not_found("Experiment not found")
 
-        serializer = ExperimentDetailV2Serializer(
-            experiment,
-            context={"organization_id": str(organization.id), "request": request},
-        )
-        return self._gm.success_response(serializer.data)
+        query = request.validated_query_data
+        try:
+            projection = detail_results_projection(
+                request,
+                experiment,
+                limit=query["limit"],
+                offset=query["offset"],
+            )
+            serializer = ExperimentDetailV2Serializer(
+                experiment,
+                context={
+                    "organization_id": str(organization.id),
+                    "request": request,
+                    "results_projection": projection,
+                },
+            )
+            return self._gm.success_response(bound_response(serializer.data))
+        except ResultsReadError as exc:
+            return Response(
+                build_error_envelope(str(exc), status_code=exc.status),
+                status=exc.status,
+            )
 
     @validated_request(
         request_serializer=ExperimentCreateV2Serializer,
@@ -4713,9 +4742,16 @@ class ExperimentsTableV2View(APIView):
                     column_changed=column_changed,
                 )
 
+            from model_hub.services.results_catalog import detail_results_projection
+
+            projection = detail_results_projection(request, experiment)
             exp_serializer = ExperimentDetailV2Serializer(
                 experiment,
-                context={"organization_id": str(organization.id), "request": request},
+                context={
+                    "organization_id": str(organization.id),
+                    "request": request,
+                    "results_projection": projection,
+                },
             )
             return self._gm.success_response(exp_serializer.data)
 

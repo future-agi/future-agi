@@ -23768,6 +23768,12 @@ export const ExperimentDetailV2ApiStatus = {
   Cancelled: "Cancelled",
 } as const;
 
+export interface RunsAvailabilityApi {
+  available: boolean;
+  status: number;
+  reason: string;
+}
+
 export interface ExperimentDetailV2Api {
   readonly id?: string;
   /**
@@ -23785,6 +23791,11 @@ export interface ExperimentDetailV2Api {
   readonly agent_configs?: string;
   readonly user_eval_metrics?: string;
   readonly created_at?: string;
+  readonly runs?: readonly CanonicalRunApi[];
+  readonly runs_total?: number;
+  readonly runs_has_more?: boolean;
+  readonly runs_next?: number;
+  runs_availability?: RunsAvailabilityApi;
 }
 
 export interface ExperimentV2DetailResponseApi {
@@ -90334,6 +90345,19 @@ export type ModelHubExperimentsV2ListList200 = {
   next?: string;
   previous?: string;
   results: ExperimentListV2Api[];
+};
+
+export type ModelHubExperimentsV2ReadParams = {
+  /**
+   * @minimum 1
+   * @maximum 500
+   */
+  limit?: number;
+  /**
+   * @minimum 0
+   * @maximum 1000000
+   */
+  offset?: number;
 };
 
 export type ExperimentCiSummaryParams = {

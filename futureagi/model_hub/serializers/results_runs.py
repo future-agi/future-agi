@@ -125,6 +125,17 @@ class CanonicalRunSerializer(serializers.Serializer):
     created_at = serializers.DateTimeField()
 
 
+class ExperimentDetailV2QuerySerializer(StrictQuerySerializer):
+    limit = serializers.IntegerField(default=500, min_value=1, max_value=500)
+    offset = serializers.IntegerField(default=0, min_value=0, max_value=1000000)
+
+
+class RunsAvailabilitySerializer(serializers.Serializer):
+    available = serializers.BooleanField()
+    status = serializers.IntegerField()
+    reason = serializers.CharField(allow_null=True, allow_blank=True)
+
+
 class ResultsRunsScopeSerializer(serializers.Serializer):
     """How much of the matching population this page covers."""
 
