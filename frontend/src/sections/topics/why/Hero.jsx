@@ -14,7 +14,7 @@ import FactorBars from "./FactorBars";
 import ForkChart from "./ForkChart";
 import MixBar from "./MixBar";
 import NumberTiles from "./NumberTiles";
-import { RulersChart } from "./Rescore";
+import { RulersLegend } from "./Rescore";
 import { useRecentChanges } from "./whatChanged";
 import { rescoreModel } from "./whyRescore";
 import {
@@ -166,9 +166,9 @@ export default function Hero({
   const title = headline.points
     ? headline.text
     : causeHeadline(headline.text, model);
-  // Once the eval that changed was re-scored, the chart is the design's two
-  // rulers: the same sessions scored by both versions, under what was
-  // reported.
+  // Once the eval that changed was re-scored, the chart adds the design's
+  // two rulers: the same sessions scored by both versions, faint and
+  // dashed under what was reported.
   const rescored = rescoreModel(explanation);
   const rulers = rescored?.rulers?.length >= 2 ? rescored : null;
   return (
@@ -244,29 +244,23 @@ export default function Hero({
         )}
       </Stack>
       <Box sx={{ mt: 1, minWidth: 0 }}>
-        {rulers ? (
-          <RulersChart
-            model={rulers}
-            result={result}
-            height={wide ? 320 : 252}
-          />
-        ) : (
-          <ForkChart
-            height={wide ? 320 : 252}
-            result={result}
-            transition={transition}
-            onTransition={onTransition}
-            worse={worse}
-            bucket={explanation?.request?.window?.bucket ?? null}
-            metric={explanation?.request?.metric ?? null}
-            marked={marked}
-            releases={releases}
-            recent={recent}
-            onOpenRow={
-              onFocusLead ? (eventId) => onFocusLead({ eventId }) : undefined
-            }
-          />
-        )}
+        <ForkChart
+          height={wide ? 320 : 252}
+          result={result}
+          transition={transition}
+          onTransition={onTransition}
+          worse={worse}
+          bucket={explanation?.request?.window?.bucket ?? null}
+          metric={explanation?.request?.metric ?? null}
+          marked={marked}
+          releases={releases}
+          recent={recent}
+          onOpenRow={
+            onFocusLead ? (eventId) => onFocusLead({ eventId }) : undefined
+          }
+          rulers={rulers}
+        />
+        {rulers && <RulersLegend model={rulers} result={result} />}
         {/* A users verdict: the move split into new and same requests. */}
         {mix && (
           <MixBar

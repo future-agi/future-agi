@@ -33,7 +33,8 @@ vi.mock("src/components/snackbar", async (importOriginal) => ({
 
 import axios from "src/utils/axios";
 import { enqueueSnackbar } from "src/components/snackbar";
-import { RescoreDialog, RescoreFindings, RulersChart } from "../Rescore";
+import { RULER_ROLES, withRulers } from "../ForkChart";
+import { RescoreDialog, RescoreFindings, RulersLegend } from "../Rescore";
 import { RESCORE_POLL_MS, pollInterval } from "../whyApi";
 import {
   RULERS_CAPTION,
@@ -257,26 +258,65 @@ describe("What the re-score found", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("Run failed.");
   });
 
-  it("draws the two rulers faint and dashed under the reported line", () => {
+  it("adds the two rulers to the chart's lines, day by day", () => {
+    const model = rescoreModel({ ...measured(), rescore: RESCORE });
+    const day = (d, h) => Date.UTC(2026, 10, d, h);
+    // An hourly chart's path: two hours on each ruler day, one after.
+    const path = [
+      { x: day(24, 1), y: 91 },
+      { x: day(24, 13), y: 90 },
+      { x: day(25, 1), y: 79 },
+      { x: day(25, 13), y: 80 },
+      { x: day(26, 1), y: 79 },
+    ];
+    const base = [{ name: "Overall", role: "overall", data: path }];
+    const drawn = withRulers(base, { path, offset: 0 }, model);
+    expect(drawn.map((line) => [line.name, line.role])).toEqual([
+      ["Overall", "overall"],
+      ["Tone v3", RULER_ROLES.OLD],
+      ["Tone v4", RULER_ROLES.NEW],
+    ]);
+    // Each drawn point takes its UTC day's score; a day not re-scored has
+    // none.
+    expect(drawn[1].data.map((point) => point.y)).toEqual([
+      91,
+      91,
+      91,
+      91,
+      null,
+    ]);
+    expect(drawn[2].data.map((point) => point.y)).toEqual([
+      79,
+      79,
+      79,
+      79,
+      null,
+    ]);
+    // A daily chart draws each day as its start and its end, both that day's.
+    const daily = [
+      { x: day(24, 0), y: 91 },
+      { x: day(25, 0), y: 91 },
+      { x: day(25, 0), y: 79 },
+      { x: day(26, 0), y: 79 },
+    ];
+    const byDay = withRulers([], { path: daily, offset: 43200000 }, model);
+    expect(byDay[1].data.map((point) => point.y)).toEqual([79, 79, 79, 79]);
+    // Without two days of rulers the lines stay as they were.
+    expect(withRulers(base, { path }, { ...model, rulers: [] })).toBe(base);
+  });
+
+  it("names the rulers under the chart, with the caption", () => {
     const explanation = { ...measured(), rescore: RESCORE };
     render(
       withTheme(
-        <RulersChart
+        <RulersLegend
           model={rescoreModel(explanation)}
           result={explanation.result}
         />,
       ),
     );
-    const [chart] = charts;
-    expect(chart.series.map((line) => line.name)).toEqual([
-      "Tone v3",
-      "Tone v4",
-      "Reported",
-    ]);
-    expect(chart.options.stroke.dashArray).toEqual([4, 4, 0]);
-    expect(chart.series[2].data).toHaveLength(2);
     expect(screen.getByTestId("why-rulers-legend")).toHaveTextContent(
-      "Tone v3 91%",
+      "Tone v3 91%Tone v4 79%Reported 79%",
     );
     expect(screen.getByTestId("why-rulers-caption")).toHaveTextContent(
       RULERS_CAPTION,

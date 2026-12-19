@@ -309,8 +309,10 @@ def _add_rubric_diffs(found: list[dict], versions) -> None:
     """Each new version's event gets ``diff.rubric``, what it changed in how
     the eval judges against the version made just before it in its template
     (``rubric_diff``), and ``diff.judge`` when its judge model changed. A
-    change in nothing they read adds neither. Two reads for the lane: the
-    earlier versions' numbers, then the texts of the versions compared."""
+    change in nothing they read adds neither, and so does a version of a
+    built-in eval. Three reads for the lane: the new versions' templates,
+    the earlier versions' numbers, then the texts of the versions
+    compared."""
     wanted = [e for e in found if (e.get("diff") or {}).get("new_version_id")]
     if not wanted:
         return
@@ -341,12 +343,13 @@ def _add_rubric_diffs(found: list[dict], versions) -> None:
     if not previous:
         return
     fields = ("id", "criteria", "prompt_messages", "model", "pass_threshold")
-    rows = {
-        str(row["id"]): row
-        for row in versions.filter(id__in={*previous, *previous.values()}).values(
-            *fields
-        )
-    }
+    # Only an organization's own eval shows its rubric: a built-in eval's
+    # judging text is not shown to users in Evals either.
+    own = versions.filter(
+        id__in={*previous, *previous.values()},
+        eval_template__owner=OwnerChoices.USER.value,
+    )
+    rows = {str(row["id"]): row for row in own.values(*fields)}
     for event in wanted:
         new_id = event["diff"]["new_version_id"]
         old_id = previous.get(new_id)

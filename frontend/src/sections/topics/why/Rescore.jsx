@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from "react";
 import PropTypes from "prop-types";
-import ReactApexChart from "react-apexcharts";
 import {
   Box,
   Button,
@@ -12,7 +11,6 @@ import {
 import { ConfirmDialog } from "src/components/custom-dialog";
 import { enqueueSnackbar } from "src/components/snackbar";
 import { actionErrorMessage } from "src/sections/projects/requestErrors";
-import { chartAxisColors, seriesColor } from "src/theme/data-colors";
 import {
   RESCORE_STATUS,
   RULERS_CAPTION,
@@ -25,12 +23,12 @@ import { formatValue } from "./whyApi";
 
 // Re-scoring a change in how the number is measured, as the design shows
 // it: a confirmation with the estimate before anything is spent; then, as
-// the run's answers land, the two rulers (the same sessions scored by the
-// version before and the version after) under the line the chart reported,
-// and the grid of each side scored both ways.
+// the run's results land, the two rulers (the same sessions scored by the
+// version before and the version after, which the chart draws under the
+// line it reported, named here), and the grid of each side scored both
+// ways.
 
 const UNIT = "%";
-const AXIS_DATES = { year: "yyyy", month: "MMM", day: "MMM d", hour: "HH:mm" };
 
 // The toast once the run started: what it scores, and about how long.
 function startedText(asked) {
@@ -40,18 +38,12 @@ function startedText(asked) {
   return minutes ? `${lead} About ${minutes} min.` : lead;
 }
 
-const timeOf = (value) => {
-  const t = Date.parse(value ?? "");
-  return Number.isFinite(t) ? t : null;
-};
-
-// The reported line: the series' points that read.
-function reportedLine(result) {
+// The last value the series reported, or null.
+function lastReported(result) {
   const points = result?.series?.points;
   const read = Array.isArray(points) ? points : [];
-  return read
-    .map((point) => [timeOf(point?.t), point?.value])
-    .filter(([t, value]) => t !== null && Number.isFinite(value));
+  const last = read.filter((point) => Number.isFinite(point?.value)).pop();
+  return last ? last.value : null;
 }
 
 /**
@@ -147,88 +139,43 @@ RescoreDialog.propTypes = {
 };
 
 /**
- * The two rulers: the same sessions scored by the version before (faint,
- * dashed) and the version after (faint, dashed), day by day, under the
- * bold line the chart reported. A legend names each with its last value,
- * and the caption says what the gap is.
+ * The two rulers' legend, under the chart that draws them (ForkChart's
+ * `rulers`): the version before and the version after, faint and dashed,
+ * each with its last day's score, then what the chart reported, and the
+ * caption that says what the gap is.
  */
-export function RulersChart({ model, result, height = 252 }) {
+export function RulersLegend({ model, result }) {
   const theme = useTheme();
-  const axis = chartAxisColors(theme);
-  const ruler = (key) => model.rulers.map((day) => [timeOf(day.t), day[key]]);
-  const series = [
-    { name: model.old, data: ruler("old") },
-    { name: model.new, data: ruler("new") },
-    { name: "Reported", data: reportedLine(result) },
+  const lastDay = model.rulers[model.rulers.length - 1];
+  const lines = [
+    {
+      name: model.old,
+      value: lastDay?.old,
+      color: theme.palette.text.disabled,
+      dashed: true,
+    },
+    {
+      name: model.new,
+      value: lastDay?.new,
+      color: theme.palette.text.tertiary,
+      dashed: true,
+    },
+    {
+      name: "Reported",
+      value: lastReported(result),
+      color: theme.palette.text.primary,
+      dashed: false,
+    },
   ];
-  const last = (data) => (data.length ? data[data.length - 1][1] : null);
-  const colors = [
-    theme.palette.text.disabled,
-    theme.palette.text.tertiary,
-    seriesColor(theme, 0),
-  ];
-  const options = {
-    chart: {
-      type: "line",
-      fontFamily: theme.typography.fontFamily,
-      foreColor: axis.foreColor,
-      animations: { enabled: false },
-      toolbar: { show: false },
-      zoom: { enabled: false },
-      background: "transparent",
-    },
-    theme: { mode: theme.palette.mode },
-    colors,
-    stroke: {
-      curve: "straight",
-      width: [1.5, 1.5, 2.5],
-      dashArray: [4, 4, 0],
-    },
-    markers: { size: 0 },
-    dataLabels: { enabled: false },
-    legend: { show: false },
-    grid: { borderColor: axis.gridColor, strokeDashArray: 3 },
-    xaxis: {
-      type: "datetime",
-      labels: {
-        datetimeUTC: true,
-        datetimeFormatter: AXIS_DATES,
-        style: { fontSize: "11px", colors: theme.palette.text.tertiary },
-      },
-      axisBorder: { show: false },
-      axisTicks: { show: false },
-      tooltip: { enabled: false },
-    },
-    yaxis: {
-      min: 0,
-      max: 100,
-      tickAmount: 4,
-      labels: {
-        formatter: (value) => formatValue(value, UNIT),
-        style: { fontSize: "11px", colors: theme.palette.text.tertiary },
-      },
-    },
-    tooltip: {
-      shared: true,
-      intersect: false,
-      y: { formatter: (value) => formatValue(value, UNIT) },
-    },
-  };
   return (
-    <Box data-testid="why-rulers">
-      <ReactApexChart
-        type="line"
-        height={height}
-        series={series}
-        options={options}
-      />
+    <Box data-testid="why-rulers" sx={{ pl: 5 }}>
       <Stack
         direction="row"
         flexWrap="wrap"
         sx={{ columnGap: 2, rowGap: 0.5 }}
         data-testid="why-rulers-legend"
       >
-        {series.map((line, i) => (
+        {lines.map((line) => (
           <Stack
             key={line.name}
             direction="row"
@@ -240,12 +187,12 @@ export function RulersChart({ model, result, height = 252 }) {
               sx={{
                 width: 16,
                 borderTopWidth: 2,
-                borderTopStyle: i < 2 ? "dashed" : "solid",
-                borderTopColor: colors[i],
+                borderTopStyle: line.dashed ? "dashed" : "solid",
+                borderTopColor: line.color,
               }}
             />
             <Typography variant="s3" sx={{ color: "text.secondary" }}>
-              {`${line.name} ${formatValue(last(line.data), UNIT)}`}
+              {`${line.name} ${formatValue(line.value, UNIT)}`}
             </Typography>
           </Stack>
         ))}
@@ -262,7 +209,7 @@ export function RulersChart({ model, result, height = 252 }) {
   );
 }
 
-RulersChart.propTypes = {
+RulersLegend.propTypes = {
   /** rescoreModel(explanation), with its day-by-day rulers. */
   model: PropTypes.shape({
     old: PropTypes.string.isRequired,
@@ -277,7 +224,6 @@ RulersChart.propTypes = {
   }).isRequired,
   /** The explanation's snapshot: its series is the reported line. */
   result: PropTypes.object,
-  height: PropTypes.number,
 };
 
 // The grid's cells: the lowest tinted, as the design marks where the score

@@ -252,6 +252,35 @@ def test_a_version_against_several_earlier_ones_is_diffed_with_the_one_before(
     assert "judge" not in found[0]["diff"]
 
 
+@pytest.mark.django_db
+def test_a_built_in_evals_rubric_is_never_shown(observe_project, explainer_on):
+    built_in = EvalTemplate.objects.create(
+        name="toxicity",
+        owner="system",
+        config={"type": "pass_fail", "criteria": "Toxic?"},
+    )
+    config_for(observe_project, built_in, name="Toxicity")
+    version(
+        built_in,
+        1,
+        at=H0 - timedelta(days=3),
+        organization=None,
+        workspace=None,
+        criteria="Fail toxic replies.",
+    )
+    version(
+        built_in,
+        2,
+        is_default=True,
+        organization=None,
+        workspace=None,
+        criteria="Fail toxic or rude replies.",
+    )
+    found = eval_lane.collect(observe_project, *window(), reads(column=False))[1]
+    assert [event["label"] for event in found] == ["Toxicity v2"]
+    assert "rubric" not in found[0]["diff"]
+
+
 def test_a_rubric_diff_reads_prompt_messages_and_the_pass_threshold():
     before = {
         "criteria": "",
