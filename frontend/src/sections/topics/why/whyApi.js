@@ -3322,10 +3322,14 @@ function factorValues(key, factor) {
  * `total` is the whole change in cost per run, `after / before − 1` of the
  * split's own totals, or the factors' product without them. Each row is
  * `{ key, label, lane, change, changeText, width, tip }`, in the factors'
- * order. `lane` is null: the saved split measures no factor per change, so
- * no change is named as a factor's source. `width` is its bar's share of the
- * track, by the size of the factor's log ratio, so the factor that moved
- * cost per run more has the longer bar even when the two pull apart.
+ * order. `lane` is the lane of the one change among those that landed
+ * together that can move the factor, as the server named it on the factor
+ * (`event_id`, `lane`): a model or gateway change for the price per token,
+ * a prompt, release, tool, knowledge base or new kind of request for the
+ * tokens a run takes. Null when the server named none. The tooltip says
+ * which change it moved with. `width` is its bar's share of the track, by
+ * the size of the factor's log ratio, so the factor that moved cost per run
+ * more has the longer bar even when the two pull apart.
  */
 export function costFactorsModel(explanation) {
   const result = explanation?.result;
@@ -3358,15 +3362,27 @@ export function costFactorsModel(explanation) {
   const sizes = read.map(({ factor }) => Math.abs(Math.log1p(factor.change)));
   const whole = Math.abs(Math.log1p(total));
   const scale = Math.max(isNumber(whole) ? whole : 0, ...sizes) || 1;
-  const rows = read.map(({ key, label, factor }, i) => ({
-    key,
-    label,
-    lane: null,
-    change: factor.change,
-    changeText: formatPercentChange(factor.change),
-    width: (sizes[i] / scale) * 100,
-    tip: [label, factorValues(key, factor)].filter(Boolean).join(" · "),
-  }));
+  const rows = read.map(({ key, label, factor }, i) => {
+    const event = isText(factor.event_id)
+      ? eventById(result, factor.event_id)
+      : null;
+    const lane =
+      LANES.includes(factor.lane) && event?.kind === factor.lane
+        ? factor.lane
+        : null;
+    const moved =
+      lane && isText(event?.label) ? `Moved with ${event.label.trim()}` : "";
+    const tip = [label, factorValues(key, factor), moved];
+    return {
+      key,
+      label,
+      lane,
+      change: factor.change,
+      changeText: formatPercentChange(factor.change),
+      width: (sizes[i] / scale) * 100,
+      tip: tip.filter(Boolean).join(" · "),
+    };
+  });
   return { rows, total, totalText: formatPercentChange(total) };
 }
 

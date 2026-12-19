@@ -227,10 +227,7 @@ export default function CheckedStrip({
                     aria-expanded={openLane === source.lane}
                     icon={<StateGlyph state={source.state} worse={worse} />}
                     label={
-                      <ChipLabel
-                        lane={source.lane}
-                        unconnected={unconnected}
-                      />
+                      <ChipLabel lane={source.lane} unconnected={unconnected} />
                     }
                     onClick={(event) => onOpen?.(source, event.currentTarget)}
                     // A double click jumps to the change's row under the

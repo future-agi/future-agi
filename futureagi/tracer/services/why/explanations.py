@@ -1243,6 +1243,14 @@ def decide(explanation_id: str) -> None:
     found = _explained(explanation, result)
     if (found.get("verdict") or {}).get("kind") == explain.MIX:
         _link_topic_steps(explanation, found.get("waterfall") or [])
+    if (found.get("verdict") or {}).get("kind") == explain.OVERLAP:
+        # Changes that landed together on cost: each factor of the split is
+        # named by the one change among them that can move it.
+        named = _decompose().attribute_factors(
+            result.get("decompose"), found.get("waterfall") or []
+        )
+        if named is not None:
+            found["decompose"] = named
     compare = explanation.request.get("compare")
     if compare:
         change = result.get("change") or {}

@@ -65,12 +65,12 @@ describe("The Checked strip's not-connected chips", () => {
   it("names a voice project's model chip for its speech models too", () => {
     const { unmount } = renderStrip();
     expect(chipOf("model")).toHaveAccessibleName(
-      "Model (Model & provider), Not connected",
+      "Model & provider, Not connected",
     );
     unmount();
     renderStrip({ voice: true });
     expect(chipOf("model")).toHaveAccessibleName(
-      "Model (Models & speech), Not connected",
+      "Models & speech, Not connected",
     );
     // Other lanes keep their names.
     expect(chipOf("agent")).toHaveAccessibleName(
@@ -79,12 +79,9 @@ describe("The Checked strip's not-connected chips", () => {
   });
 
   it("names chips the same way outside a voice project", () => {
-    expect(chipName("model", "not_it")).toBe(
-      "Model (Model & provider), Not it",
-    );
-    expect(chipName("model", "not_it", true)).toBe(
-      "Model (Models & speech), Not it",
-    );
+    // The lane's name starts with the word the chip shows, so it is the name.
+    expect(chipName("model", "not_it")).toBe("Model & provider, Not it");
+    expect(chipName("model", "not_it", true)).toBe("Models & speech, Not it");
     expect(chipName("prompt", "cause", true)).toBe("Prompts, Cause");
   });
 });

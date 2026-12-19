@@ -156,7 +156,7 @@ function renderDrawer(
     workspaceId = "w1",
     showCi = true,
     onClose,
-    projectName = "support-agent",
+    projectName = "Support desk",
     voice = false,
   } = {},
 ) {
@@ -173,19 +173,24 @@ function renderDrawer(
   );
 }
 
+// The Type picker, named by its label and the lane it shows.
+const typePicker = () => screen.getByRole("combobox", { name: /^Type/ });
+
 // The Type picker's options, as a person reads them.
 function typeOptions() {
-  fireEvent.mouseDown(screen.getByLabelText("Type"));
+  fireEvent.mouseDown(typePicker());
   return within(screen.getByRole("listbox"))
     .getAllByRole("option")
     .map((option) => option.textContent);
 }
 
-function pickType(name) {
-  fireEvent.mouseDown(screen.getByLabelText("Type"));
+// Picks a type, then waits for its menu to close.
+async function pickType(name) {
+  fireEvent.mouseDown(typePicker());
   fireEvent.click(
     within(screen.getByRole("listbox")).getByRole("option", { name }),
   );
+  await waitFor(() => expect(screen.queryByRole("listbox")).toBeNull());
 }
 
 const codeOf = (label) => screen.getByLabelText(label).textContent;
@@ -229,7 +234,7 @@ describe("The release marker drawer", () => {
     const onClose = vi.fn();
     renderDrawer("Member", { showCi: false, onClose });
     expect(screen.getByTestId("why-marker-project")).toHaveTextContent(
-      "support-agent",
+      "Support desk",
     );
     // No sentence in its place.
     expect(screen.queryByText(/A deploy, flag or outage/)).toBeNull();
@@ -254,8 +259,9 @@ describe("The release marker drawer", () => {
 
   it("names a voice project's model lane for its speech models too", () => {
     renderDrawer("Member", { showCi: false, voice: true });
-    expect(typeOptions()).toContain("Models & speech");
-    expect(typeOptions()).not.toContain("Model & provider");
+    const options = typeOptions();
+    expect(options).toContain("Models & speech");
+    expect(options).not.toContain("Model & provider");
   });
 
   it("asks for versions only for the Agent lane, and sends a lane's kind", async () => {
@@ -267,10 +273,10 @@ describe("The release marker drawer", () => {
     expect(
       screen.getByLabelText("Previous version (optional)"),
     ).toBeInTheDocument();
-    pickType("Tools & APIs");
+    await pickType("Tools & APIs");
     expect(screen.queryByLabelText("Previous version (optional)")).toBeNull();
     expect(screen.queryByLabelText("New version (optional)")).toBeNull();
-    pickType("Knowledge base");
+    await pickType("Knowledge base");
     fireEvent.change(screen.getByLabelText("Name"), {
       target: { value: "Shipping FAQ" },
     });
