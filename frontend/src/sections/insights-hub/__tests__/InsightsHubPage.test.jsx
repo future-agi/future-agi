@@ -105,6 +105,12 @@ const prefetch = vi.hoisted(() => ({ link: vi.fn() }));
 vi.mock("src/sections/topics/why/whyPrefetch", () => ({
   prefetchWhyLink: prefetch.link,
 }));
+// The Reports tab starts its reads early too (insightsPrefetch.test covers
+// what it starts).
+const reportsRead = vi.hoisted(() => vi.fn());
+vi.mock("src/sections/projects/Insights/insightsPrefetch", () => ({
+  useEarlyReportsRead: (...args) => reportsRead(...args),
+}));
 // Records each tooltip's title, then renders the real tooltip: the header's
 // ⓘ is an icon jsdom does not draw, so hovering it is not a reliable check.
 const tooltipSpy = vi.hoisted(() => vi.fn());
@@ -455,6 +461,25 @@ describe("InsightsHubPage", () => {
     expect(location()).toBe(`/dashboard/insights/p1/${tab}?state=${preview}`);
     expect(state.mounted).toEqual([tab]);
     expect(screen.queryByText("Could not load this project")).toBeNull();
+  });
+
+  // Reports' list, open report and run start beside the project check;
+  // a preview of the tab's states and other tabs read nothing.
+  it("starts the Reports tab's reads with the hub", () => {
+    reportsRead.mockClear();
+    renderHub("/dashboard/insights/p1/reports?report=r1");
+    expect(reportsRead).toHaveBeenCalledWith("p1", true, expect.anything());
+    expect(reportsRead.mock.calls.at(-1)[2].get("report")).toBe("r1");
+  });
+
+  it.each([
+    "/dashboard/insights/p1/reports?state=loading",
+    "/dashboard/insights/p1/ask",
+  ])("starts no Reports read for %s", (url) => {
+    reportsRead.mockClear();
+    renderHub(url);
+    expect(reportsRead).toHaveBeenCalled();
+    expect(reportsRead.mock.calls.every(([, open]) => !open)).toBe(true);
   });
 
   it.each([

@@ -434,15 +434,63 @@ describe("NewReport in the Insights hub", () => {
     renderForm();
     expect(await screen.findByText(reason)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Run report" })).toBeDisabled();
+    // What the run would take still shows beside the reason, as the
+    // design's footer keeps its time line.
+    await waitFor(() =>
+      expect(screen.getByTestId("report-blocked-estimate")).toHaveTextContent(
+        /^about \d+ minutes · it keeps running if you leave$/,
+      ),
+    );
     // The reason stands even with the question cleared: it is what keeps
-    // Run report off.
+    // Run report off. The empty question then says so under the field
+    // (it was hidden behind the reason before), so both show.
     fireEvent.change(screen.getByLabelText(/Question/), {
       target: { value: "" },
     });
     expect(screen.getByText(reason)).toBeInTheDocument();
-    expect(screen.queryByText("Add a question to run the report")).toBeNull();
+    expect(
+      screen.getByText("Add a question to run the report"),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText(/Question/)).toHaveAttribute(
+      "aria-invalid",
+      "true",
+    );
     // No run was started.
     expect(postsTo("/tracer/insights/runs/")).toHaveLength(0);
+  });
+
+  // As the prototype: a project with no sessions or users reads traces,
+  // Personas included, so the locked units and the count agree.
+  it("keeps Personas on Traces on a project without sessions", async () => {
+    mocks.collect.mockImplementation(({ unit, limit }) =>
+      Promise.resolve({
+        items:
+          unit === "sessions"
+            ? []
+            : Array.from({ length: Math.min(limit, 5) }, (_, i) => ({
+                id: `t${i}`,
+              })),
+        total: unit === "sessions" ? 0 : 5,
+        totalIsLowerBound: false,
+        truncated: false,
+      }),
+    );
+    renderForm({ initialLens: "personas" });
+    const group = await screen.findByRole("group", { name: "Analyse each" });
+    const traces = within(group).getByRole("button", { name: "Traces" });
+    await waitFor(() => expect(traces).toHaveAttribute("aria-pressed", "true"));
+    expect(traces).not.toBeDisabled();
+    expect(within(group).getByRole("button", { name: "Users" })).toBeDisabled();
+    expect(
+      within(group).getByRole("button", { name: "Sessions" }),
+    ).toBeDisabled();
+    await waitFor(() =>
+      expect(postsTo("/tracer/insights/estimate/").length).toBeGreaterThan(0),
+    );
+    // Never counted as users the project doesn't have.
+    expect(
+      postsTo("/tracer/insights/estimate/").map(([, body]) => body.unit),
+    ).not.toContain("users");
   });
 });
 

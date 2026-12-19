@@ -9,6 +9,7 @@ vi.mock("src/utils/axios", () => ({
 import { insightsErrorMessage } from "../insightsApi";
 import {
   estimateMinutes,
+  formatClock,
   formatCost,
   formatCount,
   formatLatency,
@@ -75,6 +76,11 @@ describe("formatting", () => {
     expect(relativeTime("2026-10-15T10:00:00Z", now)).toBe("2h ago");
     expect(relativeTime("2026-10-15T11:59:40Z", now)).toBe("just now");
     expect(formatSpan(165)).toBe("2m 45s");
+    // The follow-up's live timer reads as a clock, as the design's "0:12".
+    expect(formatClock(7)).toBe("0:07");
+    expect(formatClock(165)).toBe("2:45");
+    expect(formatClock(0)).toBe("0:00");
+    expect(formatClock(undefined)).toBe("");
     expect(estimateMinutes(108)).toBe("about 3 minutes");
     expect(estimateMinutes(10)).toBe("about 2 minutes");
     expect(humanizeKey("attr:asked_for_human")).toBe("Asked for human");

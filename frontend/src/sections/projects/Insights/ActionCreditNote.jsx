@@ -27,7 +27,9 @@ export default function ActionCreditNote({ query, label }) {
         Checking {label.toLowerCase()} cost…
       </Typography>
     );
-  if (!query.data) return null;
+  // No price (an install that isn't billed), or only a setup problem, which
+  // the action's own place says.
+  if (query.data?.estimate == null) return null;
   return (
     <Typography
       variant="caption"

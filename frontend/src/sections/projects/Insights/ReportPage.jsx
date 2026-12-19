@@ -60,7 +60,7 @@ import {
   useInsightsRun,
 } from "./insightsApi";
 import { buildSegments, resultTops } from "./insightsDistribution";
-import { normalizeFindings, verificationNote } from "./insightsFindings";
+import { checksText } from "./insightsFindings";
 import { formatCount, runOutcome, runReadAny } from "./insightsFormat";
 import { useCancellable } from "./insightsHooks";
 import { isRunActive, lensFor, unitTitle } from "./insightsLenses";
@@ -118,6 +118,8 @@ function InlineName({ config, question }) {
           value={value}
           onChange={(event) => setValue(event.target.value.slice(0, 255))}
           onBlur={save}
+          // The whole name is selected on open, so typing replaces it.
+          onFocus={(event) => event.target.select?.()}
           onKeyDown={(event) => {
             // Enter commits through blur, so the name is saved once.
             if (event.key === "Enter") event.currentTarget.blur();
@@ -446,11 +448,10 @@ function HubRunMeta({ run, config, meta, summary, engine }) {
       : meta;
   const full = meta.join(" · ");
   const short = shortened.join(" · ");
-  const count = normalizeFindings(summary).length;
-  // The verdict is read from where the run's engine records it, as the
-  // findings read it.
-  const checks =
-    count > 0 ? verificationNote(summary, count, engine).text : undefined;
+  // How the findings held up, as the design's Checks row and the ⓘ's
+  // tooltip read it: "3 findings verified · 0 dropped". The verdict is read
+  // from where the run's engine records it, as the findings read it.
+  const checks = checksText(summary, engine) || undefined;
   const line = (
     <Typography
       component="span"
@@ -958,7 +959,10 @@ export default function ReportPage({
           projectId={projectId}
           config={config}
           hasRun={Boolean(run || latest)}
-          scopeLabel={run?.scope?.label || latest?.scope?.label}
+          scopeLabel={
+            shownScopeLabel(run?.scope) || shownScopeLabel(latest?.scope)
+          }
+          sampled={run?.sample_size ?? latest?.sample_size}
           onClose={() => setEditing(false)}
           onRunNow={() => {
             setEditing(false);

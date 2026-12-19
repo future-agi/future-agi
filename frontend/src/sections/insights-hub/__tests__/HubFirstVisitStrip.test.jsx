@@ -48,6 +48,10 @@ vi.mock("src/api/errorFeed/error-feed", () => ({
     data: state.projects.data?.map((p) => ({ value: p.id, label: p.name })),
   }),
 }));
+// Reports' early reads are covered in insightsPrefetch.test.
+vi.mock("src/sections/projects/Insights/insightsPrefetch", () => ({
+  useEarlyReportsRead: () => {},
+}));
 // The header's picker toasts the project it opens.
 vi.mock("notistack", async (importOriginal) => ({
   ...(await importOriginal()),

@@ -530,4 +530,26 @@ describe("shownScopeLabel", () => {
     expect(shownScopeLabel({ label: "All" })).toBe("All");
     expect(shownScopeLabel(undefined)).toBe("");
   });
+
+  it("describes a scope saved with no label from its days and filters", () => {
+    // A report the server wrote (no scope bar label) read one week.
+    expect(
+      shownScopeLabel({
+        preset: "Custom",
+        filters: [],
+        window: [day(13), day(19, 23, 59, 59, 999)],
+      }),
+    ).toBe("Oct 13–19");
+    expect(
+      shownScopeLabel({
+        preset: "Custom",
+        filters: [STATUS],
+        window: [day(13), day(19, 23, 59, 59, 999)],
+      }),
+    ).toBe("Oct 13–19 · 1 filter");
+    expect(shownScopeLabel({ preset: "7D", filters: [] })).toBe("Past 7D");
+    // All of the data: nothing to name, the caller says "All".
+    expect(shownScopeLabel({})).toBe("");
+    expect(shownScopeLabel({ filters: [] })).toBe("");
+  });
 });

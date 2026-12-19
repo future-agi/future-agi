@@ -42,21 +42,32 @@ const UNITS_MAX_PAGE = 200;
 
 const result = (response) => response?.data?.result;
 
-export const fetchConfigs = async (projectId, signal) =>
+// `options` are the request's own (e.g. `{ upgradeRefusalHandled: true }`
+// from a read started before the page that says a refusal is shown).
+export const fetchConfigs = async (projectId, signal, options = {}) =>
   result(
     await readQuery(endpoints.project.insightsConfigs(), {
       params: { project_id: projectId },
       signal,
+      ...options,
     }),
   )?.configs || [];
 
-export const fetchConfig = async (configId, signal) =>
+export const fetchConfig = async (configId, signal, options = {}) =>
   result(
-    await readQuery(endpoints.project.insightsConfig(configId), { signal }),
+    await readQuery(endpoints.project.insightsConfig(configId), {
+      signal,
+      ...options,
+    }),
   );
 
-export const fetchRun = async (runId, signal) =>
-  result(await readQuery(endpoints.project.insightsRun(runId), { signal }));
+export const fetchRun = async (runId, signal, options = {}) =>
+  result(
+    await readQuery(endpoints.project.insightsRun(runId), {
+      signal,
+      ...options,
+    }),
+  );
 
 // `url` lets a report kept elsewhere (a simulation run's) read its own units.
 export const fetchUnits = async (
@@ -275,21 +286,29 @@ export const creditsFrom = (data) =>
 export const actionCreditsBlocked = (query) =>
   !query.isSuccess ||
   query.isFetching ||
-  Boolean(query.data?.limited || query.data?.unavailable);
+  Boolean(query.data?.limited || query.data?.unavailable || query.data?.setup);
 
+/**
+ * What an action (a follow-up question, a draft, a preview) costs, as
+ * `creditsFrom` reads it, and `setup` ({code, message}) when the install
+ * can't answer it at all (no license for the managed models). Null when
+ * neither applies.
+ */
 export function useActionCredits(projectId, action) {
   return useQuery({
     queryKey: ["insights", "action-credits", projectId, action],
-    queryFn: async ({ signal }) =>
-      creditsFrom(
-        result(
-          await axios.post(
-            endpoints.project.insightsEstimate(),
-            { project_id: projectId, action },
-            { signal },
-          ),
+    queryFn: async ({ signal }) => {
+      const data = result(
+        await axios.post(
+          endpoints.project.insightsEstimate(),
+          { project_id: projectId, action },
+          { signal },
         ),
-      ),
+      );
+      const credits = creditsFrom(data);
+      const setup = setupProblemFrom(data);
+      return setup ? { ...credits, setup } : credits;
+    },
     enabled: Boolean(projectId),
     staleTime: 0,
     retry: false,

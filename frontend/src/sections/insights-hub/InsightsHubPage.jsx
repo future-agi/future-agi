@@ -29,6 +29,7 @@ import { useTopicsTabFlag } from "src/sections/topics/topicsTabFlag";
 import { useEarlyTopicRead } from "src/sections/topics/explore/topic/earlyTopicRead";
 import { useEarlyMapRead } from "src/sections/topics/explore/live/earlyMapRead";
 import { prefetchWhyLink } from "src/sections/topics/why/whyPrefetch";
+import { useEarlyReportsRead } from "src/sections/projects/Insights/insightsPrefetch";
 import {
   HUB_TABS,
   defaultHubTab,
@@ -84,6 +85,12 @@ export default function InsightsHubPage() {
   useEarlyMapRead(
     observeId,
     segment === HUB_TABS.TOPICS && below.length === 0,
+    searchParams,
+  );
+  // And Reports: its list, open report and run.
+  useEarlyReportsRead(
+    observeId,
+    segment === HUB_TABS.REPORTS && below.length === 0 && !preview,
     searchParams,
   );
   const { currentWorkspaceId } = useWorkspace();

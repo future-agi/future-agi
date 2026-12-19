@@ -323,6 +323,8 @@ function RenameField({ config, onDone }) {
       value={value}
       onClick={(event) => event.stopPropagation()}
       onChange={(event) => setValue(event.target.value)}
+      // The whole name is selected on open, so typing replaces it.
+      onFocus={(event) => event.target.select?.()}
       onBlur={save}
       onKeyDown={(event) => {
         event.stopPropagation();
@@ -424,9 +426,11 @@ function ReportCard({ config, selected, onOpen, onRerun, onDelete }) {
           ) : (
             <Typography
               variant="subtitle2"
+              // In the hub, as the design: the full question, so a renamed
+              // report still says what it asks, then the caption.
               title={
                 inHub
-                  ? `${config.name || config.question}\n${caption}`
+                  ? `${config.question || config.name}\n${caption}`
                   : config.name
               }
               sx={{

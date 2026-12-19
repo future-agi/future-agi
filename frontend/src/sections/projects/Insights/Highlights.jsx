@@ -135,10 +135,12 @@ function HubHighlightCard({ highlight }) {
   const category = report.categoriesById.get(highlight.category_id);
   const quote =
     highlight.quote || report.previews.get(highlight.unit_id)?.quote || "";
-  // Six words at most, as the design writes a highlight's title; the full
+  // Six words at most, as the design writes a highlight's title: the short
+  // title written for it when there is one, else the full one cut. The full
   // one leads its tooltip.
   const full = highlightTitle(highlight, Infinity);
-  const title = shortTitle(full);
+  const own = String(highlight.short_title || "").trim();
+  const title = shortTitle(own || full);
   const tip = [full !== title ? full : null, highlight.reason, category?.name]
     .filter(Boolean)
     .join(" · ");

@@ -340,11 +340,17 @@ export default function NewReport({
 
   // Default unit: sessions when the project has them, else traces. In the
   // hub the answer also keeps Sessions and Users off where there are none.
-  const probing = !touched.unit && !lensFor(draft.lens).unit;
+  // In the hub a lens that reads one unit (Personas) waits for the answer
+  // too: a project without users reads traces instead.
+  const lensReads = lensFor(draft.lens).unit;
+  const probing = !touched.unit && (!lensReads || (inHub && !fixed));
   const hasSessions = useHasSessions(projectId, probing || (inHub && !fixed));
+  // A project without sessions or users, in the hub: it reads traces only,
+  // Personas included, as the design keeps Traces there.
+  const noSessions = inHub && !fixed && hasSessions.data === false;
   // Why a unit can't be picked, or "": a lens that reads one unit only
   // (Personas reads users), or a project without sessions or users.
-  const lensUnit = lensFor(draft.lens).unit;
+  const lensUnit = noSessions ? undefined : lensReads;
   const unitLock = (unit) => {
     if (fixed) return "";
     if (lensUnit && unit !== lensUnit)
@@ -362,17 +368,22 @@ export default function NewReport({
   // still change: counting sessions first would cost an estimate that is
   // thrown away. A unit the user chose is final, so a probe still in flight
   // holds nothing up.
+  // A unit the project can't read, which the effect below moves to traces.
+  const unreadable =
+    hasSessions.data === false &&
+    (draft.unit === "sessions" || (noSessions && draft.unit === "users"));
   const unitSettling =
     !fixed &&
     !touched.unit &&
-    ((probing && hasSessions.isLoading) ||
-      (hasSessions.data === false && draft.unit === "sessions"));
+    ((probing && hasSessions.isLoading) || unreadable);
   useEffect(() => {
     if (touched.unit || fixed || hasSessions.data !== false) return;
     setDraft((current) =>
-      current.unit === "sessions" ? withUnit(current, "traces") : current,
+      current.unit === "sessions" || (noSessions && current.unit === "users")
+        ? withUnit(current, "traces")
+        : current,
     );
-  }, [hasSessions.data, touched.unit, fixed]);
+  }, [hasSessions.data, touched.unit, fixed, noSessions]);
 
   // The agent rarely changes between reports; start from the last one's.
   const priorAgent = useMemo(
@@ -395,7 +406,7 @@ export default function NewReport({
     if (!touched.question) patch.question = next.question;
     let unit = null;
     if (!touched.unit && !fixed) {
-      if (next.unit) unit = next.unit;
+      if (next.unit) unit = noSessions ? "traces" : next.unit;
       else if (previous.unit) unit = defaultUnit;
     }
     setDraft((current) => {
@@ -585,6 +596,10 @@ export default function NewReport({
   // models) says so before Run report, rather than failing the run.
   const setupBlocker =
     (fixed ? handedCost.data?.setup : count.data?.setup)?.message || "";
+  // The footer says the setup first; an empty question then says so under
+  // the field instead, so both show.
+  const questionUnder =
+    inHub && canRun && questionMissing && Boolean(setupBlocker);
   const blocker = setupBlocker
     ? setupBlocker
     : questionMissing
@@ -645,6 +660,19 @@ export default function NewReport({
   const estimate = Number.isFinite(shownTotal)
     ? estimateMinutes(effectiveSample(shownTotal, draft.sampleSize))
     : "";
+  // While something keeps Run report off (the install's setup, a missing
+  // question), the time and cost still show, as the design's footer does.
+  // Not for a scope with nothing in it, which has no run to estimate.
+  const blockedEstimate =
+    blocker && !noData && estimate && !counting && !costing
+      ? [
+          estimate,
+          credits?.estimate > 0 && creditWords(credits.estimate),
+          "it keeps running if you leave",
+        ]
+          .filter(Boolean)
+          .join(" · ")
+      : "";
   // Outside the hub, what the handed-over label adds to its source, so a
   // category's rows name their report once.
   const seedRest = scopeRest(seed?.label, seed?.source);
@@ -729,7 +757,14 @@ export default function NewReport({
             required={draft.lens === "custom"}
             autoFocus={draft.lens === "custom" && !draft.question}
             InputLabelProps={{ shrink: true }}
-            helperText={`The report's heading and what its summary answers · ${draft.question.length}/500`}
+            // In the hub, while the install's setup holds the footer, an
+            // empty question still says so here, as the design's red line.
+            error={questionUnder}
+            helperText={
+              questionUnder
+                ? "Add a question to run the report"
+                : `The report's heading and what its summary answers · ${draft.question.length}/500`
+            }
           />
           <Box>
             <Typography variant="subtitle2" sx={{ mb: 0.75 }}>
@@ -1248,10 +1283,25 @@ export default function NewReport({
                 {!canRun ? (
                   VIEWER_CANT_RUN
                 ) : blocker ? (
-                  <ErrorText
-                    message={blocker}
-                    billing={blocker === creditBlocker && !credits.unavailable}
-                  />
+                  <>
+                    <ErrorText
+                      message={blocker}
+                      billing={
+                        blocker === creditBlocker && !credits.unavailable
+                      }
+                    />
+                    {/* As the design's footer: what the run would take
+                        stays in view beside what keeps it off. */}
+                    {blockedEstimate && (
+                      <Box
+                        component="span"
+                        data-testid="report-blocked-estimate"
+                        sx={{ display: "block", color: "text.secondary" }}
+                      >
+                        {blockedEstimate}
+                      </Box>
+                    )}
+                  </>
                 ) : !sentence && (counting || costing) ? (
                   // While the scope is counted, a sentence of its own rather
                   // than the tail of one.

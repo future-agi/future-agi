@@ -1634,6 +1634,9 @@ class InsightEstimateView(InsightsLicenseRequired, APIView):
         if project is None:
             return self._gm.not_found("Project not found")
         if data["action"] != "run":
+            # A follow-up, draft or preview reads the same built-in models
+            # as a run: one the install can't answer says why before it is
+            # asked, as a run does.
             return self._gm.success_response(
                 {
                     "population": 0,
@@ -1648,6 +1651,7 @@ class InsightEstimateView(InsightsLicenseRequired, APIView):
                         project,
                         step=data["action"],
                     ),
+                    "setup_problem": _setup_problem(),
                 }
             )
         unit = data["unit"]
