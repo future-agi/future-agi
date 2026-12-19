@@ -3202,7 +3202,7 @@ function EvalsActions({ scope, lead, open }) {
         title={
           lead?.topic_id && open
             ? `Create an eval for ${lead.name}: step 1 of its fix plan`
-            : undefined
+            : "Opens Evals, where an eval is created for this project"
         }
       >
         Create eval

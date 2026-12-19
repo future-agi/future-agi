@@ -1202,7 +1202,13 @@ describe("Evals vs users", () => {
     expect(
       screen.getByRole("button", { name: "Ask these sessions" }),
     ).toBeVisible();
-    fireEvent.click(screen.getByRole("button", { name: "Create eval" }));
+    // With no topic to open, it says where it goes.
+    const create = screen.getByRole("button", { name: "Create eval" });
+    expect(create).toHaveAttribute(
+      "title",
+      "Opens Evals, where an eval is created for this project",
+    );
+    fireEvent.click(create);
     expect(screen.getByTestId("where")).toHaveTextContent(
       "/dashboard/evaluations",
     );
