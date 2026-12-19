@@ -396,11 +396,23 @@ describe("ForkChart", () => {
 
   it("holds a rate's values and bands to 0–100%, and leaves other units", () => {
     const lines = [
-      { type: "line", data: [{ x: 1, y: 101 }, { x: 2, y: null }] },
+      {
+        type: "line",
+        data: [
+          { x: 1, y: 101 },
+          { x: 2, y: null },
+        ],
+      },
       { type: "rangeArea", data: [{ x: 1, y: [-2, 103] }] },
     ];
     expect(heldRateSeries(lines, "%")).toEqual([
-      { type: "line", data: [{ x: 1, y: 100 }, { x: 2, y: null }] },
+      {
+        type: "line",
+        data: [
+          { x: 1, y: 100 },
+          { x: 2, y: null },
+        ],
+      },
       { type: "rangeArea", data: [{ x: 1, y: [0, 100] }] },
     ]);
     expect(heldRateSeries(lines, "ms")).toBe(lines);
