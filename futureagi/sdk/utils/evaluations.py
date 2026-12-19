@@ -1,4 +1,6 @@
+import ctypes
 import json
+import threading
 import time
 import uuid
 from typing import Any
@@ -61,6 +63,28 @@ class StandaloneEvalRequestError(ValueError):
         self.status_code = status_code
         self.code = code
         self.message = message
+
+
+SYNC_EVAL_TIMEOUT_CODE = "eval_sync_timeout"
+SYNC_EVAL_TIMEOUT_MESSAGE = (
+    "Synchronous evaluation timed out before completing. "
+    "Reduce the batch size or retry with is_async=true."
+)
+
+
+class StandaloneEvalTimeoutError(StandaloneEvalRequestError):
+    """Raised when a synchronous standalone evaluation exceeds its time budget."""
+
+    def __init__(
+        self,
+        message: str = SYNC_EVAL_TIMEOUT_MESSAGE,
+        *,
+        completed_results: list[Any] | None = None,
+        failed_index: int | None = None,
+    ):
+        super().__init__(504, SYNC_EVAL_TIMEOUT_CODE, message)
+        self.completed_results = completed_results
+        self.failed_index = failed_index
 
 
 def _mark_log_row_error(api_call_log_row, reason):
@@ -248,6 +272,7 @@ def _run_composite_eval(
     eval_config=None,
     *,
     organization=None,
+    timeout_seconds: float | None = None,
 ):
     """Execute a composite eval template via the shared synchronous composite runner.
 
@@ -289,22 +314,32 @@ def _run_composite_eval(
         else:
             _engine_runtime_config = dict(eval_config)
 
+    deadline = (
+        time.monotonic() + timeout_seconds if timeout_seconds is not None else None
+    )
+    remaining = _remaining_timeout(deadline)
     start_time = time.time()
     try:
-        outcome = execute_composite_children_sync(
-            parent=eval_template,
-            child_links=child_links,
-            mapping=dict(inputs) if inputs else {},
-            config=_engine_runtime_config,
-            org=organization,
-            workspace=workspace,
-            model=model,
-            source="standalone_v2",
-            prepared_children=prepared_children,
+        outcome = _run_eval_with_timeout(
+            lambda _unused: execute_composite_children_sync(
+                parent=eval_template,
+                child_links=child_links,
+                mapping=dict(inputs) if inputs else {},
+                config=_engine_runtime_config,
+                org=organization,
+                workspace=workspace,
+                model=model,
+                source="standalone_v2",
+                prepared_children=prepared_children,
+            ),
+            None,
+            remaining,
         )
-    except (EvaluationDenied, StandaloneEvalRequestError):
+    except (EvaluationDenied, StandaloneEvalRequestError, TimeoutError):
         raise
     except Exception as e:
+        if _is_timeout_exception(e):
+            raise TimeoutError("Evaluation timed out.") from e
         logger.error(
             "standalone_composite_eval_failed",
             user_id=str(user.id),
@@ -312,6 +347,7 @@ def _run_composite_eval(
             exception_traceback=sanitized_exception_traceback(e),
         )
         raise StandaloneEvaluationError(e) from e
+    _remaining_timeout(deadline)
 
     runtime_ms = int((time.time() - start_time) * 1000)
     if (
@@ -476,6 +512,112 @@ def _validate_protect_standalone_template(
     return prepared
 
 
+def _is_timeout_exception(exc: BaseException) -> bool:
+    """Return True when exc (or its cause chain) represents a real timeout."""
+    seen: set[int] = set()
+    cur: BaseException | None = exc
+    while cur is not None and id(cur) not in seen and len(seen) < 8:
+        seen.add(id(cur))
+        if isinstance(cur, TimeoutError):
+            return True
+        cls_name = type(cur).__name__
+        cls_mod = type(cur).__module__ or ""
+        if cls_name in (
+            "TimeoutException",
+            "ReadTimeout",
+            "ConnectTimeout",
+            "WriteTimeout",
+            "PoolTimeout",
+            "Timeout",
+        ) and cls_mod.startswith(
+            ("httpx", "requests", "httpcore", "urllib3", "openai", "anthropic")
+        ):
+            return True
+        cur = cur.__cause__ or cur.__context__
+    return False
+
+
+def _remaining_timeout(deadline: float | None) -> float | None:
+    """Return remaining seconds until ``deadline`` or raise ``TimeoutError``."""
+    if deadline is None:
+        return None
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise TimeoutError("Evaluation exceeded synchronous timeout.")
+    return remaining
+
+
+def _cancel_worker_thread(
+    worker: threading.Thread,
+    cleaning_up: threading.Event,
+    cancel_lock: threading.Lock,
+    join_budget: float = 0.05,
+) -> None:
+    """Inject ``TimeoutError`` once into a timed-out worker and perform a bounded join."""
+    with cancel_lock:
+        ident = worker.ident
+        if ident is None or not worker.is_alive() or cleaning_up.is_set():
+            return
+        res = ctypes.pythonapi.PyThreadState_SetAsyncExc(
+            ctypes.c_ulong(ident), ctypes.py_object(TimeoutError)
+        )
+        if res > 1:
+            ctypes.pythonapi.PyThreadState_SetAsyncExc(ctypes.c_ulong(ident), None)
+    worker.join(timeout=join_budget)
+
+
+def _run_eval_with_timeout(
+    eval_fn: Any, eval_request: Any, timeout_seconds: float | None
+) -> Any:
+    """Run ``eval_fn(eval_request)`` bounded by ``timeout_seconds`` when provided."""
+    if timeout_seconds is None:
+        return eval_fn(eval_request)
+    if timeout_seconds <= 0:
+        raise TimeoutError("Evaluation exceeded synchronous timeout.")
+
+    done = threading.Event()
+    cancelled = threading.Event()
+    cleaning_up = threading.Event()
+    cancel_lock = threading.Lock()
+    outcome: dict[str, Any] = {}
+
+    def _worker() -> None:
+        try:
+            if cancelled.is_set():
+                return
+            result = eval_fn(eval_request)
+            if not cancelled.is_set():
+                outcome["result"] = result
+        except BaseException as exc:  # noqa: BLE001 - propagated to caller thread
+            if not cancelled.is_set():
+                outcome["error"] = exc
+        finally:
+            with cancel_lock:
+                cleaning_up.set()
+            try:
+                from django.db import connections
+
+                connections.close_all()
+            except Exception as exc:  # noqa: BLE001 - optional outside Django / best-effort cleanup
+                logger.debug(
+                    "sdk_sync_eval_connection_close_failed",
+                    error_type=type(exc).__name__,
+                )
+            done.set()
+
+    worker = threading.Thread(target=_worker, name="sdk-sync-eval", daemon=True)
+    worker.start()
+    if not done.wait(timeout=timeout_seconds):
+        cancelled.set()
+        _cancel_worker_thread(worker, cleaning_up, cancel_lock)
+        raise TimeoutError(
+            f"Evaluation exceeded synchronous timeout of {timeout_seconds:.2f}s."
+        )
+    if "error" in outcome:
+        raise outcome["error"]
+    return outcome["result"]
+
+
 def _run_eval(
     eval_template,
     inputs,
@@ -486,6 +628,7 @@ def _run_eval(
     *,
     organization=None,
     evaluation_id: str | None = None,
+    timeout_seconds: float | None = None,
 ):
     logger.info(
         f"Standalone Eval | Start: user: {user.id}, template: {eval_template.name}"
@@ -497,6 +640,10 @@ def _run_eval(
     from model_hub.services.eval_template_as_of import template_as_of_version
     from tfc.constants.api_calls import APICallTypeChoices
 
+    deadline = (
+        time.monotonic() + timeout_seconds if timeout_seconds is not None else None
+    )
+    _remaining_timeout(deadline)
     organization = _evaluation_organization(user, organization)
     if getattr(eval_template, "template_type", None) == "composite":
         return _run_composite_eval(
@@ -507,6 +654,7 @@ def _run_eval(
             workspace,
             eval_config=eval_config,
             organization=organization,
+            timeout_seconds=_remaining_timeout(deadline),
         )
     if build_from_version_enabled():
         resolved_version = eval_instance_module.resolve_version(
@@ -631,7 +779,9 @@ def _run_eval(
 
     # --- Run eval via unified engine ---
     try:
-        result = run_eval(
+        remaining = _remaining_timeout(deadline)
+        result = _run_eval_with_timeout(
+            run_eval,
             EvalRequest(
                 eval_template=eval_template,
                 inputs=engine_inputs,
@@ -640,8 +790,10 @@ def _run_eval(
                 runtime_config=_engine_runtime_config,
                 organization_id=str(organization.id),
                 workspace_id=str(workspace.id) if workspace else None,
-            )
+            ),
+            remaining,
         )
+        _remaining_timeout(deadline)
     except Exception as e:  # noqa: BLE001 - re-raised as StandaloneEvaluationError; class only
         from model_hub.views.utils.evals import failed_evaluation_reason
 
@@ -676,6 +828,11 @@ def _run_eval(
         else:
             error_reason = failed_evaluation_reason(e)
         _mark_log_row_error(api_call_log_row, error_reason)
+
+        if _is_timeout_exception(e):
+            if isinstance(e, TimeoutError):
+                raise
+            raise TimeoutError("Evaluation timed out.") from e
 
         raise StandaloneEvaluationError(e)  # noqa: B904
 
@@ -947,7 +1104,11 @@ def _run_standalone_eval(
     *,
     organization=None,
     workspace_unpinned: bool = False,
+    timeout_seconds: float | None = None,
 ):
+    deadline = (
+        time.monotonic() + timeout_seconds if timeout_seconds is not None else None
+    )
     result = _run_eval(
         eval_template,
         inputs,
@@ -956,11 +1117,13 @@ def _run_standalone_eval(
         workspace,
         eval_config,
         organization=organization,
+        timeout_seconds=_remaining_timeout(deadline),
     )
     if on_charged is not None:
         # The run is logged as a success and its usage emitted; the
         # Idempotency-Key claim must not be freed after this point.
         on_charged()
+    _remaining_timeout(deadline)
     skipped_step = None
     eval_id = None
     try:
@@ -978,6 +1141,8 @@ def _run_standalone_eval(
             on_created=on_evaluation_created,
             workspace_unpinned=workspace_unpinned,
         )
+    except TimeoutError:
+        raise
     except Exception:
         logger.exception(
             "standalone_eval_save_failed",
@@ -986,11 +1151,14 @@ def _run_standalone_eval(
         )
         skipped_step = SKIPPED_STEP_NOT_STORED
     else:
+        _remaining_timeout(deadline)
         eval_id = evaluation.id
         if error_localizer_enabled and evaluation.error_localizer is None:
             skipped_step = SKIPPED_STEP_ERROR_LOCALIZATION_NOT_STARTED
         try:
             trigger_inline_eval(evaluation)
+        except TimeoutError:
+            raise
         except Exception:
             logger.exception(
                 "standalone_eval_inline_trigger_failed",
@@ -998,6 +1166,7 @@ def _run_standalone_eval(
             )
             if skipped_step is None:
                 skipped_step = SKIPPED_STEP_NOT_ATTACHED_TO_SPAN
+        _remaining_timeout(deadline)
 
     return _format_standalone_eval_result(
         eval_template, result, eval_id, skipped_step=skipped_step
@@ -1047,6 +1216,7 @@ def _run_batched_standalone_eval(
     *,
     organization=None,
     workspace_unpinned: bool = False,
+    timeout_seconds: float | None = None,
 ):
     results: list[Any] = []
     if not inputs or not isinstance(list(inputs.values())[0], list):
@@ -1067,7 +1237,34 @@ def _run_batched_standalone_eval(
     if workspace_unpinned:
         hook["workspace_unpinned"] = True
 
+    deadline: float | None = None
+    if timeout_seconds is not None and timeout_seconds > 0:
+        deadline = time.monotonic() + timeout_seconds
+
+    template_id = str(getattr(eval_template, "id", "") or "")
+    template_name = getattr(eval_template, "name", "")
+
     for i in range(num_items):
+        if deadline is not None and time.monotonic() >= deadline:
+            logger.warning(
+                "sdk_standalone_eval_batch_timeout",
+                eval_template_id=template_id,
+                eval_name=template_name,
+                model=model,
+                completed_count=len(results),
+                failed_index=i,
+                batch_size=num_items,
+                timeout_seconds=timeout_seconds,
+            )
+            raise StandaloneEvalTimeoutError(
+                completed_results=results,
+                failed_index=i,
+            )
+
+        item_started_at = time.monotonic()
+        item_timeout = (
+            max(0.0, deadline - item_started_at) if deadline is not None else None
+        )
         try:
             input_item = {key: inputs[key][i] for key in keys}
             result = _run_standalone_eval(
@@ -1082,11 +1279,37 @@ def _run_batched_standalone_eval(
                 custom_eval_name,
                 span_id,
                 organization=organization,
+                timeout_seconds=item_timeout,
                 **hook,
             )
+        except TimeoutError as failure:
+            logger.warning(
+                "sdk_standalone_eval_item_timed",
+                eval_template_id=template_id,
+                eval_name=template_name,
+                model=model,
+                item_index=i,
+                batch_size=num_items,
+                duration_ms=round((time.monotonic() - item_started_at) * 1000.0, 2),
+                outcome="timeout",
+            )
+            raise StandaloneEvalTimeoutError(
+                completed_results=results,
+                failed_index=i,
+            ) from failure
         except StandaloneEvaluationError as failure:
             refusal = input_too_large_refusal(failure)
             if refusal is None:
+                logger.info(
+                    "sdk_standalone_eval_item_timed",
+                    eval_template_id=template_id,
+                    eval_name=template_name,
+                    model=model,
+                    item_index=i,
+                    batch_size=num_items,
+                    duration_ms=round((time.monotonic() - item_started_at) * 1000.0, 2),
+                    outcome="error",
+                )
                 # The batch stops here: earlier items were graded and charged,
                 # this one was not charged, and later ones are not run.
                 failure.completed_results = results
@@ -1095,15 +1318,45 @@ def _run_batched_standalone_eval(
             # Refused before any model call and not charged: the item is its own
             # entry and the batch goes on. A 400 would be resent by the SDK
             # client, grading and charging the earlier items again.
+            logger.info(
+                "sdk_standalone_eval_item_timed",
+                eval_template_id=template_id,
+                eval_name=template_name,
+                model=model,
+                item_index=i,
+                batch_size=num_items,
+                duration_ms=round((time.monotonic() - item_started_at) * 1000.0, 2),
+                outcome="refused",
+            )
             results.append(_refused_batch_entry(eval_template, refusal))
             continue
         except Exception as failure:
+            logger.info(
+                "sdk_standalone_eval_item_timed",
+                eval_template_id=template_id,
+                eval_name=template_name,
+                model=model,
+                item_index=i,
+                batch_size=num_items,
+                duration_ms=round((time.monotonic() - item_started_at) * 1000.0, 2),
+                outcome="error",
+            )
             try:
                 failure.completed_results = results  # type: ignore[attr-defined]
                 failure.failed_index = i  # type: ignore[attr-defined]
             except (AttributeError, TypeError):
                 pass
             raise
+        logger.info(
+            "sdk_standalone_eval_item_timed",
+            eval_template_id=template_id,
+            eval_name=template_name,
+            model=model,
+            item_index=i,
+            batch_size=num_items,
+            duration_ms=round((time.monotonic() - item_started_at) * 1000.0, 2),
+            outcome="ok",
+        )
         results.append(result)
 
     return results

@@ -1,7 +1,9 @@
+import time
 import uuid
 from typing import Any
 
 import structlog
+from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db.models import Count, Q
 from drf_yasg import openapi
@@ -69,7 +71,10 @@ from sdk.utils.evaluations import (
     SKIPPED_STEP_KEY,
     SKIPPED_STEP_NOT_ATTACHED_TO_SPAN,
     SKIPPED_STEP_NOT_STORED,
+    SYNC_EVAL_TIMEOUT_CODE,
+    SYNC_EVAL_TIMEOUT_MESSAGE,
     StandaloneEvalRequestError,
+    StandaloneEvalTimeoutError,
     StandaloneEvaluationError,
     _run_batched_standalone_eval,
     _run_protect,
@@ -93,6 +98,53 @@ logger = structlog.get_logger(__name__)
 # Upper bound on eval_ids in one POST /sdk/api/v1/eval/ request. Each eval runs
 # (and is billed) sequentially inside the request.
 MAX_STANDALONE_EVALS_PER_REQUEST = 20
+
+# Upper bound on synchronous batch size for POST /sdk/api/v1/new-eval/.
+# Larger batches should pass is_async=true.
+MAX_SYNC_NEW_EVAL_BATCH_SIZE = 20
+
+# Default per-request wall-clock budget (seconds) for synchronous new-eval calls.
+DEFAULT_SYNC_NEW_EVAL_TIMEOUT_SECONDS = 55.0
+
+# Threshold (ms) above which structured timing logs flag slow_tail=True.
+DEFAULT_SLOW_SYNC_NEW_EVAL_LOG_MS = 10_000.0
+
+
+def _sync_new_eval_max_batch_size() -> int:
+    raw = getattr(
+        settings, "SDK_NEW_EVAL_MAX_SYNC_BATCH_SIZE", MAX_SYNC_NEW_EVAL_BATCH_SIZE
+    )
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        return MAX_SYNC_NEW_EVAL_BATCH_SIZE
+    return value if value > 0 else MAX_SYNC_NEW_EVAL_BATCH_SIZE
+
+
+def _sync_new_eval_timeout_seconds() -> float | None:
+    raw = getattr(
+        settings,
+        "SDK_NEW_EVAL_SYNC_TIMEOUT_SECONDS",
+        DEFAULT_SYNC_NEW_EVAL_TIMEOUT_SECONDS,
+    )
+    if raw is None:
+        return None
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return DEFAULT_SYNC_NEW_EVAL_TIMEOUT_SECONDS
+    return value if value > 0 else None
+
+
+def _slow_sync_new_eval_log_ms() -> float:
+    raw = getattr(
+        settings, "SDK_NEW_EVAL_SLOW_LOG_MS", DEFAULT_SLOW_SYNC_NEW_EVAL_LOG_MS
+    )
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return DEFAULT_SLOW_SYNC_NEW_EVAL_LOG_MS
+    return value if value >= 0 else DEFAULT_SLOW_SYNC_NEW_EVAL_LOG_MS
 
 
 # Define a Choices class
@@ -778,6 +830,14 @@ class StandaloneEvalView_v2(APIView):
     def _run_new_eval(self, request, organization, claim=None):
         # The hooks are only passed when an Idempotency-Key is present, so the
         # no-key path makes the same calls as before.
+        started_at = time.monotonic()
+        timing_eval_name: Any = None
+        timing_template_id: str | None = None
+        timing_model: Any = None
+        timing_is_batched = False
+        timing_is_async = False
+        timing_batch_size = 1
+        timing_outcome = "error"
         async_hook: dict[str, Any] = {}
         sync_hook: dict[str, Any] = {}
         if claim is not None:
@@ -794,6 +854,9 @@ class StandaloneEvalView_v2(APIView):
             error_localizer_enabled = request.validated_data.get(
                 "error_localizer", False
             )
+            timing_eval_name = eval_name
+            timing_model = model
+            timing_is_async = bool(is_async)
             if trace_eval and _is_unpinned_api_key_workspace(request):
                 async_hook["workspace_unpinned"] = True
                 sync_hook["workspace_unpinned"] = True
@@ -829,6 +892,8 @@ class StandaloneEvalView_v2(APIView):
                     code="eval_ambiguous",
                 )
 
+            timing_template_id = str(eval_template.id)
+
             serializer = ConfigureEvaluationsSerializer(
                 data=eval_config,
                 context={"request": request, "eval_template": eval_template},
@@ -859,13 +924,35 @@ class StandaloneEvalView_v2(APIView):
             is_batched = False
             if inputs and isinstance(list(inputs.values())[0], list):
                 is_batched = True
+                timing_is_batched = True
+                list_lengths = {
+                    len(val) for val in inputs.values() if isinstance(val, list)
+                }
+                if len(list_lengths) > 1:
+                    return self._gm.custom_error_response(
+                        400,
+                        "All batched input lists must have the same length.",
+                        code="invalid_batch_inputs",
+                    )
+                batch_size = next(iter(list_lengths), 0)
+                timing_batch_size = batch_size
+                if not is_async:
+                    max_sync_batch = _sync_new_eval_max_batch_size()
+                    if batch_size > max_sync_batch:
+                        return self._gm.custom_error_response(
+                            400,
+                            f"Synchronous batch size {batch_size} exceeds maximum "
+                            f"allowed ({max_sync_batch}). Reduce the batch size or "
+                            "set is_async=true.",
+                            code="sync_batch_size_exceeded",
+                        )
                 properties = get_mixpanel_properties(
                     user=request.user,
                     type=MixpanelTypes.OBSERVE.value,
                     model=model,
                     span_id=span_id,
                     eval=eval_template,
-                    count=len(list(inputs.values())[0]),
+                    count=batch_size,
                 )
                 track_mixpanel_event_in_background(
                     MixpanelEvents.EVAL_RUN_STARTED.value, properties
@@ -886,9 +973,14 @@ class StandaloneEvalView_v2(APIView):
                     error_localizer_enabled=error_localizer_enabled,
                     **async_hook,
                 )
+                timing_outcome = "ok"
                 return self._gm.success_response(result)
 
+            sync_timeout = _sync_new_eval_timeout_seconds()
             if is_batched:
+                batch_kwargs: dict[str, Any] = dict(sync_hook)
+                if sync_timeout is not None:
+                    batch_kwargs["timeout_seconds"] = sync_timeout
                 results = _run_batched_standalone_eval(
                     eval_template=eval_template,
                     inputs=inputs,
@@ -901,7 +993,7 @@ class StandaloneEvalView_v2(APIView):
                     trace_eval=trace_eval,
                     custom_eval_name=custom_eval_name,
                     span_id=span_id,
-                    **sync_hook,
+                    **batch_kwargs,
                 )
                 output_entries = [{"evaluations": results}]
 
@@ -917,6 +1009,9 @@ class StandaloneEvalView_v2(APIView):
                 track_mixpanel_event_in_background(
                     MixpanelEvents.EVAL_RUN_STARTED.value, properties
                 )
+                single_kwargs: dict[str, Any] = dict(sync_hook)
+                if sync_timeout is not None:
+                    single_kwargs["timeout_seconds"] = sync_timeout
                 result = _run_standalone_eval(
                     eval_template=eval_template,
                     inputs=inputs,
@@ -929,7 +1024,7 @@ class StandaloneEvalView_v2(APIView):
                     trace_eval=trace_eval,
                     custom_eval_name=custom_eval_name,
                     span_id=span_id,
-                    **sync_hook,
+                    **single_kwargs,
                 )
                 output_entries = [{"evaluations": [result]}]
 
@@ -945,15 +1040,34 @@ class StandaloneEvalView_v2(APIView):
                 MixpanelEvents.EVAL_RUN_COMPLETED.value, properties
             )
 
+            timing_outcome = "ok"
             return self._gm.success_response(output_entries)
 
         except StandaloneEvaluationError as e:
             return _standalone_error_response(self._gm, e)
 
+        except TimeoutError:
+            timing_outcome = "timeout"
+            logger.warning(
+                "sdk_standalone_eval_timeout",
+                eval_template_id=timing_template_id,
+                eval_name=timing_eval_name,
+                model=timing_model,
+                is_batched=timing_is_batched,
+                batch_size=timing_batch_size,
+            )
+            return self._gm.custom_error_response(
+                504,
+                SYNC_EVAL_TIMEOUT_MESSAGE,
+                code=SYNC_EVAL_TIMEOUT_CODE,
+            )
+
         except StandaloneEvalRequestError as e:
             # Typed refusal or configuration error from outside the engine
             # run: fixed code and generic message only. A batch stopped here
             # keeps the earlier items' entries and the failed item's index.
+            if isinstance(e, StandaloneEvalTimeoutError):
+                timing_outcome = "timeout"
             logger.warning("sdk_standalone_eval_request_error", code=e.code)
             response = self._gm.custom_error_response(
                 e.status_code, e.message, code=e.code
@@ -968,6 +1082,7 @@ class StandaloneEvalView_v2(APIView):
             return response
 
         except EvaluationDenied as denial:
+            timing_outcome = "denied"
             logger.warning("sdk_evaluation_denied", code=denial.code)
             return denial.response(self._gm)
         except Exception as e:  # noqa: BLE001 - request boundary; fixed 500, class only
@@ -987,6 +1102,24 @@ class StandaloneEvalView_v2(APIView):
                 )
                 mark_batch_error(response)
             return response
+        finally:
+            duration_ms = round((time.monotonic() - started_at) * 1000.0, 2)
+            slow_tail = (
+                not timing_is_async and duration_ms >= _slow_sync_new_eval_log_ms()
+            )
+            log_fn = logger.warning if slow_tail else logger.info
+            log_fn(
+                "sdk_new_eval_timing",
+                eval_template_id=timing_template_id,
+                eval_name=timing_eval_name,
+                model=timing_model,
+                is_batched=timing_is_batched,
+                is_async=timing_is_async,
+                batch_size=timing_batch_size,
+                duration_ms=duration_ms,
+                outcome=timing_outcome,
+                slow_tail=slow_tail,
+            )
 
 
 class GetEvalsView(APIView):
