@@ -373,7 +373,7 @@ def grant(
         )
         if reason:
             raise ManagedCreditError(f"no new grant while the org is frozen ({reason})")
-        return _write(
+        entry, created = _write(
             org,
             Kind.GRANT,
             amount,
@@ -384,6 +384,12 @@ def grant(
             expires_at=expires_at,
             category=str(category or "")[:32],
         )
+        from ee.usage.services.usage_ingest import (
+            bind_organization_to_auto_bind_credentials,
+        )
+
+        bind_organization_to_auto_bind_credentials(org)
+        return entry, created
 
 
 def apply_topup(
@@ -535,6 +541,11 @@ def fulfil_topup(
             _link_event(event_row, entry, org)
         if purpose == TopupPurpose.AUTO_TOPUP:
             clear_claim_on_fulfil(org, payment.auto_topup_seq)
+        from ee.usage.services.usage_ingest import (
+            bind_organization_to_auto_bind_credentials,
+        )
+
+        bind_organization_to_auto_bind_credentials(org)
     return FulfilResult(entry, created)
 
 

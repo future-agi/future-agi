@@ -39,10 +39,22 @@ HOP_BY_HOP_HEADERS = frozenset(
         "upgrade",
     }
 )
+INBOUND_CREDENTIAL_HEADERS = frozenset(
+    {
+        "authorization",
+        "cookie",
+        "proxy-authorization",
+        "x-api-key",
+        "x-api-secret",
+    }
+)
 RESPONSE_HEADERS_TO_SKIP = HOP_BY_HOP_HEADERS | {
     "content-length",
     "content-encoding",
     "set-cookie",
+    "content-security-policy",
+    "x-content-type-options",
+    "content-disposition",
 }
 
 
@@ -270,3 +282,20 @@ def read_bounded_response(
     if (aborted is not None and aborted.is_set()) or clock() > deadline:
         raise RelayDeadlineExceededError("upstream response timed out")
     return content
+
+
+def _is_json_content_type(content_type: str) -> bool:
+    media_type = content_type.split(";", 1)[0].strip().lower()
+    return media_type == "application/json" or media_type.endswith("+json")
+
+
+def apply_relayed_response_headers(response: Any, upstream_headers: Any) -> None:
+    """Copy allowed upstream headers onto ``response`` and apply safe defaults."""
+    for name, value in upstream_headers.items():
+        if name.lower() not in RESPONSE_HEADERS_TO_SKIP:
+            response[name] = value
+    response["X-Content-Type-Options"] = "nosniff"
+    response["Content-Security-Policy"] = "sandbox; default-src 'none'"
+    content_type = str(response.get("Content-Type") or "")
+    if not _is_json_content_type(content_type):
+        response["Content-Disposition"] = "attachment"

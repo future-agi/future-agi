@@ -2355,9 +2355,24 @@ class DeleteUserAPIView(APIView):
                     clear_user_redis_cache(target_user_id, fail_closed=True)
 
                     # Remove from all workspaces
+                    removed_ws_ids = list(
+                        WorkspaceMembership.no_workspace_objects.filter(
+                            user=target_user,
+                            workspace__organization=organization,
+                            is_active=True,
+                        ).values_list("workspace_id", flat=True)
+                    )
                     WorkspaceMembership.no_workspace_objects.filter(
                         user=target_user, workspace__organization=organization
                     ).update(is_active=False, deleted=True)
+                    if removed_ws_ids:
+                        from accounts.signals.membership_signals import (
+                            schedule_virtual_bundle_group_resync,
+                        )
+
+                        schedule_virtual_bundle_group_resync(
+                            organization.id, workspace_ids=removed_ws_ids
+                        )
 
                     _publish_key_revocations_on_commit(target_user)
                     _retire_user_gateway_keys_in_atomic(target_user)
@@ -2471,9 +2486,24 @@ class DeactivateUserAPIView(APIView):
                     )
 
                     # Deactivate all workspace memberships for this user in this org
+                    deactivated_ws_ids = list(
+                        WorkspaceMembership.no_workspace_objects.filter(
+                            user=target_user,
+                            workspace__organization=organization,
+                            is_active=True,
+                        ).values_list("workspace_id", flat=True)
+                    )
                     WorkspaceMembership.no_workspace_objects.filter(
                         user=target_user, workspace__organization=organization
                     ).update(is_active=False)
+                    if deactivated_ws_ids:
+                        from accounts.signals.membership_signals import (
+                            schedule_virtual_bundle_group_resync,
+                        )
+
+                        schedule_virtual_bundle_group_resync(
+                            organization.id, workspace_ids=deactivated_ws_ids
+                        )
 
                     # Only deactivate user globally if they have no other active
                     # org memberships
@@ -3412,9 +3442,24 @@ class ManageTeamView(APIView):
                         )
                         if refusal is not None:
                             return _org_delete_refusal_response(self._gm, refusal)
+                        removed_ws_ids = list(
+                            WorkspaceMembership.no_workspace_objects.filter(
+                                user=member,
+                                workspace__organization=organization,
+                                is_active=True,
+                            ).values_list("workspace_id", flat=True)
+                        )
                         WorkspaceMembership.no_workspace_objects.filter(
                             user=member, workspace__organization=organization
                         ).update(is_active=False)
+                        if removed_ws_ids:
+                            from accounts.signals.membership_signals import (
+                                schedule_virtual_bundle_group_resync,
+                            )
+
+                            schedule_virtual_bundle_group_resync(
+                                organization.id, workspace_ids=removed_ws_ids
+                            )
                         revoke_user_sessions_in_atomic(member.id)
                         transaction.on_commit(lambda: clear_user_redis_cache(member.id))
                         _publish_key_revocations_on_commit(member)
@@ -3508,9 +3553,24 @@ class ManageTeamView(APIView):
                             return self._gm.bad_request(
                                 "Member not found in organization"
                             )
+                        removed_ws_ids = list(
+                            WorkspaceMembership.no_workspace_objects.filter(
+                                user=member,
+                                workspace__organization=organization,
+                                is_active=True,
+                            ).values_list("workspace_id", flat=True)
+                        )
                         WorkspaceMembership.no_workspace_objects.filter(
                             user=member, workspace__organization=organization
                         ).update(is_active=False)
+                        if removed_ws_ids:
+                            from accounts.signals.membership_signals import (
+                                schedule_virtual_bundle_group_resync,
+                            )
+
+                            schedule_virtual_bundle_group_resync(
+                                organization.id, workspace_ids=removed_ws_ids
+                            )
                         revoke_user_sessions_in_atomic(member.id)
                         transaction.on_commit(lambda: clear_user_redis_cache(member.id))
                         locked_membership.delete()
