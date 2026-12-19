@@ -10706,6 +10706,8 @@ class PreviewRunEvalView(APIView):
                 protect=protect,
                 protect_flash=protect_flash,
                 sdk_uuid=sdk_uuid,
+                organization_id=dataset.organization_id,
+                workspace_id=dataset.workspace_id,
             )
             runner._resolved_version = resolved_version
             runner.eval_template = eval_template
@@ -17301,6 +17303,22 @@ class ComparePreviewRunEvalView(APIView):
                 else False
             )
             eval_id = eval_template.config.get("eval_type_id")
+            compare_org_ids = {
+                ds.organization_id
+                for ds in scoped_datasets.values()
+                if getattr(ds, "organization_id", None) is not None
+            }
+            compare_ws_ids = {
+                ds.workspace_id
+                for ds in scoped_datasets.values()
+                if getattr(ds, "workspace_id", None) is not None
+            }
+            compare_org_id = (
+                next(iter(compare_org_ids)) if len(compare_org_ids) == 1 else None
+            )
+            compare_ws_id = (
+                next(iter(compare_ws_ids)) if len(compare_ws_ids) == 1 else None
+            )
             runner = EvaluationRunner(
                 eval_id,
                 is_only_eval=is_only_eval,
@@ -17311,6 +17329,8 @@ class ComparePreviewRunEvalView(APIView):
                 source=DATASET_EVALUATION_SOURCE,
                 source_id=template_id,
                 protect=protect,
+                organization_id=compare_org_id,
+                workspace_id=compare_ws_id,
             )
             runner._resolved_version = resolved_version
             runner.eval_template = eval_template
@@ -17395,6 +17415,9 @@ class ComparePreviewRunEvalView(APIView):
                             f"{column_id}.{json_path}" if json_path else column_id
                         )
 
+                    ds_org = getattr(
+                        scoped_datasets.get(ds_id), "organization", None
+                    ) or _request_organization(request)
                     # Process each row in the dataset in parallel
                     for row in ds_rows:
                         future = executor.submit(
@@ -17411,6 +17434,7 @@ class ComparePreviewRunEvalView(APIView):
                             source,
                             ds_id,
                             model,
+                            organization=ds_org,
                         )
                         futures.append(future)
 
