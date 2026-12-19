@@ -319,6 +319,11 @@ TRACE_ROW_RECORDING_GATE_WALL_MS = TRACE_LIST_WALL_DEADLINE_MS
 # the prototype list and voice lanes cannot resume, so they keep the candidate
 # deadline above; hydration stays under the request wall.
 TRACE_LIST_PAGE_WALL_MS = settings.TRACE_LIST_PAGE_WALL_MS
+# Cap how long page-zero trace list requests wait on the optional
+# skill-links probe before returning the completed page without the hint.
+TRACE_LIST_SKILL_PROBE_WAIT_MS = int(
+    getattr(settings, "TRACE_LIST_SKILL_PROBE_WAIT_MS", 1_000)
+)
 # Page-local content/attribute hydration is exact but can still make ClickHouse
 # read a wide part when a caller requests the serializer's 500-row maximum.
 # High-volume qualification showed 100 identities remain below the locked
@@ -7102,8 +7107,9 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                     future = probe_pool.submit(
                         _probe_skill_links, client, probe_compiler
                     )
-                    wait_ms = max(
-                        0, read_deadline.total_ms - read_deadline.elapsed_ms()
+                    wait_ms = min(
+                        TRACE_LIST_SKILL_PROBE_WAIT_MS,
+                        max(0, read_deadline.total_ms - read_deadline.elapsed_ms()),
                     )
                     verdict, calls, rows, payload_bytes = future.result(
                         timeout=wait_ms / 1000

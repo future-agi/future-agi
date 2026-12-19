@@ -214,6 +214,9 @@ INTERACTIVE_READ_SETTING_SPECS = {
             # interactive analytics wall above.
             ("SPAN_LIST_PAGE_WALL_MS", 5_000, 100, 60_000),
             ("TRACE_LIST_PAGE_WALL_MS", 5_000, 100, 60_000),
+            # Cap how long a page-zero trace list waits on the optional
+            # skill-links probe before returning the page without the hint.
+            ("TRACE_LIST_SKILL_PROBE_WAIT_MS", 1_000, 50, 30_000),
             ("SESSION_LIST_PAGE_WALL_MS", 5_000, 100, 60_000),
             # Maximum data rows in one synchronous Observe span CSV export.
             # Every span row has at least 20 columns and the export holds at

@@ -529,3 +529,62 @@ def test_query_settings_without_guarded_native_dispatch_does_not_enable_probe():
     execute.assert_not_called()
     assert response[0] == "ok"
     assert "skill_links_exist" not in response[1]["metadata"]
+
+
+def test_skill_probe_wait_is_capped_by_trace_list_skill_probe_wait_ms(monkeypatch):
+    _clock(monkeypatch, total_ms=30_000, statement_ms=30_000)
+    monkeypatch.setattr(trace, "TRACE_LIST_SKILL_PROBE_WAIT_MS", 1_000)
+    analytics = _record_native_probe(monkeypatch, Mock(side_effect=AssertionError))
+    page = _nonempty_page(monkeypatch, analytics)
+    recorded_timeouts: list[float | None] = []
+    submit = ThreadPoolExecutor.submit
+
+    class _SlowProbeFuture:
+        def result(self, timeout=None):
+            recorded_timeouts.append(timeout)
+            raise TimeoutError()
+
+        def cancel(self):
+            return True
+
+    def submit_slow_probe(pool, fn, *args, **kwargs):
+        if fn.__name__ == "_probe_skill_links":
+            return _SlowProbeFuture()
+        return submit(pool, fn, *args, **kwargs)
+
+    monkeypatch.setattr(ThreadPoolExecutor, "submit", submit_slow_probe)
+    response = _page_zero(analytics, bounded_page=page)
+    assert response[0] == "ok"
+    assert [row["trace_id"] for row in response[1]["table"]] == ["kept"]
+    assert "skill_links_exist" not in response[1]["metadata"]
+    assert recorded_timeouts == [pytest.approx(1.0)]
+
+
+def test_skill_probe_wait_respects_smaller_remaining_request_wall(monkeypatch):
+    now = _clock(monkeypatch, total_ms=500, statement_ms=500)
+    monkeypatch.setattr(trace, "TRACE_LIST_SKILL_PROBE_WAIT_MS", 1_000)
+    analytics = _record_native_probe(monkeypatch, Mock(side_effect=AssertionError))
+    page = _nonempty_page(monkeypatch, analytics)
+    recorded_timeouts: list[float | None] = []
+    submit = ThreadPoolExecutor.submit
+
+    class _SlowProbeFuture:
+        def result(self, timeout=None):
+            recorded_timeouts.append(timeout)
+            raise TimeoutError()
+
+        def cancel(self):
+            return True
+
+    def submit_slow_probe(pool, fn, *args, **kwargs):
+        if fn.__name__ == "_probe_skill_links":
+            now[0] = 0.2
+            return _SlowProbeFuture()
+        return submit(pool, fn, *args, **kwargs)
+
+    monkeypatch.setattr(ThreadPoolExecutor, "submit", submit_slow_probe)
+    response = _page_zero(analytics, bounded_page=page)
+    assert response[0] == "ok"
+    assert [row["trace_id"] for row in response[1]["table"]] == ["kept"]
+    assert "skill_links_exist" not in response[1]["metadata"]
+    assert recorded_timeouts == [pytest.approx(0.3)]
