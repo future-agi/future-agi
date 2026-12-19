@@ -98,6 +98,19 @@ describe("Review new topics", () => {
     ).toBeInTheDocument();
   });
 
+  it("names the merge target on the mini-map and shows a card on hover", async () => {
+    setup();
+    const map = screen.getByRole("img", {
+      name: "Sits next to Billing · 1,180 sessions",
+    });
+    expect(map.querySelector("text")).toHaveTextContent("B");
+    fireEvent.mouseOver(screen.getByTestId("mini-map-island"));
+    const card = await screen.findByRole("tooltip");
+    expect(card).toHaveTextContent("Price match");
+    expect(card).toHaveTextContent("214 sessions · since");
+    expect(card).toHaveTextContent("“Can you match this price?”");
+  });
+
   it("merges into a topic picked from a list with the suggested one first", async () => {
     setup();
     fireEvent.click(screen.getByRole("button", { name: "Merge into" }));

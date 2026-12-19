@@ -47,10 +47,51 @@ const MAX_MAPS = 6;
 const CAUGHT_UP_HELP =
   "Topics looks for new groups every night. New ones wait here for you.";
 
-// The suggestion beside the topic it sits next to, on a flat map.
-function MiniMap({ projectId, reviewId }) {
+// About how wide a mini-map label is, for placing it beside its ring.
+const LABEL_CHAR_W = 6;
+
+// Where the merge target's name goes: beside its ring, on the side away
+// from the suggestion's ring (map.js renderMiniMap), flipped when it would
+// run off the map.
+function targetLabel(target, island, width) {
+  const span = target.name.length * LABEL_CHAR_W;
+  let right = !island || island.cx <= target.cx;
+  if (right && target.cx + target.r + 6 + span > width) right = false;
+  else if (!right && target.cx - target.r - 6 - span < 0) right = true;
+  return right
+    ? { x: target.cx + target.r + 6, anchor: "start" }
+    : { x: target.cx - target.r - 6, anchor: "end" };
+}
+
+// The suggestion's hover card: its name, its units since it was first
+// seen, and a quote.
+function IslandCard({ item, units }) {
+  const quote = item.quotes?.[0]?.quote;
+  const first = item.first_seen && shortDay(item.first_seen);
+  const count = `${formatCount(item.sessions)} ${units.many}`;
+  return (
+    <Stack gap={0.25}>
+      <Typography variant="s1" sx={{ fontWeight: 500 }}>
+        {item.name}
+      </Typography>
+      <Typography variant="s3">
+        {first ? `${count} · since ${first}` : count}
+      </Typography>
+      {quote && <Typography variant="s3">{`“${quote}”`}</Typography>}
+    </Stack>
+  );
+}
+IslandCard.propTypes = {
+  item: PropTypes.object.isRequired,
+  units: PropTypes.object.isRequired,
+};
+
+// The suggestion beside the topic it sits next to, on a flat map. The
+// target is named beside its ring; hovering (or focusing) the suggestion
+// shows its card.
+function MiniMap({ projectId, item, units }) {
   const theme = useTheme();
-  const mini = useReviewMiniMap(projectId, reviewId);
+  const mini = useReviewMiniMap(projectId, item.id);
   const data = mini.data;
   if (mini.isLoading) return <Skeleton variant="rounded" height={120} />;
   if (!data?.bounds || !(data.points ?? []).length) return null;
@@ -66,6 +107,20 @@ function MiniMap({ projectId, reviewId }) {
     island: theme.palette.primary.main,
     target: theme.palette.text.secondary,
   };
+  const ring = (r) => {
+    if (!r) return null;
+    return {
+      cx: sx(r.centroid[0]),
+      cy: sy(r.centroid[1]),
+      r: Math.max(8, r.radius * scale),
+    };
+  };
+  const island = ring(data.island);
+  const target = data.target && {
+    ...ring(data.target),
+    name: data.target.name ?? "",
+  };
+  const label = target?.name ? targetLabel(target, island, w) : null;
   return (
     <Box>
       <Box
@@ -84,24 +139,52 @@ function MiniMap({ projectId, reviewId }) {
             fill={fill[p.cls] ?? fill.bg}
           />
         ))}
-        {data.target && (
+        {target && (
           <circle
-            cx={sx(data.target.centroid[0])}
-            cy={sy(data.target.centroid[1])}
-            r={Math.max(8, data.target.radius * scale)}
+            cx={target.cx}
+            cy={target.cy}
+            r={target.r}
             fill="none"
             stroke={theme.palette.text.secondary}
           />
         )}
-        {data.island && (
+        {label && (
+          <text
+            x={label.x}
+            y={target.cy + 4}
+            textAnchor={label.anchor}
+            fontSize={11}
+            fontWeight={500}
+            fill={theme.palette.text.secondary}
+          >
+            {target.name}
+          </text>
+        )}
+        {island && (
           <circle
-            cx={sx(data.island.centroid[0])}
-            cy={sy(data.island.centroid[1])}
-            r={Math.max(8, data.island.radius * scale)}
+            cx={island.cx}
+            cy={island.cy}
+            r={island.r}
             fill="none"
             stroke={theme.palette.primary.main}
             strokeDasharray="4 3"
           />
+        )}
+        {island && (
+          <Tooltip
+            followCursor
+            title={<IslandCard item={item} units={units} />}
+          >
+            <circle
+              cx={island.cx}
+              cy={island.cy}
+              r={island.r + 4}
+              fill="transparent"
+              tabIndex={0}
+              aria-label={`${item.name}: ${formatCount(item.sessions)} ${units.many}`}
+              data-testid="mini-map-island"
+            />
+          </Tooltip>
         )}
       </Box>
       {data.caption && (
@@ -114,7 +197,8 @@ function MiniMap({ projectId, reviewId }) {
 }
 MiniMap.propTypes = {
   projectId: PropTypes.string.isRequired,
-  reviewId: PropTypes.string.isRequired,
+  item: PropTypes.object.isRequired,
+  units: PropTypes.object.isRequired,
 };
 
 // Merge into ▾: the suggested topic first, then every topic, searchable.
@@ -260,7 +344,7 @@ function Suggestion({
           label={`${units.many} a day: ${daily.join(", ")}`}
         />
       )}
-      {map && <MiniMap projectId={projectId} reviewId={item.id} />}
+      {map && <MiniMap projectId={projectId} item={item} units={units} />}
       {item.quotes?.slice(0, 1).map(({ quote }) => (
         <Typography
           key={quote}
