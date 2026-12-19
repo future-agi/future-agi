@@ -1786,7 +1786,7 @@ def test_ingest_artifact_late_media_runs_real_prefetch_and_apply_without_locked_
                 SimpleNamespace(objects=chat_msg_qs, no_workspace_objects=chat_msg_qs),
             ),
             patch(
-                "simulate.services.hosted_harness_ingestion._store_alk_chat_messages"
+                "simulate.services.alk_simulate_ingestion._store_alk_chat_messages"
             ),
             patch("simulate.services.hosted_harness_ingestion.store_transcript"),
             patch("simulate.services.hosted_harness_ingestion._assert_current_attempt"),
@@ -2084,7 +2084,7 @@ def test_same_digest_repair_redelivery_runs_real_prefetch_and_apply_without_lock
                 SimpleNamespace(objects=chat_msg_qs, no_workspace_objects=chat_msg_qs),
             ),
             patch(
-                "simulate.services.hosted_harness_ingestion._store_alk_chat_messages"
+                "simulate.services.alk_simulate_ingestion._store_alk_chat_messages"
             ),
             patch("simulate.services.hosted_harness_ingestion.store_transcript"),
             patch("simulate.services.hosted_harness_ingestion._assert_body_binding"),
