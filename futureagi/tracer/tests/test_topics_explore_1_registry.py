@@ -121,7 +121,7 @@ def test_the_scope_tag_follows_the_rows_lens_and_the_measure(
     fake_view(monkeypatch, "trends")
 
     short = run(observe_project, "moved", lens="short", measure="ended_badly")
-    assert short["scope_tag"] == "Where it falls short · Ended badly"
+    assert short["scope_tag"] == "Where AI falls short · Ended badly"
     # A view that ignores the measure names only the rows' grouping.
     trends = run(observe_project, "trends", lens="feel")
     assert trends["scope_tag"] == "What users want"

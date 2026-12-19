@@ -309,7 +309,7 @@ def test_the_short_lens_defaults_to_ended_badly(
     assert moved.calls[0]["measure_id"] == "ended_badly"
     assert moved.calls[0]["params"]["rows_lens"] == "short"
     scope_tag = response.json()["result"]["scope_tag"]
-    assert scope_tag == "Where it falls short · Ended badly"
+    assert scope_tag == "Where AI falls short · Ended badly"
 
 
 def test_the_config_unit_reaches_the_view(auth_client, observe_project, monkeypatch):

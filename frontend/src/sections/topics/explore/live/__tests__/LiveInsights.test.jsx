@@ -1101,7 +1101,7 @@ describe("Struggles with no error", () => {
               onLens={onLens}
               lensNames={{
                 want: "What users want",
-                short: "Where it falls short",
+                short: "Where AI falls short",
               }}
             />
           </MemoryRouter>

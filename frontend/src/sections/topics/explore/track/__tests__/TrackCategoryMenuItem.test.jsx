@@ -66,8 +66,8 @@ import {
 
 const BUILTINS = [
   { id: "want", name: "What users want", enabled: true },
-  { id: "short", name: "Where it falls short", enabled: true },
-  { id: "feel", name: "How it feels", enabled: true },
+  { id: "short", name: "Where AI falls short", enabled: true },
+  { id: "feel", name: "How users feel", enabled: true },
 ];
 const CONFIG = {
   status: "live",
@@ -212,7 +212,7 @@ describe("TrackCategoryMenuItem", () => {
     fireEvent.click(item());
     await waitFor(() => expect(enqueueSnackbar).toHaveBeenCalled());
     const [text, options] = lastToast();
-    expect(text).toBe("Already a topic in Where it falls short: Card declined");
+    expect(text).toBe("Already a topic in Where AI falls short: Card declined");
     expect(options.variant).toBe("info");
     // The live topic, not a report's sample.
     clickToastAction("Open topic");
@@ -352,7 +352,7 @@ describe("CategoryTracking", () => {
     const value = probe.mock.calls.at(-1)[0];
     expect(value).toMatchObject({
       lensId: "short",
-      lensName: "Where it falls short",
+      lensName: "Where AI falls short",
       unitOne: "session",
     });
     expect(value.byCategory.get("c1")).toEqual(state.tracked[0]);

@@ -129,7 +129,7 @@ FRIENDLY_SUFFIX = {
 
 WEAK_NOTE = "No group is clearly worse than the rest this week."
 NONE_TEXT = "No group clearly worse this week"
-SHORT_SCOPE = "Where it falls short · How often it happens"
+SHORT_SCOPE = "Where AI falls short · How often it happens"
 ANNOTATION = "annotation."
 EVAL = "eval:"
 

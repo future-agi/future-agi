@@ -127,11 +127,11 @@ def _lenses():
         {"id": "want", "name": "What users want", "builtin": True},
         {
             "id": "short",
-            "name": "Where it falls short",
+            "name": "Where AI falls short",
             "builtin": True,
             "enabled": False,
         },
-        {"id": "feel", "name": "How it feels", "builtin": True},
+        {"id": "feel", "name": "How users feel", "builtin": True},
     ]
 
 

@@ -65,8 +65,8 @@ const ICON_DONE = "solar:check-circle-linear";
 const MENU_WIDTH = 440;
 const BUILTIN_LENS_NAMES = {
   want: "What users want",
-  short: "Where it falls short",
-  feel: "How it feels",
+  short: "Where AI falls short",
+  feel: "How users feel",
 };
 const COMPACT = new Intl.NumberFormat("en-US", {
   notation: "compact",

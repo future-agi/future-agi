@@ -16,13 +16,13 @@ export const TOPIC_LENSES = [
   },
   {
     id: "short",
-    name: "Where it falls short",
+    name: "Where AI falls short",
     insightsLens: "failures",
     description: "Groups sessions by the way the AI fell short",
   },
   {
     id: "feel",
-    name: "How it feels",
+    name: "How users feel",
     insightsLens: "experience",
     description: "Groups sessions by how the user felt at the end",
   },

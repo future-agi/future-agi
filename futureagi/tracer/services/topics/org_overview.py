@@ -45,7 +45,7 @@ MEASURE_ID = "resolution_rate"
 MEASURE_LABEL = "Resolution rate"
 WANT = "want"
 SHORT = "short"
-LENS_NAMES = {WANT: "What users want", SHORT: "Where it falls short"}
+LENS_NAMES = {WANT: "What users want", SHORT: "Where AI falls short"}
 OUTCOME_BUCKETS = ("resolved", "partial", "escalated", "unresolved", "unclear")
 # Fact outcomes as the API's buckets (CONTRACT §2.2).
 BUCKET_OF = {

@@ -18,7 +18,7 @@ from tracer.services.topics.explore.silent import (
 
 pytestmark = [pytest.mark.unit]
 
-NAMES = {"want": "What users want", "short": "Where it falls short"}
+NAMES = {"want": "What users want", "short": "Where AI falls short"}
 END = datetime(2026, 12, 9, tzinfo=UTC)
 WINDOW = (END - timedelta(days=7), END)
 

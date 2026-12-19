@@ -88,7 +88,7 @@ test('INSIGHTSHUB-E2E-024: follow a topic to its saved report across all three I
       id: seed.runId, status: 'completed',
       result: { categories: result.categories.map(({ id, name }) => ({ id, name })) },
     });
-    await ui(page.getByRole('heading', { name: 'Where it falls short · 2 topics', exact: true })).toBeVisible();
+    await ui(page.getByRole('heading', { name: 'Where AI falls short · 2 topics', exact: true })).toBeVisible();
   }, { timeout: 2 * UI_READY });
 
   await test.step('Inspect Map without inferring points from the aggregate totals', async () => {
@@ -141,7 +141,7 @@ test('INSIGHTSHUB-E2E-024: follow a topic to its saved report across all three I
     await hubTab(page, 'Topics').click();
     await ui(page).toHaveURL(url => url.pathname === topicsPath(seed.projectId));
     await ui(picker).toHaveValue(seed.projectName);
-    await ui(page.getByRole('heading', { name: 'Where it falls short · 2 topics', exact: true })).toBeVisible();
+    await ui(page.getByRole('heading', { name: 'Where AI falls short · 2 topics', exact: true })).toBeVisible();
   }, { timeout: 2 * UI_READY });
 
   await test.step('The original project Insights URL opens the same run in the hub\'s Reports', async () => {

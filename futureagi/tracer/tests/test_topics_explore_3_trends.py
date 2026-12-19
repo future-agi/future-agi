@@ -157,7 +157,7 @@ def test_a_single_week_of_volume_moves_nothing():
         _topics("Cancel", "Promo"),
         DAYS,
         "short",
-        "Where it falls short",
+        "Where AI falls short",
     )
     assert out["state"] == "weak"
     assert [i["kind"] for i in out["items"]] == ["steady", "steady"]
@@ -168,7 +168,7 @@ def test_a_single_week_of_volume_moves_nothing():
 def test_rising_bad_only_on_falls_short():
     daily = {"t0": _daily(0, 100), "t1": _daily(1000, 1400)}
     short = shape_trends(
-        daily, _topics("A", "B"), DAYS, "short", "Where it falls short"
+        daily, _topics("A", "B"), DAYS, "short", "Where AI falls short"
     )
     assert [i["rising_bad"] for i in short["items"]] == [True, True]
     assert short["answer"]["tone"] == "bad"

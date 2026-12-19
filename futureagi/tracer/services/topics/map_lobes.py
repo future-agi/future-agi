@@ -61,8 +61,8 @@ EPS = 1e-9
 
 LENS_LABEL = {
     "want": "What users want",
-    "short": "Where it falls short",
-    "feel": "How it feels",
+    "short": "Where AI falls short",
+    "feel": "How users feel",
     "did": "What the AI did",
 }
 KEY_LABEL = {

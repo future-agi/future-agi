@@ -134,7 +134,7 @@ def test_lenses_say_whether_they_are_on(auth_client, observe_project, counts):
     shown = [(lens["id"], lens["enabled"], lens["map_only"]) for lens in lenses]
     assert shown == [("want", True, False), ("short", False, False)]
     assert lenses[1]["builtin"] is True
-    assert lenses[1]["name"] == "Where it falls short"
+    assert lenses[1]["name"] == "Where AI falls short"
     assert all(lens["sorting"] is None for lens in lenses)
 
 

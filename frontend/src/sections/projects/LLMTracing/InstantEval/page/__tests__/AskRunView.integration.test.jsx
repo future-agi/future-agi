@@ -61,7 +61,7 @@ vi.mock(
             unit_label: { one: "session", many: "sessions" },
             lenses: [
               { id: "want", name: "What users want", enabled: true },
-              { id: "short", name: "Where it falls short", enabled: true },
+              { id: "short", name: "Where AI falls short", enabled: true },
             ],
           }
         : undefined,
@@ -1050,7 +1050,7 @@ describe("Track as topic on a run in the hub", () => {
     });
     await expectTip(
       item,
-      "Adds the “No” sessions (the problem answer) as “No: Was the issue resolved” in Where it falls short.",
+      "Adds the “No” sessions (the problem answer) as “No: Was the issue resolved” in Where AI falls short.",
     );
     expect(topics.reads).toContain("project-1");
     await waitFor(() => expect(http.get).toHaveBeenCalled());
@@ -1077,7 +1077,7 @@ describe("Track as topic on a run in the hub", () => {
     });
     await expectTip(
       item,
-      "Adds the “No” sessions (the problem answer) as “Refund status: answered No” in Where it falls short.",
+      "Adds the “No” sessions (the problem answer) as “Refund status: answered No” in Where AI falls short.",
     );
     await waitFor(() => expect(http.get).toHaveBeenCalled());
   });
