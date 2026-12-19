@@ -395,6 +395,8 @@ describe("What moved", () => {
     setup("moved");
     const refund = screen.getByRole("button", { name: /^Refund status/ });
     expect(within(refund).getByText("Expected here")).toBeVisible();
+    // The whole step is faded (it lifts when hovered, as any step does).
+    expect(refund).toHaveStyle({ opacity: "0.45" });
   });
 });
 
@@ -931,6 +933,37 @@ describe("Struggles with no error", () => {
     expect(screen.queryByRole("menuitem", { name: "Left early" })).toBeNull();
     fireEvent.click(screen.getByRole("menuitem", { name: "Left mid-way" }));
     expect(lastParams("silent").signal).toBe("left_mid");
+  });
+
+  // The expected row was hatched but drawn at full strength, unlike Spend.
+  it("fades a topic where handing over is expected, as Spend does", () => {
+    reads.views.silent = envelope("silent", {
+      items: [
+        ...silentItems,
+        {
+          topic_id: "human",
+          name: "Talk to a human",
+          error_rate: 0,
+          signal_rate: 0.96,
+          silent: false,
+          expected: true,
+        },
+      ],
+      extra: { signal: "asked_human", avg_signal_rate: 0.12 },
+    });
+    setup("silent", { filters: [] });
+    const human = screen.getByRole("button", {
+      name: /^Talk to a human: 96% [^,]+, 0% with an error$/,
+    });
+    expect(within(human).getByText("Expected here")).toBeVisible();
+    const row = human.closest("[data-expected]");
+    expect(row).toHaveStyle({ opacity: "0.45" });
+    // Nothing to ask of it: a hand-off there is the right outcome.
+    expect(
+      screen.queryByRole("button", {
+        name: "Ask these sessions: Talk to a human",
+      }),
+    ).toBeNull();
   });
 
   it("heads the topics after the quiet ones with the server's label", () => {

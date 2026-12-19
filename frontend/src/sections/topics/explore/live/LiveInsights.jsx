@@ -185,6 +185,13 @@ const fadeOthers = {
     opacity: 0.45,
   },
 };
+// A topic where handing over is expected: faded, as the design fades it in
+// every Explore view, and lifted to full strength under the pointer or in
+// focus, as any hovered row is.
+const handoffFaded = {
+  opacity: 0.45,
+  "&:hover, &:focus-within": { opacity: 1 },
+};
 
 /**
  * A row's tooltip: what it holds, line by line, and last where a click goes
@@ -399,7 +406,6 @@ function WaterfallColumn({
           height: CHART_HEIGHT,
           borderBottom: "1px solid",
           borderColor: "divider",
-          opacity: expected ? 0.5 : 1,
         }}
       >
         <Box
@@ -493,7 +499,8 @@ function WaterfallColumn({
       )}
     </>
   );
-  // The steps share the card's whole width, as the design's bridge does.
+  // The steps share the card's whole width, as the design's bridge does. A
+  // step handed to a person by design is faded, and lifts when hovered.
   const sx = {
     flex: "1 1 0",
     minWidth: 72,
@@ -503,6 +510,7 @@ function WaterfallColumn({
     justifyContent: "flex-start",
     p: 0.5,
     borderRadius: "6px",
+    ...(expected && handoffFaded),
   };
   const label = `${column.name}: ${text}${tone ? `, ${tone}` : ""}`;
   if (!onClick)
@@ -2172,7 +2180,7 @@ function SpendView({ data, items, open }) {
                   ...rowStyle(SPEND_COLUMNS),
                   // Handing over is expected here: faded, as the design
                   // fades it in every Explore view.
-                  ...(item.handoff_expected && { opacity: 0.45 }),
+                  ...(item.handoff_expected && handoffFaded),
                 }}
               >
                 <Stack
@@ -2496,9 +2504,10 @@ function SilentView({
                       height: 10,
                       width: at(item.signal_rate, 90),
                       borderRadius: "0 2px 2px 0",
-                      // Expected here: hatched and faded, never a problem.
+                      // Expected here: hatched (its row is faded), never a
+                      // problem.
                       ...(item.expected
-                        ? { backgroundImage: hatch, opacity: 0.45 }
+                        ? { backgroundImage: hatch }
                         : { bgcolor: "status.info.solid" }),
                     }}
                   />
@@ -2524,7 +2533,15 @@ function SilentView({
           );
           return (
             <React.Fragment key={item.topic_id}>
-              <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+              <Box
+                data-expected={item.expected ? "true" : undefined}
+                sx={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 1,
+                  ...(item.expected && handoffFaded),
+                }}
+              >
                 {row}
                 {ask && (
                   <Box sx={actionColumn}>

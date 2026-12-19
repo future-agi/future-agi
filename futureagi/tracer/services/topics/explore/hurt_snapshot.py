@@ -41,7 +41,8 @@ from tracer.services.topics.explore import MAP_ONLY_LENS, rows_lens
 
 logger = structlog.get_logger(__name__)
 
-PREFIX = "topics-explore-hurt-snapshot:v1"
+# v2: rows are top-level topics only (a sub-topic counts under its topic).
+PREFIX = "topics-explore-hurt-snapshot:v2"
 # The spans worked out ahead: the landing's default period.
 SPANS_DAYS = (7,)
 # A copy serves a request whose window ends within 15 minutes of its own.

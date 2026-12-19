@@ -756,13 +756,18 @@ def _unit(config) -> str:
 
 
 def load_topics(project, row_lens: str, topic_id: str | None) -> dict:
-    """{topic id: name} of the active topics of the lens, without expected
-    hand-offs (explore.js:1064)."""
+    """{topic id: name} of the lens's active top-level topics, the rows its
+    list shows, without expected hand-offs (explore.js:1064). A sub-topic's
+    units count under its topic, as in Split view, so a sub-topic (one of a
+    hand-off topic's included) never ranks as a topic of its own. A topic
+    page's read keeps the one topic it asks for."""
     qs = Topic.objects.filter(
         project=project, lens=row_lens, status="active", expected_handoff=False
     )
     if topic_id:
         qs = qs.filter(id=topic_id)
+    else:
+        qs = qs.filter(parent__isnull=True)
     return {str(t["id"]): t["name"] for t in qs.values("id", "name")}
 
 
