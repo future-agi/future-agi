@@ -1069,8 +1069,8 @@ def _restore_missing_keys(client, org, gateway_key_ids):
         gateway_loadable_keys(org).exclude(gateway_key_id__in=gateway_key_ids)
     )
     server_meta = server_metadata_for_keys(missing_keys)
-    payload = [
-        gateway_key_payload(key, server_metadata=server_meta.get(key.pk))
+    payload_by_pk = [
+        (key.pk, gateway_key_payload(key, server_metadata=server_meta.get(key.pk)))
         for key in missing_keys
     ]
     unrecoverable = (
@@ -1086,6 +1086,17 @@ def _restore_missing_keys(client, org, gateway_key_ids):
             count=unrecoverable,
             hint="no key hash is stored for these keys; revoke them and create new ones",
         )
+    if not payload_by_pk:
+        return 0
+
+    # Re-check live IDs immediately before import_keys so a key deleted or
+    # revoked while building payloads is never restored onto the gateway.
+    still_live_pks = set(
+        gateway_loadable_keys(org)
+        .filter(pk__in=[pk for pk, _ in payload_by_pk])
+        .values_list("pk", flat=True)
+    )
+    payload = [item for pk, item in payload_by_pk if pk in still_live_pks]
     if not payload:
         return 0
 

@@ -1102,13 +1102,43 @@ class _RecalculateLeftNoResult(Exception):
     ``HANDED_TO_TASK`` (the task's engine took the recompute over).
     """
 
-    def __init__(self, outcome: str = RESTORED):
+    def __init__(self, outcome: str = RESTORED, *, detail: str | None = None):
         super().__init__()
         self.outcome = outcome
+        self._detail = detail
 
     @property
     def message(self) -> str:
+        if self._detail:
+            return self._detail
         return _LEFT_NO_RESULT_MESSAGES[self.outcome]
+
+
+def _usage_limit_refusal_message(entry) -> str | None:
+    """Extract billing's refusal message when a recalculate entry was usage-skipped."""
+    from tracer.services.eval_tasks.run_entry import USAGE_LIMIT_SKIP
+
+    raw = getattr(entry, "skipped_reason", None)
+    if not raw and getattr(entry, "pk", None) is not None:
+        raw = (
+            EvalLogger.objects.filter(pk=entry.pk)
+            .values_list("skipped_reason", flat=True)
+            .first()
+        )
+    if not isinstance(raw, str):
+        return None
+    prefix = f"{USAGE_LIMIT_SKIP}:"
+    if not raw.startswith(prefix):
+        return None
+    remainder = raw[len(prefix) :].strip()
+    if not remainder:
+        return None
+    if ": " in remainder:
+        _, reason = remainder.split(": ", 1)
+        reason = reason.strip()
+        if reason:
+            return reason
+    return remainder
 
 
 _LEFT_NO_RESULT_MESSAGES = {
@@ -1176,6 +1206,11 @@ def _recompute_task_result(previous, entry, feedback_id, *, accepted=None):
             eval_task_id=str(previous.eval_task_id),
             status=str(status),
         )
+        usage_detail = (
+            _usage_limit_refusal_message(entry)
+            if status == EvalEntryStatus.SKIPPED
+            else None
+        )
         outcome = abandon_recalculation(
             entry,
             previous,
@@ -1186,7 +1221,7 @@ def _recompute_task_result(previous, entry, feedback_id, *, accepted=None):
             if status in (EvalEntryStatus.ERRORED, EvalEntryStatus.SKIPPED)
             else (EvalEntryStatus.RUNNING if status == "deleted" else None),
         )
-        raise _RecalculateLeftNoResult(outcome)
+        raise _RecalculateLeftNoResult(outcome, detail=usage_detail)
     keep_replacement(entry, previous)
     return True
 
@@ -2148,10 +2183,11 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     project__organization=_get_request_organization(request),
                 )
             except ObservationSpan.DoesNotExist:
-                logger.exception(
-                    f"Observation span with id {observation_span_id} does not exist for this organization."
+                logger.warning(
+                    "observation_span_loading_not_found",
+                    observation_span_id=str(observation_span_id),
                 )
-                return self._gm.bad_request(
+                return self._gm.not_found(
                     get_error_message("OBSERVATION_SPAN_NOT_FOUND")
                 )
 

@@ -903,7 +903,7 @@ def remove_from_kb(deleted_files, kb_file_id, org_id):
                 errors = [item.get("error") for item in result if item.get("error")]
                 kb_file.last_error = errors[-1] if errors else kb_file.last_error
 
-            kb_file.save()
+            kb_file.save(update_fields=["status", "last_error"])
 
         return result
 
@@ -914,7 +914,7 @@ def remove_from_kb(deleted_files, kb_file_id, org_id):
             kb_file = KnowledgeBaseFile.all_objects.get(id=kb_file_id)
             kb_file.status = StatusType.FAILED.value
             kb_file.last_error = str(e)
-            kb_file.save()
+            kb_file.save(update_fields=["status", "last_error"])
         except Exception as inner_e:
             logger.error(f"Error updating KB status: {inner_e}")
 
@@ -938,7 +938,7 @@ def ingest_files_to_s3(files, kb_id, org):
         latest_error = None
         kb_file = KnowledgeBaseFile.objects.get(id=kb_id)
         kb_file.status = StatusType.PROCESSING.value
-        kb_file.save()
+        kb_file.save(update_fields=["status"])
 
         with ThreadPoolExecutor(max_workers=5) as executor:
             for file_data, file_path in files.items():
@@ -1011,7 +1011,7 @@ def ingest_files_to_s3(files, kb_id, org):
         else:
             kb_file.status = StatusType.COMPLETED.value
 
-        kb_file.save()
+        kb_file.save(update_fields=["status", "last_error"])
 
         return docs
 
@@ -1022,7 +1022,7 @@ def ingest_files_to_s3(files, kb_id, org):
             kb_file = KnowledgeBaseFile.objects.get(id=kb_id)
             kb_file.status = StatusType.FAILED.value
             kb_file.last_error = str(e)
-            kb_file.save()
+            kb_file.save(update_fields=["status", "last_error"])
         except Exception as inner_e:
             logger.error(f"Error updating KB status: {inner_e}")
 
@@ -1051,7 +1051,7 @@ def ingest_dataset_rows_to_kb(dataset_id, column_ids, kb_id, org):
     try:
         kb_file = KnowledgeBaseFile.objects.get(id=kb_id)
         kb_file.status = StatusType.PROCESSING.value
-        kb_file.save()
+        kb_file.save(update_fields=["status"])
 
         row_ids = list(
             Row.objects.filter(dataset_id=dataset_id, deleted=False)
@@ -1141,7 +1141,7 @@ def ingest_dataset_rows_to_kb(dataset_id, column_ids, kb_id, org):
             kb_file.last_error = "No content found in the selected columns to index."
         else:
             kb_file.status = StatusType.COMPLETED.value
-        kb_file.save()
+        kb_file.save(update_fields=["status", "last_error"])
 
         return {"indexed": indexed_count, "errors": error_count}
 
@@ -1153,7 +1153,7 @@ def ingest_dataset_rows_to_kb(dataset_id, column_ids, kb_id, org):
             kb_file = KnowledgeBaseFile.objects.get(id=kb_id)
             kb_file.status = StatusType.FAILED.value
             kb_file.last_error = str(e)
-            kb_file.save()
+            kb_file.save(update_fields=["status", "last_error"])
         except Exception:
             # Activity boundary: the failure is already logged above; a status
             # write that also fails is logged and the activity still returns.
@@ -1176,7 +1176,7 @@ def remove_kb_files(files, org, kb_id):
                     id=kb_id, organization_id=org
                 )
                 kb_file.status = StatusType.PROCESSING.value
-                kb_file.save()
+                kb_file.save(update_fields=["status"])
                 kb_files_to_update.append(kb_file)
 
                 result = remove_from_kb(
@@ -1187,7 +1187,7 @@ def remove_kb_files(files, org, kb_id):
                 for kb_file in kb_files_to_update:
                     kb_file.status = StatusType.FAILED.value
                     kb_file.last_error = str(e)
-                    kb_file.save()
+                    kb_file.save(update_fields=["status", "last_error"])
 
                 Files.objects.filter(id__in=files).update(
                     status=StatusType.FAILED.value

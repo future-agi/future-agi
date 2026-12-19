@@ -215,7 +215,7 @@ class TestObservationSpanWorkspaceScopeAPI:
             {"observation_span_id": other_span.id},
         )
 
-        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.status_code == status.HTTP_404_NOT_FOUND
 
     def test_eval_detail_rejects_same_org_other_workspace_config_before_ch(
         self,
