@@ -215,6 +215,7 @@ export const ACTIVE_RUN_POLL_MIN_MS = 2000;
 export const ACTIVE_RUN_POLL_MAX_MS = 10000;
 export const ACTIVE_INDEX_POLL_MS = 10000;
 export const RUN_INDEX_FULL_RESYNC_POLLS = 10;
+export const RUN_INDEX_MAX_TARGETED_IDS = 100;
 
 export function nextActivePollInterval(unchangedPolls) {
   const step = Math.max(0, Number(unchangedPolls) || 0);
@@ -225,11 +226,7 @@ export function nextActivePollInterval(unchangedPolls) {
 // mapped through executionToRun so filter facets read the table's own labels.
 // When a previous index already exists, poll only page 1 plus any older active
 // run ids so polling cost stays flat as an environment accumulates runs.
-export async function listRunFilterIndex(
-  runTestId,
-  previous = null,
-  { forceFull = false } = {},
-) {
+export async function listRunFilterIndex(runTestId, previous = null) {
   const prevRuns = Array.isArray(previous?.runs) ? previous.runs : null;
   const prevCount = typeof previous?.count === "number" ? previous.count : null;
   const prevIncrementalPolls =
@@ -253,7 +250,6 @@ export async function listRunFilterIndex(
   }
 
   const canIncrementalMerge =
-    !forceFull &&
     prevIncrementalPolls < RUN_INDEX_FULL_RESYNC_POLLS &&
     prevRuns !== null &&
     prevRuns.length > 0 &&
@@ -273,33 +269,41 @@ export async function listRunFilterIndex(
       .map((run) => run.executionId)
       .filter(Boolean);
 
-    if (olderActiveIds.length > 0) {
+    let targetedRefreshOk = olderActiveIds.length <= RUN_INDEX_MAX_TARGETED_IDS;
+    if (targetedRefreshOk && olderActiveIds.length > 0) {
       // Omit summary=true so the backend honors the targeted ids filter.
-      const activePayload = await listRunTestExecutions(runTestId, {
-        page: 1,
-        limit: olderActiveIds.length,
-        ids: olderActiveIds,
-      });
-      for (const raw of activePayload?.results ?? []) {
-        const mapped = executionToRun(raw);
-        updatedById.set(mapped.id, mapped);
+      // Fall through to a full multi-page refresh if targeted fetch fails.
+      try {
+        const activePayload = await listRunTestExecutions(runTestId, {
+          page: 1,
+          limit: olderActiveIds.length,
+          ids: olderActiveIds,
+        });
+        for (const raw of activePayload?.results ?? []) {
+          const mapped = executionToRun(raw);
+          updatedById.set(mapped.id, mapped);
+        }
+      } catch {
+        targetedRefreshOk = false;
       }
     }
 
-    const merged = [
-      ...firstRuns,
-      ...prevRuns
-        .filter((run) => !firstIds.has(run.id))
-        .map((run) => updatedById.get(run.id) ?? run),
-    ];
-    // If deletions + insertions caused merged length to diverge from count,
-    // fall through to a full multi-page refresh instead of returning ghost runs.
-    if (merged.length === count) {
-      return {
-        runs: merged,
-        count,
-        incrementalPolls: prevIncrementalPolls + 1,
-      };
+    if (targetedRefreshOk) {
+      const merged = [
+        ...firstRuns,
+        ...prevRuns
+          .filter((run) => !firstIds.has(run.id))
+          .map((run) => updatedById.get(run.id) ?? run),
+      ];
+      // If deletions + insertions caused merged length to diverge from count,
+      // fall through to a full multi-page refresh instead of returning ghost runs.
+      if (merged.length === count) {
+        return {
+          runs: merged,
+          count,
+          incrementalPolls: prevIncrementalPolls + 1,
+        };
+      }
     }
   }
 

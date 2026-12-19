@@ -6,12 +6,15 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import axios from "src/utils/axios";
 import {
+  ACTIVE_INDEX_POLL_MS,
   ACTIVE_RUN_POLL_MAX_MS,
   ACTIVE_RUN_POLL_MIN_MS,
   RUN_INDEX_FULL_RESYNC_POLLS,
+  RUN_INDEX_MAX_TARGETED_IDS,
   listRunFilterIndex,
   nextActivePollInterval,
   useEnvironmentRuns,
+  useRunFilterIndex,
 } from "../runs";
 
 vi.mock("src/utils/axios", async (importOriginal) => {
@@ -224,6 +227,145 @@ describe("runs filter index incremental polling and backoff", () => {
     const refreshed = await listRunFilterIndex("rt-1", previous);
     expect(axios.get).toHaveBeenCalledTimes(2);
     expect(refreshed.incrementalPolls).toBe(0);
+  });
+
+  it("falls back to full multi-page refresh when older active ids exceed 100 or targeted fetch errors", async () => {
+    const manyOlderActive = Array.from(
+      { length: RUN_INDEX_MAX_TARGETED_IDS + 1 },
+      (_, i) => ({
+        id: `r-old-${i}`,
+        executionId: `r-old-${i}`,
+        executionStatus: "running",
+      }),
+    );
+    const previousOverCap = {
+      count: manyOlderActive.length + 1,
+      incrementalPolls: 0,
+      runs: [
+        { id: "r-new", executionId: "r-new", executionStatus: "completed" },
+        ...manyOlderActive,
+      ],
+    };
+
+    axios.get
+      .mockResolvedValueOnce({
+        data: {
+          count: 2,
+          total_pages: 2,
+          results: [rawRun("r-new", "COMPLETED")],
+        },
+      })
+      .mockResolvedValueOnce({
+        data: {
+          count: 2,
+          total_pages: 2,
+          results: [rawRun("r-old-0", "COMPLETED")],
+        },
+      });
+
+    const overCapResult = await listRunFilterIndex("rt-1", previousOverCap);
+    // Page 1 + page 2 full refresh; never sends a targeted ids query over 100.
+    expect(axios.get).toHaveBeenCalledTimes(2);
+    expect(axios.get.mock.calls[1][1].params.ids).toBeUndefined();
+    expect(axios.get.mock.calls[1][1].params.page).toBe(2);
+    expect(overCapResult.incrementalPolls).toBe(0);
+
+    // Targeted fetch error (e.g. 400) also falls through cleanly to full refresh.
+    axios.get.mockClear();
+    const previousOneOlder = {
+      count: 2,
+      incrementalPolls: 0,
+      runs: [
+        { id: "r-1", executionId: "r-1", executionStatus: "completed" },
+        { id: "r-old", executionId: "r-old", executionStatus: "running" },
+      ],
+    };
+    axios.get
+      .mockResolvedValueOnce({
+        data: {
+          count: 2,
+          total_pages: 2,
+          results: [rawRun("r-1", "COMPLETED")],
+        },
+      })
+      .mockRejectedValueOnce(new Error("Request failed with status code 400"))
+      .mockResolvedValueOnce({
+        data: {
+          count: 2,
+          total_pages: 2,
+          results: [rawRun("r-old", "COMPLETED")],
+        },
+      });
+
+    const recovered = await listRunFilterIndex("rt-1", previousOneOlder);
+    expect(axios.get).toHaveBeenCalledTimes(3);
+    expect(axios.get.mock.calls[2][1].params.page).toBe(2);
+    expect(recovered.runs.find((r) => r.id === "r-old").executionStatus).toBe(
+      "completed",
+    );
+    expect(recovered.incrementalPolls).toBe(0);
+  });
+
+  it("passes cached index in useRunFilterIndex so the second poll makes only one page-1 GET", async () => {
+    vi.useFakeTimers();
+    const env = { id: "env-1", platform: { runTestId: "rt-hook" } };
+
+    // Initial load: 3 pages (page 1 has an active run so polling stays enabled).
+    axios.get
+      .mockResolvedValueOnce({
+        data: {
+          count: 3,
+          total_pages: 3,
+          results: [rawRun("r-1", "RUNNING")],
+        },
+      })
+      .mockResolvedValueOnce({
+        data: { count: 3, total_pages: 3, results: [rawRun("r-2")] },
+      })
+      .mockResolvedValueOnce({
+        data: { count: 3, total_pages: 3, results: [rawRun("r-3")] },
+      })
+      // Second poll: page 1 only (r-1 settles to COMPLETED).
+      .mockResolvedValueOnce({
+        data: {
+          count: 3,
+          total_pages: 3,
+          results: [rawRun("r-1", "COMPLETED")],
+        },
+      });
+
+    const { result, unmount } = renderHook(() => useRunFilterIndex(env, null), {
+      wrapper: createWrapper(),
+    });
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(axios.get).toHaveBeenCalledTimes(3);
+    expect(result.current.runs.map((r) => r.id)).toEqual(["r-1", "r-2", "r-3"]);
+
+    axios.get.mockClear();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(ACTIVE_INDEX_POLL_MS);
+      for (let i = 0; i < 10; i += 1) {
+        // eslint-disable-next-line no-await-in-loop
+        await Promise.resolve();
+      }
+    });
+
+    // Cached index was passed -> only 1 page-1 GET, never refetches pages 2 & 3.
+    expect(axios.get).toHaveBeenCalledTimes(1);
+    expect(axios.get.mock.calls[0][1].params.page).toBe(1);
+
+    // Once r-1 settles to COMPLETED, polling stops on further timer advances.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(ACTIVE_INDEX_POLL_MS * 2);
+    });
+    expect(axios.get).toHaveBeenCalledTimes(1);
+    expect(result.current.runs.map((r) => r.id)).toEqual(["r-1", "r-2", "r-3"]);
+
+    unmount();
   });
 
   it("backs off unchanged active-run polls in useEnvironmentRuns and resets when real progress fields advance", async () => {
