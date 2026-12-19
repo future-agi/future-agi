@@ -8,6 +8,7 @@ import TableRow from "@mui/material/TableRow";
 import Typography from "@mui/material/Typography";
 import { Link as RouterLink } from "react-router-dom";
 
+import { OMEGA_STATE, OmegaError } from "src/sections/omega/shared";
 import {
   DEPLOYMENTS_OFF_TEXT,
   deploymentsOffHint,
@@ -15,6 +16,13 @@ import {
 } from "../../deployments/lib/engineHint";
 import { LOCAL_PROBLEM, LocalRegistryError } from "../api/localRegistry";
 import { studioConnectPath } from "../lib/links";
+
+export const HOSTING_SETUP_DOCS = "https://docs.futureagi.com/docs/self-hosting";
+
+// The code sessionAssertion.js mintFailure gives an exchange answer other
+// than 401/403/429. Only its 503 (delegation off or not configured) reads as
+// hosting not enabled; a 5xx or no answer at all is a load failure.
+const DISABLED_HOSTING_CODES = new Set(["session_exchange_unavailable"]);
 
 /** This page's exact origin, the one Studio has to be started to trust. */
 export const hostOrigin = () => window.location.origin;
@@ -37,13 +45,42 @@ export const originRefusedSentence = (origin = hostOrigin()) =>
  */
 export function hostedStatus(query, { canManage = false } = {}) {
   if (!query.isError) return null;
-  if (isDeploymentsOff(query.error))
+  const error = query.error;
+  if (isDeploymentsOff(error))
     return {
       source: "hosted",
       text: DEPLOYMENTS_OFF_TEXT,
-      hint: deploymentsOffHint(query.error, { canManage }),
+      hint: deploymentsOffHint(error, { canManage }),
       retry: true,
     };
+  if (error instanceof OmegaError) {
+    if (
+      error.state === OMEGA_STATE.NOT_FOUND ||
+      (error.state === OMEGA_STATE.UNAVAILABLE &&
+        error.status === 503 &&
+        DISABLED_HOSTING_CODES.has(error.code))
+    ) {
+      return {
+        source: "hosted",
+        text: "Hosted agents are not enabled on this deployment. Ask your deployment admin to enable hosted deployments, or connect a local Omega server.",
+        retry: true,
+        setupDocs: true,
+        studio: true,
+      };
+    }
+    // A refusal carries Future AGI's own sentence for why (a sign-in not
+    // confirmed, a role or workspace that changed, access the role lacks), so
+    // that is what the row says; Retry stays, since a reload or a fresh
+    // sign-in can clear most of them.
+    if (error.state === OMEGA_STATE.REFUSED) {
+      return {
+        source: "hosted",
+        text: error.message,
+        retry: true,
+        studio: true,
+      };
+    }
+  }
   return {
     source: "hosted",
     text: "Hosted agents couldn't load.",
@@ -118,6 +155,18 @@ function StatusBody({ status, onRetry }) {
         >
           Retry
         </Button>
+      )}
+      {status.setupDocs && (
+        <Link
+          href={HOSTING_SETUP_DOCS}
+          target="_blank"
+          rel="noopener noreferrer"
+          underline="hover"
+          typography="s1"
+          fontWeight="fontWeightMedium"
+        >
+          Setup guide
+        </Link>
       )}
       {status.studio && (
         <Link

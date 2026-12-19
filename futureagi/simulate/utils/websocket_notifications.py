@@ -18,6 +18,8 @@ logger = structlog.get_logger(__name__)
 _redis_client = None
 _redis_lock = threading.Lock()
 _EPOCH_QUEUE_DEBOUNCE_SECONDS = 3
+_REDIS_CONNECT_TIMEOUT_SECONDS = 1.0
+_REDIS_SOCKET_TIMEOUT_SECONDS = 1.0
 
 
 def _get_redis():
@@ -27,9 +29,9 @@ def _get_redis():
             if _redis_client is None:
                 _redis_client = redis.from_url(
                     settings.REDIS_URL,
-                    socket_connect_timeout=5,
-                    socket_timeout=5,
-                    retry_on_timeout=True,
+                    socket_connect_timeout=_REDIS_CONNECT_TIMEOUT_SECONDS,
+                    socket_timeout=_REDIS_SOCKET_TIMEOUT_SECONDS,
+                    retry_on_timeout=False,
                 )
     return _redis_client
 

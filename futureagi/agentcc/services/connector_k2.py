@@ -14,11 +14,11 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from urllib.parse import quote, urlsplit
 
-import structlog
+import structlog  # noqa: E402
 from django.conf import settings
 
 from agentcc.services import connector_catalog_oauth as catalog
-from agentcc.services import connector_oauth_clients as clients
+from agentcc.services import connector_oauth_clients as clients  # noqa: E402
 from agentcc.services import mcp_safe_fetch
 
 logger = structlog.get_logger(__name__)
@@ -252,3 +252,258 @@ def required_message(app_id: str, group: str) -> str:
         f"{name} requires an OAuth client for group '{group}'. "
         "Register your organization's OAuth client under Connectors -> OAuth Clients."
     )
+
+
+import structlog  # noqa: E402
+
+from agentcc.serializers.org_config import has_catalog_ref_key  # noqa: E402
+from agentcc.services import connector_catalog  # noqa: E402
+from agentcc.services import mcp_connect_clients as connect_clients  # noqa: E402
+from agentcc.services import microsoft_connect_gate as microsoft  # noqa: E402
+
+logger = structlog.get_logger(__name__)
+
+PILOT_GROUPS = {
+    "google_drive": "google",
+    "gmail": "google",
+    "google_calendar": "google",
+    "google_docs": "google",
+    "google_sheets": "google",
+    "microsoft_teams": "microsoft",
+    "microsoft_outlook": "microsoft",
+    "microsoft_onedrive": "microsoft",
+    "microsoft_sharepoint": "microsoft",
+}
+VENDOR_NAMES = {"google": "Google", "microsoft": "Microsoft"}
+PROVIDER_ID = "futureagi-rest"
+PER_USER = "per_user"
+ORG_CLIENT_REQUIRED = clients.OrgClientRequired.code
+GATEWAY_CLIENT_SOURCE = "org"
+_CLIENT_SOURCES = frozenset({"org", "platform"})
+_GATEWAY_OPERATIONS = frozenset({"connect", "list_tools", "invoke"})
+COMING_SOON = microsoft.CODE
+COMING_SOON_MESSAGE = "Connections to this app are not available in this release."
+SIGN_IN_NOT_SERVED = "sign_in_not_served"
+REGISTERED = "registered"
+PLATFORM_CLIENT = "platform"
+UNREADABLE = "unreadable"
+MISSING = "missing"
+
+
+def pilot_provider(entry) -> bool:
+    """Whether a server was added from FutureAGI's own provider of a pilot app,
+    whatever the runtime's state."""
+    if not isinstance(entry, Mapping):
+        return False
+    record = connector_catalog.provider_record(entry)
+    return (
+        isinstance(record, Mapping)
+        and record.get("id") == PROVIDER_ID
+        and record.get("app") in PILOT_GROUPS
+    )
+
+
+# The pilot apps that may be served with FutureAGI's platform client.
+PLATFORM_CLIENT_APPS = frozenset(
+    app for app, group in PILOT_GROUPS.items() if group == "google"
+)
+
+
+def _client_sources(record):
+    """Only explicitly declared, recognized sources; malformed means none."""
+    if not isinstance(record, Mapping):
+        return ()
+    auth = record.get("auth")
+    oauth2 = auth.get("oauth2") if isinstance(auth, Mapping) else None
+    sources = oauth2.get("clientSources") if isinstance(oauth2, Mapping) else None
+    if not isinstance(sources, list) or not all(
+        isinstance(s, str) and s in _CLIENT_SOURCES for s in sources
+    ):
+        return ()
+    return sources
+
+
+def admits_platform(entry) -> bool:
+    """Whether a pilot server's provider record admits FutureAGI's platform
+    client: only a Google pilot record that declares the platform source does.
+    Microsoft's pilots stay on the organization's own client, whatever their
+    record declares."""
+    if not pilot_provider(entry):
+        return False
+    record = connector_catalog.provider_record(entry)
+    return record.get("app") in PLATFORM_CLIENT_APPS and (  # type: ignore[union-attr,operator]
+        connect_clients.PLATFORM in _client_sources(record)
+    )
+
+
+def gateway_admits(record) -> bool:
+    """Whether the gateway admits calls for a pilot provider ``record``:
+    ``auth.oauth2.clientSources`` names org, platform or both, and
+    ``x-gateway.connectionEnablement`` is schema version 1, enabled, for
+    exactly connect, list_tools and invoke. Anything less is False."""
+    if not _client_sources(record):
+        return False
+    gateway = record.get("x-gateway")
+    enablement = (
+        gateway.get("connectionEnablement") if isinstance(gateway, Mapping) else None
+    )
+    if not isinstance(enablement, Mapping):
+        return False
+    version = enablement.get("schemaVersion")
+    operations = enablement.get("operations")
+    return (
+        type(version) is int
+        and version == 1
+        and enablement.get("enabled") is True
+        and isinstance(operations, list)
+        and len(operations) == len(_GATEWAY_OPERATIONS)
+        and all(isinstance(op, str) for op in operations)
+        and set(operations) == _GATEWAY_OPERATIONS
+    )
+
+
+def gateway_serves(entry) -> bool:
+    """Whether the gateway admits calls for the provider a server names."""
+    if not isinstance(entry, Mapping):
+        return False
+    return gateway_admits(connector_catalog.provider_record(entry))
+
+
+def held_back(entry) -> bool:
+    """Only a pilot connector the gateway serves, or vendor MCP OAuth (discovered,
+    or with the organization's own OAuth app), may sign in."""
+    from agentcc.services.connector_mcp_oauth_app import is_catalog_oauth
+
+    return (
+        isinstance(entry, Mapping)
+        and has_catalog_ref_key(entry)
+        and (pilot(entry) is None or not gateway_serves(entry))
+        and not is_catalog_oauth(entry)
+    )
+
+
+def coming_soon(entry) -> bool:
+    """A pilot server the gateway cannot serve yet (``COMING_SOON``): it reads
+    Not available in this release, nobody signs in to it, and no token is
+    served for it."""
+    return (
+        isinstance(entry, Mapping)
+        and has_catalog_ref_key(entry)
+        and pilot(entry) is not None
+        and not gateway_serves(entry)
+    )
+
+
+# --- Registration ----------------------------------------------------------------
+
+
+def registration(org, server_id: str, entry) -> tuple[str, str | None]:
+    """Current registration state and client id (or None), never a secret."""
+    microsoft.require_microsoft_connect_enabled(entry, server_id=server_id)
+    try:
+        platform = admits_platform(entry)
+        ref = connect_clients.resolve(org, server_id, entry, platform=platform)
+    except clients.OrgClientUnreadable:
+        return UNREADABLE, None
+    except clients.ConnectorOAuthClientError as refused:
+        logger.warning("connector_k2_client_unresolved", code=refused.code)
+        return MISSING, None
+    if ref is not None:
+        if ref.source == connect_clients.ORG:
+            return REGISTERED, ref.client_id
+        if platform and ref.source == connect_clients.PLATFORM:
+            return PLATFORM_CLIENT, ref.client_id
+    return MISSING, None
+
+
+def platform_client_id(org, server_id: str, entry) -> str | None:
+    """For a vendor MCP server that signs in only with an org-app and whose
+    org has none of its own: the id of the installed Future AGI platform
+    client it would sign in with, else None. Reads no secret into a result."""
+    from agentcc.services import connector_org_app_oauth
+
+    if pilot(entry) is not None or connector_org_app_oauth.declared(entry) is None:
+        return None
+    try:
+        ref = connect_clients.resolve(org, server_id, entry)
+    except clients.ConnectorOAuthClientError:
+        return None
+    if ref is None or ref.source != connect_clients.PLATFORM:
+        return None
+    return ref.client_id
+
+
+def issued_by_registration(org, server_id: str, entry, client_id: str) -> bool:
+    """For a pilot server, or a vendor MCP server that signs in only with the
+    organization's own OAuth app (``connector_org_app_oauth``), whether the
+    current registration is the client that issued a token with
+    ``client_id``; True for any other server."""
+    from agentcc.services import connector_org_app_oauth
+
+    if pilot(entry) is None and connector_org_app_oauth.declared(entry) is None:
+        return True
+    state, current = registration(org, server_id, entry)
+    if state in (REGISTERED, PLATFORM_CLIENT):
+        return bool(client_id) and current == client_id
+    if state != MISSING or pilot(entry) is not None or not client_id:
+        return False
+    # An org with no app of its own of an org-app server: a token from the
+    # platform client stays good while that client is still the one installed.
+    return platform_client_id(org, server_id, entry) == client_id
+
+
+# --- The sign-in -------------------------------------------------------------------
+
+
+def sign_in(org, server_id: str, entry):
+    """``(Discovery, Client)`` for a pilot server's connect start, or None for
+    any other server. Raises ``ConnectRefused`` when the gateway cannot serve
+    pilot, or when neither an org registration nor an admitted platform client
+    resolves, before anything is stored."""
+    from agentcc.services import mcp_upstream_oauth as connect
+
+    microsoft.require_microsoft_connect_enabled(entry, server_id=server_id)
+    declared = pilot(entry)
+    if declared is None:
+        return None
+    if not gateway_serves(entry):
+        raise connect.ConnectRefused(
+            SIGN_IN_NOT_SERVED, "catalogue sign-in is not served", 409
+        )
+    refused = None
+    chosen = None
+    try:
+        chosen = connect_clients.choose(
+            org, server_id, entry, cimd=False, dcr=False, auth_methods=None
+        )
+    except clients.ConnectorOAuthClientError as error:
+        refused = error.code
+    if refused == clients.OrgClientUnreadable.code:
+        raise connect.ConnectRefused(
+            refused,
+            "the organization's OAuth app for this server cannot be read; an "
+            "Owner or Admin replaces it",
+            409,
+        )
+    if chosen is None or not (
+        chosen.kind == connect_clients.ORG
+        or (chosen.kind == connect_clients.PLATFORM and admits_platform(entry))
+    ):
+        raise connect.ConnectRefused(
+            ORG_CLIENT_REQUIRED,
+            required_message(declared.app_id, declared.client_group),
+            409,
+        )
+    found = connect.Discovery(
+        issuer=declared.issuer,
+        authorization_endpoint=declared.authorize_url,
+        token_endpoint=declared.token_url,
+        registration_endpoint="",
+        revocation_endpoint=declared.revocation_url,
+        cimd_supported=False,
+        iss_required=False,
+        resource="",
+        scopes=declared.scopes,
+        authorize_params=declared.authorize_params,
+    )
+    return found, chosen

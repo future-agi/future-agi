@@ -90,7 +90,10 @@ import useImmediateGridQueryTransition from "./useImmediateGridQueryTransition";
 import { endObserveListTimers } from "./observeActionTimers";
 import useSourceConfirmationHold from "./sourceConfirmationHold";
 import {
+  canRunPassiveListRefresh,
   dispatchObservePageChanged,
+  FOCUS_LIST_REFRESH_MIN_GAP_MS,
+  markPassiveListRefresh,
   OBSERVE_LIST_REFRESH_EVENT,
 } from "../observeEvents";
 import { getRandomId } from "src/utils/utils";
@@ -759,26 +762,59 @@ const TraceGrid = React.forwardRef(
       // datasource so rows from a different query are never presented as
       // current.
       const manualRefresh = () => refreshGrid(false);
-      const autoRefresh = () => {
+      const autoRefresh = (event) => {
         if (!enabled) return;
+        const isPassive = Boolean(event?.detail?.passive);
+        if (isPassive && !sourceConfirmed) return;
+        if (
+          isPassive &&
+          typeof document !== "undefined" &&
+          document.visibilityState === "hidden"
+        ) {
+          return;
+        }
         if (page > 1) {
-          dispatchObservePageChanged(page);
+          if (!isPassive) {
+            dispatchObservePageChanged(page);
+          }
           return;
         }
         // A held read has already left the in-flight map; it is still active.
         if (inFlightPageLoads.current.size > 0 || hasHeldRequests()) return;
         refreshGrid(false);
       };
+      // Independent freshness fallback when polling is off or TraceGrid is
+      // mounted without ObserveHeader: refresh page 1 when the tab returns.
+      const handleVisibilityRefresh = () => {
+        if (
+          !enabled ||
+          !sourceConfirmed ||
+          page > 1 ||
+          document.visibilityState !== "visible" ||
+          inFlightPageLoads.current.size > 0 ||
+          hasHeldRequests() ||
+          !canRunPassiveListRefresh(FOCUS_LIST_REFRESH_MIN_GAP_MS)
+        ) {
+          return;
+        }
+        markPassiveListRefresh();
+        refreshGrid(false);
+      };
       // A manual "Reload rows" reloads on any page; the timer defers.
       const listRefresh = (event) =>
-        event?.detail?.manual ? manualRefresh() : autoRefresh();
+        event?.detail?.manual ? manualRefresh() : autoRefresh(event);
       window.addEventListener("observe-refresh", manualRefresh);
       window.addEventListener(OBSERVE_LIST_REFRESH_EVENT, listRefresh);
+      document.addEventListener("visibilitychange", handleVisibilityRefresh);
       return () => {
         window.removeEventListener("observe-refresh", manualRefresh);
         window.removeEventListener(OBSERVE_LIST_REFRESH_EVENT, listRefresh);
+        document.removeEventListener(
+          "visibilitychange",
+          handleVisibilityRefresh,
+        );
       };
-    }, [enabled, hasHeldRequests, page, refreshGrid]);
+    }, [enabled, hasHeldRequests, page, refreshGrid, sourceConfirmed]);
 
     // Keep the explicit reset event aligned with query-bound invalidation: both
     // paths clear AG Grid, the mirrored store, and the local header state.

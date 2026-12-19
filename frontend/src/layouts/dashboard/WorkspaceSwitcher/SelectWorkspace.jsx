@@ -108,6 +108,7 @@ const SelectWorkspaceChild = React.forwardRef(
 
     const chooseWorkspace = (workspace) => {
       if (workspace.id === currentWorkspaceId) return;
+      if (workspaceSwitch.pending || switchingRef?.current) return;
       cancelCloseTimer();
       if (switchingRef) switchingRef.current = true;
       const landing = workspaceSwitchLanding(pathname);
@@ -138,8 +139,17 @@ const SelectWorkspaceChild = React.forwardRef(
             });
             applyWorkspaceChoice(choice, currentOrganizationId, wsLevel);
           },
+          onError: () => {
+            if (switchingRef) switchingRef.current = false;
+          },
+          onStale: () => {
+            if (switchingRef) switchingRef.current = false;
+          },
         },
       );
+      if (!token && !workspaceSwitch.pending && switchingRef) {
+        switchingRef.current = false;
+      }
       // The row will be disabled. Keep focus inside the flyout so Escape
       // still dismisses it and a successful switch can restore its anchor.
       // Only when focus is already in it (keyboard): after a mouse press the
@@ -189,6 +199,7 @@ const SelectWorkspaceChild = React.forwardRef(
         ref={panelRef}
         tabIndex={-1}
         onMouseEnter={cancelCloseTimer}
+        onMouseDown={cancelCloseTimer}
         onPointerDown={cancelCloseTimer}
         onPointerEnter={(event) => {
           if (event.pointerType !== "mouse") return;

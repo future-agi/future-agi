@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -86,8 +86,22 @@ def test_platform_simulator_material_issues_short_lived_scoped_key_instead_of_lo
     assert create_kwargs["metadata"]["billing"] == "platform_funded"
     assert create_kwargs["metadata"]["ephemeral"] == "true"
     assert create_kwargs["metadata"]["max_spend_usd"] == "12.50"
+    # keyscope.ParseBudget enforces and reports the cap from these entries.
+    assert create_kwargs["metadata"]["budget_limit_usd"] == "12.50"
+    assert create_kwargs["metadata"]["budget_period"] == "grant"
     assert create_kwargs["metadata"]["ttl_seconds"] == "1800"
     assert create_kwargs["metadata"]["expires_at"]
+    # The gateway refuses the key from its expiry on and holds it through key
+    # sync only when the create carries the expiry itself, within 24 h.
+    expires_at = create_kwargs["expires_at"]
+    assert isinstance(expires_at, datetime)
+    assert expires_at.utcoffset() is not None
+    assert expires_at.isoformat() == create_kwargs["metadata"]["expires_at"]
+    assert (
+        timedelta(seconds=1790)
+        <= expires_at - timezone.now()
+        <= timedelta(seconds=1800)
+    )
 
     # Simulate revocation from another worker (only cache has the key_id)
     _ACTIVE_KEY_IDS.clear()
@@ -99,6 +113,54 @@ def test_platform_simulator_material_issues_short_lived_scoped_key_instead_of_lo
 
     assert revoked is True
     fake_client.revoke_key.assert_called_once_with("key-ephemeral-1")
+
+
+def test_ephemeral_key_expiry_stays_within_gateway_hold_bound(monkeypatch):
+    # The gateway holds an unlisted ephemeral key until its expiry only when
+    # that expiry is at most 24 h (plus clock slack) after the mint.
+    monkeypatch.setenv("AGENTCC_ADMIN_TOKEN", "admin-token-123")
+    monkeypatch.delenv("AGENTCC_SANDBOX_EPHEMERAL_KEYS", raising=False)
+    fake_client = MagicMock()
+    fake_client.create_key.return_value = {"id": "key-1", "key": "sk-1"}
+
+    with patch(
+        "simulate.services.sandbox_ephemeral_key._build_gateway_admin_client",
+        return_value=fake_client,
+    ):
+        issued = issue_ephemeral_sandbox_key(
+            run_id="run-long",
+            models=["openai/gpt-4o-mini"],
+            organization_id=READING_ORG,
+            ttl_seconds=10**7,
+        )
+
+    assert issued is not None
+    expires_at = fake_client.create_key.call_args.kwargs["expires_at"]
+    assert expires_at == issued.expires_at
+    assert expires_at - timezone.now() <= timedelta(hours=24)
+
+
+def test_an_org_key_names_only_its_org_and_no_billing(monkeypatch):
+    monkeypatch.setenv("AGENTCC_ADMIN_TOKEN", "admin-token-123")
+    monkeypatch.delenv("AGENTCC_SANDBOX_EPHEMERAL_KEYS", raising=False)
+    fake_client = MagicMock()
+    fake_client.create_key.return_value = {"id": "key-8", "key": "sk-8"}
+
+    with patch(
+        "simulate.services.sandbox_ephemeral_key._build_gateway_admin_client",
+        return_value=fake_client,
+    ):
+        issue_ephemeral_sandbox_key(
+            run_id="run-8",
+            models=["openai/gpt-4o-mini"],
+            organization_id=READING_ORG,
+            extra_metadata={"billing": "platform_funded", "org_id": PLATFORM_ORG},
+        )
+
+    metadata = fake_client.create_key.call_args.kwargs["metadata"]
+    assert metadata["org_id"] == READING_ORG
+    assert metadata["budget_period"] == "grant"
+    assert "billing" not in metadata
 
 
 def test_strict_ephemeral_key_mode_refuses_when_admin_token_missing(monkeypatch):
@@ -612,6 +674,94 @@ def test_a_failed_revoke_leaves_no_entry_in_process_memory(monkeypatch):
     # The cached id stays (it expires with the key) for a later attempt.
     cached = cache.get(f"{_CACHE_KEY_PREFIX}attempt-revoke-memory")
     assert cached == "key-attempt-revoke-memory"
+
+
+def _not_broadcast_error():
+    from agentcc.services.gateway_client import GatewayClientError
+
+    return GatewayClientError(
+        "Gateway returned 503",
+        status_code=503,
+        error_code="revocation_not_broadcast",
+    )
+
+
+def test_a_revoke_not_broadcast_is_retried_until_it_lands(monkeypatch):
+    """A replica without a copy of the key answers 503 revocation_not_broadcast;
+    the revoke is tried again until a replica that holds it revokes it."""
+    monkeypatch.setenv("AGENTCC_ADMIN_TOKEN", "admin-token-revoke-retry")
+    monkeypatch.delenv("AGENTCC_SANDBOX_EPHEMERAL_KEYS", raising=False)
+    fake_client = MagicMock()
+    _issue_for_revoke(fake_client, "attempt-revoke-retry")
+    fake_client.revoke_key.side_effect = [
+        _not_broadcast_error(),
+        _not_broadcast_error(),
+        None,
+    ]
+
+    with (
+        patch(
+            "simulate.services.sandbox_ephemeral_key._build_gateway_admin_client",
+            return_value=fake_client,
+        ),
+        patch("simulate.services.sandbox_ephemeral_key.time.sleep") as sleep,
+    ):
+        assert revoke_ephemeral_sandbox_key("attempt-revoke-retry") is True
+
+    assert fake_client.revoke_key.call_count == 3
+    assert sleep.call_count == 2
+    assert cache.get(f"{_CACHE_KEY_PREFIX}attempt-revoke-retry") is None
+
+
+def test_a_revoke_never_broadcast_gives_up_after_bounded_retries(monkeypatch):
+    monkeypatch.setenv("AGENTCC_ADMIN_TOKEN", "admin-token-revoke-exhausted")
+    monkeypatch.delenv("AGENTCC_SANDBOX_EPHEMERAL_KEYS", raising=False)
+    fake_client = MagicMock()
+    _issue_for_revoke(fake_client, "attempt-revoke-exhausted")
+    fake_client.revoke_key.side_effect = _not_broadcast_error()
+
+    with (
+        patch(
+            "simulate.services.sandbox_ephemeral_key._build_gateway_admin_client",
+            return_value=fake_client,
+        ),
+        patch("simulate.services.sandbox_ephemeral_key.time.sleep") as sleep,
+        patch("simulate.services.sandbox_ephemeral_key.logger") as log,
+    ):
+        assert revoke_ephemeral_sandbox_key("attempt-revoke-exhausted") is False
+
+    assert fake_client.revoke_key.call_count == 4
+    assert sleep.call_count == 3
+    log.warning.assert_called_once()
+    assert log.warning.call_args.args[0] == "sandbox_ephemeral_key_revoke_failed"
+    assert log.warning.call_args.kwargs["error_code"] == "revocation_not_broadcast"
+    # The cached id stays for a later attempt.
+    cached = cache.get(f"{_CACHE_KEY_PREFIX}attempt-revoke-exhausted")
+    assert cached == "key-attempt-revoke-exhausted"
+
+
+def test_a_revoke_answered_404_is_not_retried(monkeypatch):
+    from agentcc.services.gateway_client import GatewayClientError
+
+    monkeypatch.setenv("AGENTCC_ADMIN_TOKEN", "admin-token-revoke-404-once")
+    monkeypatch.delenv("AGENTCC_SANDBOX_EPHEMERAL_KEYS", raising=False)
+    fake_client = MagicMock()
+    _issue_for_revoke(fake_client, "attempt-revoke-404-once")
+    fake_client.revoke_key.side_effect = GatewayClientError(
+        "Gateway returned 404", status_code=404
+    )
+
+    with (
+        patch(
+            "simulate.services.sandbox_ephemeral_key._build_gateway_admin_client",
+            return_value=fake_client,
+        ),
+        patch("simulate.services.sandbox_ephemeral_key.time.sleep") as sleep,
+    ):
+        assert revoke_ephemeral_sandbox_key("attempt-revoke-404-once") is True
+
+    fake_client.revoke_key.assert_called_once()
+    sleep.assert_not_called()
 
 
 @pytest.mark.parametrize("missing_org", [None, "", "   "])
