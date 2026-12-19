@@ -793,6 +793,7 @@ def edit_binding(agent, values, submitted, *, workspace, selection=CURRENT):
     data = ProviderCredentialsInput.from_request(values, submitted, fallback)
     plan = plan_write(source, data)
     merge_definition_identity(agent, values, plan)
+    saved_at = agent.updated_at
     yield
     version = source.version
     if version is None and plan.row_values:
@@ -805,6 +806,14 @@ def edit_binding(agent, values, submitted, *, workspace, selection=CURRENT):
         )
     if version is not None:
         plan.apply(version)
+    # An in-place edit of the version's provider row (LiveKit settings, the
+    # Vapi public key) changes no column of the definition, so the caller never
+    # saved it; the agents list orders by when it was last used.
+    if plan.successor is None and plan.row_values and agent.updated_at == saved_at:
+        agent.updated_at = timezone.now()
+        AgentDefinition.no_workspace_objects.using("default").filter(
+            pk=agent.pk
+        ).update(updated_at=agent.updated_at)
 
 
 @primary_required
