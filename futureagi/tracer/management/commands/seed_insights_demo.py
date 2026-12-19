@@ -4468,13 +4468,15 @@ def reset(projects: list[Project], batch: int) -> int:
         removed += TopicMapPoint._base_manager.filter(project_id=pid).delete()[0]
         removed += TopicMapLayout._base_manager.filter(project_id=pid).delete()[0]
         removed += TopicAssignment._base_manager.filter(project_id=pid).delete()[0]
-        # Deleting a fact cascades in Python, which loads each row: in chunks.
+        # Deleting a fact cascades in Python, which loads each row: in chunks,
+        # and only its id (the cascade needs no more), not its readings.
         facts = TopicSessionFact._base_manager.filter(project_id=pid)
         while True:
             chunk = list(facts.order_by("pk").values_list("pk", flat=True)[:batch])
             if not chunk:
                 break
-            removed += TopicSessionFact._base_manager.filter(pk__in=chunk).delete()[0]
+            gone = TopicSessionFact._base_manager.filter(pk__in=chunk).only("pk")
+            removed += gone.delete()[0]
         removed += TopicCentroid._base_manager.filter(project_id=pid).delete()[0]
         removed += TopicReviewItem._base_manager.filter(project_id=pid).delete()[0]
         removed += Topic._base_manager.filter(project_id=pid).delete()[0]

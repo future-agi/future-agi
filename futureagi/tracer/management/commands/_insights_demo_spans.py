@@ -55,6 +55,7 @@ spans to write, no client is opened.
 
 from __future__ import annotations
 
+import functools
 import heapq
 import json
 import time
@@ -172,6 +173,18 @@ REFUND_CREATE = (
     {"order_id": "RO-58985", "amount": "49.90"},
     {"status": "pending_settlement"},
 )
+# Every other session of the release topic creates its refund on its first
+# turn, after the status lookup, and the tool says issued. Each call takes
+# as long as the tool did that day (``scenarios.tool_call_ms``), so the tool
+# lane reads its slowest 1 in 20 step up the morning after the release.
+REFUND_TOPIC = "refund-status"
+REFUND_ISSUED = (
+    "refund.create",
+    {"order_id": "RO-58985", "amount": "49.90"},
+    {"status": "issued"},
+)
+# A turn that called the refund tool lasts this long past the call.
+AFTER_TOOL_MS = 300
 # A coding run's steps, in turn: an LLM call, then the tools it called.
 CODING_STEPS = ("llm", "read_file", "edit_file", "run_tests")
 CODING_TOOLS: dict[str, tuple[dict, dict]] = {
@@ -604,6 +617,12 @@ def _span(project: Project, **fields: Any) -> dict:
     }
 
 
+@functools.lru_cache(maxsize=8)
+def _tool_step(end: datetime) -> datetime:
+    """The hour the refund tool got slower, for a run ending at ``end``."""
+    return seed.scenarios.tool_step_at(seed.Timeline(end))
+
+
 def _took(start: datetime, end: datetime) -> int:
     """A span's latency as its start and end say: a span cut short at the
     run's ``--end`` says the time it had, never more than its trace."""
@@ -678,15 +697,32 @@ def _support(plan: Plan, unit: SpanUnit, prompt: dict, end: datetime) -> None:
             updated_at=started,
         )
     )
+    step_at = _tool_step(end)
     for n, (customer, agent) in enumerate(pairs, start=1):
         at = started + gap * (n - 1)
         trace = trace_id(pid, unit_id, n)
         root = span_id(pid, unit_id, n, "root")
-        root_end = min(at + _ms(latency), end)
+        calls: list[tuple[str, dict, dict]] = []
+        if n == 1 and lookup is not None:
+            calls.append(lookup)
+        if broke is not None and n == broke:
+            calls.append(REFUND_CREATE)
+        elif broke is None and n == 1 and entry["topic"] == REFUND_TOPIC:
+            calls.append(REFUND_ISSUED)
+        failed = n in errors
+        if failed and not calls:
+            calls.append(lookup or FALLBACK_LOOKUP)
+        # The refund tool's call, as long as the tool took that day; the
+        # turn lasts past it.
+        refund_ms = 0
+        if any(call[0] == REFUND_CREATE[0] for call in calls):
+            index = int(entry["index"])
+            refund_ms = seed.scenarios.tool_call_ms(spec.key, index, at, step_at)
+        turn_ms = max(latency, refund_ms + AFTER_TOOL_MS) if refund_ms else latency
+        root_end = min(at + _ms(turn_ms), end)
         # A turn the run's --end cuts short says the time it had, so a trace
         # never reads longer than its session.
         took = _took(at, root_end)
-        failed = n in errors
         ids: dict[str, Any] = {
             "trace_id": trace,
             "trace_session_id": unit_id,
@@ -719,13 +755,6 @@ def _support(plan: Plan, unit: SpanUnit, prompt: dict, end: datetime) -> None:
                 },
             )
         )
-        calls: list[tuple[str, dict, dict]] = []
-        if n == 1 and lookup is not None:
-            calls.append(lookup)
-        if broke is not None and n == broke:
-            calls.append(REFUND_CREATE)
-        if failed and not calls:
-            calls.append(lookup or FALLBACK_LOOKUP)
         step = max(1, min(250, latency // 4))
         for k, call in enumerate(calls):
             plan.spans.append(
@@ -734,7 +763,7 @@ def _support(plan: Plan, unit: SpanUnit, prompt: dict, end: datetime) -> None:
                     call,
                     failed=failed and k == 0,
                     start=_before(at + _ms(1 + k), end),
-                    latency=step,
+                    latency=refund_ms if call[0] == REFUND_CREATE[0] else step,
                     root_end=root_end,
                     **ids,
                     id=span_id(pid, unit_id, n, "tool", k),

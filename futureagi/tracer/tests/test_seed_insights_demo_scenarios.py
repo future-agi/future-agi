@@ -112,6 +112,29 @@ def test_the_falls_short_subtopic_follows_the_request():
     assert index("support", "tool-failed", "track-order") == 2
     assert index("support", "repeated", "refund-status") is None
     assert index("coding", "tool-failed", "refund-status") is None
+    # One falls-short topic of every project is split by what it left undone.
+    for spec in seed.PROJECTS:
+        assert any(scenarios.short_subtopics(spec.key, s.key) for s in spec.short)
+    assert index("coding", "fake-api", "upgrade-dep") == 0
+    assert index("voice", "misheard", "insurance") == 2
+
+
+def test_the_refund_tool_slows_down_the_morning_after_the_release():
+    """Each refund tool call takes as long as the tool did that day: its
+    slowest 1 in 20 is 1.2 s before the step and 3.1 s from it, the step the
+    release explanation's tool lane names."""
+    line = seed.Timeline(datetime(2026, 12, 1, 12, 0, tzinfo=UTC))
+    step = scenarios.tool_step_at(line)
+    assert step.minute == 0 and step > line.marker_at()
+
+    def p95(at):
+        calls = sorted(
+            scenarios.tool_call_ms("support", i, at, step) for i in range(2000)
+        )
+        return calls[int(0.95 * len(calls))]
+
+    assert p95(step - HOUR) == pytest.approx(scenarios.TOOL_P95[0], rel=0.1)
+    assert p95(step) == pytest.approx(scenarios.TOOL_P95[1], rel=0.1)
 
 
 def test_eval_shares_follow_the_story():

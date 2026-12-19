@@ -104,6 +104,22 @@ SHORT_SUBTOPICS = {
             ("Order change not saved", ()),
         ),
     },
+    # One falls-short topic of each project is split, so each has the
+    # how-often waterfall of its sub-topics.
+    "coding": {
+        "fake-api": (
+            ("Called a removed function", ("upgrade-dep",)),
+            ("Made up a method", ("add-endpoint", "refactor")),
+            ("Wrong library version", ()),
+        ),
+    },
+    "voice": {
+        "misheard": (
+            ("Misheard a date", ("book", "reschedule", "cancel")),
+            ("Misheard a name", ("refill", "nurse")),
+            ("Misheard a number", ()),
+        ),
+    },
 }
 
 
@@ -548,6 +564,26 @@ TOOL_CALLS_PER_HOUR = 40
 TOOL_HOURS = 72
 
 
+def tool_step_at(timeline) -> datetime:
+    """The hour the refund tool got slower: the morning after the release."""
+    at = timeline.marker_at() + timedelta(minutes=1) + TOOL_STEP_AFTER
+    return at.replace(minute=0, second=0, microsecond=0)
+
+
+def tool_call_ms(project_key: str, index: int, at: datetime, step_at) -> int:
+    """How long one unit's refund tool call took, from a hash of its place:
+    most calls well under the slowest 1 in 20, which is ``TOOL_P95``'s
+    before ``step_at`` and after it, and the slowest up to three times
+    that."""
+    p95 = TOOL_P95[1] if at >= step_at else TOOL_P95[0]
+    u = draw(project_key, index, "tool-ms")
+    if u < 0.95:
+        share = 0.25 + 0.75 * (u / 0.95) ** 2
+    else:
+        share = 1.0 + 2.0 * (u - 0.95) / 0.05
+    return round(p95 * share)
+
+
 def tool_event(seed):
     """``(event, origin)``: the refund tool getting slower the morning after
     the release, as the tool lane's own collector names such a step, with
@@ -556,8 +592,7 @@ def tool_event(seed):
     from tracer.services.why.collectors import tool
 
     timeline = seed.timeline
-    at = timeline.marker_at() + timedelta(minutes=1) + TOOL_STEP_AFTER
-    at = at.replace(minute=0, second=0, microsecond=0)
+    at = tool_step_at(timeline)
     hours = []
     for h in range(-TOOL_HOURS // 2, TOOL_HOURS // 2):
         t = at + timedelta(hours=h)
