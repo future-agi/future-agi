@@ -1189,41 +1189,50 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             )
         if not has_tags and not use_ops:
             return self._gm.bad_request("tags or add/remove field is required")
-        tags = request.data.get("tags") if has_tags else None
-        add_tags = request.data.get("add") if has_add else None
-        remove_tags = request.data.get("remove") if has_remove else None
+        replacement_tags: list[object] | None = None
+        add_tags: list[object] | None = None
+        remove_tags: list[object] | None = None
         if has_tags:
-            if not isinstance(tags, list):
+            raw_tags = request.data.get("tags")
+            if not isinstance(raw_tags, list):
                 return self._gm.bad_request("tags must be a list")
-            error = tag_validation_error(tags)
+            error = tag_validation_error(raw_tags)
             if error:
                 return self._gm.bad_request(error)
+            replacement_tags = raw_tags
         else:
             if has_add:
-                if not isinstance(add_tags, list):
+                raw_add = request.data.get("add")
+                if not isinstance(raw_add, list):
                     return self._gm.bad_request("add must be a list")
-                error = tag_validation_error(add_tags)
+                error = tag_validation_error(raw_add)
                 if error:
                     return self._gm.bad_request(error)
+                add_tags = raw_add
             if has_remove:
-                if not isinstance(remove_tags, list):
+                raw_remove = request.data.get("remove")
+                if not isinstance(raw_remove, list):
                     return self._gm.bad_request("remove must be a list")
-                error = tag_validation_error(remove_tags)
+                error = tag_validation_error(raw_remove)
                 if error:
                     return self._gm.bad_request(error)
+                remove_tags = raw_remove
         try:
             with transaction.atomic():
                 locked_project = Project.no_workspace_objects.select_for_update().get(
                     pk=project.pk
                 )
-                if use_ops:
+                if replacement_tags is not None:
+                    next_tags = replacement_tags
+                else:
                     next_tags = apply_project_tag_ops(
                         locked_project.tags,
                         add=add_tags,
                         remove=remove_tags,
                     )
-                else:
-                    next_tags = tags
+                    error = tag_validation_error(next_tags)
+                    if error:
+                        return self._gm.bad_request(error)
                 locked_project.tags = next_tags
                 locked_project.save(update_fields=["tags", "updated_at"])
         except RecursionError:
