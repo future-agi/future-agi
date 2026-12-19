@@ -133,10 +133,7 @@ def recorded_result(job):
     for a batch the gateway lost before it was seen to end)."""
     key_id = job.gateway_key_id
     if not key_id:
-        try:
-            from accounts.models.service_grant import ServiceGrant
-        except ImportError:
-            from agentcc._compat.external import ServiceGrant
+        from accounts.models.service_grant import ServiceGrant
 
         # Terminal grants stay in the registry; revocation does not erase the
         # principal that the gateway used for the batch and its request logs.

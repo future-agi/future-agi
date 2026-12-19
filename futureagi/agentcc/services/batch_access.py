@@ -1,13 +1,7 @@
 """Person and workspace authorization for console batch reads and cancellation."""
 
-try:
-    from accounts.models.service_grant import ServiceGrant
-except ImportError:
-    from agentcc._compat.external import ServiceGrant
-try:
-    from accounts.services.envelope_principals import live_person
-except ImportError:
-    from agentcc._compat.external import live_person
+from accounts.models.service_grant import ServiceGrant
+from accounts.services.envelope_principals import live_person
 from agentcc.models import AgentccAPIKey
 from agentcc.services.batch_jobs import job_for
 from tfc.constants.levels import Level
@@ -27,12 +21,14 @@ def authorized_job(request, batch_id, *, cancel=False):
     # The credential, not the submitting session or a caller-supplied key_id,
     # determines ownership. Retain terminal/revoked rows for historical reads.
     if job.gateway_key_id and not job.gateway_key_id.startswith("dlg_"):
-        credential = AgentccAPIKey._base_manager.filter(
+        api_key = AgentccAPIKey._base_manager.filter(
             organization_id=organization.pk,
             gateway_key_id=job.gateway_key_id,
         ).first()
-        owner = getattr(credential, "user_id", None)
-        workspace = getattr(credential, "workspace_id", None)
+        if api_key is None:
+            return None
+        owner = getattr(api_key, "user_id", None)
+        workspace = getattr(api_key, "workspace_id", None)
     else:
         if getattr(ServiceGrant, "objects", None) is None:
             return None
@@ -41,11 +37,11 @@ def authorized_job(request, batch_id, *, cancel=False):
         )
         if job.gateway_key_id:
             grants = grants.filter(jti=job.gateway_key_id[4:])
-        credential = grants.first()
-        owner = getattr(credential, "user", None)
-        workspace = getattr(credential, "workspace", None)
-    if credential is None:
-        return None
+        grant = grants.first()
+        if grant is None:
+            return None
+        owner = getattr(grant, "user", None)
+        workspace = getattr(grant, "workspace", None)
     if workspace is not None and workspace != getattr(
         getattr(request, "workspace", None), "pk", None
     ):
