@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from datetime import UTC, timedelta
 from math import isfinite
 from time import monotonic
+from typing import Any
 from uuid import UUID
 
 from django.db.models import F, OuterRef, Subquery
@@ -28,6 +29,11 @@ from model_hub.models.skills_hub_v12 import (
 from model_hub.selectors.skills_hub_v12 import get_resource, resources_for_scope
 from model_hub.services.skills_hub.consequences import consequence_payload
 from model_hub.services.skills_hub.errors import SkillsHubError
+from model_hub.services.skills_hub.runtime_files import (
+    map_load_files,
+    read_count,
+    version_file_index,
+)
 from model_hub.services.skills_hub.runtime_reads import (
     CATALOG_LIMIT,
     cursor_after,
@@ -60,12 +66,17 @@ from tracer.services.clickhouse import runtime_cohorts
 from tracer.services.clickhouse.query_builders.base import _unix_microseconds
 from tracer.services.clickhouse.read_budget import ReadDeadline
 from tracer.services.clickhouse.v2.query_builders.skill_runtime import (
+    MEMBER_LOAD_LIMIT,
+    MEMBER_TRACE_ID_MAX_LENGTH,
     RuntimeReadSession,
     SkillRuntimeQueryBuilder,
 )
 from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
+from tracer.utils.skill_files_read import valid_ordinals
 
 FACT_LIMIT = 20000
+# Per-file read entries one group_by=file read may map (loads x entries).
+FILE_ENTRY_LIMIT = 131_072
 
 
 def cohort_filter(project_id, trace_ids, *, latency_window=None):
@@ -102,6 +113,22 @@ def utc_row(row):
 
 def trace_key(row):
     return str(row["project_id"]), row["trace_id"]
+
+
+def load_key(row):
+    return trace_key(row), str(row["skill_version_id"]), row.get("evidence", "")
+
+
+def distinct_loads(rows):
+    """One vote per logical load. The first read supplies cached and metadata."""
+    groups = {}
+    for row in sorted(rows, key=lambda r: (r["start_time"], r["span_id"])):
+        key = load_key(row)
+        if key not in groups:
+            groups[key] = dict(row)
+        if row.get("root_file"):
+            groups[key]["root_file"] = True
+    return groups
 
 
 def agent_key(row):
@@ -275,6 +302,7 @@ class RuntimeFacts:
         self.spans_by_trace = defaultdict(list)
         self.evals_by_trace = defaultdict(list)
         self.metrics_cache = {}
+        self.unmanaged_only_reads = self.unmanaged_only_dropped = 0
 
     def read(self, start, end):
         self.start, self.end = start, end
@@ -308,8 +336,12 @@ class RuntimeFacts:
             "agent": agent,
         }
         if not self.query.get("_context_comparison"):
+            # Only the file breakdown needs the batches returned to the API.
+            files_read = self.query.get("group_by") == "file"
             self.loads = read_runtime_statement(
-                self.session, builder.build_usage_loads(**options), max_rows=FACT_LIMIT
+                self.session,
+                builder.build_usage_loads(**options, files_read=files_read),
+                max_rows=FACT_LIMIT,
             )
             self.failed = read_runtime_statement(
                 self.session,
@@ -367,6 +399,19 @@ class RuntimeFacts:
                 ),
                 max_rows=FACT_LIMIT,
             )
+        if self.query.get("group_by") == "file":
+            batches = self.loads
+            self.loads = []
+            for row in batches:
+                unmanaged = read_count(row.get("files_read_unmanaged"))
+                ordinals = row.get("files_read_ordinals")
+                if unmanaged and (not ordinals or not valid_ordinals(ordinals)):
+                    self.unmanaged_only_reads += unmanaged
+                    self.unmanaged_only_dropped += read_count(
+                        row.get("files_read_dropped")
+                    )
+                else:
+                    self.loads.append(row)
         self.loads = [utc_row(row) for row in self.loads]
         self.failed = [utc_row(row) for row in self.failed]
         self.mismatches = [utc_row(row) for row in self.mismatches]
@@ -498,6 +543,8 @@ class RuntimeFacts:
         any_errors = stamped = 0
         load_rows = [row for row in loads if row.get("is_load", True)]
         load_ids = {(trace_key(row), row["span_id"]) for row in load_rows}
+        if not self.query.get("_context_comparison"):
+            load_rows = list(distinct_loads(load_rows).values())
         for member in members:
             spans = traces[member]
             root = sorted(
@@ -919,6 +966,11 @@ class RuntimeFacts:
         self, loads, *, version_id=None, skill_id=None, agent=None, context_id=None
     ):
         metrics = self.metrics(loads)
+        logical = (
+            loads
+            if self.query.get("_context_comparison")
+            else distinct_loads(loads).values()
+        )
         version = self.versions.get(version_id)
         skill = version.skill if version else self.skills.get(skill_id)
         return {
@@ -932,13 +984,13 @@ class RuntimeFacts:
             else [],
             "requested_labels": dict(
                 Counter(
-                    row["requested_label"] for row in loads if row["requested_label"]
+                    row["requested_label"] for row in logical if row["requested_label"]
                 )
             ),
             "requested_versions": dict(
                 Counter(
                     str(row["requested_version"])
-                    for row in loads
+                    for row in logical
                     if row["requested_version"]
                 )
             ),
@@ -964,6 +1016,64 @@ class RuntimeFacts:
                 agent=agent,
             ),
         }
+
+
+def file_groups(facts, groups):
+    """Group loads by each published file read, keyed (version id, ordinal).
+
+    Names are mapped from the stored versions only. A load counts once per
+    file it read. The summary carries counts, never an emitter value.
+    """
+    entries = sum(len(load.get("files_read_ordinals") or ()) for load in facts.loads)
+    if entries > FILE_ENTRY_LIMIT:
+        raise SkillsHubError(
+            "runtime_read_too_large",
+            "Choose a version to narrow this read.",
+            status=503,
+        )
+    loaded = {str(load["skill_version_id"]) for load in facts.loads}
+    index = version_file_index(
+        facts.versions[key] for key in sorted(loaded & facts.versions.keys())
+    )
+    summary = {
+        "loads_with_evidence": 0,
+        "unmanaged_reads": facts.unmanaged_only_reads,
+        "dropped_reads": facts.unmanaged_only_dropped,
+        "unmatched_entries": 0,
+        "malformed_loads": 0,
+    }
+    logical = distinct_loads(facts.loads)
+    file_times: dict[tuple[Any, ...], dict[str, tuple[Any, Any]]] = {}
+    seen_files: defaultdict[tuple[Any, ...], set[Any]] = defaultdict(set)
+    with_evidence, malformed = set(), set()
+    for load in facts.loads:
+        key = load_key(load)
+        evidence = map_load_files(load, index)
+        summary["unmanaged_reads"] += evidence.unmanaged
+        summary["dropped_reads"] += evidence.dropped
+        seen = seen_files[key]
+        for ordinal in evidence.ordinals:
+            file_key = key[1], ordinal
+            when = load["start_time"]
+            project_times = file_times.setdefault(file_key, {})
+            project = str(load["project_id"])
+            first, last = project_times.get(project, (when, when))
+            project_times[project] = min(first, when), max(last, when)
+            if ordinal not in seen:
+                groups[file_key].append(logical[key])
+        if evidence.has_evidence:
+            with_evidence.add(key)
+        if evidence.malformed:
+            malformed.add(key)
+        else:
+            reported = set(load.get("files_read_ordinals", ()))
+            summary["unmatched_entries"] += len(
+                reported - seen - set(evidence.ordinals)
+            )
+            seen.update(reported)
+    summary["loads_with_evidence"] = len(with_evidence)
+    summary["malformed_loads"] = len(malformed)
+    return index, summary, file_times
 
 
 def page_rows(rows, *, principal, query, projection, pin=None):
@@ -1183,10 +1293,15 @@ def usage(*, principal, workspace, query):
         facts.mismatches = [
             row for row in facts.mismatches if row["start_time"] >= facts.start
         ]
-    groups = defaultdict(list)
+    groups: defaultdict[tuple[str, ...], list[Any]] = defaultdict(list)
     group_by = query["group_by"]
-    for load in facts.loads:
-        key = (
+    file_index, file_times, files_read = {}, {}, None
+    if group_by == "file":
+        # One group per published file read; a load can be in several.
+        file_index, files_read, file_times = file_groups(facts, groups)
+    loads_by_key = [] if group_by == "file" else facts.loads
+    for load in loads_by_key:
+        key: tuple[str, ...] = (
             (str(load["skill_id"]),)
             if group_by == "skill"
             else (str(load["skill_version_id"]),)
@@ -1229,13 +1344,23 @@ def usage(*, principal, workspace, query):
         row = facts.row(
             loads,
             skill_id=key[0] if group_by == "skill" else None,
-            version_id=key[0] if group_by in {"version", "agent"} else None,
+            version_id=key[0] if group_by in {"version", "agent", "file"} else None,
             agent=key[1:] if group_by == "agent" else None,
             context_id=key[0] if group_by == "context" else None,
         )
         row["page_key"] = f"{FACT_LIMIT - row['traces']:05d}:" + json.dumps(
             key, separators=(",", ":")
         )
+        if group_by == "file":
+            # The name comes from the stored version, never from telemetry.
+            row["file"] = {"ordinal": key[1], "path": file_index[key[0]][key[1]]}
+            times = file_times[key]
+            row["first_seen"] = min(first for first, _ in times.values())
+            row["last_seen"] = max(last for _, last in times.values())
+            for project_row in row["projects"]:
+                project_row["first_seen"], project_row["last_seen"] = times[
+                    project_row["project_id"]
+                ]
         if group_by == "version":
             agents = defaultdict(list)
             for load in loads:
@@ -1296,7 +1421,7 @@ def usage(*, principal, workspace, query):
                         "window_ends_at": windows["ends_at"],
                     }
             row["runtime"] = {
-                "loads": len(loads),
+                "loads": row["loads"],
                 "loaded_7d": row["traces"]
                 if capable and facts.end - facts.start == timedelta(days=7)
                 else None,
@@ -1316,6 +1441,8 @@ def usage(*, principal, workspace, query):
         "projects": len({str(row["project_id"]) for row in facts.loads}),
         "same_agent_compare": None,
     }
+    if files_read is not None:
+        summary["files_read"] = files_read
     if facts.resource and facts.resource.kind == "skill":
         loaded_versions = sorted(
             {str(row["skill_version_id"]) for row in facts.loads},
@@ -1355,7 +1482,7 @@ def usage(*, principal, workspace, query):
         has_projects=bool(facts.projects),
         readable_projects=len(facts.projects),
         consumers=consumers,
-        loads=len(facts.loads),
+        loads=summary["loads"],
         # No fetch in this window is not the same as never fetched.
         fetched_ever=not consumers and facts.fetched_ever(),
     )
@@ -1375,7 +1502,7 @@ def usage(*, principal, workspace, query):
             "links": {},
         },
         "mismatch": {
-            "loads": len(facts.mismatches),
+            "loads": len({load_key(row) for row in facts.mismatches}),
             "traces": len({trace_key(row) for row in facts.mismatches}),
             "links": {},
         }
@@ -2005,6 +2132,220 @@ def move_consequence_verdict(
     }
 
 
+# The most co-loaded skills one card lists; changed rows come first.
+ATTRIBUTION_CO_LOADED_LIMIT = 20
+# Fixed, public reasons for a soft-failed attribution; never a raw message.
+ATTRIBUTION_REASONS = {
+    "runtime_read_budget_exceeded": "deadline",
+    "runtime_read_too_large": "overflow",
+    "runtime_read_unavailable": "unavailable",
+}
+
+
+def multi_skill_attribution(
+    *,
+    before: RuntimeFacts,
+    after: RuntimeFacts,
+    cohorts: MoveCohorts,
+    event: HubSkillLabelEvent | None,
+    window: str,
+) -> dict[str, Any]:
+    """Context for the move card: which other skills loaded in the same traces.
+
+    Association only. It reads the cohorts move_cohorts already judged and never
+    changes them or the verdict. A failed read (deadline, overflow, store
+    unavailable) answers {available: False, reason} and nothing else changes.
+    """
+    try:
+        return _multi_skill_attribution(
+            before=before, after=after, cohorts=cohorts, event=event, window=window
+        )
+    except SkillsHubError as exc:
+        reason = ATTRIBUTION_REASONS.get(exc.code)
+        if reason is None:
+            raise
+        return {"available": False, "reason": reason}
+
+
+def _multi_skill_attribution(
+    *,
+    before: RuntimeFacts,
+    after: RuntimeFacts,
+    cohorts: MoveCohorts,
+    event: HubSkillLabelEvent | None,
+    window: str,
+) -> dict[str, Any]:
+    # The same-agent cohort drives the verdict; attribute exactly that one.
+    sides = {
+        "before": (
+            before,
+            [row for row in cohorts.old_loads if agent_key(row) in cohorts.common],
+        ),
+        "after": (
+            after,
+            [row for row in cohorts.new_loads if agent_key(row) in cohorts.common],
+        ),
+    }
+    members = sorted({trace_key(row) for _, loads in sides.values() for row in loads})
+    rows: list[dict[str, Any]] = []
+    if any(
+        not isinstance(trace_id, str)
+        or not trace_id
+        or len(trace_id) > MEMBER_TRACE_ID_MAX_LENGTH
+        for _, trace_id in members
+    ):
+        # Dropping such a trace would make it read as single-skill; reject.
+        raise SkillsHubError(
+            "runtime_read_too_large",
+            "The traces in this comparison cannot be attributed.",
+            status=503,
+        )
+    if members:
+        # The builder's project check is against the comparison's authorized
+        # projects, not against the members it is about to read.
+        builder = SkillRuntimeQueryBuilder(
+            project_ids=sorted(set(before.projects) | set(after.projects)),
+            start=min(before.start, after.start),
+            end=max(before.end, after.end),
+        )
+        rows = read_runtime_statement(
+            before.session,
+            builder.build_member_loads(members=members),
+            max_rows=MEMBER_LOAD_LIMIT,
+        )
+    member_set = set(members)
+    by_trace: defaultdict[tuple[str, str], set[tuple[str, str, str]]] = defaultdict(set)
+    for row in rows:
+        if trace_key(row) in member_set:
+            by_trace[trace_key(row)].add(
+                (
+                    str(row["skill_id"]),
+                    str(row["skill_version_id"]),
+                    str(row["skill_digest"]),
+                )
+            )
+    # Rows of the moved skill itself are judged against its own versions first,
+    # so an archived moved skill cannot make every trace look multi-skill.
+    own = {(str(v.skill_id), str(v.pk), v.digest) for v in before.versions.values()}
+    others: set[tuple[str, str, str]] = set()
+    for identities in by_trace.values():
+        others |= identities - own
+    # Names come only from live skills in the request's own workspace scope,
+    # looked up for these version ids. Nothing read from ClickHouse is echoed.
+    catalogue = (
+        {
+            str(version.pk): version
+            for version in HubSkillVersion.objects.filter(
+                skill__in=resources_for_scope(scope=before.scope, kind="skill"),
+                pk__in=sorted(uuid_values(version for _, version, _ in others)),
+            ).select_related("skill")
+        }
+        if others
+        else {}
+    )
+
+    def resolve(identity: tuple[str, str, str]) -> HubSkillVersion | None:
+        skill_id, version_id, digest = identity
+        known = catalogue.get(version_id)
+        if known is None or str(known.skill_id) != skill_id or known.digest != digest:
+            return None
+        return known
+
+    summary: dict[str, dict[str, Any]] = {}
+    unrecognized: dict[str, int] = {}
+    co_loaded_by_side: dict[str, dict[str, dict[str, Any]]] = {}
+    multi_traces: dict[str, set[tuple[str, str]]] = {}
+    for side, (_, loads) in sides.items():
+        traces = {trace_key(row) for row in loads}
+        multi: set[tuple[str, str]] = set()
+        unknown_traces: set[tuple[str, str]] = set()
+        co_loaded: dict[str, dict[str, Any]] = {}
+        for trace in sorted(traces):
+            for identity in sorted(by_trace.get(trace, set()) - own):
+                # Any other identity, named or not, ends "only this skill".
+                multi.add(trace)
+                known = resolve(identity)
+                if known is None:
+                    unknown_traces.add(trace)
+                    continue
+                entry = co_loaded.setdefault(
+                    str(known.skill_id),
+                    {"name": known.skill.name, "versions": set(), "traces": set()},
+                )
+                entry["versions"].add(known.number)
+                entry["traces"].add(trace)
+        summary[side] = {"traces": len(traces), "multi_skill_traces": len(multi)}
+        unrecognized[side] = len(unknown_traces)
+        co_loaded_by_side[side] = co_loaded
+        multi_traces[side] = multi
+
+    co_rows: list[dict[str, Any]] = []
+    for skill_id in set(co_loaded_by_side["before"]) | set(co_loaded_by_side["after"]):
+        old = co_loaded_by_side["before"].get(skill_id)
+        new = co_loaded_by_side["after"].get(skill_id)
+        present = new if new is not None else old
+        if present is None:
+            continue
+        old_versions = sorted(old["versions"]) if old else []
+        new_versions = sorted(new["versions"]) if new else []
+        co_rows.append(
+            {
+                "skill_id": skill_id,
+                "name": present["name"],
+                "before_versions": old_versions,
+                "after_versions": new_versions,
+                "before_traces": len(old["traces"]) if old else 0,
+                "after_traces": len(new["traces"]) if new else 0,
+                "changed": set(old_versions) != set(new_versions),
+            }
+        )
+    co_rows.sort(
+        key=lambda row: (
+            not row["changed"],
+            -(row["before_traces"] + row["after_traces"]),
+            row["name"],
+            row["skill_id"],
+        )
+    )
+    alone = {
+        side: [row for row in loads if trace_key(row) not in multi_traces[side]]
+        for side, (_, loads) in sides.items()
+    }
+    event_id = str(event.pk) if event else None
+    links = {
+        "before": before.metric_links(
+            alone["before"],
+            event_id=event_id,
+            side="before",
+            version_id=cohorts.old_id,
+        ),
+        "after": after.metric_links(
+            alone["after"],
+            event_id=event_id,
+            side="after",
+            version_id=cohorts.new_id,
+        ),
+    }
+    comparison_snapshots(links, event=event, window=window)
+    return {
+        "available": True,
+        "before": summary["before"],
+        "after": summary["after"],
+        "co_loaded": co_rows[:ATTRIBUTION_CO_LOADED_LIMIT],
+        "unrecognized": unrecognized,
+        "only_this_skill": {
+            "agents": len(
+                {agent_key(row) for row in alone["before"]}
+                & {agent_key(row) for row in alone["after"]}
+            ),
+            "metrics": compare_metrics(
+                before.metrics(alone["before"]), after.metrics(alone["after"])
+            ),
+            "links": links,
+        },
+    }
+
+
 def comparison(*, principal, workspace, query):
     # A cursor page reuses the move and clock page 1 resolved. A newer move or a
     # later "now" would change the rows the cursor's page key walks. Each page
@@ -2224,7 +2565,7 @@ def comparison(*, principal, workspace, query):
         }
     for links in [all_links, same_links, *(row["links"] for row in rows)]:
         comparison_snapshots(links, event=event, window=query["window"])
-    return {
+    result = {
         "event_id": str(event.pk) if event else None,
         "label": query["label"],
         "from_version": event.from_version if event else None,
@@ -2263,3 +2604,17 @@ def comparison(*, principal, workspace, query):
         "totals_note": TOTALS_NOTE,
         "consequence": consequence_payload(event),
     }
+    # Last, after every other field: the member read spends the request's one
+    # deadline, and a failed read must leave the rest of the card as it was.
+    result["attribution"] = (
+        multi_skill_attribution(
+            before=before,
+            after=after,
+            cohorts=cohorts,
+            event=event,
+            window=query["window"],
+        )
+        if resource.kind == "skill"
+        else None
+    )
+    return result

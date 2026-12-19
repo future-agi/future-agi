@@ -1054,6 +1054,87 @@ export function seedConnectedAgentValues(opts: { organizationId: string; workspa
   return runInlineSeed<AgentValuesSeed>('e2e-agent-values-', AGENT_VALUES_SEED_SCRIPT, opts);
 }
 
+export interface AgentListSeed {
+  /** Created first, so it is the older of the two by `created_at`. */
+  olderId: string;
+  olderName: string;
+  olderVersionId: string;
+  newerId: string;
+  newerName: string;
+  newerVersionId: string;
+  /** The per-seed token both names end in; it narrows the Connected agents list to these two rows. */
+  token: string;
+}
+
+// Two plain text agents (no provider, no runtime row, not owned by an environment, so the version route accepts
+// them) with one active version each. Both rows are then dated apart by a queryset update, the older first on
+// `created_at` and on `updated_at`, so the order before the flow's own new version is the creation order and does not
+// depend on how close together the two inserts landed. Built through the ORM for the reason `seedCallExecutions`
+// gives: no hosted-agent infra runs in this harness.
+const AGENT_LIST_SEED_SCRIPT = `
+import json
+import os
+from datetime import timedelta
+os.environ.setdefault("DJANGO_SETTINGS_MODULE", "tfc.settings.settings")
+import django
+django.setup()
+
+from django.utils import timezone
+
+from accounts.models import Organization
+from accounts.models.workspace import Workspace
+from simulate.models import AgentDefinition, AgentVersion
+
+
+def main():
+    organization = Organization.objects.get(id=os.environ["SEED_ORG_ID"])
+    workspace = Workspace.objects.get(id=os.environ["SEED_WORKSPACE_ID"])
+    suffix = os.environ["SEED_SUFFIX"]
+    now = timezone.now()
+
+    def make(label, age):
+        agent = AgentDefinition.objects.create(
+            agent_name=f"e2e-agent-order-{label}-{suffix}",
+            agent_type=AgentDefinition.AgentTypeChoices.TEXT,
+            inbound=True,
+            description=f"e2e agent list order seed {label}",
+            organization=organization,
+            workspace=workspace,
+            languages=["en"],
+        )
+        version = AgentVersion.objects.create(
+            agent_definition=agent,
+            organization=organization,
+            workspace=workspace,
+            description=f"e2e seed version {label}",
+            commit_message="e2e seed",
+            status=AgentVersion.StatusChoices.ACTIVE,
+        )
+        AgentDefinition.no_workspace_objects.filter(id=agent.id).update(
+            created_at=now - age, updated_at=now - age
+        )
+        return agent, version
+
+    older, older_version = make("older", timedelta(hours=2))
+    newer, newer_version = make("newer", timedelta(hours=1))
+    print(json.dumps({
+        "olderId": str(older.id),
+        "olderName": older.agent_name,
+        "olderVersionId": str(older_version.id),
+        "newerId": str(newer.id),
+        "newerName": newer.agent_name,
+        "newerVersionId": str(newer_version.id),
+        "token": suffix,
+    }))
+
+
+main()
+`;
+
+export function seedAgentListOrder(opts: { organizationId: string; workspaceId: string }): AgentListSeed {
+  return runInlineSeed<AgentListSeed>('e2e-agent-order-', AGENT_LIST_SEED_SCRIPT, opts);
+}
+
 /** Runs one seed script in the backend container for the caller's org and workspace; returns its last JSON line. */
 function runInlineSeed<T>(prefix: string, script: string, opts: { organizationId: string; workspaceId: string }): T {
   const container = resolveBackendContainer();

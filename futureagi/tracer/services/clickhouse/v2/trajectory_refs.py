@@ -103,6 +103,58 @@ def _one_side_envelope(raw: Any, side_key: str) -> Any:
     return kept
 
 
+def _uuid_text(value: object) -> str:
+    return str(value).strip().lower()
+
+
+def _allowed_projects(
+    project_id: str | None = None,
+    project_ids: Iterable[str] | None = None,
+) -> frozenset[str] | None:
+    """Normalize caller-authorized project ids, matching ``_ReadScope.of``.
+
+    Returns ``None`` only when neither ``project_id`` nor ``project_ids`` is
+    supplied. An explicitly supplied empty ``project_id`` or empty
+    ``project_ids`` returns an empty frozenset (fail-closed).
+    """
+    allowed: frozenset[str] | None = None
+    if project_id is not None:
+        cleaned = _uuid_text(project_id)
+        allowed = frozenset({cleaned}) if cleaned else frozenset()
+    if project_ids is not None:
+        listed = frozenset(
+            cleaned
+            for pid in project_ids
+            if pid is not None and (cleaned := _uuid_text(pid))
+        )
+        allowed = listed if allowed is None else allowed & listed
+    return allowed
+
+
+def _project_allowed(ref_project_id: object, allowed: frozenset[str] | None) -> bool:
+    if allowed is None:
+        return True
+    if ref_project_id is None:
+        return False
+    cleaned = _uuid_text(ref_project_id)
+    if not cleaned:
+        return False
+    return cleaned in allowed
+
+
+def _log_scope_violation(
+    ref_project_id: object, allowed: frozenset[str], surface: str
+) -> None:
+    logger.error(
+        "trajectory_hydration_scope_violation span_id=%s project_id=%s "
+        "allowed_project_ids=%s surface=%s",
+        "",
+        ref_project_id,
+        sorted(allowed),
+        surface,
+    )
+
+
 def _ref_row(value: Sequence[Any], column: str) -> dict[str, Any]:
     text, project_id, encoding, envelope, scope, hashes, tools, created_at = value
     side_key = _SIDE_KEYS[column]
@@ -127,13 +179,18 @@ def hydrate_refs(
     query_fn: Callable[[str, dict[str, Any]], list[dict[str, Any]]],
     state: th.TrajectoryReadState,
     surface: str,
+    project_id: str | None = None,
+    project_ids: Iterable[str] | None = None,
 ) -> list[SideText]:
     """The full text of every value, in order (one batched items read).
 
     Plain values and refs of non-items_v1 rows are inline. ZERO items
-    queries when no ref is items_v1. Raises ``TrajectoryHydrationUnavailable``
-    as ``hydrate_span_dicts`` does.
+    queries when no ref is items_v1. When ``project_id`` / ``project_ids``
+    is provided, refs outside the caller's project scope are never fetched
+    and are marked ``CONTENT_MISSING``. Raises
+    ``TrajectoryHydrationUnavailable`` as ``hydrate_span_dicts`` does.
     """
+    allowed = _allowed_projects(project_id, project_ids)
     out: list[SideText] = []
     rows: list[dict[str, Any]] = []
     positions: list[int] = []
@@ -144,6 +201,11 @@ def hydrate_refs(
             and value[2] == th.ENCODING_ITEMS_V1
             and state.projects_pointers
         ):
+            if not _project_allowed(value[1], allowed):
+                assert allowed is not None
+                _log_scope_violation(value[1], allowed, surface)
+                out[index] = SideText(ref_text(value), th.CONTENT_MISSING)
+                continue
             rows.append(_ref_row(value, column))
             positions.append(index)
     if not rows:
@@ -226,6 +288,8 @@ def hydrate_ref_prefixes(
     state: th.TrajectoryReadState,
     surface: str,
     first_batch: int = PREFIX_FIRST_BATCH,
+    project_id: str | None = None,
+    project_ids: Iterable[str] | None = None,
 ) -> list[SideText]:
     """The first ``limit`` bytes or code points of every value's full text.
 
@@ -239,6 +303,7 @@ def hydrate_ref_prefixes(
     if unit not in (UNIT_BYTES, UNIT_CHARS) or limit < 0:
         raise ValueError("prefix needs a unit of bytes or chars and limit >= 0")
     side_key = _SIDE_KEYS[column]
+    allowed = _allowed_projects(project_id, project_ids)
     out: list[SideText] = [SideText(ref_text(v), th.CONTENT_INLINE) for v in values]
     pending: list[_Prefix] = []
     for index, value in enumerate(values):
@@ -247,6 +312,11 @@ def hydrate_ref_prefixes(
             and value[2] == th.ENCODING_ITEMS_V1
             and state.projects_pointers
         ):
+            continue
+        if not _project_allowed(value[1], allowed):
+            assert allowed is not None
+            _log_scope_violation(value[1], allowed, surface)
+            out[index] = SideText(ref_text(value), th.CONTENT_MISSING)
             continue
         row = _ref_row(value, column)
         env = th._parse_envelope(value[3])

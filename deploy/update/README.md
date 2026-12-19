@@ -63,7 +63,12 @@ observed conflict (see recovery below). This is preservation, not compare-and-sw
    pulls again (`--pull never`, where Compose supports it), so only the
    verified images start. Then `/health/` must answer and every container
    must run the new image. One-off `docker compose run` containers (such as
-   initialization jobs) are left out of these checks.
+   initialization jobs) are left out of these checks. On Distributed this
+   `up` ends with `post-rollout-reconcile`, which runs after the new backend,
+   workers and fi-collector have started; the UI starts when it has finished
+   and `--wait` waits for it. A fi-collector outside this Compose project must
+   run the release before you apply. Production runs the step after `apply`
+   ([deploy/README.md](../README.md#upgrading-a-production-install)).
 
 Each run leaves a receipt in `.futureagi-updates/`.
 
@@ -93,7 +98,9 @@ cannot be proved: verify and repair the installation manually using a Compose
 release that records it. There is no adoption flag, automatic deletion, or
 ownership bypass.
 
-An install that followed `:latest` (empty version keys) is pinned to the
+An install with empty version keys (which runs the release pinned in the
+checked-out compose files, or a local build with `--from-source`, rather than
+floating `:latest`) is pinned to the
 release's version tags by its first update. On a Distributed install that
 includes `FI_COLLECTOR_VERSION`: `./bin/install` then pulls the published
 fi-collector instead of building it from the checkout. From then on `./bin/install` keeps
@@ -103,6 +110,7 @@ checked-out compose files pin) before re-running `./bin/install`. bin/update
 refuses to apply a release while another service runs a `latest` or untagged
 image (a compose override, say) unless `FI_ALLOW_FLOATING_IMAGES=1` is set in
 the shell or the env file; a rollback and an automatic update only warn.
+After upgrading, confirm the running images with `docker compose images`.
 
 ## Update a Standalone or Distributed install
 
@@ -227,17 +235,62 @@ cannot start on the migrated data, restore the backup taken before the
 update. Only the most recent update can be rolled back.
 
 **Before rolling back a release that sealed `OrgApiKey.secret_key` at rest:**
-previous releases compare `secret_key = <plaintext>` in SQL in both Django and
-`fi-collector`. Before running `./bin/update rollback --yes` (or reversing
-`accounts` migration `0044_orgapikey_seal_secret_key`), first stop the new
-release's application, worker and collector writers (for example
-`docker compose stop`) so no new sealed keys or default-phase post-migrate
-`reconcile_oss_upgrade_data` runs reseal rows, then run
-`python manage.py seal_org_api_keys --reverse` while
-`INTEGRATION_ENCRYPTION_KEY` is still present to restore plaintext
-`secret_key` values (and optionally
-`python manage.py migrate accounts 0043_merge_0041_authtoken_refresh_family_and_0042`
-while still on the new image) before rolling back.
+earlier releases compare `secret_key = <plaintext>` in SQL, in Django and in
+`fi-collector`, so they cannot authenticate sealed rows. Restore the plaintext
+values first, while this release's compose files are still checked out and
+`INTEGRATION_ENCRYPTION_KEY` is unchanged:
+
+1. Stop this release's writers and leave the databases running. Until the
+   rollback has finished, do not start this release again
+   (`docker compose up`, or `docker compose start app` on Standalone):
+   outside the production overlay, Distributed runs `post-rollout-reconcile`
+   again, and the Standalone bootstrap runs full upgrade reconciliation
+   (`--phase all`). Either one seals the values again.
+2. Run `seal_org_api_keys --reverse` with the operator environment it needs
+   (an application container refuses it). It prints one JSON line. Continue
+   only when `status` is `unsealed` or `clean` and `undecryptable` is `0`.
+   Undecryptable rows mean the configured key is not the one that sealed them.
+
+Distributed. For production, use the same commands with `$COMPOSE` from
+[deploy/README.md](../README.md#upgrading-a-production-install):
+
+```bash
+docker compose stop backend fi-collector worker worker-exact-aggregation worker-sql-workbench \
+  worker-default worker-tasks-s worker-tasks-l worker-tasks-xl worker-trace-ingestion \
+  worker-agent-compass worker-simulation-runner
+docker compose run --rm --no-deps \
+  -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator -e NO_STARTUP_DB_MUTATIONS=false \
+  -e FI_UPGRADE_RECONCILE_PHASE=expand \
+  --entrypoint python post-rollout-reconcile manage.py seal_org_api_keys --reverse
+```
+
+On Distributed this runs in `post-rollout-reconcile`, the job that seals the
+values, so it reads the same key settings, including any set only in `.env`
+(such as `INTEGRATION_ENCRYPTION_KEYS`). On production it is the service the
+post-rollout step runs in, with the same environment. `--no-deps` keeps `run`
+from starting the backend, workers and fi-collector that job waits for, so it
+starts nothing else and needs the databases step 1 left running.
+
+Standalone. The fallback reads the key the app keeps on its data volume when
+`.env` sets none:
+
+```bash
+docker compose stop app
+docker compose run --rm -w /app/backend \
+  -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator -e NO_STARTUP_DB_MUTATIONS=false \
+  -e FI_UPGRADE_RECONCILE_PHASE=expand \
+  app bash -c 'export INTEGRATION_ENCRYPTION_KEY="${INTEGRATION_ENCRYPTION_KEY:-$(cat /data/.integration-encryption-key)}"; exec python manage.py seal_org_api_keys --reverse'
+```
+
+Here `run --rm` starts only the databases `app` needs. To also reverse
+`accounts` migration `0044_orgapikey_seal_secret_key`, run the same command
+with `migrate accounts 0043_merge_0041_authtoken_refresh_family_and_0042` in
+place of `seal_org_api_keys --reverse`. With
+`FI_UPGRADE_RECONCILE_PHASE=expand`, the post-migrate reconciliation runs only
+its expand step, so it does not seal again. Then run
+`./bin/update rollback --yes` (`./bin/update --production rollback --yes` for
+production). For Helm, see
+[UPGRADING.md](../helm/futureagi/UPGRADING.md#restoring-api-key-secrets-before-a-rollback).
 
 ## When something fails
 
@@ -519,7 +572,25 @@ The workflow is checked out at the exact release tag before signing, so an
 existing pre-fix tag cannot run new bootstrap logic. Bootstrap does not mutate
 or repair that old release: if recovery is needed, create a new patch release
 (for example, `v1.59.2`) whose tag contains this fix, build and publish that
-release's own images and chart, then run bootstrap from the new tag. The new
+release's own images and chart, then run bootstrap from the new tag:
+
+```bash
+gh workflow run release-update-manifest.yml \
+  --repo future-agi/future-agi \
+  --ref vX.Y.Z \
+  -f version=vX.Y.Z \
+  -f bootstrap=true
+```
+
+Approve the single `production` environment gate when prompted, then confirm both
+signed assets are attached and verifiable:
+
+```bash
+gh release view vX.Y.Z --repo future-agi/future-agi --json assets --jq '.assets[].name'
+./bin/update check
+```
+
+The new
 release carries the application fix forward; its signed manifest is the first
 manual baseline.
 

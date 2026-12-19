@@ -368,17 +368,33 @@ class TestReviewApi:
 
         assert response.json()["error"] == code
 
-    def test_adding_a_rule_is_not_offered(self, client, workspace, waiting):
+    def test_adding_a_rule_is_recorded_and_adding_other_kinds_is_refused(
+        self, client, workspace, waiting
+    ):
         response = _post(
             client,
             workspace,
             URL.format(waiting.id) + "edits/",
-            {"op": "add", "kind": "rule", "id": "rule-new", "text": "Be kind"},
+            {"op": "add", "kind": "rule", "text": "Be kind"},
         )
 
-        assert response.status_code == 400, response.content
+        assert response.status_code == 200, response.content
         waiting.refresh_from_db()
-        assert stored_review(waiting)["edits"] == []
+        edits = stored_review(waiting)["edits"]
+        assert len(edits) == 1
+        assert edits[0]["op"] == "add"
+        assert edits[0]["kind"] == "rule"
+        assert edits[0]["text"] == "Be kind"
+
+        bad = _post(
+            client,
+            workspace,
+            URL.format(waiting.id) + "edits/",
+            {"op": "add", "kind": "table", "id": "table-new", "text": "Extra"},
+        )
+        assert bad.status_code == 400, bad.content
+        waiting.refresh_from_db()
+        assert len(stored_review(waiting)["edits"]) == 1
 
     def test_the_last_use_case_cannot_be_removed(self, client, workspace, waiting):
         path = URL.format(waiting.id) + "edits/"

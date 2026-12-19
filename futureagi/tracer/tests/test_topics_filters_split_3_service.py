@@ -8,6 +8,7 @@ and unit data, so their sessions need no ClickHouse.
 
 from __future__ import annotations
 
+import json
 import uuid
 from datetime import UTC, datetime, timedelta
 
@@ -17,6 +18,7 @@ from tracer.models.insights import InsightConfig, InsightRun
 from tracer.services.topics import split as split_service
 from tracer.services.topics import store
 from tracer.tests._topics import topic
+from tracer.utils.skill_files_read import RESERVED_KEY_MESSAGE
 
 pytestmark = pytest.mark.django_db
 
@@ -276,6 +278,42 @@ def test_the_id_reason_comes_before_any_other():
     assert split_service.eligible(
         {"key": "trace_id", "type": "system", "value_type": "array"}
     ) == (False, split_service.ID_REASON)
+
+
+@pytest.mark.parametrize(
+    "prop",
+    [
+        {"key": "fi.skill.files_read.path", "type": "attribute"},
+        {"key": "fi.skill", "type": "attribute"},
+        {"key": "fi", "type": "system"},
+        {"key": "fi.skill.files_read.path", "type": "annotation"},
+    ],
+)
+def test_a_skill_file_read_key_cannot_split(prop):
+    assert split_service.eligible(prop) == (False, RESERVED_KEY_MESSAGE)
+
+
+@pytest.mark.parametrize("key", ["fi.skill", "fi.skill.files_read.dropped_count"])
+def test_a_skill_file_read_measure_reads_no_attribute(key):
+    # Handled as any id split does not know: measures.value() refuses it.
+    measure = split_service._measure(f"attr:{key}", split_service.LIVE)
+    assert measure.fallback is True
+    assert measure.needs is None
+    plain = split_service._measure("attr:retries", split_service.LIVE)
+    assert plain.needs == ("attrs", "retries")
+
+
+def test_split_values_are_read_without_skill_file_read_evidence():
+    path = "/srv/skills/pdf-tools/SKILL.md"
+    read = split_service._read_spec({"key": "agent.fi.skill", "type": "attribute"})
+    stored = json.dumps({"name": "pdf-tools", "files_read": {"path": path}})
+
+    assert split_service._read_value(read, [stored]) == '{"name": "pdf-tools"}'
+    # A reserved annotation label is not read; the key itself still is.
+    annotation = split_service._read_spec(
+        {"key": "quality", "type": "annotation", "label": "fi.skill.files_read.path"}
+    )
+    assert annotation.keys == ("annotation.quality",)
 
 
 # ── Value groups ────────────────────────────────────────────────────────────
@@ -764,6 +802,19 @@ def test_many_valued_and_annotation_keys_are_never_suggested(
     bridge.add(LOGIN, 60, 55, {"annotation.Quality": "good"})
 
     assert bridge_suggest(observe_project, run) == []
+
+
+def test_skill_file_read_keys_are_never_suggested(observe_project, monkeypatch):
+    # fi.skill groups the sessions exactly as plan_tier does, so it would tie
+    # with it and come first by key.
+    run = report_run(observe_project)
+    bridge = Bridge(monkeypatch)
+    bridge.add(REFUND, 40, 22, {"fi.skill": True, "plan_tier": "business"})
+    bridge.add(REFUND, 100, 91, {"fi.skill": False, "plan_tier": "free"})
+
+    items = bridge_suggest(observe_project, run)
+
+    assert [item["key"] for item in items] == ["plan_tier"]
 
 
 def test_ties_are_ordered_by_key(observe_project, monkeypatch):

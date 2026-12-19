@@ -18,6 +18,7 @@ from tracer.services.topics.alerts import (
     TOPIC_ONLY_KINDS,
     threshold_problem,
 )
+from tracer.utils.skill_files_read import RESERVED_KEY_MESSAGE, reserved_value_key
 from tracer.validators import validate_slack_webhook_url
 
 MAX_EMAILS = 5
@@ -67,6 +68,14 @@ class TopicAlertCreateRequestSerializer(serializers.Serializer):
     def validate_emails(self, value):
         if len(value) > MAX_EMAILS:
             raise serializers.ValidationError(f"Up to {MAX_EMAILS} emails.")
+        return value
+
+    def validate_measure(self, value):
+        # A span attribute whose values are never read back (skill file-read
+        # evidence and its containers) cannot be an alert's measure.
+        text = value.strip()
+        if text.startswith("attr:") and reserved_value_key(text[len("attr:") :]):
+            raise serializers.ValidationError(RESERVED_KEY_MESSAGE)
         return value
 
     def validate(self, attrs):
