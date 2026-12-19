@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
+	"strings"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/routing"
@@ -130,6 +132,7 @@ func attributeProviderFailure(e *models.APIError, name, owner string) *models.AP
 		Code:          e.Code,
 		Param:         e.Param,
 		Metadata:      meta,
+		RetryAfter:    sanitizeRetryAfter(e.RetryAfter),
 		RetryAfterSec: e.RetryAfterSec,
 	}
 	// A provider's answer never reaches the client with one of the gateway's
@@ -151,6 +154,7 @@ func attributeProviderFailure(e *models.APIError, name, owner string) *models.AP
 	if status == http.StatusUnauthorized || status == http.StatusForbidden {
 		out.Status, out.Type, out.Code = http.StatusBadGateway, models.ErrTypeUpstream, codeProviderAuthFailed
 		out.Message = providerAuthMessage(name, owner, status)
+		out.RetryAfter = ""
 		delete(meta, "provider_message")
 		return out
 	}
@@ -238,4 +242,32 @@ func providerLabel(id string) string {
 // on: not empty, and not a bare "provider_" naming nothing.
 func wellFormedProviderCode(code string) bool {
 	return code != "" && code != "provider_"
+}
+
+// sanitizeRetryAfter returns an upstream Retry-After header value worth passing
+// on (RFC 9110 section 10.2.3): non-negative delay-seconds or a valid
+// HTTP-date, and nothing else.
+func sanitizeRetryAfter(raw string) string {
+	v := strings.TrimSpace(raw)
+	if v == "" || len(v) > 64 {
+		return ""
+	}
+	allDigits := true
+	for i := 0; i < len(v); i++ {
+		if v[i] < '0' || v[i] > '9' {
+			allDigits = false
+			break
+		}
+	}
+	if allDigits {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 {
+			return ""
+		}
+		return strconv.Itoa(n)
+	}
+	if _, err := http.ParseTime(v); err == nil {
+		return v
+	}
+	return ""
 }
