@@ -66,6 +66,13 @@ const number = {
 // What a project counts when the rows do not say: sessions.
 const SESSIONS = { one: "session", many: "sessions" };
 const capital = (word) => word.charAt(0).toUpperCase() + word.slice(1);
+// A rate's change in points, as the topic chart words it: "+3 pts",
+// "−1 pt", "±0 pts".
+const pointsChange = (delta) => {
+  const n = Math.round(delta * 100);
+  const sign = n > 0 ? "+" : n < 0 ? "−" : "±";
+  return `${sign}${Math.abs(n)} ${Math.abs(n) === 1 ? "pt" : "pts"}`;
+};
 
 // Keeps a tooltip 8px inside the window, never against its edge.
 const KEEP_IN_VIEW = {
@@ -415,9 +422,15 @@ function Trend({ topic, measure, units }) {
   const beforeChange = Math.min(last, Math.max(0, cut - 1));
   const fraction = (p) => `${(100 * x(p)) / 600}%`;
   // The goal is a stat beside the title and a label on its line, so the
-  // caption row names only the chart's span until the chart is read point by
-  // point.
-  const quiet = goal != null && cursor == null;
+  // caption row names only the chart's span. The row stays as it is while
+  // the chart is read point by point: the day's numbers float by the line.
+  const quiet = goal != null;
+  // The day before the one read, for its change in points.
+  const before = index > 0 ? points[index - 1] : null;
+  const dayChange =
+    unit === "pct" && before && Number.isFinite(before.value)
+      ? pointsChange(active.value - before.value)
+      : null;
   // The days the chart spans, first day to last, counting days with no
   // reading.
   const spanDays = Math.round(duration / 86400000) + 1;
@@ -450,21 +463,10 @@ function Trend({ topic, measure, units }) {
         sx={{ ...caption, mb: 0.75, minHeight: 18 }}
       >
         {heading && <span>{heading}</span>}
-        {cursor != null ? (
+        {goal == null && Number.isFinite(reference) && (
           <span>
-            {valueText}
-            {daily && Number.isFinite(active.sessions)
-              ? ` · ${formatCount(active.sessions)} ${units.many}`
-              : ""}
+            {topic.comparison || "Previous report"} · {metric(reference, unit)}
           </span>
-        ) : (
-          goal == null &&
-          Number.isFinite(reference) && (
-            <span>
-              {topic.comparison || "Previous report"} ·{" "}
-              {metric(reference, unit)}
-            </span>
-          )
         )}
       </Stack>
       <Box sx={{ display: "flex", gap: 1, flex: 1, py: 0.5 }}>
@@ -725,6 +727,47 @@ function Trend({ topic, measure, units }) {
               transform: "translate(-50%,-50%)",
             }}
           />
+          {/* The day read: its date, value, change on the day before and
+              volume, in a tip beside the crosshair, as the design's chart
+              does. The slider's value text says the same. */}
+          {cursor != null && (
+            <Box
+              aria-hidden
+              data-testid="trend-tip"
+              sx={{
+                ...caption,
+                position: "absolute",
+                top: 4,
+                left: fraction(active),
+                transform:
+                  x(active) > 420
+                    ? "translateX(calc(-100% - 12px))"
+                    : "translateX(12px)",
+                px: 1,
+                py: 0.75,
+                bgcolor: "background.paper",
+                border: "1px solid",
+                borderColor: "divider",
+                borderRadius: "6px",
+                pointerEvents: "none",
+                whiteSpace: "nowrap",
+              }}
+            >
+              <Box sx={{ color: "text.primary", fontWeight: 500 }}>
+                {`${shortDay(active.date)}${releasedThen}`}
+              </Box>
+              <Box>
+                {`${label} `}
+                <Box component="b" sx={{ color: "text.primary" }}>
+                  {metric(active.value, unit)}
+                </Box>
+              </Box>
+              {dayChange && <Box>{`${dayChange} vs the day before`}</Box>}
+              {daily && Number.isFinite(active.sessions) && (
+                <Box>{`${formatCount(active.sessions)} ${units.many}`}</Box>
+              )}
+            </Box>
+          )}
         </Box>
       </Box>
       <Stack

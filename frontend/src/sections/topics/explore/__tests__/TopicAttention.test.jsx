@@ -610,6 +610,20 @@ describe("Worth your attention on live Topics", () => {
     );
   });
 
+  it("reads a day in a tip beside the crosshair, the caption row as it was", () => {
+    renderCards();
+    fireEvent.keyDown(screen.getByRole("slider"), { key: "End" });
+    const tip = screen.getByTestId("trend-tip");
+    expect(tip).toHaveTextContent(shortDay(refund.daily.at(-1).date));
+    expect(tip).toHaveTextContent("61%");
+    expect(tip).toHaveTextContent("+1 pt vs the day before");
+    expect(tip).toHaveTextContent("900 sessions");
+    fireEvent.keyDown(screen.getByRole("slider"), { key: "ArrowLeft" });
+    expect(screen.getByTestId("trend-tip")).toHaveTextContent(
+      "−1 pt vs the day before",
+    );
+  });
+
   it("reads the release's own day from its label, naming the release", async () => {
     renderCards();
     fireEvent.pointerMove(screen.getByText("Prompt v2.4"));
