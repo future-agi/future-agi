@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -114,10 +114,19 @@ def test_prepare_simulation_analysis_input_includes_failed_call_status_and_null_
         captured_calls.append((args, kwargs))
         return _FakeCallQuerySet([failed_call])
 
+    te_qs = MagicMock()
+    te_qs.get.return_value = te
+    call_qs = MagicMock()
+    call_qs.filter.side_effect = _fake_filter
+
     with (
-        patch.object(agent_optimiser.TestExecution.objects, "get", return_value=te),
-        patch.object(
-            agent_optimiser.CallExecution.objects, "filter", side_effect=_fake_filter
+        patch(
+            "simulate.utils.agent_optimiser.TestExecution",
+            SimpleNamespace(objects=te_qs),
+        ),
+        patch(
+            "simulate.utils.agent_optimiser.CallExecution",
+            SimpleNamespace(objects=call_qs, CallStatus=CallExecution.CallStatus),
         ),
         patch.object(agent_optimiser, "_get_eval_configs", return_value=[]),
         patch.object(agent_optimiser, "live_eval_specs", return_value={}),
@@ -188,12 +197,19 @@ def test_prepare_simulation_analysis_input_returns_none_when_no_readable_calls()
         run_test_id=uuid.uuid4(),
         run_test=SimpleNamespace(id=uuid.uuid4(), name="Run Empty"),
     )
+    te_qs = MagicMock()
+    te_qs.get.return_value = te
+    call_qs = MagicMock()
+    call_qs.filter.return_value = _FakeCallQuerySet([])
+
     with (
-        patch.object(agent_optimiser.TestExecution.objects, "get", return_value=te),
-        patch.object(
-            agent_optimiser.CallExecution.objects,
-            "filter",
-            return_value=_FakeCallQuerySet([]),
+        patch(
+            "simulate.utils.agent_optimiser.TestExecution",
+            SimpleNamespace(objects=te_qs),
+        ),
+        patch(
+            "simulate.utils.agent_optimiser.CallExecution",
+            SimpleNamespace(objects=call_qs, CallStatus=CallExecution.CallStatus),
         ),
     ):
         assert agent_optimiser.prepare_simulation_analysis_input(str(te_id)) is None
