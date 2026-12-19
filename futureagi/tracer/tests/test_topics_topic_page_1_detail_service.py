@@ -1246,6 +1246,44 @@ def test_the_alert_says_whether_it_is_on_muted_or_off(observe_project, config):
     assert read(observe_project, refunds)["alert"]["status"] == "disabled"
 
 
+def test_the_chart_draws_the_changes_marked_as_expected(observe_project, config):
+    """A change marked as expected is a break on every chart of the
+    project: the topic page lists it with its explainer name, beside the
+    releases, while it falls inside the chart's days."""
+    from tracer.models.why import EXPECTED, SOURCE_UI, ChangeMarker
+
+    refunds = make_topic(observe_project, "Refund status")
+    add_facts(observe_project, refunds, 6)
+
+    def mark(days_ago, key):
+        return ChangeMarker.no_workspace_objects.create(
+            project=observe_project,
+            organization_id=observe_project.organization_id,
+            workspace_id=observe_project.workspace_id,
+            kind=EXPECTED,
+            name=f"Expected change {key}",
+            at=timezone.now() - timedelta(days=days_ago),
+            source=SOURCE_UI,
+            metadata={"event_key": key, "display_name": "Tone v4"},
+        )
+
+    shown = mark(2, "k1")
+    # Older than the chart's days: not drawn.
+    mark(40, "k2")
+
+    markers = read(observe_project, refunds)["markers"]
+    assert markers == [
+        {
+            "id": str(shown.id),
+            "name": "Tone v4",
+            "at": topic_detail._iso(shown.at),
+            "kind": EXPECTED,
+            "attributed": False,
+            "rule": None,
+        }
+    ]
+
+
 def test_the_page_opens_without_the_optional_modules(
     observe_project, config, monkeypatch
 ):

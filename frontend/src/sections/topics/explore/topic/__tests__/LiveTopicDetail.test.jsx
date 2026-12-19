@@ -547,6 +547,25 @@ describe("live topic page header", () => {
     expect(screen.getByRole("button", { name: "Fix plan" })).toBeVisible();
   });
 
+  it("names the cause and how sure in the Why button's tooltip", () => {
+    h.detail.mockReturnValue({
+      data: detail({
+        topic: {
+          why: {
+            explanation_id: "e1",
+            clickable: true,
+            cause: "Prompt v2.4",
+            confidence: "likely",
+          },
+        },
+      }),
+    });
+    mount();
+    const why = screen.getByRole("link", { name: "Why it dropped" });
+    // As the design's topic header words it: the cause, then the word.
+    expect(why.getAttribute("title")).toBe("Prompt v2.4 · Likely");
+  });
+
   it("names a saved explanation of a move for the better Why it improved", () => {
     const better = metrics.map((cell) =>
       cell.id === "measure"
@@ -1762,6 +1781,37 @@ describe("live topic chart", () => {
     });
     mount();
     expect(h.chart.mock.calls.at(-1)[0].marker).toBeNull();
+  });
+
+  it("draws a change marked as expected as a named break", () => {
+    h.detail.mockReturnValue({
+      data: detail({
+        markers: [
+          {
+            id: "m1",
+            name: "Prompt v2.4",
+            at: "2026-11-24T10:00:00+00:00",
+            kind: "release",
+            attributed: false,
+          },
+          {
+            id: "x1",
+            name: "Tone v4",
+            at: "2026-11-24T10:00:00+00:00",
+            kind: "expected",
+            attributed: false,
+          },
+        ],
+      }),
+    });
+    mount();
+    const { cohorts } = h.chart.mock.calls.at(-1)[0].marker;
+    expect(cohorts.map((cohort) => cohort.label)).toEqual([
+      "Before",
+      "Tone v4 · marked as expected",
+    ]);
+    // A mark opens no explanation of its own.
+    expect(cohorts[1].onOpen).toBeUndefined();
   });
 
   it("orders the sections by the topic's story", () => {

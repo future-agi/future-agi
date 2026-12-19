@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useState } from "react";
 import PropTypes from "prop-types";
 import { Link as RouterLink } from "react-router-dom";
 import { Box, Stack, Tooltip, Typography, useTheme } from "@mui/material";
@@ -10,8 +10,11 @@ import { strongChange, worsened } from "./liveModel";
 
 // Live Topics' Over time view, as the design draws it: one small card per
 // topic in a three-column grid, its measure a day as a line over faint
-// daily sessions, with the project's releases dashed ("v2.4 · Nov 24").
-// Cards that changed come first and are outlined: red got worse, green got
+// daily sessions. A card draws a release dashed and named ("Prompt v2.4 ·
+// Dec 11") only when its topic is clearly worse on it, as the server's
+// release attribution says (the row's `release`). Hovering a card reads
+// out a day: the day and its release, the measure and the sessions. Cards
+// that changed come first and are outlined: red got worse, green got
 // better, purple new; the header counts them.
 
 const W = 100;
@@ -63,8 +66,39 @@ function sharedRange(topics, unit) {
   return { lo: 0, hi: Math.max(...read, 0) || 1 };
 }
 
-function MiniChart({ topic, unit, releases, tone, range }) {
+/**
+ * The release a card draws: its topic's attributed release (`{ id, name,
+ * at }`, the server's rule) on one of the card's days, with the index of
+ * that day; null with none, or one outside the days drawn.
+ */
+function cardRelease(topic, days) {
+  const release = topic?.release;
+  const at = Date.parse(release?.at);
+  if (!release?.name || !Number.isFinite(at)) return null;
+  const i = days.indexOf(dayOf(at));
+  return i >= 0 ? { name: release.name, day: days[i], i } : null;
+}
+
+/**
+ * A day's readout as the topic chart's hover words it: "Dec 11 · Prompt
+ * v2.4" (the release only on its own day), the measure that day ("Resolution
+ * rate 93%", or "no reading"), and the units that day ("1,770 sessions").
+ */
+function dayReadout({ day, release, value, sessions, measure, units }) {
+  const head = [shortDay(day), release?.day === day ? release.name : ""]
+    .filter(Boolean)
+    .join(" · ");
+  const label = measure?.label || "Measure";
+  const reading = Number.isFinite(value)
+    ? `${label} ${metric(value, measure?.unit)}`
+    : `${label}: no reading`;
+  return [head, reading, `${formatCount(sessions || 0)} ${units}`];
+}
+
+function MiniChart({ topic, measure, units, tone, range }) {
   const theme = useTheme();
+  const [hover, setHover] = useState(null);
+  const unit = measure?.unit;
   const bars = fourteen(topic);
   const days = bars.map((p) => p.date);
   const line = new Map(
@@ -84,58 +118,125 @@ function MiniChart({ topic, unit, releases, tone, range }) {
   const path = points
     .map(([v, i], k) => `${k ? "L" : "M"}${x(i)},${y(v)}`)
     .join(" ");
-  const marks = (releases ?? [])
-    .map((release) => ({ release, i: days.indexOf(dayOf(release.t)) }))
-    .filter(({ i }) => i >= 0);
-  // Every card draws the release line; only a card the release moved (its
-  // change card ties it to that day) names it.
-  const named = marks.filter(
-    ({ release }) => topic.marker?.date === dayOf(release.t),
-  );
+  // Only the release this topic is clearly worse on is drawn and named.
+  const release = cardRelease(topic, days);
   const axis = unit === "pct" ? [1, 0.5, 0] : null;
+  const readout =
+    hover === null
+      ? ""
+      : dayReadout({
+          day: days[hover],
+          release,
+          value: values[hover],
+          sessions: bars[hover]?.value,
+          measure,
+          units,
+        });
+  const pick = (event) => {
+    const box = event.currentTarget.getBoundingClientRect();
+    if (!box.width) return;
+    const share = (event.clientX - box.left) / box.width;
+    const i = Math.floor(share * days.length);
+    setHover(Math.min(days.length - 1, Math.max(0, i)));
+  };
   return (
     <Box sx={{ position: "relative", pl: axis ? 3.5 : 0 }}>
-      <Box
-        component="svg"
-        viewBox={`0 0 ${W} ${H}`}
-        preserveAspectRatio="none"
-        aria-hidden="true"
-        sx={{ width: "100%", height: 64, display: "block" }}
+      <Tooltip
+        open={hover !== null}
+        followCursor
+        disableInteractive
+        title={
+          readout ? (
+            <Box data-testid="time-card-readout">
+              {readout.map((text) => (
+                <Typography key={text} variant="s3" component="div">
+                  {text}
+                </Typography>
+              ))}
+            </Box>
+          ) : (
+            ""
+          )
+        }
       >
-        {bars.map((p, i) => (
-          <rect
-            key={p.date}
-            x={x(i) - W / days.length / 2 + 0.6}
-            width={Math.max(0.5, W / days.length - 1.2)}
-            y={H - (H * 0.6 * (p.value || 0)) / top}
-            height={(H * 0.6 * (p.value || 0)) / top}
-            fill={theme.palette.action.selected}
-          />
-        ))}
-        {marks.map(({ release, i }) => (
-          <line
-            key={release.id ?? release.name}
-            x1={x(i)}
-            x2={x(i)}
-            y1={0}
-            y2={H}
-            stroke={theme.palette.text.secondary}
-            strokeDasharray="2 2"
-            vectorEffect="non-scaling-stroke"
-          />
-        ))}
-        {read.length > 1 && (
-          <path
-            d={path}
-            fill="none"
-            stroke={LINE[tone]?.(theme) ?? seriesColor(theme, 0)}
-            strokeWidth={2}
-            vectorEffect="non-scaling-stroke"
-            data-testid="time-card-line"
-            data-tone={tone}
-          />
-        )}
-      </Box>
+        <Box
+          sx={{ position: "relative" }}
+          onMouseMove={pick}
+          onMouseLeave={() => setHover(null)}
+          data-testid="time-card-chart"
+        >
+          <Box
+            component="svg"
+            viewBox={`0 0 ${W} ${H}`}
+            preserveAspectRatio="none"
+            aria-hidden="true"
+            sx={{ width: "100%", height: 64, display: "block" }}
+          >
+            {bars.map((p, i) => (
+              <rect
+                key={p.date}
+                x={x(i) - W / days.length / 2 + 0.6}
+                width={Math.max(0.5, W / days.length - 1.2)}
+                y={H - (H * 0.6 * (p.value || 0)) / top}
+                height={(H * 0.6 * (p.value || 0)) / top}
+                fill={theme.palette.action.selected}
+              />
+            ))}
+            {release && (
+              <line
+                x1={x(release.i)}
+                x2={x(release.i)}
+                y1={0}
+                y2={H}
+                stroke={theme.palette.text.secondary}
+                strokeDasharray="2 2"
+                vectorEffect="non-scaling-stroke"
+                data-testid="time-card-release-line"
+              />
+            )}
+            {hover !== null && (
+              <line
+                x1={x(hover)}
+                x2={x(hover)}
+                y1={0}
+                y2={H}
+                stroke={theme.palette.divider}
+                vectorEffect="non-scaling-stroke"
+              />
+            )}
+            {read.length > 1 && (
+              <path
+                d={path}
+                fill="none"
+                stroke={LINE[tone]?.(theme) ?? seriesColor(theme, 0)}
+                strokeWidth={2}
+                vectorEffect="non-scaling-stroke"
+                data-testid="time-card-line"
+                data-tone={tone}
+              />
+            )}
+          </Box>
+          {release && (
+            <Typography
+              variant="s3"
+              color="text.secondary"
+              noWrap
+              data-testid="time-card-release"
+              sx={{
+                position: "absolute",
+                top: -2,
+                left: `${(100 * x(release.i)) / W}%`,
+                transform: x(release.i) > W / 2 ? "translateX(-100%)" : "none",
+                px: 0.5,
+                maxWidth: "60%",
+                pointerEvents: "none",
+              }}
+            >
+              {release.name} · {shortDay(release.day)}
+            </Typography>
+          )}
+        </Box>
+      </Tooltip>
       {axis && (
         <Box
           aria-hidden="true"
@@ -174,31 +275,13 @@ function MiniChart({ topic, unit, releases, tone, range }) {
           {shortDay(days.at(-1))}
         </Typography>
       </Stack>
-      {named.slice(0, 1).map(({ release, i }) => (
-        <Typography
-          key={release.id ?? release.name}
-          variant="s3"
-          color="text.secondary"
-          noWrap
-          sx={{
-            position: "absolute",
-            top: -2,
-            left: `${(100 * x(i)) / W}%`,
-            transform: x(i) > W / 2 ? "translateX(-100%)" : "none",
-            px: 0.5,
-            maxWidth: "60%",
-          }}
-        >
-          {release.name} · {shortDay(dayOf(release.t))}
-        </Typography>
-      ))}
     </Box>
   );
 }
 MiniChart.propTypes = {
   topic: PropTypes.object.isRequired,
-  unit: PropTypes.string,
-  releases: PropTypes.array,
+  measure: PropTypes.object,
+  units: PropTypes.string,
   tone: PropTypes.string,
   range: PropTypes.shape({ lo: PropTypes.number, hi: PropTypes.number })
     .isRequired,
@@ -207,7 +290,6 @@ MiniChart.propTypes = {
 export default function LiveTimeGrid({
   topics,
   measure,
-  releases,
   topicPath,
   comparison,
   units = "sessions",
@@ -287,8 +369,8 @@ export default function LiveTimeGrid({
             </Stack>
             <MiniChart
               topic={topic}
-              unit={measure.unit}
-              releases={releases}
+              measure={measure}
+              units={units}
               tone={tone}
               range={range}
             />
@@ -299,10 +381,10 @@ export default function LiveTimeGrid({
   );
 }
 LiveTimeGrid.propTypes = {
+  // Each topic's row; its `release` ({ id, name, at }) is the release the
+  // server found it clearly worse on over the 14 days drawn.
   topics: PropTypes.array.isRequired,
   measure: PropTypes.object.isRequired,
-  // The project's releases in the window: [{id, name, t}].
-  releases: PropTypes.array,
   topicPath: PropTypes.func.isRequired,
   // The window the changes compare with ("Previous 7 days").
   comparison: PropTypes.string,

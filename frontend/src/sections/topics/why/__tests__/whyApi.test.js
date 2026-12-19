@@ -11,6 +11,8 @@ import {
   ACTION,
   BUILT_ACTIONS,
   COMPARE_AFTER_MS,
+  FIRST_POLLS,
+  FIRST_POLL_MS,
   LANES,
   POLL_MS,
   SYSTEM_MEASURES,
@@ -68,6 +70,7 @@ import {
   topicMeasureOptions,
   unsaveExplanation,
   verdictCause,
+  verdictSentence,
   waterfallModel,
   guardNextVersion,
   guardOffer,
@@ -601,6 +604,19 @@ describe("primaryAction", () => {
     // another topic as its one button.
     const fits = timing([row("not_tested", cancel.id)]);
     expect(primaryAction(fits, { worse: true, scoped: true })).toBeNull();
+    // With another change fitting by timing too, opening one would pick a
+    // cause the run did not find: no single action.
+    const two = timing([
+      row("not_tested", cancel.id),
+      {
+        source: "prompt",
+        origin: "from Prompts",
+        event_id: "prompt:v23:20261124T0000",
+        state: "not_tested",
+        word: "v2.3, Nov 24, not checked",
+      },
+    ]);
+    expect(primaryAction(two, { worse: true })).toBeNull();
   });
 
   it("reads a topic or filtered request as scoped", () => {
@@ -925,6 +941,20 @@ describe("the read's polling and retries", () => {
     expect(pollInterval(query("success", runStatus))).toBe(POLL_MS);
   });
 
+  it("reads a fresh run sooner at first, then every POLL_MS", () => {
+    const read = (count) => ({
+      state: {
+        status: "success",
+        data: { status: "running" },
+        dataUpdateCount: count,
+      },
+    });
+    expect(pollInterval(read(1))).toBe(FIRST_POLL_MS);
+    expect(pollInterval(read(FIRST_POLLS))).toBe(FIRST_POLL_MS);
+    expect(pollInterval(read(FIRST_POLLS + 1))).toBe(POLL_MS);
+    expect(FIRST_POLL_MS).toBeLessThan(POLL_MS);
+  });
+
   it.each(["completed", "failed", undefined])(
     "stops polling a run that is %s",
     (runStatus) => {
@@ -1187,17 +1217,28 @@ describe("howChecks", () => {
 
 describe("checkedFooter", () => {
   it("counts the lanes read, the changes in the window and those near the start", () => {
-    // The window starts Nov 18, but the chart draws from its first point,
-    // Nov 23, to Dec 2: the days the chart shows.
+    // The window runs Nov 18 – Dec 1, but the chart draws its points, Nov
+    // 23 to Nov 26: the four days the chart shows.
     expect(checkedFooter(explanation())).toMatch(
-      /^\d+ sources? checked · 2 changes in 9 days · 1 near when it started\.$/,
+      /^\d+ sources? checked · 2 changes in 4 days · 1 near when it started\.$/,
     );
     const whole = explanation({
       result: {
-        series: { unit: "%", points: [{ t: "2026-11-18T00:00:00+00:00" }] },
+        series: {
+          unit: "%",
+          points: [
+            { t: "2026-11-18T00:00:00+00:00" },
+            { t: "2026-12-01T23:00:00+00:00" },
+          ],
+        },
       },
     });
     expect(checkedFooter(whole)).toMatch(/· 2 changes in 14 days · /);
+    // With no point drawn, the window's days.
+    const empty = explanation({
+      result: { series: { unit: "%", points: [] } },
+    });
+    expect(checkedFooter(empty)).toMatch(/· 2 changes in 14 days/);
   });
 
   it("leaves out the start for normal ups and downs, and says nothing without lanes", () => {
@@ -1210,7 +1251,7 @@ describe("checkedFooter", () => {
         change: { ...base.result.change, is_noise: true },
       },
     };
-    expect(checkedFooter(noise)).toMatch(/· 2 changes in 9 days\.$/);
+    expect(checkedFooter(noise)).toMatch(/· 2 changes in 4 days\.$/);
     expect(checkedFooter({ result: {} })).toBe("");
   });
 });
@@ -2086,6 +2127,24 @@ describe("Previous 7 days on a window that ends mid-day", () => {
     });
   });
 
+  it("names only the days the series has points on", () => {
+    // The series starts Dec 5 and ends Dec 15: the 7 + 7 days are read
+    // where it has points, as the numbers are.
+    const points = ["05", "08", "09", "10", "15"].map((day, i) => ({
+      t: `2026-12-${day}T00:00:00+00:00`,
+      value: i < 3 ? 90 : 60,
+      n: 100,
+    }));
+    const asked = {
+      request: { metric: body.metric, window: body },
+      result: { series: { unit: "%", points } },
+    };
+    expect(previousDaysWindows(asked)).toEqual({
+      before: "Dec 5–9",
+      after: "Dec 10–15",
+    });
+  });
+
   it("keeps the window's end as sent when it is already whole", () => {
     const whole = { ...body, end: "2026-12-17T00:00:00+00:00" };
     expect(previousDaysRequest(whole).end).toBe("2026-12-17T00:00:00+00:00");
@@ -2359,5 +2418,75 @@ describe("laneLabelFor", () => {
     expect(laneLabelFor("model")).toBe("Model & provider");
     expect(laneLabelFor("prompt", true)).toBe("Prompts");
     expect(laneLabelFor("nope")).toBe("");
+  });
+});
+
+describe("verdictSentence", () => {
+  const noise = (unit, lo, hi, sentence) =>
+    explanation({
+      result: {
+        series: { unit, points: [] },
+        verdict: { kind: "noise", headline: "Not a real change", sentence },
+        change: {
+          onset: null,
+          segments: [],
+          normal_band: { lo, hi, method: "same_weekday_4w" },
+          is_noise: true,
+        },
+      },
+    });
+
+  it("ends a saved noise sentence on the range the unit can read", () => {
+    const cost = noise(
+      "USD",
+      -20.34,
+      22.69,
+      "Cost on Dec 1 is inside its normal range for a Sunday, -$20.34 to $22.69.",
+    );
+    expect(verdictSentence(cost)).toBe(
+      "Cost on Dec 1 is inside its normal range for a Sunday, $0–$22.69.",
+    );
+    const count = noise(
+      "count",
+      -4668,
+      5207,
+      "Span count on Dec 1 is inside its normal range, -4,668 to 5,207.",
+    );
+    expect(verdictSentence(count)).toBe(
+      "Span count on Dec 1 is inside its normal range, 0–5,207.",
+    );
+  });
+
+  it("shows an Ask answer read over too few rows as the server says it", () => {
+    // The run kept its points and their band, but read too few rows to call
+    // the share inside it.
+    const few = {
+      verdict: {
+        kind: "noise",
+        headline: "Too few readings yet",
+        sentence: "Only 9 answered rows fall in this window.",
+      },
+      change: {
+        onset: null,
+        segments: [],
+        normal_band: { lo: 76, hi: 100, method: "before_change" },
+        is_noise: true,
+      },
+      odds: null,
+    };
+    expect(headlineOf(few).text).toBe("Too few readings yet");
+    expect(oddsTiles(few)).toEqual([]);
+  });
+
+  it("keeps a range the unit can already read as the server wrote it", () => {
+    const rate = noise(
+      "%",
+      3.1,
+      4.2,
+      "Error rate on Dec 1 is inside its normal range, 3.1% to 4.2%.",
+    );
+    expect(verdictSentence(rate)).toBe(
+      "Error rate on Dec 1 is inside its normal range, 3.1% to 4.2%.",
+    );
   });
 });

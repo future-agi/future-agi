@@ -1297,18 +1297,25 @@ def _series(ctx) -> list[dict]:
 
 
 def _markers(ctx) -> list[dict]:
+    """The releases over the chart's days, each saying whether this topic is
+    clearly worse on it, then the changes marked as expected over the same
+    days (kind ``expected``), which every chart of the project draws as a
+    break."""
     attribution = _optional("release_attribution")
-    if attribution is None:
-        return []
     end = ctx.window[1]
-    found = attribution.attribute(
-        ctx.project,
-        ctx.lens,
-        ctx.tid,
-        window=(end - timedelta(days=SERIES_DAYS), end),
-        measure_id=ctx.measure_id,
+    window = (end - timedelta(days=SERIES_DAYS), end)
+    found = (
+        attribution.attribute(
+            ctx.project,
+            ctx.lens,
+            ctx.tid,
+            window=window,
+            measure_id=ctx.measure_id,
+        )
+        if attribution is not None
+        else []
     )
-    return [
+    releases = [
         {
             "id": str(item.get("id")),
             "name": str(item.get("name") or ""),
@@ -1319,6 +1326,41 @@ def _markers(ctx) -> list[dict]:
         }
         for item in found or []
     ]
+    return releases + _expected_marks(ctx.project, window)
+
+
+# At most this many changes marked as expected are drawn on one chart.
+EXPECTED_MARKS = 5
+
+
+def _expected_marks(project, window) -> list[dict]:
+    """The project's changes marked as expected inside ``window``, newest
+    last, named as the explainer named the change."""
+    from tracer.models.why import EXPECTED, ChangeMarker
+
+    start, end = window
+    rows = (
+        ChangeMarker.no_workspace_objects.filter(
+            project=project, kind=EXPECTED, at__gte=start, at__lt=end
+        )
+        .order_by("-at")
+        .values("id", "name", "at", "metadata")[:EXPECTED_MARKS]
+    )
+    marks = []
+    for row in reversed(list(rows)):
+        metadata = row["metadata"] if isinstance(row["metadata"], dict) else {}
+        name = str(metadata.get("display_name") or row["name"] or "")
+        marks.append(
+            {
+                "id": str(row["id"]),
+                "name": name,
+                "at": _iso(row["at"]),
+                "kind": EXPECTED,
+                "attributed": False,
+                "rule": None,
+            }
+        )
+    return marks
 
 
 def _alert(ctx):

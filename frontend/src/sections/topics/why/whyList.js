@@ -286,13 +286,16 @@ export function readMove(snapshot) {
  * - "Not explained" holds the week's changes no explanation names. The
  *   list holds explanations, not changes, so nothing is put there: the
  *   page fills it from the change events.
- * Rows without an id are left out. The line's "M moved your numbers" is
- * the size of "Moved your numbers", as the server's changes summary counts
- * it for the pill.
+ * Rows without an id are left out. "Moved your numbers" holds one card a
+ * number (numberKey): runs of the same measure, scope and onset day show
+ * once, the one saved to the project's changes if any, else the newest.
+ * The line's "M moved your numbers" is the size of that group, as the
+ * server's changes summary counts it for the pill.
  */
 export function groupExplanations(rows, since = null, snapshots = null) {
   const from = timeOf(since);
   const groups = Object.fromEntries(GROUP_ORDER.map((group) => [group, []]));
+  const moved = [];
   (Array.isArray(rows) ? rows : []).filter(hasId).forEach((row) => {
     if (row.status !== "completed") {
       groups[GROUP.UNFINISHED].push(row);
@@ -307,10 +310,47 @@ export function groupExplanations(rows, since = null, snapshots = null) {
     } else if (snapshot && !readMove(snapshot)) {
       groups[GROUP.UNFINISHED].push(row);
     } else {
-      groups[GROUP.MOVED].push(row);
+      moved.push({ row, key: numberKey(row, snapshot) });
     }
   });
+  // One card a number: the saved run, else the first (newest) one.
+  const kept = new Map();
+  moved.forEach(({ row, key }) => {
+    const held = kept.get(key);
+    if (!held || (!held.saved_at && row.saved_at)) kept.set(key, row);
+  });
+  const shown = new Set(kept.values());
+  groups[GROUP.MOVED] = moved
+    .map(({ row }) => row)
+    .filter((row) => shown.has(row));
   return groups;
+}
+
+// A run's measure, as the same number's runs share it: its kind, id,
+// topic and lens (and a saved report's run).
+const METRIC_KEYS = ["type", "id", "topic_id", "lens", "run_id"];
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Which number a completed run explained, so runs of the same one share a
+ * card: its measure, its scope and filters (from its snapshot's request,
+ * once read), and the UTC midnight nearest where its number started to
+ * move (a run around a release shipped at 23:59 and one that found the
+ * break at the next midnight read the same drop). A run with no time known
+ * is its own number.
+ */
+export function numberKey(row, snapshot = null) {
+  const at = movedAt(row, snapshot);
+  if (at === null) return JSON.stringify(["run", String(row?.id ?? "")]);
+  const metric = snapshot?.request?.metric ?? row?.metric ?? {};
+  const request = snapshot?.request ?? {};
+  const midnight = Math.round(at / DAY_MS) * DAY_MS;
+  return JSON.stringify([
+    METRIC_KEYS.map((key) => metric?.[key] ?? null),
+    request.scope ?? null,
+    request.topic_filters ?? null,
+    new Date(midnight).toISOString().slice(0, 10),
+  ]);
 }
 
 /**

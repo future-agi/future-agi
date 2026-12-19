@@ -99,6 +99,66 @@ describe("groupExplanations", () => {
     expect(ids(groups[GROUP.UNFINISHED])).toEqual(["old-run"]);
   });
 
+  it("shows one card a number: runs of the same move share it", () => {
+    const ran = (id, overrides = {}) =>
+      row({
+        id,
+        metric: {
+          type: "topic_measure",
+          id: "resolution_rate",
+          topic_id: "t1",
+          lens: "want",
+        },
+        window: {
+          start: "2026-12-04T00:00:00+00:00",
+          end: "2026-12-18T10:00:00+00:00",
+        },
+        ...overrides,
+      });
+    // Snapshots say where each number started to move.
+    const onset = (id, t) =>
+      explanation({
+        id,
+        request: {
+          ...explanation().request,
+          metric: ran(id).metric,
+          scope: {},
+        },
+        result: {
+          change: {
+            ...explanation().result.change,
+            onset: { ...explanation().result.change.onset, t },
+          },
+        },
+      });
+    // A run around the release shipped at 23:59 and runs that found the
+    // break at the next midnight, or just after, read the same drop.
+    const snapshots = new Map([
+      ["newest", onset("newest", "2026-12-11T23:59:00+00:00")],
+      ["saved", onset("saved", "2026-12-12T00:00:00+00:00")],
+      ["older", onset("older", "2026-12-12T02:00:00+00:00")],
+      ["other-day", onset("other-day", "2026-12-15T05:00:00+00:00")],
+    ]);
+    const groups = groupExplanations(
+      [
+        ran("newest"),
+        ran("saved", { saved_at: "2026-12-18T11:00:00+00:00" }),
+        ran("older"),
+        ran("other-day"),
+        row({ id: "elsewhere" }),
+      ],
+      null,
+      snapshots,
+    );
+    // The three runs of the Dec 12 drop show once, as the saved one; a move
+    // on another day and another number keep their own cards.
+    expect(ids(groups[GROUP.MOVED])).toEqual([
+      "saved",
+      "other-day",
+      "elsewhere",
+    ]);
+  });
+
   it("names the group of working and failed runs for both", () => {
     expect(GROUP_TITLE[GROUP.UNFINISHED]).toBe("In progress or failed");
   });

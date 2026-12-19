@@ -297,20 +297,27 @@ describe("waterfallModel", () => {
     expect(model.columns.map((c) => c.shown)).toEqual([92, -30.2, -0.8, 61]);
   });
 
-  it("gives no rollout without a cause, or to a cause with no ramp", () => {
+  it("gives no rollout without a cause, or to a cause with neither ramp nor share", () => {
     const noCause = waterfallModel(resultWith({ cause_event_id: null }));
     expect(noCause.columns.some((c) => typeof c.rollout === "number")).toBe(
       false,
     );
     const base = explanation().result;
-    const noRamp = waterfallModel(
+    const events = base.events.map((e) =>
+      e.id === PROMPT_EVENT ? { ...e, ramp: null } : e,
+    );
+    // A live prompt version keeps no ramp: the share of the compared
+    // sessions that had it says how far it had rolled out.
+    const noRamp = waterfallModel(resultWith({ events }));
+    expect(noRamp.columns[1].rollout).toBe(0.84);
+    const { share: _share, ...unshared } = base.comparisons[PROMPT_EVENT];
+    const neither = waterfallModel(
       resultWith({
-        events: base.events.map((e) =>
-          e.id === PROMPT_EVENT ? { ...e, ramp: null } : e,
-        ),
+        events,
+        comparisons: { ...base.comparisons, [PROMPT_EVENT]: unshared },
       }),
     );
-    expect(noRamp.columns[1].rollout).toBeNull();
+    expect(neither.columns[1].rollout).toBeNull();
   });
 
   it("keeps the cause at the headline's points where a shared rounding would not", () => {
@@ -784,6 +791,7 @@ describe("alsoMovedOf", () => {
         label: "Error rate",
         withoutText: "1.2%",
         withText: "4.3%",
+        deltaText: "+3.1 points",
         same: false,
       },
       {
@@ -791,8 +799,34 @@ describe("alsoMovedOf", () => {
         label: "Cost per trace",
         withoutText: "$0.042",
         withText: "$0.042",
+        deltaText: "no change",
         same: true,
       },
+    ]);
+  });
+
+  it("says how far each measure moved in one number", () => {
+    const rows = [
+      // A rate moves in points, with one decimal however its sides read.
+      { metric: "a", label: "A", with: 3.3, without: 2, unit: "%" },
+      { metric: "b", label: "B", with: 41, without: 42, unit: "%" },
+      { metric: "c", label: "C", with: 1.24, without: 1.21, unit: "%" },
+      // Any other unit moves by its share of the value without the change.
+      { metric: "d", label: "D", with: 0.0004, without: 0.0001, unit: "USD" },
+      { metric: "e", label: "E", with: 0.051, without: 0.06, unit: "USD" },
+      { metric: "f", label: "F", with: 1150, without: 1000, unit: "ms" },
+      // From nothing, it moves by its amount.
+      { metric: "g", label: "G", with: 0.004, without: 0, unit: "USD" },
+    ];
+    const moved = alsoMovedOf(withMeasures(rows), PROMPT_EVENT);
+    expect(moved.map((item) => item.deltaText)).toEqual([
+      "+1.3 points",
+      "−1 point",
+      "+0.03 points",
+      "+300%",
+      "−15%",
+      "+15%",
+      "+$0.004",
     ]);
   });
 
@@ -923,6 +957,27 @@ describe("releaseNotes", () => {
   ])("keeps %s as text", (_label, url) => {
     const [note] = releaseNotes(release({ url }));
     expect(note).toMatchObject({ text: url, href: null });
+  });
+
+  it("lists the summary first as prose, and not what only names the release", () => {
+    const notes = releaseNotes(
+      release({
+        current: "Agent 1.9",
+        previous: "Agent 1.8",
+        component: "code",
+        commit: "abc123",
+        summary: "Swaps docs_lookup for code_search",
+      }),
+    );
+    expect(notes).toEqual([
+      {
+        key: "summary",
+        name: "",
+        text: "Swaps docs_lookup for code_search",
+        href: null,
+      },
+      { key: "commit", name: "commit", text: "abc123", href: null },
+    ]);
   });
 
   it("links no address inside another note", () => {
@@ -1403,6 +1458,11 @@ describe("whereModel", () => {
     expect(segmentPlural("service_name")).toBe("services");
     expect(segmentPlural("attr:plans")).toBe("plans");
     expect(segmentPlural("attr: odd ")).toBe("values");
+    // In words, and made plural as English does.
+    expect(segmentPlural("attr:country")).toBe("countries");
+    expect(segmentPlural("attr:plan_tier")).toBe("plan tiers");
+    expect(segmentPlural("attr:day")).toBe("days");
+    expect(segmentPlural("attr:box")).toBe("boxes");
   });
 
   it("leaves out a split with one value, and says when there were none", () => {
@@ -1433,6 +1493,8 @@ describe("whereModel", () => {
     const where = whereModel(result);
     expect(where.options).toEqual(["attr:channel", "attr:plan"]);
     expect(where.moreEven).toBe(2);
+    // Named in words, as the opened line lists them.
+    expect(where.evenSplits).toEqual(["plan", "language"]);
     const picked = keptWhereModel(result, "attr:plan");
     expect(picked).toMatchObject({ key: "attr:plan", by: "plan" });
     expect(picked.answer).toBe("Even across plans · −31 overall");

@@ -144,8 +144,9 @@ export default function InteractionGrid({
   const tones = gridTones(grid.rows, unit, lowerWorse);
   const digits = gridDigits(grid.rows, unit);
   const note = gridNote(grid, unit);
+  // A sentence: its first letter capital, "Error rate by prompt version…".
   const title = measure
-    ? `${measure} ${TITLE}`
+    ? `${measure[0].toUpperCase()}${measure.slice(1)} ${TITLE}`
     : `${TITLE[0].toUpperCase()}${TITLE.slice(1)}`;
   return (
     <Box data-testid="why-grid">

@@ -99,6 +99,12 @@ vi.mock("src/sections/topics/explore/live/liveApi", async (importOriginal) => ({
   ...(await importOriginal()),
   useLiveRead: () => ({ data: undefined, isLoading: true, isError: false }),
 }));
+// A link to one explanation starts its read early (whyPrefetch.test covers
+// what it starts).
+const prefetch = vi.hoisted(() => ({ link: vi.fn() }));
+vi.mock("src/sections/topics/why/whyPrefetch", () => ({
+  prefetchWhyLink: prefetch.link,
+}));
 // Records each tooltip's title, then renders the real tooltip: the header's
 // ⓘ is an icon jsdom does not draw, so hovering it is not a reliable check.
 const tooltipSpy = vi.hoisted(() => vi.fn());
@@ -485,6 +491,28 @@ describe("InsightsHubPage", () => {
   it("hands a page below a tab the project it checked", () => {
     renderHub("/dashboard/insights/p1/reports/why/e1");
     expect(screen.getByText("outlet project: Alpha")).toBeInTheDocument();
+  });
+
+  it("starts an explanation's read while it checks the project", () => {
+    prefetch.link.mockClear();
+    // The project is still being read: the explanation's read starts anyway.
+    state.details.p1 = {
+      data: undefined,
+      error: null,
+      isError: false,
+      refetch: state.refetch,
+    };
+    renderHub("/dashboard/insights/p1/reports/why/e1");
+    expect(screen.queryByText("why page")).toBeNull();
+    expect(prefetch.link).toHaveBeenCalledWith(
+      undefined,
+      "/dashboard/insights/p1/reports/why/e1",
+    );
+    // A preview of the page's own states reads nothing.
+    cleanup();
+    prefetch.link.mockClear();
+    renderHub("/dashboard/insights/p1/reports/why/e1?state=error");
+    expect(prefetch.link).not.toHaveBeenCalled();
   });
 
   it("goes back to Reports when its tab is clicked on a page below it", () => {

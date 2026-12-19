@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import PropTypes from "prop-types";
-import { useLocation, useNavigate } from "react-router-dom";
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import {
   Box,
   Button,
@@ -27,7 +27,9 @@ import {
 } from "src/sections/projects/runPermission";
 import {
   COMPARE_BEFORE_MARKER,
+  COMPARE_VIEW_PARAM,
   LANE_ICON,
+  PREVIOUS_VIEW,
   RECENT_MARKER_DAYS,
   changeDayWindows,
   comparedMarkerId,
@@ -39,24 +41,31 @@ import {
   explanationRequest,
   formatWhen,
   forwardedState,
+  previousDaysInPlace,
   previousDaysRequest,
   previousDaysWindows,
   recentMarkers,
+  shownPreviousDays,
   startExplanation,
   timeOf,
   useWhyMarkers,
 } from "./whyApi";
 import { subjectHint } from "./whyList";
 
-// Compare: ask the same question again, this time as the last 7 days
-// against the 7 before them ("Previous 7 days"), as the days before a
-// release against the days after it, or, from either, as the change found
-// in the series ("When it started"). Each item names the days either side.
-// Choosing one starts that explanation, says what it compares, and opens
-// it. The releases are read only while the menu is open. The button names
-// what the explanation compares now, "Compare When it started: Nov 25",
-// and its tooltip the days on either side.
+// Compare: read the same change over the last 7 days against the 7 before
+// them ("Previous 7 days"), ask it again as the days before a release
+// against the days after it or across a day the user picks, or, from any
+// of them, go back to the change found in the series ("When it started").
+// Each item names the days either side. "Previous 7 days" on a change
+// found in the series is read in place, as the design's Compare does it:
+// the explanation still uses the day it started, only the numbers' two
+// stretches move (the page's address keeps `?compare=previous`). Any other
+// choice starts that explanation, says what it compares, and opens it. The
+// releases are read only while the menu is open. The button names what the
+// page compares now, "Compare When it started: Nov 25", and its tooltip
+// the days on either side.
 
+// eslint-disable-next-line react-refresh/only-export-components
 export const WHEN_IT_STARTED = "When it started";
 const PREVIOUS_LABEL = "Previous 7 days";
 // The menu item's value for "Previous 7 days".
@@ -113,9 +122,12 @@ function windowDays(explanation) {
  * What the explanation compares, as the Compare button names it: "Before
  * v1.4.2" for a comparison around a release, "When it started: Nov 25" for
  * a change found in the series (the first of the after days), or the
- * window's days when nothing moved.
+ * window's days when nothing moved. `view` is the page address's compare
+ * value: "previous" reads a found change over the last 7 days in place.
  */
-export function compareValue(explanation) {
+// eslint-disable-next-line react-refresh/only-export-components
+export function compareValue(explanation, view = null) {
+  if (shownPreviousDays(explanation, view)) return PREVIOUS_LABEL;
   const release = releaseCompare(explanation);
   if (release) {
     return isText(release.name) ? `Before ${release.name}` : "Before a release";
@@ -170,8 +182,24 @@ function readNormalRange(explanation) {
  * The days on either side, for the Compare tooltip: "Changed Nov 24, 22:00
  * UTC · Before Nov 18–24 · After Nov 25–Dec 1", or, when nothing moved,
  * the normal range the last point was read against, or the whole window.
+ * Read over the last 7 days in place, the days either side and the day the
+ * explanation still starts from.
  */
-export function compareTip(explanation) {
+// eslint-disable-next-line react-refresh/only-export-components
+export function compareTip(explanation, view = null) {
+  const shown = shownPreviousDays(explanation, view);
+  if (shown) {
+    const found = changeDayWindows(explanation);
+    const { before, after } = shown.windows ?? {};
+    return [
+      before && `Before ${before}`,
+      after && `After ${after}`,
+      found &&
+        `Explained from when it started, ${startedDay(explanation, found)}`,
+    ]
+      .filter(Boolean)
+      .join(" · ");
+  }
   const windows = changeDayWindows(explanation);
   if (!windows) {
     const days = windowDays(explanation);
@@ -335,6 +363,30 @@ function choiceToast(choice, explanation) {
   return "";
 }
 
+// What reading the last 7 days in place says, as the design's toast does:
+// the two stretches, and that the explanation still starts from the day
+// the change started; or, when the two stretches are the change's own,
+// that the numbers stay the same.
+function inPlaceToast(explanation) {
+  const shown = shownPreviousDays(explanation, PREVIOUS_VIEW);
+  const found = changeDayWindows(explanation);
+  const sides = sidesText(shown?.windows);
+  if (
+    found &&
+    shown?.windows?.before === found.before &&
+    shown?.windows?.after === found.after
+  ) {
+    return "Previous 7 days ends the day before it started, so the numbers stay the same.";
+  }
+  const started = found ? startedDay(explanation, found) : "";
+  return [
+    `Comparing the last 7 days with the 7 before${sides ? `: ${sides}` : ""}.`,
+    started && `The explanation still uses the day it started, ${started}.`,
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
 // The same question again: around the release `markerId` names, or with
 // none (null), as the change found in the series over the saved window.
 const sameQuestion = (explanation) => (markerId) =>
@@ -353,9 +405,20 @@ export default function CompareMenu({
 }) {
   const navigate = useNavigate();
   const location = useLocation();
+  const [params, setParams] = useSearchParams();
   const canRun = useCanStartRuns();
   const [anchorEl, setAnchorEl] = useState(null);
   const close = () => setAnchorEl(null);
+  // "Previous 7 days" read on this explanation in place, from the address.
+  const inPlace = previousDaysInPlace(explanation);
+  const view = params.get(COMPARE_VIEW_PARAM);
+  const lastWeek = Boolean(shownPreviousDays(explanation, view));
+  const setView = (next) => {
+    const kept = new URLSearchParams(params);
+    if (next) kept.set(COMPARE_VIEW_PARAM, next);
+    else kept.delete(COMPARE_VIEW_PARAM);
+    setParams(kept, { replace: true, state: location.state });
+  };
   // False once the user has moved on from this explanation.
   const mountedRef = useRef(false);
   useEffect(() => {
@@ -376,6 +439,26 @@ export default function CompareMenu({
   // custom day, or null for "When it started".
   const pick = async (choice) => {
     close();
+    // A change found in the series reads the last 7 days in place, and
+    // back: no new explanation, the same answer, other numbers.
+    if (choice === PREVIOUS && inPlace) {
+      if (!lastWeek) {
+        setView(PREVIOUS_VIEW);
+        enqueueSnackbar(inPlaceToast(explanation), { variant: "info" });
+      }
+      return;
+    }
+    if (!choice && lastWeek) {
+      setView(null);
+      const found = changeDayWindows(explanation);
+      enqueueSnackbar(
+        found
+          ? `Comparing from the day it started, ${startedDay(explanation, found)}.`
+          : "Comparing from when it started, found in the series.",
+        { variant: "info" },
+      );
+      return;
+    }
     // What it compares already starts nothing: "When it started" unless it
     // was asked around a release, over the last 7 days or across a custom
     // day, and "Previous 7 days" once it was.
@@ -422,7 +505,7 @@ export default function CompareMenu({
   else if (disabledReason) blocked = disabledReason;
   return (
     <>
-      <Tooltip title={blocked || compareTip(explanation)} describeChild>
+      <Tooltip title={blocked || compareTip(explanation, view)} describeChild>
         {/* Focusable, so the reason shows from the keyboard too. */}
         <Box
           component="span"
@@ -441,7 +524,10 @@ export default function CompareMenu({
             sx={{ maxWidth: "100%" }}
             onClick={(event) => setAnchorEl(event.currentTarget)}
           >
-            <SelectText label="Compare" value={compareValue(explanation)} />
+            <SelectText
+              label="Compare"
+              value={compareValue(explanation, view)}
+            />
           </Button>
         </Box>
       </Tooltip>
@@ -450,7 +536,7 @@ export default function CompareMenu({
           anchorEl={anchorEl}
           projectId={projectId}
           current={comparedMarkerId(explanation)}
-          previous={previous}
+          previous={previous || lastWeek}
           found={
             !comparedMarkerId(explanation) && !previous
               ? changeDayWindows(explanation)

@@ -146,6 +146,7 @@ const NORMAL = "Normal range";
 // A same-weekday range is read over this window, however many of those
 // weekdays in it had data.
 const WEEKDAY_WINDOW = "4-week range";
+// eslint-disable-next-line react-refresh/only-export-components
 export const MARKED_NOTE = "Marked as expected";
 
 /**
@@ -155,6 +156,7 @@ export const MARKED_NOTE = "Marked as expected";
  * Empty for any other metric. The eval's name is project text, so only the
  * version number reaches the label.
  */
+// eslint-disable-next-line react-refresh/only-export-components
 export function evalBreaks(result, metric, from, to) {
   if (metric?.type !== "eval_metric" || !metric?.id) return [];
   const configId = String(metric.id).toLowerCase();
@@ -195,6 +197,7 @@ const WINDOW_AVERAGE = "Compared days' average";
 // Room right of the plot for the end labels, and their least gap, in px. The
 // chart's box reaches 8px past the content on each side, so a label stays
 // END_LABEL_GUTTER px short of the box's right edge.
+// eslint-disable-next-line react-refresh/only-export-components
 export const END_LABEL_ROOM = 136;
 const END_LABEL_GUTTER = 12;
 const LABEL_GAP = 18;
@@ -251,6 +254,7 @@ function dayPath(points, offset) {
  * and `y` its value. Points with no time or no finite value are left out;
  * a side with no days (a snapshot saved before they were kept) gives [].
  */
+// eslint-disable-next-line react-refresh/only-export-components
 export function cohortDays(side) {
   return (Array.isArray(side?.daily) ? side.daily : [])
     .map((point) => {
@@ -398,6 +402,7 @@ function cohortGrid(path, daily, onset, comparison) {
  * the step into the first after day is on its line. For any other bucket
  * `path` is `points`, and `from` and `to` are the first and last points.
  */
+// eslint-disable-next-line react-refresh/only-export-components
 export function forkChartModel(
   result,
   { bucket = null, metric = null, marked = false } = {},
@@ -644,6 +649,7 @@ export function forkChartModel(
  * The chart's text alternative: what it shows, then the eval breaks and
  * the note it draws, in fixed words.
  */
+// eslint-disable-next-line react-refresh/only-export-components
 export function chartLabel(model) {
   return [
     model?.forkLines?.length
@@ -655,6 +661,7 @@ export function chartLabel(model) {
 }
 
 /** The tooltip's time, "Nov 24, 22:00 UTC", or "" for one that is not. */
+// eslint-disable-next-line react-refresh/only-export-components
 export function tooltipWhen(value) {
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? "" : formatWhen(date.toISOString());
@@ -719,6 +726,7 @@ function shareAt(ramp, t) {
  * groups' averages over the compared days are not values at a time, so
  * they are never rows here, and a chart of flat levels has no group rows.
  */
+// eslint-disable-next-line react-refresh/only-export-components
 export function readoutAt(model, t, unit) {
   const points = Array.isArray(model?.points) ? model.points : [];
   if (!points.length || !isNumber(t)) return null;
@@ -851,6 +859,7 @@ function observedSeries(model, recoveredAt) {
  * start and its end, and its end sits on the next day's midnight), else
  * `value` itself.
  */
+// eslint-disable-next-line react-refresh/only-export-components
 export function drawnTime(model, value, index) {
   if (!model?.offset) return value;
   const start =
@@ -860,9 +869,35 @@ export function drawnTime(model, value, index) {
   return start ? start.x : value;
 }
 
+// A rate is never below 0% or above 100%: a band (value ± its range) that
+// reaches past either is drawn to it, so the axis never runs to 200%.
+const RATE_FLOOR = 0;
+const RATE_CEILING = 100;
+const heldRate = (y) =>
+  y == null ? y : Math.min(RATE_CEILING, Math.max(RATE_FLOOR, y));
+
+/** `series` with every value and band of a rate held to 0–100%. */
+// eslint-disable-next-line react-refresh/only-export-components
+export function heldRateSeries(series, unit) {
+  if (unit !== "%" || !Array.isArray(series)) return series;
+  return series.map((line) => ({
+    ...line,
+    data: (line.data ?? []).map((point) =>
+      point?.y == null
+        ? point
+        : {
+            ...point,
+            y: Array.isArray(point.y)
+              ? point.y.map(heldRate)
+              : heldRate(point.y),
+          },
+    ),
+  }));
+}
+
 // Apex can otherwise give a 0 → 100% series a 200% axis. Use whole
-// percentage ticks around all observations AND confidence bands. Never
-// truncate data outside the usual range or force every rate to start at 0.
+// percentage ticks around all observations AND confidence bands, held to
+// 0–100%. Never force every rate to start at 0.
 function percentScale(series) {
   let lo = Infinity;
   let hi = -Infinity;
@@ -874,7 +909,9 @@ function percentScale(series) {
       hi = Math.max(hi, high);
     }
   }
-  if (lo < 0 || hi > 100) return {};
+  if (!Number.isFinite(lo) || !Number.isFinite(hi)) return {};
+  lo = Math.max(RATE_FLOOR, lo);
+  hi = Math.min(RATE_CEILING, hi);
   const step = [1, 2, 5, 10, 20, 25].find((size) => size * 4 >= hi - lo);
   const min = Math.max(0, Math.floor((lo - step / 2) / step) * step);
   const max = Math.min(100, Math.ceil((hi + step / 2) / step) * step);
@@ -887,6 +924,7 @@ function percentScale(series) {
  * across. `bottom` (the plot's lower edge from the box's top) is null when
  * it does not say that, and `outer` (the whole box's width) undefined.
  */
+// eslint-disable-next-line react-refresh/only-export-components
 export function plotBox(config) {
   const globals = config?.globals;
   const left = globals?.translateX;
@@ -911,6 +949,7 @@ export function plotBox(config) {
  * Where the plot sits down the chart's box, `{ top, height }` in px, from
  * the chart's own layout; null when it does not say.
  */
+// eslint-disable-next-line react-refresh/only-export-components
 export function plotRows(config) {
   const top = config?.globals?.translateY;
   const height = config?.globals?.gridHeight;
@@ -923,6 +962,7 @@ export function plotRows(config) {
  * bottom, `{ top, height, min, max }`, from the chart's own layout; null when
  * it does not say all of them.
  */
+// eslint-disable-next-line react-refresh/only-export-components
 export function plotScale(config) {
   const globals = config?.globals;
   const top = globals?.translateY;
@@ -953,6 +993,7 @@ const sameScale = (a, b) =>
  * ends: its last day's value (`at`) for a line drawn day by day, else its
  * level. Labels are pushed apart so no two are closer than `gap`.
  */
+// eslint-disable-next-line react-refresh/only-export-components
 export function placeEndLabels(lines, scale, gap = LABEL_GAP) {
   if (!scale) return [];
   const span = scale.max - scale.min;
@@ -984,6 +1025,7 @@ export function placeEndLabels(lines, scale, gap = LABEL_GAP) {
 
 // One label's colour and weight: the change that leads in its line's
 // colour, the side without in the muted one.
+// eslint-disable-next-line react-refresh/only-export-components
 export function labelInk(theme, role, worse) {
   if (role !== "with") {
     return { color: theme.palette.text.secondary, weight: 500 };
@@ -1408,11 +1450,14 @@ export default function ForkChart({
         if (isNumber(at)) onTransition(at >= recoveryAt ? 1 : 0);
       }
     : undefined;
-  const series = observedSeries(
-    model,
-    recovered?.kind === "recovery" ? timeOf(recovered.at) : null,
-  );
   const unit = unitOf(result);
+  const series = heldRateSeries(
+    observedSeries(
+      model,
+      recovered?.kind === "recovery" ? timeOf(recovered.at) : null,
+    ),
+    unit,
+  );
   const axis = chartAxisColors(theme);
   const ranges = series.some((s) => s.type === "rangeArea");
   // The lines the stock tooltip reads: the measured ones, each group's days

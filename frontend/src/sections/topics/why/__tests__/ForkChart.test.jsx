@@ -20,6 +20,7 @@ import ForkChart, {
   cohortDays,
   evalBreaks,
   forkChartModel,
+  heldRateSeries,
   labelInk,
   placeEndLabels,
   plotScale,
@@ -378,10 +379,43 @@ describe("ForkChart", () => {
       themeFor("light").palette.status.success.solid,
     );
   });
-  it("keeps the entire confidence interval in range when it passes 100%", () => {
+  it("holds a rate's band to 100% when it passes it, so the axis stops there", () => {
     renderChart(withoutAt(99, 3));
-    const { options } = state.apex.at(-1);
-    expect(options.yaxis.max).toBeUndefined();
+    const { options, series } = state.apex.at(-1);
+    // A rate's axis never runs past 100% (it ran to 200% before).
+    expect(options.yaxis.max).toBe(100);
+    const bands = series
+      .filter((line) => line.type === "rangeArea")
+      .flatMap((line) => line.data.map((point) => point.y));
+    expect(bands.length).toBeGreaterThan(0);
+    for (const [low, high] of bands) {
+      expect(low).toBeGreaterThanOrEqual(0);
+      expect(high).toBeLessThanOrEqual(100);
+    }
+  });
+
+  it("holds a rate's values and bands to 0–100%, and leaves other units", () => {
+    const lines = [
+      {
+        type: "line",
+        data: [
+          { x: 1, y: 101 },
+          { x: 2, y: null },
+        ],
+      },
+      { type: "rangeArea", data: [{ x: 1, y: [-2, 103] }] },
+    ];
+    expect(heldRateSeries(lines, "%")).toEqual([
+      {
+        type: "line",
+        data: [
+          { x: 1, y: 100 },
+          { x: 2, y: null },
+        ],
+      },
+      { type: "rangeArea", data: [{ x: 1, y: [0, 100] }] },
+    ]);
+    expect(heldRateSeries(lines, "ms")).toBe(lines);
   });
 
   it("supports inspecting a point by touch", () => {

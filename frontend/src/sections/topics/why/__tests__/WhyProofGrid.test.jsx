@@ -329,6 +329,41 @@ describe("The grid by prompt version and model", () => {
     }
   });
 
+  it("breaks a model's name after its provider, and titles the grid as a sentence", () => {
+    const { result } = withModel({
+      interaction_grid: {
+        by: "prompt",
+        columns: [
+          {
+            level: EARLIER_VERSION,
+            with: { value: 90, n: 60, ci: 4.1 },
+            without: { value: 91, n: 250, ci: 2.3 },
+          },
+          {
+            level: "(not set)",
+            with: { value: 88, n: 40, ci: 5 },
+            without: { value: 90, n: 120, ci: 3 },
+          },
+        ],
+      },
+    });
+    const grid = {
+      ...interactionGridOf(result, MODEL_EVENT),
+      withName: "anthropic/claude-haiku-5-5",
+    };
+    renderIn(
+      light,
+      <InteractionGrid grid={grid} unit="%" measure="error rate" />,
+    );
+    expect(
+      screen.getByText("Error rate by prompt version and model, same days"),
+    ).toBeInTheDocument();
+    const [model] = screen.getAllByTestId("why-proof-name");
+    expect(model).toHaveTextContent("anthropic/claude-haiku-5-5");
+    // A line may break after the provider's "/", not inside a word.
+    expect(model.querySelector("wbr")).not.toBeNull();
+  });
+
   // The prompt change's own groups split by model: v2.4 against the rest,
   // inside each model.
   const byModel = (rows) => ({

@@ -62,7 +62,9 @@ export function seeWhyTip(ref) {
 /**
  * The hero card's Why button tooltip, as the design words it: "Likely
  * cause: Prompt v2.4 · Likely" for a single cause found with some
- * confidence; the ref's line otherwise; "" with nothing to say.
+ * confidence, the confidence word always last (the design's hero adds it
+ * after the cause, "Very likely" and "Likely" alike); the ref's line
+ * otherwise; "" with nothing to say.
  */
 export function causeTip(ref) {
   const line = refLine(ref);
@@ -72,10 +74,27 @@ export function causeTip(ref) {
     isText(ref?.cause) &&
     (ref.confidence === "very_likely" || ref.confidence === "likely");
   if (!single) return line;
-  // "Likely cause: Prompt v2.4": a likely cause already says how sure;
-  // only a very likely one adds it.
-  const more = sure && ref.confidence !== "likely" ? ` · ${sure}` : "";
-  return `Likely cause: ${ref.cause.trim()}${more}`;
+  return `Likely cause: ${ref.cause.trim()}${sure ? ` · ${sure}` : ""}`;
+}
+
+/** The hero's Why button with filters on, as the design names it. */
+export const UNFILTERED_WHY = "Why (unfiltered)";
+
+/**
+ * Its tooltip: the cause as the explanation names it, then that it opens
+ * the explanation for every session, without the filters: "Without the
+ * filter: Likely cause: Prompt v2.4 · Likely. Opens the explanation for
+ * all sessions. Your filters are not applied there."
+ */
+export function unfilteredTip(ref, units = "sessions") {
+  const cause = causeTip(ref);
+  const many = isText(units) ? units.trim().toLowerCase() : "sessions";
+  return [
+    cause ? `Without the filter: ${cause}.` : "",
+    `Opens the explanation for all ${many}. Your filters are not applied there.`,
+  ]
+    .filter(Boolean)
+    .join(" ");
 }
 
 /**

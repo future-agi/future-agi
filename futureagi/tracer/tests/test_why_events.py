@@ -604,6 +604,13 @@ def test_a_release_names_a_change_by_its_metadata():
     assert [event["id"] for event in found] == [version["id"], gpt["id"]]
     assert found[0][explain.FOLDED]["id"] == shipped["id"]
     assert found[1][explain.FOLDED]["id"] == swapped["id"]
+    # The prompt version reads as its release names it, as the chart's
+    # marker and Compare do, and keeps its own name; a model keeps its own.
+    assert found[0]["label"] == "Prompt v2.4"
+    assert found[0]["prompt_label"] == "support-agent system prompt v2.4"
+    assert found[1]["label"] == "openai/gpt-5.1-mini"
+    assert "prompt_label" not in found[1]
+    assert version["label"] == "support-agent system prompt v2.4"
     # Metadata about another lane, or another version, names nothing.
     assert not events.names(shipped, gpt, meta["m1"])
     other = {"component": "prompt", "current": "Prompt v2.5"}

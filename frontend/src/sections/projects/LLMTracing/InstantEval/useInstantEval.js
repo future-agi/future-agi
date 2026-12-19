@@ -994,6 +994,8 @@ export function historyRun(run, configsById = {}) {
     // A random sample of the view: the rows it read of how many.
     isSample: Boolean(run.is_sample),
     population: typeof run.population === "number" ? run.population : null,
+    // The days the run read ({ from, to }), or null.
+    window: run.window && typeof run.window === "object" ? run.window : null,
   };
 }
 

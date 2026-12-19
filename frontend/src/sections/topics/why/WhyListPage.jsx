@@ -1214,14 +1214,19 @@ export default function WhyListPage() {
   // An older explanation missing from a capped or stale list could still
   // name one of these changes.
   const complete = snapshots.complete && !capped && !query.isError;
-  const changes = recent.events
-    ? recent.events.map((event) => changeRow(event, roles, complete))
-    : null;
+  // A change reads "No effect found" only where that group lists it.
+  const rowOf = (event) => changeRow(event, roles, complete, week.start);
+  const changes = recent.events ? recent.events.map(rowOf) : null;
   const weekChanges = recent.events
     ? unnamedChanges(recent.events, roles, week.start)
     : [];
+  // With no explanation at all, every change of the week is one none
+  // explains: the page lists them under the count line, as the design does,
+  // rather than only saying nothing is saved. A run still working may yet
+  // name one, so then none is listed.
+  const nothingSaved = cached && query.data.length === 0;
   const unnamed =
-    complete && snapshots.list.length > 0
+    complete && (snapshots.list.length > 0 || nothingSaved)
       ? weekChanges.map((event) => changeRow(event, roles, true))
       : [];
   // The week's changes the explanations checked and ruled out.

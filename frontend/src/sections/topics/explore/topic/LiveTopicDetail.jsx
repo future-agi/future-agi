@@ -41,7 +41,7 @@ import {
 import { actionErrorMessage } from "src/sections/projects/requestErrors";
 import TopicWhyButton from "../../why/TopicWhyButton";
 import { startExplanation } from "../../why/whyApi";
-import { causeTip, releaseCompareRequest, seeWhyTip } from "../../why/whyEntry";
+import { refLine, releaseCompareRequest, seeWhyTip } from "../../why/whyEntry";
 import { useWhyInTopics } from "../../why/whyList";
 import TopicsActionSlot from "../../TopicsActionSlot";
 import { useTopicsConfig } from "../api/configApi";
@@ -233,10 +233,16 @@ const dayKey = (value) => {
   return Number.isFinite(at) ? new Date(at).toISOString().slice(0, 10) : null;
 };
 
+// A change marked as expected, as the project's charts name its break.
+const EXPECTED_KIND = "expected";
+const expectedLabel = (name) =>
+  name ? `${name} · marked as expected` : "Marked as expected";
+
 // The chart draws a dashed line for every group after the first. Only the
 // releases this topic is clearly worse on are drawn, each on the day it
-// shipped. The groups carry no counts, so the chart keeps its before and
-// after reading instead of a per-version comparison.
+// shipped, and every change marked as expected, as a break named so. The
+// groups carry no counts, so the chart keeps its before and after reading
+// instead of a per-version comparison.
 // `opener(item)` gives a release's way into its explanation, or null.
 function releaseMarker(markers, series, opener = () => null) {
   if (!Array.isArray(markers) || series.length < 2) return null;
@@ -244,14 +250,15 @@ function releaseMarker(markers, series, opener = () => null) {
   const seen = new Set();
   const releases = [];
   markers.forEach((item) => {
-    if (!item?.attributed) return;
+    const expected = item?.kind === EXPECTED_KIND;
+    if (!item?.attributed && !expected) return;
     const day = days.get(dayKey(item.at));
     if (!day || seen.has(day)) return;
     seen.add(day);
-    const onOpen = opener(item);
+    const onOpen = expected ? null : opener(item);
     releases.push({
       date: day,
-      label: item.name || "Release",
+      label: expected ? expectedLabel(item.name) : item.name || "Release",
       // A recorded release: its label names its day, not when a sample
       // first saw it.
       release: true,
@@ -1510,8 +1517,9 @@ function ScopedTopic({
           {topic.sessions > 0 &&
             (whyHref ? (
               // The cause the explanation names, and how sure, in the
-              // tooltip.
-              <Tooltip title={causeTip(topic.why)} arrow describeChild>
+              // tooltip, as the design's header words it: "Prompt v2.4 ·
+              // Likely".
+              <Tooltip title={refLine(topic.why)} arrow describeChild>
                 <Button
                   component={RouterLink}
                   to={whyHref}

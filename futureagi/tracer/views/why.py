@@ -39,7 +39,7 @@ from typing import NamedTuple
 import structlog
 from django.core.cache import cache
 from django.db import IntegrityError, transaction
-from django.db.models import TextField
+from django.db.models import Case, TextField, When
 from django.db.models.fields.json import KT
 from django.db.models.functions import Cast
 from rest_framework import serializers, status
@@ -1751,11 +1751,20 @@ class WhyExplanationsView(InsightsLicenseRequired, APIView):
             running = recent.filter(request=asked).first()
         else:
             # The after side's end moves with the hour, so a run around the
-            # same release is matched on everything else.
+            # same release is matched on everything else. A run around it
+            # that finished within the same window is that answer too: a
+            # second click on a chart's release label opens it again rather
+            # than asking a new one. An open run is joined first.
             key = explanations.question_key(asked)
-            same_release = recent.filter(
-                request__compare__marker_id=asked["compare"]["marker_id"]
-            ).order_by("created_at")
+            same_release = WhyExplanation.no_workspace_objects.filter(
+                project=project,
+                status__in=[*OPEN, COMPLETED],
+                created_at__gte=datetime.now(UTC) - explanations.ACTIVE_RUN_WINDOW,
+                request__compare__marker_id=asked["compare"]["marker_id"],
+            ).order_by(
+                Case(When(status__in=OPEN, then=0), default=1),
+                "-created_at",
+            )
             running = next(
                 (
                     row
@@ -1988,14 +1997,16 @@ class WhyMarkersQuerySerializer(serializers.Serializer):
     start = serializers.DateTimeField(required=False)
     end = serializers.DateTimeField(required=False)
     # The kinds listed, comma separated, or "all" for every kind a person can
-    # record; releases only by default, as Compare reads them.
+    # record; releases only by default, as Compare reads them. The changes
+    # marked as expected, which charts draw as breaks, are listed only when
+    # asked for by name: "all" is what the Mark a change list can remove.
     kinds = serializers.CharField(required=False, default=RELEASE, max_length=200)
 
     def validate_kinds(self, value):
         if str(value).strip().lower() == "all":
             return list(SENT_KINDS)
         kinds = [kind.strip() for kind in str(value).split(",") if kind.strip()]
-        if not kinds or set(kinds) - set(SENT_KINDS):
+        if not kinds or set(kinds) - {*SENT_KINDS, EXPECTED}:
             raise serializers.ValidationError("Unknown kind.")
         return list(dict.fromkeys(kinds))
 
@@ -2009,7 +2020,9 @@ class WhyMarkersQuerySerializer(serializers.Serializer):
 class WhyMarkerSerializer(serializers.Serializer):
     id = serializers.UUIDField()
     project_id = serializers.UUIDField()
-    kind = serializers.ChoiceField(choices=list(SENT_KINDS))
+    # What was sent, or "expected" for a change marked as expected, which
+    # only a list reads.
+    kind = serializers.ChoiceField(choices=[*SENT_KINDS, EXPECTED])
     name = serializers.CharField()
     at = serializers.DateTimeField()
     # "api" when recorded with an API key, "ui" when signed in.

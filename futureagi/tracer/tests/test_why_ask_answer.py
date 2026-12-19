@@ -515,6 +515,43 @@ def test_the_step_the_ask_page_found_is_read_by_rows_across_its_time(
     assert response.status_code == status.HTTP_200_OK, response.content
 
 
+@pytest.mark.django_db
+def test_an_answers_share_over_too_few_rows_says_so(
+    auth_client, observe_project, eval_template, licensed, started, monkeypatch
+):
+    """Asked over days that hold only a handful of the run's answered rows
+    (nine here), the share has no change or normal range to read: the
+    answer says there are too few readings, not that it held steady."""
+    config = _question(observe_project, eval_template, "Was the refund done?")
+    task = _ask_run(
+        observe_project, config, hours=9, per_hour=lambda hour: (1, hour % 2)
+    )
+    metric = _metric(task, config)
+    response = auth_client.post(
+        EXPLANATIONS,
+        _body(observe_project, metric, end=T0 + timedelta(hours=12)),
+        format="json",
+    )
+    assert response.status_code == status.HTTP_200_OK, response.content
+    explanation = WhyExplanation.no_workspace_objects.get(
+        id=response.json()["result"]["id"]
+    )
+
+    def collect(project, start, end, kinds=None, run=None):
+        return {"sources": lanes.source_states({}), "events": []}
+
+    monkeypatch.setattr(events, "collect", collect)
+    for run in RUNS:
+        run(str(explanation.id))
+    explanation.refresh_from_db()
+
+    assert explanation.status == COMPLETED
+    verdict = explanation.result["verdict"]
+    assert verdict["headline"] == explanations.TOO_FEW_HEADLINE
+    assert verdict["sentence"].startswith("Only 9 answered rows fall in this window")
+    assert explanation.result["confidence"] is None
+
+
 def test_a_share_split_holds_only_by_the_ask_pages_rule():
     """At least 8 points, counted on whole rows, 3 standard errors and 30
     answered rows a side."""

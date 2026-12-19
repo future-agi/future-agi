@@ -36,10 +36,16 @@ import { useStartAndOpen, useTopicMeasureCatalog } from "./whyTopics";
 
 const isText = (value) => typeof value === "string" && value.trim() !== "";
 
+// The catalog's group of built-in numbers, headed as the design's menu
+// heads them.
+const BUILT_IN = "builtin";
+const MEASURES_GROUP = "Measures";
+
 /**
  * The number a topic's explanation explains, as its Measure names it: the
  * measure by its own name ("Escalation rate"), the topic being Scope's.
  */
+// eslint-disable-next-line react-refresh/only-export-components
 export function topicMeasureValue(explanation) {
   return (
     topicMeasureName(explanation?.request) ||
@@ -77,7 +83,8 @@ function TopicMeasureList({
       if (group) {
         items.push(
           <ListSubheader key={`group-${option.groupId || group}`}>
-            {group}
+            {/* The design heads the built-in numbers "Measures". */}
+            {option.groupId === BUILT_IN ? MEASURES_GROUP : group}
           </ListSubheader>,
         );
       }

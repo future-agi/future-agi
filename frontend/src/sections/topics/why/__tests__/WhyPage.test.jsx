@@ -559,10 +559,10 @@ describe("The verdict", () => {
     // Replay is not available, so it is not listed.
     expect(tip).not.toHaveTextContent("Replay");
     // How much the run read: the changes over the days the chart draws
-    // (its first point, Nov 23, to the window's end), and those near when
+    // (its first point, Nov 23, to its last, Nov 26), and those near when
     // it started.
     expect(within(tip).getByTestId("why-checked-footer")).toHaveTextContent(
-      /sources? checked · 2 changes in 9 days · 1 near when it started\.$/,
+      /sources? checked · 2 changes in 4 days · 1 near when it started\.$/,
     );
   });
 
@@ -709,6 +709,16 @@ describe("The verdict", () => {
     expect(
       screen.getByRole("link", { name: "What changed this week" }),
     ).toHaveAttribute("href", paths.dashboard.insightsHub.whyList("p1"));
+  });
+
+  it("reads the title's numbers over the last 7 days when Compare asks", () => {
+    renderPage(`${URL}?compare=previous`);
+    // Before Nov 23–24 (92, 91) against Nov 25–26 (64, 61): the same
+    // answer, the numbers of the two stretches.
+    expect(screen.getByTestId("why-delta")).toHaveTextContent(/^63%↓29$/);
+    expect(
+      screen.getByRole("button", { name: /^Compare Previous 7 days$/ }),
+    ).toBeInTheDocument();
   });
 
   it("says when its numbers are from, and when the change recovered", () => {
@@ -1703,8 +1713,14 @@ describe("A topic's filters and groups", () => {
       },
     });
     renderPage();
-    expect(screen.getByTestId("why-where-more-even")).toHaveTextContent(
-      /^1 more split: even$/,
+    const more = screen.getByTestId("why-where-more-even");
+    expect(more).toHaveTextContent(/^1 more split: even$/);
+    // It opens to name each even split, as the design's line does.
+    expect(more).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(more);
+    expect(more).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByTestId("why-where-even-list")).toHaveTextContent(
+      "plan: even",
     );
     fireEvent.click(screen.getByTestId("why-where-kept-picker"));
     fireEvent.click(screen.getByRole("menuitem", { name: "plan" }));
@@ -3322,9 +3338,10 @@ describe("A strip chip's way to its change", () => {
     renderPage();
     fireEvent.click(chipOf("agent"));
     const popover = screen.getByTestId("why-chip-popover");
-    expect(within(popover).getByTestId("why-release-notes")).toHaveTextContent(
-      "summaryNew dependency resolver.",
-    );
+    // The summary reads as prose, with no key name before it.
+    const releaseNotesShown = within(popover).getByTestId("why-release-notes");
+    expect(releaseNotesShown).toHaveTextContent("New dependency resolver.");
+    expect(releaseNotesShown).not.toHaveTextContent("summary");
     const tools = within(popover).getByRole("list", { name: "Tools changed" });
     expect(
       within(tools)

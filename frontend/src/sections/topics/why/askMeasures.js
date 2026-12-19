@@ -1,10 +1,11 @@
 import { useInstantEvalHistory } from "src/sections/projects/LLMTracing/InstantEval/useInstantEval";
 import { askWhyAnswer } from "./askWhy";
-import { ASK_ANSWER } from "./whyApi";
+import { ASK_ANSWER, askExplanationRequest } from "./whyApi";
 
 // The "Ask questions" group of Measure: the project's recent Ask questions,
 // each as the share of one of its answers ("No" when it has one), which
-// the explainer can explain over the page's own days.
+// the explainer explains over the days the question's run read (its rows
+// sit there), or the page's own days when the run does not say.
 
 /** How many recent questions the group lists. */
 export const ASK_MEASURES_SHOWN = 4;
@@ -12,11 +13,21 @@ export const ASK_MEASURES_SHOWN = 4;
 const NO_CONFIGS = Object.freeze({});
 const isText = (value) => typeof value === "string" && value.trim() !== "";
 
+// The run's days as `{ from, to }` in ms, or null when it does not say.
+function runDays(run) {
+  const from = Date.parse(run?.window?.from);
+  const to = Date.parse(run?.window?.to);
+  return Number.isFinite(from) && Number.isFinite(to) && to > from
+    ? { from, to }
+    : null;
+}
+
 /**
  * The questions of `runs` (historyRun's shape), newest run first, as
- * measures: `{ type, id, taskId, configId, answer, label }`, the label
- * "“Did the agent resolve it?” · No". A question with no answer to explain
- * is left out, and each question once.
+ * measures: `{ type, id, taskId, configId, answer, label, days }`, the
+ * label "“Did the agent resolve it?” · No" and `days` the run's own
+ * `{ from, to }` (or null). A question with no answer to explain is left
+ * out, and each question once.
  */
 export function askMeasures(runs, limit = ASK_MEASURES_SHOWN) {
   const seen = new Set();
@@ -37,6 +48,7 @@ export function askMeasures(runs, limit = ASK_MEASURES_SHOWN) {
         configId: item.configId,
         answer,
         label: `“${question}” · ${answer}`,
+        days: runDays(run),
       });
     });
   });
@@ -44,14 +56,26 @@ export function askMeasures(runs, limit = ASK_MEASURES_SHOWN) {
 }
 
 /**
- * The body that explains an Ask question's answer over a saved
- * explanation's days: the same project and window, the share of `measure`'s
- * answer among the rows its run answered.
+ * The body that explains an Ask question's answer: the share of
+ * `measure`'s answer among the rows its run answered, over the days the
+ * run read, in whole hours, as the Ask page's own "Why" asks it. A run
+ * that does not say its days is asked over the saved explanation's.
  */
 export function askMeasureRequest(explanation, measure) {
+  const projectId = String(explanation?.project_id ?? "");
+  if (measure?.days) {
+    return askExplanationRequest({
+      projectId,
+      taskId: measure.taskId,
+      configId: measure.configId,
+      answer: measure.answer,
+      from: measure.days.from,
+      to: measure.days.to,
+    });
+  }
   const window = explanation?.request?.window ?? {};
   return {
-    project_id: String(explanation?.project_id ?? ""),
+    project_id: projectId,
     metric: {
       type: ASK_ANSWER,
       task_id: measure.taskId,

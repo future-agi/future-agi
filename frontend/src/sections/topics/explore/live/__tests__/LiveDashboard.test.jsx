@@ -446,7 +446,7 @@ describe("Worth your attention", () => {
     expect(await landed()).toBe("/dashboard/insights/one/reports/why/e1");
   });
 
-  it("starts an explanation under any filter, even one the server's note leaves out", async () => {
+  it("opens the saved explanation unfiltered under any filter, even one the server's note leaves out", async () => {
     const liveCohorts = createLiveCohorts("one", "ws");
     const cohort = liveCohorts.save([
       {
@@ -468,12 +468,12 @@ describe("Worth your attention", () => {
     expect(
       within(attention()).queryByRole("button", { name: /^Why it/ }),
     ).toBeNull();
+    // As the design's hero: the explanation worked out on every session,
+    // which says the filters are not applied there.
     fireEvent.click(
-      within(attention()).getByRole("button", { name: "Explain this change" }),
+      within(attention()).getByRole("button", { name: "Why (unfiltered)" }),
     );
-    const sent = new URL(await landed(), "http://localhost");
-    expect(sent.pathname).toBe("/dashboard/insights/one/topics/want/refunds");
-    expect(sent.searchParams.get("action")).toBe("why");
+    expect(await landed()).toBe("/dashboard/insights/one/reports/why/e1");
   });
 
   // The lead card's explain button, whatever its wording ("Why it dropped",

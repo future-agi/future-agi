@@ -472,6 +472,13 @@ export function opensSavedWhy(topic, filtered) {
   return Boolean(topic?.why?.explanation_id) && !filtered;
 }
 
+// Whether, with filters on, the way into why a topic moved opens the
+// explanation saved for every session, as the design's "Why (unfiltered)"
+// does, saying the filters are not applied there.
+export function opensUnfilteredWhy(topic, filtered) {
+  return Boolean(topic?.why?.explanation_id) && Boolean(filtered);
+}
+
 // Join by server identifiers, never by rank. A filtered table can be
 // reordered independently of its highlights, breakdown and daily series.
 export function liveRows(overview, changes, split, basic = false, days = 14) {

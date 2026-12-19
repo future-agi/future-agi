@@ -1245,26 +1245,20 @@ describe("What changed this week", () => {
     expect(rowsIn("Moved your numbers")).toHaveLength(2);
   });
 
-  it("keeps the week's changes in All changes when no explanation is saved", async () => {
+  it("lists the week's changes as not explained when no explanation is saved", async () => {
     listed([]);
     renderPage();
+    // As the design's list: the week's changes under the count line, none
+    // of them explained yet, rather than only "nothing saved".
+    expect(await screen.findByText(UNEXPLAINED)).toBeInTheDocument();
     expect(
-      await screen.findByRole("heading", { name: "No explanations saved yet" }),
-    ).toBeInTheDocument();
-    // The week's changes are in All changes, with nothing measured; the
-    // empty state's own button starts an explanation, so ⋯ offers no
-    // other, only Mark a change.
+      screen.queryByRole("heading", { name: "No explanations saved yet" }),
+    ).toBeNull();
+    expect(screen.queryByText("No changes found this week")).toBeNull();
     const menu = await openMore();
     expect(
       await within(menu).findByRole("menuitem", { name: "All changes (4)" }),
     ).toBeInTheDocument();
-    expect(
-      within(menu)
-        .getAllByRole("menuitem")
-        .map((item) => item.textContent),
-    ).toEqual(["All changes (4)", "Mark a change"]);
-    expect(screen.queryByText(UNEXPLAINED)).toBeNull();
-    expect(screen.queryByText("No changes found this week")).toBeNull();
   });
 
   it("files no change under Not explained while only runs are working", async () => {

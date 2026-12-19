@@ -501,14 +501,28 @@ export function unnamedChanges(events, roles, since) {
 
 const dayOf = (value) => formatWhen(value).split(",")[0];
 
+// The word a change's row takes. A change the explanations ruled out reads
+// as its group on this page does ("No effect found"), and only while it is
+// in that group, from `since` on: an earlier one names its lane alone, as
+// the design's All changes does. Any other keeps its explanation's word.
+function roleWord(event, role, settled, since) {
+  if (role === null) return settled ? NOT_EXPLAINED : "";
+  if (role.state !== STATE.NOT_IT) return role.word;
+  const from = timeOf(since);
+  const at = timeOf(event?.at);
+  return from === null || (at !== null && at >= from) ? NO_EFFECT_FOUND : "";
+}
+
 /**
  * One change as the page shows it: `{ id, lane, label, laneLabel, day,
  * origin, role, lead, explanationId }`. `role` is the word the explanation
  * that names it gave it, "Not explained" once every snapshot was read and
- * none names it, else "". A release the explanation folded into a prompt
- * version or model takes that change's lane, as the explanation shows it.
+ * none names it, else "". A ruled-out change from before `since` (the
+ * week's No effect found group) has no word. A release the explanation
+ * folded into a prompt version or model takes that change's lane, as the
+ * explanation shows it.
  */
-export function changeRow(event, roles, settled) {
+export function changeRow(event, roles, settled, since = null) {
   const id = String(event?.id ?? "");
   const role = roleOf(roles, event);
   const lane = isText(role?.lane)
@@ -525,16 +539,7 @@ export function changeRow(event, roles, settled) {
     day: dayOf(event?.at),
     when: formatWhen(event?.at),
     origin: isText(event?.origin) ? event.origin : "",
-    // A change the explanations ruled out reads as its group on this page
-    // does ("No effect found"); any other keeps its explanation's word.
-    role:
-      role !== null
-        ? role.state === STATE.NOT_IT
-          ? NO_EFFECT_FOUND
-          : role.word
-        : settled
-          ? NOT_EXPLAINED
-          : "",
+    role: roleWord(event, role, settled, since),
     lead: role ? [STATE.CAUSE, STATE.PARTLY].includes(role.state) : false,
     explanationId: role ? role.explanationId : null,
   };
@@ -640,7 +645,14 @@ export function sparkModel(result) {
   // Where each point's own vertices start in the line as drawn.
   const starts = [];
   const scaled = [];
+  // Points that are not days are missing between two more than two of the
+  // series' own steps apart: the line breaks there, as a missing day does,
+  // rather than drawing a slope across the gap.
+  const step = daily ? DAY_MS : stepOf(points);
   points.forEach((p, index) => {
+    if (!daily && index > 0 && p.t - points[index - 1].t > 2 * step) {
+      scaled.push({ x: xOf((points[index - 1].t + p.t) / 2), y: null });
+    }
     if (daily && index > 0) {
       // Each whole day with no point since the last one's end: a gap.
       const previousEnd = points[index - 1].t + DAY_MS;

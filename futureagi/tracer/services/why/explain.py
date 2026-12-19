@@ -256,6 +256,21 @@ def _before(events: list[dict], at: datetime) -> str:
     return "just before" if early else "as"
 
 
+def _landed(event: dict, at: datetime | None) -> datetime:
+    """When the sentence says a change landed: a prompt version folded with
+    the release that shipped it lands when the release did, the time its
+    chart marker and Compare show, unless that puts it on the other side of
+    the onset ``at`` from the version itself, which "just before" reads."""
+    own: datetime = lanes.utc(event["at"])
+    folded = event.get(FOLDED)
+    if event.get("kind") != "prompt" or not isinstance(folded, dict) or at is None:
+        return own
+    shipped = _at(folded.get("at"))
+    if shipped is None or (shipped < at) != (own < at):
+        return own
+    return shipped
+
+
 def _share_word(share: float) -> str:
     if share >= 0.9:
         return "almost all of"
@@ -715,7 +730,7 @@ def _verdict(
             sentence += "lasting change stands out."
     elif kind == CAUSE:
         # Only the cause is named; part causes show on the strip.
-        name, landed = leads[0]["label"], lanes.utc(leads[0]["at"])
+        name, landed = leads[0]["label"], _landed(leads[0], at)
         headline = _named(leads[:1], points)
         # Read from the numbers the headline prints, so "31 of 31 points"
         # never sits next to "almost all".

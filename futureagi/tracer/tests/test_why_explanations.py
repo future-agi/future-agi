@@ -688,6 +688,25 @@ def test_the_truth_holds_until_the_metric_is_back_past_halfway():
     assert explanations.judge(noise, "hour", points, now) == (UNKNOWN, None)
 
 
+def test_hours_with_no_rows_are_no_evidence_that_a_rise_came_back():
+    """A count or a cost that rose reads 0 (or $0) in an hour with no rows:
+    such hours never make the number back, so three empty hours at the end
+    are not a recovery."""
+    rise = {"change": _snapshot_change(before=10.0, after=30.0)}
+    hours = [END + timedelta(hours=hour) for hour in range(11)]
+    now = hours[-1] + timedelta(minutes=30)
+    values = [30.0] * 7 + [0.0, 0.0, 0.0, 0.0]
+    rows = [10] * 7 + [0, 0, 0, 0]
+    points = [
+        {"t": t, "value": value, "n": n}
+        for t, value, n in zip(hours, values, rows, strict=True)
+    ]
+    assert explanations.judge(rise, "hour", points, now) == (STILL_TRUE, None)
+    # The same hours with rows in them are back.
+    held = [{**point, "n": 10} for point in points]
+    assert explanations.judge(rise, "hour", held, now) == (RECOVERED, hours[7])
+
+
 @pytest.mark.django_db
 def test_a_change_that_came_back_inside_the_window_is_saved_recovered(observe_project):
     """The error rate rose from 10 to 30 at the onset and fell back a day

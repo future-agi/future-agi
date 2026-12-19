@@ -280,6 +280,59 @@ describe("live topics table", () => {
     expect(within(grid).getByText("100%")).toBeInTheDocument();
   });
 
+  it("draws and names a release only on the card the server attributes it to", () => {
+    const days = Array.from({ length: 14 }, (_, i) => ({
+      date: `2026-12-${String(i + 1).padStart(2, "0")}`,
+      value: 100 + i,
+    }));
+    const daily = (drop) =>
+      days.map((d, i) => ({ date: d.date, value: i < 10 ? 0.92 : drop }));
+    const refund = row("refund", "Refund status", 12500, 0.61, 0.92, {
+      chips: ["got_worse"],
+      trend: days,
+      measure_daily: daily(0.6),
+      release: {
+        id: "m1",
+        name: "Prompt v2.4",
+        at: "2026-12-11T23:59:00+00:00",
+      },
+    });
+    const track = row("track", "Track an order", 47900, 0.86, 0.85, {
+      trend: days,
+      measure_daily: daily(0.86),
+      release: null,
+    });
+    renderTable({ source: "live" }, [refund, track], "time");
+    const grid = screen.getByRole("region", { name: "Topics over time" });
+    const [first, second] = within(grid).getAllByRole("link");
+    expect(first).toHaveTextContent("Refund status");
+    expect(within(first).getByTestId("time-card-release")).toHaveTextContent(
+      "Prompt v2.4 · Dec 11",
+    );
+    expect(
+      within(first).getByTestId("time-card-release-line"),
+    ).toBeInTheDocument();
+    // A steady topic draws no release line and names none.
+    expect(within(second).queryByTestId("time-card-release-line")).toBeNull();
+    expect(within(second).queryByTestId("time-card-release")).toBeNull();
+
+    // Hovering the release day reads it out with the measure and sessions.
+    const chart = within(first).getByTestId("time-card-chart");
+    chart.getBoundingClientRect = () => ({
+      left: 0,
+      top: 0,
+      width: 140,
+      height: 64,
+      right: 140,
+      bottom: 64,
+    });
+    fireEvent.mouseMove(chart, { clientX: 105 });
+    const readout = screen.getByTestId("time-card-readout");
+    expect(readout).toHaveTextContent("Dec 11 · Prompt v2.4");
+    expect(readout).toHaveTextContent("Resolution rate 60%");
+    expect(readout).toHaveTextContent("110 Sessions");
+  });
+
   it("says who reads the ending, and what Ended badly counts", async () => {
     renderTable({
       source: "live",

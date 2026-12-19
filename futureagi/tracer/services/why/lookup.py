@@ -898,13 +898,39 @@ def _names_cause(row: dict) -> bool:
     )
 
 
+# A measure's fields that say which number it is: its kind, id, topic and
+# lens, and a saved report's run.
+NUMBER_FIELDS = ("type", "id", "topic_id", "lens", "run_id")
+
+
+def _number_key(row: dict, at: datetime) -> str:
+    """Which number a run explained, as What changed this week shows one
+    card a number: its measure, its scope (filters included) and the UTC
+    midnight nearest where it started to move, so a run around a release
+    shipped at 23:59 and one that found the break at the next midnight read
+    the same drop."""
+    metric = row.get("request__metric")
+    metric = metric if isinstance(metric, dict) else {}
+    nearest = (at.astimezone(UTC) + timedelta(hours=12)).date()
+    return json.dumps(
+        [
+            [metric.get(key) for key in NUMBER_FIELDS],
+            row.get("request__scope"),
+            nearest.isoformat(),
+        ],
+        sort_keys=True,
+        default=str,
+    )
+
+
 def moved_numbers(project, now: datetime) -> int:
     """How many numbers moved this week, as What changed this week's
     "Moved your numbers" counts its cards: the project's completed
     explanations of a change that started in the last MOVED_SINCE (the
     onset the snapshot found, else the end of the days it read), that is
     not normal ups and downs and that read a number moving (a change with
-    a size and a level before it). One read of those few fields."""
+    a size and a level before it), each number once however many runs
+    explained it (``_number_key``). One read of those few fields."""
     since = now - MOVED_SINCE
     fields = (
         "result__family",
@@ -912,6 +938,8 @@ def moved_numbers(project, now: datetime) -> int:
         "result__cause_event_id",
         "result__sources",
         "request__window__end",
+        "request__metric",
+        "request__scope",
     )
     rows = (
         WhyExplanation.no_workspace_objects.filter(
@@ -920,7 +948,7 @@ def moved_numbers(project, now: datetime) -> int:
         .order_by("-created_at")
         .values(*fields)[:SAVED_LIMIT]
     )
-    count = 0
+    numbers: set[str] = set()
     for row in rows:
         change = row.get("result__change")
         if row.get("result__family") == explain.NOISE:
@@ -931,8 +959,8 @@ def moved_numbers(project, now: datetime) -> int:
         onset = change.get("onset") if moved else None
         at = _utc((onset or {}).get("t")) or _utc(row.get("request__window__end"))
         if at is not None and at >= since:
-            count += 1
-    return count
+            numbers.add(_number_key(row, at))
+    return len(numbers)
 
 
 def changes_summary(

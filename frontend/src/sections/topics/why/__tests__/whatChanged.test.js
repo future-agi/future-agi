@@ -665,6 +665,15 @@ describe("changeRow", () => {
       role: "No effect found",
       lead: false,
     });
+    // Only while the week's No effect found group lists it: from before
+    // the week, it names its lane alone.
+    expect(changeRow(kb, roles, true, "2026-12-03T00:00:00Z").role).toBe(
+      "No effect found",
+    );
+    expect(changeRow(kb, roles, true, "2026-12-04T00:00:00Z")).toMatchObject({
+      role: "",
+      laneLabel: "Knowledge base",
+    });
   });
 
   it("falls back to the lane's name, with nothing made up", () => {
@@ -961,7 +970,16 @@ describe("sparkModel", () => {
         is_noise: false,
       },
     });
-    expect(model.from).toBe(2);
+    // The line breaks over the missing days (a vertex with no value), so
+    // nothing slopes across them; the stretch starts at Dec 16, 03:00.
+    expect(model.points.map((p) => p.y === null)).toEqual([
+      false,
+      false,
+      true,
+      false,
+      false,
+    ]);
+    expect(model.from).toBe(3);
     expect(model.points[model.from].x).toBeGreaterThanOrEqual(model.onsetX);
   });
 

@@ -80,6 +80,7 @@ import { topicScopeText, useLensName } from "./whyTopics";
 import {
   ACTION,
   ASK_ANSWER,
+  COMPARE_VIEW_PARAM,
   LANE_ICON,
   OPEN_STATUSES,
   STATE,
@@ -111,6 +112,7 @@ import {
   scopeFilters,
   shortQuestionOf,
   shownConfidence,
+  shownPreviousDays,
   snapshotNotes,
   stripSources,
   unitOf,
@@ -1014,12 +1016,31 @@ ScopeRow.propTypes = {
 // Hovering or focusing it shows the level before and after, and the days
 // either side.
 function DeltaBadge({ explanation, worse }) {
+  const [params] = useSearchParams();
   const result = explanation?.result ?? null;
-  const change = changeOf(result);
-  if (!change) return null;
+  const found = changeOf(result);
+  if (!found) return null;
   const unit = unitOf(result);
+  // Compare's "Previous 7 days" reads the numbers over the last 7 days
+  // against the 7 before them; the answer below still starts from the day
+  // the change started.
+  const lastWeek = shownPreviousDays(
+    explanation,
+    params.get(COMPARE_VIEW_PARAM),
+  );
+  const change = lastWeek ?? found;
+  const tip = lastWeek
+    ? [
+        formatPair(lastWeek.before, lastWeek.after, unit).join(" → "),
+        `Before ${lastWeek.windows.before}`,
+        `After ${lastWeek.windows.after}`,
+      ].join(" · ")
+    : deltaTip(explanation);
+  const tone = lastWeek
+    ? changeIsWorse(explanation?.request, lastWeek.delta)
+    : worse;
   return (
-    <Tooltip title={deltaTip(explanation)} describeChild>
+    <Tooltip title={tip} describeChild>
       <Stack
         direction="row"
         alignItems="baseline"
@@ -1034,7 +1055,7 @@ function DeltaBadge({ explanation, worse }) {
           {/* The after level as the title and the hover write it. */}
           {formatPair(change.before, change.after, unit)[1]}
         </Typography>
-        <WhyDelta worse={worse} change={deltaChip(change.delta, unit)} />
+        <WhyDelta worse={tone} change={deltaChip(change.delta, unit)} />
       </Stack>
     </Tooltip>
   );

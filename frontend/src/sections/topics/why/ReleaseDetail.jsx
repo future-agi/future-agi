@@ -82,7 +82,12 @@ export function ReleaseNotes({ notes }) {
       >
         Release notes
       </Typography>
-      <Stack component="ul" gap={0.25} sx={{ m: 0, p: 0, listStyle: "none" }}>
+      {/* Bulleted, as the design lists a release's notes. */}
+      <Stack
+        component="ul"
+        gap={0.25}
+        sx={{ m: 0, pl: 2, listStyle: "disc", color: "text.secondary" }}
+      >
         {notes.map((note) => (
           <Stack
             key={note.key}
@@ -91,15 +96,17 @@ export function ReleaseNotes({ notes }) {
             alignItems="baseline"
             gap={1}
             data-testid="why-release-note"
-            sx={{ minWidth: 0 }}
+            sx={{ minWidth: 0, display: "list-item" }}
           >
-            <Typography
-              variant="s3"
-              component="span"
-              sx={{ color: "text.tertiary", flexShrink: 0 }}
-            >
-              {note.name}
-            </Typography>
+            {note.name && (
+              <Typography
+                variant="s3"
+                component="span"
+                sx={{ color: "text.tertiary", flexShrink: 0, mr: 1 }}
+              >
+                {note.name}
+              </Typography>
+            )}
             {note.href ? (
               <Link
                 href={note.href}

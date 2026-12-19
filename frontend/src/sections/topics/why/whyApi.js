@@ -36,6 +36,10 @@ export const whyKeys = {
 // A run still working: the page polls until it completes or fails.
 export const OPEN_STATUSES = ["pending", "running"];
 export const POLL_MS = 2000;
+// A run mostly finishes within a few seconds: its first reads come sooner,
+// so the answer shows when it is ready, not up to POLL_MS later.
+export const FIRST_POLL_MS = 700;
+export const FIRST_POLLS = 8;
 // Refusals that a retry does not change.
 const FINAL_ERRORS = new Set([400, 401, 402, 403, 404]);
 
@@ -59,15 +63,22 @@ export function isAccessRefusal(error) {
 }
 
 /**
- * The read's refetchInterval: every POLL_MS while the run is still
- * working, and not at all once the read has failed (the page then offers a
- * retry instead).
+ * The read's refetchInterval while the run is still working: every
+ * FIRST_POLL_MS for its first FIRST_POLLS reads, then every POLL_MS; not at
+ * all once the read has failed (the page then offers a retry instead).
  */
-export const pollInterval = (query) =>
-  query?.state?.status !== "error" &&
-  OPEN_STATUSES.includes(query?.state?.data?.status)
-    ? POLL_MS
-    : false;
+export const pollInterval = (query) => {
+  if (
+    query?.state?.status === "error" ||
+    !OPEN_STATUSES.includes(query?.state?.data?.status)
+  ) {
+    return false;
+  }
+  const reads = query.state.dataUpdateCount;
+  return Number.isFinite(reads) && reads <= FIRST_POLLS
+    ? FIRST_POLL_MS
+    : POLL_MS;
+};
 
 /** The read's retry: twice, except for a refusal a retry does not change. */
 export const shouldRetry = (count, error) =>
@@ -78,12 +89,12 @@ export const shouldRetry = (count, error) =>
  * path is resolved here, inside the read, so a path missing from the
  * generated contract fails the read instead of the page's render.
  */
-export async function fetchExplanation(explanationId, signal) {
+export async function fetchExplanation(explanationId, signal, config = {}) {
   const response = await axios.get(
     apiPath("/tracer/why/explanations/{explanation_id}/", {
       explanation_id: explanationId,
     }),
-    { signal },
+    { ...config, signal },
   );
   return response?.data?.result ?? null;
 }
@@ -417,20 +428,22 @@ export function checkedFooter(explanation) {
   const read = stripSources(result).filter(isRead).length;
   const events = Array.isArray(result?.events) ? result.events.length : 0;
   const range = explanation?.request?.window ?? {};
-  // The days the chart draws: from its first point (a window can start
-  // before the number has any) to the window's end.
-  const first = listOf(result?.series?.points)
+  // The days the chart draws: the UTC days from its first point to its
+  // last, both counted (a window can start before the number has any, and
+  // end on a day still filling). With no point, the window's days.
+  const times = listOf(result?.series?.points)
     .map((point) => timeOf(point?.t))
     .filter((t) => t !== null)
-    .sort((a, b) => a - b)[0];
-  const asked = timeOf(range.start);
-  const start =
-    first !== undefined && asked !== null ? Math.max(first, asked) : asked;
+    .sort((a, b) => a - b);
+  const dayMs = 24 * HOUR_MS;
+  const start = timeOf(range.start);
   const end = timeOf(range.end);
-  const days =
-    start !== null && end !== null && end > start
-      ? Math.round((end - start) / (24 * HOUR_MS))
-      : null;
+  let days = null;
+  if (times.length) {
+    days = Math.floor(times.at(-1) / dayMs) - Math.floor(times[0] / dayMs) + 1;
+  } else if (start !== null && end !== null && end > start) {
+    days = Math.round((end - start) / dayMs);
+  }
   const plural = (n) => (n === 1 ? "" : "s");
   const span = days ? ` in ${days} day${plural(days)}` : "";
   const parts = [
@@ -742,6 +755,19 @@ export function rolloutFor(result, eventId, until = Infinity) {
 
 /** "84% rolled out". */
 export const rolloutText = (share) => `${Math.round(share * 100)}% rolled out`;
+
+/**
+ * How far a change had rolled out over the compared days, for the
+ * waterfall's note: its rollout's peak share, or, for a change whose lane
+ * kept no rollout (a prompt version read from live spans), the share of
+ * the compared sessions that had it. Null with neither, or under MIN_SHARE.
+ */
+export function rolloutShare(result, eventId) {
+  const ramp = rolloutFor(result, eventId)?.share;
+  if (isNumber(ramp)) return ramp;
+  const share = eventId ? result?.comparisons?.[eventId]?.share : null;
+  return isNumber(share) && share >= MIN_SHARE && share <= 1 ? share : null;
+}
 
 const DAY_MS = 24 * HOUR_MS;
 // The dose chart needs this many days of the rollout, each at a different
@@ -1744,8 +1770,7 @@ export function waterfallModel(result) {
       lanes: lanesOf(together ? step.sources : [step.source]),
       cause: i === causeIndex,
       head: false,
-      rollout:
-        i === causeIndex ? rolloutFor(result, causeId)?.share ?? null : null,
+      rollout: i === causeIndex ? rolloutShare(result, causeId) : null,
     };
   });
   const head =
@@ -1944,10 +1969,28 @@ export function promptDiffTitle(event, restore = null) {
   return versions ? `${names} (${versions})` : names;
 }
 
+// How far a measure moved with a change, in one number: points for a rate
+// ("+3.1 points"), else the share it moved by ("+12%", "−4%"), each with
+// the decimals its first digit needs. A measure that read 0 without the
+// change moved by its amount ("+$0.004").
+function movedText(without, withValue, unit) {
+  const gap = withValue - without;
+  const sign = gap < 0 ? "−" : "+";
+  const write = (size) =>
+    trim(size, Math.max(size < 10 ? 1 : 0, leadDigits(size)));
+  if (unit === "%") {
+    const text = write(Math.abs(gap));
+    return `${sign}${text} ${text === "1" ? "point" : "points"}`;
+  }
+  if (without === 0) return `${sign}${formatAmount(gap, unit)}`;
+  return `${sign}${write(Math.abs(gap / without) * 100)}%`;
+}
+
 /**
  * The other measures the run compared for a change on the same days:
- * `{ key, label, withoutText, withText, same }`, each side in its own
- * unit. `same` is from the numbers: two different values are written with
+ * `{ key, label, withoutText, withText, deltaText, same }`, each side in
+ * its own unit and the change between them ("no change" when `same`).
+ * `same` is from the numbers: two different values are written with
  * enough decimals to tell them apart. A measure with a side missing is
  * left out.
  */
@@ -1972,6 +2015,7 @@ export function alsoMovedOf(result, eventId) {
         label: row.label.trim(),
         withoutText,
         withText,
+        deltaText: same ? "no change" : movedText(row.without, row.with, unit),
         same,
       };
     });
@@ -2362,20 +2406,36 @@ export function releaseTools(event) {
   return { added: names(TOOLS_ADDED), removed: names(TOOLS_REMOVED) };
 }
 
+// The marker metadata that only says what the release is, which its row's
+// name already says ("Agent 1.9", from "Agent 1.8"): not a note.
+const BOOKKEEPING_KEYS = ["current", "previous", "component"];
+// The notes that are prose, listed as their text alone.
+const PROSE_KEYS = ["summary", "notes", "description"];
+
 /**
  * A release's notes from its marker's `metadata`, `{ key, name, text,
- * href }`: at most ten string values, each shown as text. Only the `url`
- * note links, and only to an http(s) address. [] for any other change.
+ * href }`: at most ten string values, each shown as text, its summary and
+ * notes first and without a name ("Waits for refund.create before saying
+ * done"). What only names the release (its current and previous version
+ * and component) is left out. Only the `url` note links, and only to an
+ * http(s) address. [] for any other change.
  */
 export function releaseNotes(event) {
   const metadata = event?.kind === "agent" ? event.metadata : null;
   if (!isRow(metadata) || Array.isArray(metadata)) return [];
+  const prose = (name) => (PROSE_KEYS.includes(name) ? 0 : 1);
   return Object.entries(metadata)
-    .filter(([name, value]) => isText(value) && !TOOL_KEYS.includes(name))
+    .filter(
+      ([name, value]) =>
+        isText(value) &&
+        !TOOL_KEYS.includes(name) &&
+        !BOOKKEEPING_KEYS.includes(name),
+    )
+    .sort(([a], [b]) => prose(a) - prose(b))
     .slice(0, MAX_NOTES)
     .map(([name, value]) => ({
       key: name,
-      name,
+      name: PROSE_KEYS.includes(name) ? "" : name,
       text: value.trim(),
       href: name === "url" ? httpLink(value) : null,
     }));
@@ -2796,14 +2856,20 @@ const SPLIT_REASONS = {
 
 /**
  * The segment key's values in words, for "Even across …": "services", an
- * attribute's own name made plural ("channels"), or "values" for a name
- * that cannot be written plainly.
+ * attribute's own name in words and made plural ("channels", "plan tiers",
+ * "countries"), or "values" for a name that cannot be written plainly.
  */
 export function segmentPlural(key) {
   if (key === SERVICE_NAME) return "services";
   const word = segmentWord(key);
   if (!word || word.startsWith("Attribute ")) return "values";
-  return /s$/i.test(word) ? word : `${word}s`;
+  // An attribute's key in words: "plan_tier" reads "plan tier".
+  const words = word.replace(/[_.]+/g, " ").replace(/\s+/g, " ").trim();
+  if (!words) return "values";
+  if (/s$/i.test(words)) return words;
+  if (/[^aeiou]y$/i.test(words)) return `${words.slice(0, -1)}ies`;
+  if (/(x|z|ch|sh)$/i.test(words)) return `${words}es`;
+  return `${words}s`;
 }
 
 /** The segment key in words: "service", or the attribute's own name. */
@@ -2926,6 +2992,10 @@ export function whereModel(result, saved = result?.decompose) {
     even,
     unit,
     moreEven: scored.filter((item) => item.even === true).length,
+    // Which they are, in words, as the opened list names them.
+    evenSplits: scored
+      .filter((item) => item.even === true)
+      .map((item) => segmentWord(item.key) || item.key),
     options: [key, ...scored.map((item) => item.key)].filter(
       (option) => option === key || isRow(splits[option]),
     ),
@@ -3738,26 +3808,108 @@ export function comparesPreviousDays(explanation) {
   return split !== null && end !== null && end - split === PREVIOUS_MS;
 }
 
-/**
- * The days either side for "Previous 7 days", as its menu item and toast
- * name them: `{ before, after }` ("Nov 18–24", "Nov 25–Dec 1"), from the
- * explanation's window end; null without one, and for an Ask answer, whose
- * rows hold only its run's own days.
- */
-export function previousDaysWindows(explanation) {
+// The last PREVIOUS_DAYS days against the days before them, from the
+// explanation's window end: `{ start, split, end }` in ms, the window's end
+// held to a whole bucket, as previousDaysRequest asks them; null without
+// an end, and for an Ask answer, whose rows hold only its run's own days.
+function previousDaysSpan(explanation) {
   const request = explanation?.request ?? {};
   if ((request.metric ?? explanation?.metric)?.type === ASK_ANSWER) {
     return null;
   }
   const raw = timeOf(request.window?.end);
   if (raw === null) return null;
-  // As previousDaysRequest asks them: whole days either side, none in both.
+  // Whole days either side, none in both.
   const end = wholeBucketEnd(raw, request.window?.bucket);
   const split = end - PREVIOUS_MS;
+  return { start: split - PREVIOUS_MS, split, end };
+}
+
+// The series' points with a time and a value, in time order.
+function readPoints(explanation) {
+  const points = explanation?.result?.series?.points;
+  return (Array.isArray(points) ? points : [])
+    .map((point) => ({ t: timeOf(point?.t), value: point?.value }))
+    .filter((point) => point.t !== null && isNumber(point.value))
+    .sort((a, b) => a.t - b.t);
+}
+
+// The UTC midnight a time falls on, and the last moment of its day.
+const dayStartOf = (t) => Math.floor(t / DAY_SPAN_MS) * DAY_SPAN_MS;
+const dayEndOf = (t) => dayStartOf(t) + DAY_SPAN_MS - 1;
+
+/**
+ * The days either side for "Previous 7 days", as its menu item and toast
+ * name them: `{ before, after }` ("Nov 18–24", "Nov 25–Dec 1"), from the
+ * explanation's window end. Each side keeps only the days its series has
+ * points on, so a series that starts later than the 14 days names the days
+ * it reads ("Before Dec 5–9", not "Dec 3–9"). Null without an end, and for
+ * an Ask answer.
+ */
+export function previousDaysWindows(explanation) {
+  const span = previousDaysSpan(explanation);
+  if (!span) return null;
+  const points = readPoints(explanation);
+  const first = points.length ? dayStartOf(points[0].t) : span.start;
+  const last = points.length ? dayEndOf(points.at(-1).t) : span.end - 1;
   return {
-    before: dayRange(split - PREVIOUS_MS, split - 1),
-    after: dayRange(split, end - 1),
+    before: dayRange(Math.max(span.start, first), span.split - 1),
+    after: dayRange(span.split, Math.min(span.end - 1, last)),
   };
+}
+
+// The page's address says when the explanation is read over the last 7
+// days against the 7 before them (`?compare=previous`).
+export const COMPARE_VIEW_PARAM = "compare";
+export const PREVIOUS_VIEW = "previous";
+
+/**
+ * "Previous 7 days" read on the explanation itself, as the design's
+ * Compare does it: the explanation still uses the day the change started,
+ * and only the two stretches its numbers are read over move, to the last
+ * PREVIOUS_DAYS days against the days before them, from the points it
+ * drew. Each side's level is the mean of its points, as the change found
+ * reads its own. `{ before, after, delta, windows }`, or null when either
+ * side has no point.
+ */
+export function previousDaysView(explanation) {
+  const span = previousDaysSpan(explanation);
+  if (!span) return null;
+  const points = readPoints(explanation);
+  const side = (lo, hi) => points.filter((p) => p.t >= lo && p.t < hi);
+  const before = side(span.start, span.split);
+  const after = side(span.split, span.end);
+  if (!before.length || !after.length) return null;
+  const mean = (list) =>
+    list.reduce((sum, p) => sum + p.value, 0) / list.length;
+  const level = { before: mean(before), after: mean(after) };
+  return {
+    ...level,
+    delta: level.after - level.before,
+    windows: previousDaysWindows(explanation),
+  };
+}
+
+/**
+ * Whether "Previous 7 days" is read on this explanation in place: a change
+ * found in its series, not one asked around a release or across a day of
+ * its own, and with points on both sides.
+ */
+export function previousDaysInPlace(explanation) {
+  if (!changeOf(explanation?.result)) return false;
+  const request = explanation?.request ?? {};
+  if (request.split_at || comparedRelease(explanation)) return false;
+  return previousDaysView(explanation) !== null;
+}
+
+/**
+ * What the page shows for its address's `compare` value: the last 7 days
+ * read in place (previousDaysView) when it asks for them and the
+ * explanation can be read that way, else null.
+ */
+export function shownPreviousDays(explanation, view) {
+  if (view !== PREVIOUS_VIEW || !previousDaysInPlace(explanation)) return null;
+  return previousDaysView(explanation);
 }
 
 /** The release a saved explanation was compared against, or null. */
@@ -4096,13 +4248,13 @@ export function openTopicAction(result, eventId = leadEventId(result)) {
  */
 export function timingTopicAction(result) {
   const rows = Array.isArray(result?.sources) ? result.sources : [];
-  const row = rows.find(
-    (item) =>
-      item?.source === "traffic" &&
-      item?.state === "not_tested" &&
-      isText(item?.event_id),
+  // With other changes fitting by timing as well, opening one of them would
+  // pick a cause the run did not: the page offers no single action then.
+  const open = rows.filter(
+    (item) => item?.state === "not_tested" && isText(item?.event_id),
   );
-  return row ? openTopicAction(result, row.event_id) : null;
+  if (open.length !== 1 || open[0].source !== "traffic") return null;
+  return openTopicAction(result, open[0].event_id);
 }
 // The way to the prompt behind the cause: it opens in Prompts, where its
 // earlier versions are. Only a version Prompts knows (the change carries
@@ -4324,7 +4476,38 @@ export function restoreLine(explanation) {
 export function verdictSentence(explanation) {
   const sentence = explanation?.result?.verdict?.sentence;
   if (!isText(sentence)) return "";
-  return [sentence.trim(), restoreLine(explanation)].filter(Boolean).join(" ");
+  return [
+    heldSentence(sentence.trim(), explanation.result),
+    restoreLine(explanation),
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
+// A noise verdict's sentence ends on the normal range it read (", −$20.34
+// to $22.69."). A snapshot saved before the server held that range to what
+// the unit can read keeps it raw: the sentence then ends on the held range,
+// as the tile and band beside it read it ("$0–$22.69").
+// A comma inside the range only ever groups digits ("−4,668 to 5,207").
+const RANGE_TAIL = /, (?:[^,]|,\d)+ to (?:[^,]|,\d)+\.$/;
+
+function heldSentence(sentence, result) {
+  const band = result?.change?.normal_band;
+  if (
+    result?.verdict?.kind !== "noise" ||
+    !isNumber(band?.lo) ||
+    !isNumber(band?.hi) ||
+    !RANGE_TAIL.test(sentence)
+  ) {
+    return sentence;
+  }
+  const unit = unitOf(result);
+  const held = heldRange(band.lo, band.hi, unit);
+  if (held.lo === band.lo && held.hi === band.hi) return sentence;
+  return sentence.replace(
+    RANGE_TAIL,
+    `, ${rangeText(held.lo, held.hi, unit)}.`,
+  );
 }
 
 /**

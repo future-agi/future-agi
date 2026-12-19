@@ -1374,3 +1374,29 @@ def test_a_release_folded_into_its_prompt_version_reads_as_that_change():
     result = explain.explain(change(), sources("agent"), [folded], comparisons)
     agent = next(row for row in result["sources"] if row["source"] == "agent")
     assert agent["state"] == explain.NOT_CONNECTED
+
+
+def test_a_prompt_version_shipped_by_a_release_lands_when_the_release_did():
+    def shipped(at):
+        return {
+            **PROMPT,
+            explain.FOLDED: {
+                "kind": "agent",
+                "id": "agent:Prompt v2.4:abc",
+                "label": "Prompt v2.4",
+                "at": at.isoformat(),
+            },
+        }
+
+    comparisons = {PROMPT["id"]: compared(-35.0)}
+    # Saved at 22:10, shipped at 23:40: the sentence names the time the
+    # chart's marker shows.
+    later = PROMPT["at"] + 90 * MINUTE
+    result = explain.explain(change(), sources(), [shipped(later)], comparisons)
+    sentence = result["verdict"]["sentence"]
+    assert "landed Nov 24, 23:40 UTC, just before" in sentence
+    # A release after the onset would read as landing after it started, so
+    # the version's own time stays.
+    after = ONSET + 30 * MINUTE
+    result = explain.explain(change(), sources(), [shipped(after)], comparisons)
+    assert "landed Nov 24, 22:10 UTC, just before" in result["verdict"]["sentence"]
