@@ -151,7 +151,6 @@ def _is_stripe_live_configured() -> bool:
 
 def claim_auto_topup(org: Organization):
     from agentcc.services.auto_reload_consent import has_current_auto_reload_consent
-
     from ee.usage.services.managed_credits import (
         AutoTopupClaim,
         StripeMode,

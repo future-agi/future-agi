@@ -215,7 +215,9 @@ class TestClaimAutoTopupLiveModeGate:
     def test_refuses_when_stripe_live_true_and_accept_live_false(self):
         org = SimpleNamespace(pk="org-1")
         with ExitStack() as stack:
-            stack.enter_context(patch.object(AT.settings, "STRIPE_LIVE", True))
+            stack.enter_context(
+                patch.object(AT.settings, "STRIPE_LIVE", True, create=True)
+            )
             stack.enter_context(
                 patch.object(AT.settings, "STRIPE_SECRET_KEY", "", create=True)
             )
@@ -233,7 +235,9 @@ class TestClaimAutoTopupLiveModeGate:
         org = SimpleNamespace(pk="org-2")
         for key in ("sk_live_" + "x" * 24, "rk_live_" + "y" * 24):
             with ExitStack() as stack:
-                stack.enter_context(patch.object(AT.settings, "STRIPE_LIVE", False))
+                stack.enter_context(
+                    patch.object(AT.settings, "STRIPE_LIVE", False, create=True)
+                )
                 stack.enter_context(
                     patch.object(AT.settings, "STRIPE_SECRET_KEY", key, create=True)
                 )
@@ -250,7 +254,9 @@ class TestClaimAutoTopupLiveModeGate:
     def test_allows_live_mode_when_accept_live_true(self):
         org = SimpleNamespace(pk="org-3")
         with ExitStack() as stack:
-            stack.enter_context(patch.object(AT.settings, "STRIPE_LIVE", True))
+            stack.enter_context(
+                patch.object(AT.settings, "STRIPE_LIVE", True, create=True)
+            )
             stack.enter_context(
                 patch.object(
                     AT.settings,
@@ -288,7 +294,9 @@ class TestClaimAutoTopupLiveModeGate:
     def test_allows_test_mode_when_accept_live_false(self):
         org = SimpleNamespace(pk="org-4")
         with ExitStack() as stack:
-            stack.enter_context(patch.object(AT.settings, "STRIPE_LIVE", False))
+            stack.enter_context(
+                patch.object(AT.settings, "STRIPE_LIVE", False, create=True)
+            )
             stack.enter_context(
                 patch.object(
                     AT.settings,
