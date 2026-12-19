@@ -290,10 +290,14 @@ def compute_verify_split(source_run: HostedHarnessJob) -> VerifySplit:
         dict.fromkeys(goal for goals in failing_by_scenario.values() for goal in goals)
     ) or ["regression_check"]
     locked_version = run_locked_version(source_run)
-    if locked_version is not None:
+    if not failing_by_scenario:
+        # A 100%-passing baseline has no failing targets to hold back; every scenario
+        # runs as a regression-check target so target and protected sets stay disjoint.
+        held_back: list[str] = []
+    elif locked_version is not None:
         held_back = held_back_keys(
             source_run,
-            failing_by_scenario or {key: ["regression_check"] for key in target_keys},
+            failing_by_scenario,
             locked_version,
         )
     else:
@@ -305,17 +309,18 @@ def compute_verify_split(source_run: HostedHarnessJob) -> VerifySplit:
         if not held_back and len(target_keys) >= 3:
             held_back = pick_held_back(str(source_run.id), target_keys)
     held_back = [key for key in held_back if in_most_trials.get(key) is True]
+    target_set = set(target_keys)
     held_set = set(held_back)
     locked_test = (
         locked_version.test_keys if locked_version is not None else frozenset()
     )
     # Must-pass reads the gate's rule: a case the baseline passed in most of its trials,
-    # and not a failing target.
+    # and not already in the target or held-back set.
     protected_keys = [
         r.key
         for r in ran
         if in_most_trials.get(r.key) is True
-        and r.key not in failing_by_scenario
+        and r.key not in target_set
         and r.key not in held_set
         and r.key not in locked_test
     ]
