@@ -8,6 +8,7 @@ import {
   Chip,
   FormControlLabel,
   LinearProgress,
+  MenuItem,
   Radio,
   RadioGroup,
   Skeleton,
@@ -28,6 +29,7 @@ import {
   errorMessage,
   unitWords,
   useEnableTopics,
+  useProjectEnvironments,
   useSaveTopicsConfig,
   useSetupPreview,
   useStartSetupPreview,
@@ -264,6 +266,7 @@ export default function SetupTopics({ projectId, config, canWrite }) {
   const [unit, setUnit] = useState(config.unit ?? "sessions");
   const [environment, setEnvironment] = useState(config.environment ?? "");
   const [changing, setChanging] = useState(false);
+  const environments = useProjectEnvironments(projectId, changing);
   const [previewId, setPreviewId] = useState(null);
   const [startError, setStartError] = useState("");
   // Turning Topics back on keeps the reading the project had (a project
@@ -319,6 +322,11 @@ export default function SetupTopics({ projectId, config, canWrite }) {
   const unitWord = capitalised(unit);
   const unitChoices =
     config.unit === "calls" ? ["calls"] : ["sessions", "traces"];
+  // The Environment menu: every environment the spans name lately, and the
+  // one saved, so it stays picked when it has gone quiet.
+  const named = (environments.data ?? []).map((item) => item.value);
+  const saved = (config.environment ?? "").trim();
+  const environmentChoices = [...new Set([...named, ...(saved ? [saved] : [])])];
   const readLabel = `${unitWord} from ${environment.trim() || "all environments"}${Number.isFinite(week.total) ? ` · ${compactCount(week.total)} in the last 7 days` : ""}`;
 
   const next = async () => {
@@ -531,13 +539,22 @@ export default function SetupTopics({ projectId, config, canWrite }) {
                 ))}
               </ToggleButtonGroup>
               <TextField
+                select
                 size="small"
                 label="Environment"
-                placeholder="All environments"
                 value={environment}
                 onChange={(event) => setEnvironment(event.target.value)}
-                inputProps={{ maxLength: 32 }}
-              />
+                SelectProps={{ displayEmpty: true }}
+                InputLabelProps={{ shrink: true }}
+                sx={{ minWidth: 200 }}
+              >
+                <MenuItem value="">All environments</MenuItem>
+                {environmentChoices.map((name) => (
+                  <MenuItem key={name} value={name}>
+                    {name}
+                  </MenuItem>
+                ))}
+              </TextField>
             </Stack>
           )}
           <Box>

@@ -183,6 +183,35 @@ export const setupPreviewKey = (previewId) => [
  * E04: a preview, read every 2 s while it runs. A done setup preview is read
  * once more for its units per day, which the server fills on that read.
  */
+// The span attribute an environment is read from (sweep.py's), and the
+// longest name the settings keep.
+const ENVIRONMENT_KEY = "deployment.environment";
+const ENVIRONMENT_MAX = 32;
+
+/**
+ * The environments the project's spans name lately, most common first
+ * (`[{value, count}]`), for Set up Topics' Environment menu. Empty when
+ * none are named or they can't be read: the menu then offers all only.
+ */
+export function useProjectEnvironments(projectId, enabled = true) {
+  return useQuery({
+    queryKey: [...topicsKeys.all, projectId, "environments"],
+    queryFn: async ({ signal }) => {
+      const url = apiPath("/api/traces/span-attribute-values/");
+      const params = { project_id: projectId, key: ENVIRONMENT_KEY, limit: 20 };
+      const response = await axios.get(url, { signal, params });
+      return (response?.data?.result ?? [])
+        .filter((row) => typeof row?.value === "string")
+        .map((row) => ({ value: row.value.trim(), count: row.count ?? 0 }))
+        .filter((row) => row.value && row.value.length <= ENVIRONMENT_MAX);
+    },
+    enabled: Boolean(enabled && projectId),
+    staleTime: 5 * 60 * 1000,
+    retry: false,
+    meta: { errorHandled: true },
+  });
+}
+
 export function useSetupPreview(previewId) {
   return useQuery({
     queryKey: setupPreviewKey(previewId),
