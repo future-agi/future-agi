@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import uuid
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import pytest
 from django.core.cache import cache
@@ -150,8 +150,18 @@ def test_synthetic_task_manager_marks_failure_with_error_message(settings):
     assert info["error"] == MISSING_SYNTHETIC_CREDENTIALS_MESSAGE
 
 
-def test_create_synthetic_dataset_records_failure_and_stops_running_columns(settings):
-    from model_hub.models.choices import CellStatus, StatusType
+@pytest.mark.django_db
+def test_create_synthetic_dataset_records_failure_and_stops_running_columns(
+    settings, organization, workspace, user
+):
+    from model_hub.models.choices import (
+        CellStatus,
+        DatasetSourceChoices,
+        DataTypeChoices,
+        SourceChoices,
+        StatusType,
+    )
+    from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
     from model_hub.tasks import develop_dataset
 
     settings.CACHES = {
@@ -161,30 +171,35 @@ def test_create_synthetic_dataset_records_failure_and_stops_running_columns(sett
         }
     }
     cache.clear()
-    ds_id = str(uuid.uuid4())
-    org_id = str(uuid.uuid4())
-    fake_org = SimpleNamespace(id=org_id)
-    fake_dataset = MagicMock()
-    fake_dataset.id = ds_id
-    fake_dataset.workspace_id = None
-    fake_dataset.dataset_config = {}
-    fake_dataset.status = StatusType.RUNNING.value
-
-    col_qs = MagicMock()
-    cell_qs = MagicMock()
+    dataset = Dataset.no_workspace_objects.create(
+        name=f"synth-provider-fail-{uuid.uuid4().hex[:8]}",
+        organization=organization,
+        workspace=workspace,
+        user=user,
+        source=DatasetSourceChoices.BUILD.value,
+        dataset_config={},
+    )
+    running_col = Column.no_workspace_objects.create(
+        id=uuid.uuid4(),
+        name="prompt",
+        data_type=DataTypeChoices.TEXT.value,
+        source=SourceChoices.OTHERS.value,
+        dataset=dataset,
+        status=StatusType.RUNNING.value,
+    )
+    row = Row.no_workspace_objects.create(id=uuid.uuid4(), dataset=dataset, order=0)
+    running_cell = Cell.no_workspace_objects.create(
+        id=uuid.uuid4(),
+        dataset=dataset,
+        column=running_col,
+        row=row,
+        value=None,
+        status=CellStatus.RUNNING.value,
+    )
+    ds_id = str(dataset.id)
 
     with (
-        patch.object(
-            develop_dataset.Organization.objects, "get", return_value=fake_org
-        ),
         patch.object(develop_dataset, "_dataset_knowledge_base_id", return_value=None),
-        patch.object(develop_dataset.Dataset.objects, "get", return_value=fake_dataset),
-        patch.object(
-            develop_dataset.Column.objects, "filter", return_value=col_qs
-        ) as col_filter,
-        patch.object(
-            develop_dataset.Cell.objects, "filter", return_value=cell_qs
-        ) as cell_filter,
         patch.object(
             develop_dataset,
             "SyntheticDataAgent",
@@ -206,29 +221,24 @@ def test_create_synthetic_dataset_records_failure_and_stops_running_columns(sett
                     "columns": [],
                     "num_rows": 10,
                 },
-                dataset_id=ds_id,
-                organization_id=org_id,
+                dataset_id=dataset.id,
+                organization_id=organization.id,
                 creating_synthetic_dataset=True,
                 request_uuid=req_id,
             )
 
-    assert fake_dataset.status == StatusType.FAILED.value
-    assert fake_dataset.dataset_config["synthetic_generation_status"] == "failed"
+    dataset.refresh_from_db()
+    running_col.refresh_from_db()
+    running_cell.refresh_from_db()
+    assert isinstance(dataset.dataset_config, dict)
+    assert dataset.dataset_config["synthetic_generation_status"] == "failed"
     assert (
-        fake_dataset.dataset_config["synthetic_generation_error"]
+        dataset.dataset_config["synthetic_generation_error"]
         == MISSING_SYNTHETIC_CREDENTIALS_MESSAGE
     )
-    col_filter.assert_called_once_with(
-        dataset=fake_dataset, status=StatusType.RUNNING.value, deleted=False
-    )
-    col_qs.update.assert_called_once_with(status=StatusType.FAILED.value)
-    cell_filter.assert_called_once_with(
-        dataset=fake_dataset, status=CellStatus.RUNNING.value, deleted=False
-    )
-    cell_qs.update.assert_called_once_with(
-        status=CellStatus.ERROR.value,
-        value_infos={"reason": MISSING_SYNTHETIC_CREDENTIALS_MESSAGE},
-    )
+    assert running_col.status == StatusType.FAILED.value
+    assert running_cell.status == CellStatus.ERROR.value
+    assert running_cell.value_infos == {"reason": MISSING_SYNTHETIC_CREDENTIALS_MESSAGE}
     info = mgr.get_task_info(ds_id)
     assert info["status"] == "failed"
     assert info["error"] == MISSING_SYNTHETIC_CREDENTIALS_MESSAGE

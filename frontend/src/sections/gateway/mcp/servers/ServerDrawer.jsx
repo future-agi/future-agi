@@ -29,6 +29,7 @@ import { callOutcomeOf, toolLabel } from "../calls/toolCalls";
 import { plural } from "../utils";
 import { GATEWAY_MONO } from "../../utils/fonts";
 import GatewayAdminOnly from "../../components/GatewayAdminOnly";
+import { isGatewayControlHidden } from "../../shell/page-status";
 import ServedToolsPanel from "./ServedToolsPanel";
 import RuntimeNotice from "../runtimeNotice";
 
@@ -336,7 +337,7 @@ export default function ServerDrawer({
 
           {runtimeOff ? (
             <RuntimeNotice />
-          ) : canEdit ? (
+          ) : isGatewayControlHidden("mcpServedTools") ? null : canEdit ? (
             <ServedToolsPanel
               key={serverId}
               gatewayId={gatewayId}

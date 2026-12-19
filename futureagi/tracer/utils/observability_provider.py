@@ -107,6 +107,15 @@ def fetch_observability_logs(
     ``provider_id`` when one is given. Any bound given makes this a manual,
     single-provider run that requires ``provider_id`` and ignores ``enabled``.
     """
+    from tracer.services.collector_ingest import collector_grants_enabled
+
+    if not collector_grants_enabled():
+        logger.info(
+            "provider_observability_poll_disabled",
+            provider_id=str(provider_id) if provider_id is not None else None,
+        )
+        return
+
     scheduled = start_time is None and end_time is None
 
     start_dt = None
@@ -144,13 +153,26 @@ def fetch_observability_logs(
                 "last_fetched_at",
                 "created_at",
                 "poll_state__retell_started_at",
+                "poll_state__retell__last_terminal_error",
             )
             provider_ids = []
-            for pid, kind, watermark, created_at, started_at in rows.iterator():
+            for (
+                pid,
+                kind,
+                watermark,
+                created_at,
+                started_at,
+                terminal_error,
+            ) in rows.iterator():
                 provider_ids.append(pid)
                 if kind == ProviderChoices.RETELL:
                     _log_watermark_age(
-                        pid, timezone.now(), watermark, created_at, started_at
+                        pid,
+                        timezone.now(),
+                        watermark,
+                        created_at,
+                        started_at,
+                        terminal_error=terminal_error,
                     )
             random.shuffle(
                 provider_ids
@@ -217,6 +239,14 @@ def fetch_logs_for_provider(
     end_time: datetime | None,
     deadline: datetime | None = None,
 ) -> StoreOutcome | None:
+    from tracer.services.collector_ingest import collector_grants_enabled
+
+    if not collector_grants_enabled():
+        logger.info(
+            "provider_observability_poll_disabled",
+            provider_id=str(provider_id),
+        )
+        return None
     try:
         provider = ObservabilityProvider.objects.get(id=provider_id)
     except ObservabilityProvider.DoesNotExist:
@@ -248,6 +278,8 @@ def fetch_logs_for_provider(
     except requests.HTTPError as exc:
         status = getattr(getattr(exc, "response", None), "status_code", None)
         if provider.provider == ProviderChoices.RETELL and status in (401, 403):
+            if scheduled:
+                _record_retell_terminal_error(provider, "auth_failed")
             logger.error(
                 "retell_auth_failed", provider_id=str(provider_id), status_code=status
             )
@@ -267,6 +299,8 @@ def fetch_logs_for_provider(
             )
         return None
     except RetellConfigurationError as exc:
+        if scheduled and provider.provider == ProviderChoices.RETELL:
+            _record_retell_terminal_error(provider, "configuration_error")
         logger.error(
             "retell_configuration_error",
             provider_id=str(provider_id),
@@ -311,6 +345,16 @@ def _write_retell_state(provider_id, retell_state: dict) -> bool:
 
     logger.warning("provider_poll_state_write_conflict", provider_id=str(provider_id))
     return False
+
+
+def _record_retell_terminal_error(provider, reason: str) -> None:
+    """Persist a non-transient Retell auth/config failure so repeated cycles do not
+    re-emit retell_watermark_stale errors until a poll succeeds again."""
+    state = _read_retell_state(provider)
+    if state.get("last_terminal_error") == reason:
+        return
+    state["last_terminal_error"] = reason
+    _write_retell_state(provider.id, state)
 
 
 def _advance_watermark(provider_id, new: datetime) -> int:  # monotonic
@@ -583,6 +627,8 @@ def _poll_retell_provider(
             )
         except RetellCursorRejected as exc:
             return _restart_window(provider_id, state, cause=exc.cause)
+        # Reaching Retell cleanly proves credentials and config are valid again.
+        state.pop("last_terminal_error", None)
         if page.listing_id:
             window["listing_id"] = page.listing_id
         # An empty listing is a paging fault, not page instability: judge it
@@ -879,7 +925,11 @@ def _log_counts(provider_id, mode, pages_stored, page, counts):
     )
 
 
-def _log_watermark_age(provider_id, now, watermark, created_at, started_at):
+def _log_watermark_age(
+    provider_id, now, watermark, created_at, started_at, terminal_error=None
+):
+    if terminal_error:
+        return
     baseline = created_at
     if isinstance(started_at, str):
         try:
@@ -1273,6 +1323,17 @@ def _export_provider_call_to_collector(
     return or exception). Never raises.
     """
     try:
+        from tracer.services.collector_ingest import (
+            collector_grants_enabled,
+            emit_spans_to_collector,
+        )
+
+        if not collector_grants_enabled():
+            logger.info(
+                "provider_collector_export_disabled",
+                provider=provider,
+            )
+            return 0
         project = span.project
         organization_id = str(getattr(project, "organization_id", "") or "")
         if not organization_id:
@@ -1336,7 +1397,6 @@ def _export_provider_call_to_collector(
             "cancelled",
         ):
             span_dict["status_code"] = "ERROR"
-        from tracer.services.collector_ingest import emit_spans_to_collector
 
         resource_attributes = (
             {RESOURCE_MARK_KEY: SIMULATION_ORIGIN_VALUE}

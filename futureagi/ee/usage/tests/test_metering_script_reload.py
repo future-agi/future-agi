@@ -47,7 +47,7 @@ def free_plan(monkeypatch):
     with (
         patch.object(metering.BillingConfig, "get", return_value=_stub_config()),
         patch.object(metering, "_get_cached_billing_status", return_value="active"),
-        patch.object(metering, "_get_cached_plan", return_value="free"),
+        patch.object(metering, "get_cached_plan", return_value="free"),
         patch.object(metering, "_check_cloud_v2_usage_admission", return_value=None),
     ):
         yield

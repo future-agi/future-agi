@@ -29,6 +29,9 @@ from simulate.tests.test_harness_usage import (
     _report,
     requires_cloud_billing,
 )
+from simulate.tests.test_harness_usage import (
+    priced_in_2026 as priced_in_2026,
+)
 from simulate.tests.test_hosted_harness_channels import _payload
 from simulate.tests.test_reading_charge_ledger import (  # noqa: F401
     catalog_rl_rate as catalog_rl_rate,

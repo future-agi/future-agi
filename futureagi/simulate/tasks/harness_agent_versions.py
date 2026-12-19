@@ -172,7 +172,7 @@ def _safe_outcome_log_fields(
     }
     if status_code is not None:
         fields["status_code"] = status_code
-        kind = gateway_failure_kind(status_code)
+        kind = gateway_failure_kind(status_code, details=details)
         if kind is not None:
             fields["gateway_failure_kind"] = kind
     error_type = _safe_short_label(details.get("error_type") or details.get("type"))

@@ -43,6 +43,10 @@ type wiringDeps struct {
 
 	// orgLedger holds the org balances managed requests draw on (credits).
 	orgLedger *creditsplugin.OrgLedger
+	// creditsPlugin owns managed-key credit buffers drained during graceful shutdown.
+	creditsPlugin *creditsplugin.Plugin
+	// mcpCreditsDrain flushes pending MCP settlements before Redis closes on shutdown.
+	mcpCreditsDrain func(context.Context) (before, remaining int)
 	// spendGuard is the managed spend velocity/anomaly guard (spendguard).
 	spendGuard *spendguard.Guard
 	// keyScopeSpend tracks scoped-key spend budgets (keyscope).

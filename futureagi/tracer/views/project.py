@@ -101,6 +101,7 @@ from tracer.services.filter_principal_context import (
     bind_request_my_annotations_principal,
 )
 from tracer.services.project_deletion import soft_delete_projects
+from tracer.services.project_kind import ProjectKind, project_kinds
 from tracer.services.simulation_project import (
     RESERVED_PROJECT_NAME_MESSAGE,
     agent_id_in_simulation_project_name,
@@ -842,7 +843,7 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             queryset = (
                 self.get_queryset()
                 .using(DATABASE_FOR_PROJECT_LIST)
-                .only("id", "name", "created_at", "updated_at", "tags")
+                .only("id", "name", "created_at", "updated_at", "tags", "source")
             )
 
             # Tag filtering (legacy flat param: ?tags=a,b -> exact-tag AND)
@@ -897,10 +898,19 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             )
             paginated_queryset = page_source[start:end]
 
-            value_fields = ["id", "name", "created_at", "updated_at", "tags"]
+            value_fields = ["id", "name", "created_at", "updated_at", "tags", "source"]
             if include_linked_agent:
                 value_fields.append("linked_agent_payload")
             projects_data = list(paginated_queryset.values(*value_fields))
+
+            # Each project's kind (chat, agent or voice) for the Insights hub:
+            # one batched Topics settings read and the cached default units, no
+            # ClickHouse. A failed read leaves every kind empty, as run_count does.
+            kind_map: dict[str, ProjectKind | None] = {}
+            try:
+                kind_map = project_kinds(projects_data, using=DATABASE_FOR_PROJECT_LIST)
+            except Exception:  # noqa: BLE001 - the list stands without kinds
+                logger.warning("project_kind_read_failed", exc_info=True)
 
             # Get 30-day volume from ClickHouse for just this page of projects
             volume_map = {}
@@ -1125,6 +1135,9 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                     "issues": alert_count_map.get(str(project["id"]), 0),
                     "tags": project.get("tags") or [],
                     "linked_agent": project.get("linked_agent_payload"),
+                    # "simulator" marks a voice project for the pickers.
+                    "source": project["source"],
+                    "kind": kind_map.get(str(project["id"])),
                     "id": project["id"],
                 }
                 for project in projects_data

@@ -68,6 +68,7 @@ from simulate.services.run_results_v3_scoring import (
     SKIPPED_EVAL_STATUSES,
     SKIPPED_HARNESS_STATUSES,
     UNMEASURED_EVAL_STATUSES,
+    WITHHELD_UNMEASURED_HARNESS_STATUSES,
     EvalScoringSpec,
     LiveEvals,
     judged_by_required_evals,
@@ -501,6 +502,7 @@ _HARNESS_FAILED = frozenset(HARNESS_FAILED)
 _HARNESS_INCONCLUSIVE = frozenset(HARNESS_INCONCLUSIVE)
 _HARNESS_PASSED = frozenset(HARNESS_PASSED)
 _HARNESS_NO_SCORE = frozenset(HARNESS_NO_SCORE)
+_WITHHELD_UNMEASURED_HARNESS_STATUSES = frozenset(WITHHELD_UNMEASURED_HARNESS_STATUSES)
 
 
 def _outcome(
@@ -515,6 +517,7 @@ def _outcome(
     *,
     agent_failed: bool = False,
     by_required: bool = False,
+    withheld: bool = False,
 ) -> str:
     """The ``result_outcome`` CASE, in its order."""
     if status in QUEUED_CALL_STATUSES:
@@ -539,9 +542,12 @@ def _outcome(
             failed_required,
             errored_required,
             skipped_required,
+            withheld=withheld,
         )
     if harness_status in _HARNESS_FAILED or failed is True:
         return "failed"
+    if withheld:
+        return "inconclusive"
     if harness_status in _HARNESS_NO_SCORE and passed is not True:
         return "no_score"
     if errored is True or harness_status in _HARNESS_INCONCLUSIVE:
@@ -559,6 +565,8 @@ def _outcome_by_required(
     failed_required: Truth,
     errored_required: Truth,
     skipped_required: Truth,
+    *,
+    withheld: bool = False,
 ) -> str:
     if harness_status in _HARNESS_FAILED:
         return "failed"
@@ -568,6 +576,12 @@ def _outcome_by_required(
         or harness_status in _HARNESS_PASSED
     ):
         return "failed"
+    if withheld and (
+        harness_status in _HARNESS_NO_SCORE
+        or harness_status in _HARNESS_INCONCLUSIVE
+        or harness_status in _HARNESS_PASSED
+    ):
+        return "inconclusive"
     if harness_status in _HARNESS_NO_SCORE:
         return "no_score"
     if harness_status in _HARNESS_INCONCLUSIVE:
@@ -580,6 +594,8 @@ def _outcome_by_required(
         )
     if failed is True:
         return "failed"
+    if withheld:
+        return "inconclusive"
     if errored is True or skipped_required is True:
         return "inconclusive"
     if passed is True:
@@ -799,6 +815,7 @@ SELECT ce.id, ce.status, ce.surface_measurement_status, ce.duration_seconds,
   (ce.call_metadata #> '{{harness_call_actors,summary}}')::text,
   CASE WHEN jsonb_typeof(ce.call_metadata -> 'harness_outcome_status') = 'string'
     THEN ce.call_metadata ->> 'harness_outcome_status' END,
+  COALESCE(ce.call_metadata -> 'harness_verdict_withheld' = 'true'::jsonb, false),
   COALESCE(
     (ce.call_metadata -> 'alk_visual_artifacts') ?| ARRAY['rlds_trajectory', 'timeline'],
     false
@@ -1018,6 +1035,7 @@ def scan_call_values(
                     trial_index,
                     actors_text,
                     harness_status,
+                    withheld,
                     has_step_trajectory,
                     failure_domain,
                     hosted,
@@ -1063,6 +1081,7 @@ def scan_call_values(
                     skipped_required,
                     agent_failed=failure_domain == "agent",
                     by_required=by_required,
+                    withheld=bool(withheld),
                 )
                 row = {
                     "id": str(call_id),
@@ -1107,7 +1126,15 @@ def scan_call_values(
                         None if actors_text is None else json.loads(actors_text)
                     ),
                     "surface_measurement_status": surface_measurement_status,
-                    "result_harness_passed": harness_status in _HARNESS_PASSED,
+                    "result_harness_passed": (
+                        not bool(withheld) and harness_status in _HARNESS_PASSED
+                    ),
+                    "result_harness_failed": harness_status in _HARNESS_FAILED,
+                    "result_verdict_withheld": bool(withheld),
+                    "result_withheld_unmeasured": (
+                        bool(withheld)
+                        and harness_status in _WITHHELD_UNMEASURED_HARNESS_STATUSES
+                    ),
                     "result_has_step_trajectory": bool(has_step_trajectory),
                     "scores": scores,
                 }
@@ -1270,6 +1297,7 @@ SELECT ce.test_execution_id, ce.id, ce.status, ce.row_id, ce.scenario_id,
   NULLIF(ce.call_metadata #>> '{{hosted_harness_receipt,scenario_key}}', ''),
   CASE WHEN jsonb_typeof(ce.call_metadata -> 'harness_outcome_status') = 'string'
     THEN ce.call_metadata ->> 'harness_outcome_status' END,
+  COALESCE(ce.call_metadata -> 'harness_verdict_withheld' = 'true'::jsonb, false),
   ce.call_metadata #>> '{{hosted_harness_receipt,failure,domain}}',
   ce.call_metadata #>> '{{{trial_state_key},start,state}}',
   CASE WHEN jsonb_typeof(ce.call_metadata -> 'harness_outcome_status') = 'string'
@@ -1410,6 +1438,7 @@ def scan_run_verdicts(
                 scenario_key,
                 receipt_key,
                 harness_status,
+                withheld,
                 failure_domain,
                 start_state,
                 hosted,
@@ -1453,6 +1482,7 @@ def scan_run_verdicts(
                     skipped_required,
                     agent_failed=failure_domain == "agent",
                     by_required=by_required,
+                    withheld=bool(withheld),
                 )
                 all_outcomes[exec_uuid][outcome] += 1
                 if (

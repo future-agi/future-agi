@@ -33,6 +33,8 @@ _STEP_RETRY = RetryPolicy(
     non_retryable_error_types=list(_SANDBOX_NOT_CONFIGURED),
 )
 _READ_TIMEOUT = timedelta(seconds=READING_ACTIVITY_TIMEOUT_SECONDS)
+# Waiting turns one run keeps before it continues as new (the history stays small).
+_MAX_WAIT_TURNS = 500
 
 
 @workflow.defn
@@ -49,26 +51,40 @@ class AgentVersionWorkflow:
     def cancel(self) -> None:
         self.cancel_requested = True
 
+    def _is_cancel_requested(self) -> bool:
+        # A method, so a type checker does not narrow the flag to False across the
+        # awaits below: a signal can set it while the workflow is suspended.
+        return self.cancel_requested
+
     @workflow.run
     async def run(self, input: AgentVersionInput) -> AgentVersionOutput:
-        try:
-            await self._activity(
-                "supersede_agent_versions",
-                input,
-                start_to_close_timeout=timedelta(minutes=2),
-                retry_policy=_QUICK_RETRY,
-            )
-        except ActivityError as exc:
-            return await self._gave_up(
-                input, "supersede_agent_versions", exc, "Starting this version"
-            )
+        if not input.resume_at_read:
+            try:
+                await self._activity(
+                    "supersede_agent_versions",
+                    input,
+                    start_to_close_timeout=timedelta(minutes=2),
+                    retry_policy=_QUICK_RETRY,
+                )
+            except ActivityError as exc:
+                return await self._gave_up(
+                    input, "supersede_agent_versions", exc, "Starting this version"
+                )
         capacity_wait_patched = workflow.patched("agent-reading-capacity-wait-v1")
+        carry_wait_patched = capacity_wait_patched and workflow.patched(
+            "agent-reading-capacity-wait-v2"
+        )
+        check_id = input.check_id or workflow.info().run_id
+        first_wait_at = input.first_wait_at
+        wait_turns = 0
         for name, timeout in (
             ("snapshot_agent_version", timedelta(minutes=15)),
             ("read_agent_version", _READ_TIMEOUT),
         ):
+            if name == "snapshot_agent_version" and input.resume_at_read:
+                continue
             while True:
-                if self.cancel_requested:
+                if self._is_cancel_requested():
                     return AgentVersionOutput(
                         version_id=input.version_id, status="cancelled"
                     )
@@ -77,6 +93,10 @@ class AgentVersionWorkflow:
                     if capacity_wait_patched and name == "read_agent_version"
                     else input
                 )
+                if carry_wait_patched and name == "read_agent_version":
+                    step_input = replace(
+                        step_input, first_wait_at=first_wait_at, check_id=check_id
+                    )
                 try:
                     step: AgentVersionStep = await self._activity(
                         name,
@@ -90,6 +110,10 @@ class AgentVersionWorkflow:
                     return await self._gave_up(input, name, exc, "Reading the agent")
                 if step.status == "waiting_for_capacity" and capacity_wait_patched:
                     delay = max(1.0, float(step.retry_after_seconds or 10.0))
+                    if carry_wait_patched:
+                        if first_wait_at is None:
+                            first_wait_at = workflow.now().isoformat()
+                        wait_turns += 1
                     try:
                         await workflow.wait_condition(
                             lambda: self.cancel_requested,
@@ -97,6 +121,25 @@ class AgentVersionWorkflow:
                         )
                     except TimeoutError:
                         pass
+                    if carry_wait_patched:
+                        # A cancel that arrives at the boundary ends the run here,
+                        # not in the run that would start from it.
+                        if self._is_cancel_requested():
+                            return AgentVersionOutput(
+                                version_id=input.version_id, status="cancelled"
+                            )
+                        if (
+                            wait_turns >= _MAX_WAIT_TURNS
+                            or workflow.info().is_continue_as_new_suggested()
+                        ):
+                            workflow.continue_as_new(
+                                replace(
+                                    input,
+                                    first_wait_at=first_wait_at,
+                                    resume_at_read=True,
+                                    check_id=check_id,
+                                )
+                            )
                     continue
                 if step.status == "failed":
                     await self._fail(
@@ -110,7 +153,7 @@ class AgentVersionWorkflow:
                         version_id=input.version_id, status="not_pending"
                     )
                 break
-        if self.cancel_requested:
+        if self._is_cancel_requested():
             return AgentVersionOutput(version_id=input.version_id, status="cancelled")
         try:
             status = await self._activity(
