@@ -245,4 +245,22 @@ describe("DashboardsListView — keyboard access", () => {
       `2px solid ${palette("light").border.focus}`.toLowerCase(),
     );
   });
+
+  it("renders column headers, DD-MM-YYYY dates, and creator names next to avatars", () => {
+    render(<DashboardsListView />);
+
+    expect(screen.getByText("Name")).toBeInTheDocument();
+    expect(screen.getByText("Last Modified")).toBeInTheDocument();
+    expect(screen.getByText("Created By")).toBeInTheDocument();
+
+    const alphaRow = screen.getByRole("button", {
+      name: "Open dashboard Alpha",
+    });
+    expect(within(alphaRow).getByText("02-11-2026")).toBeInTheDocument();
+    expect(within(alphaRow).getByText("Alice Park")).toBeInTheDocument();
+
+    const betaRow = screen.getByRole("button", { name: "Open dashboard Beta" });
+    expect(within(betaRow).getByText("04-11-2026")).toBeInTheDocument();
+    expect(within(betaRow).getByText("Bob Lee")).toBeInTheDocument();
+  });
 });
