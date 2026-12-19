@@ -39,10 +39,12 @@ import CustomizeDrawer from "./CustomizeDrawer";
 import { CountBars, InfoTip } from "./customizeParts";
 import {
   LANGUAGES,
+  NO_WEBHOOK,
   READING_MODELS,
   alertChanges,
   lensesBody,
   lensesChanged,
+  needsWebhook,
   projectAlerts,
   savedText,
   switchable,
@@ -165,7 +167,9 @@ export default function TopicsSettingsDrawer({
     const isOn = (kind) => Boolean(kinds[kind]) && kinds[kind].status === "on";
     setAlerts({
       webhook: "",
-      hasSlack: Object.values(kinds).some((a) => a.send_to?.slack),
+      // A new alert with no webhook sends where any Topics alert of the
+      // project already does, a topic's own included.
+      hasSlack: (existing.data.alerts ?? []).some((a) => a.send_to?.slack),
       newTopic: isOn("new_topic"),
       drop: isOn("measure_drop_points"),
       dropPts: String(
@@ -195,6 +199,9 @@ export default function TopicsSettingsDrawer({
     week = Math.round(serverWeek);
   const onCount = Object.values(enabled).filter(Boolean).length;
   const needsConsent = !basic && config.reading_mode !== "model";
+  // An alert switched on with nowhere to send it is caught here, before
+  // any request: the webhook field says what it needs.
+  const noDestination = Boolean(alerts) && needsWebhook(saved, alerts);
   const valid =
     (all || within(sample, 1, 99)) &&
     within(wait, 1, 1440) &&
@@ -202,6 +209,7 @@ export default function TopicsSettingsDrawer({
     (cap === "" || Number(cap) >= 0) &&
     (!alerts?.drop || within(alerts.dropPts, 1, 50)) &&
     (!alerts?.grow || within(alerts.growPct, 5, 500)) &&
+    !noDestination &&
     (!needsConsent || consent);
   const setAlert = (field) => (value) =>
     setAlerts((before) => ({ ...before, [field]: value }));
@@ -595,7 +603,12 @@ export default function TopicsSettingsDrawer({
                 }
                 value={alerts.webhook}
                 onChange={(event) => setAlert("webhook")(event.target.value)}
-                helperText="The Slack channel the alerts post to."
+                error={noDestination}
+                helperText={
+                  noDestination
+                    ? NO_WEBHOOK
+                    : "The Slack channel the alerts post to."
+                }
               />
               <Row label="New topic" help="Alert when a new topic appears">
                 <Switch

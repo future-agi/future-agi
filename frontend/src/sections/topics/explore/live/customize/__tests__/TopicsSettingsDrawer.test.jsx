@@ -232,6 +232,52 @@ describe("Topics settings", () => {
     );
   });
 
+  it("asks for a webhook before any request when an alert has nowhere to go", () => {
+    setup();
+    fireEvent.click(
+      screen.getByRole("checkbox", { name: "Alert when a new topic appears" }),
+    );
+    expect(
+      screen.getByText("Add a Slack webhook to send the alerts to."),
+    ).toBeInTheDocument();
+    const save = screen.getByRole("button", { name: "Save" });
+    expect(save).toBeDisabled();
+    fireEvent.click(save);
+    expect(h.save).not.toHaveBeenCalled();
+    expect(h.create).not.toHaveBeenCalled();
+  });
+
+  it("sends a new alert where a topic's alert already goes", async () => {
+    h.alerts = {
+      data: {
+        alerts: [
+          {
+            id: "t1",
+            topic_id: "topic-1",
+            kind: "measure_below",
+            status: "on",
+            send_to: { slack: true, emails: [] },
+          },
+        ],
+      },
+    };
+    setup();
+    fireEvent.click(
+      screen.getByRole("checkbox", { name: "Alert when a new topic appears" }),
+    );
+    expect(
+      screen.queryByText("Add a Slack webhook to send the alerts to."),
+    ).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(h.create).toHaveBeenCalledWith({
+        project_id: "p1",
+        kind: "new_topic",
+        threshold: 0,
+      }),
+    );
+  });
+
   it("offers Add grouping from the groupings", () => {
     const onAddGrouping = vi.fn();
     setup(CONFIG, { onAddGrouping });

@@ -132,6 +132,18 @@ export function alertChanges(saved, form) {
   return changes;
 }
 
+export const NO_WEBHOOK = "Add a Slack webhook to send the alerts to.";
+
+/**
+ * Whether saving `form` would make a new alert with nowhere to send it:
+ * no webhook typed and none saved on any Topics alert of the project
+ * (`form.hasSlack`), which the server would refuse.
+ */
+export const needsWebhook = (saved, form) =>
+  !form.webhook.trim() &&
+  !form.hasSlack &&
+  alertChanges(saved, form).some((change) => change.create);
+
 /** Where Topics alerts go, for the ⋯ menu's Alerts. */
 export function alertsText(alerts, many) {
   const kinds = projectAlerts(alerts);
