@@ -9,7 +9,9 @@ import {
   Box,
   Button,
   IconButton,
+  MenuItem,
   Stack,
+  TextField,
   Tooltip,
   Typography,
 } from "@mui/material";
@@ -19,8 +21,13 @@ import { fmtTimeAbsolute } from "src/sections/common/format/fmt";
 import TagChips from "src/sections/common/Tags/TagChips";
 import { isSystemMetric, NoDataChip, RankBadge, ScoreBar } from "./BoardParts";
 import { columnStats, rankOnMetric } from "./boardStats";
+import {
+  canCompareRuns,
+  compareRunsHref,
+  experimentHref,
+  isModifiedClick,
+} from "./runHref";
 import LeaderboardProvenance from "./LeaderboardProvenance";
-import { experimentHref, isModifiedClick } from "./runHref";
 import useIsPhone from "./useIsPhone";
 import {
   barScale,
@@ -126,9 +133,23 @@ export default function LeaderboardRunDrawer({
   // Open full results removes the drawer at once, before the next page
   // loads, so it is not left over that page's loading state.
   const [leaving, setLeaving] = useState(false);
+  const peerRuns = (board?.rows ?? []).filter((candidate) =>
+    canCompareRuns(run, candidate),
+  );
+  const hasOtherDatasetRuns =
+    peerRuns.length === 0 &&
+    (board?.rows ?? []).some(
+      (candidate) => candidate.run_id && candidate.run_id !== run?.run_id,
+    );
+  const [comparePeerId, setComparePeerId] = useState("");
   useEffect(() => {
     setLeaving(false);
-  }, [run?.run_id]);
+    setComparePeerId(peerRuns[0]?.run_id ?? "");
+  }, [run?.run_id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const comparePeer =
+    peerRuns.find((candidate) => candidate.run_id === comparePeerId) ??
+    peerRuns[0] ??
+    null;
   const columns = board?.columns ?? [];
   // Every run scored on a metric counts toward its "of N", including runs the
   // ranking metric left unranked.
@@ -293,10 +314,62 @@ export default function LeaderboardRunDrawer({
               );
             })}
           </Stack>
-          <LeaderboardProvenance
-            variant="drawer"
-            sortColumn={rankedBy ?? null}
-          />
+          <LeaderboardProvenance variant="drawer" sortColumn={rankedBy} />
+          {comparePeer && (
+            <Stack
+              gap={1}
+              data-testid="leaderboard-drawer-compare"
+              sx={{
+                p: 1.25,
+                borderRadius: 1,
+                border: 1,
+                borderColor: "divider",
+              }}
+            >
+              <Typography typography="s2" fontWeight={600}>
+                Compare against another run
+              </Typography>
+              <TextField
+                select
+                size="small"
+                fullWidth
+                label="Comparison run"
+                value={comparePeer.run_id}
+                onChange={(e) => setComparePeerId(e.target.value)}
+                inputProps={{ "data-testid": "leaderboard-drawer-compare-select" }}
+              >
+                {peerRuns.map((peer) => (
+                  <MenuItem key={peer.run_id} value={peer.run_id}>
+                    {peer.name || peer.label}
+                  </MenuItem>
+                ))}
+              </TextField>
+              <Button
+                component={RouterLink}
+                to={
+                  compareRunsHref(run, comparePeer, {
+                    metric: rankedBy?.key,
+                    from: `${pathname}${search}`,
+                  }) || "#"
+                }
+                onClick={openFull}
+                variant="contained"
+                size="small"
+                data-testid="leaderboard-drawer-compare-link"
+              >
+                Compare runs
+              </Button>
+            </Stack>
+          )}
+          {hasOtherDatasetRuns && (
+            <Typography
+              typography="s3"
+              color="text.secondary"
+              data-testid="leaderboard-drawer-compare-unavailable"
+            >
+              Only runs on the same dataset can be compared side-by-side.
+            </Typography>
+          )}
           <Button
             component={RouterLink}
             to={experimentHref(run, { from: `${pathname}${search}` })}

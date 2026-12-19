@@ -68,7 +68,4 @@ export const API_CONTRACT_EXCEPTIONS = Object.freeze({
     MODEL_HUB_EXPERIMENTS,
   "/model-hub/experiments/v2/{experiment_id}/frozen-results/{snapshot_id}/":
     MODEL_HUB_EXPERIMENTS,
-  "/model-hub/eval-templates/{template_id}/composite/jury/config/":
-    MODEL_HUB_EVALS,
-  "/model-hub/eval-templates/{template_id}/composite/jury/": MODEL_HUB_EVALS,
 });
