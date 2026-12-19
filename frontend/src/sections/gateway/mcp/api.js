@@ -2,7 +2,7 @@
 // registry paths, built by the endpoint registry from the generated API
 // contract (agentcc/urls_mcp_toolcalls.py, urls_mcp_credentials.py and
 // urls_mcp_registry.py serve them).
-import { uncontractedApiPath } from "src/api/contracts/api-surface";
+import { apiPath } from "src/api/contracts/api-surface";
 import axios, { endpoints } from "src/utils/axios";
 
 const gw = endpoints.gateway;
@@ -51,15 +51,15 @@ const runPathParam = (runId) =>
 
 export const MCP_RUN_API = Object.freeze({
   guard: (runId) =>
-    uncontractedApiPath("/agentcc/mcp/runs/{run_id}/guard/", {
+    apiPath("/agentcc/mcp/runs/{run_id}/guard/", {
       run_id: runPathParam(runId),
     }),
   stop: (runId) =>
-    uncontractedApiPath("/agentcc/mcp/runs/{run_id}/stop/", {
+    apiPath("/agentcc/mcp/runs/{run_id}/stop/", {
       run_id: runPathParam(runId),
     }),
   resume: (runId) =>
-    uncontractedApiPath("/agentcc/mcp/runs/{run_id}/resume/", {
+    apiPath("/agentcc/mcp/runs/{run_id}/resume/", {
       run_id: runPathParam(runId),
     }),
 });

@@ -38,9 +38,10 @@ from __future__ import annotations
 import argparse
 import hashlib
 import os
+import re
 import sys
 import time
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -114,7 +115,18 @@ def build_argparser() -> argparse.ArgumentParser:
         "--files",
         nargs="+",
         default=None,
-        help="Apply only these files (relative to --schema-dir). Default: all *.sql in order.",
+        help="Apply only these files (relative to --schema-dir). "
+        "Default: all *.sql in order, except gated files.",
+    )
+    p.add_argument(
+        ALLOW_GATED_FLAG,
+        dest="allow_gated",
+        action="store_true",
+        help=(
+            "Allow gated schema files (040_trajectory_items.sql). A plain run skips "
+            f"them, and naming one in --files without this flag (or {ALLOW_GATED_ENV}=1"
+            ", which counts for named files only) is refused before anything runs."
+        ),
     )
     p.add_argument(
         "--replicated",
@@ -297,9 +309,71 @@ def fetch_applied(
     return out
 
 
-def discover_files(schema_dir: Path, only: Iterable[str] | None) -> list[SchemaFile]:
+# ──────────────────────────────────────────────────────────────────────────────
+# Gated schema files
+# ──────────────────────────────────────────────────────────────────────────────
+# Files that must never be applied as a side effect of an ordinary schema run.
+# 040 creates the trajectory store and alters `spans`; it is applied only as a
+# deliberate, separately approved step. Listed by exact name on purpose: a new
+# file is gated only when it is added here.
+GATED_SCHEMA_FILES: frozenset[str] = frozenset({"040_trajectory_items.sql"})
+
+# Flag and environment variable that allow a gated file to be applied.
+ALLOW_GATED_FLAG = "--allow-trajectory-store-schema"
+ALLOW_GATED_ENV = "FI_ALLOW_TRAJECTORY_STORE_SCHEMA"
+
+
+class GatedSchemaFileError(Exception):
+    """A gated schema file was requested without the explicit allow flag."""
+
+
+def _is_gated(name: str) -> bool:
+    return Path(name).name.lower() in GATED_SCHEMA_FILES
+
+
+def gated_files_allowed(
+    flag: bool,
+    environ: Mapping[str, str] | None = None,
+    *,
+    named: bool = False,
+) -> bool:
+    """True when the caller explicitly allowed gated files.
+
+    The flag allows them. The environment variable allows them only for files
+    named with ``--files`` (``named=True``), and only when it is "1", "true" or
+    "yes" (any case); unset, empty, "0" and anything else keep them gated. A
+    stray environment variable therefore never makes a plain run (migration
+    0078, the cutover schema phase) apply a gated file.
+    """
+    if flag:
+        return True
+    if not named:
+        return False
+    env = os.environ if environ is None else environ
+    return env.get(ALLOW_GATED_ENV, "").strip().lower() in ("1", "true", "yes")
+
+
+def discover_files(
+    schema_dir: Path,
+    only: Iterable[str] | None,
+    *,
+    allow_gated: bool = False,
+) -> list[SchemaFile]:
+    """Return the schema files to consider, in lexical order.
+
+    Without ``only`` (a plain run), gated files are left out and every other
+    top-level ``*.sql`` file is returned. With ``only``, naming a gated file
+    without ``allow_gated`` raises :class:`GatedSchemaFileError`.
+    """
     if only:
-        files = [schema_dir / name for name in only]
+        names = list(only)
+        refused = sorted(n for n in names if _is_gated(n))
+        if refused and not allow_gated:
+            raise GatedSchemaFileError(
+                f"refusing gated schema file(s) {refused}: pass {ALLOW_GATED_FLAG} "
+                f"(or set {ALLOW_GATED_ENV}=1) only for an approved apply"
+            )
+        files = [schema_dir / name for name in names]
         missing = [p for p in files if not p.exists()]
         if missing:
             log.error("missing_files", missing=[str(m) for m in missing])
@@ -308,6 +382,15 @@ def discover_files(schema_dir: Path, only: Iterable[str] | None) -> list[SchemaF
         files = sorted(
             p for p in schema_dir.glob("*.sql") if not p.name.startswith("_")
         )
+        if not allow_gated:
+            gated = [p.name for p in files if _is_gated(p.name)]
+            if gated:
+                log.info(
+                    "schema_file_gated",
+                    files=gated,
+                    hint=f"not applied by a plain run; needs {ALLOW_GATED_FLAG}",
+                )
+            files = [p for p in files if not _is_gated(p.name)]
     return [SchemaFile.from_path(p) for p in files]
 
 
@@ -401,12 +484,66 @@ def apply_file(
     return len(statements)
 
 
+_DB_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
+def ensure_database(args, *, replicated: bool, cluster: str | None) -> int:
+    """CREATE DATABASE IF NOT EXISTS for the target database.
+
+    Uses a bootstrap connection with no ``database=`` (the server-side
+    ``default`` database always exists): a client bound to a missing database
+    fails its first command with UNKNOWN_DATABASE (81), so a fresh stack whose
+    v2 database is not ``default`` could never apply its schema.
+    Returns 0 on success or skip, 1 on an invalid identifier.
+    """
+    db = args.ch_database
+    if not _DB_NAME_RE.match(db or ""):
+        log.error("invalid_database_name", database=db)
+        return 1
+    if db == "default":
+        return 0  # always exists; also avoids needing a CREATE grant
+    bootstrap = clickhouse_connect.get_client(
+        host=args.ch_host,
+        port=args.ch_http_port,
+        username=args.ch_user,
+        password=args.ch_password,
+        send_receive_timeout=120,
+    )
+    # Replicated: the database must exist on every replica before the
+    # versions table's ON CLUSTER DDL fans out.
+    on_cluster = f" ON CLUSTER '{cluster or 'default'}'" if replicated else ""
+    try:
+        bootstrap.command(f"CREATE DATABASE IF NOT EXISTS `{db}`{on_cluster}")
+        log.info("database_ensured", database=db, replicated=replicated)
+    except Exception as exc:  # noqa: BLE001 - best effort, the bound client fails loudly
+        # e.g. no CREATE DATABASE grant on a pre-provisioned database. The
+        # real connection below fails loudly if it is genuinely missing.
+        log.warning(
+            "database_ensure_failed",
+            database=db,
+            error_type=type(exc).__name__,
+        )
+    finally:
+        bootstrap.close()
+    return 0
+
+
 # ──────────────────────────────────────────────────────────────────────────────
 # Main
 # ──────────────────────────────────────────────────────────────────────────────
 def main(argv: list[str] | None = None) -> int:
     _configure_logging()
     args = build_argparser().parse_args(argv)
+    # The environment variable counts only for files named with --files.
+    allow_gated = gated_files_allowed(args.allow_gated, named=bool(args.files))
+
+    # Refuse a named gated file before connecting, so nothing at all runs.
+    if args.files and not args.status:
+        try:
+            discover_files(args.schema_dir, args.files, allow_gated=allow_gated)
+        except GatedSchemaFileError as exc:
+            log.error("gated_schema_file_refused", error=str(exc))
+            return 1
 
     try:
         topology = SchemaTopology.from_options(
@@ -421,6 +558,14 @@ def main(argv: list[str] | None = None) -> int:
     except SchemaTopologyError as exc:
         log.error("invalid_schema_topology", error=str(exc))
         return 1
+
+    rc = ensure_database(
+        args,
+        replicated=topology.replicated,
+        cluster=str(topology.cluster) if topology.cluster else None,
+    )
+    if rc:
+        return rc
 
     log.info(
         "connect",
@@ -490,7 +635,11 @@ def main(argv: list[str] | None = None) -> int:
             )
         return 0
 
-    files = discover_files(args.schema_dir, args.files)
+    try:
+        files = discover_files(args.schema_dir, args.files, allow_gated=allow_gated)
+    except GatedSchemaFileError as exc:
+        log.error("gated_schema_file_refused", error=str(exc))
+        return 1
     if not files:
         log.warning("no_schema_files", dir=str(args.schema_dir))
         return 0

@@ -18,7 +18,12 @@ from simulate.services.hosted_harness_ingestion import (
     extract_surface_measurement_status,
     sanitize_remote_browser_metadata,
 )
-from simulate.services.run_results_v3_scoring import HARNESS_FAILED, HARNESS_PASSED
+from simulate.services.run_results_v3_scoring import (
+    HARNESS_ERROR,
+    HARNESS_FAILED,
+    HARNESS_PASSED,
+)
+from simulate.utils.processing_outcomes import is_harness_verdict_withheld
 from simulate.utils.recording_visibility import run_test_recordings_kept, without_urls
 from tfc.settings.settings import UPLOAD_BUCKET_NAME
 from tfc.utils.storage import is_own_storage_url
@@ -170,10 +175,21 @@ def _call_export_outcome(call: CallExecution, measurement_status: str | None) ->
         return annotated
     meta = call.call_metadata if isinstance(call.call_metadata, dict) else {}
     harness_outcome = str(meta.get("harness_outcome_status") or "").strip().lower()
-    if harness_outcome in HARNESS_PASSED:
-        return "passed"
     if harness_outcome in HARNESS_FAILED:
         return "failed"
+    if harness_outcome in HARNESS_ERROR:
+        receipt = meta.get("hosted_harness_receipt")
+        failure = receipt.get("failure") if isinstance(receipt, dict) else None
+        if isinstance(failure, dict) and failure.get("domain") == "agent":
+            return "failed"
+        return "error"
+    if (
+        is_harness_verdict_withheld(meta)
+        and call.status == CallExecution.CallStatus.COMPLETED
+    ):
+        return "inconclusive"
+    if harness_outcome in HARNESS_PASSED:
+        return "passed"
     if harness_outcome:
         return harness_outcome
     if call.status == CallExecution.CallStatus.FAILED:

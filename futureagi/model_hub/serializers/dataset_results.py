@@ -11,6 +11,7 @@ from model_hub.serializers.results_runs import (
     StrictQuerySerializer,
     identifier,
 )
+from model_hub.services.results_csv import MAX_CSV_EXPORT_RUNS
 from model_hub.services.results_filter_expression import parse_results_filter
 from model_hub.services.results_grid import AT_LEAST_MAX
 from model_hub.services.results_selection import MOVEMENT_SHOWS
@@ -166,6 +167,11 @@ class DatasetResultsQuerySerializer(StrictQuerySerializer):
     example_id = serializers.UUIDField(required=False)
     full = serializers.BooleanField(default=False)
     ids_only = serializers.BooleanField(default=False)
+    export = serializers.ChoiceField(
+        choices=["csv"],
+        required=False,
+        help_text="Export selected results as an RFC-4180 CSV download (at most 8 runs).",
+    )
 
     def validate_runs(self, value):
         ids = [identifier(v) for v in value.split(",")]
@@ -227,6 +233,15 @@ class DatasetResultsQuerySerializer(StrictQuerySerializer):
             attrs["shape"] == "matrix" and (attrs["full"] or attrs["ids_only"])
         ):
             raise serializers.ValidationError("Incompatible result shape flags.")
+        if attrs.get("export") == "csv":
+            if len(attrs.get("runs") or ()) > MAX_CSV_EXPORT_RUNS:
+                raise serializers.ValidationError(
+                    f"CSV export supports at most {MAX_CSV_EXPORT_RUNS} runs."
+                )
+            if attrs["shape"] == "matrix" or attrs["full"] or attrs["ids_only"]:
+                raise serializers.ValidationError(
+                    "Incompatible result shape flags for CSV export."
+                )
         return attrs
 
 

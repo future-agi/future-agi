@@ -18,6 +18,7 @@ import structlog
 from django.conf import settings
 from django.core.cache import cache
 from django.db.models import (
+    BooleanField,
     Case,
     Count,
     DateTimeField,
@@ -45,6 +46,11 @@ from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
 from simulate.constants.harness_environment import AGENT_TYPE_VOICE
+from simulate.constants.hosted_harness import (
+    EGRESS_BLOCKED,
+    blocked_hosts_from,
+    egress_blocked_message,
+)
 from simulate.models import (
     AgentFixCandidate,
     AgentFixEvalTopUp,
@@ -175,6 +181,7 @@ from simulate.temporal.constants import (
     AGENT_FIX_VARIATIONS_WRITE_MINUTES,
 )
 from simulate.types import is_worker_subject
+from simulate.utils.processing_outcomes import HARNESS_VERDICT_WITHHELD_KEY
 from simulate.utils.verdicts import is_pending_placeholder, is_sealed_verdict
 from tracer.services.clickhouse.client import CHError
 
@@ -734,7 +741,7 @@ def check_run_status(
     if finished and traced:
         try:
             usage = _read_usage(run)
-        except CHError:
+        except (CHError, TimeoutError):
             logger.warning("agent_fix_span_read_failed", run=str(run.id), exc_info=True)
             unreadable = True
     latencies = _reply_latencies(calls) if finished else {}
@@ -793,8 +800,8 @@ def ran_at(run: HostedHarnessJob, trials: int | None = None) -> int:
     return requested if ran >= min(requested, trials) else ran
 
 
-# A plan's limit, met mid-run, is the user's to lift even though the platform reports it.
-_USER_FAILURE_CODES = frozenset({"usage_exhausted"})
+# A plan's limit, or an allowlist block, is the user's to lift even though the platform/agent reports it.
+_USER_FAILURE_CODES = frozenset({"usage_exhausted", EGRESS_BLOCKED})
 # Certification reports every failure as the environment's. Ownership is decided
 # strictly from the closed failure.cause stored at exit 78 rather than from the
 # free-text message (which may include guest log output).
@@ -811,7 +818,11 @@ def check_failure(failure: Mapping[str, Any] | None) -> CheckFailure | None:
     if not isinstance(failure, Mapping):
         return None
     code = str(failure.get("code") or "unknown")
-    message = str(failure.get("message") or "")
+    message = (
+        egress_blocked_message(blocked_hosts_from(failure))
+        if code == EGRESS_BLOCKED
+        else str(failure.get("message") or "")
+    )
     user = failure.get("domain") == "environment" or code in _USER_FAILURE_CODES
     if code == _CERTIFY_FAILED:
         cause = str(failure.get("cause") or "")
@@ -971,6 +982,8 @@ def _record_error(
     failing verified check fails closed.
     """
     failure = receipt.get("failure")
+    if isinstance(failure, Mapping) and failure.get("code") == EGRESS_BLOCKED:
+        return egress_blocked_message(blocked_hosts_from(failure))
     if (
         not judged
         and isinstance(failure, Mapping)
@@ -1040,7 +1053,11 @@ def _record(
     )
     failure = receipt.get("failure")
     # An agent that broke the conversation is judged, not excused.
-    agent_broke_it = isinstance(failure, Mapping) and failure.get("domain") == "agent"
+    agent_broke_it = (
+        isinstance(failure, Mapping)
+        and failure.get("domain") == "agent"
+        and failure.get("code") != EGRESS_BLOCKED
+    )
     call = receipt.get("call")
     duration_ms = call.get("duration_ms") if isinstance(call, Mapping) else None
     return CheckRecord(
@@ -1091,7 +1108,7 @@ def source_run_usage(source_run: HostedHarnessJob) -> dict[str, CallUsage]:
     frozen as untraced would never check what it could have."""
     try:
         return _read_usage(source_run)
-    except CHError as exc:
+    except (CHError, TimeoutError) as exc:
         logger.warning(
             "agent_fix_source_span_read_failed", run=str(source_run.id), exc_info=True
         )
@@ -2856,6 +2873,7 @@ def reusable_check_run_ids(run_ids: Collection[Any]) -> set[Any]:
         scenario_key,
         raw_receipt,
         unverified,
+        withheld,
         raw_excused,
         raw_failing,
         raw_variation_parents,
@@ -2868,6 +2886,16 @@ def reusable_check_run_ids(run_ids: Collection[Any]) -> set[Any]:
             _unverified=KeyTransform(
                 UNVERIFIED_KEY, F("call_execution__call_metadata")
             ),
+            _withheld=Case(
+                When(
+                    **{
+                        f"call_execution__call_metadata__{HARNESS_VERDICT_WITHHELD_KEY}": True
+                    },
+                    then=Value(True),
+                ),
+                default=Value(False),
+                output_field=BooleanField(),
+            ),
             _excused=KeyTransform("excused_sub_goals", F("job__fix_run__request")),
             _failing=KeyTransform("failing_sub_goals", F("job__fix_run__request")),
             _variation_parents=KeyTransform(
@@ -2879,6 +2907,7 @@ def reusable_check_run_ids(run_ids: Collection[Any]) -> set[Any]:
             "source_scenario__scenario_key",
             "_receipt",
             "_unverified",
+            "_withheld",
             "_excused",
             "_failing",
             "_variation_parents",
@@ -2903,7 +2932,11 @@ def reusable_check_run_ids(run_ids: Collection[Any]) -> set[Any]:
             else None
         )
         receipt = _effective_receipt(
-            {"hosted_harness_receipt": raw_receipt, UNVERIFIED_KEY: unverified},
+            {
+                "hosted_harness_receipt": raw_receipt,
+                UNVERIFIED_KEY: unverified,
+                HARNESS_VERDICT_WITHHELD_KEY: bool(withheld),
+            },
             allowed or (),
         )
         if not isinstance(receipt, Mapping) or _record_error(

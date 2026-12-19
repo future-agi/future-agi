@@ -172,7 +172,7 @@ class SelectionTests(pub.PublisherCase):
             'scripts/update_rehearsal_usage_reference.py', 'scripts/update_rehearsal_investigation_reference.py',
             'scripts/update_rehearsal_call_snapshot_reference.py',
             'scripts/update_rehearsal_test_execution_reference.py',
-            'scripts/update_rehearsal_model_hub_reference.py', 'bin/update',
+            'scripts/update_rehearsal_model_hub_reference.py', 'scripts/update_rehearsal_model_hub_cell_reference.py', 'bin/update',
             'deploy/standalone/bin/start',
             'deploy/standalone/bin/bootstrap.py', 'deploy/standalone/nginx.conf',
             'api_contracts/host-update/public-status.v1.schema.json',

@@ -119,7 +119,7 @@ export const RowIdChip = ({ rowId }) => (
         ID
       </Box>
       {shortId(rowId)}
-      <Iconify icon="tabler:copy" width={12} />
+      <Iconify icon="solar:copy-linear" width={12} />
     </ButtonBase>
   </CustomTooltip>
 );
@@ -155,7 +155,7 @@ export const SourcePill = ({ source, createdAt, onOpenTrace, onOpenRun }) => {
   if (source.type === "experiment") {
     return (
       <Pill
-        icon="material-symbols:science-outline"
+        icon="solar:test-tube-linear"
         onClick={onOpenRun}
         tooltip="Open the experiment result this row came from"
         testId="row-source-pill"

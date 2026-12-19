@@ -17,7 +17,10 @@ import { useGatewayHealthCheck } from "./hooks/useGatewayHealthCheck";
 import { useNavigate } from "react-router-dom";
 import { enqueueSnackbar } from "notistack";
 import { useGatewayContext } from "./context/useGatewayContext";
-import { useProviderHealth } from "./providers/hooks/useGatewayConfig";
+import {
+  useGatewayConfig,
+  useProviderHealth,
+} from "./providers/hooks/useGatewayConfig";
 import { providerDisplayName } from "./providers/providerDisplayName";
 import { useAnalyticsOverview } from "./analytics/hooks/useAnalyticsOverview";
 
@@ -28,6 +31,7 @@ import PageHeader from "src/components/page-header";
 import MetricStrip from "src/components/metric-strip";
 import Section from "src/components/section";
 import PageErrorState from "./components/PageErrorState";
+import RequestLoggingOffBanner from "./components/RequestLoggingOffBanner";
 import GettingStartedCard from "./components/GettingStartedCard";
 import { useApiKeys } from "./keys/hooks/useApiKeys";
 import SvgColor from "src/components/svg-color";
@@ -87,6 +91,9 @@ const GatewayOverviewSection = () => {
   const [copied, setCopied] = useState(false);
 
   const { data: providerHealth } = useProviderHealth(gatewayId);
+  const gatewayConfig = useGatewayConfig(gatewayId, {
+    meta: { errorHandled: true },
+  });
   const now = useMemo(() => new Date().toISOString(), []);
   const dayAgo = useMemo(() => {
     const d = new Date();
@@ -211,6 +218,12 @@ const GatewayOverviewSection = () => {
             View docs
           </Button>
         }
+      />
+
+      <RequestLoggingOffBanner
+        logging={gatewayConfig?.data?.logging}
+        storageMode={gatewayConfig?.data?.gateway_log_storage_mode}
+        sx={{ mb: 3 }}
       />
 
       <Section title="Gateway endpoint" variant="panel" sx={{ mb: 3 }}>

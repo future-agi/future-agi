@@ -761,6 +761,12 @@ def get_eval_stats(
         result = {
             "name": eval_template.name,
             "total_pass_rate": response["total_pass_rate"],
+            "total_fail_rate": response.get("total_fail_rate"),
+            "total_error_rate": response.get("total_error_rate"),
+            "total_unknown_rate": response.get("total_unknown_rate"),
+            "total_error_count": response.get("total_error_count", 0),
+            "total_unknown_count": response.get("total_unknown_count", 0),
+            "status": response.get("status", "unknown"),
             "result": response["result"],
             "output_type": output_type,
             "id": str(eval_template.id),
@@ -860,7 +866,16 @@ def get_pass_fail_stats(
         dataset_id, eval_template.id, user_eval_metric_ids, organization_id
     )
     if organization_id is not None and not scoped_metric_ids:
-        return {"result": [], "total_pass_rate": None}
+        return {
+            "result": [],
+            "total_pass_rate": None,
+            "total_fail_rate": None,
+            "total_error_rate": None,
+            "total_unknown_rate": None,
+            "total_error_count": 0,
+            "total_unknown_count": 0,
+            "status": "unknown",
+        }
 
     sql_result = SQLQueryHandler.get_cells_pass_fail_rates(
         dataset_id=dataset_id,
@@ -871,6 +886,12 @@ def get_pass_fail_stats(
 
     result = []
     total_pass_avg = None
+    total_fail_avg = None
+    total_error_avg = None
+    total_unknown_avg = None
+    total_error_overall = 0
+    total_unknown_overall = 0
+    total_cells_overall = 0
 
     for row in sql_result:
         (
@@ -881,15 +902,38 @@ def get_pass_fail_stats(
             total_cells,
             passed_count,
             failed_count,
+            error_count,
+            unknown_count,
             pass_rate,
             fail_rate,
-            total_cells_overall,
+            error_rate,
+            unknown_rate,
+            overall_total_cells,
             total_passed_overall,
             total_failed_overall,
+            overall_error_count,
+            overall_unknown_count,
             overall_pass_rate,
+            overall_fail_rate,
+            overall_error_rate,
+            overall_unknown_rate,
         ) = row
 
         total_pass_avg = overall_pass_rate
+        total_fail_avg = overall_fail_rate
+        total_error_avg = overall_error_rate
+        total_unknown_avg = overall_unknown_rate
+        total_cells_overall = int(overall_total_cells or 0)
+        total_error_overall = int(overall_error_count or 0)
+        total_unknown_overall = int(overall_unknown_count or 0)
+
+        metric_status = (
+            "error"
+            if error_count > 0
+            else "unknown"
+            if (unknown_count > 0 or total_cells == 0)
+            else "ok"
+        )
 
         response = {
             "name": metric_name,
@@ -898,14 +942,37 @@ def get_pass_fail_stats(
             "output": {
                 "pass": pass_rate,
                 "fail": fail_rate,
+                "error": error_rate,
+                "unknown": unknown_rate,
                 "pass_count": passed_count,
                 "fail_count": failed_count,
+                "error_count": error_count,
+                "unknown_count": unknown_count,
+                "status": metric_status,
             },
         }
 
         result.append(response)
 
-    return {"result": result, "total_pass_rate": total_pass_avg}
+    if not result or total_cells_overall == 0:
+        summary_status = "unknown"
+    elif total_error_overall > 0:
+        summary_status = "error"
+    elif total_unknown_overall > 0:
+        summary_status = "unknown"
+    else:
+        summary_status = "ok"
+
+    return {
+        "result": result,
+        "total_pass_rate": total_pass_avg,
+        "total_fail_rate": total_fail_avg,
+        "total_error_rate": total_error_avg,
+        "total_unknown_rate": total_unknown_avg,
+        "total_error_count": total_error_overall,
+        "total_unknown_count": total_unknown_overall,
+        "status": summary_status,
+    }
 
 
 def get_score_stats(
@@ -1137,7 +1204,7 @@ def get_prompt_stats(run_prompters, dataset_id, row_ids=None):
         return {
             "prompt_result": prompt_result,
             "calculated_cost": (
-                calculated_cost.get("total_cost", 0) if calculated_cost else 0
+                (calculated_cost.get("total_cost") or 0) if calculated_cost else 0
             ),
             "total_response_time": total_response_time,
             "timed_cells_count": timed_cells_count,

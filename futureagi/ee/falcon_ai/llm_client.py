@@ -373,10 +373,20 @@ class FalconLLMClient:
         return self.api_key or ""
 
     def _openai_chat_completions_url(self) -> str:
-        base = (self.api_url or "").rstrip("/")
-        if base.endswith(("/openapi", "/openai")):
+        base = (self.api_url or "").strip().rstrip("/")
+        if base.endswith("/chat/completions"):
+            return base
+        if base.endswith(("/openapi", "/openai", "/v1")):
             return f"{base}/chat/completions"
         return f"{base}/v1/chat/completions"
+
+    def _anthropic_messages_url(self) -> str:
+        base = (self.api_url or "").strip().rstrip("/")
+        if base.endswith("/messages"):
+            return base
+        if base.endswith("/v1"):
+            return f"{base}/messages"
+        return f"{base}/v1/messages"
 
     async def stream_completion(self, messages, tools=None):
         """Yield streaming chunks in OpenAI format (normalized from any provider)."""
@@ -749,7 +759,7 @@ class FalconLLMClient:
         ) as client:
             async with client.stream(
                 "POST",
-                f"{self.api_url}/v1/messages",
+                self._anthropic_messages_url(),
                 json=payload,
                 headers=headers,
             ) as response:
@@ -949,6 +959,14 @@ class FalconLLMClient:
                         await response.aread()
                     except httpx.HTTPError:
                         pass
+                    if response.status_code == 404:
+                        logger.warning(
+                            "llm_client_endpoint_or_model_not_found",
+                            provider=self.provider,
+                            model=self.model,
+                            status_code=404,
+                            category="not_found",
+                        )
                 response.raise_for_status()
                 last_usage = None
                 async for line in response.aiter_lines():
@@ -1159,7 +1177,7 @@ class FalconLLMClient:
                 await asyncio.sleep(delay)
                 continue
 
-    async def _call_llm_simple(
+    async def _call_llm_simple_with_stop_reason(
         self,
         system_prompt,
         user_content,
@@ -1168,7 +1186,7 @@ class FalconLLMClient:
         model=None,
         timeout=30.0,
     ):
-        """Non-streaming LLM call. Returns the text response or empty string.
+        """Non-streaming LLM call returning ``(text, stop_reason)``.
 
         Uses the managed gateway or the explicitly configured provider.
         """
@@ -1192,6 +1210,7 @@ class FalconLLMClient:
                 # caller's.
                 timeout=timeout,
             )
+            stop_reason = None
             if isinstance(response, dict):
                 usage = response.get("usage")
                 if isinstance(usage, dict):
@@ -1202,7 +1221,10 @@ class FalconLLMClient:
                 cost = response.get("_agentcc_cost")
                 if isinstance(cost, (int, float)) and cost > 0:
                     self._gateway_cost += float(cost)
-            return response_content(response)
+                choices = response.get("choices") or []
+                if choices and isinstance(choices[0], dict):
+                    stop_reason = choices[0].get("finish_reason")
+            return response_content(response), stop_reason
 
         model = model or self.model
 
@@ -1233,10 +1255,11 @@ class FalconLLMClient:
                     body=json.dumps(body),
                 )
                 data = json.loads(resp["body"].read())
+                stop_reason = data.get("stop_reason")
                 content = data.get("content", [])
                 if content and content[0].get("type") == "text":
-                    return content[0]["text"].strip()
-                return ""
+                    return content[0]["text"].strip(), stop_reason
+                return "", stop_reason
 
             return await database_sync_to_async(_invoke)()
 
@@ -1260,13 +1283,15 @@ class FalconLLMClient:
                 timeout=timeout, **_model_client_options()
             ) as client:
                 resp = await client.post(
-                    f"{self.api_url}/v1/messages", json=payload, headers=headers
+                    self._anthropic_messages_url(), json=payload, headers=headers
                 )
                 resp.raise_for_status()
                 data = resp.json()
+                stop_reason = data.get("stop_reason")
                 content = data.get("content", [])
                 if content and content[0].get("type") == "text":
-                    return content[0]["text"].strip()
+                    return content[0]["text"].strip(), stop_reason
+                return "", stop_reason
         else:
             token = await self._resolve_bearer_token()
             messages = []
@@ -1291,9 +1316,41 @@ class FalconLLMClient:
                 )
                 resp.raise_for_status()
                 data = resp.json()
-                return data["choices"][0]["message"]["content"].strip()
+                choices = data.get("choices") or []
+                stop_reason = (
+                    choices[0].get("finish_reason")
+                    if choices and isinstance(choices[0], dict)
+                    else None
+                )
+                text = (
+                    (choices[0].get("message") or {}).get("content") or ""
+                    if choices and isinstance(choices[0], dict)
+                    else ""
+                ).strip()
+                return text, stop_reason
 
-        return ""
+    async def _call_llm_simple(
+        self,
+        system_prompt,
+        user_content,
+        max_tokens=256,
+        temperature=0.3,
+        model=None,
+        timeout=30.0,
+    ):
+        """Non-streaming LLM call. Returns the text response or empty string.
+
+        Uses the managed gateway or the explicitly configured provider.
+        """
+        text, _ = await self._call_llm_simple_with_stop_reason(
+            system_prompt,
+            user_content,
+            max_tokens=max_tokens,
+            temperature=temperature,
+            model=model,
+            timeout=timeout,
+        )
+        return text
 
     async def generate_title(self, user_message, assistant_response):
         """Generate a short conversation title (non-streaming)."""
@@ -1332,7 +1389,8 @@ class FalconLLMClient:
                 if self.provider == "anthropic"
                 else "gpt-4o-mini"
             )
-        result = await self._call_llm_simple(
+        truncation_reasons = {"max_tokens", "length"}
+        result, stop_reason = await self._call_llm_simple_with_stop_reason(
             system_prompt=system_prompt,
             user_content=user_content,
             max_tokens=2048,
@@ -1340,4 +1398,26 @@ class FalconLLMClient:
             model=model,
             timeout=60.0,
         )
+        if stop_reason in truncation_reasons:
+            logger.warning(
+                "summary_truncated_retrying",
+                stop_reason=stop_reason,
+                initial_max_tokens=2048,
+                retry_max_tokens=4096,
+            )
+            result, stop_reason = await self._call_llm_simple_with_stop_reason(
+                system_prompt=system_prompt,
+                user_content=user_content,
+                max_tokens=4096,
+                temperature=0.2,
+                model=model,
+                timeout=60.0,
+            )
+            if stop_reason in truncation_reasons:
+                logger.warning(
+                    "summary_truncated_aborted",
+                    stop_reason=stop_reason,
+                    max_tokens=4096,
+                )
+                return ""
         return result or ""

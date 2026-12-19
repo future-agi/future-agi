@@ -55,6 +55,23 @@ origin. */}}
 {{- with .Values.omega.gateway.console.host -}}{{ printf "https://%s" . }}{{- end -}}
 {{- end -}}
 
+{{/* Non-empty when a prebuilt Console static bundle initContainer is enabled. */}}
+{{- define "futureagi.omega.console.hasBundleImage" -}}
+{{- $c := .Values.omega.gateway.console | default dict -}}
+{{- $cb := $c.bundleImage | default dict -}}
+{{- if and $c.enabled $cb.repository -}}true{{- end -}}
+{{- end -}}
+
+{{/* Effective OMEGA_CONSOLE_STATIC_DIR inside the gateway container. */}}
+{{- define "futureagi.omega.console.staticDir" -}}
+{{- $c := .Values.omega.gateway.console | default dict -}}
+{{- if $c.staticDir -}}
+{{- $c.staticDir -}}
+{{- else if include "futureagi.omega.console.hasBundleImage" . -}}
+/srv/omega-console
+{{- end -}}
+{{- end -}}
+
 {{/* ---------------------------------------------------------------------
 The API pods: the issuer key and the internal TLS listener
 --------------------------------------------------------------------- */}}
@@ -400,7 +417,11 @@ non-loopback upstreams, signatures checked, limits in Redis. */}}
 {{- $_ := set $plain "OMEGA_CONSOLE_ORIGIN" (include "futureagi.omega.consoleOrigin" $root) -}}
 {{- $_ := set $plain "OMEGA_CONSOLE_PORT" "8081" -}}
 {{- $_ := set $plain "OMEGA_CONSOLE_TRUSTED_TYPES" $g.console.trustedTypes -}}
-{{- with $g.console.staticDir }}{{ $_ := set $plain "OMEGA_CONSOLE_STATIC_DIR" . }}{{ end -}}
+{{- with (include "futureagi.omega.console.staticDir" $root) }}{{ $_ := set $plain "OMEGA_CONSOLE_STATIC_DIR" . }}{{ end -}}
+{{- end -}}
+{{- if $o.hostEvents.existingSecret -}}
+{{- $_ := set $plain "OMEGA_HOST_EVENTS_SECRETS_FILE" "/var/run/secrets/futureagi/omega-host-events/keyring.json" -}}
+{{- with $o.hostEvents.keyId }}{{ $_ := set $plain "OMEGA_GATEWAY_HOST_EVENTS_KEY_ID" . }}{{ end -}}
 {{- end -}}
 {{- with $g.otlp.tracesUrl -}}
 {{- $_ := set $plain "OMEGA_GATEWAY_OTLP_TRACES_URL" . -}}

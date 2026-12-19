@@ -1,0 +1,356 @@
+"""Regression tests for connector OAuth platform readiness, feature flags, and catalog honesty."""
+
+from __future__ import annotations
+
+import json
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from rest_framework.test import APIRequestFactory, force_authenticate
+
+from agentcc import mcp_features
+from agentcc.services import connector_oauth_readiness
+from agentcc.services.connector_catalog_filter import (
+    OAUTH_NOT_BUILT,
+    OAUTH_NOT_BUILT_REASON,
+    _credential_plan,
+    classify_oauth_readiness,
+    is_rest_provider,
+    search_and_paginate_catalog,
+    summarize_catalog_counts,
+)
+from agentcc.views.connector_catalog import (
+    ConnectorCatalogListView,
+    _load_catalog_bundle,
+)
+
+
+def _clear_platform_oauth_env(monkeypatch):
+    monkeypatch.delenv("AGENTCC_CONNECTOR_CLIENTS_FILE", raising=False)
+    for key in list(connector_oauth_readiness.os.environ):
+        if key.startswith("AGENTCC_CONNECTOR_CLIENT_"):
+            monkeypatch.delenv(key, raising=False)
+
+
+def test_mcp_features_hosted_vs_self_hosted_defaults(monkeypatch):
+    for var in (
+        mcp_features.UPSTREAM_OAUTH,
+        mcp_features.CLIENT_OAUTH,
+        mcp_features.K2_APPS,
+        "AGENTCC_DEPLOYMENT_PROFILE",
+        "DEPLOYMENT_PROFILE",
+        "FUTURE_AGI_HOSTED",
+        "FUTUREAGI_CLOUD",
+        "IS_HOSTED",
+        "SELF_HOSTED",
+    ):
+        monkeypatch.delenv(var, raising=False)
+
+    # Self-hosted defaults: all three OAuth flags are enabled.
+    assert mcp_features.is_hosted_deployment() is False
+    assert mcp_features.oauth_feature_flags() == {
+        "upstream_oauth": True,
+        "client_oauth": True,
+        "k2_apps": True,
+    }
+
+    # Hosted defaults: all three OAuth flags default to off.
+    monkeypatch.setenv("AGENTCC_DEPLOYMENT_PROFILE", "hosted")
+    assert mcp_features.is_hosted_deployment() is True
+    assert mcp_features.oauth_feature_flags() == {
+        "upstream_oauth": False,
+        "client_oauth": False,
+        "k2_apps": False,
+    }
+
+    # Explicit environment overrides win on hosted.
+    monkeypatch.setenv(mcp_features.UPSTREAM_OAUTH, "true")
+    monkeypatch.setenv(mcp_features.K2_APPS, "1")
+    assert mcp_features.upstream_oauth_enabled() is True
+    assert mcp_features.client_oauth_enabled() is False
+    assert mcp_features.k2_apps_enabled() is True
+
+
+def test_platform_oauth_clients_from_file_and_env(monkeypatch, tmp_path):
+    _clear_platform_oauth_env(monkeypatch)
+    assert connector_oauth_readiness.load_platform_clients() == {}
+    assert connector_oauth_readiness.platform_client_installed("github") is False
+    missing_initial = connector_oauth_readiness.missing_preregistered_clients()
+    assert "github" in missing_initial
+    assert "slack" in missing_initial
+    assert "gmail" in missing_initial
+
+    clients_file = tmp_path / "oauth-clients.json"
+    clients_file.write_text(
+        json.dumps(
+            {
+                "clients": {
+                    "github": {
+                        "client_id": "gh-file-id",
+                        "client_secret": "gh-file-secret",
+                    },
+                    "google": {
+                        "client_id": "google-id",
+                        "client_secret": "google-secret",
+                    },
+                    "incomplete": {"client_id": "missing-secret"},
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("AGENTCC_CONNECTOR_CLIENTS_FILE", str(clients_file))
+    monkeypatch.setenv("AGENTCC_CONNECTOR_CLIENT_SLACK_ID", "slack-env-id")
+    monkeypatch.setenv("AGENTCC_CONNECTOR_CLIENT_SLACK_SECRET", "slack-env-secret")
+    monkeypatch.setenv("AGENTCC_CONNECTOR_CLIENT_GITHUB_ID", "gh-env-id")
+    monkeypatch.setenv("AGENTCC_CONNECTOR_CLIENT_GITHUB_SECRET", "gh-env-secret")
+
+    loaded = connector_oauth_readiness.load_platform_clients()
+    assert set(loaded.keys()) == {"github", "google", "slack"}
+    assert loaded["github"].client_id == "gh-env-id"
+    assert loaded["github"].source == "env"
+    assert "gh-env-secret" not in repr(loaded["github"])
+    assert connector_oauth_readiness.platform_client_installed("slack") is True
+    assert connector_oauth_readiness.platform_client_installed("incomplete") is False
+
+    missing_after = connector_oauth_readiness.missing_preregistered_clients()
+    assert "github" not in missing_after
+    assert "slack" not in missing_after
+    assert "gmail" not in missing_after
+    assert "hubspot" in missing_after
+
+
+def test_credential_plan_for_rest_preregistered_dcr_and_api_key(monkeypatch):
+    _clear_platform_oauth_env(monkeypatch)
+
+    rest_oauth = {
+        "id": "futureagi-rest",
+        "app": "quickbooks",
+        "kind": "rest",
+        "auth": {"kind": "oauth2"},
+    }
+    plan = _credential_plan(rest_oauth, app_id="quickbooks")
+    assert plan["reason"] == OAUTH_NOT_BUILT
+    assert plan["oauth_readiness"] == "oauth_not_built"
+    assert plan["served"] is False
+    assert plan["api_key_only"] is False
+
+    prereg = {
+        "id": "remote",
+        "app": "github",
+        "kind": "vendor_mcp",
+        "auth": {"kind": "oauth2", "oauth2": {"registration": ["preregistered"]}},
+    }
+    plan_missing = _credential_plan(prereg, app_id="github", upstream_oauth=True)
+    assert plan_missing["state"] == "registration_required"
+    assert plan_missing["oauth_readiness"] == "own_app_required"
+    assert plan_missing["own_app"]["required"] is True
+
+    monkeypatch.setenv("AGENTCC_CONNECTOR_CLIENT_GITHUB_ID", "gh-id")
+    monkeypatch.setenv("AGENTCC_CONNECTOR_CLIENT_GITHUB_SECRET", "gh-secret")
+    plan_installed = _credential_plan(prereg, app_id="github", upstream_oauth=True)
+    assert plan_installed["state"] == "ready"
+    assert plan_installed["oauth_readiness"] == "ready"
+    assert plan_installed["own_app"]["required"] is False
+    assert plan_installed["platform_client_installed"] is True
+
+    plan_disabled = _credential_plan(prereg, app_id="github", upstream_oauth=False)
+    assert plan_disabled["state"] == "disabled"
+    assert plan_disabled["served"] is False
+
+    dcr_provider = {
+        "id": "mcp",
+        "app": "linear",
+        "kind": "vendor_mcp",
+        "auth": {"kind": "oauth2", "oauth2": {"registration": ["dcr"]}},
+    }
+    plan_dcr = _credential_plan(dcr_provider, app_id="linear", upstream_oauth=True)
+    assert plan_dcr["state"] == "ready"
+    assert plan_dcr["oauth_readiness"] == "ready"
+
+    api_key_provider = {
+        "id": "futureagi-rest",
+        "app": "jira",
+        "kind": "rest",
+        "auth": {"kind": "api_key"},
+    }
+    plan_key = _credential_plan(api_key_provider, app_id="jira")
+    assert plan_key["mode"] == "api_key"
+    assert plan_key["api_key_only"] is True
+
+
+def test_shipped_catalog_oauth_readiness_and_filter_honesty(monkeypatch):
+    """Load shipped catalog.json.gz via _load_catalog_bundle and verify OAuth honesty."""
+    _clear_platform_oauth_env(monkeypatch)
+    bundle = _load_catalog_bundle()
+    apps = bundle["apps"]
+    assert len(apps) > 1000
+    by_id = {app["id"]: app for app in apps}
+
+    rest_oauth_count = 0
+    prereg_only_count = 0
+    for app in apps:
+        for prov in app.get("providers") or []:
+            auth = prov.get("auth") or {}
+            kind = str(
+                auth.get("kind") if isinstance(auth, dict) else auth or ""
+            ).lower()
+            if kind in ("oauth", "oauth2", "mcp_oauth"):
+                readiness = classify_oauth_readiness(prov)
+                if is_rest_provider(prov):
+                    rest_oauth_count += 1
+                    assert readiness == "oauth_not_built", (
+                        f"REST OAuth2 provider {app[id]}/{prov.get(id)} must never be {readiness}"
+                    )
+                elif connector_oauth_readiness.requires_preregistered_client(prov):
+                    prereg_only_count += 1
+                    assert readiness == "own_app_required", (
+                        f"Unregistered preregistered provider {app[id]}/{prov.get(id)} must be own_app_required, got {readiness}"
+                    )
+
+    assert rest_oauth_count >= 28
+    assert prereg_only_count >= 25
+
+    # Summary reports unregistered preregistered apps honestly as own_app_required.
+    summary = summarize_catalog_counts(apps)
+    assert summary["oauth_own_app_required"] >= 20
+    assert summary["oauth_not_built"] >= 10
+
+    # Key preregistered apps must not report ready without a platform client.
+    for app_id in ("github", "slack", "hubspot", "salesforce", "gmail"):
+        app = by_id[app_id]
+        prereg_provs = [
+            p
+            for p in app["providers"]
+            if connector_oauth_readiness.requires_preregistered_client(p)
+            and not is_rest_provider(p)
+        ]
+        assert prereg_provs, f"Expected preregistered provider on {app_id}"
+        for prov in prereg_provs:
+            assert classify_oauth_readiness(prov) == "own_app_required"
+
+    # Installing a platform client for github transitions github/remote to ready.
+    monkeypatch.setenv("AGENTCC_CONNECTOR_CLIENT_GITHUB_ID", "gh-platform-id")
+    monkeypatch.setenv("AGENTCC_CONNECTOR_CLIENT_GITHUB_SECRET", "gh-platform-secret")
+    refreshed = _load_catalog_bundle()
+    github_refreshed = {a["id"]: a for a in refreshed["apps"]}["github"]
+    remote_prov = next(p for p in github_refreshed["providers"] if p["id"] == "remote")
+    assert classify_oauth_readiness(remote_prov) == "ready"
+    _clear_platform_oauth_env(monkeypatch)
+
+    # Jira, Confluence, and Shopify are API key only.
+    for app_id in ("jira", "confluence", "shopify"):
+        app = by_id[app_id]
+        assert app["auth_mode"] == "api_key"
+        assert app.get("api_key_only") is True
+        assert app.get("auth_label") == "API key only"
+
+    # REST OAuth2-only apps with no API key provider (e.g. quickbooks) stay neutral and never appear in auth_mode=oauth.
+    quickbooks = by_id["quickbooks"]
+    assert quickbooks["status"] == "coming_soon"
+    assert quickbooks["auth_mode"] == "oauth"
+    assert quickbooks["oauth_readiness"] == "oauth_not_built"
+    assert quickbooks["unavailable_reason"] == OAUTH_NOT_BUILT_REASON
+    assert quickbooks.get("api_key_only") is False
+    assert quickbooks.get("auth_label") == "Not available yet"
+
+    oauth_filtered = search_and_paginate_catalog(apps, auth_mode="oauth", limit=200)
+    assert oauth_filtered["count"] > 0
+    for item in oauth_filtered["results"]:
+        assert item.get("oauth_readiness") != "oauth_not_built"
+        assert item.get("unavailable_reason") != OAUTH_NOT_BUILT_REASON
+        assert item["id"] != "quickbooks"
+
+
+def test_catalog_api_auth_mode_oauth_excludes_oauth_not_built(monkeypatch):
+    _clear_platform_oauth_env(monkeypatch)
+    factory = APIRequestFactory()
+    org = SimpleNamespace(id="org-oauth-test")
+    user = SimpleNamespace(
+        id="user-oauth-test",
+        is_authenticated=True,
+        get_membership_level=lambda _org: 1,
+    )
+    request = factory.get("/agentcc/connectors/catalog/?auth_mode=oauth&limit=200")
+    request.organization = org
+    request.workspace = None
+    force_authenticate(request, user=user)
+
+    with patch("agentcc.views.connector_catalog.AgentccOrgConfig") as mock_cfg:
+        mock_cfg.objects.filter.return_value.only.return_value.first.return_value = None
+        response = ConnectorCatalogListView.as_view()(request)
+
+    assert response.status_code == 200
+    data = response.data
+    assert data["count"] > 0
+    for item in data["results"]:
+        assert item.get("oauth_readiness") != "oauth_not_built"
+        assert item.get("unavailable_reason") != OAUTH_NOT_BUILT_REASON
+
+
+def test_mcp_status_preserves_features_contract_and_hosted_client_oauth_default(
+    monkeypatch,
+):
+    from agentcc.views.gateway import AgentccGatewayViewSet
+
+    for var in (
+        mcp_features.CLIENT_OAUTH,
+        "AGENTCC_DEPLOYMENT_PROFILE",
+        "DEPLOYMENT_PROFILE",
+        "FUTURE_AGI_HOSTED",
+        "FUTUREAGI_CLOUD",
+        "IS_HOSTED",
+        "SELF_HOSTED",
+        "AGENTCC_MCP_APPROVALS_ENABLED",
+        "AGENTCC_MCP_CATALOG_ENABLED",
+        "AGENTCC_MCP_CREDENTIAL_VAULT_ENABLED",
+        "AGENTCC_MCP_VIRTUAL_SERVERS_ENABLED",
+    ):
+        monkeypatch.delenv(var, raising=False)
+
+    view = AgentccGatewayViewSet()
+    fake_req = SimpleNamespace(
+        user=SimpleNamespace(organization_id="org-1"),
+        organization=SimpleNamespace(id="org-1"),
+    )
+
+    def _call_features():
+        with (
+            patch.object(view, "_current_org", return_value=fake_req.organization),
+            patch("agentcc.views.gateway.AgentccOrgConfig") as mock_cfg,
+            patch(
+                "agentcc.views.gateway.probe_gateway_runtime_capabilities",
+                return_value={"reason": "gateway_unreachable"},
+            ),
+            patch(
+                "agentcc.views.gateway.virtual_servers_enabled",
+                return_value=True,
+            ),
+        ):
+            mock_cfg.no_workspace_objects.filter.return_value.first.return_value = None
+            resp = view.mcp_status(fake_req, pk="default")
+        assert resp.status_code == 200
+        return resp.data["result"]["features"]
+
+    # Self-hosted default matches the existing 5-key mcp_status features contract.
+    assert _call_features() == {
+        "approvals": True,
+        "virtual_servers": True,
+        "catalog": True,
+        "credential_vault": True,
+        "client_oauth": True,
+    }
+
+    # Hosted profile defaults client_oauth to False while keeping the same 5 keys.
+    monkeypatch.setenv("AGENTCC_DEPLOYMENT_PROFILE", "hosted")
+    assert _call_features() == {
+        "approvals": True,
+        "virtual_servers": True,
+        "catalog": True,
+        "credential_vault": True,
+        "client_oauth": False,
+    }
+
+    # Explicit override re-enables client_oauth on hosted.
+    monkeypatch.setenv(mcp_features.CLIENT_OAUTH, "true")
+    assert _call_features()["client_oauth"] is True

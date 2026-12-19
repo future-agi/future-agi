@@ -131,6 +131,10 @@ REASON_EVAL_EXPIRED = "Scoring did not finish."
 REASON_EVAL_RUN_CANCELLED = "Not scored: the run was cancelled."
 REASON_EVAL_NO_RESULT = "The evaluator returned no result."
 REASON_EVAL_CALL_ERRORED = "Not run: the call errored."
+REASON_EVAL_GRADING_FAILED = "Not scored: grading failed before this evaluator ran."
+REASON_EVAL_RESULT_NOT_SAVED = (
+    "Not scored: this evaluator failed before its result could be saved."
+)
 REASON_CSAT_TIMED_OUT_RUNNING = "CSAT timed out: no result within 10 minutes."
 REASON_CSAT_TIMED_OUT_NOT_STARTED = (
     "CSAT timed out: scoring did not start within 30 minutes."
@@ -248,6 +252,9 @@ def locked_store_eval_row(
     row: dict[str, Any],
     *,
     expected_reset: str | None = None,
+    child_rerun_id: str | None = None,
+    cancel_event: Any = None,
+    owner_lost: Any = None,
 ) -> bool:
     """Merge one eval row into ``call_execution.eval_outputs`` under a row lock."""
     key = str(eval_config_id)
@@ -257,11 +264,36 @@ def locked_store_eval_row(
         and not call_execution._state.adding
     ):
         with transaction.atomic():
+            fields = ["id", "eval_outputs"]
+            if child_rerun_id is not None:
+                fields.extend(["status", "call_metadata", "test_execution_id"])
             locked = (
                 CallExecution.objects.select_for_update()
-                .only("id", "eval_outputs")
+                .only(*fields)
                 .get(id=call_execution.pk)
             )
+            if cancel_event is not None and cancel_event.is_set():
+                return False
+            if child_rerun_id is not None:
+                from simulate.services.call_rerun import is_eval_only_child_owner
+
+                te_row = (
+                    TestExecution.no_workspace_objects.filter(
+                        id=locked.test_execution_id
+                    )
+                    .values("status", "execution_metadata")
+                    .first()
+                )
+                if te_row is None or not is_eval_only_child_owner(
+                    call_status=locked.status,
+                    call_metadata=locked.call_metadata,
+                    test_execution_status=te_row["status"],
+                    test_execution_metadata=te_row["execution_metadata"],
+                    child_rerun_id=child_rerun_id,
+                ):
+                    if owner_lost is not None:
+                        owner_lost.set()
+                    return False
             if not _attempt_matches_locked(call_execution.pk, expected_reset):
                 return False
             outputs = (
@@ -276,6 +308,8 @@ def locked_store_eval_row(
         call_execution.eval_outputs = outputs
         return written
 
+    if cancel_event is not None and cancel_event.is_set():
+        return False
     if not isinstance(call_execution.eval_outputs, dict):
         call_execution.eval_outputs = {}
     written = bool(store_eval_row(call_execution.eval_outputs, key, row))

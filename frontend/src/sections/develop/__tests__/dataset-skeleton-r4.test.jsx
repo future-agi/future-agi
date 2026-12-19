@@ -66,8 +66,8 @@ describe("skeleton tone", () => {
     skeleton(createTheme({ palette: palette(mode) })).MuiSkeleton.styleOverrides
       .root.backgroundColor;
 
-  it("uses a solid step up from the page surface, stronger in dark", () => {
+  it("uses the divider token: unchanged in light, a quiet step in dark", () => {
     expect(root("light")).toBe("#E4E4E7");
-    expect(root("dark")).toBe("#3F3F46");
+    expect(root("dark")).toBe("#232326");
   });
 });
