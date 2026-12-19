@@ -754,14 +754,19 @@ def test_retell_page_cap_window_restart_does_not_increment_sync_failures(
     recorded_successes: list[object] = []
 
     monkeypatch.setattr(
-        provider_utils.ObservabilityProvider.no_workspace_objects,
-        "filter",
-        lambda **_kw: SimpleNamespace(first=lambda: provider),
+        provider_utils,
+        "ObservabilityProvider",
+        SimpleNamespace(
+            objects=SimpleNamespace(get=lambda id: provider),
+            DoesNotExist=provider_utils.ObservabilityProvider.DoesNotExist,
+        ),
     )
     monkeypatch.setattr(
         provider_utils, "_is_sync_health_in_backoff", lambda *_a, **_kw: False
     )
-    monkeypatch.setattr(provider_utils, "collector_grants_enabled", lambda: False)
+    monkeypatch.setattr(
+        "tracer.services.collector_ingest.collector_grants_enabled", lambda: False
+    )
 
     def _fake_poll_retell(prov, **_kw):
         state = {
