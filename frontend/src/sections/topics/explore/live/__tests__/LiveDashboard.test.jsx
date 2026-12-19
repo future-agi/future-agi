@@ -1272,6 +1272,17 @@ describe("How users feel, by request", () => {
           config.params.measure === "resolution_rate",
       ),
     ).toBe(true);
+    // A refetch of this grouping reads nothing ahead again.
+    const wantCards = () =>
+      state.get.mock.calls.filter(
+        ([url, config]) =>
+          url.endsWith("/changes/") && config?.params?.lens === "want",
+      ).length;
+    expect(wantCards()).toBe(1);
+    refresh();
+    await waitFor(() => expect(readsOf("changes")).toBeGreaterThan(2));
+    await settle();
+    expect(wantCards()).toBe(1);
   });
 
   it("re-reads the requests by the share picked in Measure", async () => {

@@ -179,6 +179,18 @@ def _sorting(topic) -> bool:
     return bool(progress.get("started_at")) and not progress.get("finished_at")
 
 
+def _unsorted(topic) -> bool:
+    """A person's topic whose sort finished with nothing to seed it from, so
+    it holds no session ("Couldn't sort", ``analytics._unsorted``)."""
+    progress = topic.sort_progress if isinstance(topic.sort_progress, dict) else {}
+    person = (topic.origin or TopicOrigin.DISCOVERED) != TopicOrigin.DISCOVERED
+    return (
+        person
+        and bool(progress.get("finished_at"))
+        and progress.get("error") == "no_seed"
+    )
+
+
 def _adds(topic) -> bool:
     """A topic a person added (not a part of a split topic): it keeps a note
     of the sessions it took."""
@@ -412,9 +424,13 @@ class _Change:
     def hide(self) -> _Done:
         topics = self.lock(self.data["topic_ids"])
         # A topic still sorting in was never filled: hiding removes it, and
-        # its sessions go back to their topics.
-        removed = [str(t.id) for t in topics if _sorting(t)]
-        self.give_back([t for t in topics if str(t.id) in removed])
+        # its sessions go back to their topics. A person's topic that
+        # finished with nothing to seed it ("Couldn't sort") holds nothing:
+        # hiding removes it too, with nothing to give back or sort again.
+        sorting = [str(t.id) for t in topics if _sorting(t)]
+        unsorted = [str(t.id) for t in topics if _unsorted(t)]
+        removed = sorting + [tid for tid in unsorted if tid not in sorting]
+        self.give_back([t for t in topics if str(t.id) in sorting])
         payload: dict[str, Any] = {
             "topic_ids": [str(t.id) for t in topics],
             "names": _names(topics),
@@ -430,7 +446,7 @@ class _Change:
             payload,
             payload["topic_ids"],
             self.next_version(),
-            removed,
+            sorting,
             mute=list(payload["topic_ids"]),
             mute_reason="topic_hidden",
         )

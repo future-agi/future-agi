@@ -962,7 +962,9 @@ function ReadyDashboard({
   // cold read of several seconds (How users feel's cards on a large
   // project); the server keeps its copy for the next viewer too. Only the
   // landing's own scope (Past 7D against the previous 7 days, no filters),
-  // read once per window, so other periods add no reads.
+  // once per scope: a refetch of this grouping (Refresh, auto refresh, a
+  // sorting topic's poll) reads nothing ahead again, and a read already
+  // held is not asked for again.
   const settled =
     Boolean(source) && !overview.isFetching && !changes.isFetching;
   const landingScope =
@@ -972,15 +974,19 @@ function ReadyDashboard({
     !cohort &&
     !basic &&
     !map;
+  const readAhead = useRef(null);
   useEffect(() => {
-    if (!settled || !landingScope) return undefined;
-    let gone = false;
+    if (!settled || !landingScope || readAhead.current === sameScope) return;
+    readAhead.current = sameScope;
+    const ahead = (kind, params) =>
+      client.getQueryData(liveReadKey(kind, params)) !== undefined
+        ? undefined
+        : prefetchLiveRead(client, kind, params);
     lenses
       .filter((other) => other.id !== lensId && BUILT_IN.has(other.id))
       .forEach(async (other) => {
         const ask = { project_id: projectId, lens: other.id };
-        await prefetchLiveRead(client, "measures", ask);
-        if (gone) return;
+        await ahead("measures", ask);
         const read = client.getQueryData(liveReadKey("measures", ask));
         const otherScope = scopeParams({
           projectId,
@@ -990,16 +996,13 @@ function ReadyDashboard({
           filters,
           compare: compare.id,
         });
-        prefetchLiveRead(client, "overview", {
+        ahead("overview", {
           ...otherScope,
           sort: sort?.id,
           with_why: why.on ? 1 : 0,
         });
-        prefetchLiveRead(client, "changes", otherScope);
+        ahead("changes", otherScope);
       });
-    return () => {
-      gone = true;
-    };
     // Once per scope this grouping settles on.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [settled, sameScope]);
