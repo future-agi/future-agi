@@ -405,7 +405,7 @@ uses `repoURL: oci://ghcr.io/future-agi/charts/futureagi`, `path: .` and a diges
    allows only this chart repository and that namespace, with no cluster-scoped
    resources or application RBAC creation. This is an additional project boundary,
    not a claim that it replaces the controller's Kubernetes RBAC configuration.
-2. Pre-create the application's seven keys and datastore credentials as described
+2. Pre-create the application's keys (including `FI_API_SECRET_PEPPER`) and datastore credentials as described
    in [Secrets](README.md#secrets). Argo's `helm template` cannot use Helm `lookup`
    to preserve generated keys; never rely on random values during reconciliation.
 3. Copy [argocd-application.yaml](examples/gitops/argocd-application.yaml), set the

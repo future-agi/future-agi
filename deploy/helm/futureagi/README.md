@@ -909,7 +909,7 @@ issuing the certificates:
 
 ```bash
 helm template <release> oci://ghcr.io/future-agi/charts/futureagi --version "$VERSION" \
-  -n <namespace> -f values.yaml \
+  -n <namespace> -f values.yaml --set secrets.apiSecretPepper=render-only-never-applied-000000 \
   --show-only templates/agentcc-gateway/service.yaml \
   --show-only templates/frontend/service.yaml | grep -E '^  (name|namespace):'
 ```
@@ -1202,6 +1202,8 @@ secrets.apiSecretPepper or secrets.existingSecret is required when the chart is 
 
 For Argo CD and other `helm template` pipelines, put `FI_API_SECRET_PEPPER`
 in the Secret named by `secrets.existingSecret` with the other application keys.
+An inline `secrets.apiSecretPepper` alone keeps the pepper stable, but the
+chart's other generated keys would still change on every render.
 If the install already runs, copy the value out of `<release>-secrets` first
 (never generate a new one):
 
