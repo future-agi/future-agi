@@ -75,7 +75,7 @@ import { useLoopSteps } from "./loop/useLoopSteps";
 import { CLOSE_LOOP_ID } from "./CloseLoop";
 import TopicConversations from "./TopicConversations";
 import TopicFacts, { alertOn, headerChips, isSorting } from "./TopicFacts";
-import { withFoundBy } from "./topicChips";
+import { isUnsorted, withFoundBy } from "./topicChips";
 import TopicSortingCard from "./TopicSortingCard";
 import TopicMenu from "./TopicMenu";
 import TopicMap from "./TopicMap";
@@ -1137,6 +1137,9 @@ function ScopedTopic({
   // its progress, with Back and Remove topic. A sort that has not counted
   // its units yet (just tracked from Ask) shows it too, never "Live".
   const sortingNow = isSorting(topic);
+  // An added topic that finished sorting with nothing to seed it holds no
+  // session: it can be removed from the page and its ⋯ menu.
+  const unsorted = isUnsorted(topic);
   const removeTopic = () =>
     edit(
       { op: "hide", topic_ids: [topic.id] },
@@ -1636,6 +1639,7 @@ function ScopedTopic({
             onReport={() => handoff(false)}
             onAlert={openAlert}
             onEdit={editTopic}
+            onRemove={unsorted ? removeTopic : undefined}
             openOnMount={editing}
           />
         </Stack>
@@ -1676,8 +1680,19 @@ function ScopedTopic({
           onRemove={canRun ? removeTopic : undefined}
         />
       ) : !topic.sessions ? (
-        <Alert severity="info">
-          {`No sorted ${units} in this time range.`}
+        <Alert
+          severity="info"
+          action={
+            unsorted && canRun ? (
+              <Button color="inherit" size="small" onClick={removeTopic}>
+                Remove topic
+              </Button>
+            ) : undefined
+          }
+        >
+          {unsorted
+            ? `Topics couldn't match this topic to your ${units}, so nothing was sorted into it. Add it again from example ${units}, or remove it.`
+            : `No sorted ${units} in this time range.`}
         </Alert>
       ) : (
         <>

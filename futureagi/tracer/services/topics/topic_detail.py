@@ -925,12 +925,26 @@ def _sorting(topic):
 ORIGIN_CHIPS = {"insights": "from_reports", "review": "from_review", "ask": "from_ask"}
 
 
+def _unsorted(topic) -> bool:
+    """A person's topic whose sort finished without its sessions, as nothing
+    could seed it here (``analytics._unsorted``): the page says so and offers
+    Remove topic."""
+    progress = getattr(topic, "sort_progress", None) or {}
+    if not isinstance(progress, dict) or not progress.get("finished_at"):
+        return False
+    person = (getattr(topic, "origin", "") or "discovered") != "discovered"
+    return person and progress.get("error") == "no_seed"
+
+
 def _sorting_chips(row: dict, topic) -> list:
     """The row's chips with "sorting" and the topic's origin first while it
-    sorts: the fallback row, read when the topic's window holds nothing yet,
-    has none of its own."""
+    sorts, or "unsorted" first once its sort found nothing to seed it: the
+    fallback row, read when the topic's window holds nothing yet, has none of
+    its own."""
     chips = list(row.get("chips") or [])
     if not row.get("sorting"):
+        if _unsorted(topic) and "unsorted" not in chips:
+            chips.insert(0, "unsorted")
         return chips
     wanted = ["sorting"]
     origin = ORIGIN_CHIPS.get(getattr(topic, "origin", "") or "")

@@ -4,6 +4,7 @@ import { Box, Chip, Stack, Tooltip } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { formatCount } from "src/sections/projects/Insights/insightsFormat";
 import { metric, shortDay } from "../exploreModel";
+import { isUnsorted } from "./topicChips";
 
 // Under the topic's name: three plain facts (live, how many sessions and
 // their share of traffic, since when), then at most two state chips. The
@@ -50,6 +51,13 @@ export function headerChips(topic, alert, { silentTip = null } = {}) {
     chips.includes(id) ||
     (id === "silent_failure" && topic?.silent_failure === true);
   const found = [];
+  // A topic nothing could be sorted into says so first.
+  if (isUnsorted(topic))
+    found.push({
+      id: "unsorted",
+      label: "Couldn't sort",
+      tip: "Topics couldn't match this topic to your sessions here, so it holds none: its words alone can't be compared with them. Add it again from example sessions, or remove it.",
+    });
   const flag = FLAGS.find(([id]) => has(id));
   if (flag) {
     const [id, label, tip] = flag;
@@ -98,7 +106,13 @@ export default function TopicFacts({
   onAlert,
 }) {
   const facts = [];
-  if (configStatus === "live" && !isSorting(topic) && !topic.hidden)
+  // A topic nothing could be sorted into never fills, so it is not live.
+  if (
+    configStatus === "live" &&
+    !isSorting(topic) &&
+    !isUnsorted(topic) &&
+    !topic.hidden
+  )
     facts.push({
       id: "live",
       label: "Live",

@@ -101,6 +101,7 @@ export default function TopicMenu({
   onReport,
   onAlert,
   onEdit,
+  onRemove,
   openOnMount = false,
 }) {
   const canWrite = useCanStartRuns();
@@ -196,6 +197,13 @@ export default function TopicMenu({
             label="Show topic"
             onClick={choose(() => onEdit({ op: "unhide", topic_ids: ids }))}
           />
+        ) : onRemove ? (
+          <Item
+            icon="solar:trash-bin-minimalistic-linear"
+            label="Remove topic"
+            danger
+            onClick={choose(onRemove)}
+          />
         ) : (
           <Item
             icon="solar:eye-closed-linear"
@@ -267,6 +275,9 @@ TopicMenu.propTypes = {
   onAlert: PropTypes.func.isRequired,
   // Sends a change: `onEdit(body, extra)` resolves truthy once saved.
   onEdit: PropTypes.func.isRequired,
+  // An added topic nothing could be sorted into: Remove topic in place of
+  // Hide topic.
+  onRemove: PropTypes.func,
   // Opens the menu once the page has drawn it.
   openOnMount: PropTypes.bool,
 };
