@@ -162,13 +162,6 @@ def _contract_read_outcome_key(version_id: str) -> str:
     return f"{_CONTRACT_READ_OUTCOME_PREFIX}{version_id}"
 
 
-def _contract_read_owner_token(info: Any) -> tuple[str, bool]:
-    workflow_id = getattr(info, "workflow_id", None)
-    if isinstance(workflow_id, str) and workflow_id.strip():
-        return f"wf:{workflow_id.strip()}", True
-    return uuid.uuid4().hex, False
-
-
 def _heartbeat_waiting_contract_read() -> None:
     try:
         from temporalio import activity
@@ -179,7 +172,13 @@ def _heartbeat_waiting_contract_read() -> None:
         logger.debug("agent_contract_read_heartbeat_skipped", exc_info=True)
 
 
-def _refresh_contract_read_lease(version_id: str, owner_token: str) -> bool:
+def _refresh_contract_read_lease(version_id: str, owner_token: str) -> bool | None:
+    """Refresh the held lease TTL.
+
+    Returns ``True`` when refreshed, ``False`` when ownership was lost
+    (token mismatch / Lua returned ``0``), and ``None`` on transient cache
+    errors so the refresher thread retries on the next tick.
+    """
     from django.core.cache import cache
 
     lock_key = _contract_read_lock_key(version_id)
@@ -205,13 +204,13 @@ def _refresh_contract_read_lease(version_id: str, owner_token: str) -> bool:
             return bool(touch(lock_key, timeout=_CONTRACT_READ_LOCK_TTL_SECONDS))
         cache.set(lock_key, owner_token, timeout=_CONTRACT_READ_LOCK_TTL_SECONDS)
         return True
-    except Exception:  # noqa: BLE001 - lease refresh is best-effort
+    except Exception:  # noqa: BLE001 - transient cache errors are retried on next tick
         logger.warning(
             "agent_contract_read_lock_refresh_failed",
             agent_version_id=version_id,
             exc_info=True,
         )
-        return False
+        return None
 
 
 def _start_contract_read_lease_refresher(
@@ -223,7 +222,11 @@ def _start_contract_read_lease_refresher(
 
     def _keep_alive() -> None:
         while not stop_event.wait(_CONTRACT_READ_LOCK_REFRESH_SECONDS):
-            if not _refresh_contract_read_lease(version_id, owner_token):
+            if _refresh_contract_read_lease(version_id, owner_token) is False:
+                logger.warning(
+                    "agent_contract_read_lock_lost",
+                    agent_version_id=version_id,
+                )
                 return
 
     thread = threading.Thread(
@@ -285,20 +288,23 @@ def _acquire_contract_read_lease(
     version_id: str,
     *,
     still_wanted: Callable[[], bool] | None = None,
-    owner_token: str | None = None,
-    reclaimable: bool = False,
 ) -> tuple[str | None, bool, bool]:
     """Serialize concurrent contract readings for the same agent version.
 
+    Each attempt generates a unique per-attempt token so a Temporal retry
+    cannot steal an active lease from an earlier attempt still running in its
+    sync thread; a dead leader frees its lease automatically when the 90s TTL
+    expires.
+
     Returns ``(owner_token, stopped, waited)``. ``owner_token`` is ``None``
-    when the cache backend is unavailable or the wait deadline elapsed
-    (fail-open). ``stopped`` is ``True`` when ``still_wanted`` turned ``False``
-    while waiting for an in-flight reading to finish.
+    when the cache backend is unavailable or the bounded wait deadline elapsed
+    (fail-open without a lease). ``stopped`` is ``True`` when ``still_wanted``
+    turned ``False`` while waiting for an in-flight reading to finish.
     """
     from django.core.cache import cache
 
     lock_key = _contract_read_lock_key(version_id)
-    token = owner_token or uuid.uuid4().hex
+    token = uuid.uuid4().hex
     deadline = time.monotonic() + _CONTRACT_READ_MAX_WAIT_SECONDS
     waited = False
 
@@ -311,13 +317,6 @@ def _acquire_contract_read_lease(
                     timeout=_CONTRACT_READ_LOCK_TTL_SECONDS,
                 )
             )
-            if (
-                not acquired
-                and reclaimable
-                and cache.get(lock_key) == token
-                and _refresh_contract_read_lease(version_id, token)
-            ):
-                return token, False, waited
         except Exception:  # noqa: BLE001 - cache outage must not block agent readings
             logger.warning(
                 "agent_contract_read_lock_unavailable",
@@ -337,6 +336,9 @@ def _acquire_contract_read_lease(
             return None, True, waited
         remaining = deadline - time.monotonic()
         if remaining <= 0:
+            # Bounded wait elapsed: fail open without a lease so the follower
+            # can still check the shared outcome / run with its remaining
+            # activity timeout budget instead of stalling until cancellation.
             return None, False, waited
         _heartbeat_waiting_contract_read()
         time.sleep(min(_CONTRACT_READ_WAIT_POLL_SECONDS, remaining))
@@ -437,14 +439,11 @@ def _read_contract(
 
     info = try_activity_info()
     started = time.monotonic()
-    requested_token, reclaimable = _contract_read_owner_token(info)
     owner_token, stopped, waited = _acquire_contract_read_lease(
         version_id,
         still_wanted=wait_still_wanted
         if wait_still_wanted is not None
         else still_wanted,
-        owner_token=requested_token,
-        reclaimable=reclaimable,
     )
     if stopped:
         logger.info("design_reading_stopped", agent_version_id=version_id, **context)

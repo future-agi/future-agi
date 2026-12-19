@@ -677,16 +677,21 @@ def test_release_lease_does_not_delete_new_owners_lock_fallback_and_redis_lua() 
     assert value == b"enc:tok-123"
 
 
-def test_lease_refresh_lua_pexpire_and_stable_workflow_id_reclaim() -> None:
-    # 1. Redis backend: refresh uses token-guarded Lua PEXPIRE with short lease ms.
+def test_lease_refresh_lua_pexpire_retries_transient_errors_and_stops_on_loss() -> None:
+    # 1. Redis backend: refresh uses token-guarded Lua PEXPIRE with 90s ms TTL
+    #    and distinguishes token loss (False) from transient error (None).
     eval_calls: list[tuple[Any, ...]] = []
+    redis_responses: list[Any] = [1, RuntimeError("redis blip"), 1, 0]
 
     class _FakeRedis:
         def eval(
             self, script: str, numkeys: int, key: str, value: Any, ttl_ms: int
         ) -> int:
             eval_calls.append((script, numkeys, key, value, ttl_ms))
-            return 1
+            nxt = redis_responses.pop(0)
+            if isinstance(nxt, BaseException):
+                raise nxt
+            return int(nxt)
 
     class _FakeRedisCacheClient:
         def get_client(self, *, write: bool = False) -> _FakeRedis:
@@ -703,50 +708,78 @@ def test_lease_refresh_lua_pexpire_and_stable_workflow_id_reclaim() -> None:
             return f":1:{key}"
 
     with patch.object(_cache_module(), "cache", _FakeDjangoRedisCache()):
-        assert _TASKS._refresh_contract_read_lease("ver-pexpire", "wf:job-1") is True
+        # Initial direct check verifies Lua script, key, encoded token, and 90s ms TTL.
+        assert _TASKS._refresh_contract_read_lease("ver-pexpire", "tok-1") is True
+        # Refresher thread: 1st tick raises transient error (keeps looping!),
+        # 2nd tick succeeds (returns 1), 3rd tick sees Lua 0 (token lost -> exits).
+        with patch.object(
+            _TASKS, "_CONTRACT_READ_LOCK_REFRESH_SECONDS", 0.01, create=True
+        ):
+            stop_event, thread = _TASKS._start_contract_read_lease_refresher(
+                "ver-pexpire", "tok-1"
+            )
+            assert thread is not None
+            thread.join(timeout=2.0)
+            assert not thread.is_alive(), "refresher must stop when Lua returns 0"
+            stop_event.set()
 
-    assert len(eval_calls) == 1
+    assert len(eval_calls) == 4
     script, numkeys, key, value, ttl_ms = eval_calls[0]
     assert script == _TASKS._REFRESH_LOCK_LUA
     assert numkeys == 1
     assert key == f":1:{_TASKS._contract_read_lock_key('ver-pexpire')}"
-    assert value == b"enc:wf:job-1"
+    assert value == b"enc:tok-1"
     assert ttl_ms == _TASKS._CONTRACT_READ_LOCK_TTL_SECONDS * 1000 == 90_000
 
-    # 2. Fallback cache: stale owner cannot refresh, active owner refreshes in background,
-    #    and Temporal retry with same workflow_id reclaims its own lease immediately.
+    # 2. Active lease refreshes on a fresh lock and a retry with the same
+    #    workflow_id cannot steal an active attempt's lease.
     fake_cache = _InMemoryCache()
     sandbox_mod = _sandbox_module()
-    lock_key = _TASKS._contract_read_lock_key("ver-reclaim")
-    fake_cache.add(lock_key, "wf:retry-wf-1", timeout=90)
-
-    with patch.object(_cache_module(), "cache", fake_cache):
-        assert (
-            _TASKS._refresh_contract_read_lease("ver-reclaim", "wrong-owner") is False
-        )
-
-    refreshed_during_read = threading.Event()
+    lock_key = _TASKS._contract_read_lock_key("ver-fresh-refresh")
+    read_started = threading.Event()
+    allow_finish = threading.Event()
 
     def slow_read(_version_id: str, **_kw: Any):
-        refreshed_during_read.wait(timeout=0.06)
-        return sandbox_mod.ReadOutcome("stored", commit_sha="reclaim123")
+        read_started.set()
+        assert allow_finish.wait(timeout=5.0)
+        return sandbox_mod.ReadOutcome("stored", commit_sha="fresh123")
 
     fake_info = types.SimpleNamespace(
-        workflow_id="retry-wf-1", workflow_run_id="run-2", attempt=2
+        workflow_id="same-wf-1", workflow_run_id="run-1", attempt=1
     )
     ctx_mod = importlib.import_module("tfc.logging.temporal.context")
+    leader_outcomes: list[Any] = []
 
     with (
         patch.object(_cache_module(), "cache", fake_cache),
         patch.object(ctx_mod, "try_activity_info", lambda: fake_info),
         patch.object(_TASKS, "_CONTRACT_READ_LOCK_REFRESH_SECONDS", 0.01, create=True),
+        patch.object(_TASKS, "_CONTRACT_READ_MAX_WAIT_SECONDS", 0.03, create=True),
+        patch.object(_TASKS, "_CONTRACT_READ_WAIT_POLL_SECONDS", 0.01, create=True),
         patch.object(sandbox_mod, "read_version_contract", slow_read),
     ):
-        outcome = _TASKS._read_contract("ver-reclaim")
+        t_leader = threading.Thread(
+            target=lambda: leader_outcomes.append(
+                _TASKS._read_contract("ver-fresh-refresh")
+            )
+        )
+        t_leader.start()
+        assert read_started.wait(timeout=5.0)
+        # Same workflow_id retry must NOT steal the active attempt's lease.
+        retry_token, retry_stopped, retry_waited = _TASKS._acquire_contract_read_lease(
+            "ver-fresh-refresh"
+        )
+        assert retry_token is None
+        assert retry_stopped is False
+        assert retry_waited is True
+        allow_finish.set()
+        t_leader.join(timeout=5.0)
 
-    assert outcome.status == "stored"
-    assert outcome.commit_sha == "reclaim123"
-    assert any(k == lock_key and t == 90 for k, t in fake_cache.touch_calls)
+    assert len(leader_outcomes) == 1
+    assert leader_outcomes[0].status == "stored"
+    assert leader_outcomes[0].commit_sha == "fresh123"
+    assert len(fake_cache.touch_calls) >= 1
+    assert all(k == lock_key and t == 90 for k, t in fake_cache.touch_calls)
     assert fake_cache.get(lock_key) is None
 
 
