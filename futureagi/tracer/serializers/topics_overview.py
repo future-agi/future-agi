@@ -241,6 +241,10 @@ class TopicRowSerializer(serializers.Serializer):
     # The measure a day over the sparkline's 14 days (null on a day with no
     # reading).
     measure_daily = TopicSparkPointSerializer(many=True, required=False)
+    # The release the topic is clearly worse on over those 14 days, by the
+    # release attribution rule, which its Over time card draws; only a read
+    # that draws the measure a day has it.
+    release = TopicMarkerSerializer(allow_null=True, required=False)
 
 
 # ── E07 ─────────────────────────────────────────────────────────────────────

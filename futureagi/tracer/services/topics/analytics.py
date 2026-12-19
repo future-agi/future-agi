@@ -1677,6 +1677,8 @@ def _overview_body(
                 },
                 lambda: measures.value(agg_measure, prior_facts),
             )
+    if daily_measure:
+        _row_releases(project, lens, rows, end=window[1], measure_id=measure_id)
     filters_note = None
     if filters:
         try:
@@ -1731,6 +1733,50 @@ def _overview_body(
         "updated_at": _iso(last_sorted_at),
     }
     return result, [row["id"] for row in rows]
+
+
+def _row_releases(project, lens: str, rows: list[dict], *, end, measure_id) -> None:
+    """Each row's ``release``: the first release the topic is clearly worse
+    on (``release_attribution``, the rule every chart that names a release
+    uses) over the DAILY_DAYS its daily chart draws, as ``{id, name, at}``,
+    or None. The Over time view's cards draw only that release. The rule is
+    read for the rows that moved the wrong way most first, as many as
+    ``attribute_many`` reads; a read that fails names no release."""
+    for row in rows:
+        row["release"] = None
+    if not rows:
+        return
+    try:
+        from tracer.services.topics.release_attribution import (
+            attribute_many,
+            first_attributed,
+        )
+    except ImportError:
+        return
+    sign = 1 if measures.higher_is_better(measure_id) else -1
+
+    def worse_first(row: dict) -> tuple[int, float]:
+        delta = (row.get("measure") or {}).get("delta")
+        if not isinstance(delta, int | float):
+            return (1, 0.0)
+        return (0, sign * float(delta))
+
+    ordered = [row["id"] for row in sorted(rows, key=worse_first)]
+    try:
+        found = attribute_many(
+            project,
+            lens,
+            ordered,
+            window=(end - timedelta(days=DAILY_DAYS), end),
+            measure_id=measure_id,
+        )
+    except Exception:  # noqa: BLE001 - the cards then draw no release
+        logger.warning("topics_overview_release_unread", exc_info=True)
+        return
+    for row in rows:
+        release = first_attributed(found.get(row["id"]))
+        if release is not None:
+            row["release"] = {**release, "at": _iso(release["at"])}
 
 
 # ── Daily ───────────────────────────────────────────────────────────────────

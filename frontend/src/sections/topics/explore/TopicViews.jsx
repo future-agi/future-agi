@@ -835,7 +835,6 @@ export function Results({ lens, releases, crossScope = null, ...props }) {
         <LiveTimeGrid
           topics={topics.slice(0, limit)}
           measure={model.measure}
-          releases={releases}
           topicPath={props.topicPath}
           comparison={model.compare?.label}
           units={model.unit_label?.many}

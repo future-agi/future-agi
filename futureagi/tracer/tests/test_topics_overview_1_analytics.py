@@ -243,6 +243,55 @@ def test_rows_carry_the_description_and_when_first_seen(observe_project):
     assert read and read[-1] == pytest.approx(0.5)
 
 
+def test_over_time_rows_name_only_the_release_each_topic_is_worse_on(
+    observe_project, monkeypatch
+):
+    from tracer.services.topics import release_attribution
+
+    shipped = NOW - timedelta(days=8)
+    asked = {}
+
+    def attribute_many(project, lens, topic_ids, *, window, measure_id):
+        asked.update(ids=list(topic_ids), window=window, measure=measure_id)
+        release = {"id": "m1", "name": "Prompt v2.4", "at": shipped}
+        return {
+            "refunds": [{**release, "attributed": True, "rule": "rate_gap"}],
+            "track": [{**release, "attributed": False, "rule": None}],
+        }
+
+    monkeypatch.setattr(release_attribution, "attribute_many", attribute_many)
+    rows = [
+        {"id": "track", "measure": {"delta": 0.01}},
+        {"id": "new", "measure": {"delta": None}},
+        {"id": "refunds", "measure": {"delta": -0.31}},
+    ]
+    analytics._row_releases(
+        observe_project, "want", rows, end=NOW, measure_id="resolution_rate"
+    )
+    # The rule is read worst-moving first, over the 14 days the cards draw.
+    assert asked["ids"] == ["refunds", "track", "new"]
+    assert asked["window"] == (NOW - timedelta(days=14), NOW)
+    assert asked["measure"] == "resolution_rate"
+    by_id = {row["id"]: row["release"] for row in rows}
+    assert by_id["refunds"] == {
+        "id": "m1",
+        "name": "Prompt v2.4",
+        "at": shipped.isoformat(),
+    }
+    # A steady topic, and one the rule was not read for, name none.
+    assert by_id["track"] is None and by_id["new"] is None
+
+    def broken(*_args, **_kwargs):
+        raise RuntimeError("read failed")
+
+    monkeypatch.setattr(release_attribution, "attribute_many", broken)
+    rows = [{"id": "refunds", "measure": {"delta": -0.31}}]
+    analytics._row_releases(
+        observe_project, "want", rows, end=NOW, measure_id="resolution_rate"
+    )
+    assert rows[0]["release"] is None
+
+
 def test_rows_carry_outcomes_share_and_the_measure_change(observe_project):
     live(observe_project)
     refunds = topic(observe_project, "Refunds")
