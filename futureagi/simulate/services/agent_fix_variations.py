@@ -11,7 +11,7 @@ import json
 import re
 import uuid
 from collections.abc import Callable, Mapping
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from functools import partial
 from pathlib import PurePosixPath
 from typing import Any
@@ -405,9 +405,6 @@ def _ask_builder(fix_run: AgentFixRun) -> None:
     )
     if not created:
         return
-    workspace_token = _workspace_token(fix_run.environment, conversation)
-    if workspace_token is not None:
-        _record_workspace_token(fix_run, workspace_token)
     try:
         schedule_conversation_runtime(str(conversation.id), base_url)
     except Exception:  # noqa: BLE001 - the queued message waits for chat recovery
@@ -604,6 +601,8 @@ def land(
     conversation: HostedHarnessConversation,
     archive: bytes,
     command: HostedHarnessConversationMessage,
+    *,
+    workspace_token: str | None = None,
 ) -> None:
     """Make the builder's save of a fix's variations the fix's private suite version: the
     source run's suite and the variations of its failing cases, under keys of the fix's
@@ -631,9 +630,12 @@ def land(
         and fix_run.suite_version_id is None
     )
     if fix_run is not None and writing:
-        expected_token = _expected_workspace_token(fix_run)
-        _outdate_workspace(environment, conversation, expected_token=expected_token)
-        _mark_workspace_outdated(fix_run)
+        expected_token = _expected_workspace_token(fix_run) or workspace_token
+        rotated, new_token = _outdate_workspace(
+            environment, conversation, expected_token=expected_token
+        )
+        if rotated:
+            _mark_workspace_outdated(fix_run, new_token=new_token)
     if not HostedHarnessConversationEvent.no_workspace_objects.filter(
         conversation=conversation,
         kind="turn_completed",
@@ -926,14 +928,29 @@ def _record_workspace_token(fix_run: AgentFixRun, token: str) -> None:
         )
 
 
+_MAX_PENDING_OUTDATE_ATTEMPTS = 10
+_MAX_PENDING_OUTDATE_AGE = timedelta(hours=24)
+
+
 def _record_pending_workspace_outdate(
     fix_run: AgentFixRun, pending_entry: dict[str, Any]
 ) -> None:
-    try:
-        _update_engine_notes(
-            fix_run,
-            lambda notes: {**notes, "pending_workspace_outdate": pending_entry},
+    def _store(notes: dict[str, Any]) -> dict[str, Any]:
+        existing = notes.get("pending_workspace_outdate")
+        recorded_at = (
+            existing.get("recorded_at")
+            if isinstance(existing, Mapping) and existing.get("recorded_at")
+            else timezone.now().isoformat()
         )
+        entry = {
+            "attempts": 0,
+            **pending_entry,
+            "recorded_at": recorded_at,
+        }
+        return {**notes, "pending_workspace_outdate": entry}
+
+    try:
+        _update_engine_notes(fix_run, _store)
     except Exception:  # noqa: BLE001 - fail open on close
         logger.exception(
             "agent_fix_variations_pending_outdate_not_recorded",
@@ -941,9 +958,28 @@ def _record_pending_workspace_outdate(
         )
 
 
-def _mark_workspace_outdated(fix_run: AgentFixRun) -> None:
+def _clear_pending_workspace_outdate(fix_run: AgentFixRun) -> None:
+    def _clear(notes: dict[str, Any]) -> dict[str, Any]:
+        updated = dict(notes)
+        updated.pop("pending_workspace_outdate", None)
+        return updated
+
+    try:
+        _update_engine_notes(fix_run, _clear)
+    except Exception:  # noqa: BLE001 - best-effort marker cleanup
+        logger.exception(
+            "agent_fix_variations_pending_outdate_not_cleared",
+            fix_run=str(fix_run.id),
+        )
+
+
+def _mark_workspace_outdated(
+    fix_run: AgentFixRun, *, new_token: str | None = None
+) -> None:
     def _clear(notes: dict[str, Any]) -> dict[str, Any]:
         updated = {**notes, "variations_workspace_outdated": True}
+        if new_token:
+            updated["variations_workspace_token"] = new_token
         updated.pop("pending_workspace_outdate", None)
         return updated
 
@@ -962,7 +998,7 @@ def _outdate_workspace(
     *,
     expected_token: str | None = None,
     retire: bool = True,
-) -> bool:
+) -> tuple[bool, str | None]:
     """The chat's sandbox holds the variations. A new token for its composed workspace
     makes any later save from that sandbox an outdated one, refused as ``draft_changed``,
     so they never reach the environment's drafts; once idle, the sandbox is retired.
@@ -970,6 +1006,7 @@ def _outdate_workspace(
     When ``expected_token`` is supplied, only rotates and retires if the workspace's
     current draft-basis token still matches it under the row lock, leaving any newer
     user-composed workspace untouched."""
+    new_token: str | None = None
     with transaction.atomic():
         locked = HostedHarnessJob.no_workspace_objects.select_for_update().get(
             id=environment.id
@@ -981,20 +1018,21 @@ def _outdate_workspace(
         basis = entry.get("draft_basis")
         if isinstance(basis, dict):
             if expected_token is not None and basis.get("token") != expected_token:
-                return False
-            entry["draft_basis"] = {**basis, "token": uuid.uuid4().hex}
+                return False, None
+            new_token = uuid.uuid4().hex
+            entry["draft_basis"] = {**basis, "token": new_token}
             checkpoints[str(conversation.id)] = entry
             metadata["conversation_checkpoints"] = checkpoints
             payload["metadata"] = metadata
             locked.payload = payload
             locked.save(update_fields=["payload", "updated_at"])
         elif expected_token is not None:
-            return False
+            return False, None
         if retire:
             transaction.on_commit(
                 lambda: drafts.retire_chat_runtime(locked, conversation)
             )
-    return True
+    return True, new_token
 
 
 def _settle(
@@ -1099,10 +1137,9 @@ def stop_writing(fix_run: AgentFixRun) -> None:
     if fix_run.suite_version_id is not None:
         return
     notes = fix_run.engine_notes if isinstance(fix_run.engine_notes, Mapping) else {}
-    if notes.get("variations_workspace_outdated") and not notes.get(
-        "pending_workspace_outdate"
-    ):
-        return
+    already_outdated = bool(
+        notes.get("variations_workspace_outdated")
+    ) and not notes.get("pending_workspace_outdate")
     command = (
         HostedHarnessConversationMessage.no_workspace_objects.select_related(
             "conversation"
@@ -1135,38 +1172,61 @@ def stop_writing(fix_run: AgentFixRun) -> None:
             state=HostedHarnessConversationMessage.State.FAILED,
             updated_at=timezone.now(),
         )
-        expected_token = _expected_workspace_token(fix_run)
-        try:
-            _outdate_workspace(
-                fix_run.environment,
-                command.conversation,
-                expected_token=expected_token,
-                retire=not running,
-            )
-        except Exception:
-            _record_pending_workspace_outdate(
-                fix_run,
-                {
-                    "conversation_id": str(command.conversation_id),
-                    "expected_token": expected_token,
-                    "retire": not running,
-                },
-            )
-            raise
-        _mark_workspace_outdated(fix_run)
+        if not already_outdated:
+            expected_token = _expected_workspace_token(fix_run)
+            try:
+                rotated, new_token = _outdate_workspace(
+                    fix_run.environment,
+                    command.conversation,
+                    expected_token=expected_token,
+                    retire=not running,
+                )
+            except Exception:
+                _record_pending_workspace_outdate(
+                    fix_run,
+                    {
+                        "conversation_id": str(command.conversation_id),
+                        "expected_token": expected_token,
+                        "retire": not running,
+                    },
+                )
+                raise
+            if rotated:
+                _mark_workspace_outdated(fix_run, new_token=new_token)
         if running:
             transaction.on_commit(partial(_hand_back, str(fix_run.environment_id)))
     except Exception:
         logger.exception("agent_fix_variations_turn_kept", fix_run=str(fix_run.id))
 
 
+def _pending_outdate_expired(pending: Mapping[str, Any]) -> bool:
+    attempts = int(pending.get("attempts") or 0)
+    if attempts >= _MAX_PENDING_OUTDATE_ATTEMPTS:
+        return True
+    recorded_raw = pending.get("recorded_at")
+    if isinstance(recorded_raw, str) and recorded_raw:
+        try:
+            recorded_at = datetime.fromisoformat(recorded_raw)
+            if timezone.is_naive(recorded_at):
+                recorded_at = timezone.make_aware(recorded_at, UTC)
+            if timezone.now() - recorded_at >= _MAX_PENDING_OUTDATE_AGE:
+                return True
+        except ValueError:
+            return False
+    return False
+
+
 def sweep_pending_workspace_outdates(limit: int = 100) -> int:
     """Retry workspace outdates that failed during fix-run close."""
     retried = 0
-    rows = AgentFixRun.no_workspace_objects.filter(
-        deleted=False,
-        engine_notes__has_key="pending_workspace_outdate",
-    ).select_related("environment")[:limit]
+    rows = (
+        AgentFixRun.no_workspace_objects.filter(
+            deleted=False,
+            engine_notes__has_key="pending_workspace_outdate",
+        )
+        .order_by("updated_at")
+        .select_related("environment")[:limit]
+    )
     for fix_run in rows:
         notes = (
             fix_run.engine_notes if isinstance(fix_run.engine_notes, Mapping) else {}
@@ -1174,32 +1234,55 @@ def sweep_pending_workspace_outdates(limit: int = 100) -> int:
         pending = notes.get("pending_workspace_outdate")
         if not isinstance(pending, Mapping):
             continue
+        if _pending_outdate_expired(pending):
+            logger.warning(
+                "agent_fix_variations_outdate_retry_abandoned",
+                fix_run=str(fix_run.id),
+                attempts=pending.get("attempts"),
+            )
+            _clear_pending_workspace_outdate(fix_run)
+            continue
         conversation_id = pending.get("conversation_id")
         if not conversation_id:
-            _mark_workspace_outdated(fix_run)
+            _clear_pending_workspace_outdate(fix_run)
             continue
         conversation = HostedHarnessConversation.no_workspace_objects.filter(
             id=conversation_id
         ).first()
         if conversation is None:
-            _mark_workspace_outdated(fix_run)
+            _clear_pending_workspace_outdate(fix_run)
             continue
         expected_token = pending.get("expected_token")
         retire = bool(pending.get("retire", True))
         try:
-            _outdate_workspace(
+            rotated, new_token = _outdate_workspace(
                 fix_run.environment,
                 conversation,
                 expected_token=str(expected_token) if expected_token else None,
                 retire=retire,
             )
-            _mark_workspace_outdated(fix_run)
+            if rotated:
+                _mark_workspace_outdated(fix_run, new_token=new_token)
+            else:
+                _clear_pending_workspace_outdate(fix_run)
             retried += 1
+        except HostedHarnessJob.DoesNotExist:
+            logger.warning(
+                "agent_fix_variations_outdate_environment_missing",
+                fix_run=str(fix_run.id),
+                conversation=str(conversation_id),
+            )
+            _clear_pending_workspace_outdate(fix_run)
         except Exception:  # noqa: BLE001 - retry on next sweep pass
+            next_attempts = int(pending.get("attempts") or 0) + 1
+            _record_pending_workspace_outdate(
+                fix_run, {**dict(pending), "attempts": next_attempts}
+            )
             logger.exception(
                 "agent_fix_variations_outdate_retry_failed",
                 fix_run=str(fix_run.id),
                 conversation=str(conversation_id),
+                attempts=next_attempts,
             )
     return retried
 

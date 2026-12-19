@@ -3430,7 +3430,13 @@ def promote_conversation_checkpoint(
     if command is not None and agent_fix_variations.is_fix_command(command):
         # A fix's variations land in the fix's own suite version, never in the
         # environment's drafts or defaults.
-        agent_fix_variations.land(environment, conversation, archive, command)
+        agent_fix_variations.land(
+            environment,
+            conversation,
+            archive,
+            command,
+            workspace_token=draft_basis_token(checkpoint) or None,
+        )
         return environment
     content_revision = authoring_content_digest(archive)
     checkpoint_basis = authoring_basis(checkpoint)
