@@ -121,6 +121,21 @@ describe("useAIFilter smart grounding contract", () => {
     ).toBe("Refine it");
   });
 
+  // What src/utils/axios rejects with: the body, with its status code.
+  it("reads a refusal from the app's axios error too", () => {
+    expect(
+      refusalOf({
+        status: false,
+        result: "AI value grounding needs a more specific value.",
+        code: "ai_filter_grounding_too_broad",
+        statusCode: 422,
+      }),
+    ).toBe("AI value grounding needs a more specific value.");
+    expect(
+      refusalOf({ result: "AI filter is unavailable.", statusCode: 503 }),
+    ).toBeNull();
+  });
+
   it("refuses smart mode without project scope before making a request", async () => {
     const { result } = renderHook(() => useAIFilter(schema));
 

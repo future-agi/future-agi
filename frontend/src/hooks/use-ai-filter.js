@@ -8,12 +8,14 @@ export const SMART_AI_FILTER_TIMEOUT_MS = ANALYTICS_REQUEST_TIMEOUT_MS;
 /**
  * The server's own sentence when it refused the request (a 4xx other than
  * the rate limit): what the person can change. Null for an outage, a
- * timeout or a rate limit, which read as "unavailable".
+ * timeout or a rate limit, which read as "unavailable". The app's axios
+ * instance rejects with the response body and its `statusCode`; a raw
+ * Axios error carries them under `response`.
  */
 export function refusalOf(err) {
-  const status = err?.response?.status;
+  const status = err?.response?.status ?? err?.statusCode;
   if (!(status >= 400 && status < 500) || status === 429) return null;
-  const result = err.response.data?.result;
+  const result = err?.response ? err.response.data?.result : err?.result;
   return typeof result === "string" && result.trim() ? result.trim() : null;
 }
 
@@ -240,7 +242,10 @@ export function useAIFilter(schema) {
         return requireArrayResult(data, "filters");
       } catch (err) {
         const message =
-          err?.response?.data?.result || err?.message || "AI filter failed";
+          err?.response?.data?.result ||
+          err?.result ||
+          err?.message ||
+          "AI filter failed";
         setError(
           typeof message === "string" ? message : JSON.stringify(message),
         );
