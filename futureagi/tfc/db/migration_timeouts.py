@@ -25,8 +25,8 @@ with that transaction, so nothing reaches the pool.
   value that is not a whole number of milliseconds fails the migration before
   it changes anything.
 
-Not covered: non-atomic migrations (``atomic = False``, such as ``CREATE INDEX
-CONCURRENTLY``) have no transaction to scope ``SET LOCAL`` to and keep the
+Not covered: non-atomic migrations (``atomic = False``, such as concurrent
+index builds) have no transaction to scope ``SET LOCAL`` to and keep the
 connection's settings, and databases other than PostgreSQL are left alone.
 """
 

@@ -63,7 +63,7 @@ def _entitlement(feature, plan, value, *, age_days, organization=None, deleted=F
 
 def _add_unique_defaults(constraint):
     # Fire the inserts' deferred foreign-key checks first: PostgreSQL refuses
-    # CREATE INDEX on a table with pending trigger events. (A real upgrade
+    # building an index on a table with pending trigger events. (A real upgrade
     # runs 0043 in its own transaction, after the dedupe's UPDATE, which
     # queues none.)
     with connection.cursor() as cursor:
