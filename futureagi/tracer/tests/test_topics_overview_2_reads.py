@@ -829,6 +829,8 @@ def test_a_topics_read_starts_the_scipy_import_beside_it(world, monkeypatch):
     monkeypatch.setattr(stats, "warm", lambda: started.append(True))
     overview(world)
     assert started == [True]
+    detail(world)
+    assert started == [True, True]
 
 
 def test_a_topic_page_is_read_from_its_copy(world):

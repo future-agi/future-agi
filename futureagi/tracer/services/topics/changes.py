@@ -518,6 +518,8 @@ def cards(
     ``analytics.topics_stamp``); the page reads both beside each other on
     one window. A drop's why link is looked up on every read, outside the
     copy."""
+    # The cards test their changes with scipy: imported beside these reads.
+    stats.warm()
     measure_id = measures.parse_id(measure_id)
     stamp = analytics.data_stamp(
         analytics._latest_read(project),

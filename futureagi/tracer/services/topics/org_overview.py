@@ -857,6 +857,9 @@ def _compute(projects, *, window, compare, filters) -> dict:
     }
     store = _store()
     mods = _modules()
+    if mods is not None and hasattr(mods.stats, "warm"):
+        # The rows test their changes with scipy: imported beside the reads.
+        mods.stats.warm()
     live_projects = [
         project
         for project in projects

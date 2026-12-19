@@ -275,6 +275,11 @@ def run(
     view's own failure: that answers ``state: "cannot_draw"``."""
     if view not in VIEWS:
         raise ValueError(f"Unknown Explore view: {view}")
+    # Who is hit hardest tests tables with scipy: its import starts beside
+    # this view's reads (once per process), not inside its first test.
+    from tracer.services.topics import stats
+
+    stats.warm()
     base = envelope(view, project, lens, measure_id)
     if source == SOURCE_REPORT:
         if view == "hurt":

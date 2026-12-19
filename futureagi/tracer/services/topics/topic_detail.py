@@ -2322,6 +2322,10 @@ def detail(
 ) -> dict:
     """E10's result for ``topic`` over ``window`` (narrowed to ``unit_ids``
     when the hub filters narrow), compared as ``compare``."""
+    # The page tests its changes with scipy: imported beside its reads.
+    stats = _optional("stats")
+    if stats is not None and hasattr(stats, "warm"):
+        stats.warm()
     ctx = _Context(
         project,
         topic,
