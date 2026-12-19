@@ -1,3 +1,4 @@
+import { useRef } from "react";
 import {
   keepPreviousData,
   useQuery,
@@ -37,19 +38,21 @@ export const RUNS_PAGE_SIZE = 10;
 // and pinned versions, not its calls. `ids` narrows the page query to those runs.
 export function listRunTestExecutions(
   runTestId,
-  { page, limit, summary, ids } = {},
+  { page, limit, summary, ids, signal } = {},
 ) {
   const hasParams = page != null || ids?.length;
+  const config = {
+    params: hasParams
+      ? {
+          ...(page != null ? { page, limit } : {}),
+          ...(summary ? { summary: true } : {}),
+          ...(ids?.length ? { ids: ids.join(",") } : {}),
+        }
+      : undefined,
+    ...(signal ? { signal } : {}),
+  };
   return axios
-    .get(endpoints.runTests.detailExecutions(runTestId), {
-      params: hasParams
-        ? {
-            ...(page != null ? { page, limit } : {}),
-            ...(summary ? { summary: true } : {}),
-            ...(ids?.length ? { ids: ids.join(",") } : {}),
-          }
-        : undefined,
-    })
+    .get(endpoints.runTests.detailExecutions(runTestId), config)
     .then((res) => res.data);
 }
 
@@ -210,49 +213,181 @@ export function mapExecutions(payload, offset = 0) {
 }
 
 export const RUN_INDEX_PAGE_SIZE = 500;
+export const RUN_INDEX_MAX_CONCURRENCY = 2;
+export const RUN_FILTER_INDEX_POLL_INTERVALS_MS = [5000, 10000, 15000, 30000];
+export const RUNS_LIST_POLL_INTERVALS_MS = [2000, 4000, 8000, 15000];
+
+function throwIfAborted(signal) {
+  if (!signal?.aborted) return;
+  const err = new Error("Aborted");
+  err.name = "AbortError";
+  throw err;
+}
+
+function nextBackoffInterval(trackerRef, query, intervals, signature) {
+  const updatedAt = query?.state?.dataUpdatedAt ?? 0;
+  const state = trackerRef.current;
+  if (state.signature !== signature) {
+    trackerRef.current = {
+      lastUpdatedAt: updatedAt,
+      signature,
+      unchangedPolls: 0,
+    };
+    return intervals[0];
+  }
+  if (updatedAt !== state.lastUpdatedAt) {
+    const unchangedPolls = Math.min(
+      state.unchangedPolls + 1,
+      intervals.length - 1,
+    );
+    trackerRef.current = {
+      lastUpdatedAt: updatedAt,
+      signature,
+      unchangedPolls,
+    };
+    return intervals[unchangedPolls];
+  }
+  return intervals[state.unchangedPolls];
+}
+
+function activeIndexSignature(data) {
+  const runs = data?.runs || [];
+  const active = runs
+    .filter((r) => ACTIVE_EXECUTION_STATUSES.has(r.executionStatus))
+    .map((r) => `${r.id}:${r.executionStatus}`)
+    .join(",");
+  return active ? `${data?.count ?? runs.length}|${active}` : null;
+}
+
+function activeRunsSignature(data) {
+  const runs = data?.runs || [];
+  const active = runs
+    .filter((r) => ACTIVE_EXECUTION_STATUSES.has(r.executionStatus))
+    .map(
+      (r) =>
+        `${r.executionId}:${r.executionStatus}:${r.passed}:${r.failed}:${r.errored}:${r.skipped}:${r.total}`,
+    )
+    .join(",");
+  return active ? `${data?.count ?? runs.length}|${active}` : null;
+}
 
 // Every run of the run-test as id, status, stop, reason and pins (summary rows),
 // mapped through executionToRun so filter facets read the table's own labels.
-export async function listRunFilterIndex(runTestId) {
+// When `previous` is provided and older pages contain only settled runs with no
+// deletions, only page 1 is refetched and merged atop the immutable tail.
+export async function listRunFilterIndex(
+  runTestId,
+  { signal, previous } = {},
+) {
+  throwIfAborted(signal);
   const first = await listRunTestExecutions(runTestId, {
     page: 1,
     limit: RUN_INDEX_PAGE_SIZE,
     summary: true,
+    signal,
   });
+  const firstRuns = (first?.results ?? []).map(executionToRun);
   const pages = first?.total_pages ?? 1;
-  const rest = await Promise.all(
-    Array.from({ length: Math.max(pages - 1, 0) }, (_, i) =>
-      listRunTestExecutions(runTestId, {
-        page: i + 2,
-        limit: RUN_INDEX_PAGE_SIZE,
-        summary: true,
-      }),
-    ),
+  const nextCount = first?.count ?? firstRuns.length;
+  if (pages <= 1) {
+    return { runs: firstRuns, count: nextCount };
+  }
+
+  const prevRuns = previous?.runs ?? [];
+  if (prevRuns.length > 0) {
+    const prevCount = previous?.count ?? prevRuns.length;
+    const firstIds = new Set(firstRuns.map((r) => r.id));
+    const olderRuns = prevRuns.filter((r) => !firstIds.has(r.id));
+    const hasActiveOlderRun = olderRuns.some((r) =>
+      ACTIVE_EXECUTION_STATUSES.has(r.executionStatus),
+    );
+    const hasOverlap = prevRuns.some((r) => firstIds.has(r.id));
+    if (nextCount >= prevCount && !hasActiveOlderRun && hasOverlap) {
+      return {
+        runs: [...firstRuns, ...olderRuns],
+        count: nextCount,
+      };
+    }
+  }
+
+  const remainingPages = Array.from(
+    { length: Math.max(pages - 1, 0) },
+    (_, i) => i + 2,
   );
-  const results = [first, ...rest].flatMap((p) => p?.results ?? []);
+  const rest = new Array(remainingPages.length);
+  let cursor = 0;
+  const workerCount = Math.min(
+    RUN_INDEX_MAX_CONCURRENCY,
+    remainingPages.length,
+  );
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (cursor < remainingPages.length) {
+        throwIfAborted(signal);
+        const slot = cursor;
+        cursor += 1;
+        const pageNumber = remainingPages[slot];
+        rest[slot] = await listRunTestExecutions(runTestId, {
+          page: pageNumber,
+          limit: RUN_INDEX_PAGE_SIZE,
+          summary: true,
+          signal,
+        });
+      }
+    }),
+  );
+  const restRuns = rest.flatMap((p) => (p?.results ?? []).map(executionToRun));
   return {
-    runs: results.map(executionToRun),
-    count: first?.count ?? results.length,
+    runs: [...firstRuns, ...restRuns],
+    count: nextCount,
   };
 }
 
 export function useRunFilterIndex(env, envState, { poll = true } = {}) {
   const [params] = useSearchParams();
+  const client = useQueryClient();
+  const backoffRef = useRef({
+    lastUpdatedAt: 0,
+    signature: null,
+    unchangedPolls: 0,
+  });
   const mockRuns = import.meta.env.DEV && params.get("mockRuns") === "1";
   const runTestId = env?.platform?.runTestId;
 
   const query = useQuery({
     queryKey: ["run-test-executions", runTestId, "filter-index"],
-    queryFn: () => listRunFilterIndex(runTestId),
+    queryFn: ({ queryKey, signal }) =>
+      listRunFilterIndex(runTestId, {
+        signal,
+        previous: client.getQueryData(queryKey),
+      }),
     enabled: !!runTestId && !mockRuns,
     placeholderData: keepPreviousData,
-    refetchInterval: (q) =>
-      poll &&
-      (q.state.data?.runs || []).some((r) =>
-        ACTIVE_EXECUTION_STATUSES.has(r.executionStatus),
-      )
-        ? 5000
-        : false,
+    refetchInterval: (q) => {
+      if (!poll) {
+        backoffRef.current = {
+          lastUpdatedAt: 0,
+          signature: null,
+          unchangedPolls: 0,
+        };
+        return false;
+      }
+      const signature = activeIndexSignature(q.state.data);
+      if (!signature) {
+        backoffRef.current = {
+          lastUpdatedAt: 0,
+          signature: null,
+          unchangedPolls: 0,
+        };
+        return false;
+      }
+      return nextBackoffInterval(
+        backoffRef,
+        q,
+        RUN_FILTER_INDEX_POLL_INTERVALS_MS,
+        signature,
+      );
+    },
   });
 
   if (mockRuns) {
@@ -297,6 +432,11 @@ export function useEnvironmentRuns(
 ) {
   const [params] = useSearchParams();
   const client = useQueryClient();
+  const backoffRef = useRef({
+    lastUpdatedAt: 0,
+    signature: null,
+    unchangedPolls: 0,
+  });
   // Dev-only QA switch — never let it populate fixture runs in a prod build.
   const mockRuns = import.meta.env.DEV && params.get("mockRuns") === "1";
   const runTestId = env?.platform?.runTestId;
@@ -307,12 +447,12 @@ export function useEnvironmentRuns(
 
   const query = useQuery({
     queryKey: ["run-test-executions", runTestId, page, pageSize, pageIdsKey],
-    queryFn: async ({ queryKey }) => {
+    queryFn: async ({ queryKey, signal }) => {
       const payload = await listRunTestExecutions(
         runTestId,
         pageIds
-          ? { page: 1, limit: pageSize, ids: pageIds }
-          : { page: page + 1, limit: pageSize },
+          ? { page: 1, limit: pageSize, ids: pageIds, signal }
+          : { page: page + 1, limit: pageSize, signal },
       );
       const runs = mapExecutions(payload, pageIds ? 0 : page * pageSize);
       const liveIds = new Set(
@@ -346,12 +486,23 @@ export function useEnvironmentRuns(
     },
     enabled: !!runTestId && !mockRuns && (!pageIds || pageIds.length > 0),
     placeholderData: keepPreviousData,
-    refetchInterval: (q) =>
-      (q.state.data?.runs || []).some((run) =>
-        ACTIVE_EXECUTION_STATUSES.has(run.executionStatus),
-      )
-        ? 2000
-        : false,
+    refetchInterval: (q) => {
+      const signature = activeRunsSignature(q.state.data);
+      if (!signature) {
+        backoffRef.current = {
+          lastUpdatedAt: 0,
+          signature: null,
+          unchangedPolls: 0,
+        };
+        return false;
+      }
+      return nextBackoffInterval(
+        backoffRef,
+        q,
+        RUNS_LIST_POLL_INTERVALS_MS,
+        signature,
+      );
+    },
   });
 
   const pageOf = (list) => list.slice(page * pageSize, (page + 1) * pageSize);
