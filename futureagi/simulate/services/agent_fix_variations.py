@@ -630,7 +630,7 @@ def land(
         and fix_run.state == AgentFixRun.State.RUNNING
         and fix_run.suite_version_id is None
     )
-    if writing:
+    if fix_run is not None and writing:
         expected_token = _expected_workspace_token(fix_run)
         _outdate_workspace(environment, conversation, expected_token=expected_token)
         _mark_workspace_outdated(fix_run)
