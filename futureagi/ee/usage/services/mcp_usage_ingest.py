@@ -86,15 +86,28 @@ def _record_properties(
     return props
 
 
+def _effective_upstream_usd(rec: MCPCallUsageRecord, *, is_managed: bool) -> Decimal:
+    """Return upstream pass-through USD for V2 usage ingestion.
+
+    Managed connector calls already settle upstream vendor cost on the
+    ``tool_call`` path via ``tool_credit_settlement`` (scoped credits and
+    managed-credit wallet). Suppress pass-through here so managed calls are
+    charged only the execution-fee meter and never double-charged on the
+    invoiced ``paid_tool_upstream_usd`` meter.
+    """
+    return Decimal("0") if is_managed else rec.upstream_usd
+
+
 def _to_cloud_v2_event(rec: MCPCallUsageRecord) -> dict[str, object]:
     is_managed = rec.connector_class in _MANAGED_CONNECTOR_CLASSES
+    upstream_usd = _effective_upstream_usd(rec, is_managed=is_managed)
     return {
         "org_id": str(rec.organization_id),
         "idempotency_key": rec.idempotency_key,
         "kind": "mcp_call",
         "connector_class": rec.connector_class,
         "calls": rec.calls,
-        "upstream_usd": str(rec.upstream_usd),
+        "upstream_usd": str(upstream_usd),
         "timestamp": rec.occurred_at,
         "properties": _record_properties(rec, is_managed=is_managed),
     }
@@ -145,7 +158,8 @@ def _ingest_local_ee(records: Sequence[MCPCallUsageRecord]) -> int:
                     accepted += 1
                     deltas[(rec.organization_id, exec_dim, period)] += call_amount
 
-            if rec.upstream_usd > Decimal("0"):
+            upstream_usd = _effective_upstream_usd(rec, is_managed=is_managed)
+            if upstream_usd > Decimal("0"):
                 upstream_event_id = _deterministic_v2_event_id(
                     org_id_str, rec.idempotency_key, "paid_tool_upstream"
                 )
@@ -155,8 +169,8 @@ def _ingest_local_ee(records: Sequence[MCPCallUsageRecord]) -> int:
                         "organization_id": rec.organization_id,
                         "event_type": _UPSTREAM_PASSTHROUGH_DIMENSION,
                         "dimension": _UPSTREAM_PASSTHROUGH_DIMENSION,
-                        "amount_raw": rec.upstream_usd,
-                        "amount_display": rec.upstream_usd,
+                        "amount_raw": upstream_usd,
+                        "amount_display": upstream_usd,
                         "period": period,
                         "timestamp": rec.occurred_at,
                         "properties": props,
@@ -167,7 +181,7 @@ def _ingest_local_ee(records: Sequence[MCPCallUsageRecord]) -> int:
                     accepted += 1
                     deltas[
                         (rec.organization_id, _UPSTREAM_PASSTHROUGH_DIMENSION, period)
-                    ] += rec.upstream_usd
+                    ] += upstream_usd
 
         for (org_id, dimension, period), delta in sorted(
             deltas.items(), key=lambda item: (str(item[0][0]), item[0][1], item[0][2])
