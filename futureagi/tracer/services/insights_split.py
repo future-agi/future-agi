@@ -14,6 +14,8 @@ pick's own uniform order.
 
 from __future__ import annotations
 
+import uuid
+
 from tracer.services.clickhouse.v2.query_builders import insights_split
 
 PROMPT = "prompt"
@@ -41,7 +43,11 @@ def candidate(project, split: dict) -> dict | None:
     from tracer.services.why import behaviour
 
     if split["lane"] == PROMPT:
-        return behaviour.prompt_candidate(project, split["value"])
+        try:
+            version_id = uuid.UUID(str(split["value"]))
+        except ValueError:
+            return None
+        return behaviour.prompt_candidate(project, version_id)
     return behaviour.model_candidate(split["value"])
 
 

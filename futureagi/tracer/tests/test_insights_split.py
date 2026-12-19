@@ -304,3 +304,11 @@ def test_a_version_the_project_cannot_see_is_refused(
     response = auth_client.post(RUNS, body, format="json")
     assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
     assert "isn't one this project can see" in response.json()["message"]
+    # A value that is no version id at all reads the same.
+    body["scope"]["compare"] = {
+        **COMPARE,
+        "split": {"lane": "prompt", "value": "v2.4"},
+    }
+    response = auth_client.post(RUNS, body, format="json")
+    assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+    assert "isn't one this project can see" in response.json()["message"]
