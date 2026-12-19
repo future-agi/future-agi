@@ -221,6 +221,9 @@ EVALS = {
 }
 # A score's spread around its mean, in points of 100.
 SCORE_SPREAD = 0.12
+# With every unit written, the share of this week's units the evals' results
+# are written on (an eval task that samples).
+EVAL_LOGGED_SHARE = 0.25
 # How long before the data the versions that predate it were made.
 OLD_VERSION_AGE = timedelta(days=40)
 
@@ -248,6 +251,12 @@ def draw(project_key: str, index: int, salt: str) -> float:
     key = f"{SCENARIO_MARK}:{project_key}:{salt}:{index}"
     digest = hashlib.sha256(key.encode()).digest()
     return int.from_bytes(digest[:8], "big") / 2**64
+
+
+def eval_logged(project_key: str, index) -> bool:
+    """Whether a unit is among the ``EVAL_LOGGED_SHARE`` whose eval results
+    are written when every unit is."""
+    return draw(project_key, int(index), "eval-logged") < EVAL_LOGGED_SHARE
 
 
 def changed_at(spec: EvalSpec, timeline) -> datetime | None:
@@ -423,8 +432,13 @@ def eval_results(plan) -> list[tuple[EvalLogger, dict]]:
     if not specs:
         return []
     sessions = spans.SPANNED.get(spec.key) == spans.SESSIONS
+    units = plan.units
+    if getattr(plan, "every", False):
+        # Every unit is written: the evals ran on a share of this week's,
+        # as a sampled eval task does.
+        units = [unit for unit in units if eval_logged(spec.key, unit.entry["index"])]
     rows: list[tuple[EvalLogger, dict]] = []
-    for unit in plan.units:
+    for unit in units:
         entry = unit.entry
         evals = entry.get("evals") or {}
         if sessions:
@@ -469,6 +483,12 @@ def seed_module():
     return seed_insights_demo
 
 
+def spans_module():
+    from tracer.management.commands import _insights_demo_spans
+
+    return _insights_demo_spans
+
+
 def _reason(spec: EvalSpec, result: dict) -> str:
     if spec.output == SCORE:
         return f"{spec.name} scored {result['score']:g} of 100."
@@ -484,14 +504,14 @@ def write_eval_results(plans) -> list[str]:
         if not found:
             continue
         EvalLogger.objects.bulk_create([row for row, _ in found], batch_size=1000)
-        by_time: dict[datetime, list] = {}
-        for row, entry in found:
-            by_time.setdefault(entry["last_seen"], []).append(row.pk)
-        for at, pks in by_time.items():
-            EvalLogger._base_manager.filter(pk__in=pks).update(
-                created_at=at, updated_at=at
-            )
-        noun = "sessions" if plan.sessions else "traces"
+        seed_module().stamp_rows(
+            EvalLogger, {row.pk: entry["last_seen"] for row, entry in found}
+        )
+        noun = (
+            "sessions"
+            if spans_module().SPANNED.get(plan.spec.key) == spans_module().SESSIONS
+            else "traces"
+        )
         lines.append(
             f"{plan.spec.name}: {len(found):,} eval results on its spanned {noun}."
         )

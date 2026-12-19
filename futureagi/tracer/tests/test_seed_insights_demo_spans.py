@@ -23,6 +23,7 @@ from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.utils import timezone
 
+from tracer.management.commands import _insights_demo_attrs as typed_attrs
 from tracer.management.commands import _insights_demo_spans as demo_spans
 from tracer.management.commands import seed_insights_demo as seed
 from tracer.models.eval_task import EvalTask
@@ -482,6 +483,199 @@ def test_span_ids_are_the_same_for_the_same_unit():
     ]
 
 
+def test_a_session_cut_short_at_the_end_is_never_shorter_than_its_turns():
+    # A session that began a moment before --end: every turn is cut short
+    # there, and each span says the time it had.
+    plan, unit, _ = _release_unit()
+    entry = {
+        **unit.entry,
+        "time": END - timedelta(seconds=2),
+        "last_seen": END,
+    }
+    late = demo_spans.SpanUnit(entry, plan.project, seed.SUPPORT)
+    cut = demo_spans.Plan(plan.project, seed.SUPPORT, [late])
+    demo_spans.build(cut, late, {}, END)
+    roots = [span for span in cut.spans if not span["parent_span_id"]]
+    first = min(span["start_time"] for span in cut.spans)
+    last = max(span["end_time"] for span in cut.spans)
+    session_ms = (last - first).total_seconds() * 1000
+    for span in cut.spans:
+        took = (span["end_time"] - span["start_time"]).total_seconds() * 1000
+        assert span["latency_ms"] <= round(took) + 1
+        assert span["end_time"] <= END
+    for root in roots:
+        assert root["latency_ms"] <= session_ms + 1
+
+
+# ── Every unit ──────────────────────────────────────────────────────────────
+INSERT_INTO = re.compile(r"^INSERT INTO (\w+) ")
+
+
+class EveryClickHouse(FakeClickHouse):
+    """The fake, answering what writing every unit asks of it too: how many
+    spans of a project are live, and its burials (INSERT ... SELECT), done
+    as ClickHouse would do them."""
+
+    def __init__(self):
+        super().__init__()
+        self.commands: list[tuple[str, dict]] = []
+
+    def query(self, sql, parameters=None):
+        if sql.startswith("SELECT count() FROM spans FINAL"):
+            params = dict(parameters or {})
+            self.queries.append((sql, params))
+            live = [
+                row
+                for row in self.live("spans")
+                if str(row["project_id"]) == params["project"]
+            ]
+            return SimpleNamespace(result_rows=[(len(live),)])
+        return super().query(sql, parameters)
+
+    def command(self, sql, parameters=None, settings=None):
+        params = dict(parameters or {})
+        self.commands.append((sql, params))
+        table = INSERT_INTO.match(sql).group(1)
+        _, version, _ = TABLES[table]
+        for row in self.live(table):
+            if str(row["project_id"]) != params["project"]:
+                continue
+            newer = (
+                row[version] + 1
+                if version == "_version"
+                else row[version] + timedelta(microseconds=1)
+            )
+            self.tables[table].append({**row, "is_deleted": 1, version: newer})
+
+
+@pytest.fixture
+def every_clickhouse():
+    fake = EveryClickHouse()
+    with (
+        patch("clickhouse_connect.get_client", return_value=fake),
+        patch.object(demo_spans, "_tombstone", side_effect=fake.tombstone),
+        # The Ask runs read a 7-day view the fake's sampler does not narrow;
+        # they have their own tests.
+        patch(
+            "tracer.management.commands._insights_demo_ask.seed_asks",
+            return_value=[],
+        ),
+    ):
+        yield fake
+
+
+def _live_ids(fake: EveryClickHouse, table: str, project_id: str) -> set[str]:
+    keys, _, _ = TABLES[table]
+    return {str(row[keys[-1]]) for row in fake.project_rows(table, project_id)}
+
+
+def test_every_unit_gets_its_rows_by_default(organization, workspace, every_clickhouse):
+    end = _end()
+    out = _seed(organization, workspace, end=end, span_units=None)
+    ids = _project_ids(organization, workspace)
+    facts = TopicSessionFact._base_manager.filter(project_id=ids["support"])
+    units = set(facts.values_list("unit_id", flat=True))
+    # Each support unit of both weeks is a session with its traces.
+    assert _live_ids(every_clickhouse, "trace_sessions", ids["support"]) == units
+    roots = _roots(every_clickhouse, ids["support"])
+    assert {root["trace_session_id"] for root in roots} == units
+    week = seed.Timeline(end).day_start(seed.WEEK)
+    assert min(root["start_time"] for root in roots) < week
+    # Each coding unit is a trace.
+    coding = set(
+        TopicSessionFact._base_manager.filter(project_id=ids["coding"]).values_list(
+            "unit_id", flat=True
+        )
+    )
+    assert _live_ids(every_clickhouse, "traces", ids["coding"]) == coding
+    assert "support-agent: ClickHouse got" in out
+    assert "fi-observed-catalog-backfill --source spans" in out
+    # Recorded as the one run whose rows are live, all of them.
+    support = Project._base_manager.get(pk=ids["support"])
+    assert support.metadata[demo_spans.RUNS_KEY] == [end.isoformat()]
+    assert support.metadata[demo_spans.EVERY_KEY] is True
+    # The evals' results land on a share of this week's units.
+    logged = EvalLogger._base_manager.filter(
+        custom_eval_config__project_id=ids["support"], deleted=False
+    )
+    this_week = facts.filter(started_at__gte=week).count()
+    assert 0 < logged.values("trace_id").distinct().count() < this_week
+
+
+def test_a_rerun_buries_the_whole_earlier_run_in_clickhouse(
+    organization, workspace, every_clickhouse
+):
+    end = _end()
+    _seed(organization, workspace, end=end, span_units=None)
+    ids = _project_ids(organization, workspace)
+    before = _live_ids(every_clickhouse, "trace_sessions", ids["support"])
+    later = end + timedelta(minutes=5)
+    _seed(organization, workspace, end=later, reset=True, span_units=None)
+    after = _live_ids(every_clickhouse, "trace_sessions", ids["support"])
+    units = set(
+        TopicSessionFact._base_manager.filter(project_id=ids["support"]).values_list(
+            "unit_id", flat=True
+        )
+    )
+    assert after == units
+    assert not before & after
+    # One INSERT ... SELECT a table and project, scoped to the project.
+    buried = [
+        INSERT_INTO.match(sql).group(1)
+        for sql, params in every_clickhouse.commands
+        if params["project"] == ids["support"]
+    ]
+    assert sorted(buried) == sorted(
+        ["spans", "traces", "trace_sessions", "end_users"] * 2
+    )
+    assert all(
+        "WHERE project_id = {project:UUID}" in sql
+        for sql, _ in every_clickhouse.commands
+    )
+
+
+def test_every_unit_is_written_once_a_run(organization, workspace, every_clickhouse):
+    end = _end()
+    _seed(organization, workspace, end=end, span_units=None)
+    ids = _project_ids(organization, workspace)
+    facts = TopicSessionFact._base_manager.filter(project_id=ids["support"])
+    kept = set(facts.values_list("unit_id", flat=True))
+    with pytest.raises(CommandError, match="once a --end"):
+        _seed(organization, workspace, end=end, reset=True, span_units=None)
+    # Refused before anything changed: the run before stands.
+    assert set(facts.values_list("unit_id", flat=True)) == kept
+    assert _live_ids(every_clickhouse, "trace_sessions", ids["support"]) == kept
+
+
+def test_a_newest_run_after_every_unit_buries_them_first(
+    organization, workspace, every_clickhouse
+):
+    end = _end()
+    _seed(organization, workspace, end=end, span_units=None)
+    ids = _project_ids(organization, workspace)
+    later = end + timedelta(minutes=5)
+    _seed(organization, workspace, end=later, reset=True)
+    live = _live_ids(every_clickhouse, "trace_sessions", ids["support"])
+    facts = TopicSessionFact._base_manager.filter(project_id=ids["support"])
+    # Only this run's newest units, none of the run before.
+    assert live <= set(facts.values_list("unit_id", flat=True))
+    assert len(live) < facts.count()
+    support = Project._base_manager.get(pk=ids["support"])
+    assert demo_spans.EVERY_KEY not in support.metadata
+
+
+def test_no_tool_units_carry_the_flag(organization, workspace):
+    _seed(organization, workspace, span_units=0)
+    ids = _project_ids(organization, workspace)
+    short = Topic._base_manager.get(
+        project_id=ids["support"], lens="short", name="Can't do this (no tool)"
+    )
+    flagged = TopicAssignment._base_manager.filter(topic=short).values_list(
+        "fact__no_tool", flat=True
+    )
+    assert flagged and all(flagged)
+
+
 # ── Which units get spans ───────────────────────────────────────────────────
 def test_quotas_add_up_and_every_topic_gets_its_floor():
     volumes = seed.daily_volumes(seed.SUPPORT, 1.0)
@@ -730,10 +924,26 @@ def test_support_roots_carry_the_fact_attributes_and_chip_labels(
     }
     roots = _roots(clickhouse, support)
     assert roots
+    typed_keys = set(typed_attrs.FACT_KEYS)
     for root in roots:
         fact = facts[root["trace_session_id"]]
-        assert set(fact.attrs) == SUPPORT_ATTRS
-        assert {key: root["attrs_string"][key] for key in SUPPORT_ATTRS} == fact.attrs
+        # The seed's own strings, then the typed attributes (coupon_code on
+        # some units only), each in the span's map of its type.
+        assert SUPPORT_ATTRS <= set(fact.attrs) <= SUPPORT_ATTRS | typed_keys
+        assert {key: root["attrs_string"][key] for key in SUPPORT_ATTRS} == {
+            key: fact.attrs[key] for key in SUPPORT_ATTRS
+        }
+        assert root["attrs_number"]["order_value"] == fact.attrs["order_value"]
+        assert root["attrs_bool"]["returning_customer"] == int(
+            fact.attrs["returning_customer"]
+        )
+        assert root["attrs_string"]["store_id"] == fact.attrs["store_id"]
+        extra = json.loads(root["attributes_extra"])
+        assert set(extra["customer"]) == {"segment", "region"}
+        assert isinstance(extra["tags"], list)
+    # Some units have no coupon: Split's "Not set".
+    coupons = {"coupon_code" in fact.attrs for fact in facts.values()}
+    assert coupons == {True, False}
     # The drawer's chips name the plan as designed.
     first = facts[roots[0]["trace_session_id"]]
     labels = [chip["label"] for chip in transcript.chips_for(first.attrs)]
