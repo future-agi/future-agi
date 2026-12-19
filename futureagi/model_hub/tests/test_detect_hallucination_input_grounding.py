@@ -37,3 +37,9 @@ def test_detect_hallucination_grounds_on_input_and_avoids_blaming_bad_input():
     assert "faithfully reflects" in lower or "faithfully reflect" in lower
     assert "context or input" in lower
     assert "beyond what the context and input support" in lower
+
+
+def test_system_evals_version_bumped_for_detect_hallucination_update():
+    from model_hub.management.commands.seed_system_evals import SYSTEM_EVALS_VERSION
+
+    assert SYSTEM_EVALS_VERSION >= 50
