@@ -8,7 +8,7 @@ import importlib.util
 import sys
 import threading
 import types
-from contextlib import nullcontext
+from contextlib import nullcontext, suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -26,18 +26,32 @@ class _StubReadOutcome:
 
 
 class _InMemoryCache:
-    """Thread-safe minimal cache stub supporting add/get/delete."""
+    """Thread-safe minimal cache stub supporting add/set/get/touch/delete."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._store: dict[str, Any] = {}
+        self.add_timeouts: list[int | None] = []
+        self.touch_calls: list[tuple[str, int | None]] = []
 
     def add(self, key: str, value: Any, timeout: int | None = None) -> bool:
-        del timeout
         with self._lock:
+            self.add_timeouts.append(timeout)
             if key in self._store:
                 return False
             self._store[key] = value
+            return True
+
+    def set(self, key: str, value: Any, timeout: int | None = None) -> None:
+        del timeout
+        with self._lock:
+            self._store[key] = value
+
+    def touch(self, key: str, timeout: int | None = None) -> bool:
+        with self._lock:
+            if key not in self._store:
+                return False
+            self.touch_calls.append((key, timeout))
             return True
 
     def get(self, key: str, default: Any = None) -> Any:
@@ -51,13 +65,11 @@ class _InMemoryCache:
 
 def _load_tasks_module():
     """Import real harness_agent_versions when Django is configured, else load standalone."""
-    try:
+    with suppress(Exception):
         from django.conf import settings
 
         if settings.configured:
             return importlib.import_module("simulate.tasks.harness_agent_versions")
-    except Exception:
-        pass
 
     repo_root = Path(__file__).resolve().parents[2]
     tasks_path = repo_root / "simulate" / "tasks" / "harness_agent_versions.py"
@@ -171,7 +183,7 @@ def test_concurrent_builds_of_same_version_coalesce_to_single_reading() -> None:
         leader_entered.set()
         assert allow_leader_finish.wait(timeout=5.0)
         stored_versions.add(version_id)
-        return ReadOutcome("stored")
+        return ReadOutcome("stored", commit_sha="deadbeef1234")
 
     outcomes: list[Any] = []
     errors: list[BaseException] = []
@@ -200,10 +212,11 @@ def test_concurrent_builds_of_same_version_coalesce_to_single_reading() -> None:
 
     assert not errors
     assert sandbox_launches == ["ver-same-1"]
-    assert sorted((o.status, o.code) for o in outcomes) == [
-        ("skipped", "already_stored"),
-        ("stored", ""),
+    assert sorted((o.status, o.code, o.commit_sha) for o in outcomes) == [
+        ("skipped", "already_stored", "deadbeef1234"),
+        ("stored", "", "deadbeef1234"),
     ]
+    assert fake_cache.add_timeouts[0] == _TASKS._CONTRACT_READ_LOCK_TTL_SECONDS == 90
     assert fake_cache.get(_TASKS._contract_read_lock_key("ver-same-1")) is None
 
 
@@ -265,7 +278,7 @@ def test_waiting_follower_stops_immediately_when_build_is_cancelled() -> None:
     assert fake_cache.get(_TASKS._contract_read_lock_key("ver-cancel")) == "other-owner"
 
 
-def test_follower_runs_reading_after_leader_fails() -> None:
+def test_follower_retries_after_leader_retryable_failure() -> None:
     fake_cache = _InMemoryCache()
     sandbox_mod = _sandbox_module()
     ReadOutcome = sandbox_mod.ReadOutcome
@@ -279,8 +292,8 @@ def test_follower_runs_reading_after_leader_fails() -> None:
         if len(calls) == 1:
             leader_entered.set()
             assert allow_leader_fail.wait(timeout=5.0)
-            return ReadOutcome("failed", code="transient", retryable=False)
-        return ReadOutcome("stored")
+            return ReadOutcome("failed", code="transient", retryable=True)
+        return ReadOutcome("stored", commit_sha="cafe9999")
 
     outcomes: list[Any] = []
 
@@ -307,11 +320,64 @@ def test_follower_runs_reading_after_leader_fails() -> None:
     assert fake_cache.get(_TASKS._contract_read_lock_key("ver-retry")) is None
 
 
+def test_follower_reuses_leader_non_retryable_failure_without_second_sandbox() -> None:
+    fake_cache = _InMemoryCache()
+    sandbox_mod = _sandbox_module()
+    ReadOutcome = sandbox_mod.ReadOutcome
+
+    leader_entered = threading.Event()
+    allow_leader_fail = threading.Event()
+    calls: list[str] = []
+
+    def fake_read_version_contract(version_id: str, **_kw: Any):
+        calls.append(version_id)
+        leader_entered.set()
+        assert allow_leader_fail.wait(timeout=5.0)
+        return ReadOutcome(
+            "failed",
+            code="invalid_agent",
+            message="Agent entrypoint missing",
+            retryable=False,
+        )
+
+    outcomes: list[Any] = []
+
+    def run_build() -> None:
+        outcomes.append(_TASKS._read_contract("ver-non-retryable"))
+
+    with (
+        patch.object(_cache_module(), "cache", fake_cache),
+        patch.object(_TASKS, "_CONTRACT_READ_WAIT_POLL_SECONDS", 0.01, create=True),
+        patch.object(sandbox_mod, "read_version_contract", fake_read_version_contract),
+    ):
+        t1 = threading.Thread(target=run_build)
+        t2 = threading.Thread(target=run_build)
+        t1.start()
+        assert leader_entered.wait(timeout=5.0)
+        t2.start()
+        threading.Event().wait(0.05)
+        allow_leader_fail.set()
+        t1.join(timeout=5.0)
+        t2.join(timeout=5.0)
+
+    assert calls == ["ver-non-retryable"]
+    assert len(outcomes) == 2
+    assert all(
+        (o.status, o.code, o.message, o.retryable)
+        == ("failed", "invalid_agent", "Agent entrypoint missing", False)
+        for o in outcomes
+    )
+    assert fake_cache.get(_TASKS._contract_read_lock_key("ver-non-retryable")) is None
+
+
 def test_cache_backend_error_fails_open_without_blocking_reading() -> None:
     sandbox_mod = _sandbox_module()
 
     class _BrokenCache:
         def add(self, *_a: Any, **_kw: Any) -> bool:
+            raise RuntimeError("redis down")
+
+        def set(self, *_a: Any, **_kw: Any) -> None:
             raise RuntimeError("redis down")
 
         def get(self, *_a: Any, **_kw: Any) -> Any:
@@ -338,28 +404,60 @@ def test_stopping_leader_build_does_not_stop_reading_while_sibling_waits() -> No
     sandbox_mod = _sandbox_module()
     ReadOutcome = sandbox_mod.ReadOutcome
 
-    leader_wanted = False
-    sibling_wanted = True
+    waiting_builds = {"build-leader": True, "build-sibling": True}
+    leader_entered = threading.Event()
+    allow_leader_check = threading.Event()
+    stored_versions: set[str] = set()
+    sandbox_launches: list[str] = []
     observed_still_wanted: list[bool] = []
 
-    def fake_read_version_contract(_version_id: str, **kw: Any):
+    def any_waiting() -> bool:
+        return any(waiting_builds.values())
+
+    def fake_read_version_contract(version_id: str, **kw: Any):
+        if version_id in stored_versions:
+            return ReadOutcome("skipped", code="already_stored")
+        sandbox_launches.append(version_id)
+        leader_entered.set()
+        assert allow_leader_check.wait(timeout=5.0)
         still_wanted = kw["still_wanted"]
         observed_still_wanted.append(bool(still_wanted()))
-        return ReadOutcome("stored")
+        stored_versions.add(version_id)
+        return ReadOutcome("stored", commit_sha="sha-sibling")
+
+    outcomes: dict[str, Any] = {}
+
+    def run_build(build_id: str) -> None:
+        outcomes[build_id] = _TASKS._read_contract(
+            "ver-sibling-alive",
+            environment_id=build_id,
+            still_wanted=any_waiting,
+            wait_still_wanted=lambda: waiting_builds[build_id],
+        )
 
     with (
         patch.object(_cache_module(), "cache", fake_cache),
         patch.object(_TASKS, "_CONTRACT_READ_WAIT_POLL_SECONDS", 0.01, create=True),
         patch.object(sandbox_mod, "read_version_contract", fake_read_version_contract),
     ):
-        outcome = _TASKS._read_contract(
-            "ver-sibling-alive",
-            still_wanted=lambda: leader_wanted or sibling_wanted,
-            wait_still_wanted=lambda: leader_wanted,
-        )
+        t_leader = threading.Thread(target=run_build, args=("build-leader",))
+        t_sibling = threading.Thread(target=run_build, args=("build-sibling",))
+        t_leader.start()
+        assert leader_entered.wait(timeout=5.0)
+        t_sibling.start()
+        threading.Event().wait(0.05)
+        # Leader build is cancelled while sibling build is still waiting.
+        waiting_builds["build-leader"] = False
+        allow_leader_check.set()
+        t_leader.join(timeout=5.0)
+        t_sibling.join(timeout=5.0)
 
-    assert outcome.status == "stored"
+    assert sandbox_launches == ["ver-sibling-alive"]
     assert observed_still_wanted == [True]
+    assert outcomes["build-leader"].status == "stored"
+    assert outcomes["build-sibling"].status == "skipped"
+    assert outcomes["build-sibling"].code == "already_stored"
+    assert outcomes["build-sibling"].commit_sha == "sha-sibling"
 
 
 def _load_any_reading_waiting(
@@ -369,14 +467,12 @@ def _load_any_reading_waiting(
     job_model: Any,
 ) -> Any:
     """Load real harness_design_review.any_reading_waiting (via import or AST)."""
-    try:
+    with suppress(Exception):
         from django.conf import settings
 
         if settings.configured:
             mod = importlib.import_module("simulate.services.harness_design_review")
             return mod, mod.any_reading_waiting
-    except Exception:
-        pass
 
     repo_root = Path(__file__).resolve().parents[2]
     src_path = repo_root / "simulate" / "services" / "harness_design_review.py"
@@ -495,8 +591,12 @@ def test_read_agent_for_design_review_wires_sibling_and_self_wait_predicates() -
 
     def fake_reading_version_id(job_id: str) -> str | None:
         reading_vid_calls.append(job_id)
-        # First call returns "ver-42"; subsequent call simulates build stopped.
-        return "ver-42" if len(reading_vid_calls) == 1 else None
+        # 1st call returns "ver-42"; 2nd retargets to "ver-other"; 3rd stops (None).
+        if len(reading_vid_calls) == 1:
+            return "ver-42"
+        if len(reading_vid_calls) == 2:
+            return "ver-other"
+        return None
 
     def fake_any_reading_waiting(version_id: str, *, job_id: str) -> bool:
         any_waiting_calls.append((version_id, job_id))
@@ -528,6 +628,8 @@ def test_read_agent_for_design_review_wires_sibling_and_self_wait_predicates() -
     assert callable(captured["wait_still_wanted"])
     assert captured["still_wanted"]() is True
     assert any_waiting_calls == [("ver-42", "job-42")]
+    # Retargeted to "ver-other" -> False; stopped (None) -> False.
+    assert captured["wait_still_wanted"]() is False
     assert captured["wait_still_wanted"]() is False
 
 
@@ -573,3 +675,99 @@ def test_release_lease_does_not_delete_new_owners_lock_fallback_and_redis_lua() 
     assert numkeys == 1
     assert key == f":1:{_TASKS._contract_read_lock_key('ver-lua')}"
     assert value == b"enc:tok-123"
+
+
+def test_lease_refresh_lua_pexpire_and_stable_workflow_id_reclaim() -> None:
+    # 1. Redis backend: refresh uses token-guarded Lua PEXPIRE with short lease ms.
+    eval_calls: list[tuple[Any, ...]] = []
+
+    class _FakeRedis:
+        def eval(
+            self, script: str, numkeys: int, key: str, value: Any, ttl_ms: int
+        ) -> int:
+            eval_calls.append((script, numkeys, key, value, ttl_ms))
+            return 1
+
+    class _FakeRedisCacheClient:
+        def get_client(self, *, write: bool = False) -> _FakeRedis:
+            assert write is True
+            return _FakeRedis()
+
+        def encode(self, value: str) -> bytes:
+            return f"enc:{value}".encode()
+
+    class _FakeDjangoRedisCache:
+        client = _FakeRedisCacheClient()
+
+        def make_key(self, key: str) -> str:
+            return f":1:{key}"
+
+    with patch.object(_cache_module(), "cache", _FakeDjangoRedisCache()):
+        assert _TASKS._refresh_contract_read_lease("ver-pexpire", "wf:job-1") is True
+
+    assert len(eval_calls) == 1
+    script, numkeys, key, value, ttl_ms = eval_calls[0]
+    assert script == _TASKS._REFRESH_LOCK_LUA
+    assert numkeys == 1
+    assert key == f":1:{_TASKS._contract_read_lock_key('ver-pexpire')}"
+    assert value == b"enc:wf:job-1"
+    assert ttl_ms == _TASKS._CONTRACT_READ_LOCK_TTL_SECONDS * 1000 == 90_000
+
+    # 2. Fallback cache: stale owner cannot refresh, active owner refreshes in background,
+    #    and Temporal retry with same workflow_id reclaims its own lease immediately.
+    fake_cache = _InMemoryCache()
+    sandbox_mod = _sandbox_module()
+    lock_key = _TASKS._contract_read_lock_key("ver-reclaim")
+    fake_cache.add(lock_key, "wf:retry-wf-1", timeout=90)
+
+    with patch.object(_cache_module(), "cache", fake_cache):
+        assert (
+            _TASKS._refresh_contract_read_lease("ver-reclaim", "wrong-owner") is False
+        )
+
+    refreshed_during_read = threading.Event()
+
+    def slow_read(_version_id: str, **_kw: Any):
+        refreshed_during_read.wait(timeout=0.06)
+        return sandbox_mod.ReadOutcome("stored", commit_sha="reclaim123")
+
+    fake_info = types.SimpleNamespace(
+        workflow_id="retry-wf-1", workflow_run_id="run-2", attempt=2
+    )
+    ctx_mod = importlib.import_module("tfc.logging.temporal.context")
+
+    with (
+        patch.object(_cache_module(), "cache", fake_cache),
+        patch.object(ctx_mod, "try_activity_info", lambda: fake_info),
+        patch.object(_TASKS, "_CONTRACT_READ_LOCK_REFRESH_SECONDS", 0.01, create=True),
+        patch.object(sandbox_mod, "read_version_contract", slow_read),
+    ):
+        outcome = _TASKS._read_contract("ver-reclaim")
+
+    assert outcome.status == "stored"
+    assert outcome.commit_sha == "reclaim123"
+    assert any(k == lock_key and t == 90 for k, t in fake_cache.touch_calls)
+    assert fake_cache.get(lock_key) is None
+
+
+def test_follower_wait_is_bounded_below_activity_timeout() -> None:
+    assert (
+        _TASKS._CONTRACT_READ_MAX_WAIT_SECONDS < _TASKS.READING_ACTIVITY_TIMEOUT_SECONDS
+    )
+    fake_cache = _InMemoryCache()
+    lock_key = _TASKS._contract_read_lock_key("ver-bounded")
+    fake_cache.add(lock_key, "other-owner", timeout=90)
+
+    with (
+        patch.object(_cache_module(), "cache", fake_cache),
+        patch.object(_TASKS, "_CONTRACT_READ_MAX_WAIT_SECONDS", 0.03, create=True),
+        patch.object(_TASKS, "_CONTRACT_READ_WAIT_POLL_SECONDS", 0.01, create=True),
+    ):
+        owner_token, stopped, waited = _TASKS._acquire_contract_read_lease(
+            "ver-bounded"
+        )
+
+    assert owner_token is None
+    assert stopped is False
+    assert waited is True
+    assert fake_cache.get(lock_key) == "other-owner"

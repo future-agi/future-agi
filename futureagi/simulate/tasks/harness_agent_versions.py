@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import threading
 import time
 import uuid
 from collections.abc import Callable
+from contextlib import suppress
+from dataclasses import replace
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
@@ -135,16 +138,35 @@ _CRASHED_MESSAGE = (
 
 _MAX_SAFE_LOG_LABEL_LEN = 80
 _CONTRACT_READ_LOCK_PREFIX = "simulate:agent-contract-read:"
-_CONTRACT_READ_LOCK_TTL_SECONDS = READING_ACTIVITY_TIMEOUT_SECONDS
+_CONTRACT_READ_OUTCOME_PREFIX = "simulate:agent-contract-read-outcome:"
+_CONTRACT_READ_LOCK_TTL_SECONDS = 90
+_CONTRACT_READ_LOCK_REFRESH_SECONDS = 30.0
+_CONTRACT_READ_OUTCOME_TTL_SECONDS = 120
 _CONTRACT_READ_WAIT_POLL_SECONDS = 2.0
+_CONTRACT_READ_MAX_WAIT_SECONDS = max(60, READING_ACTIVITY_TIMEOUT_SECONDS // 2)
 _RELEASE_LOCK_LUA = (
     "if redis.call('get', KEYS[1]) == ARGV[1] then "
     "return redis.call('del', KEYS[1]) else return 0 end"
+)
+_REFRESH_LOCK_LUA = (
+    "if redis.call('get', KEYS[1]) == ARGV[1] then "
+    "return redis.call('pexpire', KEYS[1], tonumber(ARGV[2])) else return 0 end"
 )
 
 
 def _contract_read_lock_key(version_id: str) -> str:
     return f"{_CONTRACT_READ_LOCK_PREFIX}{version_id}"
+
+
+def _contract_read_outcome_key(version_id: str) -> str:
+    return f"{_CONTRACT_READ_OUTCOME_PREFIX}{version_id}"
+
+
+def _contract_read_owner_token(info: Any) -> tuple[str, bool]:
+    workflow_id = getattr(info, "workflow_id", None)
+    if isinstance(workflow_id, str) and workflow_id.strip():
+        return f"wf:{workflow_id.strip()}", True
+    return uuid.uuid4().hex, False
 
 
 def _heartbeat_waiting_contract_read() -> None:
@@ -157,23 +179,127 @@ def _heartbeat_waiting_contract_read() -> None:
         logger.debug("agent_contract_read_heartbeat_skipped", exc_info=True)
 
 
+def _refresh_contract_read_lease(version_id: str, owner_token: str) -> bool:
+    from django.core.cache import cache
+
+    lock_key = _contract_read_lock_key(version_id)
+    try:
+        cache_client = getattr(cache, "client", None)
+        get_client = getattr(cache_client, "get_client", None)
+        encode = getattr(cache_client, "encode", None)
+        make_key = getattr(cache, "make_key", None)
+        if callable(get_client) and callable(encode) and callable(make_key):
+            redis_client = get_client(write=True)
+            refreshed = redis_client.eval(
+                _REFRESH_LOCK_LUA,
+                1,
+                make_key(lock_key),
+                encode(owner_token),
+                int(_CONTRACT_READ_LOCK_TTL_SECONDS * 1000),
+            )
+            return bool(refreshed)
+        if cache.get(lock_key) != owner_token:
+            return False
+        touch = getattr(cache, "touch", None)
+        if callable(touch):
+            return bool(touch(lock_key, timeout=_CONTRACT_READ_LOCK_TTL_SECONDS))
+        cache.set(lock_key, owner_token, timeout=_CONTRACT_READ_LOCK_TTL_SECONDS)
+        return True
+    except Exception:  # noqa: BLE001 - lease refresh is best-effort
+        logger.warning(
+            "agent_contract_read_lock_refresh_failed",
+            agent_version_id=version_id,
+            exc_info=True,
+        )
+        return False
+
+
+def _start_contract_read_lease_refresher(
+    version_id: str, owner_token: str | None
+) -> tuple[threading.Event, threading.Thread | None]:
+    stop_event = threading.Event()
+    if owner_token is None:
+        return stop_event, None
+
+    def _keep_alive() -> None:
+        while not stop_event.wait(_CONTRACT_READ_LOCK_REFRESH_SECONDS):
+            if not _refresh_contract_read_lease(version_id, owner_token):
+                return
+
+    thread = threading.Thread(
+        target=_keep_alive,
+        name=f"contract-read-lease-{version_id}",
+        daemon=True,
+    )
+    thread.start()
+    return stop_event, thread
+
+
+def _store_shared_contract_read_outcome(version_id: str, outcome: ReadOutcome) -> None:
+    from django.core.cache import cache
+
+    payload = {
+        "status": outcome.status,
+        "code": outcome.code,
+        "message": outcome.message,
+        "retryable": bool(outcome.retryable),
+        "commit_sha": outcome.commit_sha,
+    }
+    try:
+        cache.set(
+            _contract_read_outcome_key(version_id),
+            payload,
+            timeout=_CONTRACT_READ_OUTCOME_TTL_SECONDS,
+        )
+    except Exception:  # noqa: BLE001 - shared outcome is best-effort
+        logger.warning(
+            "agent_contract_read_outcome_store_failed",
+            agent_version_id=version_id,
+            exc_info=True,
+        )
+
+
+def _load_shared_contract_read_outcome(version_id: str) -> dict[str, Any] | None:
+    from django.core.cache import cache
+
+    try:
+        raw = cache.get(_contract_read_outcome_key(version_id))
+    except Exception:  # noqa: BLE001 - shared outcome is best-effort
+        logger.warning(
+            "agent_contract_read_outcome_load_failed",
+            agent_version_id=version_id,
+            exc_info=True,
+        )
+        return None
+    return raw if isinstance(raw, dict) else None
+
+
+def _clear_shared_contract_read_outcome(version_id: str) -> None:
+    from django.core.cache import cache
+
+    with suppress(Exception):
+        cache.delete(_contract_read_outcome_key(version_id))
+
+
 def _acquire_contract_read_lease(
     version_id: str,
     *,
     still_wanted: Callable[[], bool] | None = None,
-) -> tuple[str | None, bool]:
+    owner_token: str | None = None,
+    reclaimable: bool = False,
+) -> tuple[str | None, bool, bool]:
     """Serialize concurrent contract readings for the same agent version.
 
-    Returns ``(owner_token, stopped)``. ``owner_token`` is ``None`` when the
-    cache backend is unavailable or the wait deadline elapsed (fail-open).
-    ``stopped`` is ``True`` when ``still_wanted`` turned ``False`` while
-    waiting for an in-flight reading to finish.
+    Returns ``(owner_token, stopped, waited)``. ``owner_token`` is ``None``
+    when the cache backend is unavailable or the wait deadline elapsed
+    (fail-open). ``stopped`` is ``True`` when ``still_wanted`` turned ``False``
+    while waiting for an in-flight reading to finish.
     """
     from django.core.cache import cache
 
     lock_key = _contract_read_lock_key(version_id)
-    owner_token = uuid.uuid4().hex
-    deadline = time.monotonic() + _CONTRACT_READ_LOCK_TTL_SECONDS
+    token = owner_token or uuid.uuid4().hex
+    deadline = time.monotonic() + _CONTRACT_READ_MAX_WAIT_SECONDS
     waited = False
 
     while True:
@@ -181,19 +307,26 @@ def _acquire_contract_read_lease(
             acquired = bool(
                 cache.add(
                     lock_key,
-                    owner_token,
+                    token,
                     timeout=_CONTRACT_READ_LOCK_TTL_SECONDS,
                 )
             )
+            if (
+                not acquired
+                and reclaimable
+                and cache.get(lock_key) == token
+                and _refresh_contract_read_lease(version_id, token)
+            ):
+                return token, False, waited
         except Exception:  # noqa: BLE001 - cache outage must not block agent readings
             logger.warning(
                 "agent_contract_read_lock_unavailable",
                 agent_version_id=version_id,
                 exc_info=True,
             )
-            return None, False
+            return None, False, waited
         if acquired:
-            return owner_token, False
+            return token, False, waited
         if not waited:
             waited = True
             logger.info(
@@ -201,14 +334,14 @@ def _acquire_contract_read_lease(
                 agent_version_id=version_id,
             )
         if still_wanted is not None and not still_wanted():
-            return None, True
+            return None, True, waited
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            return None, False
+            return None, False, waited
         _heartbeat_waiting_contract_read()
         time.sleep(min(_CONTRACT_READ_WAIT_POLL_SECONDS, remaining))
         if still_wanted is not None and not still_wanted():
-            return None, True
+            return None, True, waited
 
 
 def _release_contract_read_lease(version_id: str, owner_token: str | None) -> None:
@@ -304,22 +437,52 @@ def _read_contract(
 
     info = try_activity_info()
     started = time.monotonic()
-    owner_token, stopped = _acquire_contract_read_lease(
+    requested_token, reclaimable = _contract_read_owner_token(info)
+    owner_token, stopped, waited = _acquire_contract_read_lease(
         version_id,
         still_wanted=wait_still_wanted
         if wait_still_wanted is not None
         else still_wanted,
+        owner_token=requested_token,
+        reclaimable=reclaimable,
     )
     if stopped:
         logger.info("design_reading_stopped", agent_version_id=version_id, **context)
         return ReadOutcome("failed", code=READING_STOPPED, retryable=False)
+    stop_refresh, refresh_thread = _start_contract_read_lease_refresher(
+        version_id, owner_token
+    )
     try:
+        shared_outcome = _load_shared_contract_read_outcome(version_id)
+        if shared_outcome is not None and shared_outcome.get("status") == "failed":
+            if waited and not shared_outcome.get("retryable"):
+                return ReadOutcome(
+                    "failed",
+                    code=str(shared_outcome.get("code") or ""),
+                    message=str(shared_outcome.get("message") or ""),
+                    retryable=False,
+                )
+            _clear_shared_contract_read_outcome(version_id)
         outcome = read_version_contract(
             version_id,
             check_id=info.workflow_run_id if info else None,
             environment_id=context.get("environment_id"),
             still_wanted=still_wanted,
         )
+        if (
+            outcome.status == "skipped"
+            and outcome.code == "already_stored"
+            and not outcome.commit_sha
+            and shared_outcome is not None
+            and shared_outcome.get("commit_sha")
+        ):
+            outcome = replace(outcome, commit_sha=str(shared_outcome["commit_sha"]))
+        elif (
+            outcome.status == "stored"
+            or (outcome.status != "failed" and outcome.commit_sha)
+            or (outcome.status == "failed" and outcome.code != READING_STOPPED)
+        ):
+            _store_shared_contract_read_outcome(version_id, outcome)
     except AgentReadingCapacityDeferred:
         raise
     except Exception as exc:
@@ -337,13 +500,18 @@ def _read_contract(
             exc_info=True,
             **context,
         )
-        return ReadOutcome(
+        crashed_outcome = ReadOutcome(
             "failed",
             code=str(getattr(exc, "code", "") or CRASHED),
             message=str(getattr(exc, "message", "") or _CRASHED_MESSAGE),
             retryable=retryable,
         )
+        _store_shared_contract_read_outcome(version_id, crashed_outcome)
+        return crashed_outcome
     finally:
+        stop_refresh.set()
+        if refresh_thread is not None:
+            refresh_thread.join(timeout=1.0)
         _release_contract_read_lease(version_id, owner_token)
     if outcome.status == "failed":
         duration_ms = max(0, int((time.monotonic() - started) * 1000))
@@ -395,7 +563,9 @@ def read_agent_for_design_review(job_id: str) -> str:
                     version_id,
                     environment_id=job_id,
                     still_wanted=lambda: any_reading_waiting(version_id, job_id=job_id),
-                    wait_still_wanted=lambda: reading_version_id(job_id) is not None,
+                    wait_still_wanted=lambda: (
+                        reading_version_id(job_id) == str(version_id)
+                    ),
                 )
         except AgentReadingCapacityDeferred:
             return "capacity_deferred"
