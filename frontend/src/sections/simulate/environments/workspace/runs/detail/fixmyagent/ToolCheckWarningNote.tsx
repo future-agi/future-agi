@@ -109,7 +109,7 @@ export default function ToolCheckWarningNote({
             {onViewCalls && warning.affectedCallIds.length > 0 && (
               <Button
                 size="small"
-                variant="text"
+                variant="outlined"
                 color="inherit"
                 data-testid="tool-check-view-calls-btn"
                 onClick={() => onViewCalls(warning.affectedCallIds)}

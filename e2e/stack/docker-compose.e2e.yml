@@ -455,7 +455,7 @@ services:
         condition: service_started
     healthcheck: *worker-health
   mock-daytona:
-    image: mirror.gcr.io/library/node:22-alpine
+    image: mirror.gcr.io/library/node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400
     command: ["node", "/srv/server.mjs"]
     environment:
       # A reading session makes one model call on its run's token, at the backend as the
@@ -569,7 +569,7 @@ services:
       FUTURE_AGI_TELEMETRY_DISABLED: "true"
       FUTURE_AGI_TELEMETRY_URL: http://127.0.0.1:9
   skills-fakes:
-    image: mirror.gcr.io/library/node:22-alpine
+    image: mirror.gcr.io/library/node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400
     command: ["node", "/srv/server.mjs"]
     volumes:
       - ./e2e/stack/skills-fakes/server.mjs:/srv/server.mjs:ro
@@ -577,7 +577,7 @@ services:
       - "127.0.0.1:${E2E_SKILLS_FIXTURE_PORT:-28085}:8080"
     restart: "no"
   mock-llm:
-    image: mirror.gcr.io/library/node:22-alpine
+    image: mirror.gcr.io/library/node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400
     command: ["node", "/srv/server.mjs"]
     volumes:
       # Compose resolves paths in an override file against the project
@@ -586,7 +586,7 @@ services:
       - ./e2e/stack/mock-llm/wire.mjs:/srv/wire.mjs:ro
     restart: "no"
   mock-slack:
-    image: mirror.gcr.io/library/node:22-alpine
+    image: mirror.gcr.io/library/node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400
     command: ["node", "/srv/server.mjs"]
     volumes:
       - ./e2e/stack/mock-slack/server.mjs:/srv/server.mjs:ro
@@ -634,7 +634,7 @@ services:
       - "private.example:172.30.91.10"
     restart: "no"
   link-canary:
-    image: mirror.gcr.io/library/node:22-alpine
+    image: mirror.gcr.io/library/node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400
     command: ["node", "/srv/server.mjs"]
     volumes:
       - ./e2e/stack/link-canary/server.mjs:/srv/server.mjs:ro
@@ -658,7 +658,7 @@ services:
   # Separate listeners identify browser versus Temporal regressions; both
   # journals must stay empty because the shipped link evaluators are offline.
   link-worker-canary:
-    image: mirror.gcr.io/library/node:22-alpine
+    image: mirror.gcr.io/library/node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400
     command: ["node", "/srv/server.mjs"]
     volumes:
       - ./e2e/stack/link-canary/server.mjs:/srv/server.mjs:ro

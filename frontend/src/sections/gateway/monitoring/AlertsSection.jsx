@@ -20,6 +20,7 @@ import { CustomTabs } from "src/components/tabs/tabs";
 import { useGatewayContext } from "../context/useGatewayContext";
 import {
   useGatewayConfig,
+  useTestAlertChannel,
   useUpdateConfig,
 } from "../providers/hooks/useGatewayConfig";
 import {
@@ -50,9 +51,12 @@ import {
   isOn,
   maskUrl,
   reportAlertingSaved,
+  requestErrorMessage,
 } from "./alertingModel";
 import { EMPTY } from "../utils/formatters";
+import { GATEWAY_MONO } from "../utils/fonts";
 import { buildAlertRulePatch } from "./alertRuleUpdates";
+import useKeyLabel from "../notification-filters/useKeyLabel";
 
 // Alerts: the rules the gateway evaluates and the channels it notifies, as
 // two tabs of one page (/monitoring/rules, /monitoring/channels). Each rule
@@ -61,7 +65,9 @@ import { buildAlertRulePatch } from "./alertRuleUpdates";
 // status read from what the gateway reports: Active only when it says it
 // enforces org alerting. A channel's stored severity filter is not pushed,
 // so it is not shown. Rules and channels are the org's gateway config:
-// only an Owner or Admin can add or delete one.
+// only an Owner or Admin can add, edit, test or delete one. Send test asks
+// the gateway to post one sample alert through the saved channel, and the
+// page shows what the destination answered.
 
 // The status chip's colours as gateway tones.
 const STATUS_TONES = {
@@ -176,6 +182,73 @@ CardActions.propTypes = {
   canEdit: PropTypes.bool.isRequired,
 };
 
+// What a channel test found, as the gateway reported it: delivered (with the
+// destination's HTTP status), refused by the gateway's egress guard, or failed
+// with the destination's status and the start of its answer.
+// A test is sent whether or not alerting is on; when it is off the banner says
+// real alerts will not go out, so "delivered" does not read as "working".
+function ChannelTestResult({ outcome, onClose, alertingEnabled }) {
+  const { name, result, error } = outcome;
+  let severity = "error";
+  let message;
+  if (error) {
+    message = `The test for "${name}" could not be sent: ${error}`;
+  } else if (result.delivered) {
+    severity = "success";
+    message = result.status_code
+      ? `Test notification sent to "${name}". The destination answered HTTP ${result.status_code}.`
+      : `Test notification sent to "${name}". The gateway wrote it to its log.`;
+  } else if (result.refused) {
+    const reason = (result.error || "").replace(/^egress refused:\s*/, "");
+    message = `The gateway refused to send the test to "${name}": ${reason}. Use a public URL, or ask the gateway operator to allow this address.`;
+  } else if (result.status_code) {
+    message = `The test to "${name}" failed: the destination answered HTTP ${result.status_code}.`;
+  } else {
+    message = `The test to "${name}" failed: ${result.error}`;
+  }
+  return (
+    <Alert
+      severity={severity}
+      onClose={onClose}
+      data-testid="gateway-channel-test-result"
+    >
+      {message}
+      {result?.response_body && !result.delivered && (
+        <Box
+          component="pre"
+          sx={{
+            m: 0,
+            mt: 0.5,
+            whiteSpace: "pre-wrap",
+            wordBreak: "break-word",
+            fontFamily: GATEWAY_MONO,
+            fontSize: 12,
+          }}
+        >
+          {result.response_body}
+        </Box>
+      )}
+      {result?.delivered && alertingEnabled !== true && (
+        <Box component="div" sx={{ mt: 0.5 }}>
+          Alerting is switched off for this organization (Settings &gt; Org
+          Config &gt; Alerting), so real alerts are not sent to this channel
+          until it is turned on.
+        </Box>
+      )}
+    </Alert>
+  );
+}
+
+ChannelTestResult.propTypes = {
+  outcome: PropTypes.shape({
+    name: PropTypes.string.isRequired,
+    result: PropTypes.object,
+    error: PropTypes.string,
+  }).isRequired,
+  onClose: PropTypes.func.isRequired,
+  alertingEnabled: PropTypes.bool,
+};
+
 export default function AlertsSection({ tab = "rules" }) {
   const navigate = useNavigate();
   const stacked = useCardLayout();
@@ -188,8 +261,14 @@ export default function AlertsSection({ tab = "rules" }) {
     refetch,
   } = useGatewayConfig(gatewayId, { meta: { errorHandled: true } });
   const updateConfig = useUpdateConfig();
+  const testChannel = useTestAlertChannel();
   const [createOpen, setCreateOpen] = useState(false);
   const [editTarget, setEditTarget] = useState(null);
+  // The channel whose Edit is open, and the last channel test's outcome:
+  // { name, result } from the gateway, or { name, error } for a refusal.
+  const [editChannel, setEditChannel] = useState(null);
+  const [testingChannel, setTestingChannel] = useState(null);
+  const [testOutcome, setTestOutcome] = useState(null);
   const [savingRule, setSavingRule] = useState(null);
   const [ruleError, setRuleError] = useState(null);
   const [unconfirmedRules, setUnconfirmedRules] = useState({});
@@ -198,6 +277,8 @@ export default function AlertsSection({ tab = "rules" }) {
   // confirms: { kind: "rule" | "channel", item, name }.
   const [deleteTarget, setDeleteTarget] = useState(null);
   const { canEdit } = useGatewayAdmin();
+  // A rule's key filter stores gateway key ids; rows show the keys' names.
+  const keyLabel = useKeyLabel();
 
   const rules = useMemo(() => extractAlertRules(config), [config]);
   const alertingEnabled = (config?.alerting || config?.alerts)?.enabled;
@@ -205,6 +286,37 @@ export default function AlertsSection({ tab = "rules" }) {
   const channels = useMemo(() => extractChannels(config), [config]);
   const loading = gatewayLoading || configLoading;
   const writeBusy = updateConfig.isPending || Boolean(savingRule);
+  const channelBusy = writeBusy || Boolean(editTarget) || Boolean(editChannel);
+
+  const sendTest = useCallback(
+    (channel) => {
+      if (!canEdit || !gatewayId || testingChannel) return;
+      const name = channel.name;
+      setTestingChannel(name);
+      setTestOutcome(null);
+      testChannel.mutate(
+        { gatewayId, name },
+        {
+          onSuccess: (result) => setTestOutcome({ name, result }),
+          onError: (error) =>
+            setTestOutcome({
+              name,
+              error: requestErrorMessage(error, "the request failed."),
+            }),
+          onSettled: () => setTestingChannel(null),
+        },
+      );
+    },
+    [canEdit, gatewayId, testChannel, testingChannel],
+  );
+
+  const usedByCount = useCallback(
+    (name) =>
+      rules.filter(
+        (r) => Array.isArray(r.channels) && r.channels.includes(name),
+      ).length,
+    [rules],
+  );
 
   const getLatestRules = useCallback(async () => {
     const fresh = await refetch({ throwOnError: true });
@@ -376,7 +488,7 @@ export default function AlertsSection({ tab = "rules" }) {
         minWidth: 180,
         flex: 1.8,
         sortable: false,
-        valueGetter: ({ data }) => describeRule(data),
+        valueGetter: ({ data }) => describeRule(data, keyLabel),
         cellRenderer: ({ value }) => <Clipped value={value} />,
       },
       {
@@ -457,6 +569,7 @@ export default function AlertsSection({ tab = "rules" }) {
           >
             <GatewayAdminOnly allowed={canEdit}>
               <Button
+                variant="outlined"
                 size="small"
                 aria-label={`Edit rule ${data.name}`}
                 disabled={
@@ -476,6 +589,7 @@ export default function AlertsSection({ tab = "rules" }) {
             </GatewayAdminOnly>
             <GatewayAdminOnly allowed={canEdit}>
               <Button
+                variant="outlined"
                 size="small"
                 aria-label={`${isOn(data) ? "Pause" : "Resume"} rule ${data.name}`}
                 disabled={
@@ -505,7 +619,15 @@ export default function AlertsSection({ tab = "rules" }) {
         ),
       },
     ],
-    [canEdit, configError, editTarget, ruleStatus, toggleRule, writeBusy],
+    [
+      canEdit,
+      configError,
+      editTarget,
+      keyLabel,
+      ruleStatus,
+      toggleRule,
+      writeBusy,
+    ],
   );
 
   const channelColumns = useMemo(
@@ -564,30 +686,83 @@ export default function AlertsSection({ tab = "rules" }) {
       {
         colId: "actions",
         headerName: "",
-        width: 64,
-        minWidth: 64,
-        maxWidth: 64,
+        width: 224,
+        minWidth: 224,
+        maxWidth: 224,
         flex: 0,
         sortable: false,
         resizable: false,
         valueGetter: ({ data }) => data.name,
         cellRenderer: ({ data }) => (
-          <DeleteButton
-            label={`Delete channel ${data.name}`}
-            disabled={writeBusy || Boolean(editTarget)}
-            canEdit={canEdit}
-            onClick={() =>
-              setDeleteTarget({
-                kind: "channel",
-                item: data,
-                name: data.name,
-              })
-            }
-          />
+          <Stack
+            direction="row"
+            alignItems="center"
+            spacing={0.5}
+            sx={{ height: "100%" }}
+          >
+            <GatewayAdminOnly allowed={canEdit}>
+              <Button
+                size="small"
+                aria-label={`Edit channel ${data.name}`}
+                disabled={!canEdit || channelBusy || Boolean(configError)}
+                onClick={() => {
+                  if (!canEdit || channelBusy) return;
+                  setEditChannel(data);
+                }}
+              >
+                Edit
+              </Button>
+            </GatewayAdminOnly>
+            <GatewayAdminOnly allowed={canEdit}>
+              <Tooltip
+                title={
+                  isOn(data)
+                    ? ""
+                    : "This channel is off, so the gateway does not hold it."
+                }
+              >
+                <span>
+                  <Button
+                    size="small"
+                    aria-label={`Send test to channel ${data.name}`}
+                    disabled={
+                      !canEdit ||
+                      !isOn(data) ||
+                      Boolean(testingChannel) ||
+                      Boolean(editChannel)
+                    }
+                    onClick={() => sendTest(data)}
+                  >
+                    {testingChannel === data.name ? "Sending..." : "Send test"}
+                  </Button>
+                </span>
+              </Tooltip>
+            </GatewayAdminOnly>
+            <DeleteButton
+              label={`Delete channel ${data.name}`}
+              disabled={channelBusy}
+              canEdit={canEdit}
+              onClick={() =>
+                setDeleteTarget({
+                  kind: "channel",
+                  item: data,
+                  name: data.name,
+                })
+              }
+            />
+          </Stack>
         ),
       },
     ],
-    [canEdit, editTarget, rules, writeBusy],
+    [
+      canEdit,
+      channelBusy,
+      configError,
+      editChannel,
+      rules,
+      sendTest,
+      testingChannel,
+    ],
   );
 
   const onTab = (_event, slug) =>
@@ -599,7 +774,7 @@ export default function AlertsSection({ tab = "rules" }) {
   const needsChannel = isRules && Boolean(config) && channels.length === 0;
   const createLabel = isRules && !needsChannel ? "Create rule" : "Add channel";
   const openCreate = () => {
-    if (!canEdit || loading || configError || writeBusy || editTarget) return;
+    if (!canEdit || loading || configError || channelBusy) return;
     // Rules need a destination first; use the existing Channels/create flow.
     if (needsChannel) onTab(null, "channels");
     setCreateOpen(true);
@@ -623,11 +798,7 @@ export default function AlertsSection({ tab = "rules" }) {
               startIcon={<GatewayIcon name="plus" size={16} />}
               onClick={openCreate}
               disabled={
-                loading ||
-                Boolean(configError) ||
-                !canEdit ||
-                writeBusy ||
-                Boolean(editTarget)
+                loading || Boolean(configError) || !canEdit || channelBusy
               }
             >
               {createLabel}
@@ -662,6 +833,7 @@ export default function AlertsSection({ tab = "rules" }) {
           severity="warning"
           action={
             <Button
+              variant="outlined"
               color="inherit"
               disabled={writeBusy}
               onClick={() => refetch?.()}
@@ -672,6 +844,14 @@ export default function AlertsSection({ tab = "rules" }) {
         >
           {ruleError}
         </Alert>
+      )}
+
+      {!isRules && testOutcome && (
+        <ChannelTestResult
+          outcome={testOutcome}
+          alertingEnabled={alertingEnabled}
+          onClose={() => setTestOutcome(null)}
+        />
       )}
 
       {loading ? (
@@ -698,7 +878,7 @@ export default function AlertsSection({ tab = "rules" }) {
             getId={(row) => String(row.name)}
             renderTitle={(row) => row.name}
             renderMeta={(row) => [
-              describeRule(row),
+              describeRule(row, keyLabel),
               `Cooldown ${row.cooldown || `${DEFAULT_ALERT_COOLDOWN} (default)`} · Severity ${effectiveAlertSeverity(row.severity)}`,
               `Notifies ${Array.isArray(row.channels) && row.channels.length ? row.channels.join(", ") : "nobody"}`,
             ]}
@@ -778,9 +958,23 @@ export default function AlertsSection({ tab = "rules" }) {
                 canEdit={canEdit}
                 items={[
                   {
+                    label: "Edit",
+                    disabled: channelBusy || Boolean(configError),
+                    onClick: () => setEditChannel(row),
+                  },
+                  {
+                    label:
+                      testingChannel === row.name ? "Sending..." : "Send test",
+                    disabled:
+                      !isOn(row) ||
+                      Boolean(testingChannel) ||
+                      Boolean(editChannel),
+                    onClick: () => sendTest(row),
+                  },
+                  {
                     label: "Delete",
                     danger: true,
-                    disabled: writeBusy || Boolean(editTarget),
+                    disabled: channelBusy,
                     onClick: () =>
                       setDeleteTarget({
                         kind: "channel",
@@ -855,6 +1049,17 @@ export default function AlertsSection({ tab = "rules" }) {
         gatewayId={gatewayId}
         existingChannels={channels}
       />
+      {editChannel && (
+        <CreateChannelDialog
+          open
+          key={editChannel.name}
+          channel={editChannel}
+          usedBy={usedByCount(editChannel.name)}
+          onClose={() => setEditChannel(null)}
+          gatewayId={gatewayId}
+          existingChannels={channels}
+        />
+      )}
       <ConfirmDialog
         open={Boolean(deleteTarget)}
         onClose={() => setDeleteTarget(null)}

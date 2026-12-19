@@ -7419,6 +7419,46 @@ def test_a_long_event_log_shows_its_latest_events_and_keeps_its_stage(
     ]
 
 
+_WORLD_MANIFEST = "/work/authoring/manifest.json"
+
+
+@pytest.mark.django_db
+def test_a_saved_world_moves_a_build_without_stage_events_to_scenarios(
+    organization, monkeypatch
+):
+    files = {
+        "/work/authoring/contract.json": b'{"modality":"voice"}',
+        _WORLD_MANIFEST: b'{"world": "saved"}',
+    }
+
+    job, _observation, _reads, _downloads = _failed_poll(
+        organization, monkeypatch, files, "inspect-world-saved"
+    )
+
+    assert job.current_stage == "generating_scenarios"
+
+
+@pytest.mark.django_db
+def test_a_stage_event_back_to_the_world_wins_over_a_saved_world(
+    organization, monkeypatch
+):
+    events = [
+        {"type": "harness.stage.started", "payload": {"stage": "scenarios"}},
+        {"type": "harness.stage.started", "payload": {"stage": "environment"}},
+    ]
+    files = {
+        "/work/authoring/contract.json": b'{"modality":"voice"}',
+        _WORLD_MANIFEST: b'{"world": "saved"}',
+        _EVENTS_PATH: "".join(json.dumps(event) + "\n" for event in events),
+    }
+
+    job, _observation, _reads, _downloads = _failed_poll(
+        organization, monkeypatch, files, "inspect-world-rewound"
+    )
+
+    assert job.current_stage == "generating_environment"
+
+
 @pytest.mark.django_db
 def test_reconcile_legacy_authoring_exit_is_not_reported_as_guest_crash(
     organization, monkeypatch

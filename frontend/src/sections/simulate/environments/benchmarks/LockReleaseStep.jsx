@@ -155,7 +155,7 @@ export default function LockReleaseStep({
           variant="outlined"
           action={
             onRetryPoll ? (
-              <Button
+              <Button variant="outlined"
                 size="small"
                 color="inherit"
                 disabled={locking}

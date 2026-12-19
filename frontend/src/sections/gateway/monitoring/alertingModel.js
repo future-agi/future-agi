@@ -5,6 +5,7 @@ import {
   ALERT_METRIC_OPTIONS,
 } from "../constants/alerting";
 import { isMaskedSecret } from "../components/SecretField";
+import { describeFilters } from "../notification-filters/filterModel";
 import { EMPTY } from "../utils/formatters";
 
 // Alert rules and channels as the gateway reads them. Two writers store two
@@ -45,15 +46,18 @@ export const channelTypeLabel = (type) =>
   type ||
   EMPTY;
 
-/** "Error Count >= 5 over 5m" */
-export function describeRule(rule) {
+/** "Error Count >= 5 over 5m", then the requests it counts when filtered:
+ * "· application checkout · Status 5xx". */
+export function describeRule(rule, keyLabel) {
   const parts = [
     metricLabel(rule?.metric),
     rule?.condition || ">",
     rule?.threshold ?? EMPTY,
   ];
   const text = parts.join(" ");
-  return rule?.window ? `${text} over ${rule.window}` : text;
+  const when = rule?.window ? `${text} over ${rule.window}` : text;
+  const filtered = describeFilters(rule?.filters, keyLabel);
+  return filtered ? `${when} · ${filtered}` : when;
 }
 
 /**
@@ -70,6 +74,25 @@ export function maskUrl(url) {
   } catch {
     return "(hidden)";
   }
+}
+
+// The sentinel an org-config read puts where a credential was. A channel's
+// header value reads back as the bare sentinel and its URL keeps scheme and
+// host with the secret part replaced in place
+// (agentcc/services/org_config_secrets.py), so a value holds a stored secret
+// when it is a SecretField mask or contains the sentinel. Sent back
+// unchanged, it keeps the stored value.
+const STORED_SECRET_SENTINEL = "__encrypted__";
+
+export const holdsStoredSecret = (value) =>
+  typeof value === "string" &&
+  (isMaskedSecret(value) || value.includes(STORED_SECRET_SENTINEL));
+
+// The message of a refused request: the API's own, else the request's.
+export function requestErrorMessage(error, fallback) {
+  if (typeof error?.result === "string" && error.result) return error.result;
+  if (typeof error?.message === "string" && error.message) return error.message;
+  return fallback;
 }
 
 /**

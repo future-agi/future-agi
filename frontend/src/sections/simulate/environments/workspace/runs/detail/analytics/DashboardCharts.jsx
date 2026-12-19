@@ -451,6 +451,7 @@ export function Bars({
           {rows.map((row, index) => (
             <Button
               key={row.id}
+              variant="outlined"
               size="small"
               onClick={() => onOpen(row)}
               title={row.label}

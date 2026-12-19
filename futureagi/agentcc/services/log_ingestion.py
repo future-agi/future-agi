@@ -16,19 +16,9 @@ from agentcc.services.key_metadata import (
     PLATFORM_FUNDED_BILLING,
     RL_SESSION_METERING_PURPOSE,
 )
+from agentcc.services.notification_filters import entry_is_error as _entry_is_error
 
 logger = structlog.get_logger(__name__)
-
-
-CLIENT_CANCELLED_STATUS_CODE = 499
-
-
-def _entry_is_error(entry: dict) -> bool:
-    """Client cancellations (HTTP 499) are not upstream or gateway errors."""
-    status_code = int(entry.get("status_code", 0) or 0)
-    if status_code == CLIENT_CANCELLED_STATUS_CODE:
-        return False
-    return bool(entry.get("is_error", False)) or status_code >= 400
 
 
 # The codes the gateway sets on a request a budget refused.
@@ -88,8 +78,45 @@ def _event_types(entry):
     return events
 
 
-def _dispatch_webhook_events(org, logs):
+class _EntryKeys:
+    """The gateway key of each entry of one ingested batch, as (id, name).
+
+    The id is the gateway key id (the log's ``auth_key_id``), the identity the
+    gateway itself has when it evaluates an alert rule, so a filter's key
+    means the same in both runtimes. The names are read in one query, on
+    first use, and shared by the batch's webhooks and email alerts. A key the
+    platform does not know (a config-file key) has only its id.
+    """
+
+    def __init__(self, org, logs):
+        self._org = org
+        self._logs = logs
+        self._names = None
+
+    def _read(self):
+        key_ids = {
+            key_id
+            for entry in self._logs
+            if isinstance(entry, dict) and (key_id := _entry_key_id(entry))
+        }
+        if not key_ids:
+            return {}
+        return dict(
+            AgentccAPIKey.no_workspace_objects.filter(
+                organization=self._org, gateway_key_id__in=key_ids
+            ).values_list("gateway_key_id", "name")
+        )
+
+    def of(self, entry):
+        if self._names is None:
+            self._names = self._read()
+        key_id = _entry_key_id(entry) or ""
+        return key_id, self._names.get(key_id, "")
+
+
+def _dispatch_webhook_events(org, logs, keys=None):
     from agentcc.models.webhook import AgentccWebhook, AgentccWebhookEvent
+    from agentcc.services.notification_filters import matches, route_fields
 
     webhooks = list(
         AgentccWebhook.no_workspace_objects.filter(
@@ -109,12 +136,14 @@ def _dispatch_webhook_events(org, logs):
     if not webhooks_by_event:
         return
 
+    keys = keys or _EntryKeys(org, logs)
     events_to_create = []
     for entry in logs:
         if not isinstance(entry, dict):
             continue
 
         is_error = _entry_is_error(entry)
+        key = keys.of(entry)
 
         base_payload = {
             "request_id": entry.get("request_id", ""),
@@ -146,12 +175,21 @@ def _dispatch_webhook_events(org, logs):
 
         for event_type in _event_types(entry):
             for webhook in webhooks_by_event.get(event_type, []):
+                # A webhook hears only the keys, metadata and
+                # status classes its filters name, and its payload says whose
+                # request it was.
+                if not matches(webhook.filters, entry, event_type, key):
+                    continue
                 events_to_create.append(
                     AgentccWebhookEvent(
                         organization=org,
                         webhook=webhook,
                         event_type=event_type,
-                        payload={**base_payload, "event": event_type},
+                        payload={
+                            **base_payload,
+                            **route_fields(entry, webhook.filters, *key),
+                            "event": event_type,
+                        },
                         status=AgentccWebhookEvent.PENDING,
                     )
                 )
@@ -174,7 +212,7 @@ def _dispatch_webhook_events(org, logs):
             logger.exception("webhook_immediate_delivery_failed", org_id=str(org.id))
 
 
-def _send_email_alerts(org, logs):
+def _send_email_alerts(org, logs, keys=None):
     """Start an email for each active alert of the org whose events a log
     entry raises, at most once per the alert's cooldown.
 
@@ -197,13 +235,19 @@ def _send_email_alerts(org, logs):
         record_delivery_error,
         send_alert_email_activity,
     )
+    from agentcc.services.notification_filters import matches, route_fields
 
     now = datetime.now(UTC)
-    alerts = AgentccEmailAlert.no_workspace_objects.filter(
-        organization=org, is_active=True, deleted=False
+    alerts = list(
+        AgentccEmailAlert.no_workspace_objects.filter(
+            organization=org, is_active=True, deleted=False
+        )
     )
+    keys = keys or _EntryKeys(org, logs)
     for alert in alerts:
         wanted = set(alert.events or [])
+        # An alert emails only about the keys, metadata and status
+        # classes its filters name.
         fired = next(
             (
                 (event_type, entry)
@@ -211,6 +255,7 @@ def _send_email_alerts(org, logs):
                 if isinstance(entry, dict)
                 for event_type in _event_types(entry)
                 if event_type in wanted
+                and matches(alert.filters, entry, event_type, keys.of(entry))
             ),
             None,
         )
@@ -227,6 +272,7 @@ def _send_email_alerts(org, logs):
         )
         if not claimed:
             continue
+        routed = route_fields(entry, alert.filters, *keys.of(entry))
         try:
             send_alert_email_activity.apply_async(
                 args=(
@@ -239,6 +285,18 @@ def _send_email_alerts(org, logs):
                         "status_code": entry.get("status_code", ""),
                         "error_code": entry.get("error_code", ""),
                         "error_message": entry.get("error_message", ""),
+                        # Whose request it was, where known.
+                        **{
+                            field: routed[field]
+                            for field in (
+                                "api_key_id",
+                                "api_key_name",
+                                "application",
+                                "service",
+                                "status_class",
+                            )
+                            if routed[field]
+                        },
                     },
                 ),
                 dispatch_timeout_seconds=5,
@@ -458,10 +516,13 @@ def ingest_request_logs(logs):
         return 0
 
     tool_calls = []
+    mcp_usage_events = []
     request_logs = []
     for entry in logs:
         if isinstance(entry, dict) and entry.get("kind") == "tool_call":
             tool_calls.append(entry)
+        elif isinstance(entry, dict) and entry.get("kind") == "mcp_call":
+            mcp_usage_events.append(entry)
         else:
             request_logs.append(entry)
 
@@ -484,6 +545,11 @@ def ingest_request_logs(logs):
         from agentcc.services.mcp_tool_call_ingestion import ingest as ingest_tool_calls
 
         ingested += ingest_tool_calls(tool_calls)
+
+    if mcp_usage_events:
+        from agentcc.services.mcp_usage_ingestion import ingest_mcp_call_usage
+
+        ingested += ingest_mcp_call_usage(mcp_usage_events)
 
     return ingested
 
@@ -934,13 +1000,15 @@ def _ingest_org_logs(org, logs):
         objects = [o for o in objects if o.id in saved_ids]
 
     if entries:
+        # One read of the batch's key names, shared by webhooks and alerts.
+        keys = _EntryKeys(org, entries)
         try:
-            _dispatch_webhook_events(org, entries)
+            _dispatch_webhook_events(org, entries, keys)
         except Exception:  # noqa: BLE001 - webhook delivery failure must not break ingestion
             logger.exception("webhook_dispatch_failed", org_id=str(org.id))
 
         try:
-            _send_email_alerts(org, entries)
+            _send_email_alerts(org, entries, keys)
         except Exception:  # noqa: BLE001 - email alert failure must not break ingestion
             logger.exception("email_alert_dispatch_failed", org_id=str(org.id))
 

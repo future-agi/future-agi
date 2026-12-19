@@ -300,7 +300,11 @@ export default function RevisionReview({ gatewayId, organizationId, canEdit }) {
       {failed && (
         <Alert
           severity="error"
-          action={<Button onClick={refresh}>Try again</Button>}
+          action={
+            <Button variant="outlined" onClick={refresh}>
+              Try again
+            </Button>
+          }
         >
           Could not load tool revisions or pins. Refresh to try again.
         </Alert>
@@ -379,6 +383,7 @@ export default function RevisionReview({ gatewayId, organizationId, canEdit }) {
                 <Box>
                   <CopyReferenceButton value={String(revision)} />
                   <Button
+                    variant="outlined"
                     disabled={disabled}
                     onClick={() => choose("unpin", { key: name, revision })}
                   >

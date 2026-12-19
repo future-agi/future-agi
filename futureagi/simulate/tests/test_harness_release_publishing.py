@@ -304,5 +304,89 @@ def test_installed_versions_expose_runnable_suites_side_by_side(
         (1, True, 1),
         (2, True, 2),
     ]
-    assert visible_suite(user.organization, suite_v1.id).id == suite_v1.id
-    assert visible_suite(user.organization, suite_v2.id).id == suite_v2.id
+    assert visible_suite(user.organization, suite_v1.id, workspace).id == suite_v1.id
+    assert visible_suite(user.organization, suite_v2.id, workspace).id == suite_v2.id
+
+
+def _suite(release, name, seed, workspace=None):
+    from simulate.models import HarnessSuiteRelease
+
+    with _system_release_context(release.organization):
+        return HarnessSuiteRelease.no_workspace_objects.create(
+            organization=release.organization,
+            workspace=workspace,
+            digest="sha256:" + hashlib.sha256(seed.encode()).hexdigest(),
+            name=name,
+            environment=release,
+            object_key=f"harness-releases/test/{seed}.tar.gz",
+            manifest={"name": name, "scenarios": [{"key": "c1", "origin": "base"}]},
+            personas=[],
+        )
+
+
+def test_install_of_release_built_in_another_workspace_is_scoped_to_the_install(
+    auth_client, member_client, user, workspace
+):
+    """A design's release stays in the workspace that built it until it is published; then
+    the workspace it is installed into sees it and its suites, and can run them. A suite a
+    third workspace customized on top of it stays in that workspace."""
+    from simulate.services.harness_release_publishing import list_installs
+    from simulate.services.harness_releases import (
+        ANY_WORKSPACE,
+        HostedHarnessError,
+        list_releases,
+        serialize_releases,
+        visible_suite,
+    )
+
+    organization = user.organization
+    builder, third = (
+        Workspace.objects.create(
+            name=name,
+            organization=organization,
+            is_default=False,
+            is_active=True,
+            created_by=user,
+        )
+        for name in ("Builder", "Third")
+    )
+    release = _release(organization, seed="built-elsewhere")
+    HarnessEnvironmentRelease.no_workspace_objects.filter(id=release.id).update(
+        workspace=builder
+    )
+    release.refresh_from_db()
+    suite = _suite(release, "support-desk_base", "built-elsewhere-suite", builder)
+    private_copy = _suite(release, "support-desk_custom", "third-copy", third)
+
+    def suite_ids(where):
+        rows = serialize_releases(organization, [release], where)
+        return [one["id"] for one in rows[0]["suites"]]
+
+    assert suite_ids(workspace) == []
+    assert suite_ids(builder) == [str(suite.id)]
+    assert release.digest not in {
+        one["digest"] for one in list_releases(organization, workspace)
+    }
+    with pytest.raises(HostedHarnessError):
+        visible_suite(organization, suite.id, workspace)
+
+    auth_client.post(BASE + "publish/", {"release_id": str(release.id)}, format="json")
+    installed = member_client.post(
+        BASE + "install/", {"name": "support-desk", "version": 1}, format="json"
+    )
+    assert installed.status_code == 201, installed.content
+    assert installed.json()["can_run"] is True
+    assert [one["id"] for one in installed.json()["release"]["suites"]] == [
+        str(suite.id)
+    ]
+    [listed] = list_installs(organization, workspace, "support-desk")
+    assert listed["can_run"] is True
+    assert [one["id"] for one in listed["release"]["suites"]] == [str(suite.id)]
+    assert visible_suite(organization, suite.id, workspace).id == suite.id
+    assert suite_ids(workspace) == [str(suite.id)]
+    assert sorted(suite_ids(third)) == sorted([str(suite.id), str(private_copy.id)])
+    assert sorted(suite_ids(ANY_WORKSPACE)) == sorted(
+        [str(suite.id), str(private_copy.id)]
+    )
+    with pytest.raises(HostedHarnessError):
+        visible_suite(organization, private_copy.id, workspace)

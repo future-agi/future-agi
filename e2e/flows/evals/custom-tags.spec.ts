@@ -44,7 +44,14 @@ test('EVAL-E2E-021: custom evaluation tags survive draft reopening and repeated 
   await test.step('reopen draft and enter tags', async () => {
     await page.goto(`/dashboard/evaluations/create/${id}`);
     await expect(page.getByRole('button', { name: client, exact: true })).toBeVisible({ timeout: UI_READY });
-    await page.getByPlaceholder('Eg: Hallucination detector').fill(name);
+    const nameField = page.getByPlaceholder('Eg: Hallucination detector');
+    const save = page.getByRole('button', { name: 'Save Evaluation', exact: true });
+    await nameField.fill(`-${name}`);
+    await expect(nameField).toHaveAccessibleDescription('Start and end the name with a letter or number.');
+    await expect(save).toBeDisabled();
+    await nameField.fill(name);
+    await expect(nameField).toHaveAttribute('aria-invalid', 'false');
+    await expect(save).toBeEnabled();
     const input = page.getByRole('textbox', { name: 'Add custom tag' });
     await input.fill(`  ${entered}  `);
     await input.press('Enter');

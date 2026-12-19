@@ -17,13 +17,14 @@
       "tracer/tests/test_metric_filter_family.py": 18,
       "tracer/tests/test_metric_progress_closeout_clickhouse.py": 3,
       "tracer/tests/test_metric_schema_contract.py": 21,
+      "tracer/tests/test_observe_io_content_filter_ch25.py": 3,
       "tracer/tests/test_session_annotation_graph_ch25.py": 15,
       "tracer/tests/test_session_annotation_membership_ch25.py": 28,
       "tracer/tests/test_session_rollup_projection_ch25.py": 22,
       "tracer/tests/test_span_long_text_population_equality_ch25.py": 2
     },
     "reason": "^(?:Skipped:\\ explicit\\ isolated\\ native\\ engine\\ required|Skipped:\\ isolated\\ native\\ fixture\\ engine\\ required|Skipped:\\ live\\ ClickHouse\\ tests\\ are\\ opt\\-in:\\ set\\ FI_LIVE_CH_TESTS=1|Skipped:\\ optional\\ isolated\\ ClickHouse\\ engine|Skipped:\\ optional\\ isolated\\ ClickHouse\\ execution\\ engine|Skipped:\\ owned\\ ClickHouse\\ change\\-discovery\\ sidecar\\ not\\ requested|Skipped:\\ owned\\ ClickHouse\\ sidecar\\ not\\ requested|Skipped:\\ refusing\\ to\\ run\\ outside\\ the\\ ch_rehearsal\\ harness\\ \\(CH25_DATABASE='test_tfc'\\);\\ set\\ CH25_DATABASE=ch_rehearsal|Skipped:\\ requires\\ explicit\\ owned\\ B20\\ native\\ ClickHouse\\ runtime|Skipped:\\ requires\\ the\\ owned\\ isolated\\ session\\-annotation\\ ClickHouse\\ fixture)$",
-    "why": "Opt-in by design: live ClickHouse (owned, isolated or live, or the ch_rehearsal harness). No CI job provides one; TH-10617 runs these. 253 tests in 20 files: 251 on 22 Nov (Backend CI run 45072697969), plus 2 live change-discovery tests added since.",
+    "why": "Opt-in by design: live ClickHouse (owned, isolated or live, or the ch_rehearsal harness). No CI job provides one; TH-10617 runs these. 256 tests in 21 files: 251 on 22 Nov (Backend CI run 45072697969), plus 2 live change-discovery tests and 3 live Output/Input content-filter tests added since.",
     "issue": "TH-10617",
     "owner": "model_hub and tracer",
     "expires": "2027-01-06"
@@ -218,16 +219,6 @@
     "owner": "ee usage",
     "expires": "2027-01-06",
     "runs": "internal"
-  },
-  {
-    "files": {
-      "ee/usage/tests/test_managed_credit_models.py": 1
-    },
-    "reason": "^Skipped:\\ could\\ not\\ import\\ 'accounts\\.services\\.hard_erase':\\ No\\ module\\ named\\ 'accounts\\.services\\.hard_erase'$",
-    "why": "Deferred account erasure slice: accounts.services.hard_erase has not landed yet on release/2026-12-11. 1 test measured in Backend CI job 150775349404.",
-    "issue": "TH-13800",
-    "owner": "ee usage",
-    "expires": "2027-01-06"
   },
   {
     "files": {

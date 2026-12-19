@@ -193,6 +193,7 @@ def main():
     provision_scenarios(attempt, {
         "operation": "provision",
         "name": "Suite",
+        "agent_name": os.environ.get("SEED_AGENT_NAME"),
         "modality": "voice",
         "personas": [
             {"scenario_key": key(n), "name": n, "role": "customer", "situation": "s", "outcome": "o",
@@ -283,6 +284,7 @@ export function seedEnvironment(opts: {
   organizationId: string;
   workspaceId: string;
   name: string;
+  agentName?: string;
   /** How many environment versions; each after the first adds the rule "rule added in v<n>". */
   environmentVersions?: number;
   /**
@@ -306,6 +308,7 @@ export function seedEnvironment(opts: {
     SEED_WORKSPACE_ID: opts.workspaceId,
     SEED_SUFFIX: suffix,
     SEED_NAME: opts.name,
+    SEED_AGENT_NAME: opts.agentName ?? '',
     SEED_ENVIRONMENT_VERSIONS: String(opts.environmentVersions ?? 1),
     SEED_OWNER_PROJECT_ID: opts.owner?.projectId ?? '',
     SEED_AGENT_VERSION: opts.agentVersion ? '1' : '0',

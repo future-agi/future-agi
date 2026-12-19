@@ -118,7 +118,7 @@ function FileRow({ file, accept, onRetry, onRemove, timeout, preparing }) {
         {status === "failed" &&
           onRetry &&
           RETRYABLE_UPLOADS.includes(file.error) && (
-            <Button
+            <Button variant="outlined"
               size="small"
               aria-label={`Retry ${file.name}`}
               onClick={() => onRetry(file.id)}

@@ -592,13 +592,6 @@ const ObserveToolbar = ({
       <DialogTitle id={sheetTitleId} sx={{ pr: 7 }}>
         Trace list options
       </DialogTitle>
-      <IconButton
-        aria-label="Close trace list options"
-        onClick={closeSheet}
-        sx={{ position: "absolute", top: 12, right: 12 }}
-      >
-        <Iconify icon="solar:close-linear" width={20} />
-      </IconButton>
       <DialogContent dividers sx={{ px: 2 }}>
         {dateLabel && !isGraphCompareActive && (
           <Stack gap={0.75} mb={1.5}>

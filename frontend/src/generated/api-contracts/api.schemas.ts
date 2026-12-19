@@ -106,12 +106,26 @@ export interface RecoveryCodesRegenerateResponseApi {
   recovery_codes: string[];
 }
 
-export type TwoFactorStatusApiMethods = { [key: string]: string };
+export interface TOTPStatusApi {
+  enabled: boolean;
+  confirmed_at: string | null;
+}
+
+export interface PasskeyStatusApi {
+  enabled: boolean;
+  /** @minimum 0 */
+  count: number;
+}
+
+export interface TwoFactorMethodsApi {
+  totp: TOTPStatusApi;
+  passkey: PasskeyStatusApi;
+}
 
 export interface TwoFactorStatusApi {
   two_factor_enabled: boolean;
-  methods: TwoFactorStatusApiMethods;
-  recovery_codes_remaining: number;
+  methods: TwoFactorMethodsApi;
+  recovery_codes_remaining: number | null;
 }
 
 export interface TOTPDisableApi {
@@ -599,6 +613,15 @@ export const CreateSecretKeyApiType = {
   rl_trainer: "rl_trainer",
 } as const;
 
+export type CreateSecretKeyApiScope =
+  (typeof CreateSecretKeyApiScope)[keyof typeof CreateSecretKeyApiScope];
+
+export const CreateSecretKeyApiScope = {
+  full: "full",
+  "observe:read": "observe:read",
+  "evaluations:run": "evaluations:run",
+} as const;
+
 export interface CreateSecretKeyApi {
   /**
    * @minLength 1
@@ -608,6 +631,7 @@ export interface CreateSecretKeyApi {
   /** Optional expiry. Omit or send null for a key that never expires. */
   expires_at?: string | null;
   type?: CreateSecretKeyApiType;
+  scope?: CreateSecretKeyApiScope;
   simulation_environment_id?: string;
 }
 
@@ -624,6 +648,8 @@ export interface SecretKeyCreateResultApi {
   /** @minLength 1 */
   masked_secret_key: string;
   expires_at: string | null;
+  /** @minLength 1 */
+  scope?: string;
 }
 
 export interface SecretKeyCreateResponseApi {
@@ -654,6 +680,9 @@ export interface SecretKeyListItemApi {
   can_switch: boolean;
   expires_at: string | null;
   is_expired: boolean;
+  /** @minLength 1 */
+  scope?: string;
+  retired_at?: string;
 }
 
 export interface SecretKeyListResultApi {
@@ -3874,6 +3903,29 @@ export const AgentccEmailAlertApiProvider = {
   smtp: "smtp",
 } as const;
 
+export type NotificationFiltersApiStatusClassesItem =
+  (typeof NotificationFiltersApiStatusClassesItem)[keyof typeof NotificationFiltersApiStatusClassesItem];
+
+export const NotificationFiltersApiStatusClassesItem = {
+  "4xx": "4xx",
+  "5xx": "5xx",
+  provider: "provider",
+} as const;
+
+/**
+ * x-agentcc-metadata key (application, service, featureId ...) to the values that match. Exact and case-sensitive.
+ */
+export type NotificationFiltersApiMetadata = { [key: string]: string[] };
+
+export interface NotificationFiltersApi {
+  /** Gateway key ids (gateway_key_id). A key name also matches, but is not unique and stops matching when the key is renamed. Exact and case-sensitive. */
+  api_keys?: string[];
+  /** x-agentcc-metadata key (application, service, featureId ...) to the values that match. Exact and case-sensitive. */
+  metadata?: NotificationFiltersApiMetadata;
+  /** 4xx, 5xx or provider. Narrows error.occurred only. */
+  status_classes?: NotificationFiltersApiStatusClassesItem[];
+}
+
 export interface AgentccEmailAlertApi {
   readonly id?: string;
   readonly organization?: string;
@@ -3893,6 +3945,7 @@ export interface AgentccEmailAlertApi {
    * @maximum 2147483647
    */
   cooldown_minutes?: number;
+  filters?: NotificationFiltersApi;
   readonly last_triggered_at?: string;
   /** @minLength 1 */
   readonly last_error?: string;
@@ -4564,6 +4617,29 @@ export interface GatewayBatchSubmitResponseApi {
   result: GatewayBatchSubmitResultApi;
 }
 
+export interface GatewayAlertChannelTestRequestApi {
+  /** @minLength 1 */
+  name: string;
+}
+
+export interface GatewayAlertChannelTestResultApi {
+  /** @minLength 1 */
+  channel: string;
+  type: string;
+  delivered: boolean;
+  /** HTTP status the destination answered; 0 when none came. */
+  status_code: number;
+  /** The gateway's egress guard refused the destination's address. */
+  refused: boolean;
+  error: string;
+  response_body: string;
+}
+
+export interface GatewayAlertChannelTestResponseApi {
+  status: boolean;
+  result: GatewayAlertChannelTestResultApi;
+}
+
 export type GatewayMCPToolTestRequestApiArguments = {
   [key: string]: { [key: string]: unknown };
 };
@@ -4673,6 +4749,37 @@ export interface GatewayToggleGuardrailRequestApi {
   /** @minLength 1 */
   name: string;
   enabled: boolean;
+}
+
+export type GatewayAlertChannelFieldsApiType =
+  (typeof GatewayAlertChannelFieldsApiType)[keyof typeof GatewayAlertChannelFieldsApiType];
+
+export const GatewayAlertChannelFieldsApiType = {
+  webhook: "webhook",
+  slack: "slack",
+  log: "log",
+} as const;
+
+export type GatewayAlertChannelFieldsApiHeaders = { [key: string]: string };
+
+/**
+ * The channel's new fields. A URL or header value sent back as a read shows it keeps the stored value while the type and URL stay as stored.
+ */
+export interface GatewayAlertChannelFieldsApi {
+  /** @minLength 1 */
+  name: string;
+  type: GatewayAlertChannelFieldsApiType;
+  url?: string;
+  headers?: GatewayAlertChannelFieldsApiHeaders;
+}
+
+export interface GatewayAlertChannelUpdateRequestApi {
+  /**
+   * The channel's current name, as rules refer to it.
+   * @minLength 1
+   */
+  name: string;
+  channel: GatewayAlertChannelFieldsApi;
 }
 
 export type GatewayConfigPatchRequestApiGuardrails = {
@@ -8412,6 +8519,7 @@ export interface AgentccWebhookApi {
   is_active?: boolean;
   headers?: AgentccWebhookApiHeaders;
   description?: string;
+  filters?: NotificationFiltersApi;
   readonly created_at?: string;
   readonly updated_at?: string;
 }
@@ -40535,6 +40643,7 @@ export interface AgentVersionSkillAttachItemApi {
 
 export interface AgentVersionChangeRequestApi {
   kind: AgentVersionChangeRequestApiKind;
+  source_version_id?: string;
   archive_artifact_id?: string;
   /**
    * @minLength 1
@@ -48676,12 +48785,15 @@ export interface HarnessActorApi {
   max_lines: number;
   /** Scenarios that include the actor. */
   scenarios: number;
+  /** The keys of the scenarios that include the actor; `scenarios` counts them. */
+  scenario_names: string[];
   /** The decision taken on the actor in the draft's change review; null when none holds. */
   review_decision?: HarnessActorApiReviewDecision;
   /** Scenarios that bring the actor in by their own trigger, with when it comes in there. */
   arrival_overrides: HarnessActorArrivalOverrideApi[];
   provenance: HarnessActorProvenanceApi;
   removable: boolean;
+  /** Why the actor cannot be removed. When it is in any scenario, the first reason says so. */
   removal_blocked_by: string[];
   locked_fields: HarnessActorLockedFieldApi[];
   reaches: string[];
@@ -96419,6 +96531,14 @@ export type SimulateApiHarnessJobsScenariosParams = {
    */
   suite_version_id?: string;
   /**
+   * Only scenarios whose Tag is one of these values.
+   */
+  tags?: string[];
+  /**
+   * Only scenarios whose Tag is not one of these values.
+   */
+  tags_not?: string[];
+  /**
    * Only scenarios whose Scenario is one of these values.
    */
   name?: string[];
@@ -96426,6 +96546,18 @@ export type SimulateApiHarnessJobsScenariosParams = {
    * Only scenarios whose Scenario is not one of these values.
    */
   name_not?: string[];
+  /**
+   * Only scenarios whose Scenario contains one of these values.
+   */
+  name__contains?: string[];
+  /**
+   * Only scenarios whose Scenario not contains one of these values.
+   */
+  name__not_contains?: string[];
+  /**
+   * Only scenarios whose Scenario starts with one of these values.
+   */
+  name__starts_with?: string[];
   /**
    * Only scenarios whose Use case is one of these values.
    */
@@ -96442,6 +96574,18 @@ export type SimulateApiHarnessJobsScenariosParams = {
    * Only scenarios whose Situation is not one of these values.
    */
   instruction_not?: string[];
+  /**
+   * Only scenarios whose Situation contains one of these values.
+   */
+  instruction__contains?: string[];
+  /**
+   * Only scenarios whose Situation not contains one of these values.
+   */
+  instruction__not_contains?: string[];
+  /**
+   * Only scenarios whose Situation starts with one of these values.
+   */
+  instruction__starts_with?: string[];
   /**
    * Only scenarios whose Name is one of these values.
    */

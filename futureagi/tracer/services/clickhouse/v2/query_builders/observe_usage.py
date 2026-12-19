@@ -6,6 +6,8 @@ root cannot exclude a trace whose generation carries the matching usage.
 Voice, prototype, tasks and raw SPAN_ATTRIBUTE filters retain their contracts.
 """
 
+import re
+
 from tracer.services.clickhouse.query_builders.base import _unix_microseconds
 from tracer.services.clickhouse.query_builders.trace_usage import (
     USAGE_COLUMNS,
@@ -35,6 +37,29 @@ def usage_column(item):
     key = item.get("column_id") or item.get("columnId")
     column = ClickHouseFilterBuilderV2.SYSTEM_METRIC_MAP.get(key, key)
     return column if column in USAGE_COLUMNS else None
+
+
+def content_filter(item):
+    """An input/output SYSTEM_METRIC leaf (Observe's Input/Output filter)."""
+    config = item.get("filter_config") or item.get("filterConfig") or {}
+    col_type = str(config.get("col_type") or config.get("colType") or "").upper()
+    key = item.get("column_id") or item.get("columnId")
+    return col_type == "SYSTEM_METRIC" and key in ("input", "output")
+
+
+_PARAM_REF = re.compile(r"%\((\w+)\)s")
+
+
+def _prefix_params(sql, params, prefix):
+    """Rename ``params`` (and their references in ``sql``) with ``prefix`` so
+    two independently compiled fragments can share one statement."""
+
+    def rename(match):
+        name = match.group(1)
+        return f"%({prefix}{name})s" if name in params else match.group(0)
+
+    renamed = {f"{prefix}{name}": value for name, value in params.items()}
+    return _PARAM_REF.sub(rename, sql), renamed
 
 
 class ObserveUsageFilterBuilderV2(ClickHouseFilterBuilderV2):
@@ -94,10 +119,14 @@ class ObserveTraceListQueryBuilderV2(TraceListQueryBuilderV2):
         if any(item.get("column_id") not in USAGE_COLUMNS for item in sort_params):
             raise ValueError("Only cost and token sorting is supported")
         if any(
-            not self.is_datetime_filter(item) and not usage_column(item)
+            not self.is_datetime_filter(item)
+            and not usage_column(item)
+            and not content_filter(item)
             for item in self.filters
         ):
-            raise ValueError("Usage sorting supports only date and usage filters")
+            raise ValueError(
+                "Usage sorting supports only date, usage and input/output filters"
+            )
         # Reuse strict list-window semantics, including half-open exclusions and
         # microsecond equality. The general span compiler uses inclusive BETWEEN
         # and must not reinterpret these time leaves. Freeze defaults across the
@@ -136,6 +165,32 @@ class ObserveTraceListQueryBuilderV2(TraceListQueryBuilderV2):
                 if self.simulation_filter == SIMULATION_FILTER_EXCLUDE
                 else " AND countIf(live.is_sim_marked = 1) > 0"
             )
+        # Input/output leaves match a trace when any of its live spans
+        # matches, as on the unsorted list. They are compiled per span with
+        # the project scope bound, so the filter builder's trajectory-store
+        # refusal and inline-scope guard apply unchanged.
+        content_select = ""
+        content_having = ""
+        content_filters = [item for item in self.filters if content_filter(item)]
+        if content_filters:
+            content_compiler = ClickHouseFilterBuilderV2(
+                table=self.TABLE,
+                query_mode=ClickHouseFilterBuilderV2.QUERY_MODE_SPAN,
+                project_id=self.project_id,
+            )
+            content_predicate, content_params = content_compiler.translate(
+                content_filters
+            )
+            if content_predicate:
+                content_predicate, content_params = _prefix_params(
+                    content_predicate, content_params, "content_"
+                )
+                params.update(content_params)
+                content_select = (
+                    f",\n                        toUInt8({content_predicate}) "
+                    "AS is_content_match"
+                )
+                content_having = " AND countIf(live.is_content_match = 1) > 0"
         root_condition = f"""(parent_span_id IS NULL OR parent_span_id = '')
             AND {time_condition} AND ({exclusion or "1 = 1"})"""
         fields = [
@@ -178,7 +233,7 @@ class ObserveTraceListQueryBuilderV2(TraceListQueryBuilderV2):
                     {usage_aggregate_sql(prefix="live.", coverage="live.usage_coverage")}
                 FROM (
                     SELECT {source_columns},
-                        {usage_coverage_sql(attrs="attrs_string", include_summary=True)} AS usage_coverage{sim_select}
+                        {usage_coverage_sql(attrs="attrs_string", include_summary=True)} AS usage_coverage{sim_select}{content_select}
                     FROM spans FINAL
                     PREWHERE {self.project_filter_sql()}
                         AND trace_id IN (
@@ -190,7 +245,7 @@ class ObserveTraceListQueryBuilderV2(TraceListQueryBuilderV2):
                     WHERE is_deleted = 0
                 ) AS live
                 GROUP BY project_id, trace_id
-                HAVING countIf({root_condition}) > 0{sim_having}
+                HAVING countIf({root_condition}) > 0{sim_having}{content_having}
             ) AS usage_roots
             WHERE {predicate or "1 = 1"}
         """

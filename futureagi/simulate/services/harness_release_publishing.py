@@ -71,7 +71,9 @@ def _serialize_install(
     release_payload: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     if release_payload is None:
-        serialized = serialize_releases(install.organization, [install.release])
+        serialized = serialize_releases(
+            install.organization, [install.release], install.workspace
+        )
         release_payload = serialized[0] if serialized else None
     suites = (release_payload or {}).get("suites") or []
     return {
@@ -169,7 +171,8 @@ def list_installs(organization, workspace, name: str = "") -> list[dict]:
     installs = list(qs)
     unique_releases = list({one.release_id: one.release for one in installs}.values())
     by_release_id = {
-        item["id"]: item for item in serialize_releases(organization, unique_releases)
+        item["id"]: item
+        for item in serialize_releases(organization, unique_releases, workspace)
     }
     return [
         _serialize_install(one, by_release_id.get(str(one.release_id)))

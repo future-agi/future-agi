@@ -31,8 +31,8 @@ from uuid import uuid4
 import structlog
 from asgiref.sync import sync_to_async
 from django.conf import settings
+from django.db import DatabaseError, close_old_connections, transaction
 from django.db import Error as DjangoDBError
-from django.db import close_old_connections, transaction
 from django.utils import timezone
 from temporalio import activity
 
@@ -54,6 +54,13 @@ from simulate.services.execution_metadata import (
     append_tool_columns_to_execution_metadata,
 )
 from simulate.services.harness_evals import effective_simulation_mapping
+from simulate.services.livekit_tool_evaluation import (
+    LiveKitToolPreparationError,
+    is_livekit_voice_call,
+    livekit_tool_input,
+    prepare_livekit_tools,
+    store_livekit_tools,
+)
 from simulate.services.scoring_status import (
     REASON_EVAL_GRADING_FAILED,
     REASON_EVAL_RESULT_NOT_SAVED,
@@ -2389,6 +2396,9 @@ async def run_tool_call_evaluation(
             )
             return RunToolCallEvaluationOutput(success=True)
 
+        except LiveKitToolPreparationError:
+            # Allow the workflow's evaluation retry policy to retry before billing.
+            raise
         except asyncio.CancelledError:
             cancel_event.set()
             activity.logger.info(
@@ -2565,8 +2575,13 @@ def _run_tool_evaluation_standalone(
             ):
                 return
 
-        # Skip if no service_provider_call_id for VOICE agents
-        if (
+        livekit = is_livekit_voice_call(call_execution, test_execution)
+        if livekit:
+            prepared = livekit_tool_input(call_execution, test_execution)
+            if prepared is None:
+                return
+            reset, messages = prepared
+        elif (
             call_execution.simulation_call_type != CallExecution.SimulationCallType.TEXT
             and not call_execution.service_provider_call_id
         ):
@@ -2583,14 +2598,6 @@ def _run_tool_evaluation_standalone(
         agent_definition = test_execution.agent_definition
         if not agent_definition:
             agent_definition = test_execution.run_test.agent_definition
-        selected_version = test_execution.agent_version
-        agent_version = None
-        if not selected_version:
-            agent_version = agent_definition.latest_version
-        else:
-            agent_version = agent_definition.get_version(selected_version.id)
-
-        snapshot = agent_version.configuration_snapshot
         agent_type = agent_definition.agent_type
         is_text_agent = agent_type == AgentDefinition.AgentTypeChoices.TEXT
 
@@ -2614,7 +2621,14 @@ def _run_tool_evaluation_standalone(
             except Exception as e:
                 logger.error(f"Error fetching chat data from database: {str(e)}")
                 return
-        else:
+        elif not livekit:
+            selected_version = test_execution.agent_version
+            agent_version = (
+                agent_definition.get_version(selected_version.id)
+                if selected_version
+                else agent_definition.latest_version
+            )
+            snapshot = agent_version.configuration_snapshot if agent_version else {}
             # VOICE agent — use customer_call_id already set by Phase 5
             try:
                 from ee.agenthub.tool_eval_agent.adapters import (
@@ -2626,6 +2640,12 @@ def _run_tool_evaluation_standalone(
                         "Could not import ee.agenthub.tool_eval_agent.adapters",
                         exc_info=True,
                     )
+                return
+
+            # Only VAPI fetches a customer call. A different recorded target
+            # must not fall through to a LiveKit snapshot on a partial rerun.
+            customer_provider = snapshot.get("provider", ProviderChoices.VAPI)
+            if customer_provider != ProviderChoices.VAPI:
                 return
 
             customer_api_key = resolve_api_key_for_version(agent_version)
@@ -2651,21 +2671,8 @@ def _run_tool_evaluation_standalone(
 
             logger.info(f"Using customer_call_id: {customer_call_id}")
 
-            customer_provider = snapshot.get("provider", ProviderChoices.VAPI)
-            from simulate.semantics import ToolCallingSupportedProviders
-
-            provider_value = getattr(customer_provider, "value", customer_provider)
-            if provider_value not in [p.value for p in ToolCallingSupportedProviders]:
-                # Only some providers have a tool-call adapter; gate here so an
-                # unsupported provider (e.g. Bland) skips cleanly instead of
-                # raising into the broad except and silently no-op'ing.
-                logger.info(
-                    f"Tool evaluation not supported for provider "
-                    f"'{provider_value}' (call {call_execution.id}), skipping"
-                )
-                return
-            adapter = get_tool_call_adapter(customer_provider)
-            messages = adapter.get_tool_call_transcript(
+            voice_adapter = get_tool_call_adapter(customer_provider)
+            messages = voice_adapter.get_tool_call_transcript(
                 call_execution=call_execution,
                 customer_call_id=customer_call_id,
                 api_key=customer_api_key,
@@ -2686,6 +2693,13 @@ def _run_tool_evaluation_standalone(
                     if cancel_event is not None and cancel_event.is_set():
                         return
                     if not _is_eval_only_owner_for_locked_call(locked, child_rerun_id):
+                        return
+                    if livekit:
+                        call_execution.evaluation_data = {
+                            **(call_execution.evaluation_data or {}),
+                            "tool_column_order": [],
+                        }
+                        store_livekit_tools(call_execution, expected_reset=reset)
                         return
                     eval_data = (
                         dict(locked.evaluation_data)
@@ -2812,10 +2826,8 @@ def _run_tool_evaluation_standalone(
             ):
                 return
 
-        if new_tool_columns:
-            merged_meta = append_tool_columns_to_execution_metadata(
-                test_execution, new_tool_columns
-            )
+        def reconcile_columns(merged_meta):
+            nonlocal call_column_order
             merged_order = merged_meta.get("column_order")
             if isinstance(merged_order, list):
                 canonical_by_name = {
@@ -2851,7 +2863,54 @@ def _run_tool_evaluation_standalone(
                                 old_id
                             )
 
-        if _is_persisted_call_execution(call_execution):
+        claim_livekit = livekit and child_rerun_id is None
+        if new_tool_columns and not claim_livekit:
+            reconcile_columns(
+                append_tool_columns_to_execution_metadata(
+                    test_execution, new_tool_columns
+                )
+            )
+
+        if claim_livekit:
+            # Resolve concurrent column IDs in the same transaction as the
+            # claim. A stale attempt must not publish columns or incur cost.
+            try:
+                with transaction.atomic():
+                    call_execution.evaluation_data = {
+                        **(call_execution.evaluation_data or {}),
+                        "tool_column_order": call_column_order,
+                    }
+                    call_execution.tool_outputs = dict(phase1_tool_outputs)
+                    if (
+                        cancel_event is not None and cancel_event.is_set()
+                    ) or not prepare_livekit_tools(
+                        call_execution, test_execution, new_tool_columns, reset
+                    ):
+                        return
+                    if new_tool_columns:
+                        reconcile_columns(test_execution.execution_metadata)
+                        if (
+                            phase1_tool_outputs.keys()
+                            != call_execution.tool_outputs.keys()
+                        ):
+                            call_execution.refresh_from_db(fields=["evaluation_data"])
+                            call_execution.evaluation_data["tool_column_order"] = (
+                                call_column_order
+                            )
+                            call_execution.tool_outputs = dict(phase1_tool_outputs)
+                            call_execution.save(
+                                update_fields=["evaluation_data", "tool_outputs"]
+                            )
+                    running = dict(call_execution.tool_outputs)
+            except (DatabaseError, RuntimeError):
+                call_execution.refresh_from_db(
+                    fields=["tool_outputs", "evaluation_data"]
+                )
+                test_execution.refresh_from_db(fields=["execution_metadata"])
+                raise LiveKitToolPreparationError(
+                    "Could not prepare LiveKit tool evaluation"
+                ) from None
+        elif _is_persisted_call_execution(call_execution):
             with transaction.atomic():
                 locked = CallExecution.objects.select_for_update().get(
                     id=call_execution.pk
@@ -3104,6 +3163,12 @@ def _run_tool_evaluation_standalone(
                     return
                 if not _is_eval_only_owner_for_locked_call(locked, child_rerun_id):
                     return
+                if livekit and child_rerun_id is None:
+                    call_execution.tool_outputs = phase2_tool_outputs
+                    store_livekit_tools(
+                        call_execution, expected_reset=reset, running=running
+                    )
+                    return
                 merged_tool_outputs = (
                     dict(locked.tool_outputs)
                     if isinstance(locked.tool_outputs, dict)
@@ -3123,6 +3188,8 @@ def _run_tool_evaluation_standalone(
             f"- evaluated {len(tool_calls_data)} tool call(s)"
         )
 
+    except LiveKitToolPreparationError:
+        raise
     except Exception as e:
         # The evaluation body can raise with a judge's text in the message, so
         # only the class and frame locations are logged.

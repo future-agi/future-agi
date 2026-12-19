@@ -56,10 +56,23 @@ export const Accounts2faRecoveryCodesRegenerateCreateResponse = zod.object({
 /**
  * GET /accounts/2fa/status/ - Current 2FA status.
  */
+export const accounts2faStatusListResponseMethodsPasskeyCountMin = 0;
+
 export const Accounts2faStatusListResponse = zod.object({
   two_factor_enabled: zod.boolean(),
-  methods: zod.record(zod.string(), zod.string()),
-  recovery_codes_remaining: zod.number(),
+  methods: zod.object({
+    totp: zod.object({
+      enabled: zod.boolean(),
+      confirmed_at: zod.union([zod.iso.datetime({ offset: true }), zod.null()]),
+    }),
+    passkey: zod.object({
+      enabled: zod.boolean(),
+      count: zod
+        .number()
+        .min(accounts2faStatusListResponseMethodsPasskeyCountMin),
+    }),
+  }),
+  recovery_codes_remaining: zod.union([zod.number(), zod.null()]),
 });
 
 /**
@@ -598,6 +611,7 @@ export const AccountsKeyEnableKeyResponse = zod.object({
 export const accountsKeyGenerateSecretKeyBodyKeyNameMax = 100;
 
 export const accountsKeyGenerateSecretKeyBodyTypeDefault = `user`;
+export const accountsKeyGenerateSecretKeyBodyScopeDefault = `full`;
 
 export const AccountsKeyGenerateSecretKeyBody = zod.object({
   key_name: zod.string().min(1).max(accountsKeyGenerateSecretKeyBodyKeyNameMax),
@@ -611,6 +625,9 @@ export const AccountsKeyGenerateSecretKeyBody = zod.object({
   type: zod
     .enum(["user", "coding_agent", "rl_trainer"])
     .default(accountsKeyGenerateSecretKeyBodyTypeDefault),
+  scope: zod
+    .enum(["full", "observe:read", "evaluations:run"])
+    .default(accountsKeyGenerateSecretKeyBodyScopeDefault),
   simulation_environment_id: zod.guid().optional(),
 });
 
@@ -624,6 +641,7 @@ export const AccountsKeyGenerateSecretKeyResponse = zod.object({
     secret_key: zod.string().min(1),
     masked_secret_key: zod.string().min(1),
     expires_at: zod.iso.datetime({ offset: true }).nullable(),
+    scope: zod.string().min(1).optional(),
   }),
 });
 
@@ -649,6 +667,8 @@ export const AccountsKeyGetSecretKeysResponse = zod.object({
         can_switch: zod.boolean(),
         expires_at: zod.iso.datetime({ offset: true }).nullable(),
         is_expired: zod.boolean(),
+        scope: zod.string().min(1).optional(),
+        retired_at: zod.iso.datetime({ offset: true }).optional(),
       }),
     ),
   }),
@@ -7226,6 +7246,10 @@ export const agentccEmailAlertsListResponseResultsItemCooldownMinutesMin =
   -2147483648;
 export const agentccEmailAlertsListResponseResultsItemCooldownMinutesMax = 2147483647;
 
+export const agentccEmailAlertsListResponseResultsItemFiltersApiKeysItemMax = 256;
+
+export const agentccEmailAlertsListResponseResultsItemFiltersMetadataItemMax = 256;
+
 export const AgentccEmailAlertsListResponse = zod.object({
   count: zod.number(),
   next: zod.url().optional(),
@@ -7249,6 +7273,43 @@ export const AgentccEmailAlertsListResponse = zod.object({
         .min(agentccEmailAlertsListResponseResultsItemCooldownMinutesMin)
         .max(agentccEmailAlertsListResponseResultsItemCooldownMinutesMax)
         .optional(),
+      filters: zod
+        .object({
+          api_keys: zod
+            .array(
+              zod
+                .string()
+                .min(1)
+                .max(
+                  agentccEmailAlertsListResponseResultsItemFiltersApiKeysItemMax,
+                ),
+            )
+            .optional()
+            .describe(
+              "Gateway key ids (gateway_key_id). A key name also matches, but is not unique and stops matching when the key is renamed. Exact and case-sensitive.",
+            ),
+          metadata: zod
+            .record(
+              zod.string(),
+              zod.array(
+                zod
+                  .string()
+                  .min(1)
+                  .max(
+                    agentccEmailAlertsListResponseResultsItemFiltersMetadataItemMax,
+                  ),
+              ),
+            )
+            .optional()
+            .describe(
+              "x-agentcc-metadata key (application, service, featureId ...) to the values that match. Exact and case-sensitive.",
+            ),
+          status_classes: zod
+            .array(zod.enum(["4xx", "5xx", "provider"]))
+            .optional()
+            .describe("4xx, 5xx or provider. Narrows error.occurred only."),
+        })
+        .optional(),
       last_triggered_at: zod.iso.datetime({ offset: true }).optional(),
       last_error: zod.string().min(1).optional(),
       last_error_at: zod.iso.datetime({ offset: true }).optional(),
@@ -7267,6 +7328,10 @@ export const agentccEmailAlertsCreateBodyNameMax = 255;
 export const agentccEmailAlertsCreateBodyCooldownMinutesMin = -2147483648;
 export const agentccEmailAlertsCreateBodyCooldownMinutesMax = 2147483647;
 
+export const agentccEmailAlertsCreateBodyFiltersApiKeysItemMax = 256;
+
+export const agentccEmailAlertsCreateBodyFiltersMetadataItemMax = 256;
+
 export const AgentccEmailAlertsCreateBody = zod.object({
   name: zod.string().min(1).max(agentccEmailAlertsCreateBodyNameMax),
   recipients: zod.looseObject({}).optional(),
@@ -7278,6 +7343,39 @@ export const AgentccEmailAlertsCreateBody = zod.object({
     .number()
     .min(agentccEmailAlertsCreateBodyCooldownMinutesMin)
     .max(agentccEmailAlertsCreateBodyCooldownMinutesMax)
+    .optional(),
+  filters: zod
+    .object({
+      api_keys: zod
+        .array(
+          zod
+            .string()
+            .min(1)
+            .max(agentccEmailAlertsCreateBodyFiltersApiKeysItemMax),
+        )
+        .optional()
+        .describe(
+          "Gateway key ids (gateway_key_id). A key name also matches, but is not unique and stops matching when the key is renamed. Exact and case-sensitive.",
+        ),
+      metadata: zod
+        .record(
+          zod.string(),
+          zod.array(
+            zod
+              .string()
+              .min(1)
+              .max(agentccEmailAlertsCreateBodyFiltersMetadataItemMax),
+          ),
+        )
+        .optional()
+        .describe(
+          "x-agentcc-metadata key (application, service, featureId ...) to the values that match. Exact and case-sensitive.",
+        ),
+      status_classes: zod
+        .array(zod.enum(["4xx", "5xx", "provider"]))
+        .optional()
+        .describe("4xx, 5xx or provider. Narrows error.occurred only."),
+    })
     .optional(),
 });
 
@@ -7295,6 +7393,10 @@ export const agentccEmailAlertsReadResponseNameMax = 255;
 export const agentccEmailAlertsReadResponseCooldownMinutesMin = -2147483648;
 export const agentccEmailAlertsReadResponseCooldownMinutesMax = 2147483647;
 
+export const agentccEmailAlertsReadResponseFiltersApiKeysItemMax = 256;
+
+export const agentccEmailAlertsReadResponseFiltersMetadataItemMax = 256;
+
 export const AgentccEmailAlertsReadResponse = zod.object({
   id: zod.guid().optional(),
   organization: zod.guid().optional(),
@@ -7309,6 +7411,39 @@ export const AgentccEmailAlertsReadResponse = zod.object({
     .number()
     .min(agentccEmailAlertsReadResponseCooldownMinutesMin)
     .max(agentccEmailAlertsReadResponseCooldownMinutesMax)
+    .optional(),
+  filters: zod
+    .object({
+      api_keys: zod
+        .array(
+          zod
+            .string()
+            .min(1)
+            .max(agentccEmailAlertsReadResponseFiltersApiKeysItemMax),
+        )
+        .optional()
+        .describe(
+          "Gateway key ids (gateway_key_id). A key name also matches, but is not unique and stops matching when the key is renamed. Exact and case-sensitive.",
+        ),
+      metadata: zod
+        .record(
+          zod.string(),
+          zod.array(
+            zod
+              .string()
+              .min(1)
+              .max(agentccEmailAlertsReadResponseFiltersMetadataItemMax),
+          ),
+        )
+        .optional()
+        .describe(
+          "x-agentcc-metadata key (application, service, featureId ...) to the values that match. Exact and case-sensitive.",
+        ),
+      status_classes: zod
+        .array(zod.enum(["4xx", "5xx", "provider"]))
+        .optional()
+        .describe("4xx, 5xx or provider. Narrows error.occurred only."),
+    })
     .optional(),
   last_triggered_at: zod.iso.datetime({ offset: true }).optional(),
   last_error: zod.string().min(1).optional(),
@@ -7332,6 +7467,10 @@ export const agentccEmailAlertsUpdateBodyNameMax = 255;
 export const agentccEmailAlertsUpdateBodyCooldownMinutesMin = -2147483648;
 export const agentccEmailAlertsUpdateBodyCooldownMinutesMax = 2147483647;
 
+export const agentccEmailAlertsUpdateBodyFiltersApiKeysItemMax = 256;
+
+export const agentccEmailAlertsUpdateBodyFiltersMetadataItemMax = 256;
+
 export const AgentccEmailAlertsUpdateBody = zod.object({
   name: zod.string().min(1).max(agentccEmailAlertsUpdateBodyNameMax),
   recipients: zod.looseObject({}).optional(),
@@ -7344,12 +7483,49 @@ export const AgentccEmailAlertsUpdateBody = zod.object({
     .min(agentccEmailAlertsUpdateBodyCooldownMinutesMin)
     .max(agentccEmailAlertsUpdateBodyCooldownMinutesMax)
     .optional(),
+  filters: zod
+    .object({
+      api_keys: zod
+        .array(
+          zod
+            .string()
+            .min(1)
+            .max(agentccEmailAlertsUpdateBodyFiltersApiKeysItemMax),
+        )
+        .optional()
+        .describe(
+          "Gateway key ids (gateway_key_id). A key name also matches, but is not unique and stops matching when the key is renamed. Exact and case-sensitive.",
+        ),
+      metadata: zod
+        .record(
+          zod.string(),
+          zod.array(
+            zod
+              .string()
+              .min(1)
+              .max(agentccEmailAlertsUpdateBodyFiltersMetadataItemMax),
+          ),
+        )
+        .optional()
+        .describe(
+          "x-agentcc-metadata key (application, service, featureId ...) to the values that match. Exact and case-sensitive.",
+        ),
+      status_classes: zod
+        .array(zod.enum(["4xx", "5xx", "provider"]))
+        .optional()
+        .describe("4xx, 5xx or provider. Narrows error.occurred only."),
+    })
+    .optional(),
 });
 
 export const agentccEmailAlertsUpdateResponseNameMax = 255;
 
 export const agentccEmailAlertsUpdateResponseCooldownMinutesMin = -2147483648;
 export const agentccEmailAlertsUpdateResponseCooldownMinutesMax = 2147483647;
+
+export const agentccEmailAlertsUpdateResponseFiltersApiKeysItemMax = 256;
+
+export const agentccEmailAlertsUpdateResponseFiltersMetadataItemMax = 256;
 
 export const AgentccEmailAlertsUpdateResponse = zod.object({
   id: zod.guid().optional(),
@@ -7365,6 +7541,39 @@ export const AgentccEmailAlertsUpdateResponse = zod.object({
     .number()
     .min(agentccEmailAlertsUpdateResponseCooldownMinutesMin)
     .max(agentccEmailAlertsUpdateResponseCooldownMinutesMax)
+    .optional(),
+  filters: zod
+    .object({
+      api_keys: zod
+        .array(
+          zod
+            .string()
+            .min(1)
+            .max(agentccEmailAlertsUpdateResponseFiltersApiKeysItemMax),
+        )
+        .optional()
+        .describe(
+          "Gateway key ids (gateway_key_id). A key name also matches, but is not unique and stops matching when the key is renamed. Exact and case-sensitive.",
+        ),
+      metadata: zod
+        .record(
+          zod.string(),
+          zod.array(
+            zod
+              .string()
+              .min(1)
+              .max(agentccEmailAlertsUpdateResponseFiltersMetadataItemMax),
+          ),
+        )
+        .optional()
+        .describe(
+          "x-agentcc-metadata key (application, service, featureId ...) to the values that match. Exact and case-sensitive.",
+        ),
+      status_classes: zod
+        .array(zod.enum(["4xx", "5xx", "provider"]))
+        .optional()
+        .describe("4xx, 5xx or provider. Narrows error.occurred only."),
+    })
     .optional(),
   last_triggered_at: zod.iso.datetime({ offset: true }).optional(),
   last_error: zod.string().min(1).optional(),
@@ -7389,6 +7598,10 @@ export const agentccEmailAlertsPartialUpdateBodyCooldownMinutesMin =
   -2147483648;
 export const agentccEmailAlertsPartialUpdateBodyCooldownMinutesMax = 2147483647;
 
+export const agentccEmailAlertsPartialUpdateBodyFiltersApiKeysItemMax = 256;
+
+export const agentccEmailAlertsPartialUpdateBodyFiltersMetadataItemMax = 256;
+
 export const AgentccEmailAlertsPartialUpdateBody = zod.object({
   name: zod.string().min(1).max(agentccEmailAlertsPartialUpdateBodyNameMax),
   recipients: zod.looseObject({}).optional(),
@@ -7401,6 +7614,39 @@ export const AgentccEmailAlertsPartialUpdateBody = zod.object({
     .min(agentccEmailAlertsPartialUpdateBodyCooldownMinutesMin)
     .max(agentccEmailAlertsPartialUpdateBodyCooldownMinutesMax)
     .optional(),
+  filters: zod
+    .object({
+      api_keys: zod
+        .array(
+          zod
+            .string()
+            .min(1)
+            .max(agentccEmailAlertsPartialUpdateBodyFiltersApiKeysItemMax),
+        )
+        .optional()
+        .describe(
+          "Gateway key ids (gateway_key_id). A key name also matches, but is not unique and stops matching when the key is renamed. Exact and case-sensitive.",
+        ),
+      metadata: zod
+        .record(
+          zod.string(),
+          zod.array(
+            zod
+              .string()
+              .min(1)
+              .max(agentccEmailAlertsPartialUpdateBodyFiltersMetadataItemMax),
+          ),
+        )
+        .optional()
+        .describe(
+          "x-agentcc-metadata key (application, service, featureId ...) to the values that match. Exact and case-sensitive.",
+        ),
+      status_classes: zod
+        .array(zod.enum(["4xx", "5xx", "provider"]))
+        .optional()
+        .describe("4xx, 5xx or provider. Narrows error.occurred only."),
+    })
+    .optional(),
 });
 
 export const agentccEmailAlertsPartialUpdateResponseNameMax = 255;
@@ -7408,6 +7654,10 @@ export const agentccEmailAlertsPartialUpdateResponseNameMax = 255;
 export const agentccEmailAlertsPartialUpdateResponseCooldownMinutesMin =
   -2147483648;
 export const agentccEmailAlertsPartialUpdateResponseCooldownMinutesMax = 2147483647;
+
+export const agentccEmailAlertsPartialUpdateResponseFiltersApiKeysItemMax = 256;
+
+export const agentccEmailAlertsPartialUpdateResponseFiltersMetadataItemMax = 256;
 
 export const AgentccEmailAlertsPartialUpdateResponse = zod.object({
   id: zod.guid().optional(),
@@ -7423,6 +7673,41 @@ export const AgentccEmailAlertsPartialUpdateResponse = zod.object({
     .number()
     .min(agentccEmailAlertsPartialUpdateResponseCooldownMinutesMin)
     .max(agentccEmailAlertsPartialUpdateResponseCooldownMinutesMax)
+    .optional(),
+  filters: zod
+    .object({
+      api_keys: zod
+        .array(
+          zod
+            .string()
+            .min(1)
+            .max(agentccEmailAlertsPartialUpdateResponseFiltersApiKeysItemMax),
+        )
+        .optional()
+        .describe(
+          "Gateway key ids (gateway_key_id). A key name also matches, but is not unique and stops matching when the key is renamed. Exact and case-sensitive.",
+        ),
+      metadata: zod
+        .record(
+          zod.string(),
+          zod.array(
+            zod
+              .string()
+              .min(1)
+              .max(
+                agentccEmailAlertsPartialUpdateResponseFiltersMetadataItemMax,
+              ),
+          ),
+        )
+        .optional()
+        .describe(
+          "x-agentcc-metadata key (application, service, featureId ...) to the values that match. Exact and case-sensitive.",
+        ),
+      status_classes: zod
+        .array(zod.enum(["4xx", "5xx", "provider"]))
+        .optional()
+        .describe("4xx, 5xx or provider. Narrows error.occurred only."),
+    })
     .optional(),
   last_triggered_at: zod.iso.datetime({ offset: true }).optional(),
   last_error: zod.string().min(1).optional(),
@@ -7455,6 +7740,10 @@ export const agentccEmailAlertsTestBodyNameMax = 255;
 export const agentccEmailAlertsTestBodyCooldownMinutesMin = -2147483648;
 export const agentccEmailAlertsTestBodyCooldownMinutesMax = 2147483647;
 
+export const agentccEmailAlertsTestBodyFiltersApiKeysItemMax = 256;
+
+export const agentccEmailAlertsTestBodyFiltersMetadataItemMax = 256;
+
 export const AgentccEmailAlertsTestBody = zod.object({
   name: zod.string().min(1).max(agentccEmailAlertsTestBodyNameMax),
   recipients: zod.looseObject({}).optional(),
@@ -7466,6 +7755,39 @@ export const AgentccEmailAlertsTestBody = zod.object({
     .number()
     .min(agentccEmailAlertsTestBodyCooldownMinutesMin)
     .max(agentccEmailAlertsTestBodyCooldownMinutesMax)
+    .optional(),
+  filters: zod
+    .object({
+      api_keys: zod
+        .array(
+          zod
+            .string()
+            .min(1)
+            .max(agentccEmailAlertsTestBodyFiltersApiKeysItemMax),
+        )
+        .optional()
+        .describe(
+          "Gateway key ids (gateway_key_id). A key name also matches, but is not unique and stops matching when the key is renamed. Exact and case-sensitive.",
+        ),
+      metadata: zod
+        .record(
+          zod.string(),
+          zod.array(
+            zod
+              .string()
+              .min(1)
+              .max(agentccEmailAlertsTestBodyFiltersMetadataItemMax),
+          ),
+        )
+        .optional()
+        .describe(
+          "x-agentcc-metadata key (application, service, featureId ...) to the values that match. Exact and case-sensitive.",
+        ),
+      status_classes: zod
+        .array(zod.enum(["4xx", "5xx", "provider"]))
+        .optional()
+        .describe("4xx, 5xx or provider. Narrows error.occurred only."),
+    })
     .optional(),
 });
 
@@ -8263,6 +8585,39 @@ export const AgentccGatewaysSubmitBatchResponse = zod.object({
 });
 
 /**
+ * The gateway sends it as it sends a real alert (same egress guard,
+headers and timeout), and the answer says whether the destination
+accepted it, its HTTP status, and otherwise why not.
+ * @summary Send a sample alert through one saved channel, from the gateway.
+ */
+export const AgentccGatewaysTestAlertChannelParams = zod.object({
+  id: zod.string(),
+});
+
+export const AgentccGatewaysTestAlertChannelBody = zod.object({
+  name: zod.string().min(1),
+});
+
+export const AgentccGatewaysTestAlertChannelResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    channel: zod.string().min(1),
+    type: zod.string(),
+    delivered: zod.boolean(),
+    status_code: zod
+      .number()
+      .describe("HTTP status the destination answered; 0 when none came."),
+    refused: zod
+      .boolean()
+      .describe(
+        "The gateway's egress guard refused the destination's address.",
+      ),
+    error: zod.string(),
+    response_body: zod.string(),
+  }),
+});
+
+/**
  * Org-saved servers have no runtime connection for tool testing yet.
  */
 export const AgentccGatewaysTestMcpToolParams = zod.object({
@@ -8406,6 +8761,49 @@ export const AgentccGatewaysToggleGuardrailBody = zod.object({
 });
 
 export const AgentccGatewaysToggleGuardrailResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    status: zod.boolean().optional(),
+    version: zod.number().optional(),
+    gateway_synced: zod.boolean().optional(),
+    gateway_warning: zod.string().optional(),
+    action: zod.string().optional(),
+    provider: zod.string().optional(),
+    guardrail: zod.string().optional(),
+    budget: zod.string().optional(),
+    server: zod.string().optional(),
+    enabled: zod.boolean().optional(),
+  }),
+});
+
+/**
+ * Renaming it renames it in every rule that notifies it. A URL or header
+value sent back as a read shows it keeps the stored one while the
+channel's type and URL stay as stored.
+ * @summary Edit one alert channel in place and push.
+ */
+export const AgentccGatewaysUpdateAlertChannelParams = zod.object({
+  id: zod.string(),
+});
+
+export const AgentccGatewaysUpdateAlertChannelBody = zod.object({
+  name: zod
+    .string()
+    .min(1)
+    .describe("The channel's current name, as rules refer to it."),
+  channel: zod
+    .object({
+      name: zod.string().min(1),
+      type: zod.enum(["webhook", "slack", "log"]),
+      url: zod.string().optional(),
+      headers: zod.record(zod.string(), zod.string()).optional(),
+    })
+    .describe(
+      "The channel's new fields. A URL or header value sent back as a read shows it keeps the stored value while the type and URL stay as stored.",
+    ),
+});
+
+export const AgentccGatewaysUpdateAlertChannelResponse = zod.object({
   status: zod.boolean(),
   result: zod.object({
     status: zod.boolean().optional(),
@@ -15490,6 +15888,10 @@ export const agentccWebhooksListResponseResultsItemUrlMax = 2048;
 
 export const agentccWebhooksListResponseResultsItemSecretMax = 255;
 
+export const agentccWebhooksListResponseResultsItemFiltersApiKeysItemMax = 256;
+
+export const agentccWebhooksListResponseResultsItemFiltersMetadataItemMax = 256;
+
 export const AgentccWebhooksListResponse = zod.object({
   count: zod.number(),
   next: zod.url().optional(),
@@ -15511,6 +15913,43 @@ export const AgentccWebhooksListResponse = zod.object({
       is_active: zod.boolean().optional(),
       headers: zod.looseObject({}).optional(),
       description: zod.string().optional(),
+      filters: zod
+        .object({
+          api_keys: zod
+            .array(
+              zod
+                .string()
+                .min(1)
+                .max(
+                  agentccWebhooksListResponseResultsItemFiltersApiKeysItemMax,
+                ),
+            )
+            .optional()
+            .describe(
+              "Gateway key ids (gateway_key_id). A key name also matches, but is not unique and stops matching when the key is renamed. Exact and case-sensitive.",
+            ),
+          metadata: zod
+            .record(
+              zod.string(),
+              zod.array(
+                zod
+                  .string()
+                  .min(1)
+                  .max(
+                    agentccWebhooksListResponseResultsItemFiltersMetadataItemMax,
+                  ),
+              ),
+            )
+            .optional()
+            .describe(
+              "x-agentcc-metadata key (application, service, featureId ...) to the values that match. Exact and case-sensitive.",
+            ),
+          status_classes: zod
+            .array(zod.enum(["4xx", "5xx", "provider"]))
+            .optional()
+            .describe("4xx, 5xx or provider. Narrows error.occurred only."),
+        })
+        .optional(),
       created_at: zod.iso.datetime({ offset: true }).optional(),
       updated_at: zod.iso.datetime({ offset: true }).optional(),
     }),
@@ -15526,6 +15965,10 @@ export const agentccWebhooksCreateBodyUrlMax = 2048;
 
 export const agentccWebhooksCreateBodySecretMax = 255;
 
+export const agentccWebhooksCreateBodyFiltersApiKeysItemMax = 256;
+
+export const agentccWebhooksCreateBodyFiltersMetadataItemMax = 256;
+
 export const AgentccWebhooksCreateBody = zod.object({
   name: zod.string().min(1).max(agentccWebhooksCreateBodyNameMax),
   url: zod.url().min(1).max(agentccWebhooksCreateBodyUrlMax),
@@ -15534,6 +15977,39 @@ export const AgentccWebhooksCreateBody = zod.object({
   is_active: zod.boolean().optional(),
   headers: zod.looseObject({}).optional(),
   description: zod.string().optional(),
+  filters: zod
+    .object({
+      api_keys: zod
+        .array(
+          zod
+            .string()
+            .min(1)
+            .max(agentccWebhooksCreateBodyFiltersApiKeysItemMax),
+        )
+        .optional()
+        .describe(
+          "Gateway key ids (gateway_key_id). A key name also matches, but is not unique and stops matching when the key is renamed. Exact and case-sensitive.",
+        ),
+      metadata: zod
+        .record(
+          zod.string(),
+          zod.array(
+            zod
+              .string()
+              .min(1)
+              .max(agentccWebhooksCreateBodyFiltersMetadataItemMax),
+          ),
+        )
+        .optional()
+        .describe(
+          "x-agentcc-metadata key (application, service, featureId ...) to the values that match. Exact and case-sensitive.",
+        ),
+      status_classes: zod
+        .array(zod.enum(["4xx", "5xx", "provider"]))
+        .optional()
+        .describe("4xx, 5xx or provider. Narrows error.occurred only."),
+    })
+    .optional(),
 });
 
 /**
@@ -15549,6 +16025,10 @@ export const agentccWebhooksReadResponseUrlMax = 2048;
 
 export const agentccWebhooksReadResponseSecretMax = 255;
 
+export const agentccWebhooksReadResponseFiltersApiKeysItemMax = 256;
+
+export const agentccWebhooksReadResponseFiltersMetadataItemMax = 256;
+
 export const AgentccWebhooksReadResponse = zod.object({
   id: zod.guid().optional(),
   organization: zod.guid().optional(),
@@ -15559,6 +16039,39 @@ export const AgentccWebhooksReadResponse = zod.object({
   is_active: zod.boolean().optional(),
   headers: zod.looseObject({}).optional(),
   description: zod.string().optional(),
+  filters: zod
+    .object({
+      api_keys: zod
+        .array(
+          zod
+            .string()
+            .min(1)
+            .max(agentccWebhooksReadResponseFiltersApiKeysItemMax),
+        )
+        .optional()
+        .describe(
+          "Gateway key ids (gateway_key_id). A key name also matches, but is not unique and stops matching when the key is renamed. Exact and case-sensitive.",
+        ),
+      metadata: zod
+        .record(
+          zod.string(),
+          zod.array(
+            zod
+              .string()
+              .min(1)
+              .max(agentccWebhooksReadResponseFiltersMetadataItemMax),
+          ),
+        )
+        .optional()
+        .describe(
+          "x-agentcc-metadata key (application, service, featureId ...) to the values that match. Exact and case-sensitive.",
+        ),
+      status_classes: zod
+        .array(zod.enum(["4xx", "5xx", "provider"]))
+        .optional()
+        .describe("4xx, 5xx or provider. Narrows error.occurred only."),
+    })
+    .optional(),
   created_at: zod.iso.datetime({ offset: true }).optional(),
   updated_at: zod.iso.datetime({ offset: true }).optional(),
 });
@@ -15576,6 +16089,10 @@ export const agentccWebhooksUpdateBodyUrlMax = 2048;
 
 export const agentccWebhooksUpdateBodySecretMax = 255;
 
+export const agentccWebhooksUpdateBodyFiltersApiKeysItemMax = 256;
+
+export const agentccWebhooksUpdateBodyFiltersMetadataItemMax = 256;
+
 export const AgentccWebhooksUpdateBody = zod.object({
   name: zod.string().min(1).max(agentccWebhooksUpdateBodyNameMax),
   url: zod.url().min(1).max(agentccWebhooksUpdateBodyUrlMax),
@@ -15584,6 +16101,39 @@ export const AgentccWebhooksUpdateBody = zod.object({
   is_active: zod.boolean().optional(),
   headers: zod.looseObject({}).optional(),
   description: zod.string().optional(),
+  filters: zod
+    .object({
+      api_keys: zod
+        .array(
+          zod
+            .string()
+            .min(1)
+            .max(agentccWebhooksUpdateBodyFiltersApiKeysItemMax),
+        )
+        .optional()
+        .describe(
+          "Gateway key ids (gateway_key_id). A key name also matches, but is not unique and stops matching when the key is renamed. Exact and case-sensitive.",
+        ),
+      metadata: zod
+        .record(
+          zod.string(),
+          zod.array(
+            zod
+              .string()
+              .min(1)
+              .max(agentccWebhooksUpdateBodyFiltersMetadataItemMax),
+          ),
+        )
+        .optional()
+        .describe(
+          "x-agentcc-metadata key (application, service, featureId ...) to the values that match. Exact and case-sensitive.",
+        ),
+      status_classes: zod
+        .array(zod.enum(["4xx", "5xx", "provider"]))
+        .optional()
+        .describe("4xx, 5xx or provider. Narrows error.occurred only."),
+    })
+    .optional(),
 });
 
 export const agentccWebhooksUpdateResponseNameMax = 255;
@@ -15591,6 +16141,10 @@ export const agentccWebhooksUpdateResponseNameMax = 255;
 export const agentccWebhooksUpdateResponseUrlMax = 2048;
 
 export const agentccWebhooksUpdateResponseSecretMax = 255;
+
+export const agentccWebhooksUpdateResponseFiltersApiKeysItemMax = 256;
+
+export const agentccWebhooksUpdateResponseFiltersMetadataItemMax = 256;
 
 export const AgentccWebhooksUpdateResponse = zod.object({
   id: zod.guid().optional(),
@@ -15602,6 +16156,39 @@ export const AgentccWebhooksUpdateResponse = zod.object({
   is_active: zod.boolean().optional(),
   headers: zod.looseObject({}).optional(),
   description: zod.string().optional(),
+  filters: zod
+    .object({
+      api_keys: zod
+        .array(
+          zod
+            .string()
+            .min(1)
+            .max(agentccWebhooksUpdateResponseFiltersApiKeysItemMax),
+        )
+        .optional()
+        .describe(
+          "Gateway key ids (gateway_key_id). A key name also matches, but is not unique and stops matching when the key is renamed. Exact and case-sensitive.",
+        ),
+      metadata: zod
+        .record(
+          zod.string(),
+          zod.array(
+            zod
+              .string()
+              .min(1)
+              .max(agentccWebhooksUpdateResponseFiltersMetadataItemMax),
+          ),
+        )
+        .optional()
+        .describe(
+          "x-agentcc-metadata key (application, service, featureId ...) to the values that match. Exact and case-sensitive.",
+        ),
+      status_classes: zod
+        .array(zod.enum(["4xx", "5xx", "provider"]))
+        .optional()
+        .describe("4xx, 5xx or provider. Narrows error.occurred only."),
+    })
+    .optional(),
   created_at: zod.iso.datetime({ offset: true }).optional(),
   updated_at: zod.iso.datetime({ offset: true }).optional(),
 });
@@ -15619,6 +16206,10 @@ export const agentccWebhooksPartialUpdateBodyUrlMax = 2048;
 
 export const agentccWebhooksPartialUpdateBodySecretMax = 255;
 
+export const agentccWebhooksPartialUpdateBodyFiltersApiKeysItemMax = 256;
+
+export const agentccWebhooksPartialUpdateBodyFiltersMetadataItemMax = 256;
+
 export const AgentccWebhooksPartialUpdateBody = zod.object({
   name: zod.string().min(1).max(agentccWebhooksPartialUpdateBodyNameMax),
   url: zod.url().min(1).max(agentccWebhooksPartialUpdateBodyUrlMax),
@@ -15630,6 +16221,39 @@ export const AgentccWebhooksPartialUpdateBody = zod.object({
   is_active: zod.boolean().optional(),
   headers: zod.looseObject({}).optional(),
   description: zod.string().optional(),
+  filters: zod
+    .object({
+      api_keys: zod
+        .array(
+          zod
+            .string()
+            .min(1)
+            .max(agentccWebhooksPartialUpdateBodyFiltersApiKeysItemMax),
+        )
+        .optional()
+        .describe(
+          "Gateway key ids (gateway_key_id). A key name also matches, but is not unique and stops matching when the key is renamed. Exact and case-sensitive.",
+        ),
+      metadata: zod
+        .record(
+          zod.string(),
+          zod.array(
+            zod
+              .string()
+              .min(1)
+              .max(agentccWebhooksPartialUpdateBodyFiltersMetadataItemMax),
+          ),
+        )
+        .optional()
+        .describe(
+          "x-agentcc-metadata key (application, service, featureId ...) to the values that match. Exact and case-sensitive.",
+        ),
+      status_classes: zod
+        .array(zod.enum(["4xx", "5xx", "provider"]))
+        .optional()
+        .describe("4xx, 5xx or provider. Narrows error.occurred only."),
+    })
+    .optional(),
 });
 
 export const agentccWebhooksPartialUpdateResponseNameMax = 255;
@@ -15637,6 +16261,10 @@ export const agentccWebhooksPartialUpdateResponseNameMax = 255;
 export const agentccWebhooksPartialUpdateResponseUrlMax = 2048;
 
 export const agentccWebhooksPartialUpdateResponseSecretMax = 255;
+
+export const agentccWebhooksPartialUpdateResponseFiltersApiKeysItemMax = 256;
+
+export const agentccWebhooksPartialUpdateResponseFiltersMetadataItemMax = 256;
 
 export const AgentccWebhooksPartialUpdateResponse = zod.object({
   id: zod.guid().optional(),
@@ -15651,6 +16279,39 @@ export const AgentccWebhooksPartialUpdateResponse = zod.object({
   is_active: zod.boolean().optional(),
   headers: zod.looseObject({}).optional(),
   description: zod.string().optional(),
+  filters: zod
+    .object({
+      api_keys: zod
+        .array(
+          zod
+            .string()
+            .min(1)
+            .max(agentccWebhooksPartialUpdateResponseFiltersApiKeysItemMax),
+        )
+        .optional()
+        .describe(
+          "Gateway key ids (gateway_key_id). A key name also matches, but is not unique and stops matching when the key is renamed. Exact and case-sensitive.",
+        ),
+      metadata: zod
+        .record(
+          zod.string(),
+          zod.array(
+            zod
+              .string()
+              .min(1)
+              .max(agentccWebhooksPartialUpdateResponseFiltersMetadataItemMax),
+          ),
+        )
+        .optional()
+        .describe(
+          "x-agentcc-metadata key (application, service, featureId ...) to the values that match. Exact and case-sensitive.",
+        ),
+      status_classes: zod
+        .array(zod.enum(["4xx", "5xx", "provider"]))
+        .optional()
+        .describe("4xx, 5xx or provider. Narrows error.occurred only."),
+    })
+    .optional(),
   created_at: zod.iso.datetime({ offset: true }).optional(),
   updated_at: zod.iso.datetime({ offset: true }).optional(),
 });
@@ -15675,6 +16336,10 @@ export const agentccWebhooksTestBodyUrlMax = 2048;
 
 export const agentccWebhooksTestBodySecretMax = 255;
 
+export const agentccWebhooksTestBodyFiltersApiKeysItemMax = 256;
+
+export const agentccWebhooksTestBodyFiltersMetadataItemMax = 256;
+
 export const AgentccWebhooksTestBody = zod.object({
   name: zod.string().min(1).max(agentccWebhooksTestBodyNameMax),
   url: zod.url().min(1).max(agentccWebhooksTestBodyUrlMax),
@@ -15683,6 +16348,36 @@ export const AgentccWebhooksTestBody = zod.object({
   is_active: zod.boolean().optional(),
   headers: zod.looseObject({}).optional(),
   description: zod.string().optional(),
+  filters: zod
+    .object({
+      api_keys: zod
+        .array(
+          zod.string().min(1).max(agentccWebhooksTestBodyFiltersApiKeysItemMax),
+        )
+        .optional()
+        .describe(
+          "Gateway key ids (gateway_key_id). A key name also matches, but is not unique and stops matching when the key is renamed. Exact and case-sensitive.",
+        ),
+      metadata: zod
+        .record(
+          zod.string(),
+          zod.array(
+            zod
+              .string()
+              .min(1)
+              .max(agentccWebhooksTestBodyFiltersMetadataItemMax),
+          ),
+        )
+        .optional()
+        .describe(
+          "x-agentcc-metadata key (application, service, featureId ...) to the values that match. Exact and case-sensitive.",
+        ),
+      status_classes: zod
+        .array(zod.enum(["4xx", "5xx", "provider"]))
+        .optional()
+        .describe("4xx, 5xx or provider. Narrows error.occurred only."),
+    })
+    .optional(),
 });
 
 /**
@@ -81659,6 +82354,7 @@ export const simulateAgentDefinitionsVersionsChangeCreateBodyDetachMax = 200;
 
 export const SimulateAgentDefinitionsVersionsChangeCreateBody = zod.object({
   kind: zod.enum(["sync", "upload", "credentials", "manual", "skills", "move"]),
+  source_version_id: zod.guid().optional(),
   archive_artifact_id: zod.guid().optional(),
   prompt: zod
     .string()
@@ -97308,6 +98004,11 @@ export const SimulateApiHarnessEnvironmentsActorLimitsResponse = zod.object({
       max_turns: zod.number(),
       max_lines: zod.number(),
       scenarios: zod.number().describe("Scenarios that include the actor."),
+      scenario_names: zod
+        .array(zod.string().min(1))
+        .describe(
+          "The keys of the scenarios that include the actor; `scenarios` counts them.",
+        ),
       review_decision: zod
         .enum(["accepted", "rejected"])
         .optional()
@@ -97334,7 +98035,11 @@ export const SimulateApiHarnessEnvironmentsActorLimitsResponse = zod.object({
         fields: zod.record(zod.string(), zod.string().min(1)),
       }),
       removable: zod.boolean(),
-      removal_blocked_by: zod.array(zod.string().min(1)),
+      removal_blocked_by: zod
+        .array(zod.string().min(1))
+        .describe(
+          "Why the actor cannot be removed. When it is in any scenario, the first reason says so.",
+        ),
       locked_fields: zod.array(
         zod.object({
           field: zod.string().min(1),
@@ -97661,6 +98366,11 @@ export const SimulateApiHarnessEnvironmentsActorLimitsResponse = zod.object({
     max_turns: zod.number(),
     max_lines: zod.number(),
     scenarios: zod.number().describe("Scenarios that include the actor."),
+    scenario_names: zod
+      .array(zod.string().min(1))
+      .describe(
+        "The keys of the scenarios that include the actor; `scenarios` counts them.",
+      ),
     review_decision: zod
       .enum(["accepted", "rejected"])
       .optional()
@@ -97687,7 +98397,11 @@ export const SimulateApiHarnessEnvironmentsActorLimitsResponse = zod.object({
       fields: zod.record(zod.string(), zod.string().min(1)),
     }),
     removable: zod.boolean(),
-    removal_blocked_by: zod.array(zod.string().min(1)),
+    removal_blocked_by: zod
+      .array(zod.string().min(1))
+      .describe(
+        "Why the actor cannot be removed. When it is in any scenario, the first reason says so.",
+      ),
     locked_fields: zod.array(
       zod.object({
         field: zod.string().min(1),
@@ -97915,6 +98629,11 @@ export const SimulateApiHarnessEnvironmentsAcceptUnresolvedResponse =
         max_turns: zod.number(),
         max_lines: zod.number(),
         scenarios: zod.number().describe("Scenarios that include the actor."),
+        scenario_names: zod
+          .array(zod.string().min(1))
+          .describe(
+            "The keys of the scenarios that include the actor; `scenarios` counts them.",
+          ),
         review_decision: zod
           .enum(["accepted", "rejected"])
           .optional()
@@ -97941,7 +98660,11 @@ export const SimulateApiHarnessEnvironmentsAcceptUnresolvedResponse =
           fields: zod.record(zod.string(), zod.string().min(1)),
         }),
         removable: zod.boolean(),
-        removal_blocked_by: zod.array(zod.string().min(1)),
+        removal_blocked_by: zod
+          .array(zod.string().min(1))
+          .describe(
+            "Why the actor cannot be removed. When it is in any scenario, the first reason says so.",
+          ),
         locked_fields: zod.array(
           zod.object({
             field: zod.string().min(1),
@@ -98270,6 +98993,11 @@ export const SimulateApiHarnessEnvironmentsAcceptUnresolvedResponse =
       max_turns: zod.number(),
       max_lines: zod.number(),
       scenarios: zod.number().describe("Scenarios that include the actor."),
+      scenario_names: zod
+        .array(zod.string().min(1))
+        .describe(
+          "The keys of the scenarios that include the actor; `scenarios` counts them.",
+        ),
       review_decision: zod
         .enum(["accepted", "rejected"])
         .optional()
@@ -98296,7 +99024,11 @@ export const SimulateApiHarnessEnvironmentsAcceptUnresolvedResponse =
         fields: zod.record(zod.string(), zod.string().min(1)),
       }),
       removable: zod.boolean(),
-      removal_blocked_by: zod.array(zod.string().min(1)),
+      removal_blocked_by: zod
+        .array(zod.string().min(1))
+        .describe(
+          "Why the actor cannot be removed. When it is in any scenario, the first reason says so.",
+        ),
       locked_fields: zod.array(
         zod.object({
           field: zod.string().min(1),
@@ -98617,6 +99349,11 @@ export const SimulateApiHarnessEnvironmentsActorsResponse = zod.object({
       max_turns: zod.number(),
       max_lines: zod.number(),
       scenarios: zod.number().describe("Scenarios that include the actor."),
+      scenario_names: zod
+        .array(zod.string().min(1))
+        .describe(
+          "The keys of the scenarios that include the actor; `scenarios` counts them.",
+        ),
       review_decision: zod
         .enum(["accepted", "rejected"])
         .optional()
@@ -98643,7 +99380,11 @@ export const SimulateApiHarnessEnvironmentsActorsResponse = zod.object({
         fields: zod.record(zod.string(), zod.string().min(1)),
       }),
       removable: zod.boolean(),
-      removal_blocked_by: zod.array(zod.string().min(1)),
+      removal_blocked_by: zod
+        .array(zod.string().min(1))
+        .describe(
+          "Why the actor cannot be removed. When it is in any scenario, the first reason says so.",
+        ),
       locked_fields: zod.array(
         zod.object({
           field: zod.string().min(1),
@@ -98968,6 +99709,11 @@ export const SimulateApiHarnessEnvironmentsActorsResponse = zod.object({
     max_turns: zod.number(),
     max_lines: zod.number(),
     scenarios: zod.number().describe("Scenarios that include the actor."),
+    scenario_names: zod
+      .array(zod.string().min(1))
+      .describe(
+        "The keys of the scenarios that include the actor; `scenarios` counts them.",
+      ),
     review_decision: zod
       .enum(["accepted", "rejected"])
       .optional()
@@ -98994,7 +99740,11 @@ export const SimulateApiHarnessEnvironmentsActorsResponse = zod.object({
       fields: zod.record(zod.string(), zod.string().min(1)),
     }),
     removable: zod.boolean(),
-    removal_blocked_by: zod.array(zod.string().min(1)),
+    removal_blocked_by: zod
+      .array(zod.string().min(1))
+      .describe(
+        "Why the actor cannot be removed. When it is in any scenario, the first reason says so.",
+      ),
     locked_fields: zod.array(
       zod.object({
         field: zod.string().min(1),
@@ -99489,6 +100239,11 @@ export const SimulateApiHarnessEnvironmentsCreateActorResponse = zod.object({
       max_turns: zod.number(),
       max_lines: zod.number(),
       scenarios: zod.number().describe("Scenarios that include the actor."),
+      scenario_names: zod
+        .array(zod.string().min(1))
+        .describe(
+          "The keys of the scenarios that include the actor; `scenarios` counts them.",
+        ),
       review_decision: zod
         .enum(["accepted", "rejected"])
         .optional()
@@ -99515,7 +100270,11 @@ export const SimulateApiHarnessEnvironmentsCreateActorResponse = zod.object({
         fields: zod.record(zod.string(), zod.string().min(1)),
       }),
       removable: zod.boolean(),
-      removal_blocked_by: zod.array(zod.string().min(1)),
+      removal_blocked_by: zod
+        .array(zod.string().min(1))
+        .describe(
+          "Why the actor cannot be removed. When it is in any scenario, the first reason says so.",
+        ),
       locked_fields: zod.array(
         zod.object({
           field: zod.string().min(1),
@@ -99842,6 +100601,11 @@ export const SimulateApiHarnessEnvironmentsCreateActorResponse = zod.object({
     max_turns: zod.number(),
     max_lines: zod.number(),
     scenarios: zod.number().describe("Scenarios that include the actor."),
+    scenario_names: zod
+      .array(zod.string().min(1))
+      .describe(
+        "The keys of the scenarios that include the actor; `scenarios` counts them.",
+      ),
     review_decision: zod
       .enum(["accepted", "rejected"])
       .optional()
@@ -99868,7 +100632,11 @@ export const SimulateApiHarnessEnvironmentsCreateActorResponse = zod.object({
       fields: zod.record(zod.string(), zod.string().min(1)),
     }),
     removable: zod.boolean(),
-    removal_blocked_by: zod.array(zod.string().min(1)),
+    removal_blocked_by: zod
+      .array(zod.string().min(1))
+      .describe(
+        "Why the actor cannot be removed. When it is in any scenario, the first reason says so.",
+      ),
     locked_fields: zod.array(
       zod.object({
         field: zod.string().min(1),
@@ -100415,6 +101183,11 @@ export const SimulateApiHarnessEnvironmentsReplaceActorResponse = zod.object({
       max_turns: zod.number(),
       max_lines: zod.number(),
       scenarios: zod.number().describe("Scenarios that include the actor."),
+      scenario_names: zod
+        .array(zod.string().min(1))
+        .describe(
+          "The keys of the scenarios that include the actor; `scenarios` counts them.",
+        ),
       review_decision: zod
         .enum(["accepted", "rejected"])
         .optional()
@@ -100441,7 +101214,11 @@ export const SimulateApiHarnessEnvironmentsReplaceActorResponse = zod.object({
         fields: zod.record(zod.string(), zod.string().min(1)),
       }),
       removable: zod.boolean(),
-      removal_blocked_by: zod.array(zod.string().min(1)),
+      removal_blocked_by: zod
+        .array(zod.string().min(1))
+        .describe(
+          "Why the actor cannot be removed. When it is in any scenario, the first reason says so.",
+        ),
       locked_fields: zod.array(
         zod.object({
           field: zod.string().min(1),
@@ -100768,6 +101545,11 @@ export const SimulateApiHarnessEnvironmentsReplaceActorResponse = zod.object({
     max_turns: zod.number(),
     max_lines: zod.number(),
     scenarios: zod.number().describe("Scenarios that include the actor."),
+    scenario_names: zod
+      .array(zod.string().min(1))
+      .describe(
+        "The keys of the scenarios that include the actor; `scenarios` counts them.",
+      ),
     review_decision: zod
       .enum(["accepted", "rejected"])
       .optional()
@@ -100794,7 +101576,11 @@ export const SimulateApiHarnessEnvironmentsReplaceActorResponse = zod.object({
       fields: zod.record(zod.string(), zod.string().min(1)),
     }),
     removable: zod.boolean(),
-    removal_blocked_by: zod.array(zod.string().min(1)),
+    removal_blocked_by: zod
+      .array(zod.string().min(1))
+      .describe(
+        "Why the actor cannot be removed. When it is in any scenario, the first reason says so.",
+      ),
     locked_fields: zod.array(
       zod.object({
         field: zod.string().min(1),
@@ -101019,6 +101805,11 @@ export const SimulateApiHarnessEnvironmentsDeleteActorResponse = zod.object({
       max_turns: zod.number(),
       max_lines: zod.number(),
       scenarios: zod.number().describe("Scenarios that include the actor."),
+      scenario_names: zod
+        .array(zod.string().min(1))
+        .describe(
+          "The keys of the scenarios that include the actor; `scenarios` counts them.",
+        ),
       review_decision: zod
         .enum(["accepted", "rejected"])
         .optional()
@@ -101045,7 +101836,11 @@ export const SimulateApiHarnessEnvironmentsDeleteActorResponse = zod.object({
         fields: zod.record(zod.string(), zod.string().min(1)),
       }),
       removable: zod.boolean(),
-      removal_blocked_by: zod.array(zod.string().min(1)),
+      removal_blocked_by: zod
+        .array(zod.string().min(1))
+        .describe(
+          "Why the actor cannot be removed. When it is in any scenario, the first reason says so.",
+        ),
       locked_fields: zod.array(
         zod.object({
           field: zod.string().min(1),
@@ -101372,6 +102167,11 @@ export const SimulateApiHarnessEnvironmentsDeleteActorResponse = zod.object({
     max_turns: zod.number(),
     max_lines: zod.number(),
     scenarios: zod.number().describe("Scenarios that include the actor."),
+    scenario_names: zod
+      .array(zod.string().min(1))
+      .describe(
+        "The keys of the scenarios that include the actor; `scenarios` counts them.",
+      ),
     review_decision: zod
       .enum(["accepted", "rejected"])
       .optional()
@@ -101398,7 +102198,11 @@ export const SimulateApiHarnessEnvironmentsDeleteActorResponse = zod.object({
       fields: zod.record(zod.string(), zod.string().min(1)),
     }),
     removable: zod.boolean(),
-    removal_blocked_by: zod.array(zod.string().min(1)),
+    removal_blocked_by: zod
+      .array(zod.string().min(1))
+      .describe(
+        "Why the actor cannot be removed. When it is in any scenario, the first reason says so.",
+      ),
     locked_fields: zod.array(
       zod.object({
         field: zod.string().min(1),
@@ -115220,6 +116024,11 @@ export const SimulateApiHarnessEnvironmentsUploadFileResponse = zod.object({
       max_turns: zod.number(),
       max_lines: zod.number(),
       scenarios: zod.number().describe("Scenarios that include the actor."),
+      scenario_names: zod
+        .array(zod.string().min(1))
+        .describe(
+          "The keys of the scenarios that include the actor; `scenarios` counts them.",
+        ),
       review_decision: zod
         .enum(["accepted", "rejected"])
         .optional()
@@ -115246,7 +116055,11 @@ export const SimulateApiHarnessEnvironmentsUploadFileResponse = zod.object({
         fields: zod.record(zod.string(), zod.string().min(1)),
       }),
       removable: zod.boolean(),
-      removal_blocked_by: zod.array(zod.string().min(1)),
+      removal_blocked_by: zod
+        .array(zod.string().min(1))
+        .describe(
+          "Why the actor cannot be removed. When it is in any scenario, the first reason says so.",
+        ),
       locked_fields: zod.array(
         zod.object({
           field: zod.string().min(1),
@@ -115573,6 +116386,11 @@ export const SimulateApiHarnessEnvironmentsUploadFileResponse = zod.object({
     max_turns: zod.number(),
     max_lines: zod.number(),
     scenarios: zod.number().describe("Scenarios that include the actor."),
+    scenario_names: zod
+      .array(zod.string().min(1))
+      .describe(
+        "The keys of the scenarios that include the actor; `scenarios` counts them.",
+      ),
     review_decision: zod
       .enum(["accepted", "rejected"])
       .optional()
@@ -115599,7 +116417,11 @@ export const SimulateApiHarnessEnvironmentsUploadFileResponse = zod.object({
       fields: zod.record(zod.string(), zod.string().min(1)),
     }),
     removable: zod.boolean(),
-    removal_blocked_by: zod.array(zod.string().min(1)),
+    removal_blocked_by: zod
+      .array(zod.string().min(1))
+      .describe(
+        "Why the actor cannot be removed. When it is in any scenario, the first reason says so.",
+      ),
     locked_fields: zod.array(
       zod.object({
         field: zod.string().min(1),
@@ -115833,6 +116655,11 @@ export const SimulateApiHarnessEnvironmentsFileRoleResponse = zod.object({
       max_turns: zod.number(),
       max_lines: zod.number(),
       scenarios: zod.number().describe("Scenarios that include the actor."),
+      scenario_names: zod
+        .array(zod.string().min(1))
+        .describe(
+          "The keys of the scenarios that include the actor; `scenarios` counts them.",
+        ),
       review_decision: zod
         .enum(["accepted", "rejected"])
         .optional()
@@ -115859,7 +116686,11 @@ export const SimulateApiHarnessEnvironmentsFileRoleResponse = zod.object({
         fields: zod.record(zod.string(), zod.string().min(1)),
       }),
       removable: zod.boolean(),
-      removal_blocked_by: zod.array(zod.string().min(1)),
+      removal_blocked_by: zod
+        .array(zod.string().min(1))
+        .describe(
+          "Why the actor cannot be removed. When it is in any scenario, the first reason says so.",
+        ),
       locked_fields: zod.array(
         zod.object({
           field: zod.string().min(1),
@@ -116184,6 +117015,11 @@ export const SimulateApiHarnessEnvironmentsFileRoleResponse = zod.object({
     max_turns: zod.number(),
     max_lines: zod.number(),
     scenarios: zod.number().describe("Scenarios that include the actor."),
+    scenario_names: zod
+      .array(zod.string().min(1))
+      .describe(
+        "The keys of the scenarios that include the actor; `scenarios` counts them.",
+      ),
     review_decision: zod
       .enum(["accepted", "rejected"])
       .optional()
@@ -116210,7 +117046,11 @@ export const SimulateApiHarnessEnvironmentsFileRoleResponse = zod.object({
       fields: zod.record(zod.string(), zod.string().min(1)),
     }),
     removable: zod.boolean(),
-    removal_blocked_by: zod.array(zod.string().min(1)),
+    removal_blocked_by: zod
+      .array(zod.string().min(1))
+      .describe(
+        "Why the actor cannot be removed. When it is in any scenario, the first reason says so.",
+      ),
     locked_fields: zod.array(
       zod.object({
         field: zod.string().min(1),
@@ -126557,6 +127397,14 @@ export const SimulateApiHarnessJobsScenariosQueryParams = zod.object({
     .string()
     .optional()
     .describe("Absent or empty: the environment's default."),
+  tags: zod
+    .array(zod.string())
+    .optional()
+    .describe("Only scenarios whose Tag is one of these values."),
+  tags_not: zod
+    .array(zod.string())
+    .optional()
+    .describe("Only scenarios whose Tag is not one of these values."),
   name: zod
     .array(zod.string())
     .optional()
@@ -126565,6 +127413,20 @@ export const SimulateApiHarnessJobsScenariosQueryParams = zod.object({
     .array(zod.string())
     .optional()
     .describe("Only scenarios whose Scenario is not one of these values."),
+  name__contains: zod
+    .array(zod.string())
+    .optional()
+    .describe("Only scenarios whose Scenario contains one of these values."),
+  name__not_contains: zod
+    .array(zod.string())
+    .optional()
+    .describe(
+      "Only scenarios whose Scenario not contains one of these values.",
+    ),
+  name__starts_with: zod
+    .array(zod.string())
+    .optional()
+    .describe("Only scenarios whose Scenario starts with one of these values."),
   use_case: zod
     .array(zod.string())
     .optional()
@@ -126581,6 +127443,22 @@ export const SimulateApiHarnessJobsScenariosQueryParams = zod.object({
     .array(zod.string())
     .optional()
     .describe("Only scenarios whose Situation is not one of these values."),
+  instruction__contains: zod
+    .array(zod.string())
+    .optional()
+    .describe("Only scenarios whose Situation contains one of these values."),
+  instruction__not_contains: zod
+    .array(zod.string())
+    .optional()
+    .describe(
+      "Only scenarios whose Situation not contains one of these values.",
+    ),
+  instruction__starts_with: zod
+    .array(zod.string())
+    .optional()
+    .describe(
+      "Only scenarios whose Situation starts with one of these values.",
+    ),
   "persona.name": zod
     .array(zod.string())
     .optional()

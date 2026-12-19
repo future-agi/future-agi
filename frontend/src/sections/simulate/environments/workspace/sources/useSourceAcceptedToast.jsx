@@ -28,7 +28,7 @@ export default function useSourceAcceptedToast(onOpen) {
     enqueueSnackbar(message, {
       variant: "success",
       action: (key) => (
-        <Button
+        <Button variant="outlined"
           size="small"
           color="inherit"
           onClick={() => {

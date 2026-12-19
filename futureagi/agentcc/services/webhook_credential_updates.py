@@ -22,7 +22,9 @@ MASKED_HEADER_UNKNOWN = (
     "A masked header value keeps the value saved under the same header name, "
     "and there is none: enter the value."
 )
-_METADATA_FIELDS = frozenset({"name", "url", "events", "is_active", "description"})
+_METADATA_FIELDS = frozenset(
+    {"name", "url", "events", "is_active", "description", "filters"}
+)
 
 
 def _unmask_headers(headers, stored, new_url):

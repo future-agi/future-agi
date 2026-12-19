@@ -14,6 +14,7 @@ from rest_framework.views import APIView
 from rest_framework.viewsets import ViewSet
 
 from accounts.key_cache import publish_key_revocation as _publish_key_revocation
+from accounts.key_scopes import SCOPE_FULL
 from accounts.middleware.require_2fa import org_requires_caller_2fa
 from accounts.models import OrgApiKey, User
 from accounts.models.audit_log import AuditAction, AuditScope
@@ -354,6 +355,8 @@ class SecretKeyAPIViewSet(ViewSet):
                     "can_switch": can_switch_key(request.user, key, is_admin),
                     "expires_at": key.expires_at,
                     "is_expired": key.is_expired,
+                    "scope": key.scope or SCOPE_FULL,
+                    "retired_at": key.retired_at,
                 }
                 for key in paginated_keys
             ]
@@ -589,6 +592,7 @@ class SecretKeyAPIViewSet(ViewSet):
                 simulation_environment_id=environment_id,
                 **owner,
                 expires_at=request.validated_data.get("expires_at"),
+                scope=request.validated_data.get("scope", SCOPE_FULL),
             )
             # A user key minted with an unbound or system API key stays unbound.
             if key_type == "user" and workspace is None and caller_key is not None:
@@ -606,6 +610,7 @@ class SecretKeyAPIViewSet(ViewSet):
                 changes={
                     "name": org_key.name,
                     "type": org_key.type,
+                    "scope": org_key.scope or SCOPE_FULL,
                     **(
                         {"workspace_id": str(org_key.workspace_id)}
                         if org_key.workspace_id
@@ -638,6 +643,7 @@ class SecretKeyAPIViewSet(ViewSet):
                 "secret_key": org_key.secret_key,
                 "masked_secret_key": mask_key(org_key.secret_key),
                 "expires_at": org_key.expires_at,
+                "scope": org_key.scope or SCOPE_FULL,
             }
             return self._gm.success_response(response)
         except APIException:

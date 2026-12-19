@@ -45,6 +45,7 @@ export default function GatewayEndpointAlert({
       action={
         !deploymentModeConfirmed && retryDeploymentMode ? (
           <Button
+            variant="outlined"
             color="inherit"
             size="small"
             onClick={() => retryDeploymentMode()}

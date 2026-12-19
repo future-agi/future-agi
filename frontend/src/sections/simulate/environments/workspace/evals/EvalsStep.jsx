@@ -15,6 +15,7 @@ import Iconify from "src/components/iconify";
 import { getEval } from "src/api/simulate-environments/_fixtures/evalCatalog";
 import {
   useAddSuggestedEvaluation,
+  useEnvironmentRunTest,
   useRemoveAppliedEvaluation,
   useSetEvaluationRequirement,
 } from "src/api/simulate-environments/environments";
@@ -89,6 +90,11 @@ export default function EvalsStep({
   const detailQuery = useQuery(
     harnessEnvironmentQuery(env.id, { enabled: backed }),
   );
+  // Loaded here so Add evaluations opens straight into the picker, with no
+  // loading drawer swapped out under it.
+  useEnvironmentRunTest(detailQuery.data?.overview?.run?.run_test_id || "", {
+    enabled: backed,
+  });
   // Each `selected[]` row is a full catalogue entry plus `id` and
   // `runnable`. Kept
   // whole — the tab shows `source`, the cost line (`credits_per_run` /

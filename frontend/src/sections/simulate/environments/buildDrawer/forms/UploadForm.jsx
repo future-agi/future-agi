@@ -133,12 +133,9 @@ export default function UploadForm({ onBusyChange }) {
               id={PREFLIGHT_FIELD.upload}
               size="small"
               component="label"
+              variant="outlined"
               disabled={uploading}
-              sx={{
-                ...OUTLINED_BTN_SX,
-                border: "none",
-                bgcolor: "transparent",
-              }}
+              sx={OUTLINED_BTN_SX}
             >
               {CODE_UPLOAD_COPY.replace}
               <FolderInput onPick={onDrop} />

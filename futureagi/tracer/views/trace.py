@@ -6962,6 +6962,16 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 vals = sorted(values, key=_trace_attribute_value_token)
                 entry[key] = vals[0] if len(vals) == 1 else vals
 
+            # Price availability, apart from the amount: "unknown" (no price
+            # for some usage, cost null) or "known" (an explicit or estimated
+            # amount, $0 included). Set after the attribute columns so a span
+            # attribute of the same name never stands in for it.
+            for key in ("cost_status", "price_known"):
+                if key in row:
+                    entry[key] = row[key]
+                else:
+                    entry.pop(key, None)
+
             # After every addition: metadata and the requested columns of the
             # trace's other spans are served without the recordings too.
             recording_gate.payload(entry, span_attributes, page_trace)

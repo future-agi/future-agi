@@ -788,6 +788,12 @@ keeps its default below, so parallelism stays off until you turn it on.
     text = "Platform-owned gateway key for sandbox authoring."
 
     [[part.section.row]]
+    keys = ["AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY"]
+    default = "`false`"
+    setups = ["S", "D", "H"]
+    text = "Refuse calling sandbox launches (normal builds, certify/prove validations, and release runs) instead of falling back to the shared `AGENTCC_HARNESS_API_KEY` when a per-run ephemeral gateway key cannot be minted. Off (`false`), launches still try to mint a per-run key and fall back to `AGENTCC_HARNESS_API_KEY` if issuance returns no key. On (`true`, `1`, `yes`, or `on`), launches fail closed with HTTP `503` (`sandbox_ephemeral_key_unavailable`, `sandbox_ephemeral_key_org_required`, or `sandbox_ephemeral_key_issue_failed`). Before turning this on, confirm `AGENTCC_ADMIN_TOKEN` is set on both backend and simulation-runner workers and that a platform organization resolves (via `RL_METERING_PLATFORM_ORG_ID` or an active stored gateway key matching `AGENTCC_HARNESS_API_KEY`)."
+
+    [[part.section.row]]
     keys = ["SIMULATOR_LLM_PROVIDER", "SIMULATOR_LLM_MODEL"]
     default = "`vertex`, `gemini-3.8-flash`"
     setups = ["S", "D", "H"]
@@ -2390,7 +2396,7 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     keys = ["TRACE_RETENTION_GRACE_DAYS"]
     default = "`90`"
     setups = ["S", "D", "H"]
-    text = "Days `ch_trace_retention` waits past the retention window before deleting, 0 to 365, so a plan change or a mistaken window can still be undone. With the defaults, data with a 30-day window goes after 120 days."
+    text = "Days `ch_trace_retention` waits past the retention window before deleting, 0 to 365. The grace counts from the data's age, not from a plan change: after a downgrade (say 365 to 30 days), data older than the new window plus the grace goes on the next `--apply`, so check recent downgrades before running it. With the defaults, data with a 30-day window goes after 120 days."
 
     [[part.section.row]]
     keys = ["TRACE_RETENTION_CH_CLUSTER"]

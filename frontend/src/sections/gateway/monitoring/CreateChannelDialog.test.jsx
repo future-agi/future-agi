@@ -7,6 +7,13 @@ import CreateChannelDialog from "./CreateChannelDialog";
 const mockUpdateMutate = vi.fn();
 
 vi.mock("../providers/hooks/useGatewayConfig", () => ({
+  useTestAlertChannel: () => ({ mutate: vi.fn(), isPending: false }),
+  useUpdateAlertChannel: () => ({
+    mutate: vi.fn(),
+    isPending: false,
+    isError: false,
+    error: null,
+  }),
   useUpdateConfig: () => ({
     mutate: mockUpdateMutate,
     isPending: false,
