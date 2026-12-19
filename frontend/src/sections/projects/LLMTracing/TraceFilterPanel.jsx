@@ -6021,6 +6021,9 @@ function FilterRow({
       : {};
     return (
       <PickerComponent
+        // A new property is a new list: what the last one read (and
+        // whether it was opened) never carries over to its trigger.
+        key={`${filter.fieldCategory ?? ""}:${filter.field}`}
         {...skillPickerProps}
         propertyId={filter.field}
         propertyCategory={filter.fieldCategory}
@@ -7311,8 +7314,15 @@ const TraceFilterPanel = ({
     onClose();
   }, [onApply, onClose, effectiveDefaultRow]);
   // Whether any row is a whole filter (a property and, unless its operator
-  // takes none, a value): Clear all and the match count wait for one.
-  const hasCompleteFilter = Boolean(computeValidFilters(rows));
+  // takes none, a value that reads: never "abc" in a number box): Clear all
+  // and the match count wait for one.
+  const hasCompleteFilter = Boolean(
+    computeValidFilters(
+      rows.filter(
+        (row) => !hasIncompleteNumericRow([row]) && !hasIncompleteMapRow([row]),
+      ),
+    ),
+  );
   // The count shows for a whole filter, and keeps showing while a row being
   // edited holds the filters already applied (a range with one end).
   const holdingApplied =

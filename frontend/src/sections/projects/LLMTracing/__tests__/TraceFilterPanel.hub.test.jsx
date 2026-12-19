@@ -140,6 +140,53 @@ describe("Clear all", () => {
   });
 });
 
+describe("Clear all with a number that does not read", () => {
+  it("waits until the number reads", () => {
+    panel({
+      currentFilters: [
+        {
+          field: "latency",
+          fieldName: "Latency",
+          fieldCategory: "system",
+          fieldType: "number",
+          operator: "greater_than",
+          value: "abc",
+        },
+      ],
+    });
+    expect(screen.queryByRole("button", { name: "Clear all" })).toBeNull();
+  });
+});
+
+// Stands in for a value list that remembers it was opened.
+function RemembersOpening({ propertyId }) {
+  const [opened, setOpened] = React.useState(false);
+  return (
+    <button type="button" onClick={() => setOpened(true)}>
+      {`${opened ? "opened" : "fresh"} ${propertyId}`}
+    </button>
+  );
+}
+RemembersOpening.propTypes = { propertyId: PropTypes.string };
+
+describe("a new property on a row", () => {
+  it("starts a fresh value list", () => {
+    panel({
+      ValuePickerOverride: RemembersOpening,
+      properties: [
+        ...PROPERTIES,
+        { id: "tag", name: "Tag", category: "system", type: "string" },
+      ],
+      currentFilters: [modelRow([])],
+    });
+    fireEvent.click(screen.getByRole("button", { name: "fresh model" }));
+    expect(screen.getByRole("button", { name: "opened model" })).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Model" }));
+    fireEvent.click(screen.getByText("Tag"));
+    expect(screen.getByRole("button", { name: "fresh tag" })).toBeVisible();
+  });
+});
+
 describe("the empty value", () => {
   it("opens the row's property picker", () => {
     panel();
