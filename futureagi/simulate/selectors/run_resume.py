@@ -338,17 +338,63 @@ def _unfinished_from_job_rows(
     return summaries
 
 
+def _fallback_status_reason_from_fields(
+    recorded_reason: Any,
+    native_budget: Any,
+) -> UnfinishedReason | None:
+    recorded = _RUN_STATUS_REASON_VALUES.get(recorded_reason)
+    if recorded is not None:
+        return recorded
+    if isinstance(native_budget, dict):
+        if native_budget.get("limit_reached_at") or (
+            _classify_usage_limit(native_budget.get("usage_limit")) is not None
+        ):
+            return UnfinishedReason.USAGE_LIMIT
+        if _has_usage_refusal(native_budget.get("usage_limit")):
+            return UnfinishedReason.PLATFORM_ERROR
+    return None
+
+
 def _fallback_status_reason(execution: TestExecution) -> UnfinishedReason | None:
     metadata = execution.execution_metadata
-    if isinstance(metadata, dict):
-        recorded = _RUN_STATUS_REASON_VALUES.get(metadata.get(_METADATA_STATUS_REASON))  # type: ignore[arg-type]
-        if recorded is not None:
-            return recorded
-    if native_stopped_by_usage_limit(execution) is not None:
-        return UnfinishedReason.USAGE_LIMIT
-    if native_has_usage_refusal(execution):
-        return UnfinishedReason.PLATFORM_ERROR
-    return None
+    recorded_reason = (
+        metadata.get(_METADATA_STATUS_REASON) if isinstance(metadata, dict) else None
+    )
+    native_budget = (
+        metadata.get(NATIVE_RUN_BUDGET_KEY) if isinstance(metadata, dict) else None
+    )
+    return _fallback_status_reason_from_fields(recorded_reason, native_budget)
+
+
+def _execution_metadata_is_deferred(execution: TestExecution) -> bool:
+    get_deferred = getattr(execution, "get_deferred_fields", None)
+    return callable(get_deferred) and "execution_metadata" in get_deferred()
+
+
+def _deferred_fallback_status_reasons(
+    execution_ids: list[Any],
+) -> dict[Any, UnfinishedReason | None]:
+    if not execution_ids:
+        return {}
+    rows = (
+        TestExecution.no_workspace_objects.filter(id__in=execution_ids)
+        .annotate(
+            _meta_status_reason=KeyTextTransform(
+                _METADATA_STATUS_REASON, "execution_metadata"
+            ),
+            _meta_native_budget=KeyTransform(
+                NATIVE_RUN_BUDGET_KEY, "execution_metadata"
+            ),
+        )
+        .values("id", "_meta_status_reason", "_meta_native_budget")
+    )
+    return {
+        row["id"]: _fallback_status_reason_from_fields(
+            row.get("_meta_status_reason"),
+            row.get("_meta_native_budget"),
+        )
+        for row in rows
+    }
 
 
 def _status_reasons_from_job_rows(
@@ -359,6 +405,7 @@ def _status_reasons_from_job_rows(
         execution.id: None for execution in execution_list
     }
     jobs_by_execution = {row["test_execution_id"]: row for row in job_rows}
+    deferred_fallback_ids: list[Any] = []
     for execution in execution_list:
         if execution.status not in NON_COMPLETED_SETTLED_STATUSES:
             continue
@@ -366,8 +413,12 @@ def _status_reasons_from_job_rows(
         if job_row is not None:
             reason = _job_unfinished_reason(job_row)
             reasons[execution.id] = reason if reason in _RUN_STATUS_REASON_SET else None
+        elif _execution_metadata_is_deferred(execution):
+            deferred_fallback_ids.append(execution.id)
         else:
             reasons[execution.id] = _fallback_status_reason(execution)
+    if deferred_fallback_ids:
+        reasons.update(_deferred_fallback_status_reasons(deferred_fallback_ids))
     return reasons
 
 

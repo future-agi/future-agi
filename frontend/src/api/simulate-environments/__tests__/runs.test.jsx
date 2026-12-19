@@ -20,6 +20,9 @@ const {
   useEnvironmentRuns,
   useRunFilterIndex,
   listRunFilterIndex,
+  RUN_INDEX_MAX_CONCURRENCY,
+  RUN_FILTER_INDEX_POLL_INTERVALS_MS,
+  RUNS_LIST_POLL_INTERVALS_MS,
   RUN_INDEX_PAGE_SIZE,
   executionToRun,
   adaptationRun,
@@ -548,7 +551,7 @@ describe("useEnvironmentRuns", () => {
     expect(axios.get).toHaveBeenCalledTimes(1);
     expect(axios.get).toHaveBeenCalledWith(
       endpoints.runTests.detailExecutions("rt1"),
-      { params: { page: 1, limit: 10 } },
+      { params: { page: 1, limit: 10 }, signal: expect.any(AbortSignal) },
     );
 
     const [first, second, third] = result.current.runs;
@@ -695,6 +698,7 @@ describe("useEnvironmentRuns", () => {
     await waitFor(() => expect(result.current.runs.length).toBe(2));
     expect(axios.get).toHaveBeenCalledWith(expect.any(String), {
       params: { page: 2, limit: 10 },
+      signal: expect.any(AbortSignal),
     });
     expect(result.current.runs.map((run) => run.label)).toEqual([
       "Run 2",
@@ -813,7 +817,7 @@ describe("useEnvironmentRuns", () => {
     await waitFor(() => expect(result.current.runs).toHaveLength(1));
     expect(axios.get).toHaveBeenCalledWith(
       endpoints.runTests.detailExecutions("rt1"),
-      { params: { page: 1, limit: 2, ids: "ex-3" } },
+      { params: { page: 1, limit: 2, ids: "ex-3" }, signal: expect.any(AbortSignal) },
     );
     expect(result.current.count).toBe(3);
     expect(result.current.runs[0].label).toBe("Run 7");
@@ -1035,5 +1039,233 @@ describe("automatic adaptation in the Runs table", () => {
       canCancel: false,
       statusReason: "No scenarios were started.",
     });
+  });
+});
+
+
+describe("Runs tab flat polling, AbortController, and backoff", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("skips refetching immutable historical summary pages when previous index is settled", async () => {
+    const previous = {
+      count: 1002,
+      runs: [
+        { id: "r-new", executionStatus: "running", runState: "running" },
+        { id: "r-p1-old", executionStatus: "completed", runState: "completed" },
+        { id: "r-p2-old", executionStatus: "completed", runState: "completed" },
+        { id: "r-p3-old", executionStatus: "failed", runState: "failed" },
+      ],
+    };
+
+    axios.get.mockResolvedValueOnce({
+      data: {
+        count: 1003,
+        total_pages: 3,
+        results: [
+          { id: "r-brand-new", status: "Pending" },
+          { id: "r-new", status: "Completed" },
+          { id: "r-p1-old", status: "Completed" },
+        ],
+      },
+    });
+
+    const controller = new AbortController();
+    const index = await listRunFilterIndex("rt1", {
+      signal: controller.signal,
+      previous,
+    });
+
+    expect(axios.get).toHaveBeenCalledTimes(1);
+    expect(axios.get).toHaveBeenCalledWith(
+      endpoints.runTests.detailExecutions("rt1"),
+      {
+        params: { page: 1, limit: RUN_INDEX_PAGE_SIZE, summary: true },
+        signal: controller.signal,
+      },
+    );
+    expect(index.count).toBe(1003);
+    expect(index.runs.map((r) => r.id)).toEqual([
+      "r-brand-new",
+      "r-new",
+      "r-p1-old",
+      "r-p2-old",
+      "r-p3-old",
+    ]);
+  });
+
+  it("refetches historical pages when count shrinks and stops on AbortSignal", async () => {
+    const previous = {
+      count: 1002,
+      runs: [
+        { id: "r-1", executionStatus: "completed" },
+        { id: "r-2", executionStatus: "completed" },
+      ],
+    };
+
+    const controller = new AbortController();
+    axios.get.mockImplementationOnce(async () => {
+      controller.abort();
+      return {
+        data: {
+          count: 1001,
+          total_pages: 3,
+          results: [{ id: "r-1", status: "Completed" }],
+        },
+      };
+    });
+
+    await expect(
+      listRunFilterIndex("rt1", { signal: controller.signal, previous }),
+    ).rejects.toMatchObject({ name: "AbortError" });
+    expect(axios.get).toHaveBeenCalledTimes(1);
+  });
+
+  it("bounds multi-page summary fetch concurrency instead of firing unbounded Promise.all", async () => {
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const resolvers = [];
+
+    axios.get.mockImplementation((_url, config) => {
+      const page = config?.params?.page ?? 1;
+      if (page === 1) {
+        return Promise.resolve({
+          data: {
+            count: 2500,
+            total_pages: 5,
+            results: [{ id: "r-p1", status: "Completed" }],
+          },
+        });
+      }
+      inFlight += 1;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      return new Promise((resolve) => {
+        resolvers.push(() => {
+          inFlight -= 1;
+          resolve({
+            data: {
+              count: 2500,
+              total_pages: 5,
+              results: [{ id: `r-p${page}`, status: "Completed" }],
+            },
+          });
+        });
+      });
+    });
+
+    const pending = listRunFilterIndex("rt1");
+    await waitFor(() => expect(resolvers.length).toBe(RUN_INDEX_MAX_CONCURRENCY));
+    expect(maxInFlight).toBe(RUN_INDEX_MAX_CONCURRENCY);
+
+    while (resolvers.length > 0) {
+      const next = resolvers.shift();
+      next();
+      await Promise.resolve();
+      await Promise.resolve();
+    }
+
+    const index = await pending;
+    expect(maxInFlight).toBeLessThanOrEqual(RUN_INDEX_MAX_CONCURRENCY);
+    expect(index.runs.map((r) => r.id)).toEqual([
+      "r-p1",
+      "r-p2",
+      "r-p3",
+      "r-p4",
+      "r-p5",
+    ]);
+  });
+
+  it("backs off useRunFilterIndex polling on unchanged active polls and stops when settled", async () => {
+    axios.get
+      .mockResolvedValueOnce({
+        data: { count: 1, total_pages: 1, results: [{ id: "r1", status: "Running" }] },
+      })
+      .mockResolvedValueOnce({
+        data: { count: 1, total_pages: 1, results: [{ id: "r1", status: "Running" }] },
+      })
+      .mockResolvedValueOnce({
+        data: { count: 1, total_pages: 1, results: [{ id: "r1", status: "Completed" }] },
+      });
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const env = { platform: { runTestId: "rt-backoff" } };
+    const { result } = renderHook(() => useRunFilterIndex(env, { runs: [] }), {
+      wrapper: ({ children }) => (
+        <MemoryRouter>
+          <QueryClientProvider client={client}>{children}</QueryClientProvider>
+        </MemoryRouter>
+      ),
+    });
+
+    await waitFor(() => expect(result.current.runs).toHaveLength(1));
+    const query = client
+      .getQueryCache()
+      .find({ queryKey: ["run-test-executions", "rt-backoff", "filter-index"] });
+    const intervalFn = query.observers[0].options.refetchInterval;
+    expect(intervalFn(query)).toBe(RUN_FILTER_INDEX_POLL_INTERVALS_MS[0]);
+
+    await result.current.refetch();
+    expect(intervalFn(query)).toBe(RUN_FILTER_INDEX_POLL_INTERVALS_MS[1]);
+
+    await result.current.refetch();
+    expect(intervalFn(query)).toBe(false);
+  });
+
+  it("backs off useEnvironmentRuns polling on unchanged active polls, resets on progress, and stops when settled", async () => {
+    axios.get
+      .mockResolvedValueOnce({
+        data: {
+          count: 1,
+          results: [{ id: "e1", status: "Running", total_calls: 10, outcome_passed: 1 }],
+        },
+      })
+      .mockResolvedValueOnce({
+        data: {
+          count: 1,
+          results: [{ id: "e1", status: "Running", total_calls: 10, outcome_passed: 1 }],
+        },
+      })
+      .mockResolvedValueOnce({
+        data: {
+          count: 1,
+          results: [{ id: "e1", status: "Running", total_calls: 10, outcome_passed: 2 }],
+        },
+      })
+      .mockResolvedValueOnce({
+        data: {
+          count: 1,
+          results: [{ id: "e1", status: "Completed", total_calls: 10, outcome_passed: 10 }],
+        },
+      });
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const env = { platform: { runTestId: "rt-runs-backoff" } };
+    const { result } = renderHook(() => useEnvironmentRuns(env, { runs: [] }), {
+      wrapper: ({ children }) => (
+        <MemoryRouter>
+          <QueryClientProvider client={client}>{children}</QueryClientProvider>
+        </MemoryRouter>
+      ),
+    });
+
+    await waitFor(() => expect(result.current.runs).toHaveLength(1));
+    const query = client
+      .getQueryCache()
+      .find({ queryKey: ["run-test-executions", "rt-runs-backoff", 0, 10, null] });
+    const intervalFn = query.observers[0].options.refetchInterval;
+    expect(intervalFn(query)).toBe(RUNS_LIST_POLL_INTERVALS_MS[0]);
+
+    // Unchanged active poll backs off 2000 -> 4000
+    await result.current.refetch();
+    expect(intervalFn(query)).toBe(RUNS_LIST_POLL_INTERVALS_MS[1]);
+
+    // Progress change (outcome_passed 1 -> 2) resets backoff to 2000
+    await result.current.refetch();
+    expect(intervalFn(query)).toBe(RUNS_LIST_POLL_INTERVALS_MS[0]);
+
+    // Settled run stops polling
+    await result.current.refetch();
+    expect(intervalFn(query)).toBe(false);
   });
 });
