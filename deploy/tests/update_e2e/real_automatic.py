@@ -1577,6 +1577,7 @@ print(json.dumps({'identity':a['identity'],'absent':absent}))
                  'scripts/update_rehearsal_test_execution_reference.py',
                  'scripts/update_rehearsal_model_hub_reference.py',
                  'scripts/update_rehearsal_model_hub_cell_reference.py',
+                 'scripts/update_rehearsal_inventory.py',
                  'scripts/generate_update_manifest.py', 'deploy/standalone/bin/start',
                  'deploy/standalone/bin/bootstrap.py', 'deploy/standalone/nginx.conf',
                  # Read at runtime by deploy/update/contracts.py; older retained

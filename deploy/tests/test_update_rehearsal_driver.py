@@ -511,6 +511,8 @@ class RehearsalDriverTests(unittest.TestCase):
         self.assertEqual(inventory['scripts/update_rehearsal_model_hub_reference.py'],hashlib.sha256(Path(model_hub_reference.__file__).read_bytes()).hexdigest())
         from scripts import update_rehearsal_model_hub_cell_reference as model_hub_cell_reference
         self.assertEqual(inventory['scripts/update_rehearsal_model_hub_cell_reference.py'],hashlib.sha256(Path(model_hub_cell_reference.__file__).read_bytes()).hexdigest())
+        from scripts import update_rehearsal_inventory as reference_inventory
+        self.assertEqual(inventory['scripts/update_rehearsal_inventory.py'],hashlib.sha256(Path(reference_inventory.__file__).read_bytes()).hexdigest())
 
     def test_failure_counts_are_only_completed_assertions_not_an_adapter_verdict(self):
         class IncompleteExecutor:
