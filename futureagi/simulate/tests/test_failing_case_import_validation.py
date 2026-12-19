@@ -18,6 +18,8 @@ def _fake_execution_deps(run_id: uuid.UUID, rows: list[dict[str, object]]):
         id=run_id,
         run_test=SimpleNamespace(name="Reliability run"),
         created_at=None,
+        started_at=None,
+        completed_at=None,
     )
     fake_te = SimpleNamespace(
         no_workspace_objects=SimpleNamespace(
