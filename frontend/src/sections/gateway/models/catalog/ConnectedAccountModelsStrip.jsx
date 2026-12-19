@@ -1,16 +1,20 @@
-import React from "react";
+import React, { useState } from "react";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import Chip from "@mui/material/Chip";
 import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
+import { enqueueSnackbar } from "notistack";
 
 import { RouterLink } from "src/routes/components";
 import { paths } from "src/routes/paths";
 import {
+  extractPoolError,
   POOL_MODELS_ROUTES_AVAILABLE,
   useAccountPoolModels,
+  useRefreshPoolModels,
 } from "../../providers/hooks/useAccountPools";
+import { refreshModelsToast } from "../../providers/refreshModelsToast";
 
 // Backend routes GET /agentcc/account-pools/models and POST /agentcc/account-pools/models/refresh
 // are not yet installed on dev.
@@ -19,6 +23,8 @@ export default function ConnectedAccountModelsStrip() {
   const modelsQuery = useAccountPoolModels({
     enabled: POOL_MODELS_ROUTES_AVAILABLE,
   });
+  const refreshModels = useRefreshPoolModels();
+  const [lastSyncedAt, setLastSyncedAt] = useState(null);
 
   const pooledModels = Array.isArray(modelsQuery.data?.models)
     ? modelsQuery.data.models
@@ -27,7 +33,26 @@ export default function ConnectedAccountModelsStrip() {
     pooledModels.map((m) => m?.provider).filter(Boolean),
   ).size;
 
-  const effectiveSyncTime = modelsQuery.data?.last_refreshed_at || null;
+  const handleRefresh = async () => {
+    try {
+      const res = await refreshModels.mutateAsync();
+      if (res?.last_refreshed_at) {
+        setLastSyncedAt(res.last_refreshed_at);
+      }
+      const { message, variant } = refreshModelsToast(res, {
+        fallbackProviderCount: connectedProviderCount,
+        hasVisibleAccounts: pooledModels.length > 0,
+      });
+      enqueueSnackbar(message, { variant });
+    } catch (err) {
+      enqueueSnackbar(extractPoolError(err, "Could not refresh models"), {
+        variant: "error",
+      });
+    }
+  };
+
+  const effectiveSyncTime =
+    lastSyncedAt || modelsQuery.data?.last_refreshed_at || null;
   const formattedSync = effectiveSyncTime
     ? new Date(effectiveSyncTime).toLocaleTimeString([], {
         hour: "2-digit",
@@ -53,7 +78,13 @@ export default function ConnectedAccountModelsStrip() {
           justifyContent="space-between"
           spacing={1}
         >
-          <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
+          <Stack
+            direction="row"
+            spacing={1}
+            alignItems="center"
+            flexWrap="wrap"
+            useFlexGap
+          >
             <Typography variant="m3" fontWeight={600}>
               Connected account models
             </Typography>
@@ -67,11 +98,24 @@ export default function ConnectedAccountModelsStrip() {
                   : "No connected accounts yet"
               }
             />
-            <Typography variant="s3" color="text.secondary" data-testid="models-last-synced">
+            <Typography
+              variant="s3"
+              color="text.secondary"
+              data-testid="models-last-synced"
+            >
               Last synced: {formattedSync}
             </Typography>
           </Stack>
           <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+            <Button
+              size="small"
+              variant="outlined"
+              onClick={handleRefresh}
+              disabled={refreshModels.isPending}
+              data-testid="models-refresh-btn"
+            >
+              {refreshModels.isPending ? "Refreshing..." : "Refresh Models"}
+            </Button>
             <Button
               size="small"
               variant="text"

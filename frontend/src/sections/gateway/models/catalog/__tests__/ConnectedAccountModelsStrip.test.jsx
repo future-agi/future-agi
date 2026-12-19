@@ -1,0 +1,101 @@
+import React from "react";
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
+import { describe, it, expect, vi, beforeEach } from "vitest";
+
+const mockModelsQuery = vi.fn();
+const mockMutateAsync = vi.fn();
+const mockEnqueueSnackbar = vi.fn();
+
+vi.mock("notistack", () => ({
+  enqueueSnackbar: (...args) => mockEnqueueSnackbar(...args),
+}));
+vi.mock("../../../providers/hooks/useAccountPools", () => ({
+  POOL_MODELS_ROUTES_AVAILABLE: false,
+  extractPoolError: (err, fallback) => err?.message || fallback,
+  useAccountPoolModels: (...args) => mockModelsQuery(...args),
+  useRefreshPoolModels: () => ({
+    mutateAsync: (...args) => mockMutateAsync(...args),
+    isPending: false,
+  }),
+}));
+
+import ConnectedAccountModelsStrip from "../ConnectedAccountModelsStrip";
+
+const renderStrip = () =>
+  render(
+    <MemoryRouter>
+      <ConnectedAccountModelsStrip />
+    </MemoryRouter>,
+  );
+
+describe("ConnectedAccountModelsStrip model refresh feedback", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockModelsQuery.mockReturnValue({ data: { models: [] }, isLoading: false });
+  });
+
+  it("reports live sync counts on success", async () => {
+    mockMutateAsync.mockResolvedValueOnce({
+      live_synced: 1,
+      live_failed: 0,
+      static_fallback_count: 0,
+      skipped_count: 0,
+      live_model_count: 12,
+      connected_provider_count: 1,
+      last_refreshed_at: "2026-12-19T10:00:00Z",
+    });
+
+    renderStrip();
+    fireEvent.click(screen.getByTestId("models-refresh-btn"));
+
+    await waitFor(() => expect(mockEnqueueSnackbar).toHaveBeenCalledTimes(1));
+    const [message, opts] = mockEnqueueSnackbar.mock.calls[0];
+    expect(message).toBe(
+      "Model list refreshed (12 live models across 1 provider)",
+    );
+    expect(opts.variant).toBe("success");
+  });
+
+  it("reports static fallback as not synced instead of success", async () => {
+    mockMutateAsync.mockResolvedValueOnce({
+      live_synced: 0,
+      live_failed: 0,
+      static_fallback_count: 6,
+      skipped_count: 0,
+      live_model_count: 0,
+      connected_provider_count: 1,
+    });
+
+    renderStrip();
+    fireEvent.click(screen.getByTestId("models-refresh-btn"));
+
+    await waitFor(() => expect(mockEnqueueSnackbar).toHaveBeenCalledTimes(1));
+    const [message, opts] = mockEnqueueSnackbar.mock.calls[0];
+    expect(message).toBe(
+      "Using default list, not synced (6 models across 1 provider)",
+    );
+    expect(opts.variant).toBe("info");
+  });
+
+  it("reports empty workspace honestly when no OAuth subscriptions are connected", async () => {
+    mockMutateAsync.mockResolvedValueOnce({
+      live_synced: 0,
+      live_failed: 0,
+      static_fallback_count: 0,
+      skipped_count: 0,
+      live_model_count: 0,
+      connected_provider_count: 0,
+    });
+
+    renderStrip();
+    fireEvent.click(screen.getByTestId("models-refresh-btn"));
+
+    await waitFor(() => expect(mockEnqueueSnackbar).toHaveBeenCalledTimes(1));
+    const [message, opts] = mockEnqueueSnackbar.mock.calls[0];
+    expect(message).toBe(
+      "No connected OAuth subscriptions to sync models from",
+    );
+    expect(opts.variant).toBe("info");
+  });
+});

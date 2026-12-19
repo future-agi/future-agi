@@ -54,10 +54,12 @@ import {
   useAccountPoolModels,
   useAccountPools,
   useDeletePoolAccount,
+  useRefreshPoolModels,
   useRefreshPoolOAuth,
   useUpdatePoolAccount,
   useUpdatePoolPolicy,
 } from "./hooks/useAccountPools";
+import { canManagePoolAccount, refreshModelsToast } from "./refreshModelsToast";
 
 // Backend routes GET /agentcc/account-pools/models and POST /agentcc/account-pools/models/refresh
 // are not yet installed on dev (the GET path falls into account-pools/<account_id> -> 405).
@@ -339,6 +341,7 @@ export default function AccountPoolsPanel({
   const deleteAccount = useDeletePoolAccount();
   const updatePolicy = useUpdatePoolPolicy();
   const refreshOAuth = useRefreshPoolOAuth();
+  const refreshModels = useRefreshPoolModels();
 
   const canMutateAccount = (account) => {
     const isWorkspace =
@@ -379,6 +382,34 @@ export default function AccountPoolsPanel({
   const strategy = normalizeStrategy(rawStrategy);
   const strategyOptions = balancingOptionsFor(strategy);
   const fallbackToByok = policy?.fallback_to_byok ?? true;
+
+  // Only users who can manage at least one account get the control; the gateway
+  // refreshes only accounts the caller may mutate (CanMutate) and reports that outcome.
+  const canRefreshModels = useMemo(
+    () =>
+      accounts.some((acc) =>
+        canManagePoolAccount(acc, { userId: currentUserId, isAdmin: canEdit }),
+      ),
+    [accounts, currentUserId, canEdit],
+  );
+
+  const handleRefreshModels = async () => {
+    try {
+      const res = await refreshModels.mutateAsync();
+      const providers = new Set(
+        accounts.map((acc) => acc?.provider).filter(Boolean),
+      );
+      const { message, variant } = refreshModelsToast(res, {
+        fallbackProviderCount: providers.size,
+        hasVisibleAccounts: accounts.length > 0,
+      });
+      enqueueSnackbar(message, { variant });
+    } catch (err) {
+      enqueueSnackbar(extractPoolError(err, "Could not refresh models"), {
+        variant: "error",
+      });
+    }
+  };
 
   const countsByProvider = useMemo(() => {
     const map = {};
@@ -764,6 +795,17 @@ export default function AccountPoolsPanel({
               data-testid="connected-subscriptions-count"
             />
           </Stack>
+          {canRefreshModels && (
+            <Button
+              size="small"
+              variant="outlined"
+              onClick={handleRefreshModels}
+              disabled={refreshModels.isPending}
+              data-testid="connected-accounts-refresh-models-btn"
+            >
+              {refreshModels.isPending ? "Refreshing..." : "Refresh Models"}
+            </Button>
+          )}
         </Stack>
 
         {poolsQuery.isLoading ? (
