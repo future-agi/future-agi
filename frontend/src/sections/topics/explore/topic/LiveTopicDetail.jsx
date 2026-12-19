@@ -10,6 +10,7 @@ import {
   useSearchParams,
 } from "react-router-dom";
 import { SIMULATOR_SOURCE } from "src/sections/insights-hub/insightsHubLinks";
+import { HUB_DATE_PILL_WIDTH } from "src/sections/insights-hub/hubContext";
 import {
   Alert,
   Box,
@@ -100,6 +101,10 @@ const DRAWER_CLOSE_MS = 320;
 const nextHour = () => Math.ceil(Date.now() / HOUR) * HOUR;
 // The addresses an Explore view opens this page with.
 const EXPLORE_ACTIONS = ["explore", "evals"];
+// The states ?state= previews on this page.
+const TOPIC_PREVIEWS = ["loading", "error", "empty"];
+// Under filters, the fewest units a day needs for its rate to be drawn.
+const FILTERED_DAY_MIN = 5;
 
 // What a change chip's tooltip compares against, when the server does not
 // name its compare window.
@@ -504,6 +509,7 @@ export default function LiveTopicDetail() {
             options={periods}
             value={current?.id ?? "custom"}
             onSelect={choosePeriod}
+            minWidth={HUB_DATE_PILL_WIDTH}
           />
           <ScopeFilter
             projectId={projectId}
@@ -649,9 +655,40 @@ function ScopedTopic({
     paths.dashboard.insightsHub.overview(projectId) + "?" + backParams;
   const lensName =
     (config.data?.lenses ?? []).find((item) => item?.id === lens)?.name || lens;
+  // ?state=loading|error|empty previews the page's own states, as the hub's
+  // other pages do; Retry on the error preview leaves the preview.
+  const preview = TOPIC_PREVIEWS.includes(params.get("state"))
+    ? params.get("state")
+    : null;
+  const endPreview = () => {
+    const next = new URLSearchParams(params);
+    next.delete("state");
+    setParams(next, { replace: true });
+  };
+  if (preview === "error")
+    return (
+      <Stack sx={{ m: 3 }} gap={2}>
+        <Link component={RouterLink} to={back}>
+          Back to Topics
+        </Link>
+        <ErrorState title="This topic is unavailable" onRetry={endPreview} />
+      </Stack>
+    );
+  if (preview === "empty")
+    return (
+      <Stack spacing={2} sx={{ px: { xs: 1.5, sm: 3 }, py: 2 }}>
+        <Crumbs back={back} lensName={lensName} />
+        <EmptyState
+          variant="no-results"
+          icon="solar:widget-4-linear"
+          title="No sorted sessions in this time range"
+          description="Pick a longer time range, or check back once new sessions are sorted."
+        />
+      </Stack>
+    );
   // While the topic reads, the way back and its name (when an earlier read
   // knows it) show at once; only the numbers and sections wait.
-  if (query.isLoading) {
+  if (query.isLoading || preview === "loading") {
     const known = knownTopic(client, projectId, topicId);
     return (
       <Stack
@@ -1153,6 +1190,9 @@ function ScopedTopic({
   }));
   // Any rate draws as the design's "<Measure> over time": its line over the
   // daily sessions (the chart's `resolution` is the measure's daily rate).
+  // Under filters a day with only a few sessions draws its volume and no
+  // rate: one session reads 0% or 100%, which the line would show as a swing.
+  const fewest = cohort ? FILTERED_DAY_MIN : 1;
   const dailyResolution =
     unit === "pct"
       ? entries
@@ -1161,7 +1201,7 @@ function ScopedTopic({
             day: entry.date,
             sessions: entry.sessions,
             resolution:
-              entry.sessions > 0 &&
+              entry.sessions >= fewest &&
               Number.isFinite(entry.value) &&
               entry.value >= 0 &&
               entry.value <= 1
@@ -1403,13 +1443,23 @@ function ScopedTopic({
         )}
       </Stack>
       <Stack {...row}>
-        <Typography
-          component="h2"
-          variant="m1"
-          sx={{ fontWeight: 600, minWidth: 0, overflowWrap: "anywhere" }}
+        {/* What the topic is about reads in the title's tooltip, as the
+            design keeps it off the page. */}
+        <Tooltip
+          title={topic.description || ""}
+          arrow
+          describeChild
+          placement="bottom-start"
         >
-          {topic.name}
-        </Typography>
+          <Typography
+            component="h2"
+            variant="m1"
+            tabIndex={topic.description ? 0 : undefined}
+            sx={{ fontWeight: 600, minWidth: 0, overflowWrap: "anywhere" }}
+          >
+            {topic.name}
+          </Typography>
+        </Tooltip>
         <Box sx={{ flex: "1 1 auto" }} />
         <Stack direction="row" alignItems="center" gap={1}>
           {topic.sessions > 0 &&
@@ -1506,16 +1556,6 @@ function ScopedTopic({
           />
         </Stack>
       </Stack>
-      {topic.description && (
-        <Typography
-          variant="s1"
-          color="text.secondary"
-          data-testid="topic-description"
-          sx={{ overflowWrap: "anywhere" }}
-        >
-          {topic.description}
-        </Typography>
-      )}
       <TopicFacts
         topic={topic}
         configStatus={config.data?.status}

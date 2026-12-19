@@ -16,6 +16,7 @@ const reads = {
   split: () => apiPath("/tracer/topics/split/"),
   suggestions: () => apiPath("/tracer/topics/split/suggest/"),
   explore: (view) => apiPath("/tracer/topics/explore/{view}/", { view }),
+  simulations: () => apiPath("/tracer/topics/simulations/"),
 };
 
 const terminal = new Set([400, 401, 402, 403, 404, 409, 422, 429]);

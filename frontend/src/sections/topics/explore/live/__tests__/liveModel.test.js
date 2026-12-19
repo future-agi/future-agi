@@ -28,6 +28,7 @@ import {
   splitTone,
   strongChange,
   topicsApiCall,
+  withSimulations,
   worsened,
 } from "../liveModel";
 import {
@@ -996,4 +997,23 @@ it("prioritises observed errors over topic size on the first Basic sort", () => 
     hurt,
     large,
   ]);
+});
+
+describe("withSimulations", () => {
+  const ranked = [{ id: "a" }, { id: "b" }];
+  const tried = { topic_id: "b", with_fix: 0.88, was: 0.61 };
+
+  it("puts what Simulate found on its topic's card", () => {
+    expect(withSimulations(ranked, [tried])).toEqual([
+      { id: "a" },
+      { id: "b", simulation: tried },
+    ]);
+  });
+
+  it("keeps the cards as they are with no result, or while they load", () => {
+    expect(withSimulations(ranked, [])).toBe(ranked);
+    expect(withSimulations(ranked, undefined)).toBe(ranked);
+    expect(withSimulations(null, [tried])).toBeNull();
+    expect(withSimulations(undefined, [tried])).toBeUndefined();
+  });
 });

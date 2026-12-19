@@ -2659,7 +2659,7 @@ describe("InsightsView", () => {
 
   describe("a new report handed over from a topic", () => {
     const TOPIC_PAGE = `/dashboard/insights/${PROJECT}/topics/short/t-refund`;
-    const FROM = "From Topics: Where it falls short · Refund delayed";
+    const FROM = "From Topics: Where AI falls short · Refund delayed";
     const back = { label: "Back to topic", href: TOPIC_PAGE, from: FROM };
     // The topic's sessions, as its New report hands them over.
     const stash = (key, way = back) =>

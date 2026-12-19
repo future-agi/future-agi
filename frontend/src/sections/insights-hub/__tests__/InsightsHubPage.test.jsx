@@ -802,7 +802,7 @@ describe("InsightsHubPage with the topicsTab flag", () => {
     fireEvent.change(screen.getByRole("textbox", { name: FIND }), {
       target: { value: "Ship" },
     });
-    fireEvent.click(screen.getByRole("button", { name: /^How it feels/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^How users feel/ }));
     expect(location()).toBe("/dashboard/insights/p2/topics?lens=feel");
     expect(screen.getByRole("textbox", { name: FIND })).toHaveValue("Ship");
   });

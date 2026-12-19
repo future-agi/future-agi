@@ -66,6 +66,17 @@ export function silentTip(signals, units = "sessions") {
   return `No errors in Error Feed, but ${metric(top.rate, "pct")} of ${who} ${SIGNAL_VERBS[top.key]}`;
 }
 
+// A Topics row's No errors chip in the same words, from the signal the
+// list's read names (`silent`: {signal, rate, project_rate}); undefined
+// without one, so the chip keeps its general tooltip.
+export function silentChipTip(silent, units = "sessions") {
+  if (!silent?.signal) return undefined;
+  const signals = {
+    [silent.signal]: { rate: silent.rate, project_rate: silent.project_rate },
+  };
+  return silentTip(signals, units) ?? undefined;
+}
+
 // The design's tooltip on What users did: nobody was asked, and what red
 // means.
 export function didTip(units, silent) {

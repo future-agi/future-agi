@@ -7,7 +7,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { ThemeProvider, createTheme } from "@mui/material/styles";
+import { ThemeProvider, alpha, createTheme } from "@mui/material/styles";
 import { palette } from "src/theme/palette";
 import { typography } from "src/theme/typography";
 import { seriesColor } from "src/theme/data-colors";
@@ -318,12 +318,13 @@ describe("Worth your attention on live Topics", () => {
     expect(within(card).getByText("1,240")).toBeInTheDocument();
     expect(within(card).getByText("sessions on Dec 1")).toBeInTheDocument();
     expect(within(card).getByText("New")).toBeInTheDocument();
-    // The bars start on the first day it was seen, in the series blue.
+    // The bars start on the first day it was seen, in the design's soft
+    // chart bars: a tint of the series colour, not a solid blue.
     const bars = within(card).getByLabelText(
       "Sessions a day: 1,100, 1,180, 1,200, 1,210, 1,230, 1,240",
     );
     expect(bars.firstChild).toHaveStyle({
-      backgroundColor: seriesColor(theme, 1),
+      backgroundColor: alpha(seriesColor(theme, 0), 0.35),
     });
     expect(
       screen.queryByRole("button", { name: "Cancel subscription actions" }),
@@ -609,6 +610,20 @@ describe("Worth your attention on live Topics", () => {
     );
   });
 
+  it("reads a day in a tip beside the crosshair, the caption row as it was", () => {
+    renderCards();
+    fireEvent.keyDown(screen.getByRole("slider"), { key: "End" });
+    const tip = screen.getByTestId("trend-tip");
+    expect(tip).toHaveTextContent(shortDay(refund.daily.at(-1).date));
+    expect(tip).toHaveTextContent("61%");
+    expect(tip).toHaveTextContent("+1 pt vs the day before");
+    expect(tip).toHaveTextContent("900 sessions");
+    fireEvent.keyDown(screen.getByRole("slider"), { key: "ArrowLeft" });
+    expect(screen.getByTestId("trend-tip")).toHaveTextContent(
+      "−1 pt vs the day before",
+    );
+  });
+
   it("reads the release's own day from its label, naming the release", async () => {
     renderCards();
     fireEvent.pointerMove(screen.getByText("Prompt v2.4"));
@@ -775,5 +790,76 @@ describe("Worth your attention on a saved report", () => {
     expect(screen.queryByText(/^goal /)).toBeNull();
     expect(screen.queryByText("Goal")).toBeNull();
     expect(screen.getByRole("button", { name: "Simulate fix" })).toBeEnabled();
+  });
+});
+
+// Once Simulate has tried a topic's fix (GET /tracer/topics/simulations/),
+// its card says the result and its action is the topic's fix plan, as the
+// design's changeCard and heroCard do after a simulation.
+describe("a card whose fix Simulate has tried", () => {
+  const tried = { topic_id: "promo", with_fix: 0.88, was: 0.61, cases: 40 };
+  const promo = {
+    ...refund,
+    id: "promo",
+    name: "Promo code not working",
+    headline: "Promo code not working",
+    hero: false,
+    marker: null,
+  };
+
+  it("says a side card's result and offers its fix plan", () => {
+    const onFixPlan = vi.fn();
+    const side = { ...promo, simulation: tried };
+    const { container, onFix } = renderCards({
+      topics: [refund, side, cancel],
+      ranked: [refund, side, cancel],
+      onFixPlan,
+    });
+    const card = container.querySelector("[data-card-topic='promo']");
+    expect(within(card).getByText("88% with fix · was 61%")).toHaveAttribute(
+      "title",
+      "Test run, not live",
+    );
+    // The card says only the result: no measure figure beside it.
+    expect(within(card).queryByText("resolution rate")).toBeNull();
+    expect(
+      within(card).queryByRole("button", { name: /^Simulate fix/ }),
+    ).toBeNull();
+    fireEvent.click(
+      within(card).getByRole("button", {
+        name: "Fix plan: Promo code not working",
+      }),
+    );
+    expect(onFixPlan).toHaveBeenCalledWith(side);
+    expect(onFix).not.toHaveBeenCalled();
+  });
+
+  it("keeps Simulate fix on a card with no result", () => {
+    const { container } = renderCards({
+      topics: [refund, promo, cancel],
+      ranked: [refund, promo, cancel],
+      onFixPlan: vi.fn(),
+    });
+    const card = container.querySelector("[data-card-topic='promo']");
+    expect(within(card).queryByText(/with fix/)).toBeNull();
+    expect(
+      within(card).getByRole("button", {
+        name: "Simulate fix: Promo code not working",
+      }),
+    ).toBeEnabled();
+  });
+
+  it("says the lead's result beside its goal and leads to its fix plan", () => {
+    const onFixPlan = vi.fn();
+    const lead = { ...refund, simulation: { ...tried, topic_id: "refund" } };
+    renderCards({ topics: [lead, cancel], ranked: [lead, cancel], onFixPlan });
+    expect(screen.getByTestId("hero-simulation")).toHaveTextContent("fix 88%");
+    expect(screen.getByTestId("hero-simulation")).toHaveAttribute(
+      "title",
+      "Test run, not live: 88% with fix · was 61%, on the topic's failing cases",
+    );
+    expect(screen.queryByRole("button", { name: "Simulate fix" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Fix plan" }));
+    expect(onFixPlan).toHaveBeenCalledWith(lead);
   });
 });

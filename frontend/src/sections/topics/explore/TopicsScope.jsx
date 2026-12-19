@@ -90,6 +90,7 @@ export function Choice({
   search,
   title,
   onOpen,
+  minWidth,
 }) {
   const [anchor, setAnchor] = useState(null);
   const [text, setText] = useState("");
@@ -104,7 +105,7 @@ export function Choice({
   const entries = shownEntries(options, text);
   const button = (
     <ButtonBase
-      sx={style}
+      sx={minWidth ? { ...style, minWidth } : style}
       aria-label={`${label}: ${selected?.label ?? ""}`}
       aria-haspopup="menu"
       aria-expanded={Boolean(anchor)}
@@ -288,6 +289,8 @@ Choice.propTypes = {
   title: PropTypes.string,
   // Called as the menu opens (a list read only once it is wanted).
   onOpen: PropTypes.func,
+  // The least width the button takes (the hub's date pill keeps one).
+  minWidth: PropTypes.number,
 };
 
 // The hub's Ask AI example asks for what the project counts.
@@ -372,6 +375,7 @@ export function ScopeFilter({
             matchCount={matchCount}
             modeMemoryKey="insights-hub"
             valueListWords
+            designedPicker
           />
         </Suspense>
       )}

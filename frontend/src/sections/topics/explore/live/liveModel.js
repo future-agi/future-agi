@@ -572,6 +572,22 @@ export function liveRows(overview, changes, split, basic = false, days = 14) {
     };
   });
 }
+/**
+ * The cards the server ranked, each with what Simulate found when it tried
+ * its topic's fix (`simulation`: the newest run with a winning change), from
+ * GET /tracer/topics/simulations/. A null or undefined ranking (loading,
+ * off) stays as it is.
+ */
+export function withSimulations(ranked, results) {
+  if (!Array.isArray(ranked) || !results?.length) return ranked;
+  const byTopic = new Map(results.map((result) => [result.topic_id, result]));
+  return ranked.map((topic) =>
+    byTopic.has(topic.id)
+      ? { ...topic, simulation: byTopic.get(topic.id) }
+      : topic,
+  );
+}
+
 export function rankedHighlights(rows, payload, measureId) {
   // A silent/basic read has no resolution outcome. Rank by measured errors
   // affecting users, even when every subject is new on the first pass.

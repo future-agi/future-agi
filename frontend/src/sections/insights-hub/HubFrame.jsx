@@ -42,7 +42,7 @@ import HubFirstVisitStrip from "./HubFirstVisitStrip";
 import HubFitCost from "./HubFitCost";
 import HubTopicsHow from "./HubTopicsHow";
 import useHubShortcuts from "./useHubShortcuts";
-import { InsightsHubContext } from "./hubContext";
+import { HUB_DATE_PILL_WIDTH, InsightsHubContext } from "./hubContext";
 import {
   HUB_TABS,
   hubPath,
@@ -727,9 +727,9 @@ const PILL_SX = {
   typography: "s1",
   fontWeight: 500,
 };
-// Either label fills the width of the live "Past 7D" pill, so the header
-// keeps its place from page to page.
-const DATE_PILL_SX = { ...PILL_SX, minWidth: 100 };
+// Either label takes the width the live date pill does, so the header keeps
+// its place from page to page.
+const DATE_PILL_SX = { ...PILL_SX, minWidth: HUB_DATE_PILL_WIDTH };
 
 // The changes list (/reports/why) reads this week against last; an
 // explanation below it (/reports/why/<id>) reads the change it explains.
@@ -791,7 +791,7 @@ export function InertDatePill({ label, tip }) {
   return (
     <CustomTooltip show describeChild title={tip} arrow placement="bottom">
       <Box component="span" tabIndex={0} sx={{ display: "flex" }}>
-        <ButtonBase disabled aria-disabled="true" sx={PILL_SX}>
+        <ButtonBase disabled aria-disabled="true" sx={DATE_PILL_SX}>
           <Iconify
             icon="solar:calendar-linear"
             width={15}

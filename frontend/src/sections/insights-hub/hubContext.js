@@ -14,6 +14,11 @@ export const InsightsHubContext = createContext({
   unitWord: "session",
 });
 
+// The width every hub date pill takes at least, live ("Past 30D") or inert
+// ("Date range"), so the project picker beside it keeps one place from
+// page to page.
+export const HUB_DATE_PILL_WIDTH = 108;
+
 /** `{ inHub, projectId, hasReports, setProject, unitWord }` */
 export function useInsightsHub() {
   return useContext(InsightsHubContext);

@@ -26,6 +26,7 @@ import LiveTopicDetail from "../LiveTopicDetail";
 import {
   brokeReason,
   chartPeriod,
+  silentChipTip,
   silentTip,
   storyOrder,
 } from "../topicPageModel";
@@ -307,9 +308,11 @@ function mount({
   lens = "want",
   topicId = "t1",
   measure = lens === "short" ? "ended_badly" : "resolution_rate",
+  state,
 } = {}) {
   const liveCohorts = store ?? createLiveCohorts("p1", "ws");
-  const url = liveTopicPath(
+  const preview = state ? `&state=${state}` : "";
+  const path = liveTopicPath(
     {
       project_id: "p1",
       lens,
@@ -323,6 +326,7 @@ function mount({
     action,
     example,
   );
+  const url = `${path}${preview}`;
   const page = (
     <ThemeProvider theme={createTheme({ palette: palette("light") })}>
       <MemoryRouter initialEntries={[url]}>
@@ -438,6 +442,34 @@ function clickUndo() {
   render(<>{options.action("snack-1")}</>);
   fireEvent.click(screen.getAllByRole("button", { name: "Undo" }).at(-1));
 }
+
+// ?state=loading|error|empty previews the page's own states, as the hub's
+// other pages do.
+describe("the topic page's state previews", () => {
+  it("previews its loading state", () => {
+    mount({ state: "loading" });
+    expect(screen.getByLabelText("Loading topic metrics")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Refund status" })).toBeNull();
+  });
+
+  it("previews its error state, and Retry leaves the preview", () => {
+    mount({ state: "error" });
+    expect(screen.getByText("This topic is unavailable")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(
+      screen.getByRole("heading", { name: "Refund status" }),
+    ).toBeVisible();
+  });
+
+  it("previews its empty state under the way back", () => {
+    mount({ state: "empty" });
+    expect(
+      screen.getByText("No sorted sessions in this time range"),
+    ).toBeVisible();
+    const crumb = screen.getByRole("navigation", { name: "Breadcrumb" });
+    expect(within(crumb).getByRole("link", { name: "Topics" })).toBeVisible();
+  });
+});
 
 describe("live topic page header", () => {
   it("shows the Topics / lens / topic crumb with both levels linked", () => {
@@ -585,14 +617,19 @@ describe("live topic page header", () => {
     ).toBeInTheDocument();
   });
 
-  it("shows the topic's one-line description under its name", () => {
+  // The design keeps the description off the page, in the title's tooltip.
+  it("tells what the topic is about in its title's tooltip", async () => {
     h.detail.mockReturnValue({
       data: detail({
         topic: { description: "Checking whether a refund was issued." },
       }),
     });
     mount();
-    expect(screen.getByTestId("topic-description")).toHaveTextContent(
+    expect(
+      screen.queryByText("Checking whether a refund was issued."),
+    ).toBeNull();
+    fireEvent.mouseOver(screen.getByRole("heading", { name: "Refund status" }));
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
       "Checking whether a refund was issued.",
     );
   });
@@ -1589,6 +1626,29 @@ describe("live topic chart", () => {
     expect(h.chart.mock.calls.at(-1)[0].series).toHaveLength(14);
   });
 
+  // Under filters a day with a session or two reads 0% or 100%: it keeps its
+  // volume and draws no rate, so the line shows no swing that isn't there.
+  it("draws no rate for a filtered day with only a few sessions", () => {
+    const thin = series.map((day, i) =>
+      i === 3 ? { ...day, sessions: 1, measure: 0 } : day,
+    );
+    h.detail.mockReturnValue({ data: detail({ series: thin }) });
+    const store = createLiveCohorts("p1", "ws");
+    mount({ store, cohort: store.save([{ ...panelRow }]) });
+    const drawn = h.chart.mock.calls.at(-1)[0].series;
+    expect(drawn[3]).toMatchObject({ sessions: 1, resolution: null });
+    expect(drawn[4].resolution).toBe(0.92);
+  });
+
+  it("draws a thin day's rate when no filter is on", () => {
+    const thin = series.map((day, i) =>
+      i === 3 ? { ...day, sessions: 1, measure: 0 } : day,
+    );
+    h.detail.mockReturnValue({ data: detail({ series: thin }) });
+    mount();
+    expect(h.chart.mock.calls.at(-1)[0].series[3].resolution).toBe(0);
+  });
+
   it("draws no marker when no release is attributed", () => {
     h.detail.mockReturnValue({
       data: detail({
@@ -1799,6 +1859,18 @@ describe("live topic breakdown", () => {
       "No errors in Error Feed, but 16% of users asked again",
     );
     expect(screen.getByText("No errors")).toBeVisible();
+  });
+
+  // A Topics row's No errors chip says the same, from the list's read.
+  it("names a row's No errors chip from the signal the list names", () => {
+    const silent = { signal: "reasked", rate: 0.38, project_rate: 0.1 };
+    expect(silentChipTip(silent, "sessions")).toBe(
+      "No errors in Error Feed, but 38% of users asked again",
+    );
+    expect(silentChipTip({ ...silent, signal: "left_mid" }, "calls")).toBe(
+      "No errors in Error Feed, but 38% of calls left mid-conversation",
+    );
+    expect(silentChipTip(null)).toBeUndefined();
   });
 
   it("opens a silent failure's breakdown on what users did", () => {

@@ -86,8 +86,8 @@ FREQUENCY_MIN = 60
 TOPIC_EVENTS = ("topic_hidden", "topic_merged", "topic_gone")
 BUILTIN_LENS_NAMES = {
     "want": "What users want",
-    "short": "Where it falls short",
-    "feel": "How it feels",
+    "short": "Where AI falls short",
+    "feel": "How users feel",
     "did": "What the AI did",
 }
 MEASURE_LABELS = {

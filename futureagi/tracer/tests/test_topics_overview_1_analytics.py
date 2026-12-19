@@ -365,6 +365,12 @@ def test_a_silent_failure_chip(observe_project):
     rows = rows_by_id(observe_project, compare="none")
     assert "silent_failure" in rows[str(quiet.id)]["chips"]
     assert "silent_failure" not in rows[str(loud.id)]["chips"]
+    # The chip's signal and its rates, so its tooltip can name them.
+    silent = rows[str(quiet.id)]["silent"]
+    assert silent["signal"] == "reasked"
+    assert silent["rate"] == pytest.approx(1.0)
+    assert silent["project_rate"] < 0.5
+    assert rows[str(loud.id)]["silent"] is None
 
 
 def test_a_day_is_not_fewer_against_a_whole_week(observe_project):

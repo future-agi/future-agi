@@ -15,7 +15,7 @@ describe("the answer Track as topic counts", () => {
   });
 
   // QA: with nothing in focus, "No" was always tracked, which for this
-  // question added the healthy sessions to Where it falls short.
+  // question added the healthy sessions to Where AI falls short.
   it("reads a question about what went wrong as Yes being the problem", () => {
     expect(
       problemAnswer({

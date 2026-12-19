@@ -24,6 +24,7 @@ import TopicTrend from "../TopicTrend";
 import { Delta, TopicChip } from "../TopicAttention";
 import { deltaText, metric } from "../exploreModel";
 import { shownChips, strongChange } from "./liveModel";
+import { silentChipTip } from "../topic/topicPageModel";
 
 // Live Topics' Table view, as the design draws it: Topic (with its chips),
 // Sessions (with a small outcome bar), Share, the measure, Change (coloured
@@ -201,7 +202,17 @@ export default function LiveTopicTable({
                       {topic.name}
                     </Typography>
                     {chips.map((id) => (
-                      <TopicChip key={id} id={id} dense live />
+                      <TopicChip
+                        key={id}
+                        id={id}
+                        dense
+                        live
+                        tip={
+                          id === "silent_failure" || id === "no_errors"
+                            ? silentChipTip(topic.silent, units)
+                            : undefined
+                        }
+                      />
                     ))}
                   </Stack>
                 </TableCell>

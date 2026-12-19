@@ -61,3 +61,23 @@ describe("useLiveRead freshness", () => {
     expect(result.current.isStale).toBe(false);
   });
 });
+
+describe("what Simulate found for each topic's fix", () => {
+  it("reads the lens's results", async () => {
+    const results = [{ topic_id: "t1", with_fix: 0.88, was: 0.61 }];
+    vi.mocked(axios.get).mockReturnValue(
+      Promise.resolve({
+        data: { status: true, result: { lens: "short", results } },
+      }),
+    );
+    const { result } = renderHook(
+      () => useLiveRead("simulations", { project_id: "p1", lens: "short" }),
+      { wrapper },
+    );
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(result.current.data.results).toEqual(results);
+    const [url, { params }] = vi.mocked(axios.get).mock.calls[0];
+    expect(url).toBe("/tracer/topics/simulations/");
+    expect(params).toMatchObject({ project_id: "p1", lens: "short" });
+  });
+});

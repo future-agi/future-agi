@@ -11,6 +11,12 @@ from tracer.serializers.filters import SessionFilterListField
 # The lenses every project has, in the order they are shown.
 BUILTIN_LENSES = {
     "want": "What users want",
+    "short": "Where AI falls short",
+    "feel": "How users feel",
+}
+# The names the built-in lenses had before, which a page opened before the
+# rename still sends back with a save.
+_FORMER_BUILTIN_NAMES = {
     "short": "Where it falls short",
     "feel": "How it feels",
 }
@@ -106,9 +112,10 @@ class TopicLensInputSerializer(serializers.Serializer):
             # A built-in lens is accepted as GET shows it, never with its own
             # name, question or labels.
             name = (attrs.get("name") or "").strip()
+            names = {"", BUILTIN_LENSES[lens_id], _FORMER_BUILTIN_NAMES.get(lens_id)}
             if (
                 attrs.get("builtin") is False
-                or name not in ("", BUILTIN_LENSES[lens_id])
+                or name not in names
                 or (attrs.get("question") or "").strip()
                 or attrs.get("mode", "auto") != "auto"
                 or attrs.get("labels")
