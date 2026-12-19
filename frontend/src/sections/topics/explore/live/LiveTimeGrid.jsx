@@ -46,13 +46,34 @@ const OUTLINE = {
 const dayOf = (t) => new Date(t).toISOString().slice(0, 10);
 
 // The line's colour follows the card's outline: red worse, green better,
-// purple new; the series colour otherwise.
+// purple new; the design's neutral chart line (the data palette's blue)
+// for the rest, so an unchanged card never reads as new.
 const LINE = {
   worse: (theme) => theme.palette.error.main,
   better: (theme) => theme.palette.success.main,
   new: (theme) => theme.palette.primary.main,
-  same: (theme) => seriesColor(theme, 0),
+  same: (theme) => seriesColor(theme, 1),
 };
+// The header's key, in the design's order; New only when a card is new.
+const KEY = [
+  ["worse", "Worse"],
+  ["better", "Better"],
+  ["new", "New"],
+  ["same", "Same"],
+];
+
+/**
+ * The header's line, as the design words it: "1 got worse, 2 new vs
+ * previous 7 days. Changes first. Faint bars are sessions a day."
+ */
+function timeHeader({ worse, better, fresh, against, units }) {
+  const parts = [
+    worse ? `${worse} got worse` : "None got worse",
+    better ? `${better} got better` : null,
+    fresh ? `${fresh} new` : null,
+  ].filter(Boolean);
+  return `${parts.join(", ")} vs ${against}. Changes first. Faint bars are ${units} a day.`;
+}
 
 // The server's 14 days of a card: its daily volume (the unsliced trend)
 // and its measure a day, whatever the time range.
@@ -339,6 +360,9 @@ export default function LiveTimeGrid({
     .sort((a, b) => ORDER[a.tone] - ORDER[b.tone] || a.i - b.i);
   const worse = cards.filter((card) => card.tone === "worse").length;
   const better = cards.filter((card) => card.tone === "better").length;
+  const fresh = cards.filter((card) => card.tone === "new").length;
+  const key = KEY.filter(([tone]) => tone !== "new" || fresh > 0);
+  const theme = useTheme();
   const range = sharedRange(topics, measure.unit);
   // The changes marked as expected over the days the cards draw: a card's
   // release that is one of them says so.
@@ -350,14 +374,46 @@ export default function LiveTimeGrid({
     : "the period before";
   return (
     <Box sx={{ p: 2 }} component="section" aria-label="Topics over time">
-      <Typography
-        variant="s1"
-        color="text.secondary"
+      <Stack
+        direction="row"
+        alignItems="center"
+        flexWrap="wrap"
+        columnGap={2}
+        rowGap={0.5}
         sx={{ mb: 1.5 }}
-        data-testid="time-grid-header"
       >
-        {worse} got worse, {better} got better vs {against}
-      </Typography>
+        <Typography
+          variant="s1"
+          color="text.secondary"
+          sx={{ flex: 1, minWidth: 0 }}
+          data-testid="time-grid-header"
+        >
+          {timeHeader({ worse, better, fresh, against, units })}
+        </Typography>
+        <Stack
+          direction="row"
+          alignItems="center"
+          gap={1.5}
+          data-testid="time-grid-key"
+        >
+          {key.map(([tone, label]) => (
+            <Stack key={tone} direction="row" alignItems="center" gap={0.5}>
+              <Box
+                aria-hidden="true"
+                sx={{
+                  width: 10,
+                  height: 3,
+                  borderRadius: "2px",
+                  bgcolor: LINE[tone](theme),
+                }}
+              />
+              <Typography variant="s3" color="text.secondary">
+                {label}
+              </Typography>
+            </Stack>
+          ))}
+        </Stack>
+      </Stack>
       <Box
         sx={{
           display: "grid",

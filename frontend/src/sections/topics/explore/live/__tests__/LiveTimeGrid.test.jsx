@@ -121,3 +121,31 @@ describe("Over time's release lines", () => {
     expect(within(grid).getByText("Refund status")).toBeInTheDocument();
   });
 });
+
+describe("Over time's colours", () => {
+  // An unchanged card drew its line in the purple of a new one.
+  it("draws an unchanged card in the neutral chart line, not a new card's purple", () => {
+    const steady = {
+      ...refund(null),
+      id: "track",
+      name: "Track an order",
+      measure: { value: 0.9, delta: 0, previous: 0.9 },
+      measure_daily: DAYS.map((date) => ({ date, value: 0.9 })),
+    };
+    const fresh = { ...steady, id: "cancel", name: "Cancel", chips: ["new"] };
+    renderGrid([steady, fresh]);
+    const [first, second] = screen.getAllByTestId("time-card-line");
+    expect(first).toHaveAttribute("data-tone", "new");
+    expect(second).toHaveAttribute("data-tone", "same");
+    expect(second.getAttribute("stroke")).not.toBe(
+      first.getAttribute("stroke"),
+    );
+    expect(second).toHaveAttribute("stroke", theme.palette.data[1]);
+    expect(screen.getByTestId("time-grid-header")).toHaveTextContent(
+      "None got worse, 1 new vs previous 7 days.",
+    );
+    expect(screen.getByTestId("time-grid-key")).toHaveTextContent(
+      "WorseBetterNewSame",
+    );
+  });
+});

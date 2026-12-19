@@ -243,8 +243,13 @@ describe("live topics table", () => {
   it("draws Over time as small charts, the changed ones first", () => {
     renderTable({ source: "live" }, topics, "time");
     const grid = screen.getByRole("region", { name: "Topics over time" });
+    // The design's header and key (it counted "0 got better" and had no
+    // key before).
     expect(within(grid).getByTestId("time-grid-header")).toHaveTextContent(
-      "1 got worse, 0 got better vs the period before",
+      "1 got worse, 1 new vs the period before. Changes first. Faint bars are sessions a day.",
+    );
+    expect(within(grid).getByTestId("time-grid-key")).toHaveTextContent(
+      "WorseBetterNewSame",
     );
     const cards = within(grid).getAllByRole("link");
     expect(cards.map((card) => card.getAttribute("data-tone"))).toEqual([
