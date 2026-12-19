@@ -3,7 +3,9 @@ import { displayGroup, spatialLabels } from "../mapDisplay";
 import {
   CHIP_LABELS,
   CHIP_TIPS,
+  chipTip,
   compactCount,
+  settledDays,
   crossesLenses,
   errorFeedRange,
   featureRequest,
@@ -715,6 +717,28 @@ describe("attention side cards", () => {
     ])
       expect(CHIP_TIPS[id]).toEqual(expect.any(String));
     expect(CHIP_TIPS.new).toBe("First seen this period");
+  });
+  it("names the project's units in the sorting tips", () => {
+    expect(chipTip("unsorted", "runs")).toBe(
+      "Topics couldn't match this topic to your runs here, so it holds none: its words alone can't be compared with them. Add it again from example runs, or remove it.",
+    );
+    expect(chipTip("sorting", "calls")).toBe(
+      "Still sorting past calls into this topic",
+    );
+    expect(chipTip("new", "runs")).toBe("First seen this period");
+    expect(chipTip("nope")).toBeNull();
+  });
+  it("leaves today off a topic's chart while it holds nothing yet", () => {
+    const days = [
+      { date: "2026-12-18", sessions: 1801 },
+      { date: "2026-12-19", sessions: 0 },
+    ];
+    expect(settledDays(days, "2026-12-19")).toEqual([days[0]]);
+    const started = [days[0], { date: "2026-12-19", sessions: 4 }];
+    expect(settledDays(started, "2026-12-19")).toEqual(started);
+    // A past empty day stays: it is a real reading of none.
+    expect(settledDays(days, "2026-12-20")).toEqual(days);
+    expect(settledDays(undefined)).toEqual([]);
   });
   it("copies a feature request as the design words it: who asked, how many went unresolved, no tool", () => {
     expect(

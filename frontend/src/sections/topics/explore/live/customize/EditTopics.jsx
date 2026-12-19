@@ -286,7 +286,9 @@ export default function EditTopics({
   };
   const hide = (topic) => {
     unselect([topic.id]);
-    edit({ op: "hide", topic_ids: [topic.id] }, hiddenText(topic, units.many));
+    edit({ op: "hide", topic_ids: [topic.id] }, (result) =>
+      hiddenText(topic, units.many, result),
+    );
   };
   // A hidden topic is found again here (topic.js:875-881).
   const hiddenTopics = history.data?.hidden ?? [];

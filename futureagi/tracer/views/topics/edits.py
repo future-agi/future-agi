@@ -36,6 +36,7 @@ from typing import Any, cast
 
 import structlog
 from django.db import IntegrityError, transaction
+from django.db.models import Q
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
@@ -50,6 +51,8 @@ from tracer.models.topics import (
     TopicEdit,
     TopicOrigin,
     TopicStatus,
+    TopicTaxonomySource,
+    TopicTaxonomyVersion,
 )
 from tracer.serializers.topics import (
     TopicEditsResponseSerializer,
@@ -104,6 +107,9 @@ NOT_UNDOABLE_OPS = ("undo", "accept", "ignore")
 MERGED_OK_OPS = ("unmerge", "undo")
 # Changes whose undo shows their topics again (a split's source among them).
 SHOWN_BY_UNDO_OPS = ("hide", "merge", "split")
+# A topic first seen this soon after the setup was in the first topic list.
+FIRST_LIST_SLACK = timedelta(days=1)
+OTHER_TOPIC = "Other"
 
 
 def _sorting_progress(progress) -> bool:
@@ -121,6 +127,47 @@ def _edit_item(edit: TopicEdit) -> dict:
         "actor": actor(edit.actor),
         "at": edit.at,
         "taxonomy_version": edit.taxonomy_version,
+    }
+
+
+def _version_at(version: TopicTaxonomyVersion):
+    return version.frozen_at or version.created_at
+
+
+def _list_versions(project, lens: str, current: int) -> dict:
+    """When the lens's current taxonomy version was made, and its first
+    topic list (the setup version the current list grew from): when Topics
+    made it and how many topics it found, for the history's first entry.
+    A topic first seen within a day of the setup was found by it; one the
+    nightly run found later was not."""
+    versions = TopicTaxonomyVersion.objects.filter(project=project, lens=lens)
+    newest = versions.filter(version=current).first() if current else None
+    setups = versions.filter(source=TopicTaxonomySource.SETUP)
+    setup = setups.order_by("-version").first()
+    first = None
+    if setup is not None:
+        at = _version_at(setup)
+        found = Topic.objects.filter(
+            project=project,
+            lens=lens,
+            parent__isnull=True,
+            origin=TopicOrigin.DISCOVERED,
+        ).exclude(name__iexact=OTHER_TOPIC)
+        if at is not None:
+            found = found.filter(
+                Q(first_seen_at__isnull=True)
+                | Q(first_seen_at__lte=at + FIRST_LIST_SLACK)
+            )
+        config = TopicConfig.objects.filter(project=project).first()
+        first = {
+            "version": setup.version,
+            "at": at,
+            "topics": found.count(),
+            "units": topic_alerts.unit_words(project, config)[1],
+        }
+    return {
+        "current_at": _version_at(newest) if newest is not None else None,
+        "first": first,
     }
 
 
@@ -430,14 +477,20 @@ class _Change:
 
     def hide(self) -> _Done:
         topics = self.lock(self.data["topic_ids"])
-        # A topic still sorting in was never filled: hiding removes it, and
-        # its sessions go back to their topics. A person's topic that
-        # finished with nothing to seed it ("Couldn't sort") holds nothing:
-        # hiding removes it too, with nothing to give back or sort again.
-        sorting = [str(t.id) for t in topics if _sorting(t)]
-        unsorted = [str(t.id) for t in topics if _unsorted(t)]
-        removed = sorting + [tid for tid in unsorted if tid not in sorting]
-        self.give_back([t for t in topics if str(t.id) in sorting])
+        # A topic still sorting in was never filled, and one a person added
+        # is theirs to take back, sorted or not: hiding removes it, and the
+        # sessions it holds go back to their topics, to be sorted again. A
+        # person's topic that finished with nothing to seed it ("Couldn't
+        # sort") holds nothing: hiding removes it too, with nothing to give
+        # back or sort again.
+        unsorted = {str(t.id) for t in topics if _unsorted(t)}
+        removed = [
+            str(t.id)
+            for t in topics
+            if _sorting(t) or _adds(t) or str(t.id) in unsorted
+        ]
+        resort = [tid for tid in removed if tid not in unsorted]
+        self.give_back([t for t in topics if str(t.id) in resort])
         payload: dict[str, Any] = {
             "topic_ids": [str(t.id) for t in topics],
             "names": _names(topics),
@@ -453,7 +506,7 @@ class _Change:
             payload,
             payload["topic_ids"],
             self.next_version(),
-            sorting,
+            resort,
             mute=list(payload["topic_ids"]),
             mute_reason="topic_hidden",
         )
@@ -1019,15 +1072,23 @@ class TopicEditsView(TopicsLicenseRequired, APIView):
             .order_by("-at", "-id")[:EDITS_SHOWN]
         )
         # Hidden topics are found again here (Edit topics), each with Show it.
-        hidden = Topic.objects.filter(
-            project=project,
-            lens=lens,
-            status=TopicStatus.HIDDEN,
-            parent__isnull=True,
-        ).order_by("name")[:HIDDEN_SHOWN]
+        # A removed one (a topic a person added) is gone: Undo in its toast
+        # brings it back. Containment keeps rows with no "removed" key.
+        hidden = (
+            Topic.objects.filter(
+                project=project,
+                lens=lens,
+                status=TopicStatus.HIDDEN,
+                parent__isnull=True,
+            )
+            .exclude(origin_ref__contains={"removed": True})
+            .order_by("name")[:HIDDEN_SHOWN]
+        )
+        version = current_version(project, lens)
         return self._gm.success_response(
             {
-                "version": current_version(project, lens),
+                "version": version,
+                **_list_versions(project, lens, version),
                 "edits": [_edit_item(edit) for edit in edits],
                 "hidden": [{"id": str(t.id), "name": t.name} for t in hidden],
             }

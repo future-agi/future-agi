@@ -62,6 +62,7 @@ import {
   liveTopicPath,
   periodOfWindow,
   reportWindow,
+  settledDays,
 } from "../live/liveModel";
 import { useLiveCohort } from "../live/liveCohort";
 import { deltaText, metric, shortDay } from "../exploreModel";
@@ -1137,7 +1138,12 @@ function ScopedTopic({
         });
       case "hide":
         return edit(body, {
-          message: `Hid "${topic.name}". Its ${units} still count in the totals. Find it again under Edit topics.`,
+          // A topic a person added is removed, not hidden: the server
+          // sorts its units back (`resort` "queued").
+          message: (result) =>
+            result?.resort === "queued"
+              ? `Removed "${topic.name}" from the Topics list.`
+              : `Hid "${topic.name}". Its ${units} still count in the totals. Find it again under Edit topics.`,
           onDone: () => navigate(back),
           onUndone: () => navigate(path(topicId)),
         });
@@ -1276,7 +1282,8 @@ function ScopedTopic({
       ) : undefined,
     };
   });
-  const entries = (data.series ?? []).map((d) => ({
+  // Today, while it holds nothing yet, is left off the chart.
+  const entries = settledDays(data.series).map((d) => ({
     date: d.date,
     value: d.measure,
     sessions: d.sessions,
@@ -1644,6 +1651,7 @@ function ScopedTopic({
               <Button
                 size="small"
                 variant="contained"
+                color="primary"
                 startIcon={<Iconify icon="solar:routing-2-linear" />}
                 onClick={() =>
                   document
