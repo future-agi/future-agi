@@ -14,7 +14,12 @@ import structlog
 from django.db import close_old_connections
 
 from model_hub.models.api_key import ApiKey
-from model_hub.models.choices import CellStatus, DataTypeChoices, StatusType
+from model_hub.models.choices import (
+    CellStatus,
+    DataTypeChoices,
+    SourceChoices,
+    StatusType,
+)
 from model_hub.models.develop_dataset import Cell, Column, Dataset
 from model_hub.utils.utils import load_hf_dataset_with_retries
 from tfc.settings.settings import (
@@ -340,6 +345,12 @@ def process_huggingface_columns(data_dict, dataset_id, column_id, rows, index):
 
 
 # Function to load huggingface dataset and add dataset rows parallely
+def _is_huggingface_import_column(column) -> bool:
+    """Return True for dataset columns populated by a HuggingFace import."""
+    source = getattr(column, "source", None)
+    return source in (None, "", SourceChoices.OTHERS.value)
+
+
 def process_huggingface_dataset(
     dataset_id,
     huggingface_dataset_name,
@@ -351,6 +362,7 @@ def process_huggingface_dataset(
     rows,
 ):
     columns = None
+    target_column_ids: list[Any] = []
     any_chunk_flushed = False
     submitted_row_indices: set[int] = set()
     final_column_status = StatusType.COMPLETED.value
@@ -362,7 +374,12 @@ def process_huggingface_dataset(
             organization_id,
         )
         dataset = Dataset.objects.get(id=dataset_id)
-        columns = list(Column.objects.filter(id__in=column_order))
+        columns = [
+            col
+            for col in Column.objects.filter(id__in=column_order)
+            if _is_huggingface_import_column(col)
+        ]
+        target_column_ids = [col.id for col in columns]
         chunk_rows = 0
         futures: list[Future[Any]] = []
 
@@ -379,32 +396,33 @@ def process_huggingface_dataset(
 
         with ThreadPoolExecutor(max_workers=10) as executor:
             try:
-                for i, item in enumerate(hug_dataset):
-                    if i >= num_rows:
-                        gc.collect()
-                        break
-                    try:
-                        row_data = _normalize_huggingface_row(item)
-                        for column in columns:
-                            future = executor.submit(
-                                _build_huggingface_cell_safe,
-                                row_data,
-                                dataset,
-                                column,
-                                rows,
-                                i,
+                if num_rows > 0:
+                    for i, item in enumerate(hug_dataset):
+                        try:
+                            row_data = _normalize_huggingface_row(item)
+                            for column in columns:
+                                future = executor.submit(
+                                    _build_huggingface_cell_safe,
+                                    row_data,
+                                    dataset,
+                                    column,
+                                    rows,
+                                    i,
+                                )
+                                futures.append(future)
+                            submitted_row_indices.add(i)
+                            chunk_rows += 1
+                            if chunk_rows >= HUGGINGFACE_ROW_CHUNK_SIZE:
+                                _flush_pending_chunk()
+                        except Exception as e:
+                            logger.exception(
+                                "huggingface_add_row_failed",
+                                row_index=i,
+                                error=str(e),
                             )
-                            futures.append(future)
-                        submitted_row_indices.add(i)
-                        chunk_rows += 1
-                        if chunk_rows >= HUGGINGFACE_ROW_CHUNK_SIZE:
-                            _flush_pending_chunk()
-                    except Exception as e:
-                        logger.exception(
-                            "huggingface_add_row_failed",
-                            row_index=i,
-                            error=str(e),
-                        )
+                        if i + 1 >= num_rows:
+                            gc.collect()
+                            break
             except Exception:
                 _flush_pending_chunk()
                 raise
@@ -423,7 +441,12 @@ def process_huggingface_dataset(
         }
         cell_status = CellStatus.ERROR.value
         if columns is None:
-            columns = list(Column.objects.filter(id__in=column_order))
+            columns = [
+                col
+                for col in Column.objects.filter(id__in=column_order)
+                if _is_huggingface_import_column(col)
+            ]
+            target_column_ids = [col.id for col in columns]
         error_cells = []
         for i in range(num_rows):
             if i in submitted_row_indices:
@@ -450,6 +473,9 @@ def process_huggingface_dataset(
         )
 
     finally:
-        Column.objects.filter(id__in=column_order).update(status=final_column_status)
+        if target_column_ids:
+            Column.objects.filter(id__in=target_column_ids).update(
+                status=final_column_status
+            )
         gc.collect()
         # insert_embeddings_task.delay(dataset_id=dataset_id, column_ids=column_order)

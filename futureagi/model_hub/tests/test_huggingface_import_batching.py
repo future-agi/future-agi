@@ -280,3 +280,111 @@ def test_process_huggingface_dataset_mid_stream_error_flushes_pending_and_marks_
         cell = by_row[rows[str(idx)]]
         assert cell.status == hf.CellStatus.ERROR.value
     col_qs.update.assert_called_once_with(status=hf.StatusType.PARTIAL_COMPLETED.value)
+
+
+def test_process_huggingface_dataset_preserves_non_hf_column_status_and_stops_at_num_rows() -> (
+    None
+):
+    dataset_id = uuid.uuid4()
+    org_id = uuid.uuid4()
+    dataset = SimpleNamespace(id=dataset_id, organization_id=org_id)
+    hf_col = SimpleNamespace(
+        id=uuid.uuid4(),
+        name="prompt",
+        data_type=hf.DataTypeChoices.TEXT.value,
+        source=hf.SourceChoices.OTHERS.value,
+        status=hf.StatusType.RUNNING.value,
+    )
+    eval_col = SimpleNamespace(
+        id=uuid.uuid4(),
+        name="faithfulness",
+        data_type=hf.DataTypeChoices.TEXT.value,
+        source=hf.SourceChoices.EVALUATION.value,
+        status=hf.StatusType.COMPLETED.value,
+    )
+    column_order = [hf_col.id, eval_col.id]
+    rows = {str(i): uuid.uuid4() for i in range(2)}
+
+    fetched_items = 0
+
+    def _bounded_stream():
+        nonlocal fetched_items
+        for idx in range(5):
+            fetched_items += 1
+            if idx == 2:
+                raise AssertionError(
+                    "iterator should stop before fetching item num_rows"
+                )
+            yield {"prompt": f"q{idx}"}
+
+    columns_by_id = {hf_col.id: hf_col, eval_col.id: eval_col}
+    updated_calls: list[tuple[list[Any], str]] = []
+
+    def _fake_filter(*, id__in):
+        matched = [columns_by_id[cid] for cid in id__in if cid in columns_by_id]
+
+        class _FakeQS:
+            def __iter__(self):
+                return iter(matched)
+
+            def update(self, *, status):
+                updated_calls.append(([c.id for c in matched], status))
+                for c in matched:
+                    c.status = status
+                return len(matched)
+
+        return _FakeQS()
+
+    with (
+        patch.object(
+            hf, "load_hf_dataset_with_retries", return_value=_bounded_stream()
+        ),
+        patch.object(hf, "close_old_connections"),
+        patch.object(hf.Dataset.objects, "get", return_value=dataset),
+        patch.object(hf.Column.objects, "filter", side_effect=_fake_filter),
+        patch.object(hf.Cell.objects, "bulk_create") as cell_bulk_create,
+    ):
+        hf.process_huggingface_dataset(
+            dataset_id=dataset_id,
+            huggingface_dataset_name="org/demo",
+            huggingface_dataset_config="default",
+            huggingface_dataset_split="train",
+            organization_id=org_id,
+            num_rows=2,
+            column_order=column_order,
+            rows=rows,
+        )
+
+    assert fetched_items == 2
+    assert cell_bulk_create.call_count == 1
+    assert {c.column_id for c in cell_bulk_create.call_args.args[0]} == {hf_col.id}
+    assert hf_col.status == hf.StatusType.COMPLETED.value
+    assert eval_col.status == hf.StatusType.COMPLETED.value
+    assert updated_calls == [([hf_col.id], hf.StatusType.COMPLETED.value)]
+
+    # On failure, only the HF column is marked FAILED; the existing eval column stays COMPLETED.
+    updated_calls.clear()
+    hf_col.status = hf.StatusType.RUNNING.value
+    with (
+        patch.object(
+            hf, "load_hf_dataset_with_retries", side_effect=RuntimeError("hub down")
+        ),
+        patch.object(hf.Column.objects, "filter", side_effect=_fake_filter),
+        patch.object(hf.Cell.objects, "bulk_create") as err_bulk_create,
+    ):
+        hf.process_huggingface_dataset(
+            dataset_id=dataset_id,
+            huggingface_dataset_name="org/demo",
+            huggingface_dataset_config="default",
+            huggingface_dataset_split="train",
+            organization_id=org_id,
+            num_rows=2,
+            column_order=column_order,
+            rows=rows,
+        )
+
+    assert err_bulk_create.call_count == 1
+    assert {c.column_id for c in err_bulk_create.call_args.args[0]} == {hf_col.id}
+    assert hf_col.status == hf.StatusType.FAILED.value
+    assert eval_col.status == hf.StatusType.COMPLETED.value
+    assert updated_calls == [([hf_col.id], hf.StatusType.FAILED.value)]
