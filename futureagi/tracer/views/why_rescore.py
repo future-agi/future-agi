@@ -83,7 +83,7 @@ def _sides(schema: dict) -> dict:
     """A schema with ``schema`` on each side of the onset."""
     return {
         "type": "object",
-        "properties": {side: schema for side in rescore.SIDES},
+        "properties": dict.fromkeys(rescore.SIDES, schema),
     }
 
 

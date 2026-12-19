@@ -1934,33 +1934,6 @@ export default function AskRunView({
   // While an answer is focused the selection bar floats at the bottom: the
   // page keeps room under its last rows so the bar never covers them.
   const barRoom = Boolean(filterLabel) && (tableTotal ?? 1) > 0;
-  // The way forward from a cancelled or failed run; a selection's Find
-  // patterns takes the primary while it's on.
-  const rerunPlain = run.status === "done" || Boolean(filterLabel);
-  const runAgainButton = (
-    <Button
-      size="small"
-      variant={rerunPlain ? "outlined" : "contained"}
-      color={rerunPlain ? "inherit" : "primary"}
-      disabled={
-        !canRun ||
-        !jev.available ||
-        jev.isLoading ||
-        rerunning ||
-        Boolean(runAgainConfirm)
-      }
-      startIcon={<Iconify icon="solar:refresh-linear" width={16} />}
-      onClick={() => onRunAgain()}
-    >
-      {rerunning
-        ? "Starting…"
-        : needsEvaluator
-          ? "Recreate question"
-          : failedBeforeAnswering
-            ? "Retry"
-            : "Run again"}
-    </Button>
-  );
   return (
     <Box
       sx={{
@@ -2075,16 +2048,36 @@ export default function AskRunView({
                 />
               )}
               {onRunAgain && RERUNNABLE_STATES.has(run.status) && (
-                <Tooltip
-                  arrow
-                  describeChild
-                  // The design's word for it in the hub: the same rows.
-                  title={inHub ? `Ask again on the same ${meta.plural}` : ""}
+                <Button
+                  size="small"
+                  // The way forward from a cancelled or failed run; a
+                  // selection's Find patterns takes the primary while it's on.
+                  variant={
+                    run.status === "done" || filterLabel
+                      ? "outlined"
+                      : "contained"
+                  }
+                  color={
+                    run.status === "done" || filterLabel ? "inherit" : "primary"
+                  }
+                  disabled={
+                    !canRun ||
+                    !jev.available ||
+                    jev.isLoading ||
+                    rerunning ||
+                    Boolean(runAgainConfirm)
+                  }
+                  startIcon={<Iconify icon="solar:refresh-linear" width={16} />}
+                  onClick={() => onRunAgain()}
                 >
-                  <Box component="span" sx={{ display: "inline-flex" }}>
-                    {runAgainButton}
-                  </Box>
-                </Tooltip>
+                  {rerunning
+                    ? "Starting…"
+                    : needsEvaluator
+                      ? "Recreate question"
+                      : failedBeforeAnswering
+                        ? "Retry"
+                        : "Run again"}
+                </Button>
               )}
               {/* Without Jev's key a run can't start again: why, beside it,
                   as the composer says it beside Ask. */}

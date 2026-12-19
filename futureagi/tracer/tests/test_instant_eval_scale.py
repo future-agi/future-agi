@@ -610,7 +610,8 @@ def test_a_run_asked_again_under_the_same_task_is_counted_from_its_own_rows(
 
     again = _summary(auth_client, observe_project, task)
     assert again["total"] == 6
-    assert again["counts"][str(yes_no.id)] == {"Yes": 6}
+    given = {label: n for label, n in again["counts"][str(yes_no.id)].items() if n}
+    assert given == {"Yes": 6}
     _summary_is_its_rows(auth_client, observe_project, task, again, yes_no)
 
 

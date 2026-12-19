@@ -392,8 +392,9 @@ export function ReportHeader({
               secondaryTypographyProps={{ variant: "caption" }}
             />
           </MenuItem>
-          {/* The danger item, after a divider and in red, as the design's
-              menu has it. */}
+          {/* The destructive item, after a divider as the design's menu
+              has it. The design system keeps it plain: red is only on the
+              confirm button. */}
           <Divider />
           <MenuItem
             disabled={!canRun}
@@ -401,7 +402,6 @@ export function ReportHeader({
               setAnchor(null);
               onDelete();
             }}
-            sx={{ color: "status.danger.fg" }}
           >
             <ListItemIcon sx={{ color: "inherit" }}>
               <Iconify icon="solar:trash-bin-trash-linear" width={18} />
