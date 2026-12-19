@@ -20,7 +20,7 @@ const RowSkeleton = ({ bars }) => (
     direction="row"
     alignItems="center"
     gap={3}
-    sx={{ height: 56, borderBottom: 1, borderColor: "divider" }}
+    sx={{ height: 48, borderBottom: 1, borderColor: "divider" }}
   >
     <Bar variant="rounded" width={18} height={18} />
     <Box sx={{ flex: 2, minWidth: 260 }}>

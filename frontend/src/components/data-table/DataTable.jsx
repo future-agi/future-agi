@@ -549,6 +549,12 @@ export default function DataTable({
       const left = scroller?.scrollLeft ?? 0;
       const max = scroller ? scroller.scrollWidth - scroller.clientWidth : 0;
       root.style.setProperty("--fa-scroll-left", `${left}px`);
+      // The frozen columns' edge shows only once rows slide under them; at
+      // rest it read as a stray divider before the next column.
+      root.style.setProperty(
+        "--fa-pin-left-edge",
+        left > 0 ? theme.palette.divider : "transparent",
+      );
       root.style.setProperty(
         "--fa-scroll-right",
         `${Math.min(0, left - Math.max(0, max))}px`,
@@ -596,6 +602,7 @@ export default function DataTable({
     muiColumns,
     pinRightField,
     scrollerMounts,
+    theme.palette.divider,
   ]);
   const pinSx = useMemo(() => {
     const out = {};
@@ -637,7 +644,9 @@ export default function DataTable({
     Object.entries(pinLefts).forEach(([f, left]) => {
       const sel = `[data-field="${f}"]`;
       const edge =
-        f === last ? { boxShadow: `1px 0 0 ${theme.palette.divider}` } : {};
+        f === last
+          ? { boxShadow: "1px 0 0 var(--fa-pin-left-edge, transparent)" }
+          : {};
       out[`& .MuiDataGrid-cell${sel}`] = {
         position: "sticky",
         left: `${left}px`,

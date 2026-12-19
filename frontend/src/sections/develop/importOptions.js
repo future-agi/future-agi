@@ -21,13 +21,13 @@ export const IMPORT_OPTIONS = Object.freeze([
     id: "addSdk",
     title: "Add data using SDK",
     subTitle: "Add SDK to import your data to our system",
-    icons: "add_from_SDK",
+    iconify: "solar:code-square-linear",
   },
   {
     id: "uploadFile",
     title: "Upload a file",
     subTitle: "CSV, JSON or JSONL, up to 25 MB",
-    icons: "upload_file",
+    iconify: "solar:upload-linear",
     docs: `${DOCS}/features/upload-file`,
     docsLabel: "CSV format",
   },
@@ -42,14 +42,14 @@ export const IMPORT_OPTIONS = Object.freeze([
     id: "manuallyCreateDataset",
     title: "Start with a blank grid",
     subTitle: "Name it, pick the columns, type rows yourself",
-    icons: "manual_dataset",
+    iconify: "solar:widget-add-linear",
     datasetOnly: true,
   },
   {
     id: "addFromExistingDataset",
     title: "Copy from another dataset",
     subTitle: "Copy rows from another dataset, field by field",
-    icons: "add_existing_model",
+    iconify: "solar:copy-linear",
   },
   {
     id: "taskSuite",
@@ -65,7 +65,7 @@ export const IMPORT_OPTIONS = Object.freeze([
     subTitle: isPrototypeMode()
       ? "A public dataset at a revision; benchmarks first"
       : "A public dataset from the Hugging Face Hub",
-    iconify: "solar:smile-circle-outline",
+    icons: "hugging_face",
   },
   // the interface contract-8a: describe the dataset and its columns; the generator writes it.
   {
@@ -83,7 +83,7 @@ export const ROW_IMPORT_OPTIONS = Object.freeze([
     id: "empty-row",
     title: "Add a blank row",
     subTitle: "Opens in the Row view; type the values there",
-    icons: "empty_rows",
+    iconify: "solar:add-square-linear",
   },
   ...IMPORT_OPTIONS.filter((o) => !o.datasetOnly),
 ]);
