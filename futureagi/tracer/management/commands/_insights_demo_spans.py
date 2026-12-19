@@ -847,7 +847,9 @@ def _coding(plan: Plan, unit: SpanUnit, end: datetime) -> None:
     reply = entry["reply"] if entry["failed"] and entry["reply"] else CODING_DONE
     user = _end_user(plan, unit)
     started = entry["time"]
-    root_end = min(started + _ms(latency), end)
+    # A run of the week before's last day ends with its unit, before this
+    # week's window starts (``seed_insights_demo``'s ``last_seen``).
+    root_end = min(started + _ms(latency), end, entry["last_seen"])
     gap = (root_end - started) / (steps + 1)
     root = span_id(pid, trace, "root")
     ids: dict[str, Any] = {
@@ -1161,14 +1163,16 @@ def _bury_windows(
     return windows
 
 
-def bury_project(client, project_id: str, budget: Budget = SMALL_BUDGET) -> int:
+def bury_project(
+    client, project_id: str, budget: Budget = SMALL_BUDGET, days: set | None = None
+) -> int:
     """Writes every live span, session and end user of the seeded project
     again deleted, in ClickHouse itself: an INSERT ... SELECT for each
     window of about ``budget.bury`` rows a table holds (``_bury_windows``),
     scoped to the project, so each statement stays within the budget; then
-    removes the project's traces (``PURGE_TRACES``) and, when the budget
-    allows, merges each day of spans it touched (``merge_buried``). Returns
-    the spans buried."""
+    removes the project's traces (``PURGE_TRACES``). Adds each day of spans
+    it touched to ``days``, which the caller merges once all its projects
+    are buried (``merge_buried``). Returns the spans buried."""
     from tracer.services.clickhouse.v2.adapter import CH_INSERT_COLUMNS
     from tracer.services.clickhouse.v2.curated_writer import (
         _END_USER_COLUMNS,
@@ -1187,7 +1191,7 @@ def bury_project(client, project_id: str, budget: Budget = SMALL_BUDGET) -> int:
         ("end_users", _END_USER_COLUMNS),
     )
     settings = {**BURY_SETTINGS, "max_memory_usage": budget.memory}
-    days: set = set()
+    days = set() if days is None else days
     for table, columns in tables:
         sql = _bury_sql(table, columns)
         for low, high in _bury_windows(client, table, project_id, budget.bury):
@@ -1212,7 +1216,6 @@ def bury_project(client, project_id: str, budget: Budget = SMALL_BUDGET) -> int:
         parameters={"project": project_id},
         settings={**PURGE_SETTINGS, "max_memory_usage": budget.memory},
     )
-    merge_buried(client, days, budget)
     return int(found[0][0]) if found else 0
 
 
@@ -1258,14 +1261,16 @@ class Every:
         else:
             self.plan.earlier.append(unit)
 
-    def write(self, client) -> Published:
-        """Buries what earlier runs left live, writes every kept unit's rows
-        and every end user, records this run as the project's one live run,
-        and says what went in. Raises what ClickHouse raises."""
+    def write(self, client, days: set | None = None) -> Published:
+        """Buries what earlier runs left live (adding the days of spans it
+        touched to ``days``), writes every kept unit's rows and every end
+        user, records this run as the project's one live run, and says what
+        went in. Raises what ClickHouse raises."""
         self.client = client
         # Statements sized for the server at hand (``budget_for``).
         self.budget = budget_for(client)
-        self.buried = bury_project(client, str(self.project.id), self.budget)
+        pid = str(self.project.id)
+        self.buried = bury_project(client, pid, self.budget, days)
         self.version = time.time_ns()
         self.types = _span_types(client)
         end = self.timeline.end
@@ -1466,7 +1471,11 @@ def write_every(writers: list[Every], timeline: seed.Timeline) -> list[Published
         return []
     try:
         with _client() as client:
-            return [writer.write(client) for writer in writers]
+            days: set = set()
+            published = [writer.write(client, days) for writer in writers]
+            # The days the burials touched, merged once for every project.
+            merge_buried(client, days, writers[0].budget)
+            return published
     except Exception as exc:
         raise CommandError(EVERY_REFUSED.format(reason=_reason(exc))) from exc
 
@@ -1486,11 +1495,14 @@ def publish(plans: list[Plan], timeline: seed.Timeline) -> list[Published]:
     try:
         with _client() as client:
             published = []
+            budget = budget_for(client)
+            days: set = set()
             for plan in plans:
                 if (plan.project.metadata or {}).get(EVERY_KEY):
-                    bury_project(client, str(plan.project.id), budget_for(client))
+                    bury_project(client, str(plan.project.id), budget, days)
                     plan.runs = []
                 published.append(_publish(client, plan, look_window(plan.runs, end)))
+            merge_buried(client, days, budget)
     except Exception as exc:
         raise CommandError(
             REFUSED.format(reason=_reason(exc), end=end.isoformat())
