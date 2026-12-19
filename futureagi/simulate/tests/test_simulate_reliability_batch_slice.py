@@ -100,12 +100,20 @@ def test_create_optimiser_run_wraps_debug_failures_refusal_in_force_primary():
     assert events == ["enter", "refusal", "exit"]
 
 
-def test_read_held_back_skips_non_mapping_metadata_without_overwriting():
+@pytest.mark.parametrize(
+    "bad_metadata",
+    [["not", "a", "mapping"], [], ""],
+    ids=["non_empty_list", "empty_list", "empty_string"],
+)
+def test_read_held_back_recovers_from_non_mapping_metadata_using_real_held_back(
+    bad_metadata,
+):
+    from simulate.selectors.held_back import HELD_BACK_METADATA_KEY, held_back
     from simulate.services import harness_verify
 
     locked = SimpleNamespace(
         id="env-1",
-        payload={"metadata": ["not", "a", "mapping"]},
+        payload={"metadata": bad_metadata, "keep": True},
         save=MagicMock(),
     )
     fake_mgr = MagicMock()
@@ -127,6 +135,9 @@ def test_read_held_back_skips_non_mapping_metadata_without_overwriting():
         suite_version_id=chosen.suite_version_id,
         payload=locked.payload,
     )
+    # Real held_back() treats non-mapping metadata as absent instead of raising AttributeError.
+    assert held_back(env) is None
+
     with (
         patch.object(harness_verify.transaction, "atomic", _noop_atomic),
         patch.object(
@@ -134,12 +145,13 @@ def test_read_held_back_skips_non_mapping_metadata_without_overwriting():
             "HostedHarnessJob",
             SimpleNamespace(no_workspace_objects=fake_mgr),
         ),
-        patch.object(harness_verify, "held_back", return_value=None),
         patch.object(harness_verify, "_pair_lock", return_value=None),
         patch.object(harness_verify, "_next", return_value=chosen),
     ):
         result = harness_verify.read_held_back(env, frozenset({"s1"}))
 
-    assert result is None
-    assert locked.payload == {"metadata": ["not", "a", "mapping"]}
-    locked.save.assert_not_called()
+    assert result == chosen
+    assert locked.payload["keep"] is True
+    assert isinstance(locked.payload["metadata"], dict)
+    assert locked.payload["metadata"][HELD_BACK_METADATA_KEY]["scenario_keys"] == ["s1"]
+    locked.save.assert_called_once_with(update_fields=["payload", "updated_at"])

@@ -2,7 +2,7 @@
 
 import asyncio
 import uuid
-from contextlib import ExitStack, nullcontext
+from contextlib import ExitStack, contextmanager, nullcontext
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -272,6 +272,142 @@ class TestOutsideAttemptStagedTreeCleanup:
         assert stored_org_id == org_id
         assert isinstance(mock_store.call_args.kwargs["submitted"], ArchiveTree)
         mock_delete.assert_called_once_with(org_id, stored_fix_run_id)
+
+    def test_submit_outside_attempt_preserves_staged_trees_on_post_commit_hook_failure(
+        self,
+    ):
+        org_id = uuid.uuid4()
+        env = SimpleNamespace(organization_id=org_id)
+        source_run = SimpleNamespace(id=uuid.uuid4(), environment=env)
+        base_files = {"agent.py": b"print('v1')\n"}
+        submitted_files = {"agent.py": b"print('v2')\n"}
+        base_body = pack_tree(base_files)
+        submitted_body = pack_tree(submitted_files)
+
+        callbacks: list[object] = []
+
+        @contextmanager
+        def _committing_atomic():
+            yield
+            for cb in list(callbacks):
+                cb()
+
+        def _fake_on_commit(cb):
+            callbacks.append(cb)
+
+        def _fake_create_fix_run(*_args, **_kwargs):
+            def _post_commit_fail():
+                raise RuntimeError("temporal dispatch failed after commit")
+
+            callbacks.append(_post_commit_fail)
+            return SimpleNamespace(id=uuid.uuid4())
+
+        mock_store = MagicMock()
+        mock_delete = MagicMock()
+        mock_qs = MagicMock()
+        mock_qs.get.return_value = source_run
+        fake_req = SimpleNamespace(
+            outside_candidate=SimpleNamespace(changed_files=[]),
+            locked_paths=[],
+            allowed_models=[],
+            model_dump=lambda mode="json": {},
+        )
+
+        with ExitStack() as stack:
+            for ctx_mgr in (
+                patch(
+                    "simulate.services.agent_fix_outside.launch_blocker",
+                    return_value=None,
+                ),
+                patch(
+                    "simulate.services.agent_fix_outside.outside_attempts",
+                    return_value=[],
+                ),
+                patch(
+                    "simulate.services.agent_fix_outside.used_attempts",
+                    return_value=[],
+                ),
+                patch(
+                    "simulate.services.agent_fix_outside.attempts_used",
+                    return_value=None,
+                ),
+                patch(
+                    "simulate.services.agent_fix_outside.base_commit", return_value=""
+                ),
+                patch(
+                    "simulate.services.agent_fix_outside.run_source_archive",
+                    return_value=base_body,
+                ),
+                patch("simulate.services.agent_fix_outside.refuse_unwritable"),
+                patch("simulate.services.agent_fix_outside._refuse_unrebuildable"),
+                patch("simulate.services.agent_fix_outside.require_agent_fix_usage"),
+                patch(
+                    "simulate.services.agent_fix_outside.store_outside_trees",
+                    mock_store,
+                ),
+                patch(
+                    "simulate.services.agent_fix_outside.delete_outside_trees",
+                    mock_delete,
+                ),
+                patch(
+                    "simulate.services.agent_fix_outside.transaction.atomic",
+                    side_effect=_committing_atomic,
+                ),
+                patch(
+                    "simulate.services.agent_fix_outside.transaction.on_commit",
+                    side_effect=_fake_on_commit,
+                ),
+                patch(
+                    "simulate.services.agent_fix_outside.HostedHarnessJob",
+                    SimpleNamespace(
+                        no_workspace_objects=SimpleNamespace(
+                            select_for_update=lambda: mock_qs
+                        )
+                    ),
+                ),
+                patch(
+                    "simulate.services.agent_fix_outside.active_fix_blocker",
+                    return_value=None,
+                ),
+                patch(
+                    "simulate.services.agent_fix_outside._refuse_checked_already",
+                ),
+                patch(
+                    "simulate.services.agent_fix_outside.outside_attempt_request",
+                    return_value=fake_req,
+                ),
+                patch(
+                    "simulate.services.agent_fix_outside.candidate_patch",
+                    return_value="",
+                ),
+                patch(
+                    "simulate.services.agent_fix_outside.patch_files",
+                    return_value=[],
+                ),
+                patch(
+                    "simulate.services.agent_fix_outside.agent_kind",
+                    return_value=SimpleNamespace(
+                        base_version_id=lambda _r: uuid.uuid4()
+                    ),
+                ),
+                patch(
+                    "simulate.services.agent_fix_outside.create_fix_run",
+                    side_effect=_fake_create_fix_run,
+                ),
+            ):
+                stack.enter_context(ctx_mgr)
+            with pytest.raises(
+                RuntimeError, match="temporal dispatch failed after commit"
+            ):
+                submit_outside_attempt(
+                    source_run,
+                    change=submitted_body,
+                    summary="try fix",
+                    user=SimpleNamespace(id=uuid.uuid4()),
+                )
+
+        mock_store.assert_called_once()
+        mock_delete.assert_not_called()
 
 
 class TestLockedVersionUnscorableBindingRefusal:

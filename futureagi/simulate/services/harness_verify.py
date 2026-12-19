@@ -80,16 +80,9 @@ def _stored(
         chosen = _next(locked, before, _pair_lock(locked), shown, read=read)
         if chosen is not None and chosen != before:
             raw_payload = locked.payload
-            raw_metadata = (
-                raw_payload.get("metadata")
-                if isinstance(raw_payload, Mapping)
-                else None
-            )
-            if not isinstance(raw_payload, Mapping) or (
-                raw_metadata is not None and not isinstance(raw_metadata, Mapping)
-            ):
-                return before
-            metadata = dict(raw_metadata or {})
+            base_payload = dict(raw_payload) if isinstance(raw_payload, Mapping) else {}
+            raw_metadata = base_payload.get("metadata")
+            metadata = dict(raw_metadata) if isinstance(raw_metadata, Mapping) else {}
             metadata[HELD_BACK_METADATA_KEY] = {
                 "suite_version_id": str(chosen.suite_version_id),
                 "scenario_keys": list(chosen.scenario_keys),
@@ -99,7 +92,7 @@ def _stored(
                     str(chosen.locked_version_id) if chosen.locked_version_id else None
                 ),
             }
-            locked.payload = {**locked.payload, "metadata": metadata}
+            locked.payload = {**base_payload, "metadata": metadata}
             locked.save(update_fields=["payload", "updated_at"])
     environment.payload = locked.payload
     return chosen

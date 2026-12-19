@@ -417,6 +417,8 @@ def failing_cases_picker(
 
 def failing_case_evidence(
     cases: list[EvidenceImportCase],
+    *,
+    failing_only: bool = False,
 ) -> dict[str, SourceEvidence]:
     """Read failing-run transcripts and failure context for failing-case import
     cases so the builder prompt, bundle view, and redaction work uniformly."""
@@ -444,7 +446,7 @@ def failing_case_evidence(
             r
             for r in reliability.get("rows") or []
             if r.get("scenario_key") in wanted
-            and r.get("verdict") in ("failed", "flaky")
+            and (not failing_only or r.get("verdict") in ("failed", "flaky"))
         ]
         if not rows:
             continue

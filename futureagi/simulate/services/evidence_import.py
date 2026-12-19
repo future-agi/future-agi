@@ -399,7 +399,7 @@ def create_failing_case_import(
         )
         for key in keys
     ]
-    evidence = failing_case_evidence(probe_cases)
+    evidence = failing_case_evidence(probe_cases, failing_only=True)
     non_failing = [
         key for key in keys if failing_case_source_id(run.id, key) not in evidence
     ]

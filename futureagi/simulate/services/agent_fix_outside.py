@@ -124,8 +124,15 @@ def submit_outside_attempt(
     store_outside_trees(
         environment.organization_id, fix_run_id, base=base_body, submitted=submitted
     )
+    committed = False
+
+    def _mark_committed() -> None:
+        nonlocal committed
+        committed = True
+
     try:
         with transaction.atomic():
+            transaction.on_commit(_mark_committed)
             # Two submissions at once take their numbers one after the other.
             HostedHarnessJob.no_workspace_objects.select_for_update().get(
                 id=source_run.id
@@ -172,7 +179,8 @@ def submit_outside_attempt(
                 seen_models=request.allowed_models,
             )
     except BaseException:
-        delete_outside_trees(environment.organization_id, fix_run_id)
+        if not committed:
+            delete_outside_trees(environment.organization_id, fix_run_id)
         raise
     logger.info(
         "agent_fix_outside_attempt_submitted",
