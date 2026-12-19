@@ -1144,7 +1144,8 @@ describe("stripSources", () => {
       ["Came after", 1],
       ["Not checked", 1],
       [null, 2],
-      ["Connect", 1],
+      // Each not-connected chip says "Connect" itself.
+      [null, 1],
     ]);
   });
 

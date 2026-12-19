@@ -14,7 +14,9 @@ import FactorBars from "./FactorBars";
 import ForkChart from "./ForkChart";
 import MixBar from "./MixBar";
 import NumberTiles from "./NumberTiles";
+import { RulersLegend } from "./Rescore";
 import { useRecentChanges } from "./whatChanged";
+import { rescoreModel, rescoredResult } from "./whyRescore";
 import {
   causeHeadline,
   checkedFooter,
@@ -138,14 +140,17 @@ export default function Hero({
   releases,
   changesOf = null,
   actions = null,
+  voice = false,
 }) {
   const wide = useMediaQuery("(min-width: 1800px)");
   // The project's changes of the last two weeks, read once an answer shows.
   const recent = useRecentChanges(changesOf, { enabled: Boolean(changesOf) });
   const saved = explanation?.result;
   const result = saved ?? {};
-  const sure = confidenceLine(result, sources);
-  const checks = howChecks(result);
+  // How sure and the checks as a finished re-score proves them.
+  const proved = rescoredResult(explanation) ?? result;
+  const sure = confidenceLine(proved, sources);
+  const checks = howChecks(proved);
   const factors = costFactorsModel(explanation);
   // The same model the waterfall draws, so the cause's points match it.
   const model = useMemo(() => waterfallModel(saved), [saved]);
@@ -163,6 +168,11 @@ export default function Hero({
   const title = headline.points
     ? headline.text
     : causeHeadline(headline.text, model);
+  // Once the eval that changed was re-scored, the chart adds the design's
+  // two rulers: the same sessions scored by both versions, faint and
+  // dashed under what was reported.
+  const rescored = rescoreModel(explanation);
+  const rulers = rescored?.rulers?.length >= 2 ? rescored : null;
   return (
     <Box
       component="section"
@@ -222,6 +232,7 @@ export default function Hero({
               openLane={openLane}
               onOpen={onOpenChip}
               onFocusLead={onFocusLead}
+              voice={voice}
             />
           </Box>
         </Box>
@@ -249,7 +260,9 @@ export default function Hero({
           onOpenRow={
             onFocusLead ? (eventId) => onFocusLead({ eventId }) : undefined
           }
+          rulers={rulers}
         />
+        {rulers && <RulersLegend model={rulers} result={result} />}
         {/* A users verdict: the move split into new and same requests. */}
         {mix && (
           <MixBar
@@ -311,4 +324,6 @@ Hero.propTypes = {
    * ⋯ menu), on the right of the headline's row.
    */
   actions: PropTypes.node,
+  /** A voice project: the strip names its model lane for speech too. */
+  voice: PropTypes.bool,
 };

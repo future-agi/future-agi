@@ -1,5 +1,5 @@
 import { paths } from "src/routes/paths";
-import { changeOf } from "./whyApi";
+import { changeOf, eventById, promptDiffLines } from "./whyApi";
 
 // "Evals missed it": a topic's resolution fell with a cause found, but the
 // eval that scores the topic's sessions barely moved over the same days
@@ -94,10 +94,35 @@ export function evalsMissedModel(explanation, view) {
   };
 }
 
+// The longest "Passes when" a seeded eval takes, in characters.
+export const SEED_MAX = 300;
+
+const cut = (text) =>
+  text.length <= SEED_MAX ? text : `${text.slice(0, SEED_MAX - 1).trimEnd()}…`;
+
+/**
+ * What the drafted eval checks, seeded with the line the cause changed, as
+ * the design's Create eval is: when the prompt change took a rule out, the
+ * eval passes when the reply still keeps it; when it only put lines in,
+ * the eval passes when the reply does not do what the first new line says.
+ * "" when the cause saved no prompt diff.
+ */
+export function seededPasses(explanation) {
+  const result = explanation?.result;
+  const event = eventById(result, result?.cause_event_id);
+  if (event?.kind !== "prompt") return "";
+  const lines = promptDiffLines(event.diff);
+  const removed = lines.find((line) => line.op === "del" && isText(line.text));
+  if (removed) return cut(removed.text.trim());
+  const added = lines.find((line) => line.op === "add" && isText(line.text));
+  return added ? cut(`The reply does not follow: "${added.text.trim()}"`) : "";
+}
+
 /**
  * Where Create eval goes: the topic's page over the explanation's days,
  * with its Create eval step open (its fix plan's step 1), as Evals vs
- * users' Create eval opens it.
+ * users' Create eval opens it, its "Passes when" seeded with the changed
+ * line (seededPasses) when the cause saved one.
  */
 export function createEvalPath(explanation) {
   const metric = explanation?.request?.metric ?? {};
@@ -106,6 +131,8 @@ export function createEvalPath(explanation) {
   if (isText(window.start)) query.set("start", window.start);
   if (isText(window.end)) query.set("end", window.end);
   query.set("action", "eval");
+  const passes = seededPasses(explanation);
+  if (passes) query.set("passes", passes);
   const page = paths.dashboard.insightsHub.topic(
     explanation?.project_id,
     metric.lens,

@@ -53,6 +53,7 @@ import BehaviourSection from "./BehaviourSection";
 import CauseRows from "./CauseRows";
 import ChangeJourney from "./ChangeJourney";
 import ChipPopover from "./ChipPopover";
+import EvalChange from "./EvalChange";
 import EvalsMissed from "./EvalsMissed";
 import { evalsMissedParams } from "./evalsMissed";
 import ScopeMenus, { FixedControl } from "./ScopeMenus";
@@ -61,6 +62,7 @@ import Hero from "./Hero";
 import MarkExpectedButton from "./MarkExpectedButton";
 import MethodPopover, { METHOD_TITLE } from "./MethodPopover";
 import ReleaseMarkerDrawer from "./ReleaseMarkerDrawer";
+import { RescoreDialog } from "./Rescore";
 import RestorePromptDrawer from "./RestorePromptDrawer";
 import { useCanEditPrompts } from "./restorePlan";
 import RevertEvalDialog from "./RevertEvalDialog";
@@ -78,6 +80,7 @@ import {
   useAlertEvals,
 } from "./whyAlerts";
 import { useWhyExplainerFlag } from "./whyExplainerFlag";
+import { rescoreOffer } from "./whyRescore";
 import { shareText, subjectHint } from "./whyList";
 import { topicScopeText, useLensName } from "./whyTopics";
 import {
@@ -572,6 +575,7 @@ function PageMenu({
   onRevert = null,
   revertLabel = "Revert eval",
   guard = null,
+  rescore = null,
 }) {
   const [anchorEl, setAnchorEl] = useState(null);
   // The popover opens from the ⋯ button, which outlives the closed menu.
@@ -618,6 +622,19 @@ function PageMenu({
               <Iconify icon="solar:restart-linear" width={16} />
             </ListItemIcon>
             {revertLabel}
+          </MenuItem>
+        )}
+        {rescore && (
+          <MenuItem
+            onClick={() => {
+              setAnchorEl(null);
+              rescore.onPick();
+            }}
+          >
+            <ListItemIcon>
+              <Iconify icon="solar:checklist-linear" width={16} />
+            </ListItemIcon>
+            {rescore.label}
           </MenuItem>
         )}
         {guard && (
@@ -702,6 +719,11 @@ PageMenu.propTypes = {
     label: PropTypes.string.isRequired,
     tip: PropTypes.string,
     busy: PropTypes.bool,
+    onPick: PropTypes.func.isRequired,
+  }),
+  /** "Re-score with v4": `{ label, onPick }`, for the eval's own change. */
+  rescore: PropTypes.shape({
+    label: PropTypes.string.isRequired,
     onPick: PropTypes.func.isRequired,
   }),
 };
@@ -1309,6 +1331,8 @@ export default function WhyPage() {
   const restoreOpen = openRestore === shown;
   // The explanation the eval's revert was opened on, or null while closed.
   const [openRevert, setOpenRevert] = useState(null);
+  // The explanation the eval's re-score was opened on, or null while closed.
+  const [openRescore, setOpenRescore] = useState(null);
   // Saving the failing runs for the next version's tests, one at a time.
   const [guarding, setGuarding] = useState(false);
   const navigate = useNavigate();
@@ -1537,6 +1561,8 @@ export default function WhyPage() {
   // Reverting the eval that changed writes its pin, so it takes the role
   // adding an alert does.
   const revertOffer = canAlert ? revertEvalOffer(result) : null;
+  // A re-score starts an Instant eval run, so it takes the same role.
+  const rescoreItem = canAlert ? rescoreOffer(explanation) : null;
   // Guarding writes a dataset, so it takes the same role.
   const guardItem = canAlert ? guardOffer(explanation) : null;
   const runGuard = async () => {
@@ -1624,6 +1650,17 @@ export default function WhyPage() {
         }
         revertLabel={revertOffer?.action}
         guard={guardMenu}
+        rescore={
+          rescoreItem
+            ? {
+                label: rescoreItem.label,
+                onPick: () => {
+                  actionClicked("rescore");
+                  setOpenRescore(shown);
+                },
+              }
+            : null
+        }
       />
     </Stack>
   );
@@ -1694,6 +1731,7 @@ export default function WhyPage() {
           // lists the same changes What changed this week counts.
           changesOf={elsewhere ? null : projectId}
           actions={heroActions}
+          voice={workspace?.project?.source === SIMULATOR_SOURCE}
         />
         <Box className="transition-details">
           <ChangeJourney
@@ -1736,6 +1774,7 @@ export default function WhyPage() {
         onOpenRow={(eventId) => focusLead({ eventId })}
         focus={leadFocus?.shown === shown ? leadFocus : null}
       />
+      <EvalChange explanation={explanation} />
       <WhereItDropped
         // A split picked on one explanation does not carry to the next. No
         // sibling shares its key, so the last explanation's section goes.
@@ -1768,6 +1807,12 @@ export default function WhyPage() {
         projectId={projectId}
         workspaceId={currentWorkspaceId ?? undefined}
         showCi={markerFrom === "chip"}
+        projectName={
+          typeof workspace?.project?.name === "string"
+            ? workspace.project.name
+            : undefined
+        }
+        voice={workspace?.project?.source === SIMULATOR_SOURCE}
       />
       {/* Closing keeps the plan, so the drawer slides shut with it. */}
       <AlertDrawer
@@ -1778,6 +1823,16 @@ export default function WhyPage() {
           setOpenAlert((current) => current && { ...current, open: false })
         }
       />
+      {rescoreItem && (
+        <RescoreDialog
+          key={`rescore-${shown}`}
+          open={openRescore === shown}
+          explanationId={String(explanationId)}
+          label={rescoreItem.label}
+          onClose={() => setOpenRescore(null)}
+          onStarted={reread}
+        />
+      )}
       {revertOffer && (
         <RevertEvalDialog
           key={`revert-${shown}`}

@@ -1,0 +1,283 @@
+import axios from "src/utils/axios";
+import { apiPath } from "src/api/contracts/api-surface";
+import { errorStatus } from "src/sections/projects/requestErrors";
+import { eventById, formatAmount, formatValue, windowText } from "./whyApi";
+
+// Re-scoring a change in how the number is measured: the same rows of the
+// eval behind it, scored with the version before its change and the version
+// after it. The server starts one Instant eval run over a sample from each
+// side of the onset, and the explanation's detail reads back what the run
+// found so far (`explanation.rescore`).
+
+export const RESCORE_STATUS = Object.freeze({
+  RUNNING: "running",
+  COMPLETED: "completed",
+  FAILED: "failed",
+});
+
+// The design's caption under the two rulers.
+export const RULERS_CAPTION =
+  "Same sessions, two rulers: the gap is the eval, not your agent.";
+
+const isNumber = (value) => typeof value === "number" && Number.isFinite(value);
+const isText = (value) => typeof value === "string" && value.trim() !== "";
+const isRow = (value) =>
+  value !== null && typeof value === "object" && !Array.isArray(value);
+
+/**
+ * The re-score an explanation offers, `{ label, newLabel }` ("Re-score with
+ * v4"), or null: only for a change in how the number is measured that the
+ * eval itself caused, whose change names the version it made the default.
+ */
+export function rescoreOffer(explanation) {
+  const result = explanation?.result;
+  if (explanation?.status !== "completed") return null;
+  if (result?.family !== "measurement") return null;
+  const event = eventById(result, result?.cause_event_id);
+  const diff = event?.diff;
+  if (event?.kind !== "eval" || !isText(diff?.new_version_id)) return null;
+  const version = Number(diff.version);
+  const label =
+    Number.isInteger(version) && version > 0
+      ? `Re-score with v${version}`
+      : "Re-score";
+  return { label, newLabel: isText(event.label) ? event.label.trim() : "" };
+}
+
+/**
+ * Asks the server for a re-score. Without `confirmedRows` nothing starts:
+ * `{ quote, old, new }` comes back, the estimate to confirm. With the
+ * quote's rows (and `confirm` when the quote needs it), the run starts and
+ * `{ rescore }` comes back. Any other refusal throws.
+ */
+export async function requestRescore(
+  explanationId,
+  { confirmedRows = null, confirm = false } = {},
+) {
+  try {
+    const response = await axios.post(apiPath("/tracer/why/rescore/"), {
+      explanation_id: explanationId,
+      ...(confirmedRows ? { confirmed_rows: confirmedRows, confirm } : {}),
+    });
+    return { rescore: response?.data?.result ?? null };
+  } catch (err) {
+    const body = err?.response?.data ?? err;
+    const result = body?.result;
+    if (
+      errorStatus(err) === 409 &&
+      body?.code === "confirm_required" &&
+      isRow(result?.quote)
+    ) {
+      return { quote: result.quote, old: result.old, new: result.new };
+    }
+    throw err;
+  }
+}
+
+/** The quote's rows, both sides together. */
+export function quoteRows(quote) {
+  const rows = quote?.rows ?? {};
+  return (Number(rows.before) || 0) + (Number(rows.after) || 0);
+}
+
+/**
+ * The confirmation's sentence: what is scored, with which versions, and
+ * what it costs. "Scores the same 400 sessions (200 before the change, 200
+ * after) with Tone v3 and Tone v4. About 48 credits, about 3 min."
+ */
+export function quoteText(asked) {
+  const quote = asked?.quote;
+  if (!isRow(quote)) return "";
+  const rows = quoteRows(quote);
+  const noun = isText(quote.unit) ? quote.unit : "rows";
+  const sides = `${quote.rows?.before ?? 0} before the change, ${quote.rows?.after ?? 0} after`;
+  const versions =
+    isText(asked.old) && isText(asked.new)
+      ? ` with ${asked.old} and ${asked.new}`
+      : " with both versions";
+  const parts = [`Scores the same ${rows} ${noun} (${sides})${versions}.`];
+  const cost = [];
+  if (isNumber(quote.credits)) {
+    cost.push(`About ${Math.round(quote.credits)} credits`);
+  }
+  if (isNumber(quote.minutes)) cost.push(`about ${quote.minutes} min`);
+  if (cost.length) parts.push(`${cost.join(", ")}.`);
+  if (quote.allowed === false) {
+    parts.push("Your credits don't cover it.");
+  }
+  return parts.join(" ");
+}
+
+// A side's row label: "Before Nov 22 – 24", with the days it read.
+function sideLabel(word, rescore, side) {
+  return [word, windowText(rescore?.windows?.[side])].filter(Boolean).join(" ");
+}
+
+// A ruler's day: both versions scored it.
+const scoredDay = (day) =>
+  isText(day?.t) && isNumber(day.old) && isNumber(day.new);
+
+const rulerDay = (day) => ({
+  t: day.t,
+  old: day.old,
+  new: day.new,
+  n: day.n,
+});
+
+// A part of the change in points, without its sign: one decimal under 10.
+function points(value) {
+  const size = Math.abs(value);
+  const digits = size < 10 ? 1 : 0;
+  return String(Number(size.toFixed(digits)));
+}
+
+// The split in words: the new version's part of the change, then how the
+// old version scores the sessions on both sides.
+function splitSentence(split, before, after, oldLabel, newLabel) {
+  if (!isRow(split) || !isNumber(split.eval) || !isNumber(split.reported)) {
+    return "";
+  }
+  const unit = "%";
+  const part = points(split.eval);
+  const whole = formatAmount(split.reported, unit);
+  const lead = `${newLabel} took ${part} of the ${whole} on the same sessions.`;
+  if (!isNumber(before.old) || !isNumber(after.old)) return lead;
+  const was = formatValue(before.old, unit);
+  const now = formatValue(after.old, unit);
+  const scored =
+    was === now
+      ? `${now} both before and after`
+      : `${was} before, ${now} after`;
+  return `${lead} Under ${oldLabel} the sessions score ${scored}.`;
+}
+
+/**
+ * What the explanation's re-score found, for the page: `{ status, error,
+ * old, new, answered, rows, grid, rulers, split, sentence }`, or null
+ * without one.
+ *
+ * - `grid`: a row per side of the onset ("Before (Nov 18 – 24)"), a column
+ *   per version, each cell the side's score under that version, read over
+ *   the rows both versions answered. Null until both sides have one.
+ * - `rulers`: per UTC day of the rows, `{ t, old, new }`: the two rulers the
+ *   chart draws over the explanation's days.
+ * - `split`: the reported change in two parts that add up to it, the eval's
+ *   own (the new version against the old on the same rows after the
+ *   change) and the rows' (the old version after against before).
+ * - `sentence`: the split in words.
+ */
+export function rescoreModel(explanation) {
+  const rescore = explanation?.rescore;
+  if (!isRow(rescore) || !isText(rescore.id)) return null;
+  const oldLabel = rescore.old?.label || "Old version";
+  const newLabel = rescore.new?.label || "New version";
+  const scores = rescore.scores ?? {};
+  const before = scores.before ?? {};
+  const after = scores.after ?? {};
+  const cells = [before.old, before.new, after.old, after.new];
+  const grid = cells.every(isNumber)
+    ? {
+        columns: [oldLabel, newLabel],
+        rows: [
+          {
+            key: "before",
+            label: sideLabel("Before", rescore, "before"),
+            cells: [before.old, before.new],
+          },
+          {
+            key: "after",
+            label: sideLabel("After", rescore, "after"),
+            cells: [after.old, after.new],
+          },
+        ],
+      }
+    : null;
+  const days = Array.isArray(rescore.days) ? rescore.days : [];
+  const rulers = days.filter(scoredDay).map(rulerDay);
+  const split = isRow(rescore.split) ? rescore.split : null;
+  return {
+    id: rescore.id,
+    status: rescore.status,
+    error: isText(rescore.error) ? rescore.error : "",
+    old: oldLabel,
+    new: newLabel,
+    answered: Number(rescore.answered) || 0,
+    rows: quoteRows(rescore),
+    grid,
+    rulers,
+    split,
+    sentence: splitSentence(split, before, after, oldLabel, newLabel),
+  };
+}
+
+// The check the server saves as not run for an eval's own change.
+const RESCORED_CHECK = "Re-scored old sessions";
+// The share of the change the eval's own part must carry for the re-score
+// to back the verdict.
+const BACKED_SHARE = 0.5;
+// Sessions each side must have scored by both versions before the re-score
+// says anything about the verdict.
+export const MIN_SIDE_SCORED = 30;
+
+/**
+ * The explanation's snapshot as the page shows it once its re-score is
+ * done: the saved "Re-scored old sessions" check (saved as not run, since
+ * a completed snapshot is final) takes what the re-score found, "Before
+ * the change, sessions score 91% under Tone v3 and 79% under Tone v4.",
+ * passed when the new version took at least half of the change on the
+ * same sessions and failed otherwise; and "Only timing so far" becomes
+ * "Likely" when it passed. The snapshot unchanged until then, and while a
+ * side has fewer than MIN_SIDE_SCORED sessions scored by both versions.
+ */
+export function rescoredResult(explanation) {
+  const result = explanation?.result;
+  const model = rescoreModel(explanation);
+  if (!result || model?.status !== RESCORE_STATUS.COMPLETED) return result;
+  const split = model.split;
+  const scores = explanation.rescore?.scores ?? {};
+  const before = scores.before ?? {};
+  if (!split || !isNumber(before.old) || !isNumber(before.new)) return result;
+  // Too few sessions on a side say nothing either way.
+  const thin = [before, scores.after ?? {}].some(
+    (side) => !(Number(side.n) >= MIN_SIDE_SCORED),
+  );
+  if (thin) return result;
+  const backed =
+    isNumber(split.reported) &&
+    split.reported !== 0 &&
+    split.eval / split.reported >= BACKED_SHARE;
+  const text =
+    `Before the change, sessions score ${formatValue(before.old, "%")} ` +
+    `under ${model.old} and ${formatValue(before.new, "%")} under ` +
+    `${model.new}.`;
+  const checks = (Array.isArray(result.checks) ? result.checks : []).map(
+    (check) =>
+      check?.id === "same_days" && check.label === RESCORED_CHECK
+        ? { ...check, state: backed ? "pass" : "fail", text }
+        : check,
+  );
+  const confidence =
+    backed && result.confidence === "timing_only"
+      ? "likely"
+      : result.confidence;
+  return { ...result, checks, confidence };
+}
+
+/**
+ * The grid's note, as the design writes it: which way the score moves.
+ * "The score moves along the columns, not down the rows." when the versions
+ * part it more than the sides do, the reverse otherwise; "" without a grid.
+ */
+export function gridNote(grid) {
+  if (!grid) return "";
+  const [before, after] = grid.rows;
+  const across =
+    Math.abs(after.cells[1] - after.cells[0]) +
+    Math.abs(before.cells[1] - before.cells[0]);
+  const down =
+    Math.abs(after.cells[0] - before.cells[0]) +
+    Math.abs(after.cells[1] - before.cells[1]);
+  return across >= down
+    ? "The score moves along the columns, not down the rows."
+    : "The score moves down the rows, not along the columns.";
+}

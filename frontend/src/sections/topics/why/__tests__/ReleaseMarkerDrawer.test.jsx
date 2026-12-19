@@ -122,16 +122,26 @@ function readPowerShellString(word) {
 // One query client per test, kept across rerenders.
 let client;
 
-const drawerTree = ({ role, projectId, workspaceId, showCi = true }) => (
+const drawerTree = ({
+  role,
+  projectId,
+  workspaceId,
+  showCi = true,
+  onClose = vi.fn(),
+  projectName,
+  voice = false,
+}) => (
   <QueryClientProvider client={client}>
     <ThemeProvider theme={theme}>
       <AuthContext.Provider value={{ authenticated: true, role }}>
         <ReleaseMarkerDrawer
           open
-          onClose={vi.fn()}
+          onClose={onClose}
           projectId={projectId}
           workspaceId={workspaceId}
           showCi={showCi}
+          projectName={projectName}
+          voice={voice}
         />
       </AuthContext.Provider>
     </ThemeProvider>
@@ -142,9 +152,45 @@ const drawerTree = ({ role, projectId, workspaceId, showCi = true }) => (
 // first tests open it the way the menu's drawer does.
 function renderDrawer(
   role = "Member",
-  { workspaceId = "w1", showCi = true } = {},
+  {
+    workspaceId = "w1",
+    showCi = true,
+    onClose,
+    projectName = "Support desk",
+    voice = false,
+  } = {},
 ) {
-  return render(drawerTree({ role, projectId: "p1", workspaceId, showCi }));
+  return render(
+    drawerTree({
+      role,
+      projectId: "p1",
+      workspaceId,
+      showCi,
+      onClose,
+      projectName,
+      voice,
+    }),
+  );
+}
+
+// The Type picker, named by its label and the lane it shows.
+const typePicker = () => screen.getByRole("combobox", { name: /^Type/ });
+
+// The Type picker's options, as a person reads them.
+function typeOptions() {
+  fireEvent.mouseDown(typePicker());
+  return within(screen.getByRole("listbox"))
+    .getAllByRole("option")
+    .map((option) => option.textContent);
+}
+
+// Picks a type, then waits for its menu to close.
+async function pickType(name) {
+  fireEvent.mouseDown(typePicker());
+  fireEvent.click(
+    within(screen.getByRole("listbox")).getByRole("option", { name }),
+  );
+  await waitFor(() => expect(screen.queryByRole("listbox")).toBeNull());
 }
 
 const codeOf = (label) => screen.getByLabelText(label).textContent;
@@ -169,16 +215,83 @@ describe("The release marker drawer", () => {
       screen.getByRole("dialog", { name: "Mark a change" }),
     ).toBeInTheDocument();
     // Name, time and type first; the CI call is closed.
-    expect(screen.getByLabelText("Release name")).toBeInTheDocument();
-    expect(screen.getByLabelText("Change type")).toBeInTheDocument();
+    expect(screen.getByLabelText("Name")).toBeInTheDocument();
+    expect(screen.getByLabelText("Time")).toBeInTheDocument();
+    expect(screen.getByLabelText("Type")).toBeInTheDocument();
     expect(screen.queryByLabelText("Shell (curl)")).toBeNull();
     const toggle = screen.getByRole("button", { name: "Send from CI" });
     expect(toggle).toHaveAttribute("aria-expanded", "false");
     fireEvent.click(toggle);
     expect(codeOf("Shell (curl)")).toBe(SHELL_CALL);
     expect(
-      screen.getByRole("button", { name: "Hide CI call" }),
+      screen.getByRole("button", { name: "Hide command" }),
     ).toHaveAttribute("aria-expanded", "true");
+  });
+
+  // The design's drawer: the project's name under the title, three fields,
+  // and Cancel / Add change at the foot.
+  it("names the project under the title, with Cancel and Add change at the foot", () => {
+    const onClose = vi.fn();
+    renderDrawer("Member", { showCi: false, onClose });
+    expect(screen.getByTestId("why-marker-project")).toHaveTextContent(
+      "Support desk",
+    );
+    // No sentence in its place.
+    expect(screen.queryByText(/A deploy, flag or outage/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("button", { name: "Add change" })).toBeDisabled();
+  });
+
+  it("offers one type per lane, named as the strip names it", () => {
+    renderDrawer("Member", { showCi: false });
+    expect(typeOptions()).toEqual([
+      "Prompts",
+      "Model & provider",
+      "Agent versions",
+      "Tools & APIs",
+      "Knowledge base",
+      "Gateway",
+      "Evals",
+      "Kinds of requests",
+    ]);
+  });
+
+  it("names a voice project's model lane for its speech models too", () => {
+    renderDrawer("Member", { showCi: false, voice: true });
+    const options = typeOptions();
+    expect(options).toContain("Models & speech");
+    expect(options).not.toContain("Model & provider");
+  });
+
+  it("asks for versions only for the Agent lane, and sends a lane's kind", async () => {
+    vi.mocked(axios.post).mockResolvedValue({
+      data: { result: { id: "m2", name: "Shipping FAQ" } },
+    });
+    renderDrawer("Member", { showCi: false });
+    // The Agent lane comes first, with the versions on either side.
+    expect(
+      screen.getByLabelText("Previous version (optional)"),
+    ).toBeInTheDocument();
+    await pickType("Tools & APIs");
+    expect(screen.queryByLabelText("Previous version (optional)")).toBeNull();
+    expect(screen.queryByLabelText("New version (optional)")).toBeNull();
+    await pickType("Knowledge base");
+    fireEvent.change(screen.getByLabelText("Name"), {
+      target: { value: "Shipping FAQ" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Add change" }));
+    await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(axios.post).mock.calls[0][1]).toEqual(
+      expect.objectContaining({ name: "Shipping FAQ", kind: "kb" }),
+    );
+    expect(vi.mocked(axios.post).mock.calls[0][1].metadata).toBeUndefined();
+    await waitFor(() =>
+      expect(enqueueSnackbar).toHaveBeenCalledWith(
+        'Marker "Shipping FAQ" added to the Knowledge base lane. Explanations re-check it within a minute.',
+        { variant: "success" },
+      ),
+    );
   });
 
   it("shows the curl and a PowerShell call with key placeholders", () => {
@@ -251,36 +364,44 @@ describe("The release marker drawer", () => {
     );
   });
 
-  it("takes an http or https link, as the API does", () => {
-    renderDrawer("Member");
-    fireEvent.change(screen.getByLabelText("Release name"), {
-      target: { value: "v1.4.2" },
+  it("sends a release's versions when they are given", async () => {
+    vi.mocked(axios.post).mockResolvedValue({
+      data: { result: { id: "m1", name: "Agent 1.9" } },
     });
-    const link = screen.getByLabelText("Change link (optional)");
-    const add = screen.getByRole("button", { name: "Add release" });
-    fireEvent.change(link, { target: { value: "http://example.com/notes" } });
-    expect(add).toBeEnabled();
-    fireEvent.change(link, { target: { value: "ftp://example.com/notes" } });
-    expect(add).toBeDisabled();
-    expect(screen.getByText(/^Use a web link \(http or https\)/)).toBeVisible();
+    renderDrawer("Member", { showCi: false });
+    fireEvent.change(screen.getByLabelText("Name"), {
+      target: { value: "Agent 1.9" },
+    });
+    fireEvent.change(screen.getByLabelText("Previous version (optional)"), {
+      target: { value: " 1.8 " },
+    });
+    fireEvent.change(screen.getByLabelText("New version (optional)"), {
+      target: { value: "1.9" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Add change" }));
+    await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(1));
+    const body = vi.mocked(axios.post).mock.calls[0][1];
+    // A release is the default kind, so none is sent.
+    expect(body.kind).toBeUndefined();
+    expect(body.metadata).toEqual({ previous: "1.8", current: "1.9" });
   });
 
-  it("lets an editor add a release by hand", async () => {
+  it("lets an editor add a release by hand, then closes", async () => {
     vi.mocked(axios.post).mockResolvedValue({
       data: { result: { id: "m1", name: "v1.4.2" } },
     });
-    renderDrawer("Member");
+    const onClose = vi.fn();
+    renderDrawer("Member", { onClose });
     expect(screen.queryByTestId("why-marker-viewer-reason")).toBeNull();
-    const add = screen.getByRole("button", { name: "Add release" });
+    const add = screen.getByRole("button", { name: "Add change" });
     // Nothing to add until it has a name.
     expect(add).toBeDisabled();
-    fireEvent.change(screen.getByLabelText("Release name"), {
+    fireEvent.change(screen.getByLabelText("Name"), {
       target: { value: "  v1.4.2 " },
     });
-    fireEvent.change(
-      screen.getByLabelText("When it went out (your local time)"),
-      { target: { value: "2026-12-05T10:30" } },
-    );
+    fireEvent.change(screen.getByLabelText("Time"), {
+      target: { value: "2026-12-05T10:30" },
+    });
     expect(add).toBeEnabled();
     fireEvent.click(add);
     await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(1));
@@ -290,14 +411,15 @@ describe("The release marker drawer", () => {
       name: "v1.4.2",
       at: new Date("2026-12-05T10:30").toISOString(),
     });
-    expect(await screen.findByRole("status")).toHaveTextContent(
-      "Added v1.4.2.",
+    // A toast says where it shows and that saved explanations re-check it,
+    // and the drawer closes, as the design's does.
+    await waitFor(() =>
+      expect(enqueueSnackbar).toHaveBeenCalledWith(
+        'Marker "v1.4.2" added to the Agent versions lane. Explanations re-check it within a minute.',
+        { variant: "success" },
+      ),
     );
-    // A toast says where it shows and that saved explanations re-check it.
-    expect(enqueueSnackbar).toHaveBeenCalledWith(
-      'Marker "v1.4.2" added to the Agent versions lane. Explanations re-check it within a minute.',
-      { variant: "success" },
-    );
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 
   it("names the lane of each kind of change in its toast", () => {
@@ -305,6 +427,9 @@ describe("The release marker drawer", () => {
       'Marker "Shipping FAQ" added to the Knowledge base lane. Explanations re-check it within a minute.',
     );
     expect(addedMessage("v9", "config")).toContain("Agent versions lane");
+    expect(addedMessage("nova-3-medical", "model", true)).toContain(
+      "Models & speech lane",
+    );
     // Another kind of change has no lane of its own.
     expect(addedMessage("Outage", "other")).toBe(
       'Marker "Outage" added. Explanations re-check it within a minute.',
@@ -325,13 +450,11 @@ describe("The release marker drawer", () => {
     client.setQueryData(chart, []);
     client.setQueryData(other, []);
     renderDrawer("Member");
-    fireEvent.change(screen.getByLabelText("Release name"), {
+    fireEvent.change(screen.getByLabelText("Name"), {
       target: { value: "v1.4.2" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "Add release" }));
-    expect(await screen.findByRole("status")).toHaveTextContent(
-      "Added v1.4.2.",
-    );
+    fireEvent.click(screen.getByRole("button", { name: "Add change" }));
+    await waitFor(() => expect(enqueueSnackbar).toHaveBeenCalled());
     expect(client.getQueryState(chart).isInvalidated).toBe(true);
     expect(client.getQueryState(other).isInvalidated).toBe(false);
   });
@@ -385,10 +508,10 @@ describe("The release marker drawer", () => {
     );
     await waitFor(() => expect(chartReads).toBe(1));
     expect(screen.getByTestId("chart-lines").textContent).toBe("");
-    fireEvent.change(screen.getByLabelText("Release name"), {
+    fireEvent.change(screen.getByLabelText("Name"), {
       target: { value: "v1.4.2" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "Add release" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add change" }));
     await waitFor(() =>
       expect(screen.getByTestId("chart-lines")).toHaveTextContent(
         "Releases: v1.4.2 on Nov 28",
@@ -397,7 +520,9 @@ describe("The release marker drawer", () => {
     expect(chartReads).toBe(2);
   });
 
-  it("lists the changes added, with their kind, day and link, newest first", async () => {
+  // Each change is named by the lane it shows in, as the strip names lanes:
+  // a release of any component is the Agent lane's.
+  it("lists the changes added, with their lane, day and link, newest first", async () => {
     vi.mocked(axios.get).mockResolvedValue({
       data: {
         result: {
@@ -426,7 +551,7 @@ describe("The release marker drawer", () => {
     const rows = within(list).getAllByTestId("why-recorded-change");
     expect(rows.map((row) => row.textContent)).toEqual([
       "Shipping FAQKnowledge base · Nov 29, 09:00 UTCLink",
-      "v1.4.2Configuration · Nov 28, 10:00 UTC",
+      "v1.4.2Agent versions · Nov 28, 10:00 UTC",
     ]);
     // Only an http(s) address is a link, and it opens on its own.
     const link = within(rows[0]).getByRole("link", { name: "Link" });
@@ -503,11 +628,9 @@ describe("The release marker drawer", () => {
     expect(screen.getByTestId("why-marker-viewer-reason")).toHaveTextContent(
       "Viewers can copy the CI call but can't add a release here.",
     );
-    expect(screen.getByLabelText("Release name")).toBeDisabled();
-    expect(
-      screen.getByLabelText("When it went out (your local time)"),
-    ).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Add release" })).toBeDisabled();
+    expect(screen.getByLabelText("Name")).toBeDisabled();
+    expect(screen.getByLabelText("Time")).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Add change" })).toBeDisabled();
     expect(axios.post).not.toHaveBeenCalled();
   });
 
@@ -521,16 +644,16 @@ describe("The release marker drawer", () => {
 
   it("starts another project with an empty form, not the last one's draft", () => {
     const { rerender } = renderDrawer("Member");
-    fireEvent.change(screen.getByLabelText("Release name"), {
+    fireEvent.change(screen.getByLabelText("Name"), {
       target: { value: "v1.4.2" },
     });
-    expect(screen.getByRole("button", { name: "Add release" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Add change" })).toBeEnabled();
 
     rerender(
       drawerTree({ role: "Member", projectId: "p2", workspaceId: "w1" }),
     );
-    expect(screen.getByLabelText("Release name")).toHaveValue("");
-    expect(screen.getByRole("button", { name: "Add release" })).toBeDisabled();
+    expect(screen.getByLabelText("Name")).toHaveValue("");
+    expect(screen.getByRole("button", { name: "Add change" })).toBeDisabled();
     expect(axios.post).not.toHaveBeenCalled();
   });
 });

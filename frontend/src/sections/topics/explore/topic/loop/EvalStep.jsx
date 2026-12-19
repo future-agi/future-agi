@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from "react";
 import PropTypes from "prop-types";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { enqueueSnackbar } from "notistack";
 import { Button, Chip, Stack, TextField, Typography } from "@mui/material";
@@ -36,6 +36,7 @@ import {
   labelled,
   passesWhenOf,
   projectPerDay,
+  seededPassesWhen,
 } from "./loopModel";
 import { CreatedDrawer, LoopStep } from "./LoopParts";
 import { SplitBar } from "./LoopVisuals";
@@ -103,7 +104,12 @@ export default function EvalStep({
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { user } = useSafeAuthContext();
-  const [passesWhen, setPassesWhen] = useState(() => defaultPassesWhen(topic));
+  // An explanation's Create eval seeds "Passes when" with the line its
+  // cause changed (?passes=); otherwise the topic's own default.
+  const [params] = useSearchParams();
+  const [passesWhen, setPassesWhen] = useState(
+    () => seededPassesWhen(params) || defaultPassesWhen(topic),
+  );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
   const [view, setView] = useState(false);

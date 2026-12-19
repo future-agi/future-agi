@@ -16,22 +16,35 @@ const lineColors = {
   same: { bgcolor: "transparent", color: "text.secondary" },
 };
 
-// The block's heading, as the design names it above the diff.
-const PROMPT_DIFF_HEADING = "What changed in the prompt";
+// The block's heading and its title row's icon, as the design names them
+// above a prompt's diff and an eval's rubric diff.
+const KINDS = {
+  prompt: {
+    heading: "What changed in the prompt",
+    icon: "solar:notes-linear",
+    testId: "why-prompt-diff",
+  },
+  eval: {
+    heading: "What changed in the eval",
+    icon: "solar:checklist-linear",
+    testId: "why-eval-diff",
+  },
+};
 
-export default function PromptDiff({ lines, title = "" }) {
+export default function PromptDiff({ lines, title = "", kind = "prompt" }) {
   const headingId = useId();
   if (!Array.isArray(lines) || !lines.length) return null;
+  const shown = KINDS[kind] ?? KINDS.prompt;
   return (
-    <Box role="group" aria-labelledby={headingId} data-testid="why-prompt-diff">
+    <Box role="group" aria-labelledby={headingId} data-testid={shown.testId}>
       <Typography
         id={headingId}
         variant="s1"
         component="p"
         sx={{ fontWeight: 500, mb: 0.75 }}
-        data-testid="why-prompt-diff-heading"
+        data-testid={`${shown.testId}-heading`}
       >
-        {PROMPT_DIFF_HEADING}
+        {shown.heading}
       </Typography>
       <Box
         sx={{
@@ -47,7 +60,7 @@ export default function PromptDiff({ lines, title = "" }) {
             direction="row"
             alignItems="center"
             gap={0.75}
-            data-testid="why-prompt-diff-title"
+            data-testid={`${shown.testId}-title`}
             sx={{
               px: 1.5,
               pb: 0.5,
@@ -57,7 +70,7 @@ export default function PromptDiff({ lines, title = "" }) {
             }}
           >
             <Iconify
-              icon="solar:notes-linear"
+              icon={shown.icon}
               width={14}
               aria-hidden
               sx={{ color: "text.tertiary", flexShrink: 0 }}
@@ -111,4 +124,6 @@ PromptDiff.propTypes = {
   ),
   /** promptDiffTitle(event), e.g. "support-main · refund flow (v2.3 → v2.4)". */
   title: PropTypes.string,
+  /** Whose diff: a prompt's text, or an eval's rubric (evalDiffTitle). */
+  kind: PropTypes.oneOf(["prompt", "eval"]),
 };

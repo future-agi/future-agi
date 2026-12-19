@@ -114,6 +114,7 @@ from tracer.services.why import (
     series,
     topic_series,
 )
+from tracer.services.why.explain import MEASUREMENT
 from tracer.services.why.lanes import LANES, STATES, utc
 from tracer.utils.attribute_suggestion_contract import ATTRIBUTE_KEY_MAX_UTF8_BYTES
 from tracer.utils.helper import eval_output_type_for_config
@@ -1640,6 +1641,10 @@ class WhyExplanationDetailSerializer(WhyExplanationSummarySerializer):
     # prompt version Prompts knows; null without one. Only sent while the
     # explainer is on.
     prompt_restore = WhyPromptRestoreSerializer(required=False, allow_null=True)
+    # Read live, not part of the snapshot: the newest re-score of a change
+    # in how the number is measured (rescore_results.read), or null without
+    # one. Only sent while the explainer is on.
+    rescore = serializers.JSONField(required=False, allow_null=True)
 
 
 class WhyExplanationDetailResponseSerializer(serializers.Serializer):
@@ -1910,6 +1915,11 @@ class WhyExplanationDetailView(InsightsLicenseRequired, APIView):
         detail = _detail(explanation)
         if explanation.status == COMPLETED and gate.why_enabled(request):
             detail["prompt_restore"] = prompt_restore.plan(explanation)
+            if (explanation.result or {}).get("family") == MEASUREMENT:
+                # Loaded here: the re-score reads Instant eval's services.
+                from tracer.services.why import rescore_results
+
+                detail["rescore"] = rescore_results.latest(explanation)
             recorded = detail["result"].get("change_journey") or {}
             transitions = (recorded.get("transitions") or [])[:2]
             if explanation.recovery_evidence:

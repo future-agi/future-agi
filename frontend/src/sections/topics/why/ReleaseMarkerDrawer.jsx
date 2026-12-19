@@ -7,7 +7,6 @@ import {
   Button,
   IconButton,
   Link,
-  ListSubheader,
   MenuItem,
   Stack,
   TextField,
@@ -23,15 +22,16 @@ import { publicApiOrigin } from "src/sections/skills/utils/origin";
 import {
   COMMIT_TIME_POWERSHELL,
   COMMIT_TIME_SHELL,
+  LANES,
   LANE_ICON,
   LANE_LABEL,
   LANE_WORD,
-  MARKER_DEPLOYMENT_KINDS,
-  MARKER_KIND_TITLE,
   deleteMarker,
   formatWhen,
   httpLink,
+  laneLabelFor,
   markerAddedMessage,
+  markerLaneLabel,
   markerPowerShellSnippet,
   markerShellSnippet,
   recordMarker,
@@ -40,32 +40,23 @@ import {
 } from "./whyApi";
 
 // "Mark a change": a deploy, flag or outage the lanes can't see, added by
-// hand with its name, time and type, and, under "Send from CI", how to
-// record each release of the agent from CI with one HTTP call, so it shows
-// in the Agent lane. The snippets name the key variables and never show a
-// key. Anyone can copy them; only editors can use the form. A change added
-// here shows on the project's charts at once and is checked by the
-// explanations started from then on; a saved explanation keeps the
-// snapshot it was read with.
+// hand with its name, time and the lane it belongs in, and, under "Send
+// from CI", how to record each release of the agent from CI with one HTTP
+// call, so it shows in the Agent lane. The snippets name the key variables
+// and never show a key. Anyone can copy them; only editors can use the
+// form. A change added here shows on the project's charts at once, and the
+// saved explanations whose days hold it read their lanes again.
 
 const DRAWER_TITLE = "Mark a change";
 
 const NAME_MAX = 128;
 
-// The form's types, in the picker's order.
-const KIND_TITLE = MARKER_KIND_TITLE;
-// The lanes a change other than a deployment is marked in, in the strip's
-// order.
-const LANE_KINDS = [
-  "prompt",
-  "model",
-  "tool",
-  "kb",
-  "gateway",
-  "eval",
-  "traffic",
-];
-const OTHER_ICON = "solar:widget-linear";
+// The Agent lane's changes are recorded as releases.
+const AGENT = "agent";
+const RELEASE = "release";
+
+// The kind a change in `lane` is recorded as.
+const kindOf = (lane) => (lane === AGENT ? RELEASE : lane);
 
 // A change type in the picker: its lane's icon, then its name.
 function KindOption({ icon, title }) {
@@ -139,78 +130,74 @@ function Body({ children }) {
 
 Body.propTypes = { children: PropTypes.node };
 
-function ManualForm({ projectId, canEdit }) {
+// The form's three fields, as the design has them: a name, a time and the
+// lane the change belongs in. Only the Agent lane takes the versions on
+// either side of the release. `children` sit under the fields (the CI call
+// and the changes added so far); Cancel and Add change are the footer.
+function MarkForm({
+  projectId,
+  projectName,
+  canEdit,
+  voice,
+  initialLane,
+  titleId,
+  onClose,
+  children,
+}) {
   const queryClient = useQueryClient();
   const [name, setName] = useState("");
-  const [kind, setKind] = useState("release");
+  const [lane, setLane] = useState(
+    LANES.includes(initialLane) ? initialLane : AGENT,
+  );
   const [details, setDetails] = useState({});
-  const detailsField = (key, label, limit = 120) => (
+  const [when, setWhen] = useState(() => localInputValue(new Date()));
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const isAgent = lane === AGENT;
+  const trimmed = name.trim();
+  const at = isoOf(when);
+  const ready =
+    canEdit && !busy && Boolean(projectId) && Boolean(trimmed) && Boolean(at);
+  const versionField = (key, label) => (
     <TextField
       label={label}
       size="small"
+      fullWidth
       disabled={!canEdit || busy}
       value={details[key] || ""}
       onChange={(event) =>
         setDetails({ ...details, [key]: event.target.value })
       }
-      inputProps={{ maxLength: limit }}
+      inputProps={{ maxLength: 120 }}
     />
   );
-  const isDeployment = MARKER_DEPLOYMENT_KINDS.includes(kind);
-  const [when, setWhen] = useState(() => localInputValue(new Date()));
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [recorded, setRecorded] = useState("");
-  const trimmed = name.trim();
-  const at = isoOf(when);
-  const validURL = () => {
-    if (!details.url?.trim()) return true;
-    try {
-      const parsed = new URL(details.url.trim());
-      // A web link, as the API takes one (http or https).
-      return (
-        ["http:", "https:"].includes(parsed.protocol) &&
-        !parsed.username &&
-        !parsed.password &&
-        !parsed.search &&
-        !parsed.hash
-      );
-    } catch {
-      return false;
-    }
-  };
-  const ready =
-    canEdit &&
-    !busy &&
-    Boolean(projectId) &&
-    Boolean(trimmed) &&
-    Boolean(at) &&
-    validURL();
 
   const submit = async (event) => {
     event.preventDefault();
     if (!ready) return;
     setBusy(true);
     setError("");
-    setRecorded("");
     try {
-      const metadata = Object.fromEntries(
-        Object.entries(details)
-          .map(([k, v]) => [k, v.trim()])
-          .filter(([, v]) => v),
-      );
-      if (Object.keys(metadata).length || (isDeployment && kind !== "release"))
-        metadata.component = kind;
+      // Only a release carries the versions it moved between.
+      const metadata = isAgent
+        ? Object.fromEntries(
+            Object.entries(details)
+              .map(([k, v]) => [k, v.trim()])
+              .filter(([, v]) => v),
+          )
+        : {};
+      const kind = kindOf(lane);
       const marker = await recordMarker({
         projectId,
         name: trimmed,
         at,
-        ...(isDeployment ? {} : { kind }),
+        ...(kind === RELEASE ? {} : { kind }),
         ...(Object.keys(metadata).length ? { metadata } : {}),
       });
       const added = marker?.name || trimmed;
-      setRecorded(added);
-      enqueueSnackbar(markerAddedMessage(added, kind), { variant: "success" });
+      enqueueSnackbar(markerAddedMessage(added, kind, voice), {
+        variant: "success",
+      });
       setName("");
       setDetails({});
       queryClient.invalidateQueries({ queryKey: ["why", "explanation"] });
@@ -219,9 +206,10 @@ function ManualForm({ projectId, canEdit }) {
       queryClient.invalidateQueries({
         queryKey: whyKeys.projectMarkers(projectId),
       });
+      onClose?.();
     } catch (err) {
       setError(
-        actionErrorMessage(err, { fallback: "Couldn't add this release." }),
+        actionErrorMessage(err, { fallback: "Couldn't add this change." }),
       );
     } finally {
       setBusy(false);
@@ -231,112 +219,138 @@ function ManualForm({ projectId, canEdit }) {
   return (
     <Stack
       component="form"
-      gap={1.5}
       onSubmit={submit}
-      aria-label="Add a release by hand"
+      aria-label="Add a change by hand"
+      sx={{ minHeight: 0, height: "100%" }}
     >
-      {!canEdit && (
-        <Typography
-          variant="s3"
-          sx={{ color: "text.secondary" }}
-          data-testid="why-marker-viewer-reason"
-        >
-          {VIEWER_REASON}
-        </Typography>
-      )}
-      <TextField
-        size="small"
-        label={isDeployment ? "Release name" : "Change name"}
-        value={name}
-        onChange={(event) => setName(event.target.value)}
-        disabled={!canEdit}
-        inputProps={{ maxLength: NAME_MAX }}
-      />
-      <TextField
-        size="small"
-        type="datetime-local"
-        label="When it went out (your local time)"
-        value={when}
-        onChange={(event) => setWhen(event.target.value)}
-        disabled={!canEdit}
-        InputLabelProps={{ shrink: true }}
-      />
-      <TextField
-        select
-        size="small"
-        label="Change type"
-        value={kind}
-        disabled={!canEdit || busy}
-        onChange={(event) => setKind(event.target.value)}
+      <Stack
+        direction="row"
+        alignItems="flex-start"
+        justifyContent="space-between"
+        gap={1}
+        sx={{ px: 3, pt: 3, pb: 2 }}
       >
-        {/* The lanes, by their names and icons, as the design's picker
-            has them; a deployment's kinds sit under the Agent lane. */}
-        <ListSubheader>{LANE_LABEL.agent}</ListSubheader>
-        {MARKER_DEPLOYMENT_KINDS.map((key) => (
-          <MenuItem key={key} value={key}>
-            <KindOption icon={LANE_ICON.agent} title={KIND_TITLE[key]} />
-          </MenuItem>
-        ))}
-        <ListSubheader>Other lanes</ListSubheader>
-        {LANE_KINDS.map((key) => (
-          <MenuItem key={key} value={key}>
-            <KindOption icon={LANE_ICON[key]} title={LANE_LABEL[key]} />
-          </MenuItem>
-        ))}
-        <MenuItem value="other">
-          <KindOption icon={OTHER_ICON} title={KIND_TITLE.other} />
-        </MenuItem>
-      </TextField>
-      <Stack direction={{ xs: "column", sm: "row" }} gap={1}>
-        {detailsField(
-          "previous",
-          kind === "code" ? "Previous commit" : "Previous version",
-        )}
-        {detailsField(
-          "current",
-          kind === "code" ? "New commit" : "New version",
-        )}
+        <Box sx={{ minWidth: 0 }}>
+          <Typography id={titleId} variant="m1" component="h2">
+            {DRAWER_TITLE}
+          </Typography>
+          {projectName && (
+            <Typography
+              variant="s1"
+              data-testid="why-marker-project"
+              sx={{ color: "text.secondary", overflowWrap: "anywhere" }}
+            >
+              {projectName}
+            </Typography>
+          )}
+        </Box>
+        <IconButton aria-label="Close" onClick={onClose}>
+          <Iconify icon="solar:close-linear" />
+        </IconButton>
       </Stack>
-      {detailsField("summary", "What changed (optional)", 240)}
-      {detailsField("url", "Change link (optional)", 240)}
-      {!validURL() && (
-        <Typography variant="s1" color="error.main">
-          Use a web link (http or https) without credentials, query parameters
-          or fragments.
-        </Typography>
-      )}
-      <Box>
+      <Stack
+        gap={2}
+        sx={{ px: 3, pb: 2, flex: 1, minHeight: 0, overflowY: "auto" }}
+      >
+        {!canEdit && (
+          <Typography
+            variant="s3"
+            sx={{ color: "text.secondary" }}
+            data-testid="why-marker-viewer-reason"
+          >
+            {VIEWER_REASON}
+          </Typography>
+        )}
+        <TextField
+          size="small"
+          label="Name"
+          placeholder="e.g. Agent 1.9"
+          value={name}
+          onChange={(event) => setName(event.target.value)}
+          disabled={!canEdit}
+          inputProps={{ maxLength: NAME_MAX }}
+        />
+        <TextField
+          size="small"
+          type="datetime-local"
+          label="Time"
+          helperText="In your time zone"
+          value={when}
+          onChange={(event) => setWhen(event.target.value)}
+          disabled={!canEdit}
+          InputLabelProps={{ shrink: true }}
+        />
+        <TextField
+          select
+          size="small"
+          label="Type"
+          value={lane}
+          disabled={!canEdit || busy}
+          onChange={(event) => setLane(event.target.value)}
+        >
+          {/* One type per lane, by the name and icon the strip gives it. */}
+          {LANES.map((key) => (
+            <MenuItem key={key} value={key}>
+              <KindOption
+                icon={LANE_ICON[key]}
+                title={laneLabelFor(key, voice)}
+              />
+            </MenuItem>
+          ))}
+        </TextField>
+        {isAgent && (
+          <Stack direction={{ xs: "column", sm: "row" }} gap={1}>
+            {versionField("previous", "Previous version (optional)")}
+            {versionField("current", "New version (optional)")}
+          </Stack>
+        )}
+        {error && (
+          <Typography
+            variant="s3"
+            role="alert"
+            sx={{ color: "status.danger.fg" }}
+          >
+            {error}
+          </Typography>
+        )}
+        {children}
+      </Stack>
+      <Stack
+        direction="row"
+        justifyContent="flex-end"
+        gap={1}
+        sx={{
+          px: 3,
+          py: 2,
+          borderTop: "1px solid",
+          borderColor: "divider",
+        }}
+      >
+        <Button color="inherit" onClick={onClose}>
+          Cancel
+        </Button>
         <Button
           type="submit"
           variant="contained"
           color="primary"
-          size="small"
           disabled={!ready}
         >
-          {isDeployment ? "Add release" : "Add change"}
+          Add change
         </Button>
-      </Box>
-      {recorded && (
-        <Typography variant="s3" role="status">
-          {`Added ${recorded}.`}
-        </Typography>
-      )}
-      {error && (
-        <Typography
-          variant="s3"
-          role="alert"
-          sx={{ color: "status.danger.fg" }}
-        >
-          {error}
-        </Typography>
-      )}
+      </Stack>
     </Stack>
   );
 }
 
-ManualForm.propTypes = {
+MarkForm.propTypes = {
   projectId: PropTypes.string,
+  projectName: PropTypes.string,
   canEdit: PropTypes.bool.isRequired,
+  voice: PropTypes.bool,
+  initialLane: PropTypes.string,
+  titleId: PropTypes.string.isRequired,
+  onClose: PropTypes.func.isRequired,
+  children: PropTypes.node,
 };
 
 export default function ReleaseMarkerDrawer({
@@ -345,6 +359,9 @@ export default function ReleaseMarkerDrawer({
   projectId,
   workspaceId,
   showCi = false,
+  projectName,
+  voice = false,
+  lane = AGENT,
 }) {
   const titleId = useId();
   const ciId = useId();
@@ -372,78 +389,60 @@ export default function ReleaseMarkerDrawer({
       size="sm"
       PaperProps={{ "aria-labelledby": titleId }}
     >
-      <Stack
-        gap={2}
-        sx={{ p: 3, minHeight: 0, height: "100%", overflowY: "auto" }}
+      <Box
+        sx={{ minHeight: 0, height: "100%" }}
         data-testid="why-marker-drawer"
       >
-        <Stack
-          direction="row"
-          alignItems="center"
-          justifyContent="space-between"
-          gap={1}
-        >
-          <Typography id={titleId} variant="m1" component="h2">
-            {DRAWER_TITLE}
-          </Typography>
-          <IconButton aria-label="Close" onClick={onClose}>
-            <Iconify icon="solar:close-linear" />
-          </IconButton>
-        </Stack>
-        <Body>
-          A deploy, flag or outage we can&apos;t see. It shows on this
-          project&apos;s charts and in its lane.
-        </Body>
-
         {/* One form per project: another project starts with an empty one. */}
-        <ManualForm
-          key={projectId ?? ""}
+        <MarkForm
+          key={`${projectId ?? ""}:${lane}`}
           projectId={projectId}
+          projectName={projectName}
           canEdit={canEdit}
-        />
-        {open && <RecordedChanges projectId={projectId} canEdit={canEdit} />}
-
-        <Box>
-          <Button
-            variant="text"
-            size="small"
-            aria-expanded={ciOpen}
-            aria-controls={ciId}
-            onClick={() => setCiOpen((value) => !value)}
-            endIcon={
-              <Iconify
-                icon={
-                  ciOpen
-                    ? "solar:alt-arrow-up-linear"
-                    : "solar:alt-arrow-down-linear"
-                }
-                width={14}
-              />
-            }
-          >
-            {ciOpen ? "Hide CI call" : "Send from CI"}
-          </Button>
-        </Box>
-        {ciOpen && <CiSection id={ciId} snippets={snippets} />}
-      </Stack>
+          voice={voice}
+          initialLane={lane}
+          titleId={titleId}
+          onClose={onClose}
+        >
+          <Box>
+            <Button
+              variant="text"
+              size="small"
+              aria-expanded={ciOpen}
+              aria-controls={ciId}
+              onClick={() => setCiOpen((value) => !value)}
+              endIcon={
+                <Iconify
+                  icon={
+                    ciOpen
+                      ? "solar:alt-arrow-up-linear"
+                      : "solar:alt-arrow-down-linear"
+                  }
+                  width={14}
+                />
+              }
+            >
+              {ciOpen ? "Hide command" : "Send from CI"}
+            </Button>
+          </Box>
+          {ciOpen && <CiSection id={ciId} snippets={snippets} />}
+          {open && (
+            <RecordedChanges
+              projectId={projectId}
+              canEdit={canEdit}
+              voice={voice}
+            />
+          )}
+        </MarkForm>
+      </Box>
     </SideDrawer>
   );
 }
 
-// The kind a recorded change was added as, in the form's words; a release
-// sent with a component says which.
-function kindTitle(marker) {
-  const component = marker?.metadata?.component;
-  if (marker?.kind === "release" && KIND_TITLE[component]) {
-    return KIND_TITLE[component];
-  }
-  return KIND_TITLE[marker?.kind] ?? "Change";
-}
-
-// The changes recorded for the project, newest first: each with its kind
+// The changes recorded for the project, newest first: each with its lane
 // and day, its link when it carries an http(s) one, and for editors a way
 // to remove it (after a confirmation). Nothing while none are recorded.
-function RecordedChanges({ projectId, canEdit }) {
+function RecordedChanges({ projectId, canEdit, voice = false }) {
   const queryClient = useQueryClient();
   const query = useRecordedChanges(projectId);
   const [removing, setRemoving] = useState(null);
@@ -501,7 +500,7 @@ function RecordedChanges({ projectId, canEdit }) {
                 noWrap
                 sx={{ color: "text.tertiary", flexShrink: 0 }}
               >
-                {[kindTitle(marker), formatWhen(marker.at)]
+                {[markerLaneLabel(marker, voice), formatWhen(marker.at)]
                   .filter(Boolean)
                   .join(" · ")}
               </Typography>
@@ -559,6 +558,7 @@ function RecordedChanges({ projectId, canEdit }) {
 RecordedChanges.propTypes = {
   projectId: PropTypes.string,
   canEdit: PropTypes.bool.isRequired,
+  voice: PropTypes.bool,
 };
 
 // How to record each release from CI: the call in both shells, and which
@@ -648,4 +648,10 @@ ReleaseMarkerDrawer.propTypes = {
   workspaceId: PropTypes.string,
   /** Whether the CI call starts open, as when the Agent lane asks for it. */
   showCi: PropTypes.bool,
+  /** The project's name, under the title. */
+  projectName: PropTypes.string,
+  /** A voice project: its model lane is named for its speech models too. */
+  voice: PropTypes.bool,
+  /** The lane the Type picker starts on: the Agent lane unless one is asked. */
+  lane: PropTypes.string,
 };

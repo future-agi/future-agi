@@ -14,6 +14,7 @@ import {
   pickCases,
   planTip,
   projectPerDay,
+  seededPassesWhen,
   stepOrder,
   watchCondition,
   watchKind,
@@ -113,6 +114,18 @@ describe("Close the loop's words and numbers", () => {
       "Fix it.",
     );
     expect(defaultPassesWhen({})).toBe("The request is resolved.");
+  });
+
+  // An explanation's Create eval seeds Passes when with the changed line.
+  it("reads a seeded Passes when from the link, trimmed and cut", () => {
+    const seeded = (value) =>
+      seededPassesWhen(new URLSearchParams(value ? { passes: value } : {}));
+    expect(seeded("  Only say a refund is done once it is issued. ")).toBe(
+      "Only say a refund is done once it is issued.",
+    );
+    expect(seeded("")).toBe("");
+    expect(seeded(null)).toBe("");
+    expect(seeded("x".repeat(400))).toHaveLength(300);
   });
 
   it("counts the labelled sessions and the sessions a day", () => {

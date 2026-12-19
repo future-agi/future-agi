@@ -1003,15 +1003,23 @@ def test_only_markers_inside_the_window_are_events(
         "diff": None,
         # What CI sent with the marker, for the release's notes and link.
         "metadata": {"url": "https://ci.example.com/v1", "commit": "abc123"},
+        # Marked by hand ("ui"); one CI sent reads "api", the page's "sent
+        # from CI".
+        "sent": SOURCE_UI,
     }
     # A marker sent with nothing more carries no notes.
     assert found[1]["metadata"] == {}
+    sent = _marker(
+        observe_project, name="v3", at=start + timedelta(hours=6), source=SOURCE_API
+    )
+    found = agent.collect(observe_project, start, end, None)[1]
+    assert next(e for e in found if e["ref"] == str(sent.id))["sent"] == SOURCE_API
 
     result = events.collect(observe_project, start, end, run=lambda *_: [])
     states = {row["source"]: row for row in result["sources"]}
     assert states["agent"]["state"] == lanes.CONNECTED
     assert states["agent"]["origin"] == agent.FROM_MARKERS
-    assert [event["label"] for event in result["events"]] == ["v1", "v2"]
+    assert [event["label"] for event in result["events"]] == ["v1", "v2", "v3"]
 
 
 def test_too_many_markers_in_the_window_make_the_lane_unavailable(

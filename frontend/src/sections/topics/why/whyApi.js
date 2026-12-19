@@ -71,17 +71,22 @@ export function isAccessRefusal(error) {
   return code !== EVAL_GONE;
 }
 
+/** How often a finished explanation is read while its re-score runs. */
+export const RESCORE_POLL_MS = 15000;
+
 /**
  * The read's refetchInterval while the run is still working: every
  * FIRST_POLL_MS for its first FIRST_POLLS reads, then every POLL_MS; not at
- * all once the read has failed (the page then offers a retry instead).
+ * all once the read has failed (the page then offers a retry instead). A
+ * finished explanation whose re-score still runs is read every
+ * RESCORE_POLL_MS until the re-score is done.
  */
 export const pollInterval = (query) => {
-  if (
-    query?.state?.status === "error" ||
-    !OPEN_STATUSES.includes(query?.state?.data?.status)
-  ) {
-    return false;
+  if (query?.state?.status === "error") return false;
+  if (!OPEN_STATUSES.includes(query?.state?.data?.status)) {
+    return query?.state?.data?.rescore?.status === "running"
+      ? RESCORE_POLL_MS
+      : false;
   }
   const reads = query.state.dataUpdateCount;
   return Number.isFinite(reads) && reads <= FIRST_POLLS
@@ -204,7 +209,10 @@ export const STATE_ORDER = [
   STATE.NOT_CONNECTED,
 ];
 
-/** The word in front of a state's group of chips; no-change has none. */
+/**
+ * The word in front of a state's group of chips. No change has none, and
+ * neither has not connected: each of those chips says "Connect" itself.
+ */
 export const GROUP_LABEL = {
   [STATE.CAUSE]: "Cause",
   [STATE.PARTLY]: "Part cause",
@@ -212,8 +220,11 @@ export const GROUP_LABEL = {
   [STATE.AFTER]: "Came after",
   [STATE.NOT_TESTED]: "Not checked",
   [STATE.NO_CHANGE]: null,
-  [STATE.NOT_CONNECTED]: "Connect",
+  [STATE.NOT_CONNECTED]: null,
 };
+
+/** The word a not-connected chip ends with: what clicking it does. */
+export const CONNECT_WORD = "Connect";
 
 /** The state in words, for the popover and screen readers. */
 export const STATE_WORD = {
@@ -229,14 +240,34 @@ export const STATE_WORD = {
 const isText = (value) => typeof value === "string" && value.trim() !== "";
 const isNumber = (value) => typeof value === "number" && Number.isFinite(value);
 
+// A release marker's origin as the server saves it.
+const MARKED_RELEASE = "from release markers";
+// How a release marker was recorded, as the agent lane saves it.
+const SENT_WORDS = { api: "sent from CI", ui: "from marked changes" };
+
+/**
+ * Where a change came from, as the page writes it: a release CI sent reads
+ * "sent from CI" and one marked by hand "from marked changes", as the
+ * design names them; every other origin as saved ("from Prompts", "from
+ * span attribute model"). "" without one.
+ */
+export function originText(event) {
+  const origin = isText(event?.origin) ? event.origin : "";
+  if (event?.kind === "agent" && origin === MARKED_RELEASE) {
+    return SENT_WORDS[event.sent] ?? origin;
+  }
+  return origin;
+}
+
 /**
  * A chip's accessible name: the word it shows first (so a voice command
  * that says it matches), the lane's full name when that is not the same
- * word, then the state, e.g. "KB (Knowledge base), Not connected".
+ * word, then the state, e.g. "KB (Knowledge base), Not connected". A voice
+ * project's model lane is named for its speech models too.
  */
-export function chipName(lane, state) {
+export function chipName(lane, state, voice = false) {
   const word = LANE_WORD[lane] ?? String(lane);
-  const label = LANE_LABEL[lane] ?? word;
+  const label = laneLabelFor(lane, voice) || word;
   const name = label.startsWith(word) ? label : `${word} (${label})`;
   return STATE_WORD[state] ? `${name}, ${STATE_WORD[state]}` : name;
 }
@@ -2065,6 +2096,53 @@ export function promptDiffTitle(event, restore = null) {
   return versions ? `${names} (${versions})` : names;
 }
 
+/**
+ * What a change altered, as diff lines (promptDiffLines): a prompt
+ * version's text, or an eval version's rubric, judge model and pass
+ * threshold (`diff.rubric`, saved by the eval lane). [] for anything else.
+ */
+export function changeDiffLines(event) {
+  if (event?.kind === "prompt") return promptDiffLines(event.diff);
+  if (event?.kind === "eval") return promptDiffLines(event.diff?.rubric);
+  return [];
+}
+
+/**
+ * The header over an eval change's rubric diff: "Rubric (v3 → v4)", with
+ * the versions when the change names both, else "Rubric".
+ */
+export function evalDiffTitle(event) {
+  const diff = event?.diff;
+  const from = Number(diff?.old_version);
+  const to = Number(diff?.version);
+  if (Number.isInteger(from) && Number.isInteger(to) && from > 0 && to > 0) {
+    return `Rubric (v${from} → v${to})`;
+  }
+  return "Rubric";
+}
+
+/**
+ * "What changed in the eval", for a change in how the number is measured
+ * that the eval itself caused, when the waterfall has no row for it (an
+ * eval change named by timing holds no measured part): `{ eventId, lines,
+ * title }`, or null when the change saved no rubric diff or a cause row
+ * already shows it.
+ */
+export function evalChangeModel(result, model = waterfallModel(result)) {
+  if (result?.family !== "measurement") return null;
+  const eventId = result?.cause_event_id;
+  const event = eventById(result, eventId);
+  if (event?.kind !== "eval") return null;
+  const lines = changeDiffLines(event);
+  if (!lines.length) return null;
+  const shown = (model?.columns ?? []).some(
+    (column) =>
+      column.kind === "step" && (column.eventIds ?? []).includes(eventId),
+  );
+  if (shown) return null;
+  return { eventId, lines, title: evalDiffTitle(event) };
+}
+
 // How far a measure moved with a change, in one number: points for a rate
 // ("+3.1 points"), else the share it moved by ("+12%", "−4%"), each with
 // the decimals its first digit needs. A measure that read 0 without the
@@ -2594,9 +2672,15 @@ export function causeRows(
         shown: column.shown,
         cause: column.cause,
         comparison: comparisonFor(result, eventId),
-        diff:
-          single && event?.kind === "prompt" ? promptDiffLines(event.diff) : [],
-        diffTitle: single ? promptDiffTitle(event, restore) : "",
+        diff: single ? changeDiffLines(event) : [],
+        // Whose diff it is: a prompt's text or an eval's rubric.
+        diffKind: single && event?.kind === "eval" ? "eval" : "prompt",
+        diffTitle:
+          single && event?.kind === "eval"
+            ? evalDiffTitle(event)
+            : single
+              ? promptDiffTitle(event, restore)
+              : "",
         alsoMoved: alsoMovedOf(result, eventId),
         modelTable: single ? modelTableOf(result, eventId, explained) : null,
         notes: single ? releaseNotes(event) : [],
@@ -3262,10 +3346,14 @@ function factorValues(key, factor) {
  * `total` is the whole change in cost per run, `after / before − 1` of the
  * split's own totals, or the factors' product without them. Each row is
  * `{ key, label, lane, change, changeText, width, tip }`, in the factors'
- * order. `lane` is null: the saved split measures no factor per change, so
- * no change is named as a factor's source. `width` is its bar's share of the
- * track, by the size of the factor's log ratio, so the factor that moved
- * cost per run more has the longer bar even when the two pull apart.
+ * order. `lane` is the lane of the one change among those that landed
+ * together that can move the factor, as the server named it on the factor
+ * (`event_id`, `lane`): a model or gateway change for the price per token,
+ * a prompt, release, tool, knowledge base or new kind of request for the
+ * tokens a run takes. Null when the server named none. The tooltip says
+ * which change it moved with. `width` is its bar's share of the track, by
+ * the size of the factor's log ratio, so the factor that moved cost per run
+ * more has the longer bar even when the two pull apart.
  */
 export function costFactorsModel(explanation) {
   const result = explanation?.result;
@@ -3298,15 +3386,27 @@ export function costFactorsModel(explanation) {
   const sizes = read.map(({ factor }) => Math.abs(Math.log1p(factor.change)));
   const whole = Math.abs(Math.log1p(total));
   const scale = Math.max(isNumber(whole) ? whole : 0, ...sizes) || 1;
-  const rows = read.map(({ key, label, factor }, i) => ({
-    key,
-    label,
-    lane: null,
-    change: factor.change,
-    changeText: formatPercentChange(factor.change),
-    width: (sizes[i] / scale) * 100,
-    tip: [label, factorValues(key, factor)].filter(Boolean).join(" · "),
-  }));
+  const rows = read.map(({ key, label, factor }, i) => {
+    const event = isText(factor.event_id)
+      ? eventById(result, factor.event_id)
+      : null;
+    const lane =
+      LANES.includes(factor.lane) && event?.kind === factor.lane
+        ? factor.lane
+        : null;
+    const moved =
+      lane && isText(event?.label) ? `Moved with ${event.label.trim()}` : "";
+    const tip = [label, factorValues(key, factor), moved];
+    return {
+      key,
+      label,
+      lane,
+      change: factor.change,
+      changeText: formatPercentChange(factor.change),
+      width: (sizes[i] / scale) * 100,
+      tip: tip.filter(Boolean).join(" · "),
+    };
+  });
   return { rows, total, totalText: formatPercentChange(total) };
 }
 
@@ -5005,10 +5105,22 @@ export const MARKER_DEPLOYMENT_KINDS = Object.freeze([
  * strip names it. The saved explanations whose window holds it read their
  * recorded lanes again when it is added (and removed).
  */
-export function markerAddedMessage(name, kind) {
+export function markerAddedMessage(name, kind, voice = false) {
   const lane = MARKER_DEPLOYMENT_KINDS.includes(kind) ? "agent" : kind;
-  const where = LANE_LABEL[lane] ? ` to the ${LANE_LABEL[lane]} lane` : "";
+  const label = laneLabelFor(lane, voice);
+  const where = label ? ` to the ${label} lane` : "";
   return `Marker "${name}" added${where}. Explanations re-check it within a minute.`;
+}
+
+/**
+ * The lane a recorded change shows in, as the Checked strip names it: a
+ * deployment of any kind is the Agent lane's. Another kind of change has
+ * none ("Other").
+ */
+export function markerLaneLabel(marker, voice = false) {
+  const kind = marker?.kind;
+  const lane = MARKER_DEPLOYMENT_KINDS.includes(kind) ? "agent" : kind;
+  return laneLabelFor(lane, voice) || MARKER_KIND_TITLE.other;
 }
 
 /**

@@ -20,7 +20,31 @@ import { setWhyExplainerOverride } from "../whyExplainerFlag";
 import { costFactorsModel, countWords, formatPercentChange } from "../whyApi";
 import FactorBars from "../FactorBars";
 import WhyPage from "../WhyPage";
-import { costOverlapExplanation, costSplit, explanation } from "./whyFixtures";
+import {
+  COST_PROMPT_EVENT,
+  GATEWAY_EVENT,
+  costOverlapExplanation,
+  costSplit,
+  explanation,
+} from "./whyFixtures";
+
+// The split as the server saves it once it names the change each factor
+// moved with: the prompt for the tokens a run takes, the gateway route for
+// the price per token (the design's story E).
+function namedSplit() {
+  const { split } = costSplit();
+  const { tokens_per_trace: tokens, cost_per_token: price } = split.factors;
+  return costSplit({
+    factors: {
+      tokens_per_trace: {
+        ...tokens,
+        event_id: COST_PROMPT_EVENT,
+        lane: "prompt",
+      },
+      cost_per_token: { ...price, event_id: GATEWAY_EVENT, lane: "gateway" },
+    },
+  });
+}
 
 const light = createTheme({ palette: palette("light") });
 const dark = createTheme({ palette: palette("dark") });
@@ -204,28 +228,48 @@ describe("costFactorsModel", () => {
     expect(costFactorsModel(rate)).toBeNull();
   });
 
-  it("names no change as a factor's source: the split measures none per change", () => {
-    // A prompt change and a gateway route: the price can fall from more,
-    // cheaper input tokens at unchanged rates, so the route is not named.
+  // The design tags each factor with the lane of the change it moved with.
+  // The server names it (one change among those that landed together that
+  // can move the factor); the page shows only what the server named.
+  it("tags each factor with the lane of the change the server named for it", () => {
+    const [tokens, price] = costFactorsModel(
+      costOverlapExplanation({ result: { decompose: namedSplit() } }),
+    ).rows;
+    expect([tokens.lane, price.lane]).toEqual(["prompt", "gateway"]);
+    expect(tokens.tip).toBe(
+      "Tokens per run · 18,400 → 20,056 tokens · Moved with Prompt coder-v16",
+    );
+    expect(price.tip).toBe(
+      "Price per token · $2.50 → $2.80 per 1M tokens · Moved with Long-run routing",
+    );
+  });
+
+  it("names no change for a factor the server left unnamed", () => {
+    // A split saved before the server named them, or one where two of the
+    // changes could move a factor (a prompt and a release both move the
+    // tokens a run takes).
     const [tokens, price] = costFactorsModel(costOverlapExplanation()).rows;
     expect([tokens.lane, price.lane]).toEqual([null, null]);
     expect(tokens.tip).toBe("Tokens per run · 18,400 → 20,056 tokens");
     expect(price.tip).toBe("Price per token · $2.50 → $2.80 per 1M tokens");
-    // A prompt change and an agent release: more tokens per run can be the
-    // agent's second call, so the prompt is not named either.
-    const base = costOverlapExplanation().result;
-    const withAgent = costFactorsModel(
+    // A lane that is not the named change's own is not shown.
+    const { split } = namedSplit();
+    const wrong = costFactorsModel(
       costOverlapExplanation({
         result: {
-          waterfall: base.waterfall.map((row) =>
-            row.kind === "joint"
-              ? { ...row, sources: ["prompt", "agent"] }
-              : row,
-          ),
+          decompose: costSplit({
+            factors: {
+              ...split.factors,
+              cost_per_token: {
+                ...split.factors.cost_per_token,
+                lane: "model",
+              },
+            },
+          }),
         },
       }),
     );
-    expect(withAgent.rows.map((row) => row.lane)).toEqual([null, null]);
+    expect(wrong.rows.map((row) => row.lane)).toEqual(["prompt", null]);
   });
 
   it("takes the whole change from the factors when cost was zero before", () => {
@@ -319,6 +363,21 @@ describe("FactorBars", () => {
       (Math.log1p(0.12) / whole) * 100,
       3,
     );
+  });
+
+  it("tags a row with its lane's chip when the server named its change", () => {
+    renderBars(
+      costFactorsModel(
+        costOverlapExplanation({ result: { decompose: namedSplit() } }),
+      ),
+    );
+    const rows = factorRows();
+    expect(rows[0]).toHaveAttribute("data-lane", "prompt");
+    expect(rows[1]).toHaveAttribute("data-lane", "gateway");
+    expect(
+      screen.getAllByTestId("why-factor-lane").map((chip) => chip.textContent),
+    ).toEqual(["Prompt", "Gateway"]);
+    expect(rows[0]).toHaveAccessibleName("Tokens per run, Prompt, +9%");
   });
 
   it("keeps to the word budget: a short title, no caption, short rows", () => {

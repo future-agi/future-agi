@@ -811,7 +811,11 @@ function roleColor(theme, role, worse) {
     return theme.palette.text.secondary;
   }
   if (role === "recovery") return theme.palette.status.success.solid;
-  if (role === "normal" || role === "counterfactual") {
+  if (
+    role === "normal" ||
+    role === "counterfactual" ||
+    role === RULER_ROLES.NEW
+  ) {
     return theme.palette.text.tertiary;
   }
   return theme.palette.text.disabled;
@@ -910,6 +914,69 @@ export function withCounterfactual(series, model) {
       ),
     },
   ];
+}
+
+// A re-score's two rulers: the same sessions scored by the version before
+// and the version after the eval's change.
+// eslint-disable-next-line react-refresh/only-export-components
+export const RULER_ROLES = Object.freeze({ OLD: "rulerOld", NEW: "rulerNew" });
+
+const utcDay = (t) => Math.floor(t / DAY_MS) * DAY_MS;
+
+/**
+ * `series` with a re-score's two rulers (rescoreModel's `rulers`, one
+ * `{ t, old, new }` per UTC day) as two more lines on the same time grid
+ * (Apex aligns line series by index): each drawn point takes the score its
+ * UTC day's sessions got from that version, and none on a day no session
+ * was re-scored. `series` unchanged without two days of rulers.
+ */
+// eslint-disable-next-line react-refresh/only-export-components
+export function withRulers(series, model, rescored) {
+  const days = Array.isArray(rescored?.rulers) ? rescored.rulers : [];
+  const path = model?.path ?? [];
+  if (days.length < 2 || !path.length) return series;
+  const byDay = new Map();
+  days.forEach((day) => {
+    const t = timeOf(day.t);
+    if (t !== null) byDay.set(utcDay(t), day);
+  });
+  // A daily chart draws each day as its start and its end.
+  const line = (key) =>
+    path.map((point, i) => {
+      const start = model.offset ? path[i - (i % 2)].x : point.x;
+      const day = byDay.get(utcDay(start));
+      return { x: point.x, y: day ? day[key] : null };
+    });
+  return [
+    ...series,
+    {
+      name: rescored.old,
+      role: RULER_ROLES.OLD,
+      type: "line",
+      data: line("old"),
+    },
+    {
+      name: rescored.new,
+      role: RULER_ROLES.NEW,
+      type: "line",
+      data: line("new"),
+    },
+  ];
+}
+
+const isRuler = (role) => role === RULER_ROLES.OLD || role === RULER_ROLES.NEW;
+// Lines drawn thinner than the change's own, and lines always dashed.
+const thinLine = (role) =>
+  role === "overall" || role === "counterfactual" || isRuler(role);
+const dashedLine = (role) => role === "counterfactual" || isRuler(role);
+
+// The lines that draw what the chart reported, before and after the change.
+const REPORTED_ROLES = ["overall", "movement"];
+
+// A series' stroke: none for a range, thinner for the context lines.
+function lineWidth(s) {
+  if (s.type === "rangeArea") return 0;
+  return thinLine(s.role) ? 1.5 : 2;
 }
 
 /**
@@ -1489,6 +1556,7 @@ export default function ForkChart({
   releases = NO_RELEASES,
   recent = null,
   onOpenRow,
+  rulers = null,
 }) {
   const theme = useTheme();
   // The marker row lines up with the plot once the chart has drawn.
@@ -1513,15 +1581,21 @@ export default function ForkChart({
     : undefined;
   const unit = unitOf(result);
   const series = heldRateSeries(
-    withCounterfactual(
-      observedSeries(
+    withRulers(
+      withCounterfactual(
+        observedSeries(
+          model,
+          recovered?.kind === "recovery" ? timeOf(recovered.at) : null,
+        ),
         model,
-        recovered?.kind === "recovery" ? timeOf(recovered.at) : null,
       ),
       model,
+      rulers,
     ),
     unit,
   );
+  // Whether the chart draws a re-score's two rulers.
+  const ruled = series.some((s) => isRuler(s.role));
   const axis = chartAxisColors(theme);
   const ranges = series.some((s) => s.type === "rangeArea");
   // The lines the stock tooltip reads: the measured ones, each group's days
@@ -1644,23 +1718,23 @@ export default function ForkChart({
       events: { mounted: measure, updated: measure },
     },
     theme: { mode: theme.palette.mode },
-    colors: series.map((s) => roleColor(theme, s.role, worse)),
+    // Under a re-score's two rulers, what the chart reported is the one
+    // bold line, in the text colour its legend names, before and after.
+    colors: series.map((s) =>
+      ruled && REPORTED_ROLES.includes(s.role)
+        ? theme.palette.text.primary
+        : roleColor(theme, s.role, worse),
+    ),
     stroke: {
       curve: "straight",
       width: series.map((s) =>
-        s.type === "rangeArea"
-          ? 0
-          : s.role === "overall" || s.role === "counterfactual"
-            ? 1.5
-            : 2,
+        ruled && REPORTED_ROLES.includes(s.role) ? 2.5 : lineWidth(s),
       ),
       // The group without is dashed only as a flat level; drawn day by day
-      // it is solid, as the overall line it continues. The what-if is
-      // always dashed.
+      // it is solid, as the overall line it continues. The what-if and a
+      // re-score's two rulers are always dashed.
       dashArray: series.map((s) =>
-        (s.role === "without" && !model.cohorts) || s.role === "counterfactual"
-          ? 4
-          : 0,
+        (s.role === "without" && !model.cohorts) || dashedLine(s.role) ? 4 : 0,
       ),
     },
     // The ranges are the line's colour at 8%; the normal range a little more.
@@ -1991,4 +2065,9 @@ ForkChart.propTypes = {
   recent: PropTypes.object,
   /** (eventId) opens a change's row on the page. */
   onOpenRow: PropTypes.func,
+  /**
+   * rescoreModel(explanation) once the eval that changed was re-scored: its
+   * day-by-day rulers are drawn faint and dashed under the reported line.
+   */
+  rulers: PropTypes.object,
 };

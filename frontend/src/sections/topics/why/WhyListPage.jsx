@@ -34,7 +34,10 @@ import { useWorkspace } from "src/contexts/WorkspaceContext";
 import { useDeploymentMode } from "src/hooks/useDeploymentMode";
 import { paths } from "src/routes/paths";
 import { useInsightsHub } from "src/sections/insights-hub/hubContext";
-import { HUB_TABS } from "src/sections/insights-hub/insightsHubLinks";
+import {
+  HUB_TABS,
+  SIMULATOR_SOURCE,
+} from "src/sections/insights-hub/insightsHubLinks";
 import { errorStatus } from "src/sections/projects/requestErrors";
 import {
   VIEWER_CANT_RUN,
@@ -1142,6 +1145,8 @@ export default function WhyListPage() {
         onClose={() => setMarking(false)}
         projectId={observeId}
         workspaceId={currentWorkspaceId ?? undefined}
+        projectName={typeof projectName === "string" ? projectName : undefined}
+        voice={workspace?.project?.source === SIMULATOR_SOURCE}
       />
     );
   // The same days the count line names.

@@ -8,7 +8,17 @@ import {
   createEvalPath,
   evalsMissedModel,
   evalsMissedParams,
+  seededPasses,
 } from "./evalsMissed";
+
+// The button's tooltip: what the drafted eval is seeded with.
+function createTip(explanation) {
+  const seed = seededPasses(explanation);
+  if (!seed) {
+    return "Opens the topic's Create eval step, to check every session for this";
+  }
+  return `Drafts an eval on the topic's sessions, seeded with the changed line: "${seed}". Review it before it runs.`;
+}
 
 // Under What caused how much, when the topic's eval did not notice what
 // users lost: "Evals missed it · Task completion 88% → 87%", the tooltip
@@ -68,10 +78,7 @@ export default function EvalsMissed({ explanation }) {
       >
         {`${model.before}% → ${model.after}%`}
       </Typography>
-      <Tooltip
-        title="Opens the topic's Create eval step, to check every session for this"
-        describeChild
-      >
+      <Tooltip title={createTip(explanation)} describeChild>
         <Button
           size="small"
           variant="outlined"
