@@ -8,7 +8,9 @@ import {
   Button,
   ButtonBase,
   Checkbox,
+  IconButton,
   Link,
+  ListItemIcon,
   ListItemText,
   Menu,
   MenuItem,
@@ -29,6 +31,11 @@ import { useErrorFeedStore } from "src/pages/dashboard/error-feed/store";
 import { seriesColor } from "src/theme/data-colors";
 import { copyToClipboard } from "src/utils/copyToClipboard";
 import { askLink } from "src/sections/projects/observeHandoff";
+import { actionErrorMessage } from "src/sections/projects/requestErrors";
+import {
+  WEEKLY_REVIEW,
+  addTopicsWidget,
+} from "src/sections/insights-hub/dashboardWidgetApi";
 import {
   formatCount,
   formatPercent,
@@ -3329,6 +3336,90 @@ const VIEWS = {
   evals: EvalsView,
 };
 
+// The card's ⋯ (explore.js:431-435): Add to dashboard puts the view on
+// Dashboards › Weekly AI review, drawn there with the same Topics read, as
+// the map card's and a topic's Explore fold's buttons do. Picking a tile
+// already opens a view full width, so the ⋯ has no Open full width.
+function ExploreMore({ view, scope, measureId, title }) {
+  const navigate = useNavigate();
+  const [anchor, setAnchor] = useState(null);
+  const [pending, setPending] = useState(false);
+  const add = async () => {
+    setAnchor(null);
+    if (pending) return;
+    setPending(true);
+    try {
+      const added = await addTopicsWidget({
+        view: `explore:${view}`,
+        projectId: scope.project_id,
+        params: { lens: scope.lens, measure: measureId },
+      });
+      const where = `Dashboards › ${added?.dashboard_name || WEEKLY_REVIEW}`;
+      enqueueSnackbar(
+        title ? `Added to ${where}: “${title}”` : `Added to ${where}`,
+        {
+          variant: "success",
+          action: added?.url
+            ? () => (
+                <Button
+                  color="inherit"
+                  size="small"
+                  onClick={() => navigate(added.url)}
+                >
+                  Open Dashboards
+                </Button>
+              )
+            : undefined,
+        },
+      );
+    } catch (error) {
+      enqueueSnackbar(
+        actionErrorMessage(error, {
+          fallback: "Couldn't add this view to a dashboard.",
+        }),
+        { variant: "error" },
+      );
+    } finally {
+      setPending(false);
+    }
+  };
+  return (
+    <>
+      <Tooltip title="More actions" arrow>
+        <IconButton
+          size="small"
+          aria-label="More actions"
+          aria-haspopup="menu"
+          aria-expanded={Boolean(anchor)}
+          onClick={(event) => setAnchor(event.currentTarget)}
+        >
+          <Iconify icon="solar:menu-dots-bold" width={16} />
+        </IconButton>
+      </Tooltip>
+      <Menu
+        anchorEl={anchor}
+        open={Boolean(anchor)}
+        onClose={() => setAnchor(null)}
+        anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
+        transformOrigin={{ vertical: "top", horizontal: "right" }}
+      >
+        <MenuItem onClick={add} disabled={pending}>
+          <ListItemIcon>
+            <Iconify icon="solar:add-square-linear" width={16} />
+          </ListItemIcon>
+          <ListItemText>Add to dashboard</ListItemText>
+        </MenuItem>
+      </Menu>
+    </>
+  );
+}
+ExploreMore.propTypes = {
+  view: PropTypes.string.isRequired,
+  scope: PropTypes.object.isRequired,
+  measureId: PropTypes.string,
+  title: PropTypes.string,
+};
+
 export default function LiveInsights({
   scope,
   view,
@@ -3498,6 +3589,15 @@ export default function LiveInsights({
             value={evalId || extra.eval_id}
             onSelect={setEvalId}
             caption="For this card only; the toolbar keeps its measure."
+          />
+        )}
+        {/* A topic page's fold has its own Add to dashboard. */}
+        {onView && (
+          <ExploreMore
+            view={view}
+            scope={scope}
+            measureId={measure.id}
+            title={title}
           />
         )}
       </Stack>

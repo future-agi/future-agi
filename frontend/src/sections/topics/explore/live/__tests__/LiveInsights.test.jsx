@@ -49,6 +49,12 @@ vi.mock("src/hooks/useCapabilities", () => ({
 }));
 vi.mock("src/components/iconify", () => ({ default: () => null }));
 vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
+// Add to dashboard's write: what it was asked to add.
+const widgets = vi.hoisted(() => ({ add: vi.fn() }));
+vi.mock("src/sections/insights-hub/dashboardWidgetApi", () => ({
+  WEEKLY_REVIEW: "Weekly AI review",
+  addTopicsWidget: (...args) => widgets.add(...args),
+}));
 // The project's releases the charts read: none unless a test sets them.
 const releases = vi.hoisted(() => ({ list: [], asked: [] }));
 vi.mock("src/sections/topics/why/releaseMarkers", async (importOriginal) => ({
@@ -178,6 +184,32 @@ describe("Explore view states", () => {
       screen.getByText(/Topics are still sorting these sessions/),
     ).toBeVisible();
     expect(screen.queryByText(EMPTY)).toBeNull();
+  });
+
+  // A full-width view had no ⋯ and no way onto a dashboard.
+  it("adds the view to Dashboards from its ⋯", async () => {
+    widgets.add.mockResolvedValue({
+      dashboard_name: "Weekly AI review",
+      url: "/dashboard/dashboards/d1",
+    });
+    reads.views.spend = envelope("spend", { title: "Where the money goes" });
+    setup("spend");
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Add to dashboard" }));
+    await waitFor(() =>
+      expect(widgets.add).toHaveBeenCalledWith({
+        view: "explore:spend",
+        projectId: "p1",
+        params: { lens: "want", measure: "resolution_rate" },
+      }),
+    );
+    const { enqueueSnackbar } = await import("notistack");
+    await waitFor(() =>
+      expect(enqueueSnackbar).toHaveBeenCalledWith(
+        "Added to Dashboards › Weekly AI review: “Where the money goes”",
+        expect.objectContaining({ variant: "success" }),
+      ),
+    );
   });
 
   it("still calls an ok view with nothing in it empty, and shows the sorting footnote", () => {
