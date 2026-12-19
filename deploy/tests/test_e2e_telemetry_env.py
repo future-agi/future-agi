@@ -319,6 +319,7 @@ class E2ETelemetryEnvironmentTests(unittest.TestCase):
             "clickhouse-native-bootstrap",
             "clickhouse-cdc-bootstrap",
             "metrics-schema-bootstrap",
+            "post-rollout-reconcile",
         ):
             with self.subTest(service=name):
                 self.assertEqual(

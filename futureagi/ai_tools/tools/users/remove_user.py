@@ -135,11 +135,26 @@ class RemoveUserTool(BaseTool):
                 if removed_membership is None and target_user.organization_id == org.id:
                     target_user.organization = None
                     target_user.save(update_fields=["organization"])
+                removed_ws_ids = list(
+                    WorkspaceMembership.no_workspace_objects.filter(
+                        user=target_user,
+                        workspace__organization=org,
+                        is_active=True,
+                    ).values_list("workspace_id", flat=True)
+                )
                 ws_count = WorkspaceMembership.no_workspace_objects.filter(
                     user=target_user,
                     workspace__organization=org,
                     is_active=True,
                 ).update(is_active=False)
+                if removed_ws_ids:
+                    from accounts.signals.membership_signals import (
+                        schedule_virtual_bundle_group_resync,
+                    )
+
+                    schedule_virtual_bundle_group_resync(
+                        org.id, workspace_ids=removed_ws_ids
+                    )
                 has_other_orgs = OrganizationMembership.no_workspace_objects.filter(
                     user=target_user, is_active=True
                 ).exists() or (

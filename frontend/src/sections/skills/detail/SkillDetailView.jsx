@@ -110,6 +110,7 @@ function SkillRuntimeSection({
   skill,
   productionVersion,
   viewingVersion,
+  viewedVersionId,
   onRollback,
   onCheckTracing,
 }) {
@@ -121,6 +122,7 @@ function SkillRuntimeSection({
       versions={versions.data?.results || []}
       productionVersion={productionVersion}
       viewingVersion={viewingVersion}
+      viewingVersionId={viewedVersionId}
       onRollback={onRollback}
       onCheckTracing={onCheckTracing}
     />
@@ -131,6 +133,7 @@ SkillRuntimeSection.propTypes = {
   skill: PropTypes.object.isRequired,
   productionVersion: PropTypes.number,
   viewingVersion: PropTypes.number,
+  viewedVersionId: PropTypes.string,
   onRollback: PropTypes.func,
   onCheckTracing: PropTypes.func,
 };
@@ -458,6 +461,7 @@ function DetailContent({ skill, preview }) {
             skill={skill}
             productionVersion={production?.version}
             viewingVersion={downloadNumber}
+            viewedVersionId={viewedVersion.data?.id}
             onRollback={openRollback}
             onCheckTracing={() => changeTab("use")}
           />

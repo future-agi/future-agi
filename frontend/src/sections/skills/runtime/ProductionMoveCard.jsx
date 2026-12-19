@@ -18,10 +18,10 @@ import { moveTiming } from './MoveStateChip';
 import { RuntimeQueryState, TraceNumber } from './RuntimeParts';
 import RollbackDialog from './RollbackDialog';
 import {
-  ADOPTION, AFTER, ALL_AGENTS, BEFORE, BY_AGENT, CANT_OPEN_PROJECT, COPY_FAILED, COPY_LINK, LINK_COPIED,
-  MOVE_CARD_ERROR, MOVE_MARKER, OPEN_CONTEXT, PARTIAL_SCOPE, SAME_AGENTS, SAME_AGENTS_NO_MOVED_TO_VERSION, SERIES_TITLE, VERDICT_TEXT, beforeCut, collecting, verdictText,
+  ADOPTION, AFTER, ALL_AGENTS, ATTRIBUTION_TITLE, ATTRIBUTION_UNAVAILABLE, BEFORE, BY_AGENT, CANT_OPEN_PROJECT, CO_LOADED, CO_LOADED_CHANGED, COPY_FAILED, COPY_LINK, LINK_COPIED,
+  MOVE_CARD_ERROR, MOVE_MARKER, ONLY_THIS_SKILL, ONLY_THIS_SKILL_EMPTY, ONLY_THIS_SKILL_LEAD, OPEN_CONTEXT, PARTIAL_SCOPE, SAME_AGENTS, SAME_AGENTS_NO_MOVED_TO_VERSION, SERIES_TITLE, VERDICT_TEXT, attributionCounts, attributionUnrecognized, beforeCut, coLoadedLine, collecting, verdictText,
   consequenceText, controlLine, deltaText, formatCost, formatCount, formatMs, formatPercent, lowSampleCount, metricPhrase,
-  moveTitle, notMovedText, partialVerdict, recordedForAllProjects, reviewFailed, rollBackTo, sameAgentsEmpty, sameAgentsLead, soFar,
+  moveTitle, notMovedText, onlyThisSkillAgents, partialVerdict, recordedForAllProjects, reviewFailed, rollBackTo, sameAgentsEmpty, sameAgentsLead, soFar,
 } from './runtimeCopy';
 
 // The move card (SKILL-TRACES §7.3, §6.6 endpoint 3, UX-05): what happened
@@ -39,6 +39,13 @@ import {
 //   Metric = {metric, name?, before, after, delta, lowSample, beforeTraces,
 //             afterTraces, beforeCount?, afterCount?}
 // `trigger.before`/`after` are per-agent lists and are never averaged here.
+// A skill move may also carry `attribution` (absent on an older server):
+//   {available: false, reason} | {available: true,
+//     before: {traces, multiSkillTraces}, after: {...},
+//     coLoaded: [{skillId, name, beforeVersions, afterVersions, beforeTraces,
+//                 afterTraces, changed}], unrecognized: {before, after},
+//     onlyThisSkill: {agents, metrics: [Metric], links}}
+// It describes the same-agent cohort and never changes the verdict.
 
 const KIND = { failed_requests: 'failed', latency_p95: 'slowest', traces: 'all', cost_per_trace: 'all' };
 const linkKind = (metric) => (String(metric).startsWith('eval:') ? 'eval_failed' : KIND[metric] || 'all');
@@ -168,15 +175,81 @@ export function MoveSeries({ series, movedAt, metric }) {
 MoveSeries.propTypes = { series: PropTypes.object, movedAt: PropTypes.string, metric: PropTypes.string };
 
 /**
+ * Whether before/after rows may show a change, and the "so far" note beside
+ * it. One rule for every table on the card, including the sections a caller
+ * passes as children.
+ */
+export function moveDeltaState(data, now = Date.now()) {
+  const timing = moveTiming(data, now);
+  const isCollecting = Boolean(data.collecting) && !data.complete && data.soFar !== true;
+  const soFarText = !data.complete && data.soFar ? soFar(timing) : null;
+  return { timing, isCollecting, showDeltas: !isCollecting, soFarText };
+}
+
+/**
+ * Other skills loaded in the same-agent traces of a skill move. Context for
+ * the verdict above, which it never changes. Without `attribution` (an older
+ * server) nothing renders; an unavailable read is one neutral line.
+ */
+export function MoveAttribution({ attribution, trigger, showDeltas, soFarText }) {
+  if (!attribution) return null;
+  if (attribution.available === false) {
+    return <Typography variant="s3" color="text.secondary" data-section="attribution" data-line="attribution-unavailable">{ATTRIBUTION_UNAVAILABLE}</Typography>;
+  }
+  // The server lists changed skills first; keep that order whatever arrives.
+  const coLoaded = [...(attribution.coLoaded || [])].sort((a, b) => Number(Boolean(b.changed)) - Number(Boolean(a.changed)));
+  const unrecognized = attribution.unrecognized || {};
+  const only = attribution.onlyThisSkill;
+  // The table pools every single-skill trace of the same agents, so it shows
+  // whenever either side has one, not only when an agent has both sides.
+  const onlyHasTraces = (only?.metrics || []).some((row) => row.beforeTraces > 0 || row.afterTraces > 0);
+  return (
+    <Stack spacing={1} data-section="attribution">
+      <Stack spacing={0.5}>
+        <Typography variant="s1" sx={{ fontWeight: 500 }}>{ATTRIBUTION_TITLE}</Typography>
+        <Typography variant="s3" color="text.secondary" data-line="attribution-counts">{attributionCounts({ before: attribution.before, after: attribution.after })}</Typography>
+        {(unrecognized.before > 0 || unrecognized.after > 0) && (
+          <Typography variant="s3" color="text.secondary" data-line="attribution-unrecognized">{attributionUnrecognized(unrecognized)}</Typography>
+        )}
+      </Stack>
+      {coLoaded.length > 0 && (
+        <Stack component="ul" aria-label={CO_LOADED} spacing={0.5} sx={{ m: 0, pl: 0, listStyle: 'none' }}>
+          {coLoaded.map((row) => {
+            const href = runtimeTabUrl({ id: row.skillId });
+            return (
+              <Stack component="li" key={row.skillId} direction={{ xs: 'column', sm: 'row' }} spacing={{ xs: 0.25, sm: 1.5 }} alignItems={{ sm: 'center' }} data-changed={row.changed ? 'true' : 'false'}>
+                <Box sx={{ minWidth: 0, flex: '0 1 40%' }}>
+                  <Typography variant="s1">
+                    {href ? <Link component={RouterLink} to={href} underline="hover">{row.name}</Link> : row.name}
+                  </Typography>
+                </Box>
+                <Typography variant="s3" color="text.secondary">{coLoadedLine(row)}</Typography>
+                {row.changed && <StatusBadge status="changed" role="neutral" variant="badge" size="sm" label={CO_LOADED_CHANGED} />}
+              </Stack>
+            );
+          })}
+        </Stack>
+      )}
+      {only && (
+        <Stack spacing={0.5} data-section="only-this-skill">
+          <Typography variant="s1" sx={{ fontWeight: 500 }}>{ONLY_THIS_SKILL}</Typography>
+          {onlyHasTraces && <Typography variant="s3" color="text.secondary">{ONLY_THIS_SKILL_LEAD}</Typography>}
+          <Typography variant="s3" color="text.secondary" data-line="only-this-skill-agents">{only.agents > 0 ? onlyThisSkillAgents(only.agents) : ONLY_THIS_SKILL_EMPTY}</Typography>
+          {onlyHasTraces && <MetricRows label={ONLY_THIS_SKILL} metrics={only.metrics} trigger={trigger} links={only.links} showDeltas={showDeltas} soFarText={soFarText} />}
+        </Stack>
+      )}
+    </Stack>
+  );
+}
+MoveAttribution.propTypes = { attribution: PropTypes.object, trigger: PropTypes.object, showDeltas: PropTypes.bool, soFarText: PropTypes.string };
+
+/**
  * The card body, shared by the skill move card and the context release card
  * (`ContextReleaseCard`). `title` overrides the skill wording.
  */
 export function MoveCardBody({ data, subjectKind = 'skill', subjectId, title, onRollback, windowHours, children, now = Date.now() }) {
-  const timing = moveTiming(data, now);
+  const { timing, isCollecting, showDeltas, soFarText } = moveDeltaState(data, now);
   const hours = windowHours ?? Math.round(timing.hoursTotal);
-  const isCollecting = Boolean(data.collecting) && !data.complete && data.soFar !== true;
-  const soFarText = !data.complete && data.soFar ? soFar(timing) : null;
-  const showDeltas = !isCollecting;
   const worse = data.verdict === 'worse' || data.verdict === 'worse_so_far' || data.primaryAction === 'review_failed';
   // A live read capped at its first projects proves a regression among them,
   // but not its absence elsewhere: any other verdict names that scope.
@@ -323,6 +396,8 @@ export default function ProductionMoveCard({ skillId, eventId, window: moveWindo
     enabled: Boolean(query.data && versions.length),
   });
   const errorKind = query.isError ? runtimeErrorKind(query.error) : null;
+  // The attribution table follows the same change rule as the body's tables.
+  const deltas = query.data ? moveDeltaState(query.data) : null;
   return (
     <Section variant="panel" aria-label="Production move" data-card="move">
       {query.isPending && query.fetchStatus !== 'idle' ? (
@@ -331,7 +406,7 @@ export default function ProductionMoveCard({ skillId, eventId, window: moveWindo
         <RuntimeQueryState query={query} errorKind={errorKind} errorTitle={MOVE_CARD_ERROR} deniedText={CANT_OPEN_PROJECT} loadingLabel="Loading this move" compact />
       ) : query.data ? (
         <MoveCardBody data={query.data} subjectId={skillId} onRollback={inlineRollback ? () => setRollbackMove(query.data) : onRollback}>
-
+          <MoveAttribution attribution={query.data.attribution} trigger={query.data.trigger} showDeltas={deltas.showDeltas} soFarText={deltas.soFarText} />
           {series.data && <MoveSeries series={series.data} movedAt={query.data.movedAt} metric={query.data.trigger?.metric || 'failed_requests'} />}
         </MoveCardBody>
       ) : null}

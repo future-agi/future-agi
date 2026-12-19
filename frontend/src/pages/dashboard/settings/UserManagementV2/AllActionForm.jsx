@@ -102,13 +102,15 @@ const editRoleSchema = zodResolver(
   }),
 );
 
-// The workspace role a Member or Viewer is given by default: no higher than
-// their organization role (Viewer -> Workspace Viewer, Member -> Workspace
-// Member). A higher workspace role stays possible as a deliberate choice.
-const defaultWorkspaceLevel = (orgLevel) =>
-  orgLevel === LEVELS.VIEWER
-    ? LEVELS.WORKSPACE_VIEWER
-    : LEVELS.WORKSPACE_MEMBER;
+// The workspace role a Member, Operator or Viewer is given by default: no
+// higher than their organization role (Viewer -> Workspace Viewer,
+// Operator -> Workspace Operator, Member -> Workspace Member). A higher
+// workspace role stays possible as a deliberate choice.
+const defaultWorkspaceLevel = (orgLevel) => {
+  if (orgLevel === LEVELS.VIEWER) return LEVELS.WORKSPACE_VIEWER;
+  if (orgLevel === LEVELS.OPERATOR) return LEVELS.WORKSPACE_OPERATOR;
+  return LEVELS.WORKSPACE_MEMBER;
+};
 
 const AllActionForm = ({
   openActionForm,
@@ -139,9 +141,9 @@ const AllActionForm = ({
 
   // Filter org role options based on actor's level
   const filteredOrgRoleOptions = useMemo(() => {
-    if (isOwner) return orgRoleOptions; // Owner sees all 4
+    if (isOwner) return orgRoleOptions; // Owner sees all built-in org roles
     if (isAdmin) {
-      // Admin sees Admin + Member + Viewer (equal or below own level)
+      // Admin sees Admin + Member + Operator + Viewer (equal or below own level)
       return orgRoleOptions.filter((opt) => opt.value <= LEVELS.ADMIN);
     }
     // WS Admin: org role is auto-set to Viewer, no dropdown needed
@@ -563,10 +565,7 @@ const AllActionForm = ({
 
   const handleInvite = (formData) => {
     const orgLevel = formData.orgLevel ?? LEVELS.VIEWER;
-    const defaultWsLevel =
-      orgLevel === LEVELS.VIEWER
-        ? LEVELS.WORKSPACE_VIEWER
-        : LEVELS.WORKSPACE_MEMBER;
+    const defaultWsLevel = defaultWorkspaceLevel(orgLevel);
     const wsLevel = formData.wsLevel ?? defaultWsLevel;
     const workspaceIds = formData.workspaceIds || [];
 

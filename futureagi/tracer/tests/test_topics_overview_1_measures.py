@@ -17,6 +17,7 @@ from django.utils import timezone
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.topics import TopicConfig, TopicSessionFact
 from tracer.services.topics import measures, store
+from tracer.utils.skill_files_read import RESERVED_KEY_MESSAGE
 
 pytestmark = pytest.mark.django_db
 
@@ -220,6 +221,18 @@ def test_attribute_rate_and_mean(observe_project):
 def test_parse_id_rejects_junk_and_sql_looking_keys(junk):
     with pytest.raises(ValueError):
         measures.parse_id(junk)
+
+
+@pytest.mark.parametrize(
+    "key",
+    ["fi", "fi.skill", "fi.skill.files_read.dropped_count", "x.fi.skill.files_read"],
+)
+def test_parse_id_refuses_a_skill_file_read_key(observe_project, key):
+    with pytest.raises(ValueError, match=RESERVED_KEY_MESSAGE):
+        measures.parse_id(f"attr:{key}")
+    # The SQL read refuses it the same way.
+    with pytest.raises(ValueError, match=RESERVED_KEY_MESSAGE):
+        measures.value(f"attr:{key}", all_facts(observe_project))
 
 
 def test_parse_id_accepts_known_shapes():

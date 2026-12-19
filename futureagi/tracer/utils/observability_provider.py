@@ -107,6 +107,15 @@ def fetch_observability_logs(
     ``provider_id`` when one is given. Any bound given makes this a manual,
     single-provider run that requires ``provider_id`` and ignores ``enabled``.
     """
+    from tracer.services.collector_ingest import collector_grants_enabled
+
+    if not collector_grants_enabled():
+        logger.info(
+            "provider_observability_poll_disabled",
+            provider_id=str(provider_id) if provider_id is not None else None,
+        )
+        return
+
     scheduled = start_time is None and end_time is None
 
     start_dt = None
@@ -230,6 +239,14 @@ def fetch_logs_for_provider(
     end_time: datetime | None,
     deadline: datetime | None = None,
 ) -> StoreOutcome | None:
+    from tracer.services.collector_ingest import collector_grants_enabled
+
+    if not collector_grants_enabled():
+        logger.info(
+            "provider_observability_poll_disabled",
+            provider_id=str(provider_id),
+        )
+        return None
     try:
         provider = ObservabilityProvider.objects.get(id=provider_id)
     except ObservabilityProvider.DoesNotExist:
@@ -1306,6 +1323,17 @@ def _export_provider_call_to_collector(
     return or exception). Never raises.
     """
     try:
+        from tracer.services.collector_ingest import (
+            collector_grants_enabled,
+            emit_spans_to_collector,
+        )
+
+        if not collector_grants_enabled():
+            logger.info(
+                "provider_collector_export_disabled",
+                provider=provider,
+            )
+            return 0
         project = span.project
         organization_id = str(getattr(project, "organization_id", "") or "")
         if not organization_id:
@@ -1369,7 +1397,6 @@ def _export_provider_call_to_collector(
             "cancelled",
         ):
             span_dict["status_code"] = "ERROR"
-        from tracer.services.collector_ingest import emit_spans_to_collector
 
         resource_attributes = (
             {RESOURCE_MARK_KEY: SIMULATION_ORIGIN_VALUE}

@@ -96,7 +96,7 @@ def test_terminal_failure_logs_error_with_structured_fields_and_returns_outcome(
     assert kwargs["attempt"] == DESIGN_READING_ATTEMPTS
     assert kwargs["max_attempts"] == DESIGN_READING_ATTEMPTS
     assert kwargs["status_code"] == 401
-    assert kwargs["gateway_failure_kind"] == "provider_refused"
+    assert kwargs["gateway_failure_kind"] == "gateway_denied"
     assert kwargs["error_type"] == "AuthenticationError"
     assert kwargs["reason"] == "gateway_refused"
     assert isinstance(kwargs["duration_ms"], int)

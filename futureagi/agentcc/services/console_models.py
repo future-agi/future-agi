@@ -152,7 +152,7 @@ def _known_provider_names():
     try:
         from agentcc.services.provider_validation import KNOWN_PROVIDER_NAMES as names
 
-        return names
+        return names | KNOWN_PROVIDER_NAMES
     except ImportError:
         return KNOWN_PROVIDER_NAMES
 

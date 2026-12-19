@@ -1862,6 +1862,12 @@ export const endpoints = {
           { dataset_id: datasetId, version_id: versionId },
         ),
     },
+    experimentRuns: {
+      traces: (runId) =>
+        apiPath("/model-hub/experiment-runs/{run_id}/traces/", {
+          run_id: runId,
+        }),
+    },
     // Served runner routes only (src/api/develop/r4.js).
     r4: {
       connectMachines: apiPath("/model-hub/r4/connect/machines/"),
@@ -2899,13 +2905,9 @@ export const endpoints = {
     testPlayground: (id) =>
       apiPath("/agentcc/gateways/{id}/test-playground/", { id: id }),
     testPlaygroundStream: (id) =>
-      uncontractedApiPath("/agentcc/gateways/{id}/test-playground-stream/", {
-        id,
-      }),
-    managedModels: uncontractedApiPath("/agentcc/managed-models/"),
-    managedModelsCatalog: uncontractedApiPath(
-      "/agentcc/managed-models/catalog/",
-    ),
+      apiPath("/agentcc/gateways/{id}/test-playground-stream/", { id: id }),
+    managedModels: apiPath("/agentcc/managed-models/"),
+    managedModelsCatalog: apiPath("/agentcc/managed-models/catalog/"),
     toggleGuardrail: (id) =>
       apiPath("/agentcc/gateways/{id}/toggle-guardrail/", { id: id }),
     updateGuardrail: (id) =>
@@ -2997,11 +2999,11 @@ export const endpoints = {
         app_id: appId,
       }),
     connectorConnection: (appId) =>
-      uncontractedApiPath("/agentcc/connectors/apps/{app_id}/connection/", {
+      apiPath("/agentcc/connectors/apps/{app_id}/connection/", {
         app_id: appId,
       }),
     connectorAppConnection: (appId) =>
-      uncontractedApiPath("/agentcc/connectors/apps/{app_id}/connection/", {
+      apiPath("/agentcc/connectors/apps/{app_id}/connection/", {
         app_id: appId,
       }),
     mcpAnalytics: (gatewayId) =>
