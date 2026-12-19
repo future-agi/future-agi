@@ -355,15 +355,42 @@ def test_xl_column_mismatch_excludes_other_org_and_names_same_org():
         ),
     )
 
-    fake_column = _build_scoped_column_manager(
+    recorded_column_q_args: list[tuple[Q, ...]] = []
+    base_column = _build_scoped_column_manager(
         {other_col_id: other_col, own_col_id: own_col}
     )
+    orig_select_related = base_column.objects.select_related
+
+    def _recording_select_related(*sr_args, **sr_kwargs):
+        qs = orig_select_related(*sr_args, **sr_kwargs)
+        orig_filter = qs.filter
+
+        def _recording_filter(*f_args, **f_kwargs):
+            recorded_column_q_args.append(tuple(a for a in f_args if isinstance(a, Q)))
+            return orig_filter(*f_args, **f_kwargs)
+
+        qs.filter = _recording_filter
+        return qs
+
+    fake_column = SimpleNamespace(
+        objects=SimpleNamespace(select_related=_recording_select_related),
+        DoesNotExist=base_column.DoesNotExist,
+    )
+    other_scenario = SimpleNamespace(
+        dataset_id=other_ds_id, name="Secret Other Scenario"
+    )
     own_scenario = SimpleNamespace(dataset_id=own_ds_id, name="Own Scenario")
+    scenarios_by_dataset = {
+        other_ds_id: other_scenario,
+        own_ds_id: own_scenario,
+    }
 
     def _scenarios_filter(*_args, **kwargs):
         if "dataset_id__in" in kwargs:
             return [
-                own_scenario for dsid in kwargs["dataset_id__in"] if dsid == own_ds_id
+                scenarios_by_dataset[dsid]
+                for dsid in kwargs["dataset_id__in"]
+                if dsid in scenarios_by_dataset
             ]
         return SimpleNamespace(
             select_related=lambda *_a, **_kw: SimpleNamespace(
@@ -426,14 +453,17 @@ def test_xl_column_mismatch_excludes_other_org_and_names_same_org():
             status=None,
             save=MagicMock(),
         )
-        try:
+        with pytest.raises(xl.EvalConfigError):
             xl._run_single_evaluation(eval_other, call_exec, transcript_data)
-        except Exception:
-            pass
         reason_other = call_exec.eval_outputs[str(eval_other.id)]["reason"]
         assert "secret_other_org_col" not in reason_other
         assert "secret_other_org_dataset" not in reason_other
+        assert "Secret Other Scenario" not in reason_other
         assert other_col_id in reason_other
+        assert recorded_column_q_args and recorded_column_q_args[-1]
+        assert not all(
+            _eval_q(q, _column_row(other_col)) for q in recorded_column_q_args[-1]
+        )
 
         eval_own = SimpleNamespace(
             id=uuid.uuid4(),
@@ -444,10 +474,8 @@ def test_xl_column_mismatch_excludes_other_org_and_names_same_org():
             status=None,
             save=MagicMock(),
         )
-        try:
+        with pytest.raises(xl.EvalConfigError):
             xl._run_single_evaluation(eval_own, call_exec, transcript_data)
-        except Exception:
-            pass
         reason_own = call_exec.eval_outputs[str(eval_own.id)]["reason"]
         assert "own_org_col" in reason_own
         assert "Own Scenario" in reason_own
