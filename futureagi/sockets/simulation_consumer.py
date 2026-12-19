@@ -208,11 +208,11 @@ class SimulationUpdateConsumer(AsyncJsonWebsocketConsumer):
             await self._stop_subscriber()
 
     def _socket_closed(self) -> bool:
-        return bool(
-            self._rejected
-            or self._guard.revoked
-            or self._guard.closed
-            or self._membership.closed
+        return (
+            self._rejected is True
+            or getattr(self._guard, "revoked", False) is True
+            or getattr(self._guard, "closed", False) is True
+            or getattr(self._membership, "closed", False) is True
         )
 
     async def receive_json(self, content: Any, **kwargs: Any) -> None:
