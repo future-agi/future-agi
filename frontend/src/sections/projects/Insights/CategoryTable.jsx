@@ -692,6 +692,7 @@ export default function CategoryTable({
   const allOpen =
     expandable.length > 0 && expandable.every((id) => expanded.has(id));
   const plural = (UNITS[unit] || UNITS.traces).plural;
+  const hint = `Click a category to explore its ${plural}`;
 
   // Open the picked category (or the parent of a subcategory), then flash it.
   useEffect(() => {
@@ -906,9 +907,30 @@ export default function CategoryTable({
         >
           Categories
         </Typography>
-        <Typography variant="caption" color="text.secondary" sx={{ flex: 1 }}>
-          Click a category to explore its {plural}
-        </Typography>
+        {inHub ? (
+          // The hub keeps its hints in an ⓘ beside the title, not a caption.
+          <Box sx={{ flex: 1, display: "flex" }}>
+            <Tooltip title={hint} arrow>
+              <Iconify
+                icon="solar:info-circle-linear"
+                width={14}
+                role="img"
+                tabIndex={0}
+                aria-label={hint}
+                data-testid="categories-hint"
+                sx={{ color: "text.tertiary" }}
+              />
+            </Tooltip>
+          </Box>
+        ) : (
+          <Typography
+            variant="caption"
+            color="text.secondary"
+            sx={{ flex: 1 }}
+          >
+            {hint}
+          </Typography>
+        )}
         {expandable.length > 0 && (
           <Button
             size="small"
