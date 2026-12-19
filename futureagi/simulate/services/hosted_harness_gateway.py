@@ -6726,6 +6726,28 @@ def _known_simulator_egress_inputs() -> dict[str, str]:
     return values
 
 
+def _bundle_configuration_names(manifest: Mapping[str, Any]) -> list[str]:
+    """Return non-empty configuration names declared on a verified bundle manifest."""
+    explicit = manifest.get("configuration_names")
+    if isinstance(explicit, list):
+        names = [str(item).strip() for item in explicit if str(item or "").strip()]
+        if names:
+            return names
+    capabilities = manifest.get("capabilities")
+    if not isinstance(capabilities, Mapping):
+        return []
+    derived: list[str] = []
+    seen: set[str] = set()
+    for capability in capabilities.values():
+        if not isinstance(capability, Mapping):
+            continue
+        name = str(capability.get("configuration_name") or "").strip()
+        if name and name not in seen:
+            seen.add(name)
+            derived.append(name)
+    return derived
+
+
 def _persist_bundle_stage_outputs(
     job: HostedHarnessJob,
     manifest: dict,
@@ -15964,6 +15986,16 @@ def scenarios_to_build(job: HostedHarnessJob, build_yield: Any = None) -> int:
     return min(asked, cases) if asked and cases > 0 else asked
 
 
+def _is_empty_environment_draft(environment: Mapping[str, Any] | None) -> bool:
+    """Return True when an environment snapshot has no populated runtime components yet."""
+    if not isinstance(environment, Mapping):
+        return True
+    return all(
+        environment.get(field) in (None, "", [], {})
+        for field in ("services", "readiness", "capabilities", "configuration_names")
+    )
+
+
 def authoring_stage_outputs(
     contract: Any,
     environment: Any,
@@ -16005,10 +16037,31 @@ def authoring_stage_outputs(
             }
         )
     if isinstance(environment, dict) or isinstance(bundle, dict):
+        was_empty_draft = _is_empty_environment_draft(environment)
         environment_data = dict(environment or {})
         if isinstance(bundle, dict):
             for key, value in bundle.items():
-                environment_data.setdefault(key, value)
+                current = environment_data.get(key)
+                if key not in environment_data or (
+                    current in (None, "", [], {}) and value not in (None, "", [], {})
+                ):
+                    environment_data[key] = value
+            if bundle.get("runtime") and (
+                not environment_data.get("runtime") or was_empty_draft
+            ):
+                environment_data["runtime"] = bundle["runtime"]
+            if not environment_data.get("services"):
+                bundle_services = [
+                    process.get("name")
+                    for process in (bundle.get("processes") or [])
+                    if isinstance(process, dict) and process.get("name")
+                ]
+                if bundle_services:
+                    environment_data["services"] = bundle_services
+            if not environment_data.get("configuration_names"):
+                bundle_config_names = _bundle_configuration_names(bundle)
+                if bundle_config_names:
+                    environment_data["configuration_names"] = bundle_config_names
             environment_data["bundle_manifest"] = bundle
         services = environment_data.get("services") or []
         processes = (bundle or {}).get("processes") if isinstance(bundle, dict) else []
