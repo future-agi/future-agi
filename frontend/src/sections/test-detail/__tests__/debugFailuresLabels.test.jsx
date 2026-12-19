@@ -55,7 +55,7 @@ describe("Run Simulation's Debug failures panel", () => {
     expect(screen.queryByText(OLD_NAMES)).toBeNull();
   });
 
-  it("shows a loading spinner on Debug failures while the final count is checking", () => {
+  it("disables Debug failures with aria-busy while checking", () => {
     mockBlocked.current = { disabled: true, reason: "", checking: true };
     try {
       render(
@@ -68,7 +68,8 @@ describe("Run Simulation's Debug failures panel", () => {
       );
       const btn = screen.getByRole("button", { name: "Debug failures" });
       expect(btn).toBeDisabled();
-      expect(btn.querySelector('[role="progressbar"]')).not.toBeNull();
+      expect(btn).toHaveAttribute("aria-busy", "true");
+      expect(btn.querySelector('[role="progressbar"]')).toBeNull();
     } finally {
       mockBlocked.current = { disabled: false, reason: "", checking: false };
     }

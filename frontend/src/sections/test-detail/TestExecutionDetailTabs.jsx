@@ -1,7 +1,6 @@
 import React from "react";
 import PropTypes from "prop-types";
-import { LoadingButton } from "@mui/lab";
-import { Box, Tab, Tabs } from "@mui/material";
+import { Box, Button, Tab, Tabs } from "@mui/material";
 import TabSvgIcon from "src/components/tabs/tab-svg-icon";
 import SvgColor from "src/components/svg-color";
 import { useTestDetailStoreShallow } from "./states";
@@ -77,12 +76,11 @@ const TestExecutionDetailTabsComponent = ({
         type="black"
       >
         <Box>
-          <LoadingButton
+          <Button
             variant="contained"
             color="primary"
             size="small"
-            loading={checking}
-            loadingPosition="start"
+            aria-busy={checking || undefined}
             startIcon={<SvgColor src="/assets/icons/navbar/ic_optimize.svg" />}
             onClick={() => {
               setFixMyAgentDrawerOpen(true);
@@ -93,7 +91,7 @@ const TestExecutionDetailTabsComponent = ({
             disabled={disabled}
           >
             Debug failures
-          </LoadingButton>
+          </Button>
         </Box>
       </CustomTooltip>
     </Box>
