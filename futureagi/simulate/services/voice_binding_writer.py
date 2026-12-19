@@ -11,6 +11,7 @@ from django.conf import settings
 from django.db import transaction
 from django.db.models import OuterRef, Subquery
 from django.db.models.functions import Coalesce
+from django.utils import timezone
 
 from simulate.models import AgentDefinition, AgentVersion
 from simulate.models.agent_definition import ProviderCredentials
@@ -174,6 +175,13 @@ class WritePlan:
             version = self.successor
             version.description = version.agent_definition.description or ""
             version.save(force_insert=True)
+            # A destination edit that forks a version is use of the agent, and
+            # it may not have saved the agent row itself (a LiveKit destination
+            # or a credential-only edit): the Agents list orders by this. A
+            # queryset update, so no stale copy of the row is written back.
+            AgentDefinition.no_workspace_objects.using("default").filter(
+                pk=version.agent_definition_id
+            ).update(updated_at=timezone.now())
         if (
             not self.row_values
             and not self.identity_fields
