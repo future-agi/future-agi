@@ -86,10 +86,9 @@ def _load_evidence_import():
                     DRAFTED="drafted",
                     BLOCKED="blocked",
                     ADDED="added",
-                    DISMISSED="dismissed",
+                    DISCARDED="discarded",
                     DUPLICATE="duplicate",
                     MERGED="merged",
-                    READY="ready",
                     UNAVAILABLE="unavailable",
                 )
             ),
@@ -171,7 +170,7 @@ def _make_failing_import_and_source(ei, expected_text: str):
     case = SimpleNamespace(
         id=case_id,
         source_id=source_id,
-        status=ei.EvidenceImportCase.Status.READY,
+        status=ei.EvidenceImportCase.Status.DRAFTED,
         position=0,
         title="Refund verification failure",
         scenario_id=None,
@@ -188,6 +187,9 @@ def _make_failing_import_and_source(ei, expected_text: str):
         cases=SimpleNamespace(all=lambda: [case]),
     )
     source = ei.SourceEvidence(
+        trace_ids=(),
+        started_at=None,
+        ended_at=None,
         source_id=source_id,
         turns=(
             SimpleNamespace(
