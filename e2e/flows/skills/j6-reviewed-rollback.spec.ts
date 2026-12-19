@@ -153,7 +153,9 @@ test('SKILLS-E2E-062: review a lower-number rollback with a retained retired chi
     const consumers = await api(reviewer, 'GET', `${root}consumers/`);
     expect(consumers.results.find((row: any) => row.binding.id === binding.id).states).toEqual(['unknown']);
     await page.reload();
-    await expect(page.getByText('Release receipt', { exact: true })).toBeVisible();
+    // The first assertion after a reload waits for the first paint. setDefaultTimeout covers actions only,
+    // so it carries the page's 60 s budget itself instead of the config's 10 s expect default.
+    await expect(page.getByText('Release receipt', { exact: true })).toBeVisible({ timeout: 60_000 });
     await page.screenshot({ path: testInfo.outputPath('j6-lower-release-receipt.png') });
     await testInfo.attach('j6-rollback-observations', { body: JSON.stringify({ evidence_class: 'synthetic fixture', native_qualified: false, complete_job_qualified: false, versions, retained, closure, quarantine: { status: refused.response.status(), body: refused.body }, aba: { status: stale.response.status(), body: stale.body, events_before: before }, receipt, event, consumers }), contentType: 'application/json' });
   } finally {
