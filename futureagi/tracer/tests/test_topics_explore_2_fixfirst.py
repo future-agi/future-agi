@@ -487,3 +487,62 @@ def test_bridge_without_a_run_cannot_draw(monkeypatch):
     )
     assert out["state"] == "cannot_draw"
     assert out["note"] == "No finished report to rank"
+
+
+@pytest.mark.django_db
+def test_hidden_topics_unresolved_sessions_are_read_for_the_others_row(
+    monkeypatch, observe_project
+):
+    # The live read, not faked: a hidden topic's unresolved (and abandoned)
+    # sessions are its Others row; resolved ones are not.
+    from tracer.models.topics import TopicAssignment, TopicSessionFact
+    from tracer.tests._topics import topic
+
+    project = observe_project
+    old = topic(project, "Old topic", status="hidden")
+    at = WEEK[0] + (WEEK[1] - WEEK[0]) / 2
+    for outcome in ("unresolved", "abandoned", "resolved"):
+        fact = TopicSessionFact.objects.create(
+            project=project,
+            unit="sessions",
+            unit_id=str(uuid.uuid4()),
+            started_at=at,
+            last_seen_at=at,
+            read_at=at,
+            outcome=outcome,
+        )
+        TopicAssignment.objects.create(
+            project=project,
+            lens="want",
+            fact=fact,
+            unit_id=fact.unit_id,
+            started_at=at,
+            topic=old,
+            assigned_by="centroid",
+            taxonomy_version=1,
+        )
+    monkeypatch.setattr(
+        fixfirst, "analytics", SimpleNamespace(topic_rows=lambda *a, **k: [])
+    )
+    config = SimpleNamespace(status="live", unit="sessions", lenses=[])
+
+    data = fixfirst.gather_live(project, config, "want", WEEK, "prev7", None)
+
+    assert data["hidden_lost"] == 2
+    assert data["hidden_count"] == 1
+    assert data["sessions"] == 3
+    monkeypatch.setattr(fixfirst, "load_config", lambda project: config)
+    out = fixfirst.compute(
+        project,
+        lens="want",
+        window=WEEK,
+        compare="prev7",
+        measure_id="resolution_rate",
+        unit_ids=None,
+        topic_id=None,
+        params={},
+        source="live",
+    )
+    assert out["items"] == []
+    assert out["extra"]["hidden_lost"] == 2
+    assert out["answer"]["text"] == "Others (1) · 2 sessions unresolved"

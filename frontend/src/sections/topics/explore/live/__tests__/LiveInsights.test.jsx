@@ -627,31 +627,30 @@ describe("Who is hit hardest", () => {
   });
 
   it("says a cell opens its group's sessions when it does", () => {
-    const pairsGrid = (key, v, label) =>
-      envelope("hurt", {
-        items: hurt.items,
-        extra: {
-          grid: {
-            mode: "gap",
-            attributes: [{ key, kind: "enum", type: "attribute" }],
-            columns: [{ key, v, label, key_label: "Prompt version" }],
-            rows: [
-              {
-                topic_id: "refund",
-                name: "Refund status",
-                all: 0.61,
-                quiet: false,
-                cells: [
-                  { value: 0.51, rest: 0.92, sessions: 9360, worse: true },
-                ],
-              },
-            ],
-            quiet_count: 0,
-          },
-        },
-      });
+    const key = "prompt_version";
     reads.views.hurt = hurt;
-    reads.grid = pairsGrid("prompt_version", "v2.4", "v2.4");
+    reads.grid = envelope("hurt", {
+      items: hurt.items,
+      extra: {
+        grid: {
+          mode: "gap",
+          attributes: [{ key, kind: "enum", type: "attribute" }],
+          columns: [
+            { key, v: "v2.4", label: "v2.4", key_label: "Prompt version" },
+          ],
+          rows: [
+            {
+              topic_id: "refund",
+              name: "Refund status",
+              all: 0.61,
+              quiet: false,
+              cells: [{ value: 0.51, rest: 0.92, sessions: 9360, worse: true }],
+            },
+          ],
+          quiet_count: 0,
+        },
+      },
+    });
     const sessionsOf = vi.fn((t) => `/sessions?topic=want:${t.topic_id}`);
     setup("hurt", { sessionsOf });
     fireEvent.click(screen.getByRole("button", { name: "Show all pairs" }));
@@ -683,9 +682,7 @@ describe("Who is hit hardest", () => {
               name: "Refund status",
               all: 0.61,
               quiet: false,
-              cells: [
-                { value: 0.51, rest: 0.92, sessions: 9360, worse: true },
-              ],
+              cells: [{ value: 0.51, rest: 0.92, sessions: 9360, worse: true }],
             },
           ],
           quiet_count: 0,
@@ -1602,6 +1599,24 @@ describe("Evals vs users, drawn", () => {
     expect(screen.getAllByTestId("eval-day-dot")).toHaveLength(4);
     expect(screen.queryByText("No daily readings in this window.")).toBeNull();
   });
+});
+
+describe("A filter that keeps no session", () => {
+  it.each(["fixfirst", "evals", "silent", "spend"])(
+    "%s says so instead of failing to draw",
+    (view) => {
+      reads.views[view] = envelope(view, {
+        note: "No sessions match these filters",
+        items: [],
+      });
+      setup(view);
+      expect(screen.getByText("No sessions match these filters")).toBeVisible();
+      expect(screen.queryByText(/could not be drawn/)).toBeNull();
+      expect(
+        screen.queryByText("No qualifying groups in this period."),
+      ).toBeNull();
+    },
+  );
 });
 
 describe("The card's frame", () => {
