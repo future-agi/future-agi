@@ -7,6 +7,7 @@ import {
 } from "src/config/runtime_limits";
 import { errorStatus } from "src/sections/projects/requestErrors";
 import { paths } from "src/routes/paths";
+import { laneDetail } from "./markedDetail";
 const WHY_SEED_SOURCE = "Change explanation";
 
 // The saved change explanation the explainer page shows, and the pure
@@ -2845,6 +2846,8 @@ export function causeRows(
         modelTable: single ? modelTableOf(result, eventId, explained) : null,
         notes: single ? releaseNotes(event) : [],
         tools: single ? releaseTools(event) : { added: [], removed: [] },
+        // A gateway's rule or a knowledge-base document, as marked.
+        detail: single ? laneDetail(event) : null,
         dose: single ? doseModel(result, eventId, model, request) : null,
         // A new kind of request that caused it: which requests came in.
         shares: single ? mixShares(result, eventId) : [],

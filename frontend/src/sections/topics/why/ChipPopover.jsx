@@ -17,8 +17,10 @@ import {
 import Iconify from "src/components/iconify";
 import { paths } from "src/routes/paths";
 import InteractionGrid from "./InteractionGrid";
+import LaneDetail from "./LaneDetail";
 import { ReleaseNotes, ReleaseTools } from "./ReleaseDetail";
 import ToolSpeedProof from "./ToolSpeedProof";
+import { laneDetail } from "./markedDetail";
 import { connectPage, openInPage } from "./whyEntry";
 import {
   LANE_ICON,
@@ -818,6 +820,8 @@ export default function ChipPopover({
           {/* A release: what its marker says it shipped. */}
           <ReleaseNotes notes={releaseNotes(event)} />
           <ReleaseTools tools={releaseTools(event)} />
+          {/* A gateway's rule or a knowledge-base document, as marked. */}
+          <LaneDetail detail={laneDetail(event)} noun={noun} />
           <Typography variant="s3" sx={{ color: "text.tertiary" }}>
             {unconnected
               ? "No data source is connected for this yet."

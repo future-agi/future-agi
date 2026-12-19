@@ -9,7 +9,7 @@ from tracer.models.why import RELEASE, SENT_KINDS, ChangeMarker
 from tracer.services.clickhouse.read_budget import (
     is_clickhouse_api_read_unavailable_error,
 )
-from tracer.services.why import explain, gate, lanes
+from tracer.services.why import explain, gate, lanes, marked_detail
 from tracer.services.why.collectors import agent, model, prompt, tool, traffic
 from tracer.services.why.collectors import eval as eval_lane
 
@@ -107,10 +107,11 @@ def marked_changes(project, start, end, kinds=None):
             deleted=False,
         )
         .order_by("-at", "id")
-        .values("id", "kind", "at", "name")[: lanes.MAX_NEW_KEYS]
+        .values("id", "kind", "at", "name", "metadata")[: lanes.MAX_NEW_KEYS]
     )
-    return [
-        lanes.event(
+    found = []
+    for marker in markers:
+        event = lanes.event(
             "agent" if marker["kind"] == "other" else marker["kind"],
             f"marked-{marker['id']}",
             marker["at"],
@@ -119,8 +120,10 @@ def marked_changes(project, start, end, kinds=None):
             ref="",
             ramp=None,
         )
-        for marker in markers
-    ]
+        # A gateway rule or a knowledge-base document, as its marker says.
+        event["diff"] = marked_detail.detail(marker["kind"], marker["metadata"])
+        found.append(event)
+    return found
 
 
 def _words(text) -> str:

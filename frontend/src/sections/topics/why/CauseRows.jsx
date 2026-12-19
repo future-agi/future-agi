@@ -12,6 +12,7 @@ import Iconify from "src/components/iconify";
 import AlsoMoved from "./AlsoMoved";
 import { PairedBars } from "./ChipPopover";
 import DoseChart from "./DoseChart";
+import LaneDetail from "./LaneDetail";
 import ModelTable from "./ModelTable";
 import PromptDiff from "./PromptDiff";
 import { ReleaseNotes, ReleaseTools } from "./ReleaseDetail";
@@ -81,6 +82,7 @@ function CauseRow({
   const toolCount = (tools?.added?.length ?? 0) + (tools?.removed?.length ?? 0);
   const dose = row.dose ?? null;
   const shares = row.shares ?? [];
+  const detail = row.detail ?? null;
   const expandable =
     diff.length > 0 ||
     alsoMoved.length > 0 ||
@@ -88,6 +90,7 @@ function CauseRow({
     notes.length > 0 ||
     toolCount > 0 ||
     shares.length > 0 ||
+    Boolean(detail) ||
     !!dose;
   const { ref, flash } = useLeadFocus(
     focus,
@@ -243,6 +246,7 @@ function CauseRow({
               kind={row.diffKind === "eval" ? "eval" : "prompt"}
             />
           )}
+          <LaneDetail detail={detail} noun={noun} />
           <RequestShares rows={shares} />
           {dose && (
             <DoseChart
@@ -321,6 +325,8 @@ CauseRows.propTypes = {
       notes: PropTypes.array,
       tools: PropTypes.object,
       dose: PropTypes.object,
+      // A gateway's rule or a knowledge-base document (laneDetail).
+      detail: PropTypes.object,
       // A new kind of request's cause: each topic's share before and after.
       shares: PropTypes.array,
     }),
