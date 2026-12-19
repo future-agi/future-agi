@@ -1281,6 +1281,8 @@ class Every:
         connections; they read and write ClickHouse only."""
         import multiprocessing
 
+        from tracer.management.commands import _insights_demo_workers as workers
+
         job = {
             "project": self.project,
             "spec": self.spec.key,
@@ -1295,9 +1297,9 @@ class Every:
             for start in range(0, len(self.entries), WORKER_UNITS)
         ]
         context = multiprocessing.get_context("spawn")
-        with context.Pool(self.budget.workers, initializer=_worker_ready) as pool:
+        with context.Pool(self.budget.workers, initializer=workers.ready) as pool:
             jobs = [(job, chunk) for chunk in chunks]
-            for done in pool.imap_unordered(_write_units, jobs):
+            for done in pool.imap_unordered(workers.write_units, jobs):
                 self._took(done)
                 for user in done["end_users"]:
                     kept = self.plan.end_users.get(user.user_id)
@@ -1383,13 +1385,6 @@ def _write_plan(client, plan: Plan, budget: Budget, version: int, types) -> dict
         )
     plan.spans, plan.traces, plan.sessions = [], [], []
     return done
-
-
-def _worker_ready() -> None:
-    """Sets Django up in a fresh worker process (``Every._write_at_once``)."""
-    import django
-
-    django.setup()
 
 
 def _write_units(args) -> dict:
