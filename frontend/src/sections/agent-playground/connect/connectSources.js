@@ -7,7 +7,19 @@ export const GITHUB_SOURCE = "github";
 export const UPLOAD_SOURCE = "upload";
 
 // Hosted platforms and other ways that save an agent to Agents.
-export const PLATFORM_SOURCES = ["vapi", "retell", "livekit", "phone"];
+export const PLATFORM_SOURCES = [
+  "vapi",
+  "retell",
+  "livekit",
+  "phone",
+  "chat_endpoint",
+];
+
+const BUILD_DRAWER_ONLY = new Set(["cua_endpoint", "url_to_gym"]);
+
+export const PAGE_CATALOG_ITEMS = CATALOG_ITEMS.filter(
+  (item) => !BUILD_DRAWER_ONLY.has(item.id),
+);
 
 // What each row says it brings: Vapi connects voice agents; Retell AI supports both voice and chat.
 const PAGE_LINES = {
@@ -52,7 +64,7 @@ export const COMING_SOON_FRAMEWORKS = FRAMEWORK_ITEMS.filter(
  * supported and coming-soon SDK frameworks.
  */
 export const AGENT_CONNECT_ITEMS = [
-  ...CATALOG_ITEMS.map((item) =>
+  ...PAGE_CATALOG_ITEMS.map((item) =>
     PAGE_LINES[item.id] ? { ...item, next: PAGE_LINES[item.id] } : item,
   ),
   ...LIVE_FRAMEWORKS,

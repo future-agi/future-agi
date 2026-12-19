@@ -20,6 +20,7 @@ import {
   COMING_SOON_FRAMEWORKS,
   LIVE_FRAMEWORKS,
   LIVE_FRAMEWORK_IDS,
+  PAGE_CATALOG_ITEMS,
 } from "../connectSources";
 
 const mockNavigate = vi.fn();
@@ -149,7 +150,7 @@ describe("ConnectAgentPage", () => {
       screen.getByRole("tab", { name: "Hosted platforms 2" }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("tab", { name: "Other ways 5" }),
+      screen.getByRole("tab", { name: "Other ways 3" }),
     ).toBeInTheDocument();
 
     expect(screen.getByText("From a repository")).toBeInTheDocument();
@@ -291,8 +292,14 @@ describe("ConnectAgentPage", () => {
       new Set(FRAMEWORK_ITEMS.map((item) => item.id)),
     );
     expect(
-      AGENT_CONNECT_ITEMS.slice(0, CATALOG_ITEMS.length).map((item) => item.id),
-    ).toEqual(CATALOG_ITEMS.map((item) => item.id));
+      AGENT_CONNECT_ITEMS.slice(0, PAGE_CATALOG_ITEMS.length).map(
+        (item) => item.id,
+      ),
+    ).toEqual(
+      CATALOG_ITEMS.map((item) => item.id).filter(
+        (id) => !["cua_endpoint", "url_to_gym"].includes(id),
+      ),
+    );
     for (const item of AGENT_CONNECT_ITEMS) {
       expect(item.name).not.toContain("—");
       if (item.next) expect(item.next).not.toContain("—");
@@ -592,7 +599,11 @@ describe("ConnectAgentPage", () => {
     );
 
     expect(
-      await screen.findByRole("button", { name: /^Continue/ }, { timeout: 5000 }),
+      await screen.findByRole(
+        "button",
+        { name: /^Continue/ },
+        { timeout: 5000 },
+      ),
     ).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Find agents" })).toBeNull();
     await waitFor(() =>
@@ -735,6 +746,25 @@ describe("ConnectAgentPage", () => {
     expect(row("LiveKit project")).toBeEnabled();
     expect(row("Phone number")).toBeEnabled();
     expect(screen.queryByText("Coming soon")).toBeNull();
+  });
+
+  it("opens the chat endpoint form from its link and leaves out the build-only ways", () => {
+    renderPage("/dashboard/agents/connect?source=chat_endpoint");
+
+    expect(
+      screen.getByRole("textbox", { name: "Endpoint URL" }),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("tab", { name: /Other ways/ }));
+    expect(row("Chat endpoint")).toBeEnabled();
+    expect(
+      screen.queryByRole("button", { name: "Connect Remote CUA endpoint" }),
+    ).toBeNull();
+    expect(
+      screen.queryByRole("button", {
+        name: "Connect Website URL (URL-to-Gym)",
+      }),
+    ).toBeNull();
   });
 
   it("opens a hosted platform's form in the drawer", () => {
