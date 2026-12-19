@@ -174,7 +174,7 @@ def test_vapi_endpoint_check_accepts_valid_source() -> None:
         # Missing follow_redirects=False on stream verb
         (
             VALID_VAPI_SOURCE.replace(
-                'self._client.stream(\n'
+                "self._client.stream(\n"
                 '            "GET", "https://api.example.invalid",'
                 ' follow_redirects=False\n        )',
                 'self._client.stream("GET", "https://api.example.invalid")',
@@ -184,14 +184,14 @@ def test_vapi_endpoint_check_accepts_valid_source() -> None:
         # Missing follow_redirects=False on head verb
         (
             VALID_VAPI_SOURCE
-            + '\n    def check(self):'
+            + "\n    def check(self):"
             + ' self._client.head("https://api.example.invalid")\n',
             "vapi _client calls must set follow_redirects=False",
         ),
         # Missing follow_redirects=False on options verb
         (
             VALID_VAPI_SOURCE
-            + '\n    def opts(self):'
+            + "\n    def opts(self):"
             + ' self._client.options("https://api.example.invalid")\n',
             "vapi _client calls must set follow_redirects=False",
         ),
@@ -242,6 +242,13 @@ def test_checker_enforces_failures_under_python_optimize() -> None:
 
 
 def test_verify_installed_alk_when_package_is_present() -> None:
-    if importlib.util.find_spec("fi.alk") is None:
+    try:
+        has_alk = (
+            importlib.util.find_spec("fi.simulate.agent.wrappers.http") is not None
+            and importlib.util.find_spec("fi.simulate.endpoints.vapi") is not None
+        )
+    except ModuleNotFoundError:
+        has_alk = False
+    if not has_alk:
         pytest.skip("agent-learning-kit is not installed in this environment")
     verify_installed_alk()
