@@ -114,7 +114,9 @@ vi.mock("../loop/LiveCloseLoop", () => ({
     h.plan(props);
     return <section aria-label="Close the loop" />;
   },
-  // No environment can replay the cases: three steps.
+}));
+// No environment can replay the cases: three steps.
+vi.mock("../loop/useLoopSteps", () => ({
   useLoopSteps: () => ({ steps: ["eval", "dataset", "watch"] }),
 }));
 vi.mock("../CloseLoop", () => ({ CLOSE_LOOP_ID: "fix-plan" }));

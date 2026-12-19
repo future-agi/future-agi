@@ -14,7 +14,6 @@ import Iconify from "src/components/iconify";
 import { paths } from "src/routes/paths";
 import { useErrorFeedStore } from "src/pages/dashboard/error-feed/store";
 import { formatCount } from "src/sections/projects/Insights/insightsFormat";
-import { useCanStartRuns } from "src/sections/projects/runPermission";
 import { CLOSE_LOOP_ID } from "../CloseLoop";
 import DatasetStep from "./DatasetStep";
 import EvalStep from "./EvalStep";
@@ -22,7 +21,6 @@ import { LoopStep } from "./LoopParts";
 import RouteStep from "./RouteStep";
 import SimulateStep from "./SimulateStep";
 import WatchStep from "./WatchStep";
-import { useLinkedEnvironments } from "src/api/simulate-environments/evidenceReview";
 import { useLiveRead } from "../../live/liveApi";
 import { useTopicDataset, useTopicEvalTask } from "./loopApi";
 import {
@@ -35,9 +33,8 @@ import {
   goalTip,
   planTip,
   stepNumbers,
-  stepOrder,
-  takesCases,
 } from "./loopModel";
+import { useLoopSteps } from "./useLoopSteps";
 
 // Close the loop on a live topic page (topic.js:1490-1525): "61% → goal
 // 90% · fix 84%", "N/4 done" and four steps done in any order: Create eval
@@ -47,38 +44,7 @@ import {
 // step is done when what it made exists: the eval's live task, the
 // dataset, Simulate's finished run with a winning fix, the alert. On the
 // falls-short lens a line says how many logged an error, with Error Feed,
-// or why there is nothing there.
-
-/**
- * The steps the card shows, in order, and what decides them: Create eval
- * (none where Ask is denied; on a project that counts runs only as the Ask
- * hand-off), or Cheaper model on a route; Build dataset; Simulate fix where
- * an environment can replay the cases; Watch after release. The page's Fix
- * plan button counts them too, so the two agree.
- */
-export function useLoopSteps({
-  projectId,
-  route = null,
-  unit = "sessions",
-  askDenied = false,
-  canAsk = false,
-}) {
-  const canRun = useCanStartRuns();
-  // Simulate fix needs an environment that can replay the cases; until the
-  // project's environments are read (or if they can't be), it waits.
-  const environments = useLinkedEnvironments(projectId, { enabled: canRun });
-  const simulate =
-    environments.isError ||
-    (environments.isSuccess && (environments.data ?? []).some(takesCases));
-  // A live eval keeps to sessions; on a project that counts runs, step 1
-  // asks the topic's question in Ask instead.
-  const evalSaves = unit === "sessions";
-  const evalShown = !askDenied && !route && (evalSaves || canAsk);
-  const steps = stepOrder({ route, simulate }).filter(
-    (id) => id !== STEP_IDS.eval || evalShown,
-  );
-  return { steps, environments, simulate, evalSaves, evalShown, canRun };
-}
+// or why there is nothing there. Which steps show is `useLoopSteps`'s.
 
 // The address actions that open a step's drawer, and leave with it.
 const DRAWER_ACTIONS = new Set(["simulate", "watch", "eval"]);
