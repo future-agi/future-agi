@@ -212,6 +212,19 @@ function useHeld(query, key, cached) {
 // Whether the page shows the default scope: Past 7D and no filters.
 const defaultScope = (view) => !view || (view.days === "7" && !view.filtered);
 
+// The Explore views a toolbar control leaves as they are hide it, as the
+// design's full-width views do: switching Measure leaves these five
+// unchanged (each counts by its own number), only What moved reads Compare,
+// and only Who is hit hardest reads Split by. The pictures keep all three.
+const NO_MEASURE_VIEWS = new Set([
+  "trends",
+  "spend",
+  "fixfirst",
+  "silent",
+  "evals",
+]);
+const COMPARE_VIEWS = new Set(["moved"]);
+
 // What the filter panel's footer counts: the applied filters' matches of
 // every unit in the period, or that the count is on its way.
 function panelCount(filtered, pending, totals, words) {
@@ -1681,9 +1694,11 @@ function ReadyDashboard({
             caption="Pictures of the same topics; each Explore view answers one question."
           />
           {map && <Box ref={setMapLead} sx={{ display: "contents" }} />}
-          {/* Measure and Compare stay on every view but the map; where one
-              has no effect its menu's "Does not change" line says so. */}
-          {!map && measures.length > 0 && (
+          {/* Measure stays on the pictures, What moved and Who is hit
+              hardest; the other Explore views hide it, as they count by
+              their own numbers. On the pictures its menu's "Does not
+              change" line names the views it leaves as they are. */}
+          {!map && !NO_MEASURE_VIEWS.has(view) && measures.length > 0 && (
             <Choice
               label="Measure"
               value={measure}
@@ -1713,7 +1728,9 @@ function ReadyDashboard({
               />
             </Suspense>
           )}
-          {!map && !split && (
+          {/* Compare on the pictures and What moved, the one Explore view
+              that reads it. */}
+          {!map && !split && (!diagnostic || COMPARE_VIEWS.has(view)) && (
             <Choice
               label="Compare"
               options={baselines}

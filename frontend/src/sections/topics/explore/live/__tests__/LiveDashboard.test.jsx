@@ -1070,6 +1070,54 @@ describe("the toolbar's menus", () => {
     ).toBeVisible();
   });
 
+  // The design's full-width views hide the controls they ignore: Measure
+  // on Trends, Spend, Fix first, Silent and Evals, Compare everywhere but
+  // What moved, Split by everywhere but Who is hit hardest.
+  it.each([
+    ["trends", "New, growing or fading"],
+    ["spend", "Where the money goes"],
+    ["fixfirst", "What to fix first"],
+    ["silent", "Struggles with no error"],
+    ["evals", "Evals vs users"],
+  ])("hides Measure, Split by and Compare on %s", async (id, title) => {
+    setup({ entry: `/?view=${id}` });
+    expect(
+      await screen.findByRole("button", { name: `View: ${title}` }),
+    ).toBeVisible();
+    await waitFor(() => expect(readsOf("measures")).toBeGreaterThan(0));
+    await settle();
+    expect(screen.queryByRole("button", { name: /^Measure: / })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Compare: / })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Split by/ })).toBeNull();
+  });
+
+  it("keeps Measure but not Compare on Who is hit hardest", async () => {
+    setup({ entry: "/?view=hurt" });
+    expect(
+      await screen.findByRole(
+        "button",
+        { name: /^Measure: / },
+        { timeout: 8000 },
+      ),
+    ).toBeVisible();
+    expect(screen.queryByRole("button", { name: /^Compare: / })).toBeNull();
+  });
+
+  it("keeps Measure and Compare but not Split by on What moved", async () => {
+    setup({ entry: "/?view=moved" });
+    expect(
+      await screen.findByRole(
+        "button",
+        { name: /^Measure: / },
+        { timeout: 8000 },
+      ),
+    ).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: "Compare: Previous 7 days" }),
+    ).toBeVisible();
+    expect(screen.queryByRole("button", { name: /^Split by/ })).toBeNull();
+  });
+
   it("leaves Split by off the map's toolbar", async () => {
     setup({
       entry: "/?view=map",
