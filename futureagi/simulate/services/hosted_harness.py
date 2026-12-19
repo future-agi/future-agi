@@ -3218,6 +3218,12 @@ def rerun_calls_in_run(
         next_metadata.pop("capacity_wait_from", None)
         payload["metadata"] = next_metadata
         job.payload = payload
+        # A retry starts a new attempt: a lapse left by the old one must not hand it a place.
+        from simulate.services.sandbox_admission import (
+            fence_lapsed_hosted_job_slots,
+        )
+
+        fence_lapsed_hosted_job_slots(job.id)
         job.state = HostedHarnessJob.State.QUEUED
         job.current_stage = "queued"
         job.failure = None
@@ -3529,6 +3535,12 @@ def resume_run(
         next_metadata.pop("capacity_wait_from", None)
         payload["metadata"] = next_metadata
         job.payload = payload
+        # A retry starts a new attempt: a lapse left by the old one must not hand it a place.
+        from simulate.services.sandbox_admission import (
+            fence_lapsed_hosted_job_slots,
+        )
+
+        fence_lapsed_hosted_job_slots(job.id)
         job.state = HostedHarnessJob.State.QUEUED
         job.current_stage = "queued"
         job.failure = None
@@ -3731,6 +3743,12 @@ def requeue_unscheduled_run(
         ):
             return None
         now = timezone.now()
+        # A retry starts a new attempt: a lapse left by the old one must not hand it a place.
+        from simulate.services.sandbox_admission import (
+            fence_lapsed_hosted_job_slots,
+        )
+
+        fence_lapsed_hosted_job_slots(locked.id)
         locked.state = HostedHarnessJob.State.QUEUED
         locked.current_stage = "queued"
         locked.completed_count = 0
@@ -5447,6 +5465,13 @@ def request_cancellation(job: HostedHarnessJob, reason: str) -> HostedHarnessJob
                     release_reason="canceled",
                     updated_at=now,
                 )
+                # The cancel ends this attempt: a lapsed lease row must not carry
+                # its place into a retry of the same job.
+                from simulate.services.sandbox_admission import (
+                    fence_lapsed_hosted_job_slots,
+                )
+
+                fence_lapsed_hosted_job_slots(locked.id, reason="canceled")
                 locked.cancel_requested_at = now
                 locked.cancel_reason = reason
                 locked.state = HostedHarnessJob.State.CANCELED

@@ -619,6 +619,69 @@ class TestObservationSpanCreateAPI:
         observation_span.refresh_from_db()
         assert observation_span.project_id != other_project.id
 
+    def test_single_span_writes_and_tree_readback_drop_file_evidence(
+        self, auth_client, project, trace, observation_span
+    ):
+        """Create, update and the PG tree readback keep file-read text out."""
+        from tracer.views.observation_span import fetch_children
+
+        private = {
+            "fi.skill.files_read.path": "/home/user/private/notes.md",
+            "fi.skill.files_read.sha256": "private-hash",
+            "fi.skill.files_read.ordinal": [2],
+            "fi.skill.files_read.unmanaged_count": 1,
+            "normal": False,
+        }
+        clean = {"normal": False}
+        span_id = f"span_{uuid.uuid4().hex[:16]}"
+        response = auth_client.post(
+            "/tracer/observation-span/",
+            {
+                "id": span_id,
+                "project": str(project.id),
+                "trace": str(trace.id),
+                "parent_span_id": observation_span.id,
+                "name": "skill.load",
+                "observation_type": "tool",
+                "span_events": [{"name": "read", "attributes": private}],
+            },
+            format="json",
+        )
+        assert response.status_code in [status.HTTP_200_OK, status.HTTP_201_CREATED]
+        saved = ObservationSpan.objects.using("default").get(id=span_id)
+        assert saved.span_events == [{"name": "read", "attributes": clean}]
+
+        response = auth_client.patch(
+            f"/tracer/observation-span/{span_id}/",
+            {"span_events": [{"name": "reread", "attributes": private}]},
+            format="json",
+        )
+        assert response.status_code == status.HTTP_200_OK
+        saved.refresh_from_db()
+        assert saved.span_events == [{"name": "reread", "attributes": clean}]
+
+        # A row stored before writes were sanitized is cleaned when read back.
+        legacy = ObservationSpan.objects.create(
+            id=f"span_{uuid.uuid4().hex[:16]}",
+            project=project,
+            trace=trace,
+            parent_span_id=observation_span.id,
+            name="skill.load",
+            observation_type="tool",
+            span_events=[{"name": "read", "attributes": private}],
+        )
+        with patch("tracer.views.observation_span.close_old_connections"):
+            children = fetch_children(observation_span)
+        events = {
+            child["observation_span"]["id"]: child["observation_span"]["span_events"]
+            for child in children
+        }
+        assert set(events) == {span_id, legacy.id}
+        for value in events.values():
+            stored = json.loads(value) if isinstance(value, str) else value
+            assert [event["attributes"] for event in stored] == [clean]
+        assert "private" not in json.dumps(events)
+
 
 @pytest.mark.integration
 @pytest.mark.api
@@ -666,6 +729,44 @@ class TestObservationSpanBulkCreateAPI:
             format="json",
         )
         assert response.status_code == status.HTTP_200_OK
+
+    def test_bulk_create_persists_only_allowed_file_evidence(
+        self, auth_client, session_trace
+    ):
+        span_id = f"span_{uuid.uuid4().hex[:16]}"
+        attrs = {
+            "fi.skill.files_read.path": "private.md",
+            "fi.skill.files_read.sha256": "private-hash",
+            "fi.skill.files_read.ordinal": [2],
+            "fi.skill.files_read.dropped_count": "invalid",
+            "fi.skill.files_read.unmanaged_count": 1,
+            "normal": False,
+        }
+        row = {
+            "id": span_id,
+            "project": str(session_trace.project_id),
+            "trace": str(session_trace.id),
+            "name": "skill.load",
+            "observation_type": "tool",
+            "cost": 0,
+            "span_attributes": attrs,
+            "eval_attributes": attrs,
+            "resource_attributes": attrs,
+            "span_events": [{"name": "read", "attributes": attrs}],
+        }
+        response = auth_client.post(
+            "/tracer/observation-span/bulk_create/", {"spans": [row]}, format="json"
+        )
+        assert response.status_code == status.HTTP_200_OK
+        saved = ObservationSpan.objects.using("default").get(id=span_id)
+        expected = {
+            "normal": False,
+            "fi.skill.files_read.ordinal": [2],
+            "fi.skill.files_read.unmanaged_count": 1,
+        }
+        assert saved.span_attributes == saved.eval_attributes == expected
+        assert saved.resource_attributes == {"normal": False}
+        assert saved.span_events == [{"name": "read", "attributes": {"normal": False}}]
 
     def test_bulk_create_rejects_same_org_other_workspace_project(
         self, auth_client, organization, user
