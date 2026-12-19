@@ -1461,6 +1461,19 @@ describe("live topic changes", () => {
     );
   });
 
+  it("says a topic a person added was removed when it is hidden", async () => {
+    h.edit.mockResolvedValue({ ...EDITED, resort: "queued" });
+    mount();
+    openMenu();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Hide topic" }));
+    await waitFor(() =>
+      expect(enqueueSnackbar).toHaveBeenCalledWith(
+        'Removed "Refund status" from the Topics list.',
+        expect.objectContaining({ variant: "success" }),
+      ),
+    );
+  });
+
   it("says a hidden topic is hidden, and Show it shows it again", async () => {
     h.detail.mockReturnValue({ data: detail({ topic: { hidden: true } }) });
     mount();
