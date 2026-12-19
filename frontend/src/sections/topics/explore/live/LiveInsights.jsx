@@ -34,6 +34,10 @@ import {
   formatPercent,
 } from "src/sections/projects/Insights/insightsFormat";
 import EvalChangedLink from "src/sections/topics/why/EvalChangedLink";
+import {
+  useReleaseMarkers,
+  utcDay,
+} from "src/sections/topics/why/releaseMarkers";
 import { refOpens, seeWhyTip } from "src/sections/topics/why/whyEntry";
 import { panel, titleStyle, TopicChip } from "../TopicAttention";
 import { Choice } from "../TopicsScope";
@@ -46,6 +50,14 @@ import {
 } from "../exploreModel";
 import { topicsKeys } from "../api/topicsKeys";
 import { useLiveRead } from "./liveApi";
+import {
+  chartMarks,
+  marksOnDay,
+  marksWords,
+  missedRuns,
+  releaseStep,
+  seriesWindow,
+} from "./evalLinesModel";
 import {
   CHIP_TIPS,
   DIAGNOSTICS,
@@ -2545,8 +2557,6 @@ SilentView.propTypes = {
 
 // ---- Did your evals notice where users lost out? ------------------------
 
-// The pink wedge: days the eval sits 10+ points over what users got.
-const EVAL_MISS_GAP = 0.1;
 const MISS_TIP =
   "Missed: users are 5+ points below their average here, but the eval moved less than a third as much. A low eval that drops with users is “Both low” instead.";
 const EVAL_CHIPS = {
@@ -2592,9 +2602,36 @@ function evalRange(series) {
   return [lo, hi];
 }
 
+// A mark's label above the chart: "Prompt v2.4 · Dec 11" for a release,
+// "Tone v4 · eval changed" where the eval's own version changed.
+const markLabel = (mark) =>
+  mark.kind === "eval"
+    ? `${mark.name} · eval changed`
+    : `${mark.name} · ${utcDay(mark.t)}`;
+
+// The labels' rows above the chart: a label starting within this share of
+// the chart's width after the last one in a row goes on the next row.
+const LABEL_ROOM = 0.3;
+const LABEL_ROW = 16;
+
+function labelRows(marks, span) {
+  const rows = [];
+  return marks.map((mark) => {
+    const left = Math.min(mark.at, span) / span;
+    let row = rows.findIndex((last) => left - last >= LABEL_ROOM);
+    if (row < 0) row = Math.min(rows.length, 1);
+    rows[row] = left;
+    return { mark, left, row };
+  });
+}
+
 /**
  * Users' resolution (solid) against the eval (dashed) day by day, with the
- * pink wedge where the eval missed what users lost. `mini` drops the axes.
+ * pink wedge where the eval missed what users lost, a dashed line at each
+ * release and a heavier one where the eval's own version changed (`marks`,
+ * from chartMarks). With a release users stepped down on (`step`), the wedge
+ * counts only the gap that opened after it. `mini` drops the axes and the
+ * labels.
  */
 function EvalLines({
   series,
@@ -2604,15 +2641,15 @@ function EvalLines({
   missed = false,
   muted = false,
   handoff = false,
+  marks = [],
+  step = null,
 }) {
   const theme = useTheme();
   const W = mini ? 160 : 600;
   const [lo, hi] = evalRange(series);
   const span = Math.max(1, series.length - 1);
-  const x = (i) => (i / span) * W;
+  const x = (i) => (Math.min(i, span) / span) * W;
   const y = (v) => (1 - (v * 100 - lo) / (hi - lo)) * height;
-  const both = (day) =>
-    Number.isFinite(day.outcome) && Number.isFinite(day.eval);
   const path = (key) =>
     dayRuns(series, (day) => Number.isFinite(day[key]))
       .map((run) =>
@@ -2621,14 +2658,13 @@ function EvalLines({
           .join(""),
       )
       .join("");
-  const wedges = missed
-    ? dayRuns(
-        series,
-        (day) => both(day) && day.eval - day.outcome >= EVAL_MISS_GAP,
-      ).filter((run) => run.length > 1)
-    : [];
+  const wedges = missed ? missedRuns(series, step) : [];
   const ticks = mini ? [] : [lo, (lo + hi) / 2, hi];
   const users = seriesColor(theme, 0);
+  const labels = mini ? [] : labelRows(marks, span);
+  const labelRoom = labels.length
+    ? (Math.max(...labels.map((item) => item.row)) + 1) * LABEL_ROW
+    : 0;
   const svg = (
     <svg
       width="100%"
@@ -2673,6 +2709,26 @@ function EvalLines({
           fill={alpha(theme.palette.status.danger.solid, 0.16)}
         />
       ))}
+      {marks.map((mark) => (
+        <line
+          key={mark.key}
+          data-testid={
+            mark.kind === "eval" ? "eval-version-line" : "eval-release-line"
+          }
+          x1={x(mark.at)}
+          x2={x(mark.at)}
+          y1={0}
+          y2={height}
+          stroke={
+            mark.kind === "eval"
+              ? theme.palette.text.tertiary
+              : theme.palette.text.disabled
+          }
+          strokeWidth={mark.kind === "eval" ? 1.5 : 1}
+          strokeDasharray={mark.kind === "eval" ? "6 3" : "3 3"}
+          vectorEffect="non-scaling-stroke"
+        />
+      ))}
       <path
         d={path("outcome")}
         fill="none"
@@ -2702,7 +2758,12 @@ function EvalLines({
             fill="transparent"
           >
             <title>
-              {`${shortDay(day.date)} · Resolved ${formatPercent(day.outcome)} · ${label} ${formatPercent(day.eval)}`}
+              {[
+                shortDay(day.date),
+                ...marksOnDay(marks, i),
+                `Resolved ${formatPercent(day.outcome)}`,
+                `${label} ${formatPercent(day.eval)}`,
+              ].join(" · ")}
             </title>
           </rect>
         ))}
@@ -2714,7 +2775,7 @@ function EvalLines({
     ? [days[0], days[Math.floor((days.length - 1) / 2)], days.at(-1)]
     : [];
   return (
-    <Box sx={{ display: "flex", gap: 1 }}>
+    <Box sx={{ display: "flex", gap: 1, pt: `${labelRoom}px` }}>
       <Box
         aria-hidden="true"
         sx={{
@@ -2743,7 +2804,30 @@ function EvalLines({
           </Box>
         ))}
       </Box>
-      <Box sx={{ flex: 1, minWidth: 0 }}>
+      <Box sx={{ flex: 1, minWidth: 0, position: "relative" }}>
+        {labels.map(({ mark, left, row }) => (
+          <Box
+            key={mark.key}
+            component="span"
+            data-testid="eval-mark-label"
+            aria-hidden="true"
+            sx={{
+              position: "absolute",
+              top: -labelRoom + row * LABEL_ROW,
+              // A label past the middle ends at its line instead.
+              ...(left > 0.5
+                ? { right: `calc(${(1 - left) * 100}% + 4px)` }
+                : { left: `calc(${left * 100}% + 4px)` }),
+              typography: "s3",
+              lineHeight: `${LABEL_ROW}px`,
+              whiteSpace: "nowrap",
+              color: mark.kind === "eval" ? "text.primary" : "text.tertiary",
+              fontWeight: mark.kind === "eval" ? 500 : 400,
+            }}
+          >
+            {markLabel(mark)}
+          </Box>
+        ))}
         {svg}
         <Stack
           direction="row"
@@ -2769,6 +2853,10 @@ EvalLines.propTypes = {
   missed: PropTypes.bool,
   muted: PropTypes.bool,
   handoff: PropTypes.bool,
+  // The releases and the eval's version change on these days (chartMarks).
+  marks: PropTypes.array,
+  // The release users stepped down on (releaseStep), or null.
+  step: PropTypes.object,
 };
 
 function EvalChip({ chip, tip = false }) {
@@ -2803,7 +2891,7 @@ const readings = (item) =>
  * topics as small tiles; topics where the eval tracks users fold into
  * "N more · eval tracks users · Show".
  */
-function EvalsView({ data, items, open }) {
+function EvalsView({ data, items, open, projectId }) {
   const theme = useTheme();
   const [all, setAll] = useState(false);
   const extra = data.extra ?? {};
@@ -2812,6 +2900,14 @@ function EvalsView({ data, items, open }) {
     items[0]?.eval_label ??
     "Eval";
   const [lead, ...rest] = items;
+  // The project's releases over the chart's days, and the eval's own
+  // version change, as lines on every chart; the wedge counts only the gap
+  // a release users stepped down on opened.
+  const releases = useReleaseMarkers(projectId, seriesWindow(lead?.series));
+  const marksOf = (item) =>
+    chartMarks(item?.series ?? [], releases, extra.eval_changed);
+  const leadMarks = marksOf(lead);
+  const marksText = marksWords(leadMarks);
   const missed = (item) => item.chip === "eval_missed";
   const shown = all ? rest : rest.filter(missed).slice(0, 4);
   const folded = rest.length - shown.length;
@@ -2859,7 +2955,7 @@ function EvalsView({ data, items, open }) {
       <ButtonBase
         onClick={() => open(lead)}
         disabled={!lead.topic_id}
-        aria-label={`Open ${lead.name}: ${numbers(lead)}`}
+        aria-label={`Open ${lead.name}: ${numbers(lead)}${marksText}`}
         sx={{
           display: "block",
           width: "100%",
@@ -2879,6 +2975,8 @@ function EvalsView({ data, items, open }) {
             label={label}
             missed={missed(lead)}
             handoff={lead.chip === "handoff_expected"}
+            marks={leadMarks}
+            step={releaseStep(lead.series, leadMarks)}
           />
         ) : (
           <Typography variant="s1" color="text.secondary">
@@ -2898,6 +2996,7 @@ function EvalsView({ data, items, open }) {
         >
           {shown.map((item) => {
             const on = item === marked;
+            const itemMarks = marksOf(item);
             return (
               <RowTip
                 key={item.topic_id}
@@ -2947,6 +3046,8 @@ function EvalsView({ data, items, open }) {
                     missed={on && missed(item)}
                     muted={!on}
                     handoff={item.chip === "handoff_expected"}
+                    marks={itemMarks}
+                    step={releaseStep(item.series ?? [], itemMarks)}
                   />
                   <Typography
                     variant="s2"
@@ -2980,6 +3081,8 @@ EvalsView.propTypes = {
   data: PropTypes.object.isRequired,
   items: PropTypes.array.isRequired,
   open: PropTypes.func.isRequired,
+  // Whose releases the charts draw.
+  projectId: PropTypes.string,
 };
 
 // ---- Any view without its own chart -------------------------------------
