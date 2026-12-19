@@ -12,6 +12,7 @@ import LoadingButton from "@mui/lab/LoadingButton";
 import { alpha } from "@mui/material/styles";
 
 import {
+  DEFAULT_UNKNOWN_DEPLOYMENT_PLAN,
   IDLE_TIMEOUT_PRESETS,
   capacityRateSummary,
   clampReplicaCountToCap,
@@ -34,7 +35,7 @@ const MONO = '"JetBrains Mono", "SFMono-Regular", Menlo, Consolas, monospace';
 export default function ScalingControlsSection({
   value,
   onChange,
-  plan = "team",
+  plan = DEFAULT_UNKNOWN_DEPLOYMENT_PLAN,
   grandfatheredMaxReplicas = undefined,
   problems: externalProblems,
   onSave,
