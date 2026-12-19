@@ -829,7 +829,7 @@ def test_retell_window_restart_vs_stuck_branches_sync_health(
     bootstrap_window["skip"] = 0
 
     def _reject_cursor(*_a, **_kw):
-        raise provider_utils.RetellCursorRejected("cursor_rejected")
+        raise provider_utils.RetellCursorRejected(cause="cursor_rejected")
 
     bootstrap_provider = _run_case(
         bootstrapped=False,
