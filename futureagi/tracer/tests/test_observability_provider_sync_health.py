@@ -505,11 +505,18 @@ def test_fetch_logs_does_not_record_success_on_none_outcome_and_clears_on_manual
         ),
     )
     recorded_successes: list[str] = []
-    monkeypatch.setattr(
-        provider_utils,
-        "_record_provider_sync_success",
-        lambda p, **kw: recorded_successes.append("ok") or {},
-    )
+    recorded_errors: list[str] = []
+
+    def _rec_ok(_p, **_kw):
+        recorded_successes.append("ok")
+        return {}
+
+    def _rec_err(_p, code, **_kw):
+        recorded_errors.append(code)
+        return {}
+
+    monkeypatch.setattr(provider_utils, "_record_provider_sync_success", _rec_ok)
+    monkeypatch.setattr(provider_utils, "_record_provider_sync_error", _rec_err)
 
     monkeypatch.setattr(provider_utils, "_poll_retell_provider", lambda p, **kw: None)
     assert (
@@ -519,6 +526,7 @@ def test_fetch_logs_does_not_record_success_on_none_outcome_and_clears_on_manual
         is None
     )
     assert recorded_successes == []
+    assert recorded_errors == ["sync_failed"]
 
     monkeypatch.setattr(provider_utils, "_manual_retell_run", lambda p, **kw: "SYNCED")
     assert (
@@ -562,3 +570,153 @@ def test_set_enabled_clears_sync_backoff_and_serializer_keeps_fields_read_only()
     assert ser.is_valid(), ser.errors
     assert "sync_health" not in ser.validated_data
     assert "last_fetched_at" not in ser.validated_data
+
+
+def test_retell_backoff_skip_does_not_record_sync_success(monkeypatch) -> None:
+    provider_id = uuid.uuid4()
+    now = datetime(2026, 12, 19, 12, 0, 0, tzinfo=UTC)
+    provider = SimpleNamespace(
+        id=provider_id,
+        provider=ProviderChoices.RETELL,
+        enabled=True,
+        poll_state={
+            "retell": {"backoff_until": (now + timedelta(minutes=15)).isoformat()},
+            "sync_health": {
+                "status": "error",
+                "last_error_code": "sync_failed",
+                "consecutive_failures": 2,
+                "next_retry_at": None,
+            },
+        },
+        last_fetched_at=now,
+    )
+    monkeypatch.setattr(
+        provider_utils,
+        "ObservabilityProvider",
+        SimpleNamespace(
+            objects=SimpleNamespace(get=lambda id: provider),
+            DoesNotExist=ObservabilityProvider.DoesNotExist,
+        ),
+    )
+    monkeypatch.setattr(provider_utils.timezone, "now", lambda: now)
+
+    recorded_successes: list[str] = []
+    recorded_errors: list[str] = []
+
+    def _rec_ok(_p, **_kw):
+        recorded_successes.append("ok")
+        return {}
+
+    def _rec_err(_p, code, **_kw):
+        recorded_errors.append(code)
+        return {}
+
+    monkeypatch.setattr(provider_utils, "_record_provider_sync_success", _rec_ok)
+    monkeypatch.setattr(provider_utils, "_record_provider_sync_error", _rec_err)
+
+    outcome = provider_utils.fetch_logs_for_provider(
+        provider_id, scheduled=True, start_time=None, end_time=None
+    )
+
+    assert outcome == provider_utils.StoreOutcome(0, 0, 0)
+    assert recorded_successes == []
+    assert recorded_errors == []
+    assert provider.poll_state["sync_health"]["status"] == "error"
+
+
+def test_manual_sync_records_key_validation_error_instead_of_ok(monkeypatch) -> None:
+    provider_id = uuid.uuid4()
+    provider = SimpleNamespace(
+        id=provider_id,
+        provider=ProviderChoices.VAPI,
+        enabled=True,
+        poll_state={},
+        last_fetched_at=None,
+    )
+    monkeypatch.setattr(
+        provider_utils,
+        "ObservabilityProvider",
+        SimpleNamespace(
+            objects=SimpleNamespace(get=lambda id: provider),
+            DoesNotExist=ObservabilityProvider.DoesNotExist,
+        ),
+    )
+
+    def _fake_poll_other(p, **kw):
+        p.__dict__["_last_key_validation_error"] = "missing_api_key"
+        return 0
+
+    monkeypatch.setattr(provider_utils, "_poll_other_provider", _fake_poll_other)
+    recorded_successes: list[str] = []
+    recorded_errors: list[str] = []
+
+    def _rec_ok(_p, **_kw):
+        recorded_successes.append("ok")
+        return {}
+
+    def _rec_err(_p, code, **_kw):
+        recorded_errors.append(code)
+        return {}
+
+    monkeypatch.setattr(provider_utils, "_record_provider_sync_success", _rec_ok)
+    monkeypatch.setattr(provider_utils, "_record_provider_sync_error", _rec_err)
+
+    provider_utils.fetch_logs_for_provider(
+        provider_id, scheduled=False, start_time=None, end_time=None
+    )
+
+    assert recorded_successes == []
+    assert recorded_errors == ["missing_api_key"]
+
+
+def test_credential_change_clears_sync_backoff_on_next_poll(monkeypatch) -> None:
+    now = datetime(2026, 12, 19, 12, 0, 0, tzinfo=UTC)
+    agent = SimpleNamespace(
+        id=uuid.uuid4(),
+        api_key="old-broken-key",
+        provider="vapi",
+        deleted=False,
+        updated_at=now,
+    )
+    provider = SimpleNamespace(
+        id=uuid.uuid4(),
+        provider=ProviderChoices.VAPI,
+        enabled=True,
+        metadata={"assistant_id": "a1"},
+        poll_state={},
+    )
+    monkeypatch.setattr(
+        ObservabilityService,
+        "_get_agent_definition",
+        staticmethod(lambda _p: agent),
+    )
+    old_fp = provider_utils._credential_fingerprint(provider)
+    provider.poll_state = {
+        "sync_health": {
+            "status": "error",
+            "last_error_code": "auth_failed",
+            "consecutive_failures": 4,
+            "next_retry_at": (now + timedelta(hours=2)).isoformat(),
+            "credential_fingerprint": old_fp,
+        }
+    }
+
+    # Unchanged credentials stay in backoff.
+    assert provider_utils._is_sync_health_in_backoff(provider, now=now) is True
+
+    # Rotating the API key on the linked agent clears backoff immediately.
+    agent.api_key = "new-valid-key"
+    cleared_updates: list[dict] = []
+
+    def _fake_update(_pid, build_health):
+        updated = build_health(dict(provider.poll_state["sync_health"]))
+        cleared_updates.append(updated)
+        return updated
+
+    monkeypatch.setattr(provider_utils, "_update_sync_health", _fake_update)
+
+    assert provider_utils._is_sync_health_in_backoff(provider, now=now) is False
+    assert len(cleared_updates) == 1
+    assert cleared_updates[0]["next_retry_at"] is None
+    assert cleared_updates[0]["consecutive_failures"] == 0
+    assert provider.poll_state["sync_health"]["next_retry_at"] is None

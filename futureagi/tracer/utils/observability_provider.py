@@ -1,4 +1,5 @@
 import copy
+import hashlib
 import json
 import random
 import re
@@ -274,6 +275,8 @@ def fetch_logs_for_provider(
             provider_type=provider.provider,
         )
         return None
+    provider.__dict__["_retell_backoff_skipped"] = False
+    provider.__dict__["_last_key_validation_error"] = None
     try:
         if provider.provider == ProviderChoices.RETELL:
             outcome = (
@@ -289,14 +292,15 @@ def fetch_logs_for_provider(
             outcome = _poll_other_provider(
                 provider, start_time=start_time, end_time=end_time
             )
-        if scheduled:
-            key_error = getattr(provider, "_last_key_validation_error", None)
-            if isinstance(key_error, str) and key_error:
-                _record_provider_sync_error(provider, key_error)
-            elif outcome is not None:
-                _record_provider_sync_success(provider)
+        key_error = getattr(provider, "_last_key_validation_error", None)
+        if isinstance(key_error, str) and key_error:
+            _record_provider_sync_error(provider, key_error)
+        elif getattr(provider, "_retell_backoff_skipped", False):
+            pass
         elif outcome is not None:
             _record_provider_sync_success(provider)
+        elif scheduled and provider.provider == ProviderChoices.RETELL:
+            _record_provider_sync_error(provider, "sync_failed")
         return outcome
     except requests.HTTPError as exc:
         status = getattr(getattr(exc, "response", None), "status_code", None)
@@ -425,6 +429,30 @@ def _write_sync_health(provider_id, sync_health: dict[str, Any]) -> bool:
     return _update_sync_health(provider_id, lambda _current: sync_health) is not None
 
 
+def _credential_fingerprint(provider) -> str:
+    agent = ObservabilityService._get_agent_definition(provider)
+    if agent is None:
+        material = {
+            "agent_id": None,
+            "provider": getattr(provider, "provider", None),
+            "metadata": getattr(provider, "metadata", None),
+        }
+    else:
+        updated_at = getattr(agent, "updated_at", None)
+        material = {
+            "agent_id": str(getattr(agent, "id", "")),
+            "api_key": getattr(agent, "api_key", None),
+            "agent_provider": getattr(agent, "provider", None),
+            "deleted": bool(getattr(agent, "deleted", False)),
+            "updated_at": (
+                updated_at.isoformat() if hasattr(updated_at, "isoformat") else ""
+            ),
+            "metadata": getattr(provider, "metadata", None),
+        }
+    encoded = json.dumps(material, sort_keys=True, default=str).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()[:16]
+
+
 def _is_sync_health_in_backoff(provider, *, now: datetime | None = None) -> bool:
     health = _read_sync_health(provider)
     next_retry_raw = health.get("next_retry_at")
@@ -437,7 +465,27 @@ def _is_sync_health_in_backoff(provider, *, now: datetime | None = None) -> bool
     if next_retry.tzinfo is None:
         next_retry = next_retry.replace(tzinfo=UTC)
     current = now if now is not None else timezone.now()
-    return current < next_retry
+    if current >= next_retry:
+        return False
+    stored_fp = health.get("credential_fingerprint")
+    if isinstance(stored_fp, str) and stored_fp:
+        current_fp = _credential_fingerprint(provider)
+        if current_fp != stored_fp:
+
+            def _clear(existing: dict[str, Any]) -> dict[str, Any]:
+                return {
+                    **existing,
+                    "consecutive_failures": 0,
+                    "next_retry_at": None,
+                    "credential_fingerprint": current_fp,
+                }
+
+            persisted = _update_sync_health(provider.id, _clear)
+            updated = persisted if persisted is not None else _clear(health)
+            raw = provider.poll_state if isinstance(provider.poll_state, dict) else {}
+            provider.poll_state = {**raw, "sync_health": updated}
+            return False
+    return True
 
 
 def _record_provider_sync_error(
@@ -468,6 +516,7 @@ def _record_provider_sync_error(
             "last_success_at": health.get("last_success_at"),
             "consecutive_failures": consecutive,
             "next_retry_at": next_retry_at,
+            "credential_fingerprint": _credential_fingerprint(provider),
         }
 
     persisted = _update_sync_health(provider.id, _build_error)
@@ -494,6 +543,7 @@ def _record_provider_sync_success(
             "last_success_at": current.isoformat(),
             "consecutive_failures": 0,
             "next_retry_at": None,
+            "credential_fingerprint": _credential_fingerprint(provider),
         }
 
     persisted = _update_sync_health(provider.id, _build_success)
@@ -706,6 +756,7 @@ def _poll_retell_provider(
         backoff_until = None
     if backoff_until is not None and backoff_until > now:
         _log_backoff(provider_id, state)
+        provider.__dict__["_retell_backoff_skipped"] = True
         return StoreOutcome(0, 0, 0)
 
     if not state.get(

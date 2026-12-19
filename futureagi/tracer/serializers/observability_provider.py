@@ -46,7 +46,9 @@ class ObservabilityProviderSerializer(serializers.ModelSerializer):
     def get_sync_health(self, obj: ObservabilityProvider) -> dict | None:
         state = obj.poll_state if isinstance(obj.poll_state, dict) else {}
         health = state.get("sync_health")
-        return dict(health) if isinstance(health, dict) else None
+        if not isinstance(health, dict):
+            return None
+        return {k: v for k, v in health.items() if k != "credential_fingerprint"}
 
     def create(self, validated_data):
         """
