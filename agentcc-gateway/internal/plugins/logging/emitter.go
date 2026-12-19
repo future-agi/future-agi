@@ -196,5 +196,18 @@ func emitToLog(rec TraceRecord) {
 		attrs = append(attrs, slog.String("error_category", rec.ErrorCategory))
 	}
 
-	slog.LogAttrs(nil, slog.LevelInfo, "request.trace", attrs...)
+	slog.LogAttrs(nil, logLevelForRecord(rec), "request.trace", attrs...)
+}
+
+func logLevelForRecord(rec TraceRecord) slog.Level {
+	if rec.StatusCode >= 500 || rec.Timeout {
+		return slog.LevelError
+	}
+	if rec.StatusCode == 0 && (rec.ErrorCategory == "provider" || rec.ErrorCode != "" || rec.ErrorMessage != "") {
+		return slog.LevelError
+	}
+	if rec.StatusCode >= 400 {
+		return slog.LevelWarn
+	}
+	return slog.LevelInfo
 }
