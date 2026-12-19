@@ -17,7 +17,6 @@ from model_hub.models.api_key import ApiKey
 from model_hub.models.choices import (
     CellStatus,
     DataTypeChoices,
-    SourceChoices,
     StatusType,
 )
 from model_hub.models.develop_dataset import Cell, Column, Dataset
@@ -345,10 +344,47 @@ def process_huggingface_columns(data_dict, dataset_id, column_id, rows, index):
 
 
 # Function to load huggingface dataset and add dataset rows parallely
-def _is_huggingface_import_column(column) -> bool:
-    """Return True for dataset columns populated by a HuggingFace import."""
-    source = getattr(column, "source", None)
-    return source in (None, "", SourceChoices.OTHERS.value)
+def _extract_hf_feature_names(hug_dataset: Any) -> set[str]:
+    """Return stripped feature names exposed by a loaded HuggingFace dataset, if any."""
+    names: set[str] = set()
+    column_names = getattr(hug_dataset, "column_names", None)
+    if isinstance(column_names, (list, tuple, set)):
+        names.update(str(name).strip() for name in column_names if str(name).strip())
+    features = getattr(hug_dataset, "features", None)
+    if isinstance(features, dict):
+        names.update(str(name).strip() for name in features if str(name).strip())
+    return names
+
+
+def _resolve_owned_status_column_ids(
+    columns: list[Any],
+    imported_column_ids: list[Any] | None,
+    feature_names: set[str],
+) -> list[Any]:
+    """Return column IDs whose status is owned by this HuggingFace import.
+
+    Placeholder cells are still created for every column in ``column_order``; only
+    column status transitions are scoped to columns this import actually populates.
+    """
+    if imported_column_ids is not None:
+        owned_set = set(imported_column_ids)
+        return [col.id for col in columns if col.id in owned_set]
+    if feature_names:
+        return [
+            col.id
+            for col in columns
+            if str(getattr(col, "name", "")).strip() in feature_names
+        ]
+    # Load failed before any feature metadata or rows arrived: only update columns
+    # that the import view marked RUNNING (or test stubs with no status attribute).
+    running = [
+        col.id
+        for col in columns
+        if getattr(col, "status", None) == StatusType.RUNNING.value
+    ]
+    if running:
+        return running
+    return [col.id for col in columns if getattr(col, "status", None) is None]
 
 
 def process_huggingface_dataset(
@@ -360,9 +396,10 @@ def process_huggingface_dataset(
     num_rows,
     column_order,
     rows,
+    imported_column_ids=None,
 ):
     columns = None
-    target_column_ids: list[Any] = []
+    seen_feature_names: set[str] = set()
     any_chunk_flushed = False
     submitted_row_indices: set[int] = set()
     final_column_status = StatusType.COMPLETED.value
@@ -373,13 +410,9 @@ def process_huggingface_dataset(
             huggingface_dataset_split,
             organization_id,
         )
+        seen_feature_names.update(_extract_hf_feature_names(hug_dataset))
         dataset = Dataset.objects.get(id=dataset_id)
-        columns = [
-            col
-            for col in Column.objects.filter(id__in=column_order)
-            if _is_huggingface_import_column(col)
-        ]
-        target_column_ids = [col.id for col in columns]
+        columns = list(Column.objects.filter(id__in=column_order))
         chunk_rows = 0
         futures: list[Future[Any]] = []
 
@@ -400,6 +433,7 @@ def process_huggingface_dataset(
                     for i, item in enumerate(hug_dataset):
                         try:
                             row_data = _normalize_huggingface_row(item)
+                            seen_feature_names.update(row_data.keys())
                             for column in columns:
                                 future = executor.submit(
                                     _build_huggingface_cell_safe,
@@ -441,12 +475,7 @@ def process_huggingface_dataset(
         }
         cell_status = CellStatus.ERROR.value
         if columns is None:
-            columns = [
-                col
-                for col in Column.objects.filter(id__in=column_order)
-                if _is_huggingface_import_column(col)
-            ]
-            target_column_ids = [col.id for col in columns]
+            columns = list(Column.objects.filter(id__in=column_order))
         error_cells = []
         for i in range(num_rows):
             if i in submitted_row_indices:
@@ -473,8 +502,15 @@ def process_huggingface_dataset(
         )
 
     finally:
-        if target_column_ids:
-            Column.objects.filter(id__in=target_column_ids).update(
+        status_column_ids = (
+            _resolve_owned_status_column_ids(
+                columns, imported_column_ids, seen_feature_names
+            )
+            if columns
+            else []
+        )
+        if status_column_ids:
+            Column.objects.filter(id__in=status_column_ids).update(
                 status=final_column_status
             )
         gc.collect()
