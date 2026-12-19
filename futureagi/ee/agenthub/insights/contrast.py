@@ -358,9 +358,7 @@ def verified_statements(
         for name in GROUPS:
             allowed = difference["evidence"].get(name) or []
             cited = [
-                str(key)
-                for key in raw.get(f"refs_{name}") or []
-                if str(key) in allowed
+                str(key) for key in raw.get(f"refs_{name}") or [] if str(key) in allowed
             ]
             if allowed and not cited:
                 break

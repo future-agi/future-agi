@@ -15,8 +15,20 @@ pytestmark = pytest.mark.django_db
 
 QUESTION = "What do Prompt v2.4 sessions do differently from earlier versions?"
 TOPS = [
-    {"id": "refund", "name": "Refund status", "level": 1, "parent_id": None, "children": []},
-    {"id": "track", "name": "Track order", "level": 1, "parent_id": None, "children": []},
+    {
+        "id": "refund",
+        "name": "Refund status",
+        "level": 1,
+        "parent_id": None,
+        "children": [],
+    },
+    {
+        "id": "track",
+        "name": "Track order",
+        "level": 1,
+        "parent_id": None,
+        "children": [],
+    },
 ]
 START = datetime(2026, 12, 4, tzinfo=UTC)
 END = datetime(2026, 12, 18, tzinfo=UTC)
@@ -33,7 +45,11 @@ def _source(project, user):
         lens="usage",
         question="What do customers need help with?",
         taxonomy={"tops": TOPS, "subs": []},
-        scope={"preset": "Custom", "filters": [], "window": [START.isoformat(), END.isoformat()]},
+        scope={
+            "preset": "Custom",
+            "filters": [],
+            "window": [START.isoformat(), END.isoformat()],
+        },
     )
     run = InsightRun.no_workspace_objects.create(
         config=config,
@@ -121,7 +137,10 @@ def test_the_compare_report_is_seeded_from_a_completed_report(observe_project, u
     }
     first = contrast["differences"][0]
     assert first["id"] == "unresolved:refund"
-    assert first["evidence"] == {"a": ["session-0", "session-1"], "b": ["session-21", "session-22"]}
+    assert first["evidence"] == {
+        "a": ["session-0", "session-1"],
+        "b": ["session-21", "session-22"],
+    }
     assert contrast["statements"][0]["headline"] == (
         "Refund status: 83% of Prompt v2.4 sessions end unresolved, "
         "against 17% in earlier versions"

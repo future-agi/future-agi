@@ -63,12 +63,20 @@ def by_id(differences):
 def test_compare_of_reads_a_split_or_both_windows_and_nothing_else():
     assert contrast.compare_of({"compare": SPLIT}) == SPLIT
     windows = {
-        "a": {"label": "After", "window": ["2026-12-09T00:00:00Z", "2026-12-16T00:00:00Z"]},
-        "b": {"label": "Before", "window": ["2026-12-02T00:00:00Z", "2026-12-09T00:00:00Z"]},
+        "a": {
+            "label": "After",
+            "window": ["2026-12-09T00:00:00Z", "2026-12-16T00:00:00Z"],
+        },
+        "b": {
+            "label": "Before",
+            "window": ["2026-12-02T00:00:00Z", "2026-12-09T00:00:00Z"],
+        },
     }
     assert contrast.compare_of({"compare": windows}) == windows
     # One group without its days, and no split: nothing to compare.
-    assert contrast.compare_of({"compare": {**windows, "b": {"label": "Before"}}}) is None
+    assert (
+        contrast.compare_of({"compare": {**windows, "b": {"label": "Before"}}}) is None
+    )
     assert contrast.compare_of({"compare": {"a": {"label": "A"}}}) is None
     assert contrast.compare_of({}) is None
 
@@ -104,8 +112,14 @@ def test_measure_counts_each_group_and_cites_both_for_the_largest_difference():
     # v2.4's unresolved sessions, and earlier versions' resolved ones.
     assert first["evidence"] == {"a": ["s0", "s1"], "b": ["s21", "s22"]}
     shares = by_id(measured["differences"])
-    assert shares["share:refund"]["evidence"] == {"a": ["s0", "s1"], "b": ["s20", "s21"]}
-    assert shares["share:track"]["evidence"] == {"b": ["s26", "s27"], "a": ["s12", "s13"]}
+    assert shares["share:refund"]["evidence"] == {
+        "a": ["s0", "s1"],
+        "b": ["s20", "s21"],
+    }
+    assert shares["share:track"]["evidence"] == {
+        "b": ["s26", "s27"],
+        "a": ["s12", "s13"],
+    }
 
 
 def test_a_split_reads_only_tagged_units_and_days_read_the_start():
@@ -115,8 +129,14 @@ def test_a_split_reads_only_tagged_units_and_days_read_the_start():
     assert measured["groups"]["b"]["n"] == 20
 
     by_days = {
-        "a": {"label": "After", "window": ["2026-12-09T00:00:00Z", "2026-12-16T00:00:00Z"]},
-        "b": {"label": "Before", "window": ["2026-12-02T00:00:00Z", "2026-12-09T00:00:00Z"]},
+        "a": {
+            "label": "After",
+            "window": ["2026-12-09T00:00:00Z", "2026-12-16T00:00:00Z"],
+        },
+        "b": {
+            "label": "Before",
+            "window": ["2026-12-02T00:00:00Z", "2026-12-09T00:00:00Z"],
+        },
     }
     units = [
         unit(1, None, "refund", time="2026-12-10T10:00:00+00:00"),
@@ -136,7 +156,9 @@ def test_a_group_with_no_units_has_nothing_to_compare():
     measured = contrast.measure(only_a, CATEGORIES, SPLIT)
     assert measured["rows"] == []
     assert measured["differences"] == []
-    result = contrast.contrast(run(), {"categories": CATEGORIES}, only_a, {}, Spend(), SPLIT)
+    result = contrast.contrast(
+        run(), {"categories": CATEGORIES}, only_a, {}, Spend(), SPLIT
+    )
     assert result["status"] == contrast.EMPTY
     assert result["statements"] == []
 
@@ -155,7 +177,9 @@ def test_the_drafts_say_each_difference_with_its_own_numbers_and_pass_the_checks
         "refs_b": ["s21", "s22"],
     }
     assert (
-        contrast.verified_statements(drafts, measured["differences"], measured["groups"])
+        contrast.verified_statements(
+            drafts, measured["differences"], measured["groups"]
+        )
         == drafts
     )
 
@@ -206,12 +230,15 @@ def test_the_models_statements_are_kept_only_with_the_differences_numbers_and_bo
 
     monkeypatch.setattr(contrast, "chat_json", fixed)
     result = contrast.contrast(
-        run(), {"categories": CATEGORIES}, story(), {"0": "I still have no refund"}, Spend(), SPLIT
+        run(),
+        {"categories": CATEGORIES},
+        story(),
+        {"0": "I still have no refund"},
+        Spend(),
+        SPLIT,
     )
     assert result["status"] == contrast.WRITTEN
-    statements = by_id(
-        [{**s, "id": s["difference_id"]} for s in result["statements"]]
-    )
+    statements = by_id([{**s, "id": s["difference_id"]} for s in result["statements"]])
     assert statements["unresolved:refund"]["headline"] == (
         "v2.4 leaves refunds unresolved: 83% against 17%"
     )
@@ -241,7 +268,9 @@ def test_without_a_usable_model_the_numbers_say_it(monkeypatch):
 
     monkeypatch.setattr(contrast, "chat_json", unavailable)
     measured = contrast.measure(story(), CATEGORIES, SPLIT)
-    result = contrast.contrast(run(), {"categories": CATEGORIES}, story(), {}, Spend(), SPLIT)
+    result = contrast.contrast(
+        run(), {"categories": CATEGORIES}, story(), {}, Spend(), SPLIT
+    )
     assert result["status"] == contrast.MEASURED
     assert result["statements"] == contrast.draft(
         measured["differences"], measured["groups"], "sessions"
@@ -270,7 +299,9 @@ def test_a_model_that_only_repeats_its_request_gives_the_drafts_back(monkeypatch
     monkeypatch.setattr(llm, "model_for", lambda tier: "gpt-4o")
     measured = contrast.measure(story(), CATEGORIES, SPLIT)
     spend = Spend()
-    result = contrast.contrast(run(), {"categories": CATEGORIES}, story(), {}, spend, SPLIT)
+    result = contrast.contrast(
+        run(), {"categories": CATEGORIES}, story(), {}, spend, SPLIT
+    )
     assert len(echoed) == 1
     assert result["status"] == contrast.WRITTEN
     assert result["statements"] == contrast.draft(

@@ -94,7 +94,9 @@ def test_classify_reads_the_units_spans_once_bounded_by_the_units_given():
     assert params["ids"] == ("s1", "s2", "s3", "s4")
     assert params["project_id"] == "p1"
     # No units, no read.
-    assert insights_split.classify("p1", "sessions", [], FOUND, start, end, run=read) == {}
+    assert (
+        insights_split.classify("p1", "sessions", [], FOUND, start, end, run=read) == {}
+    )
     assert len(asked) == 1
 
 
@@ -102,7 +104,11 @@ def test_a_trace_is_split_by_its_own_spans():
     from datetime import UTC, datetime
 
     sql, params = split_query.ran_query(
-        "p1", "traces", ["t1"], datetime(2026, 12, 2, tzinfo=UTC), datetime(2026, 12, 3, tzinfo=UTC)
+        "p1",
+        "traces",
+        ["t1"],
+        datetime(2026, 12, 2, tzinfo=UTC),
+        datetime(2026, 12, 3, tzinfo=UTC),
     )
     assert "toString(trace_id) IN %(ids)s" in sql
     assert "LIMIT 1 BY trace_id, id" in sql
@@ -110,20 +116,28 @@ def test_a_trace_is_split_by_its_own_spans():
 
 
 def test_classify_says_when_the_spans_cannot_be_read():
+    from datetime import UTC, datetime
+
     from tracer.services.why import events
 
     def offline(sql, params):
         raise events.NotConnected
 
+    start, end = datetime(2026, 12, 2, tzinfo=UTC), datetime(2026, 12, 3, tzinfo=UTC)
     with pytest.raises(insights_split.SplitUnavailable):
-        insights_split.classify("p1", "traces", ["t1"], FOUND, None, None, run=offline)
+        insights_split.classify("p1", "traces", ["t1"], FOUND, start, end, run=offline)
 
 
 def _split_body(project, compare=COMPARE, unit="sessions", sample_size=10):
     return {
         "project_id": str(project.id),
         "config": report(unit),
-        "scope": {"filters": [], "window": WINDOW, "preset": "Custom", "compare": compare},
+        "scope": {
+            "filters": [],
+            "window": WINDOW,
+            "preset": "Custom",
+            "compare": compare,
+        },
         "sample_size": sample_size,
     }
 
@@ -165,8 +179,20 @@ def test_a_split_report_draws_half_its_sample_from_each_group(
     assert sorted(groups.values()).count("a") == 5
     assert sorted(groups.values()).count("b") == 5
     ids = scope_view["ids"]
-    assert {u for u, g in groups.items() if g == "a"} == {ids[0], ids[3], ids[6], ids[9], ids[12]}
-    assert {u for u, g in groups.items() if g == "b"} == {ids[1], ids[2], ids[4], ids[5], ids[7]}
+    assert {u for u, g in groups.items() if g == "a"} == {
+        ids[0],
+        ids[3],
+        ids[6],
+        ids[9],
+        ids[12],
+    }
+    assert {u for u, g in groups.items() if g == "b"} == {
+        ids[1],
+        ids[2],
+        ids[4],
+        ids[5],
+        ids[7],
+    }
     assert run.sample_size == 10
     assert run.scope["compare"]["split"] == {"lane": "prompt", "value": VERSION}
     assert InsightConfig.objects.get(id=run.config_id).scope["compare"] == {
@@ -198,7 +224,9 @@ def test_a_group_with_no_units_is_refused_before_anything_is_saved(
     monkeypatch.setattr(
         insights_split,
         "classify",
-        lambda project_id, unit, ids, found, start, end, run=None: dict.fromkeys(ids, "a"),
+        lambda project_id, unit, ids, found, start, end, run=None: dict.fromkeys(
+            ids, "a"
+        ),
     )
     response = auth_client.post(RUNS, _split_body(observe_project), format="json")
     assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
@@ -230,14 +258,26 @@ def test_a_split_that_cannot_be_read_is_refused_with_503(
         ({"config": report("users")}, "traces or sessions"),
         # Without a split, both groups need their days.
         (
-            {"scope": {"filters": [], "window": WINDOW, "preset": "Custom",
-                       "compare": {"a": {"label": "A"}, "b": {"label": "B"}}}},
+            {
+                "scope": {
+                    "filters": [],
+                    "window": WINDOW,
+                    "preset": "Custom",
+                    "compare": {"a": {"label": "A"}, "b": {"label": "B"}},
+                }
+            },
             "the split that tells them apart",
         ),
         # Only prompt versions and models split.
         (
-            {"scope": {"filters": [], "window": WINDOW, "preset": "Custom",
-                       "compare": {**COMPARE, "split": {"lane": "tool", "value": "x"}}}},
+            {
+                "scope": {
+                    "filters": [],
+                    "window": WINDOW,
+                    "preset": "Custom",
+                    "compare": {**COMPARE, "split": {"lane": "tool", "value": "x"}},
+                }
+            },
             "valid choice",
         ),
     ],

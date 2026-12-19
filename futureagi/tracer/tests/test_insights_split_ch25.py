@@ -53,8 +53,20 @@ COLUMNS = (
 )
 
 
-def span(trace, span_id, kind, session, version=None, model="", *, minute=0,
-         project=PROJECT, deleted=0, copy=1, at=H0):
+def span(
+    trace,
+    span_id,
+    kind,
+    session,
+    version=None,
+    model="",
+    *,
+    minute=0,
+    project=PROJECT,
+    deleted=0,
+    copy=1,
+    at=H0,
+):
     provider = "openai" if model.startswith("gpt") else ""
     return (
         project,
@@ -110,9 +122,7 @@ def read(client):
 
 
 def test_each_session_ran_what_its_llm_spans_ran(ch):
-    rows = read(ch)(
-        *ran_query(PROJECT, "sessions", [S1, S2, S3, S4], *WINDOW)
-    )
+    rows = read(ch)(*ran_query(PROJECT, "sessions", [S1, S2, S3, S4], *WINDOW))
     ran = {
         row["unit_id"]: (sorted(row["prompts"]), sorted(row["models"])) for row in rows
     }
