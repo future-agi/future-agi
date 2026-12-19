@@ -19,6 +19,7 @@ import hashlib
 import inspect
 import json
 import math
+import time as time_module
 from collections.abc import Callable
 from datetime import UTC, datetime, time, timedelta
 from types import SimpleNamespace
@@ -34,6 +35,9 @@ from tracer.services.topics import scope
 logger = structlog.get_logger(__name__)
 
 MAX_LIVE_PROJECTS = 50
+# How long a project's topics the database had no shared memory for wait
+# before they are read once more (``_guarded``).
+RETRY_PAUSE_S = 0.25
 # How many projects' rows are read at once (each reads its parts at once).
 PROJECT_WORKERS = 3
 CACHE_SECONDS = 300
@@ -370,15 +374,34 @@ def _guarded(project, fn: Callable) -> Callable:
     never blank the page. Scope errors still answer the request."""
 
     def run():
-        try:
-            return fn()
-        except scope.ScopeUnavailable:
-            raise
-        except Exception:  # noqa: BLE001 - one project's topics never blank the page
-            logger.exception("topics_org_project_unread", project_id=str(project.id))
-            return _UNREAD
+        for attempt in (1, 2):
+            try:
+                return fn()
+            except scope.ScopeUnavailable:
+                raise
+            except Exception as exc:  # noqa: BLE001 - never blanks the page
+                if attempt == 1 and _short_of_memory(exc):
+                    # Many large reads at once: once more, after a moment.
+                    logger.warning(
+                        "topics_org_project_retried", project_id=str(project.id)
+                    )
+                    time_module.sleep(RETRY_PAUSE_S)
+                    continue
+                logger.exception(
+                    "topics_org_project_unread", project_id=str(project.id)
+                )
+                return _UNREAD
+        return _UNREAD
 
     return run
+
+
+def _short_of_memory(exc: BaseException) -> bool:
+    """``analytics.short_of_memory``: the database had no shared memory for
+    a parallel query, which passes once fewer large reads run at once."""
+    mods = _modules()
+    check = getattr(getattr(mods, "analytics", None), "short_of_memory", None)
+    return bool(check is not None and check(exc))
 
 
 def _topic_reads(

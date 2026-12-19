@@ -6,6 +6,7 @@ request's reads run at once (analytics.prefetch)."""
 from __future__ import annotations
 
 import math
+import types
 
 import pytest
 from scipy.stats import fisher_exact
@@ -329,6 +330,72 @@ def test_scipy_is_imported_once_in_a_thread_of_its_own(monkeypatch):
 def test_the_fisher_test_reads_scipy_once_imported():
     assert stats._fisher_exact() is fisher_exact
     assert stats._fisher_exact() is fisher_exact
+
+
+def _short_of_shared_memory():
+    """The error Django raises when Postgres has no shared memory left for a
+    parallel query, as the live stack's reads met it."""
+    import psycopg
+    from django.db.utils import OperationalError
+
+    try:
+        try:
+            raise psycopg.errors.DiskFull("could not resize shared memory segment")
+        except psycopg.Error as exc:
+            raise OperationalError(str(exc)) from exc
+    except OperationalError as wrapped:
+        return wrapped
+
+
+def test_a_read_short_of_shared_memory_is_known_from_other_failures():
+    from django.db.utils import OperationalError
+
+    from tracer.services.topics import analytics
+
+    assert analytics.short_of_memory(_short_of_shared_memory())
+    assert not analytics.short_of_memory(OperationalError("connection closed"))
+    assert not analytics.short_of_memory(ValueError("bad"))
+    assert not analytics.short_of_memory(None)
+
+
+def test_a_part_short_of_shared_memory_is_read_once_more(monkeypatch):
+    """A page part or a project's topics that met the database short of
+    shared memory are read once more; any other failure empties them at
+    once, and a second shortage too."""
+    from tracer.services.topics import org_overview, topic_detail
+
+    monkeypatch.setattr(topic_detail, "RETRY_PAUSE_S", 0)
+    monkeypatch.setattr(org_overview, "RETRY_PAUSE_S", 0)
+    calls: list = []
+
+    def once_short():
+        calls.append(1)
+        if len(calls) == 1:
+            raise _short_of_shared_memory()
+        return "read"
+
+    def always_short():
+        calls.append(1)
+        raise _short_of_shared_memory()
+
+    def broken():
+        calls.append(1)
+        raise ValueError("bad")
+
+    assert topic_detail._safe("part", "empty", once_short) == "read"
+    assert len(calls) == 2
+    for fn in (always_short, broken):
+        calls.clear()
+        assert topic_detail._safe("part", "empty", fn) == "empty"
+        assert len(calls) == (2 if fn is always_short else 1)
+
+    project = types.SimpleNamespace(id="p1")
+    calls.clear()
+    assert org_overview._guarded(project, once_short)() == "read"
+    assert len(calls) == 2
+    calls.clear()
+    assert org_overview._guarded(project, broken)() is org_overview._UNREAD
+    assert len(calls) == 1
 
 
 def test_the_process_reader_limit_comes_from_settings(settings, monkeypatch):

@@ -264,6 +264,21 @@ def prefetch(calls, *, workers: int | None = None) -> None:
             _prefetch_slots.reset(token)
 
 
+def short_of_memory(exc: BaseException | None) -> bool:
+    """Whether ``exc`` is the database running short of shared memory for a
+    parallel query (SQLSTATE 53100, "could not resize shared memory
+    segment"): it passes once fewer large reads run at the same time, so a
+    read that hits it is worth one more try."""
+    for _ in range(5):
+        if exc is None:
+            return False
+        code = getattr(exc, "sqlstate", None) or getattr(exc, "pgcode", None)
+        if code == "53100":
+            return True
+        exc = exc.__cause__
+    return False
+
+
 def _guarded(call) -> None:
     try:
         call()

@@ -33,6 +33,7 @@ import importlib
 import json
 import math
 import threading
+import time
 from datetime import datetime, timedelta
 from functools import cached_property
 from typing import Any
@@ -116,6 +117,9 @@ SILENT_POINTS = 0.10
 SILENT_MAX_ERRORS = 0.02
 # Which groups.
 MAX_CARDS = 3
+# How long a part the database had no shared memory for waits before it is
+# read once more (``_safe``).
+RETRY_PAUSE_S = 0.25
 TOP_VALUES = 10
 HIGH_CARDINALITY = 50
 NUMBER_SAMPLE = 50_000
@@ -197,12 +201,23 @@ def _store():
 
 def _safe(section: str, empty, fn, *args, **kwargs):
     """``fn(...)``, or ``empty`` when it raises: one failing part must not
-    blank the page."""
-    try:
-        return fn(*args, **kwargs)
-    except Exception:  # noqa: BLE001 - any failure empties only this section
-        logger.warning("topic_detail_section_failed", section=section, exc_info=True)
-        return empty
+    blank the page. A part the database had no shared memory for (many
+    large reads at once) is read once more first."""
+    analytics = _optional("analytics")
+    short_of_memory = getattr(analytics, "short_of_memory", None)
+    for attempt in (1, 2):
+        try:
+            return fn(*args, **kwargs)
+        except Exception as exc:  # noqa: BLE001 - empties only this section
+            if attempt == 1 and short_of_memory is not None and short_of_memory(exc):
+                logger.warning("topic_detail_section_retried", section=section)
+                time.sleep(RETRY_PAUSE_S)
+                continue
+            logger.warning(
+                "topic_detail_section_failed", section=section, exc_info=True
+            )
+            return empty
+    return empty
 
 
 # ─── Small helpers ───────────────────────────────────────────────────────────
