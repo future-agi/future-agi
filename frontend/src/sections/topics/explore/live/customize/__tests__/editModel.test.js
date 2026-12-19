@@ -266,10 +266,7 @@ describe("topic list history", () => {
         topics: 4,
         units: "runs",
       },
-      edits: [
-        edit("rename", 7, { from: "A", name: "B" }),
-        edit("hide", 6, {}),
-      ],
+      edits: [edit("rename", 7, { from: "A", name: "B" }), edit("hide", 6, {})],
     });
     expect(versions).toHaveLength(1);
     expect(versions[0]).toMatchObject({
