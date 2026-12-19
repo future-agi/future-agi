@@ -312,9 +312,11 @@ class GraphViewSet(ModelViewSet):
             )
 
     def _blocking_reference_message(self, graph_ids):
-        version_ids = GraphVersion.no_workspace_objects.filter(
-            graph_id__in=graph_ids
-        ).values_list("id", flat=True)
+        version_ids = (
+            GraphVersion.no_workspace_objects.using("default")
+            .filter(graph_id__in=graph_ids)
+            .values_list("id", flat=True)
+        )
 
         node = (
             Node.no_workspace_objects.using("default")
@@ -329,9 +331,7 @@ class GraphViewSet(ModelViewSet):
             referencing_name = (
                 self.get_queryset()
                 .using("default")
-                .filter(
-                    pk=node.graph_version.graph_id, workspace=self.request.workspace
-                )
+                .filter(pk=node.graph_version.graph_id)
                 .values_list("name", flat=True)
                 .first()
             )
@@ -690,7 +690,8 @@ class GraphViewSet(ModelViewSet):
                         get_error_message("CANNOT_DELETE_ONLY_VERSION")
                     )
                 if (
-                    Node.no_workspace_objects.filter(ref_graph_version=version)
+                    Node.no_workspace_objects.using("default")
+                    .filter(ref_graph_version=version)
                     .exclude(graph_version=version)
                     .exists()
                 ):
