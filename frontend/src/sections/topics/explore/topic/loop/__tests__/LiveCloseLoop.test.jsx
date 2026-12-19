@@ -797,4 +797,72 @@ describe("Watch after release", () => {
     expect(watch).toHaveAttribute("aria-disabled", "true");
     expect(watch).toHaveTextContent("Whole topic only");
   });
+
+  // A falls-short topic's goal is fewer units a day, so its alert counts.
+  const short = {
+    lens: "short",
+    goal: null,
+    countGoal: {
+      now: 1268,
+      goal: 640,
+      why: "the level of the previous 7 days",
+    },
+  };
+
+  it("saves a back-under alert from a falls-short topic's count goal", async () => {
+    mount(short);
+    fireEvent.click(screen.getByRole("button", { name: "goal 640 a day" }));
+    const panel = await drawer("Watch after release");
+    expect(panel).toHaveTextContent(
+      "Tell me when Refund status is back under 640 sessions a day",
+    );
+    expect(panel).toHaveTextContent("Sessions a day, hourly");
+    expect(within(panel).queryByTestId("goal-bullet")).toBeNull();
+    const field = within(panel).getByLabelText("Sessions a day back under");
+    expect(field).toHaveValue(640);
+    expect(panel).toHaveTextContent("1,268 a day now.");
+    fireEvent.click(within(panel).getByRole("button", { name: "Save alert" }));
+    await waitFor(() => expect(h.save).toHaveBeenCalledTimes(1));
+    expect(h.save.mock.calls[0][0].body).toMatchObject({
+      lens: "short",
+      kind: "volume_below",
+      threshold: 640,
+    });
+    expect(lastToast()[0]).toBe(
+      "Alert saved: we will tell me@example.com when Refund status is back under 640 sessions a day.",
+    );
+  });
+
+  it("counts the step done while a back-under alert is on", () => {
+    mount({
+      ...short,
+      alert: { id: "a2", kind: "volume_below", threshold: 640, status: "on" },
+    });
+    expect(tile("Watch after release")).toHaveAttribute(
+      "data-step-done",
+      "true",
+    );
+  });
+
+  it("watches a route's guard from its goal", async () => {
+    mount({
+      // Well served: 86% resolved.
+      topic: { ...topic, outcomes: { resolved: 103, unresolved: 17 } },
+      route: {
+        model: "claude-haiku-5-5",
+        cost: 0.02,
+        routed_cost: 0.008,
+        saving: 0.59,
+        resolution: 0.86,
+        model_units: 5394,
+        model_resolution: 0.86,
+        guard: 0.84,
+      },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "goal $0.0080" }));
+    const panel = await drawer("Watch after release");
+    expect(
+      within(panel).getByLabelText("Resolution drops below (%)"),
+    ).toHaveValue(84);
+  });
 });

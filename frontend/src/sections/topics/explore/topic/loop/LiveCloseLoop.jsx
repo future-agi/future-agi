@@ -24,6 +24,7 @@ import WatchStep from "./WatchStep";
 import { useLiveRead } from "../../live/liveApi";
 import { useTopicDataset, useTopicEvalTask } from "./loopApi";
 import {
+  COUNT_KIND,
   STEP_ACTIONS,
   STEP_IDS,
   TRACKED_STEPS,
@@ -134,11 +135,14 @@ export default function LiveCloseLoop({
         route,
       });
   const target = basic ? "error_share" : "resolution_rate";
-  const watching =
-    !filtered &&
-    alert?.measure === target &&
-    WATCH_KINDS.has(alert?.kind) &&
-    alert?.status === "on";
+  // On the falls-short lens the goal counts units a day, and so does the
+  // alert Watch after release saves.
+  const watchCount =
+    !basic && lens === "short" && Number.isFinite(countGoal?.goal);
+  const ours = watchCount
+    ? alert?.kind === COUNT_KIND
+    : alert?.measure === target && WATCH_KINDS.has(alert?.kind);
+  const watching = !filtered && ours && alert?.status === "on";
   const done = {
     [STEP_IDS.eval]: Boolean(evalTask.data),
     [STEP_IDS.dataset]: Boolean(dataset.data),
@@ -254,7 +258,9 @@ export default function LiveCloseLoop({
         lens={lens}
         basic={basic}
         now={now ?? undefined}
-        goal={goal ?? undefined}
+        // On a route the plan's guard is what Watch after release keeps.
+        goal={(route ? route.guard : goal) ?? undefined}
+        countGoal={watchCount ? countGoal : null}
         alert={alert}
         filtered={filtered}
       />

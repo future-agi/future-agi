@@ -184,6 +184,51 @@ def test_measure_above_fires_only_on_the_change_to_above(
     assert "back above 87%" in senders.messages[0]
 
 
+def test_volume_below_fires_only_when_the_count_comes_back_under(
+    observe_project, monkeypatch, senders
+):
+    # A falls-short topic's goal is fewer units a day: tell me when it is
+    # back under 640 a day.
+    live(observe_project)
+    tool = topic(observe_project, "Said it was done but the tool failed")
+    store = Store(monkeypatch, day=1268)
+    watch = monitor_for(observe_project, tool, "volume_below", 640, lens="short")
+
+    # First look: over, and nothing to compare with. Only recorded.
+    watch = run(watch)
+    assert fired(watch) == 0
+    assert watch.logs[-1] == {"state": "over", "value": 1268, "at": NOW.isoformat()}
+
+    store.counts["day"] = 600
+    watch = run(watch, NOW + timedelta(hours=1))
+    assert fired(watch) == 1
+    [message] = senders.messages
+    assert message.startswith(
+        "Said it was done but the tool failed is back under 640 sessions a day: "
+        "600 in the last 24 hours."
+    )
+
+    # Still under the next hour: it already said so.
+    store.counts["day"] = 590
+    run(watch, NOW + timedelta(hours=2))
+    assert fired(watch) == 1
+
+
+def test_volume_below_names_and_bounds_its_count():
+    assert (
+        alerts.alert_name(
+            "volume_below", topic_name="Tool failed", threshold=640, unit_many="calls"
+        )
+        == "Topic · Tool failed · back under 640 calls a day"
+    )
+    problem = alerts.threshold_problem("volume_below", 0.5)
+    assert problem == "A count a day is at least 1."
+    assert alerts.threshold_problem("volume_below", 640) is None
+    assert alerts.fires_now("volume_below", 600, 640)
+    assert not alerts.fires_now("volume_below", 700, 640)
+    assert "volume_below" in alerts.TOPIC_ONLY_KINDS
+
+
 def test_measure_drop_points_compares_with_the_week_before(
     observe_project, monkeypatch, senders
 ):

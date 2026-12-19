@@ -675,6 +675,44 @@ def test_a_newest_run_after_every_unit_buries_them_first(
     assert demo_spans.EVERY_KEY not in support.metadata
 
 
+def test_a_reviewer_scores_a_share_of_the_sessions(
+    organization, workspace, clickhouse, sampler
+):
+    from model_hub.models.develop_annotations import AnnotationsLabels
+    from model_hub.models.score import Score
+
+    end = _end()
+    out = _seed(organization, workspace, end=end)
+    ids = _project_ids(organization, workspace)
+    labels = AnnotationsLabels._base_manager.filter(project_id=ids["support"])
+    assert {label.name: label.type for label in labels} == {
+        "Resolution quality": "categorical",
+        "Helpful": "thumbs_up_down",
+        "Rating": "star",
+    }
+    # Each score sits on its session's last trace, and follows how it ended.
+    sessions = {
+        row["trace_id"]: row["trace_session_id"]
+        for row in _roots(clickhouse, ids["support"])
+    }
+    facts = {
+        fact.unit_id: fact
+        for fact in TopicSessionFact._base_manager.filter(project_id=ids["support"])
+    }
+    quality = Score._base_manager.filter(
+        tracer_project_id=ids["support"], label__name="Resolution quality"
+    )
+    assert quality.exists()
+    for score in quality:
+        fact = facts[sessions[str(score.trace_id)]]
+        resolved = fact.outcome == "resolved"
+        assert (score.value["selected"] == ["Resolved"]) == resolved
+    assert "annotation labels, scored on" in out
+    # A reset takes the labels and their scores out before writing them again.
+    _seed(organization, workspace, end=end + timedelta(minutes=5), reset=True)
+    assert labels.count() == 3
+
+
 def test_no_tool_units_carry_the_flag(organization, workspace):
     _seed(organization, workspace, span_units=0)
     ids = _project_ids(organization, workspace)

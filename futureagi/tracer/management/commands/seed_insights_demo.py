@@ -4326,9 +4326,13 @@ def _seeded_extras(projects: list[Project]) -> dict:
     evals = scenarios.eval_ids(keyed)
     # The Ask runs' task goes first: it takes its run, rows and answers with
     # it, then the question's config and its template (and versions).
+    from model_hub.models.develop_annotations import AnnotationsLabels
+    from tracer.management.commands import _insights_demo_annotations as notes
     from tracer.management.commands import _insights_demo_compare as compare
 
     return {
+        # The annotation labels go first: their scores go with them.
+        AnnotationsLabels: notes.label_ids(keyed),
         ChangeMarker: markers + scenarios.marked_ids(keyed),
         WhyExplanation: [
             explanation_id(support.id),
@@ -4735,6 +4739,13 @@ class Command(BaseCommand):
             for line in scenarios.write_eval_results(plans):
                 self.stdout.write(line)
         starter = demo_ask.run_starter(organization, user)
+        # A reviewer's scores on a share of the sessions, under the
+        # project's annotation labels (``_insights_demo_annotations``).
+        from tracer.management.commands import _insights_demo_annotations as notes
+
+        with transaction.atomic():
+            for line in notes.seed_annotations(plans, starter):
+                self.stdout.write(line)
         for line in demo_ask.seed_asks(plans, timeline, starter):
             self.stdout.write(line)
         self.stdout.write(demo_ask.KEY_NOTE)

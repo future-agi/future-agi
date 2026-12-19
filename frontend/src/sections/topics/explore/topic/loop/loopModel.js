@@ -115,7 +115,7 @@ export const takesCases = (env) =>
 
 // ---- The goal line ---------------------------------------------------------
 
-const capital = (text) =>
+export const capital = (text) =>
   text ? text.charAt(0).toUpperCase() + text.slice(1) : text;
 const sentence = (text) =>
   text ? capital(String(text).replace(/\.?$/, ".")) : "";
@@ -349,8 +349,23 @@ export function watchKind({ basic, now, threshold }) {
     : "measure_below";
 }
 
-/** "Refund status is back above 90%": what the alert tells you. */
-export function watchCondition({ name, basic, kind, threshold }) {
+// The alert a count goal saves: back under N units a day.
+export const COUNT_KIND = "volume_below";
+
+/**
+ * "Refund status is back above 90%" (or, on a count goal, "Said it was done
+ * but the tool failed is back under 640 sessions a day"): what the alert
+ * tells you.
+ */
+export function watchCondition({
+  name,
+  basic,
+  kind,
+  threshold,
+  many = "sessions",
+}) {
+  if (kind === COUNT_KIND)
+    return `${name} is back under ${formatCount(Number(threshold))} ${many} a day`;
   const value = `${Number(threshold)}%`;
   if (basic) return `${name} has errors in more than ${value} of sessions`;
   return kind === "measure_above"

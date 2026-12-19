@@ -933,8 +933,11 @@ SEED_MEMORY = 600_000_000
 BURY_SETTINGS = {
     "insert_allow_materialized_columns": 1,
     "async_insert": 0,
-    "max_threads": 2,
+    "max_threads": 1,
     "max_insert_threads": 1,
+    "max_block_size": 4096,
+    "min_insert_block_size_rows": 4096,
+    "min_insert_block_size_bytes": 0,
     "max_memory_usage": SEED_MEMORY,
 }
 EVERY_INSERT_SETTINGS = {
@@ -944,27 +947,30 @@ EVERY_INSERT_SETTINGS = {
     "max_memory_usage": SEED_MEMORY,
 }
 # Spans in one insert (each goes through the rollups' materialized views
-# too), and a breath between inserts for the merges.
-EVERY_INSERT = 5_000
+# too, about 50 KB of memory a span), and a breath between inserts for the
+# merges.
+EVERY_INSERT = 2_000
 EVERY_PAUSE = 0.2
 
 
 # Each table's time column and how much of the project's time one burial
-# statement reads, so ClickHouse's memory for FINAL stays small whatever the
-# run's size (the live stack gives it a few GiB).
+# statement reads, so each statement stays small whatever the run's size
+# (the live stack gives ClickHouse 3 GiB).
 BURY_SLICES = {
-    "spans": ("start_time", timedelta(hours=2)),
-    "traces": ("created_at", timedelta(hours=6)),
+    "spans": ("start_time", timedelta(hours=6)),
+    "traces": ("created_at", timedelta(hours=12)),
     "trace_sessions": ("first_seen", timedelta(days=1)),
     "end_users": ("first_seen", timedelta(days=7)),
 }
 
 
 def _bury_sql(table: str, columns: tuple[str, ...]) -> str:
-    """One INSERT ... SELECT that writes the live rows of a project in
-    ``table`` begun in one slice of time again with ``is_deleted = 1`` and a
-    newer version. ``table`` and ``columns`` come only from this module and
-    the writers' own lists."""
+    """One INSERT ... SELECT that writes the not-deleted rows of a project
+    in ``table`` begun in one slice of time again with ``is_deleted = 1``
+    and the burial's own newer version. It reads without FINAL, streaming in
+    small blocks: a key with an older row not yet merged away gets the same
+    tombstone twice, which the table keeps once. ``table`` and ``columns``
+    come only from this module and the writers' own lists."""
     version = "_version" if "_version" in columns else "version"
     since = BURY_SLICES[table][0]
     picks = []
@@ -974,16 +980,14 @@ def _bury_sql(table: str, columns: tuple[str, ...]) -> str:
         elif column == "updated_at":
             picks.append("now64(6, 'UTC')")
         elif column == version == "_version":
-            picks.append("greatest(_version + 1, {now:UInt64})")
+            picks.append("{now:UInt64}")
         elif column == version:
-            picks.append(
-                "greatest(version + toIntervalMicrosecond(1), now64(6, 'UTC'))"
-            )
+            picks.append("fromUnixTimestamp64Micro({now_us:Int64}, 'UTC')")
         else:
             picks.append(column)
     return (
         f"INSERT INTO {table} ({', '.join(columns)}) "
-        f"SELECT {', '.join(picks)} FROM {table} FINAL "
+        f"SELECT {', '.join(picks)} FROM {table} "
         "WHERE project_id = {project:UUID} AND is_deleted = 0 "
         f"AND {since} >= fromUnixTimestamp64Micro({{lo:Int64}}, 'UTC') "
         f"AND {since} < fromUnixTimestamp64Micro({{hi:Int64}}, 'UTC')"
@@ -1043,6 +1047,7 @@ def bury_project(client, project_id: str) -> int:
                 parameters={
                     "project": project_id,
                     "now": now,
+                    "now_us": now // 1000,
                     "lo": _micros(at),
                     "hi": _micros(at + step),
                 },
