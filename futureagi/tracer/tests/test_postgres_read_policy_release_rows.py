@@ -196,9 +196,7 @@ def test_session_filter_values_for_another_org_project_is_not_found(
         workspace=workspace,
         project_id=other_project.id,
     )
-    response = trace_session_view.TraceSessionView().get_session_filter_values(
-        request
-    )
+    response = trace_session_view.TraceSessionView().get_session_filter_values(request)
 
     assert response.status_code == 400
     assert "Project not found" in str(response.data)
