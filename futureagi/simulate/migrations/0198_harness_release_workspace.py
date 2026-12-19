@@ -7,7 +7,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
     dependencies = [
         ("accounts", "0039_workspace_allow_production_scenarios"),
-        ("simulate", "0194_merge_r14_simulate"),
+        ("simulate", "0197_agent_definition_org_updated_idx"),
     ]
 
     operations = [
