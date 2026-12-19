@@ -63,7 +63,11 @@ import { Choice, NoMatches, ScopeChips, ScopeFilter } from "../TopicsScope";
 import TopicTimeline from "../TopicTimeline";
 import { DetailChart } from "../TopicDetailSummary";
 import OutcomeBar, { OutcomeLegend } from "../OutcomeBars";
-import { topicListName, topicSessionsLink } from "../topicSessionsLink";
+import {
+  topicListName,
+  topicSessionsLink,
+  valueSlice,
+} from "../topicSessionsLink";
 import LiveCloseLoop from "./loop/LiveCloseLoop";
 import { CLOSE_LOOP_ID } from "./CloseLoop";
 import TopicConversations from "./TopicConversations";
@@ -745,6 +749,27 @@ function ScopedTopic({
         tip: `Open all ${formatCount(topic.sessions)} in ${listName}`,
       }
     : null;
+  // A Which groups bar opens its group's sessions of this topic ("Prompt
+  // version is v2.4"); a group the list can't narrow to (a number range,
+  // a yes/no, filters on) opens the topic's.
+  const sliceLink = (slice) =>
+    topicSessionsLink({
+      projectId,
+      unit: data.unit,
+      lens,
+      topicId: topic.id,
+      name: topic.name,
+      back: path(topicId),
+      slice,
+    });
+  const openValue = (property, item) => {
+    const slice =
+      cohort || item?.cut
+        ? null
+        : valueSlice(property?.key, item?.v, property?.type);
+    const link = (slice ? sliceLink(slice) : null) || allSessions;
+    if (link) navigate(link);
+  };
   // One change to this lens's topics, applied at once with an Undo.
   const edit = (body, options = {}) =>
     runTopicEdit({ client, projectId, lens, body, ...options });
@@ -1385,6 +1410,7 @@ function ScopedTopic({
         }
         projectId={projectId}
         topicId={topicId}
+        onOpenValue={openValue}
         onOpenTopic={(item) =>
           navigate(liveTopicPath(scope, { id: item.topic_id, lens: item.lens }))
         }

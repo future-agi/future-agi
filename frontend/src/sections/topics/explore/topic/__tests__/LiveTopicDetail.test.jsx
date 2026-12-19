@@ -1060,6 +1060,26 @@ describe("live topic facts", () => {
     );
   });
 
+  it("opens a Which groups bar's sessions of the topic, narrowed to its group", () => {
+    const TOPIC = "8f3a51c2-0000-4000-8000-000000000001";
+    const concentration = [
+      {
+        property: { key: "plan", label: "Plan", type: "attribute" },
+        kind: "measure",
+        values: [
+          { label: "free", v: "free", sessions: 40, value: 0.5, worse: true },
+        ],
+      },
+    ];
+    h.detail.mockReturnValue({
+      data: detail({ topic: { id: TOPIC }, concentration }),
+    });
+    mount({ topicId: TOPIC });
+    fireEvent.click(screen.getByRole("button", { name: /^free/ }));
+    expect(pathname()).toBe("/dashboard/observe/p1/sessions");
+    expect(search().get("topic")).toBe(`want:${TOPIC};attr.plan=free`);
+  });
+
   it("says an empty time range in the project's own unit", () => {
     h.detail.mockReturnValue({
       data: detail({
