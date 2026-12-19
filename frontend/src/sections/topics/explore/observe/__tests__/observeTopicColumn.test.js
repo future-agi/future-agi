@@ -83,9 +83,7 @@ describe("which topic a row shows", () => {
   // so every row showed "—" and no lookup was sent.
   it("reads a Trace row's session from its dotted session.id", () => {
     const row = { trace_id: "t1", "session.id": "s1" };
-    expect(topicUnitIdOf(row, { list: "traces", unit: "sessions" })).toBe(
-      "s1",
-    );
+    expect(topicUnitIdOf(row, { list: "traces", unit: "sessions" })).toBe("s1");
     expect(topicUnitIdOf(row, { list: "traces", unit: "traces" })).toBe("t1");
   });
 });

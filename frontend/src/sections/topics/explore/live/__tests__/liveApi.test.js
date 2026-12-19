@@ -66,7 +66,12 @@ describe("useLiveRead freshness", () => {
 // finished: the list was not read again until a reload.
 describe("the Topics list while a topic sorts in", () => {
   const state = (sorting, dataUpdateCount = 1, error = null) => ({
-    data: { topics: [{ id: "t1", sorting }, { id: "t2", sorting: null }] },
+    data: {
+      topics: [
+        { id: "t1", sorting },
+        { id: "t2", sorting: null },
+      ],
+    },
     dataUpdateCount,
     error,
   });
@@ -77,9 +82,7 @@ describe("the Topics list while a topic sorts in", () => {
     expect(sortingPoll("overview", state(null))).toBe(false);
     // Only the list polls, never while its read fails, and not forever.
     expect(sortingPoll("changes", state(sorting))).toBe(false);
-    expect(sortingPoll("overview", state(sorting, 1, new Error()))).toBe(
-      false,
-    );
+    expect(sortingPoll("overview", state(sorting, 1, new Error()))).toBe(false);
     expect(sortingPoll("overview", state(sorting, 60))).toBe(false);
   });
 });
