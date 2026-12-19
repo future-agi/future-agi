@@ -23,15 +23,20 @@ _ensure_futureagi_on_path()
 
 
 def _import_tags_module():
-    try:
+    existing_django = sys.modules.get("django")
+    has_django = (
+        getattr(existing_django, "__spec__", None) is not None
+        if existing_django is not None
+        else importlib.util.find_spec("django") is not None
+    )
+    if has_django:
         from simulate.services import harness_scenario_tags
 
         return harness_scenario_tags
-    except Exception:
-        pass
 
     def _mod(name: str, **attrs):
         m = types.ModuleType(name)
+        m.__path__ = []  # type: ignore[attr-defined]
         for k, v in attrs.items():
             setattr(m, k, v)
         sys.modules[name] = m
