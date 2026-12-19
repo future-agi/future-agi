@@ -183,8 +183,10 @@ export function useMapHandoffs({
       : null;
 
   // Open in Sessions (Trace where the project counts runs or calls): a
-  // group's topic; a selection mostly in one topic, that topic; else a few
-  // dots by id.
+  // group's topic (a group with no topic page, its few dots by id); a
+  // selection mostly in one topic, that topic; any other selection, however
+  // small, says it spans groups, as the design does (a list of ids opened
+  // empty where the map's units have no rows of their own).
   const sessions = (points, topic = null, picked = false) => {
     if (!picked) {
       const link = (routed(topic) && topicLink(topic)) || dotsLink(points);
@@ -205,11 +207,6 @@ export function useMapHandoffs({
         `Opened Topic is ${host.name} · ${formatCount(top.inTop)} of the ${formatCount(top.sessions)} selected are in it`,
         "info",
       );
-      return;
-    }
-    const link = dotsLink(points);
-    if (link) {
-      go(link);
       return;
     }
     say(
