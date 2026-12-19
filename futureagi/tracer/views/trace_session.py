@@ -1186,7 +1186,11 @@ def _soft_delete_trace_session_tree(trace_sessions):
             )
 
             # The durable PG session marker denies grants even if CH cleanup fails.
-            run_deletion_hook(sweep_deleted_sessions, project_id=project_id)
+            transaction.on_commit(
+                lambda project_id=project_id: run_deletion_hook(
+                    sweep_deleted_sessions, project_id=project_id
+                )
+            )
 
 
 class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
