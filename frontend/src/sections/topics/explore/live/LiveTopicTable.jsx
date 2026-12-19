@@ -77,7 +77,7 @@ const UNSORTED = { key: null, direction: "desc" };
 
 /** A header sort in the Sort button's words: "Topic A–Z", "Users, highest
  * first". */
-export function tableSortLabel(label, key, direction) {
+function tableSortLabel(label, key, direction) {
   if (key === "name") return `${label} ${direction === "asc" ? "A–Z" : "Z–A"}`;
   return `${label}, ${direction === "asc" ? "lowest" : "highest"} first`;
 }
@@ -98,7 +98,7 @@ export default function LiveTopicTable({
   // The page holds the header sort when it names it on its Sort button;
   // else the table keeps its own.
   const [ownSort, setOwnSort] = useState(UNSORTED);
-  const sort = onSort ? heldSort ?? UNSORTED : ownSort;
+  const sort = onSort ? (heldSort ?? UNSORTED) : ownSort;
   const { measure } = model;
   const units = model.unit_label?.many || "sessions";
   const max = Math.max(1, ...topics.map((t) => t.sessions || 0));

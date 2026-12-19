@@ -222,13 +222,12 @@ describe("a suggested split", () => {
     );
     expect(option.label).toBe("Prompt Version");
     // A raw key the server title-cases ("Ide") reads raw.
-    expect(
-      splitSuggestionOption(
-        { key: "ide", label: "Ide", type: "attribute" },
-        1,
-        vi.fn(),
-      ).label,
-    ).toBe("ide");
+    const raw = splitSuggestionOption(
+      { key: "ide", label: "Ide", type: "attribute" },
+      1,
+      vi.fn(),
+    );
+    expect(raw.label).toBe("ide");
   });
 });
 

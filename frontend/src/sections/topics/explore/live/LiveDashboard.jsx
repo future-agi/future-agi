@@ -1058,7 +1058,7 @@ function ReadyDashboard({
   const tableSorted = view === "table" && Boolean(tableSort?.key);
   const sortShown = tableSorted
     ? { id: "table", label: tableSort.label }
-    : sorts.find((s) => s.id === sortUsed.id) ?? sorts[0];
+    : (sorts.find((s) => s.id === sortUsed.id) ?? sorts[0]);
   // The Explore views a control leaves as they are, named in its menu as
   // the View menu names them ("Where call time goes" on a voice project).
   const viewTitles = new Map(views.map((v) => [v.id, v.label]));
