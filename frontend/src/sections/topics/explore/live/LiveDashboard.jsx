@@ -93,6 +93,8 @@ import {
 } from "./liveModel";
 import ReviewDrawer from "./customize/ReviewDrawer";
 import LiveTiles from "./LiveTiles";
+import LiveFeelView from "./LiveFeelView";
+import { feelShareOf, feelShareOptions } from "./feelModel";
 import LiveInsights from "./LiveInsights";
 import LiveSplitView from "./LiveSplitView";
 import { rowsWithoutSplitKey } from "./splitView";
@@ -918,6 +920,26 @@ function ReadyDashboard({
     () => cachedRead(client, "overview", overviewParams),
   );
   const showHero = view === "bars" && !split && !topicQuery(query) && !editing;
+  // How users feel draws its own picture on the bars (overview.js:2085):
+  // the requests (What users want), each split by feeling and measured by a
+  // feeling's share, which the server reads per request with the average
+  // across every session as the read's total.
+  const feelPicture = lensId === "feel" && showHero && !basic;
+  const feelShare = feelShareOf(params.get("measure"));
+  const showMeasure =
+    !map && !feelPicture && !NO_MEASURE_VIEWS.has(view) && measures.length > 0;
+  const feelRead = useLiveRead(
+    "overview",
+    {
+      ...scope,
+      lens: "want",
+      measure: feelShare.id,
+      // Highest share first (lowest for Satisfied), unless the Sort asks
+      // for most sessions or A to Z.
+      sort: ["sessions", "name"].includes(sort?.id) ? sort.id : "measure",
+    },
+    enabled && feelPicture,
+  );
   // Basic error counts already rank the attention cards from the overview,
   // so the change read stays off there; while the first 30 days are still
   // sorting there is nothing to compare yet (the read answers 409).
@@ -1599,6 +1621,15 @@ function ReadyDashboard({
         )}
         {breakdown ? (
           splitView
+        ) : feelPicture ? (
+          <LiveFeelView
+            feelings={source?.feelings}
+            feelTopics={topics}
+            read={feelRead}
+            share={feelShare}
+            units={counted}
+            topicPath={topicPath}
+          />
         ) : (
           <Results
             key={lensId + view}
@@ -1684,11 +1715,22 @@ function ReadyDashboard({
             caption="Pictures of the same topics; each Explore view answers one question."
           />
           {map && <Box ref={setMapLead} sx={{ display: "contents" }} />}
+          {/* How users feel's picture is measured by a feeling's share
+              (overview.js:1187-1189), and its rows sort by it. */}
+          {feelPicture && (
+            <Choice
+              label="Measure"
+              value={feelShare.id}
+              options={feelShareOptions(choices.data)}
+              onSelect={(id) => change({ measure: id })}
+              caption="A feeling's share of each request's sessions; the requests sort by it."
+            />
+          )}
           {/* Measure stays on the pictures, What moved and Who is hit
               hardest; the other Explore views hide it, as they count by
               their own numbers. On the pictures its menu's "Does not
               change" line names the views it leaves as they are. */}
-          {!map && !NO_MEASURE_VIEWS.has(view) && measures.length > 0 && (
+          {showMeasure && (
             <Choice
               label="Measure"
               value={measure}

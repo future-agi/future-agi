@@ -1139,6 +1139,148 @@ describe("the toolbar's menus", () => {
   });
 });
 
+// How users feel was drawn as an ordinary grouping (four feelings, by
+// resolution rate); the design draws the requests split by feeling.
+describe("How users feel, by request", () => {
+  const feelTopic = (id, name, sessions) => ({
+    ...REFUNDS,
+    id,
+    lens: "feel",
+    name,
+    sessions,
+  });
+  const wantTopic = (id, name, value, feelings) => ({
+    ...REFUNDS,
+    id,
+    lens: "want",
+    name,
+    sessions: 500,
+    feelings,
+    measure: { value, previous: null, delta: null, significant: false },
+  });
+  const FEELINGS = {
+    satisfied: 600,
+    neutral: 250,
+    confused: 50,
+    frustrated: 100,
+  };
+  const answerFeel = () =>
+    state.get.mockImplementation((url, config) => {
+      reads.push(url);
+      const kind = url.split("/").filter(Boolean).pop();
+      if (kind === "overview" && config?.params?.lens === "want")
+        return ok(
+          overviewOf(
+            [
+              wantTopic("refunds", "Refunds", 0.3, {
+                satisfied: 200,
+                neutral: 100,
+                confused: 50,
+                frustrated: 150,
+              }),
+              wantTopic("track", "Track an order", 0.1, {
+                satisfied: 400,
+                neutral: 50,
+                confused: 0,
+                frustrated: 50,
+              }),
+            ],
+            {
+              sessions: 1000,
+              matched_sessions: 1000,
+              measure: { value: 0.2 },
+            },
+          ),
+        );
+      if (kind === "overview")
+        return ok({
+          ...overviewOf([
+            feelTopic("sat", "Satisfied", 600),
+            feelTopic("neu", "Neutral", 250),
+            feelTopic("con", "Confused", 50),
+            feelTopic("fru", "Frustrated", 100),
+          ]),
+          feelings: FEELINGS,
+        });
+      return answers[kind] ? answers[kind]() : fail();
+    });
+  const feelConfig = {
+    lenses: [
+      { id: "want", name: "What users want" },
+      { id: "feel", name: "How users feel" },
+    ],
+  };
+
+  it("draws every session by feeling, then each request split by feeling with its share", async () => {
+    answerFeel();
+    setup({ entry: "/?lens=feel", config: feelConfig });
+    const picture = await screen.findByRole(
+      "region",
+      { name: "How users feel, by request" },
+      { timeout: 8000 },
+    );
+    expect(within(picture).getByText("All 1,000 sessions")).toBeVisible();
+    const refunds = await within(picture).findByRole("link", {
+      name: "Refunds: 30% frustrated",
+    });
+    // 10 points above the 20% average.
+    expect(within(refunds).getByTestId("feel-call-out")).toHaveTextContent(
+      "↑10",
+    );
+    const track = within(picture).getByRole("link", {
+      name: "Track an order: 10% frustrated",
+    });
+    expect(within(track).queryByTestId("feel-call-out")).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Measure: Frustrated share" }),
+    ).toBeVisible();
+    // The requests are read with the feeling's share, highest first.
+    const [, asked] = state.get.mock.calls.find(
+      ([url, config]) =>
+        url.endsWith("/overview/") && config?.params?.lens === "want",
+    );
+    expect(asked.params).toMatchObject({
+      measure: "frustrated_share",
+      sort: "measure",
+    });
+  });
+
+  it("re-reads the requests by the share picked in Measure", async () => {
+    answerFeel();
+    setup({
+      entry: "/?lens=feel&measure=satisfied_share",
+      config: feelConfig,
+    });
+    await screen.findByRole(
+      "region",
+      { name: "How users feel, by request" },
+      { timeout: 8000 },
+    );
+    expect(
+      screen.getByRole("button", { name: "Measure: Satisfied share" }),
+    ).toBeVisible();
+    await waitFor(() =>
+      expect(
+        state.get.mock.calls.some(
+          ([url, config]) =>
+            url.endsWith("/overview/") &&
+            config?.params?.lens === "want" &&
+            config.params.measure === "satisfied_share",
+        ),
+      ).toBe(true),
+    );
+    // The feelings' own read keeps the page's measure.
+    expect(
+      state.get.mock.calls.some(
+        ([url, config]) =>
+          url.endsWith("/overview/") &&
+          config?.params?.lens === "feel" &&
+          config.params.measure === "satisfied_share",
+      ),
+    ).toBe(false);
+  });
+});
+
 describe("a scope with no sessions", () => {
   const idle = { ...REFUNDS, sessions: 0 };
 
