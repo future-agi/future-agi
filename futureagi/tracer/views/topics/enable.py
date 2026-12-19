@@ -85,6 +85,8 @@ def _models_refused(config: TopicConfig) -> str | None:
         return None
     refused = setup_refusal()
     return f"{refused} {BASIC_INSTEAD}" if refused is not None else None
+
+
 PREVIEW_NOT_STARTED = "The preview couldn't be started. Try again shortly."
 
 
