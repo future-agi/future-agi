@@ -459,6 +459,7 @@ def test_run_prompt_views_forward_request_into_validated_request_serializer_cont
     for view_cls, payload in cases:
         seen_requests: list = []
         fake_request = SimpleNamespace(
+            method="POST",
             data=payload,
             query_params={},
             organization=org,
@@ -479,6 +480,11 @@ def test_run_prompt_views_forward_request_into_validated_request_serializer_cont
             patch(
                 "agentic_eval.core_evals.run_prompt.litellm_response.get_model_mode",
                 return_value="chat",
+            ),
+            patch(
+                "agentic_eval.core_evals.run_prompt.litellm_models."
+                "resolve_scoped_custom_model",
+                return_value=None,
             ),
             patch("litellm.utils.supports_audio_input", return_value=False),
         ):
