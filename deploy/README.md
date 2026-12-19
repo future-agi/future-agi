@@ -985,14 +985,19 @@ starts an Omega gateway. With no upstream configured, nginx answers
 `GET /omega/api/healthz` with HTTP 200 JSON `{"live":false}`, and both
 `/omega/api/*` and `/omega/console/*` with HTTP 404 JSON.
 
-> **External Omega EE required.** This checkout ships the nginx routes, the
-> Compose overlays (with a source build for `omega-gateway`), the gateway's
-> Console listener, `/accounts/omega/session-exchange/`, runtime
+> **Opt-in Omega EE and Console bundle profiles (`--profile omega-ee`, `--profile omega-console-bundle`).**
+> This checkout ships the nginx routes, the Compose overlays (with a source build
+> for `omega-gateway` and opt-in `omega-ee` and `omega-console-bundle` profiles),
+> the gateway's Console listener, `/accounts/omega/session-exchange/`, runtime
 > `VITE_OMEGA_CONSOLE` / `VITE_OMEGA_CONSOLE_URL` injection, and the Omega
-> pages (the **Agent infrastructure** sidebar group). It does not ship a
-> published `omega-gateway` image, a prebuilt Omega Console, or Omega EE:
-> point `OMEGA_REMOTE_BASE_URL` at your Omega EE instance and mount a Console
-> embed build (see [Omega Console](#omega-console)). In auto mode
+> pages (the **Agent infrastructure** sidebar group). No prebuilt `omega-ee` or
+> `omega-console-static` image is published yet: enable `--profile omega-ee`
+> (default image `futureagi/omega-ee:local`, override with `OMEGA_EE_IMAGE`) or
+> run `./bin/install --with-omega` to wire `omega`, `omega-console-bundle`, and
+> `omega-ee` together (both `OMEGA_REMOTE_BASE_URL` on `omega-gateway` and
+> `OMEGA_EE_INTERNAL_URL` on `app`/`backend` default to `http://omega-ee:8787`,
+> while an explicit env value still wins to point at an external Omega EE
+> instance). See [Omega Console](#omega-console). In auto mode
 > (`VITE_OMEGA_CONSOLE` unset), a healthy gateway answering `{"live":true}` on
 > `/omega/api/healthz` turns the **Agent infrastructure** sidebar group on;
 > without a reachable gateway (or with `VITE_OMEGA_CONSOLE=0`), the sidebar
@@ -1031,6 +1036,7 @@ Compose refuses to start the overlay until each of these is set:
 | `OMEGA_GATEWAY_ROUTE_POLICY_FILE` | Host path of the gateway route policy file. |
 | `OMEGA_CONSOLE_STATIC_DIR` | Host path of a locally built Omega Console (overrides the `omega_console_static` volume; use this until `omega-console-static` is published). |
 | `OMEGA_CONSOLE_STATIC_IMAGE` | Opt-in `omega-console-static` bundle image used by `--profile omega-console-bundle` (no image is published yet; defaults to local tag `futureagi/omega-console-static:local`; once published by Omega EE's `publish-ee-registry` workflow, set to `us-central1-docker.pkg.dev/futureagiprimary/omega-ee/omega-console-static:<version>` and pin by `@sha256:...` digest). |
+| `OMEGA_EE_IMAGE` | Opt-in `omega-ee` runtime image used by `--profile omega-ee` (and `./bin/install --with-omega`); defaults to local tag `futureagi/omega-ee:local` and starts with self-host sandbox env (`OMEGA_RELEASE_PROFILE=selfhost`, `OMEGA_WORKSPACE_SANDBOXES=1`, `OMEGA_CONTAINER_SANDBOX=1`, `OMEGA_WORKSPACE_SANDBOX_ALLOW_LOCAL=1`). |
 
 `./services/omega-gateway/scripts/init-selfhost.sh` writes a host-events
 secrets file (`mode 0600`), and

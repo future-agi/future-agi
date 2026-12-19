@@ -31,6 +31,7 @@ OVERLAY_ENV = {
 }
 LOCAL_GATEWAY_IMAGE = "futureagi/omega-gateway:local"
 LOCAL_CONSOLE_BUNDLE_IMAGE = "futureagi/omega-console-static:local"
+LOCAL_OMEGA_EE_IMAGE = "futureagi/omega-ee:local"
 OVERLAY_FILES = (
     ["docker-compose.yml", "deploy/docker-compose.omega.standalone.yml"],
     ["docker-compose.distributed.yml", "deploy/docker-compose.omega.distributed.yml"],
@@ -49,7 +50,14 @@ def _compose_run(
         k: v
         for k, v in os.environ.items()
         if k not in OVERLAY_ENV
-        and k not in {"COMPOSE_PROFILES", "OMEGA_CONSOLE_STATIC_IMAGE"}
+        and k
+        not in {
+            "COMPOSE_PROFILES",
+            "OMEGA_CONSOLE_STATIC_IMAGE",
+            "OMEGA_EE_IMAGE",
+            "OMEGA_REMOTE_BASE_URL",
+            "OMEGA_EE_INTERNAL_URL",
+        }
     }
     return subprocess.run(
         cmd,
@@ -1026,3 +1034,121 @@ class OmegaConsoleThroughUiNginxTests(unittest.TestCase):
                     },
                 )
             self._docker("rmi", "-f", img_v1, img_v2, check=False)
+
+    def test_opt_in_omega_ee_profile_defaults_sandbox_env_and_explicit_overrides(
+        self,
+    ) -> None:
+        custom_ee_image = "registry.example/omega-ee:1.2.3"
+        custom_remote = "https://external-ee.example.com"
+        for files in OVERLAY_FILES:
+            backend_svc = "app" if files[0] == "docker-compose.yml" else "backend"
+
+            # Without --profile omega-ee, the omega-ee service does not render.
+            omega_only = _compose_config(
+                files, "--profile", "omega", env=REQUIRED_OVERLAY_ENV
+            )
+            self.assertNotIn("omega-ee", omega_only["services"], files)
+
+            # With --profile omega-ee, omega-ee renders with local default image,
+            # self-host sandbox env, healthcheck, and default internal/remote URLs.
+            ee_cfg = _compose_config(
+                files,
+                "--profile",
+                "omega",
+                "--profile",
+                "omega-ee",
+                env=REQUIRED_OVERLAY_ENV,
+            )
+            self.assertIn("omega-ee", ee_cfg["services"], files)
+            ee = ee_cfg["services"]["omega-ee"]
+            self.assertEqual(ee["profiles"], ["omega-ee"], files)
+            self.assertEqual(ee["image"], LOCAL_OMEGA_EE_IMAGE, files)
+            self.assertTrue(ee["read_only"], files)
+            self.assertEqual(ee["cap_drop"], ["ALL"], files)
+            self.assertIn("no-new-privileges:true", ee["security_opt"], files)
+            self.assertIn("healthcheck", ee, files)
+            ee_env = ee["environment"]
+            self.assertEqual(ee_env["OMEGA_RELEASE_PROFILE"], "selfhost", files)
+            self.assertEqual(str(ee_env["OMEGA_WORKSPACE_SANDBOXES"]), "1", files)
+            self.assertEqual(str(ee_env["OMEGA_CONTAINER_SANDBOX"]), "1", files)
+            self.assertEqual(
+                str(ee_env["OMEGA_WORKSPACE_SANDBOX_ALLOW_LOCAL"]), "1", files
+            )
+            gw = ee_cfg["services"]["omega-gateway"]
+            self.assertEqual(
+                gw["environment"]["OMEGA_REMOTE_BASE_URL"],
+                "http://omega-ee:8787",
+                files,
+            )
+            self.assertIn(
+                "omega-ee",
+                gw["environment"]["OMEGA_GATEWAY_LOCAL_HOSTS"].split(","),
+                files,
+            )
+            self.assertEqual(
+                gw["depends_on"]["omega-ee"]["condition"], "service_healthy", files
+            )
+            self.assertFalse(gw["depends_on"]["omega-ee"]["required"], files)
+            self.assertEqual(
+                ee_cfg["services"][backend_svc]["environment"]["OMEGA_EE_INTERNAL_URL"],
+                "http://omega-ee:8787",
+                files,
+            )
+
+            # Explicit env wins for image, gateway remote URL, and backend internal URL.
+            override_cfg = _compose_config(
+                files,
+                "--profile",
+                "omega",
+                "--profile",
+                "omega-ee",
+                env={
+                    **REQUIRED_OVERLAY_ENV,
+                    "OMEGA_EE_IMAGE": custom_ee_image,
+                    "OMEGA_REMOTE_BASE_URL": custom_remote,
+                    "OMEGA_EE_INTERNAL_URL": custom_remote,
+                },
+            )
+            self.assertEqual(
+                override_cfg["services"]["omega-ee"]["image"], custom_ee_image, files
+            )
+            self.assertEqual(
+                override_cfg["services"]["omega-gateway"]["environment"][
+                    "OMEGA_REMOTE_BASE_URL"
+                ],
+                custom_remote,
+                files,
+            )
+            self.assertEqual(
+                override_cfg["services"][backend_svc]["environment"][
+                    "OMEGA_EE_INTERNAL_URL"
+                ],
+                custom_remote,
+                files,
+            )
+
+    def test_bin_install_with_omega_flag_wires_all_three_profiles(self) -> None:
+        install_script = (ROOT / "bin/install").read_text(encoding="utf-8")
+        self.assertIn("--with-omega)", install_script)
+        self.assertIn("deploy/docker-compose.omega.standalone.yml", install_script)
+        self.assertIn("deploy/docker-compose.omega.distributed.yml", install_script)
+        self.assertIn(
+            "for omega_profile in omega omega-console-bundle omega-ee; do",
+            install_script,
+        )
+        # Verify bin/install --help documents --with-omega and passes bash -n.
+        syntax = subprocess.run(
+            ["bash", "-n", str(ROOT / "bin/install")],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(syntax.returncode, 0, syntax.stderr)
+        help_proc = subprocess.run(
+            ["bash", str(ROOT / "bin/install"), "--help"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(help_proc.returncode, 0, help_proc.stderr)
+        self.assertIn("--with-omega", help_proc.stdout)

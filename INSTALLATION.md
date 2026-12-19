@@ -1187,6 +1187,10 @@ reaches through the Omega gateway
 ([services/omega-gateway/README.md](services/omega-gateway/README.md)). To
 start the `omega-gateway` sidecar with Compose (`--profile omega`, built from
 `services/omega-gateway` with health checks when `OMEGA_GATEWAY_IMAGE` is unset)
+— or run the full local Omega stack (`--profile omega --profile omega-console-bundle --profile omega-ee`,
+which `./bin/install --with-omega` enables automatically, defaulting
+`OMEGA_EE_IMAGE` to `futureagi/omega-ee:local`, `OMEGA_REMOTE_BASE_URL` and
+`OMEGA_EE_INTERNAL_URL` to `http://omega-ee:8787`, with explicit env winning) —
 and toggle `VITE_OMEGA_CONSOLE` at runtime in `.env` (`/config.js`) without
 rebuilding the frontend image, see
 [deploy/README.md](deploy/README.md#omega-gateway---profile-omega-optional). An
@@ -1223,11 +1227,13 @@ organization can create a sandbox only when both of these are on:
 2. **Omega EE has its sandbox runtime on.** Admitting `sandboxes` in Future AGI
    does not turn it on. EE decides by its own rule, and until it is on EE
    refuses every sandbox call with `sandboxes_unavailable`:
-   - **Single node:** run Omega EE with the `selfhost` profile
-     (`OMEGA_RELEASE_PROFILE=selfhost`) or a local container binding
-     (`OMEGA_CONTAINER_SANDBOX=1` or `OMEGA_WORKSPACE_SANDBOX_ALLOW_LOCAL=1`),
-     with `OMEGA_WORKSPACE_SANDBOXES=1`. No `OMEGA_RELEASED_PARTS=hosted_sandboxes`
-     declaration is needed on a single node.
+   - **Single node:** enable the opt-in Compose `--profile omega-ee` service
+     (included by `./bin/install --with-omega`, using `OMEGA_EE_IMAGE` defaulting
+     to `futureagi/omega-ee:local`), or run Omega EE directly with the `selfhost`
+     profile (`OMEGA_RELEASE_PROFILE=selfhost`) and local container sandbox env
+     (`OMEGA_WORKSPACE_SANDBOXES=1`, `OMEGA_CONTAINER_SANDBOX=1`,
+     `OMEGA_WORKSPACE_SANDBOX_ALLOW_LOCAL=1`). No
+     `OMEGA_RELEASED_PARTS=hosted_sandboxes` declaration is needed on a single node.
    - **Two machines (a dedicated sandbox host):** declare
      `OMEGA_RELEASED_PARTS=hosted_sandboxes` on **both** the Console daemon and
      the sandbox-host daemon (the sandbox host runs under EE's hosted profile),
