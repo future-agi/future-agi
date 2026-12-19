@@ -13,6 +13,7 @@ import {
   flipWords,
   flipsOf,
   foldPath,
+  rescoreFlipsOf,
   sectionOf,
   showsPairs,
 } from "./whyBehaviour";
@@ -50,7 +51,8 @@ export default function BehaviourSection({
   if (!section) return null;
   const model = behaviourOf(result);
   const pairs = showsPairs(result);
-  const flips = pairs ? flipsOf(result) : null;
+  // When the eval changed, its re-score's flips: the same runs scored twice.
+  const flips = pairs ? flipsOf(result) : rescoreFlipsOf(result, explanation);
   const example = pairs ? examplePairOf(result) : null;
   if (!model && !flips && !example) return null;
   const measurement = result?.family === "measurement";
