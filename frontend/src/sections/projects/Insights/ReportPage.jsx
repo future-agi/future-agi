@@ -10,6 +10,7 @@ import {
   Alert,
   Box,
   Button,
+  Divider,
   IconButton,
   InputBase,
   ListItemIcon,
@@ -391,12 +392,16 @@ export function ReportHeader({
               secondaryTypographyProps={{ variant: "caption" }}
             />
           </MenuItem>
+          {/* The danger item, after a divider and in red, as the design's
+              menu has it. */}
+          <Divider />
           <MenuItem
             disabled={!canRun}
             onClick={() => {
               setAnchor(null);
               onDelete();
             }}
+            sx={{ color: "status.danger.fg" }}
           >
             <ListItemIcon sx={{ color: "inherit" }}>
               <Iconify icon="solar:trash-bin-trash-linear" width={18} />

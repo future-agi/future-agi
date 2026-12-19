@@ -150,6 +150,10 @@ function RerunForm({
   const credits =
     (sameRows ? sameCost.data?.credits : count.data?.credits) || null;
   const creditLimited = Boolean(credits?.limited);
+  // An install that can't run reports at all (no license for the managed
+  // models) says so here, as New report does, rather than failing the run.
+  const setupBlocker =
+    (sameRows ? sameCost.data?.setup : count.data?.setup)?.message || "";
   const sentence = sampleSentence({
     unit,
     total,
@@ -307,13 +311,23 @@ function RerunForm({
               </Typography>
             </Box>
           )}
-          {starting.state.status === "error" && (
+          {starting.state.status === "error" ? (
             <Alert severity="error">
               <ErrorText
                 message={starting.state.error}
                 billing={starting.state.billing}
               />
             </Alert>
+          ) : (
+            setupBlocker && (
+              <Typography
+                variant="body2"
+                color="status.danger.fg"
+                data-testid="rerun-setup-blocker"
+              >
+                {setupBlocker}
+              </Typography>
+            )
           )}
         </Stack>
       </DialogContent>
@@ -330,6 +344,7 @@ function RerunForm({
           disabled={
             busy ||
             creditLimited ||
+            Boolean(setupBlocker) ||
             counting ||
             costing ||
             (sameRows ? sameCost.isError : count.isError) ||

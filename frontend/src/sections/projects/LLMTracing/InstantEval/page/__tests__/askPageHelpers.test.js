@@ -814,6 +814,26 @@ describe("a run's scope asked again", () => {
       label: "Refund status",
       topic,
     });
+    // In the hub a topic keeps its own window, as the same rows are asked.
+    expect(
+      rerunScope(
+        {
+          filters: [windowItem(OLD)],
+          date_preset: "7D",
+          label: "Refund status",
+          topic,
+        },
+        {},
+        NOW,
+        { sameRows: true },
+      ),
+    ).toEqual({
+      filters: [windowItem(OLD)],
+      window: OLD,
+      datePreset: "Custom",
+      label: "Refund status",
+      topic,
+    });
   });
 });
 

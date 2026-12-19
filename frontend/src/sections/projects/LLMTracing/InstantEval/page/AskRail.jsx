@@ -25,6 +25,7 @@ import { answerText } from "../instantEvalAnswers";
 import { ANSWER_TYPES } from "../instantEvalPayloads";
 import { formatAgo } from "../instantEvalUnits";
 import { answerColor, problemAnswerColor } from "../results/answerColors";
+import { problemAnswer as wordsProblemAnswer } from "src/sections/topics/explore/track/problemAnswer";
 import AskLiveGroup from "./AskLiveGroup";
 import { dayGroup, hubCardMeta } from "./askFormat";
 import { formatShare } from "./viz/askAnswers";
@@ -45,10 +46,21 @@ const PREVIEW_HISTORY = {
 
 // The first question's answers as a thin bar, with the rows Jev couldn't
 // answer hatched in red at its end.
-function SplitBar({ item, counts, hub = false }) {
+function SplitBar({ item: asked, counts, hub = false }) {
   const theme = useTheme();
-  // In the hub the answer you want less of reads red and the other grey.
+  // In the hub the answer you want less of reads red and the other grey:
+  // the one the question names, else the one its words point to ("No"
+  // unless it asks whether something went wrong), as the run page marks it.
   const colorOf = hub ? problemAnswerColor : answerColor;
+  const item =
+    hub && asked.answerType === ANSWER_TYPES.YES_NO && !asked.problemAnswer
+      ? {
+          ...asked,
+          problemAnswer: wordsProblemAnswer({
+            question: asked.fullQuestion || asked.question,
+          }),
+        }
+      : asked;
   const { labels, answered, failed } = answeredSplit(item, counts);
   const total = answered + failed;
   if (!total) return null;

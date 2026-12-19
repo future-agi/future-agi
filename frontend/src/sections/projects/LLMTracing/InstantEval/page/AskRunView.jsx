@@ -250,6 +250,15 @@ function sampleWords(run) {
   )}`;
 }
 
+// What a run cost: the credits its answers used once it finished, else the
+// estimate; null where nothing is billed.
+function runCredits(run, finished = run.status === "done") {
+  if (finished && run.creditsUsed != null) return creditCount(run.creditsUsed);
+  return run.summary?.credits_estimate
+    ? creditWords(run.summary.credits_estimate)
+    : null;
+}
+
 function StatusLine({ run, unit, creating }) {
   const { inHub } = useInsightsHub();
   const meta = unitMeta(unit);
@@ -318,12 +327,7 @@ function StatusLine({ run, unit, creating }) {
       .join(" · ");
   const progress = run.total ? (settled / run.total) * 100 : 0;
   const finished = !live && !creating && run.status !== "loading";
-  const credits =
-    finished && run.creditsUsed != null
-      ? creditCount(run.creditsUsed)
-      : run.summary?.credits_estimate
-        ? creditWords(run.summary.credits_estimate)
-        : null;
+  const credits = runCredits(run, finished);
   // Who started it, when and what it cost: a caption on Observe, the ⓘ
   // beside the status inside the hub.
   const startedBy = run.createdBy
@@ -1251,7 +1255,22 @@ export default function AskRunView({
     numbersDetail.push(
       `Agrees with Topics: ${(agreed.yes * 100).toFixed(1)}% Yes vs ${(agreed.topics * 100).toFixed(1)}% resolved, give or take ${agreed.margin.toFixed(1)} points.`,
     );
-  // Inside the hub the answer type is a chip at the start of the meta line.
+  // How long it took, what it cost and who started it, when: "Took 41 s ·
+  // 2.9 credits. Started by Ana, Dec 19, 1:38 AM."
+  if (inHub && split) {
+    const cost = [
+      run.status === "done" ? runTime(run, "Took ") : "",
+      runCredits(run),
+    ].filter(Boolean);
+    const who = run.createdBy?.name || run.createdBy?.email;
+    const when = run.startedAt ? `, ${formatWhen(run.startedAt)}` : "";
+    const starter = who ? `Started by ${who}${when}.` : null;
+    const line = [cost.length ? `${cost.join(" · ")}.` : null, starter]
+      .filter(Boolean)
+      .join(" ");
+    if (line) numbersDetail.push(line);
+  }
+  // Inside the hub the answer type is a chip beside the question.
   const answerTypeChip =
     inHub && question
       ? question.answerType === ANSWER_TYPES.CATEGORY
@@ -1662,6 +1681,11 @@ export default function AskRunView({
     retry: false,
   });
   const answeredLive = inHub && hasLiveStatus(liveTask.data);
+  // The Live dot's tooltip: "Keeps answering every new session since Dec 16,
+  // 1:38 AM".
+  const liveSince = liveTask.data?.created_at;
+  const since = liveSince ? ` since ${formatWhen(liveSince)}` : "";
+  const liveTip = `Keeps answering every new ${meta.noun}${since}`;
   // The hub's Keep answering, in the run's ⋯ as the design has it: starts
   // the live task (resuming a stopped match), or once it answers, stops it.
   // The toast says where it is saved, and the rail's live group hears of it.
@@ -1902,6 +1926,33 @@ export default function AskRunView({
   // While an answer is focused the selection bar floats at the bottom: the
   // page keeps room under its last rows so the bar never covers them.
   const barRoom = Boolean(filterLabel) && (tableTotal ?? 1) > 0;
+  // The way forward from a cancelled or failed run; a selection's Find
+  // patterns takes the primary while it's on.
+  const rerunPlain = run.status === "done" || Boolean(filterLabel);
+  const runAgainButton = (
+    <Button
+      size="small"
+      variant={rerunPlain ? "outlined" : "contained"}
+      color={rerunPlain ? "inherit" : "primary"}
+      disabled={
+        !canRun ||
+        !jev.available ||
+        jev.isLoading ||
+        rerunning ||
+        Boolean(runAgainConfirm)
+      }
+      startIcon={<Iconify icon="solar:refresh-linear" width={16} />}
+      onClick={() => onRunAgain()}
+    >
+      {rerunning
+        ? "Starting…"
+        : needsEvaluator
+          ? "Recreate question"
+          : failedBeforeAnswering
+            ? "Retry"
+            : "Run again"}
+    </Button>
+  );
   return (
     <Box
       sx={{
@@ -1978,6 +2029,16 @@ export default function AskRunView({
                     <Skeleton variant="text" width={420} />
                   ))}
               </Typography>
+              {/* Inside the hub the answer type is a chip beside the
+                  question. */}
+              {answerTypeChip && (
+                <Chip
+                  size="small"
+                  variant="outlined"
+                  label={answerTypeChip}
+                  sx={{ flexShrink: 0, mt: 0.25 }}
+                />
+              )}
             </Box>
             <Stack
               direction="row"
@@ -2006,36 +2067,16 @@ export default function AskRunView({
                 />
               )}
               {onRunAgain && RERUNNABLE_STATES.has(run.status) && (
-                <Button
-                  size="small"
-                  // The way forward from a cancelled or failed run; a
-                  // selection's Find patterns takes the primary while it's on.
-                  variant={
-                    run.status === "done" || filterLabel
-                      ? "outlined"
-                      : "contained"
-                  }
-                  color={
-                    run.status === "done" || filterLabel ? "inherit" : "primary"
-                  }
-                  disabled={
-                    !canRun ||
-                    !jev.available ||
-                    jev.isLoading ||
-                    rerunning ||
-                    Boolean(runAgainConfirm)
-                  }
-                  startIcon={<Iconify icon="solar:refresh-linear" width={16} />}
-                  onClick={() => onRunAgain()}
+                <Tooltip
+                  arrow
+                  describeChild
+                  // The design's word for it in the hub: the same rows.
+                  title={inHub ? `Ask again on the same ${meta.plural}` : ""}
                 >
-                  {rerunning
-                    ? "Starting…"
-                    : needsEvaluator
-                      ? "Recreate question"
-                      : failedBeforeAnswering
-                        ? "Retry"
-                        : "Run again"}
-                </Button>
+                  <Box component="span" sx={{ display: "inline-flex" }}>
+                    {runAgainButton}
+                  </Box>
+                </Tooltip>
               )}
               {/* Without Jev's key a run can't start again: why, beside it,
                   as the composer says it beside Ask. */}
@@ -2166,9 +2207,6 @@ export default function AskRunView({
               useFlexGap
               sx={{ mt: 0.5 }}
             >
-              {answerTypeChip && (
-                <Chip size="small" variant="outlined" label={answerTypeChip} />
-              )}
               <Typography
                 variant="body2"
                 color="text.subtitle"
@@ -2177,11 +2215,15 @@ export default function AskRunView({
                 {metaLine.join(" · ")}
               </Typography>
               {answeredLive && (
-                <StatusBadge
-                  variant="dot"
-                  status="live"
-                  title={`A live task answers new matching ${meta.plural}`}
-                />
+                <Tooltip arrow describeChild title={liveTip}>
+                  <Box
+                    component="span"
+                    tabIndex={0}
+                    sx={{ display: "inline-flex", cursor: "help" }}
+                  >
+                    <StatusBadge variant="dot" status="live" />
+                  </Box>
+                </Tooltip>
               )}
             </Stack>
           ) : (

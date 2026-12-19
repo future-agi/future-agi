@@ -143,6 +143,10 @@ const USER_FACING_CODES = new Set([
   "insight_unavailable",
   "model_unavailable",
   "users_still_counting",
+  // A run this install can't complete (no license for the managed models,
+  // or their setup): its reason, not "try again", which can't help.
+  "license",
+  "model_setup",
 ]);
 
 // Refusals the capability service words for people: the feature by name and

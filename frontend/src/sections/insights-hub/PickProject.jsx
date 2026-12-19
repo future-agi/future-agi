@@ -335,7 +335,7 @@ function usePickState() {
   } else if (preview === "empty" || !projects.data?.length) {
     state = "empty";
   }
-  return { state, projects };
+  return { state, projects, preview };
 }
 
 function Content({ state, projects, tab, headlines, measuring }) {
@@ -410,7 +410,7 @@ function orgMatchCount(filters, org) {
 }
 
 function PickFrame({ tab, topics }) {
-  const { state, projects } = usePickState();
+  const { state, projects, preview } = usePickState();
   // Each card's headline measure is Topics', so it needs Topics on, and it is
   // Insights data: read it only once the organization is known to have
   // Insights, never before that check (nor without the licence).
@@ -426,8 +426,10 @@ function PickFrame({ tab, topics }) {
   const [filterAnchor, setFilterAnchor] = useState(null);
   const filters = useMemo(() => rows.map(buildApiFilterFromPanelRow), [rows]);
   // Only Topics reads All projects: Ask and Reports ask for a project, even
-  // with the overview already read (and cached) from the Topics tab.
-  const onTopics = topics && tab === HUB_TABS.TOPICS;
+  // with the overview already read (and cached) from the Topics tab. A
+  // ?state= preview shows that state on Topics too, in place of the
+  // overview.
+  const onTopics = topics && tab === HUB_TABS.TOPICS && !preview;
   const org = useOrgOverview(range, onTopics && insightsOn, undefined, filters);
   const overview = onTopics && org.data?.projects?.some((p) => p.topics_live);
   // No first-visit strip here: with no project its links could open
