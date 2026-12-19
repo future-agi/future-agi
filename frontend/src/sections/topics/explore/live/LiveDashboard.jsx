@@ -657,9 +657,25 @@ export default function LiveDashboard(props) {
     );
   if (config.status !== "backfilling")
     return <ReadyDashboard {...props} cohort={cohort} selection={selection} />;
+  // Group by stays reachable while the first sort runs, as in the design.
+  const firstLenses = liveLenses(config);
+  const firstLens = selected(firstLenses, params.get("lens"));
   return (
     <Stack gap={2} sx={{ px: { xs: 1.5, sm: 3 }, pt: 2, pb: 4, minWidth: 0 }}>
       <Stack {...row}>
+        {firstLens && (
+          <Choice
+            label="Group by"
+            options={lensOptions(firstLenses, config)}
+            value={firstLens.id}
+            onSelect={(id) => {
+              const next = new URLSearchParams(params);
+              next.set("lens", id);
+              setParams(next, { replace: true });
+            }}
+            caption={`Which way to group the ${unitWords(config).many}. Each one is a list of topics found by itself.`}
+          />
+        )}
         <StatusItem config={config} />
         <PageMenu config={config} canWrite={canWrite} onSettings={onSettings} />
       </Stack>

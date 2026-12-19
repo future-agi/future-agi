@@ -631,6 +631,10 @@ it("waits for the initial sort before mounting any live result requests", async 
   expect(screen.getByTestId("backfill-progress")).toHaveTextContent(
     "Sorting the last 30 days · 16% · 8 of 50 sessions",
   );
+  // Group by stays reachable while the first sort runs.
+  expect(
+    screen.getByRole("button", { name: "Group by: What users want" }),
+  ).toBeVisible();
   // Settings works while sorting; New topics waits, and there is nothing to
   // export yet.
   fireEvent.click(screen.getByRole("button", { name: "More topic actions" }));
