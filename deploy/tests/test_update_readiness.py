@@ -130,8 +130,21 @@ class AutomaticReadinessTests(unittest.TestCase):
         self.waiter = AutomaticReadiness(clock=self.clock, sleep=self.clock.sleep, interval=5)
         self.observe = lambda t: RuntimeSample('ready', '', '', 1000, {'a': (True, True, 0, 'start')})
 
+    SAMPLE_CAP = 100  # a 200 s deadline at a 5 s interval allows at most 40
+
     def wait(self, *, previous=False):
-        return self.waiter.wait(lambda: self.observe(self.clock.elapsed), policy=self.policy,
+        samples = []
+
+        def sample():
+            # A wait that no longer enforces one of its bounds loops without end on the fake clock;
+            # stop it here with a failure that names the state, not with a runner timeout.
+            samples.append(self.clock.elapsed)
+            if len(samples) > self.SAMPLE_CAP:
+                raise AssertionError(f"wait() was still sampling after {len(samples)} samples at "
+                                     f"{self.clock.elapsed} s on the fake clock: a bound is not enforced")
+            return self.observe(self.clock.elapsed)
+
+        return self.waiter.wait(sample, policy=self.policy,
             estimate=self.estimate, deadline=START + 200, previous=previous, expected_ids={'a'})
 
     def failure(self, reason):
