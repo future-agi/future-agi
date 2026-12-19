@@ -27,6 +27,7 @@ import {
   IconButton,
   ButtonBase,
   Button,
+  Link,
 } from "@mui/material";
 import Section from "src/components/section";
 import MetricStrip from "src/components/metric-strip";
@@ -34,6 +35,7 @@ import Iconify from "src/components/iconify";
 import axios, { endpoints } from "src/utils/axios";
 import { fCurrency, fUsage } from "src/utils/format-number";
 import { seriesColor } from "src/theme/data-colors";
+import { paths } from "src/routes/paths";
 import { runPolicyKey } from "src/api/simulate-environments/runPolicy";
 import SimulationRunLimitCard from "./SimulationRunLimitCard";
 import UsageChart from "./UsageChart";
@@ -808,8 +810,7 @@ export default function UsageSummaryV2() {
   const planAndAddonFeeTotal = Number(
     overview?.platform_fee ?? addonFeesUsd ?? 0,
   );
-  const showPlanAndAddonFeesRow =
-    planAndAddonFeeTotal > 0 || addonFeesUsd > 0;
+  const showPlanAndAddonFeesRow = planAndAddonFeeTotal > 0 || addonFeesUsd > 0;
 
   return (
     <Box>
@@ -876,6 +877,30 @@ export default function UsageSummaryV2() {
                 variant="outlined"
               />
             )}
+          </Stack>
+          <Stack
+            direction="row"
+            spacing={2}
+            alignItems="center"
+            mt={1}
+            data-testid="usage-plan-and-credit-links"
+          >
+            <Link
+              href={paths.dashboard.settings.pricing}
+              variant="body2"
+              underline="hover"
+            >
+              View plan &amp; rates
+            </Link>
+            <Link
+              href={paths.dashboard.settings.billing}
+              variant="body2"
+              underline="hover"
+            >
+              {overview?.custom_contract
+                ? "Contract & credit terms"
+                : "Credits & billing terms"}
+            </Link>
           </Stack>
         </Box>
 
