@@ -121,7 +121,6 @@ def test_a_rename_makes_the_next_version_and_records_one_edit(
 def test_the_history_lists_the_lens_hidden_topics(auth_client, observe_project):
     """A hidden topic is found again under Edit topics, by name, with Show
     it; a hidden subtopic or another lens's is not listed."""
-    live(observe_project)
     gifts = Topic.objects.create(
         project=observe_project, lens="want", name="Gift cards", status="hidden"
     )

@@ -1883,9 +1883,14 @@ def _shown_label(key: str, label) -> str:
         return text
     if key in FALLBACK_LABELS:
         return FALLBACK_LABELS[key]
-    split = _optional("split")
-    named = getattr(split, "property_label", None)
-    return named(key) if callable(named) and key else (text or key)
+    if not key:
+        return text
+    # Naming only: read whether or not the split itself runs here.
+    try:
+        from tracer.services.topics.split import property_label
+    except ImportError:
+        return text or key
+    return property_label(key)
 
 
 def _prop_out(prop: dict) -> dict:

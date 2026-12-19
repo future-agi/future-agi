@@ -545,11 +545,13 @@ def suggestion_units(project, lens: str, review_id, *, window: Window | None = N
     topic) and were not placed by a person."""
     other = Q(topic__isnull=True) | Q(topic_id__in=catch_all_ids(project, lens))
     lookup = {f"fact__lens_readings__{lens}__{SUGGESTION_KEY}": str(review_id)}
-    return (
-        assignments(project, lens, window=window)
-        .filter(other, **lookup)
-        .exclude(assigned_by=HUMAN)
+    # The rows themselves, to update: never a stand-in for ``assignments``.
+    qs = TopicAssignment.no_workspace_objects.filter(
+        project_id=_pid(project), lens=lens
     )
+    if window is not None:
+        qs = qs.filter(started_at__gte=window[0], started_at__lt=window[1])
+    return qs.filter(other, **lookup).exclude(assigned_by=HUMAN)
 
 
 def with_fact_scope(qs, project, window: Window | None = None):

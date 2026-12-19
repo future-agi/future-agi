@@ -679,23 +679,6 @@ def _absorb_merged(project, lens: str, config, now) -> int:
     return int(refit.absorb_merged(project, lens, now, model, days=MERGED_DAYS) or 0)
 
 
-def _has_pending(project, lens: str, requested: set) -> bool:
-    """Whether a pass has anything to sort: a topic asked for, or one still
-    sorting (``_pending``)."""
-    from tracer.models.topics import Topic, TopicCentroid
-
-    if requested:
-        return True
-    with_centroid = {
-        str(topic_id)
-        for topic_id in TopicCentroid.no_workspace_objects.filter(
-            project=project, lens=lens
-        ).values_list("topic_id", flat=True)
-    }
-    topics = Topic.no_workspace_objects.filter(project=project, lens=lens)
-    return any(_pending(topic, requested, with_centroid) for topic in topics)
-
-
 @dataclass
 class _Pass:
     """What one pass sorts with."""
@@ -1080,8 +1063,7 @@ def run_resort(project_id, lens: str, *, topic_ids, edit_id=None, now=None) -> d
     requested = {str(topic_id) for topic_id in topic_ids or []}
     moved = _absorb_merged(project, lens, config, now or _now())
     passes = 0
-    # A merge asks for no topic: with nothing sorting, no pass is needed.
-    while passes < MAX_PASSES and _has_pending(project, lens, requested):
+    while passes < MAX_PASSES:
         passes += 1
         version = _current_version(project, lens)
         moved += _one_pass(
