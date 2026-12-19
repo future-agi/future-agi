@@ -72,6 +72,25 @@ export function maskUrl(url) {
   }
 }
 
+// The sentinel an org-config read puts where a credential was. A channel's
+// header value reads back as the bare sentinel and its URL keeps scheme and
+// host with the secret part replaced in place
+// (agentcc/services/org_config_secrets.py), so a value holds a stored secret
+// when it is a SecretField mask or contains the sentinel. Sent back
+// unchanged, it keeps the stored value.
+const STORED_SECRET_SENTINEL = "__encrypted__";
+
+export const holdsStoredSecret = (value) =>
+  typeof value === "string" &&
+  (isMaskedSecret(value) || value.includes(STORED_SECRET_SENTINEL));
+
+// The message of a refused request: the API's own, else the request's.
+export function requestErrorMessage(error, fallback) {
+  if (typeof error?.result === "string" && error.result) return error.result;
+  if (typeof error?.message === "string" && error.message) return error.message;
+  return fallback;
+}
+
 /**
  * Report an alerting save honestly: Django answers 200 with
  * gateway_synced:false when the push to the gateway failed, which is

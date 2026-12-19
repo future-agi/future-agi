@@ -75,9 +75,9 @@
     "count": 1,
     "reason": "Account pool live model discovery HTTP dispatch"
   },
-  "internal/alerting/alerting.go|*WebhookChannel.Send|Do": {
+  "internal/alerting/alerting.go|*WebhookChannel.Deliver|Do": {
     "count": 1,
-    "reason": "Existing non-personal-MCP module owner at this exact function/count; adding another sender anywhere requires explicit review."
+    "reason": "Alert webhook delivery; moved from Send, which now wraps Deliver so a test notification can report the destination status. Still the one sender."
   },
   "internal/auth/sync.go|SyncKeysFromControlPlane|AuthorizationSet": {
     "count": 1,

@@ -52,6 +52,15 @@ func New(manager *alertpkg.Manager, enabled bool, tenantStore *tenant.Store, dia
 	}
 }
 
+// Dialer is the guarded egress dialer the plugin sends an organization's
+// alerts through, so a channel test can send through the very same one.
+func (p *Plugin) Dialer() *egress.Dialer {
+	if p == nil {
+		return nil
+	}
+	return p.dialer
+}
+
 func (p *Plugin) Name() string         { return "alerting" }
 func (p *Plugin) Priority() int        { return 997 }
 func (p *Plugin) IsPostParallel() bool { return true } // Metrics recording, safe to parallelize.
@@ -145,16 +154,12 @@ func (p *Plugin) getOrgManager(orgID string, alertCfg *tenant.AlertingConfig) *a
 		if ch == nil {
 			continue
 		}
-		switch ch.Type {
-		case "webhook":
-			channels[ch.Name] = alertpkg.NewWebhookChannelWithClient(client, ch.URL, ch.Headers)
-		case "slack":
-			channels[ch.Name] = alertpkg.NewSlackChannelWithClient(client, ch.URL)
-		case "log":
-			channels[ch.Name] = &alertpkg.LogChannel{}
-		default:
+		built, ok := alertpkg.NewOrgChannel(client, ch.Type, ch.URL, ch.Headers)
+		if !ok {
 			slog.Warn("unknown org alert channel type", "org_id", orgID, "name", ch.Name, "type", ch.Type)
+			continue
 		}
+		channels[ch.Name] = built
 	}
 
 	// Build rules from org config. Each rule carries its severity

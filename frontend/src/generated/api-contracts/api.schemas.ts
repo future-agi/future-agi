@@ -4578,6 +4578,29 @@ export interface GatewayBatchSubmitResponseApi {
   result: GatewayBatchSubmitResultApi;
 }
 
+export interface GatewayAlertChannelTestRequestApi {
+  /** @minLength 1 */
+  name: string;
+}
+
+export interface GatewayAlertChannelTestResultApi {
+  /** @minLength 1 */
+  channel: string;
+  type: string;
+  delivered: boolean;
+  /** HTTP status the destination answered; 0 when none came. */
+  status_code: number;
+  /** The gateway's egress guard refused the destination's address. */
+  refused: boolean;
+  error: string;
+  response_body: string;
+}
+
+export interface GatewayAlertChannelTestResponseApi {
+  status: boolean;
+  result: GatewayAlertChannelTestResultApi;
+}
+
 export type GatewayMCPToolTestRequestApiArguments = {
   [key: string]: { [key: string]: unknown };
 };
@@ -4687,6 +4710,37 @@ export interface GatewayToggleGuardrailRequestApi {
   /** @minLength 1 */
   name: string;
   enabled: boolean;
+}
+
+export type GatewayAlertChannelFieldsApiType =
+  (typeof GatewayAlertChannelFieldsApiType)[keyof typeof GatewayAlertChannelFieldsApiType];
+
+export const GatewayAlertChannelFieldsApiType = {
+  webhook: "webhook",
+  slack: "slack",
+  log: "log",
+} as const;
+
+export type GatewayAlertChannelFieldsApiHeaders = { [key: string]: string };
+
+/**
+ * The channel's new fields. A URL or header value sent back as a read shows it keeps the stored value while the type and URL stay as stored.
+ */
+export interface GatewayAlertChannelFieldsApi {
+  /** @minLength 1 */
+  name: string;
+  type: GatewayAlertChannelFieldsApiType;
+  url?: string;
+  headers?: GatewayAlertChannelFieldsApiHeaders;
+}
+
+export interface GatewayAlertChannelUpdateRequestApi {
+  /**
+   * The channel's current name, as rules refer to it.
+   * @minLength 1
+   */
+  name: string;
+  channel: GatewayAlertChannelFieldsApi;
 }
 
 export type GatewayConfigPatchRequestApiGuardrails = {

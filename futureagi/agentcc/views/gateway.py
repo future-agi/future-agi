@@ -64,6 +64,9 @@ from agentcc.serializers.contracts import (
     AgentccEmptyRequestSerializer,
     AgentccErrorResponseSerializer,
     AgentccListResultResponseSerializer,
+    GatewayAlertChannelTestRequestSerializer,
+    GatewayAlertChannelTestResponseSerializer,
+    GatewayAlertChannelUpdateRequestSerializer,
     GatewayBatchCancelResponseSerializer,
     GatewayBatchDetailResponseSerializer,
     GatewayBatchRequestSerializer,
@@ -131,6 +134,10 @@ from agentcc.serializers.provider_credential import (
     stated_api_path_prefix,
     unencodable_text_error,
     validated_service_account_json,
+)
+from agentcc.services.alert_channels import (
+    edit_alert_channel,
+    send_stored_channel_test,
 )
 from agentcc.services.budget_validation import budget_keys_validation_error
 from agentcc.services.config_push import (
@@ -779,6 +786,8 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
     _SUPPORT_REFUSED_ACTIONS = frozenset(
         {
             "update_config",
+            "update_alert_channel",
+            "test_alert_channel",
             "update_provider",
             "remove_provider",
             "update_mcp_server",
@@ -802,6 +811,8 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             "remove_guardrail",
             "set_budget",
             "remove_budget",
+            "update_alert_channel",
+            "test_alert_channel",
             "update_mcp_server",
             "remove_mcp_server",
             "update_mcp_guardrails",
@@ -2760,6 +2771,82 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             return self._gm.success_response(data)
         except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
             return self._failed("remove_budget_error", e)
+
+    # ------------------------------------------------------------------
+    # alert channels (Gateway > Monitoring > Channels)
+    # ------------------------------------------------------------------
+
+    @validated_request(
+        request_serializer=GatewayAlertChannelUpdateRequestSerializer,
+        responses={
+            200: GatewayMutationResponseSerializer,
+            **GATEWAY_BAD_REQUEST_RESPONSES,
+        },
+        reject_unknown_fields=True,
+    )
+    @action(detail=True, methods=["post"], url_path="update-alert-channel")
+    def update_alert_channel(self, request, pk=None):
+        """Edit one alert channel in place and push.
+
+        Renaming it renames it in every rule that notifies it. A URL or header
+        value sent back as a read shows it keeps the stored one while the
+        channel's type and URL stay as stored.
+        """
+        try:
+            org = self._current_org(request)
+            name = request.validated_data["name"]
+            channel = dict(request.validated_data["channel"])
+            refuse_control_characters("alerting", {"channels": [channel]})
+
+            def updater(cfg):
+                value = edit_alert_channel(cfg.alerting, name, channel)
+                reason = alerting_settings_error(
+                    value, lookups=Lookups(org, request.user)
+                )
+                if reason:
+                    raise SettingsRefused(reason)
+                cfg.alerting = value
+
+            new_config, synced = self._update_org_config(
+                org,
+                updater,
+                user=request.user,
+                desc=f"Edit alert channel {name}",
+            )
+            data = {"version": new_config.version, "gateway_synced": synced}
+            if not synced:
+                data["gateway_warning"] = _GATEWAY_SYNC_WARNING
+            return self._gm.success_response(data)
+        except DatabaseError as e:
+            logger.error("update_alert_channel_error", **error_log_fields(e))
+            return self._gm.bad_request(SAVE_FAILED_MESSAGE)
+        except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
+            return self._failed("update_alert_channel_error", e)
+
+    @validated_request(
+        request_serializer=GatewayAlertChannelTestRequestSerializer,
+        responses={
+            200: GatewayAlertChannelTestResponseSerializer,
+            **GATEWAY_BAD_REQUEST_RESPONSES,
+        },
+        reject_unknown_fields=True,
+    )
+    @action(detail=True, methods=["post"], url_path="test-alert-channel")
+    def test_alert_channel(self, request, pk=None):
+        """Send a sample alert through one saved channel, from the gateway.
+
+        The gateway sends it as it sends a real alert (same egress guard,
+        headers and timeout), and the answer says whether the destination
+        accepted it, its HTTP status, and otherwise why not.
+        """
+        try:
+            org = self._current_org(request)
+            result = send_stored_channel_test(
+                org, request.validated_data["name"], get_gateway_client()
+            )
+            return self._gm.success_response(result)
+        except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
+            return self._failed("test_alert_channel_error", e, GATEWAY_FAILED)
 
     # --- Batch API proxy ---
 

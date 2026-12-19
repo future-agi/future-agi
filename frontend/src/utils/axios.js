@@ -2934,6 +2934,10 @@ export const endpoints = {
       apiPath("/agentcc/gateways/{id}/set-budget/", { id: id }),
     removeBudget: (id) =>
       apiPath("/agentcc/gateways/{id}/remove-budget/", { id: id }),
+    updateAlertChannel: (id) =>
+      apiPath("/agentcc/gateways/{id}/update-alert-channel/", { id: id }),
+    testAlertChannel: (id) =>
+      apiPath("/agentcc/gateways/{id}/test-alert-channel/", { id: id }),
     mcpStatus: (id) =>
       apiPath("/agentcc/gateways/{id}/mcp-status/", { id: id }),
     mcpTools: (id) => apiPath("/agentcc/gateways/{id}/mcp-tools/", { id: id }),
