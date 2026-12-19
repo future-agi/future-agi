@@ -170,6 +170,12 @@ describe("Worth your attention on live Topics", () => {
     expect(screen.getByText("Goal")).toBeInTheDocument();
     expect(screen.queryByText(/Suggested goal ·/)).toBeNull();
     expect(screen.getByText("Prompt v2.4")).toBeInTheDocument();
+    // The line turns red at the release's own day (Nov 25), where its
+    // marker stands, not on the day before it.
+    expect(screen.getByTestId("hero-line-now")).toHaveAttribute(
+      "data-from",
+      "2026-11-25",
+    );
     // The title already says it dropped.
     expect(screen.queryByText("Got worse")).toBeNull();
     expect(screen.getByRole("button", { name: "Simulate fix" })).toBeEnabled();

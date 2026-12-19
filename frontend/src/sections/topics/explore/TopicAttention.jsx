@@ -423,8 +423,12 @@ function Trend({ topic, measure, units }) {
     cut = points.reduce((at, p, i) => (fine(p.value) ? i : at), -1) + 1;
   }
   const marked = Boolean(onset) && cut > 0;
-  // Start the highlighted segment at the last reading before the change.
-  const beforeChange = Math.min(last, Math.max(0, cut - 1));
+  // A release turns the line at its own day, where its marker stands (it
+  // turned a day early before); else the highlighted segment starts at the
+  // last reading on the right side.
+  const beforeChange = marked
+    ? Math.min(last, cut)
+    : Math.min(last, Math.max(0, cut - 1));
   const fraction = (p) => `${(100 * x(p)) / 600}%`;
   // The goal is a stat beside the title and a label on its line, so the
   // caption row names only the chart's span. The row stays as it is while
@@ -643,6 +647,8 @@ function Trend({ topic, measure, units }) {
             )}
             <path
               d={smoothPath(coordinates, beforeChange, last)}
+              data-testid="hero-line-now"
+              data-from={points[beforeChange]?.date}
               stroke={line}
               strokeWidth="2"
               strokeLinejoin="round"
