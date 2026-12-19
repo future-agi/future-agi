@@ -909,9 +909,9 @@ keeps its default below, so parallelism stays off until you turn it on.
 
     [[part.section.row]]
     keys = ["ALK_HARNESS_SANDBOX_TOKEN"]
-    default = "Empty"
-    setups = ["S", "D"]
-    text = "Bearer token for the ALK harness HTTP service. Set it to the secret expected by that service when authentication is enabled."
+    default = { "S D" = "Empty", dev = "Required by the `local-sandbox` profile" }
+    setups = ["S", "D", "dev"]
+    text = "Bearer token for the ALK harness HTTP service. Set it to the secret expected by that service when authentication is enabled. In Distributed dev with the `local-sandbox` profile, one shared value in `.env` sets both sides (any long random string, with no spaces or quotes); `alk-harness-sandbox-check` refuses to start the profile when it is empty."
 
     [[part.section.row]]
     keys = ["HARNESS_READINESS_FIX_ENABLED"]
@@ -2809,6 +2809,12 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     default = "`false`"
     setups = ["S", "D", "H"]
     text = "Mark a run summary or Fix My Agent job failed when its worker dies. Turn on only after every worker runs this release; before rolling workers back, turn it off and wait out the longest job (about two hours)."
+
+    [[part.section.row]]
+    keys = ["EVAL_ONLY_RERUN_OWNER_STAMP_ENABLED"]
+    default = "`false`"
+    setups = ["S", "D", "H"]
+    text = "Stamp eval-only reruns with an owner id so cancelled or superseded children cannot overwrite results and stalled analyzing calls can be recovered. Read where reruns start (web). Turn on only after every web pod and Temporal worker runs this release; before rolling workers back, turn it off and wait for in-flight eval-only reruns to finish."
 
     [[part.section.row]]
     keys = ["FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET"]

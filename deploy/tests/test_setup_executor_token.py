@@ -32,11 +32,7 @@ class SetupExecutorTokenTests(unittest.TestCase):
             fake_docker.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
             fake_docker.chmod(0o755)
 
-            run_env = {
-                k: v
-                for k, v in os.environ.items()
-                if k in ("PATH", "HOME", "TMPDIR", "LANG")
-            }
+            run_env = {k: v for k, v in os.environ.items() if k in ("PATH", "HOME", "TMPDIR", "LANG")}
             run_env["PATH"] = f"{bin_dir}:{run_env.get('PATH', '')}"
             if extra_env:
                 run_env.update(extra_env)
@@ -53,20 +49,14 @@ class SetupExecutorTokenTests(unittest.TestCase):
             after = env_file.read_text(encoding="utf-8")
             return result, after
 
-    def test_existing_env_missing_executor_token_gets_64_hex_without_touching_other_keys(
-        self,
-    ):
+    def test_existing_env_missing_executor_token_gets_64_hex_without_touching_other_keys(self):
         pepper = "operator-pepper-" + "a" * 32
         initial = f"SECRET_KEY=keep-me\nFI_API_SECRET_PEPPER={pepper}\n"
         result, after = self._run_setup(initial)
-        self.assertIn(
-            "Added the missing CODE_EXECUTOR_API_TOKEN", result.stdout + result.stderr
-        )
+        self.assertIn("Added the missing CODE_EXECUTOR_API_TOKEN", result.stdout + result.stderr)
         self.assertIn("SECRET_KEY=keep-me\n", after)
         self.assertIn(f"FI_API_SECRET_PEPPER={pepper}\n", after)
-        match = re.search(
-            r'^CODE_EXECUTOR_API_TOKEN="([0-9a-f]{64})"$', after, re.MULTILINE
-        )
+        match = re.search(r'^CODE_EXECUTOR_API_TOKEN="([0-9a-f]{64})"$', after, re.MULTILINE)
         self.assertIsNotNone(match, after)
         token = match.group(1)
         self.assertRegex(token, HEX64)

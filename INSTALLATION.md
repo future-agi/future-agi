@@ -257,7 +257,7 @@ literal placeholder `CHANGEME-set-by-bin-install`).
 | Requirement           | Standalone                               | Distributed               | Notes                                                                                                          |
 | --------------------- | ---------------------------------------- | ------------------------- | -------------------------------------------------------------------------------------------------------------- |
 | Docker Engine         | 24.0+                                    | 24.0+                     | Docker Desktop, Colima or OrbStack on macOS and Windows, or Docker Engine on Linux                             |
-| Docker Compose        | v2.24+                                   | v2.24+                    | `docker compose version` should print v2.x or later. `./bin/update` does not run on v2.25.0                    |
+| Docker Compose        | v2.24+ (except v2.24.1)                  | v2.24+ (except v2.24.1)   | `docker compose version` should print v2.x or later. v2.24.1 rejects the production overlay, and `./bin/update` does not run on v2.25.0 |
 | CPU                   | 2 vCPU                                   | 4+ vCPU                   |                                                                                                                |
 | Docker memory         | 4 GB (3 GB minimum); idles at about 1 GB | 12–16 GB (6 GB minimum)   | The Docker VM's memory, not the host's. `bin/install` measures it                                              |
 | Disk                  | 10 GB free                               | 20 GB free                | Images plus data; data grows from there                                                                        |
@@ -829,9 +829,13 @@ The Omega Console is served to Future AGI at `/omega/console/?embed=1` on the
 UI's origin. Nothing serves that path by default: it answers 404 JSON. To
 serve the Console with a self-hosted install, follow
 [deploy/README.md: Omega gateway](deploy/README.md#omega-gateway---profile-omega-optional)
-and its [Omega Console](deploy/README.md#omega-console) steps (the Compose
-overlay, the Console build from Omega EE, and the check that
-`/omega/console/?embed=1` answers 200).
+and its [Omega Console](deploy/README.md#omega-console) steps (local
+`OMEGA_CONSOLE_STATIC_DIR`, or the opt-in Compose `--profile omega-console-bundle`
+/ Helm `omega.gateway.console.bundleImage.repository` once `omega-console-static`
+is published by Omega EE's `publish-ee-registry` workflow to
+`us-central1-docker.pkg.dev/futureagiprimary/omega-ee/omega-console-static:<version>`
+and pinned by `@sha256:...` digest, and the check that `/omega/console/?embed=1`
+answers 200).
 
 ---
 

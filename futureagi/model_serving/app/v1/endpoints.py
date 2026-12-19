@@ -382,13 +382,14 @@ async def embed_audio(data: InferModelRequest) -> dict[str, Any]:
     logger.info("Starting audio embedding process")
     if not data.audio:
         raise HTTPException(status_code=400, detail="Audio input is required")
-    return await _dispatch_embed(
-        "audio_embedding",
-        "audio",
-        data,
-        action="audio_embedding",
-        failure_prefix="Audio embedding failed",
-    )
+    async with _audio_infer_sem:
+        return await _dispatch_embed(
+            "audio_embedding",
+            "audio",
+            data,
+            action="audio_embedding",
+            failure_prefix="Audio embedding failed",
+        )
 
 
 @router.post("/embed/image-text")

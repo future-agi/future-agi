@@ -659,6 +659,145 @@ except ImportError:
         return None
 
 
+def conversation_presence_signals(
+    call_execution: CallExecution,
+) -> tuple[int, bool, bool]:
+    """Collect transcript coverage data for skip decision logic."""
+    message_count = 0
+    has_agent_message = False
+    has_customer_message = False
+
+    from simulate.utils.speaker_roles import SpeakerRoleResolver
+
+    is_outbound = SpeakerRoleResolver.detect_is_outbound(call_execution)
+
+    if call_execution.simulation_call_type == CallExecution.SimulationCallType.TEXT:
+        agent_roles = frozenset({ChatMessageModel.RoleChoices.ASSISTANT})
+        customer_roles = frozenset({ChatMessageModel.RoleChoices.USER})
+        for chat_message in call_execution.chat_messages.all().order_by("created_at"):
+            role_lower = str(getattr(chat_message, "role", "") or "").lower()
+            messages = getattr(chat_message, "messages", None) or []
+            raw_content = getattr(chat_message, "content", None)
+            structured_items = (
+                [item for item in raw_content if isinstance(item, dict)]
+                if isinstance(raw_content, list)
+                else []
+            )
+            if role_lower in agent_roles and structured_items:
+                for item in structured_items:
+                    if item.get("tool_calls"):
+                        has_agent_message = True
+                    elif (
+                        str(item.get("kind") or "").lower()
+                        not in {"system", "tool_call_result"}
+                        and str(item.get("content") or "").strip()
+                    ):
+                        has_agent_message = True
+                message_count += len(messages)
+            else:
+                for message in messages:
+                    message_count += 1
+                    text = str(message or "")
+                    has_content = bool(text.strip())
+                    if has_content and role_lower in agent_roles:
+                        has_agent_message = True
+                    if has_content and role_lower in customer_roles:
+                        has_customer_message = True
+    else:
+        provider = SpeakerRoleResolver.detect_provider(
+            call_execution.provider_call_data,
+            call_metadata=call_execution.call_metadata,
+        )
+        agent_roles, customer_roles = SpeakerRoleResolver.get_skip_decision_role_sets(
+            provider=provider,
+            is_outbound=is_outbound,
+        )
+
+        for role, content in call_execution.transcripts.values_list(
+            "speaker_role", "content"
+        ):
+            message_count += 1
+            role_lower = str(role or "").lower()
+            has_content = bool(content and content.strip())
+            if has_content and role_lower in agent_roles:
+                has_agent_message = True
+            if has_content and role_lower in customer_roles:
+                has_customer_message = True
+
+    return message_count, has_agent_message, has_customer_message
+
+
+MAX_TOOL_CALLS_PER_EVALUATION = 25
+MAX_TOOL_EVAL_CONTEXT_CHARS = 12_000
+MAX_TOOL_EVAL_NEIGHBOR_CALLS = 10
+
+
+def _bound_tool_eval_context(
+    conversation_context: Any, max_chars: int = MAX_TOOL_EVAL_CONTEXT_CHARS
+) -> Any:
+    """Bound conversation context size to keep per-tool-call judge prompts O(1)."""
+    if isinstance(conversation_context, str):
+        if len(conversation_context) <= max_chars:
+            return conversation_context
+        sep = "\n...\n"
+        if max_chars <= len(sep) + 2:
+            return conversation_context[-max_chars:]
+        head_len = max(1, (max_chars - len(sep)) // 3)
+        tail_len = max(1, max_chars - len(sep) - head_len)
+        return (
+            f"{conversation_context[:head_len]}{sep}{conversation_context[-tail_len:]}"
+        )
+    if isinstance(conversation_context, list):
+        kept: list[Any] = []
+        total = 0
+        for item in reversed(conversation_context):
+            item_len = len(str(item))
+            if kept and total + item_len > max_chars:
+                break
+            kept.append(item)
+            total += item_len
+        kept.reverse()
+        return kept
+    return conversation_context
+
+
+def _bound_all_tool_calls(
+    all_tool_calls: list[dict[str, Any]],
+    current_idx: int,
+    window: int = MAX_TOOL_EVAL_NEIGHBOR_CALLS,
+) -> list[dict[str, Any]]:
+    """Return a bounded window of neighboring tool calls centered on current_idx."""
+    if len(all_tool_calls) <= window:
+        return all_tool_calls
+    half = window // 2
+    start = max(0, min(current_idx - half, len(all_tool_calls) - window))
+    return all_tool_calls[start : start + window]
+
+
+def _persist_tool_outputs(call_execution: Any, expected_reset: Any) -> bool:
+    """Persist tool_outputs incrementally, honoring rerun reset guards when active."""
+    if expected_reset is not None and isinstance(call_execution, CallExecution):
+        from simulate.services.scoring_status import locked_call_fields_update
+
+        new_tool_outputs = dict(call_execution.tool_outputs or {})
+
+        def _save_tools(locked: CallExecution) -> None:
+            locked.tool_outputs = new_tool_outputs
+
+        updated_tools = locked_call_fields_update(
+            call_execution.id,
+            _save_tools,
+            update_fields=["tool_outputs"],
+            expected_reset=expected_reset,
+        )
+        if updated_tools is None:
+            return False
+        call_execution.tool_outputs = updated_tools.tool_outputs
+        return True
+    call_execution.save(update_fields=["tool_outputs"])
+    return True
+
+
 class TestExecutor:
     """DEPRECATED: Legacy test executor. Do not add new tasks here.
 
@@ -3423,100 +3562,157 @@ class TestExecutor:
             Dict containing cancellation status
         """
         try:
-            test_execution_record = TestExecution.objects.filter(
-                id=test_execution_id
-            ).get()
-
-            logger.info(f"Cancelling test execution {test_execution_record.id}")
-
-            # 1. Cancel all CreateCallExecution records (prevents new calls from being created)
-            create_call_executions = CreateCallExecution.objects.filter(
-                call_execution__test_execution=test_execution_record,
-                status__in=[
-                    CreateCallExecution.CallStatus.PENDING,
-                    CreateCallExecution.CallStatus.REGISTERED,
-                ],
+            from simulate.services.call_rerun import (
+                EVAL_ONLY_PRIOR_STATUS_KEY,
+                EVAL_ONLY_RERUN_ID_KEY,
+                clear_eval_only_rerun_stamps,
             )
 
-            cancelled_create_calls = create_call_executions.update(
-                status=CreateCallExecution.CallStatus.CANCELLED
+            call_phase_statuses = (
+                CallExecution.CallStatus.PENDING,
+                CallExecution.CallStatus.REGISTERED,
+                CallExecution.CallStatus.ONGOING,
             )
+
+            with transaction.atomic():
+                test_execution_record = (
+                    TestExecution.no_workspace_objects.select_for_update()
+                    .filter(id=test_execution_id)
+                    .first()
+                )
+                if test_execution_record is None:
+                    raise TestExecution.DoesNotExist(
+                        f"TestExecution {test_execution_id} not found"
+                    )
+
+                logger.info(f"Cancelling test execution {test_execution_record.id}")
+
+                locked_calls = list(
+                    CallExecution.objects.select_for_update()
+                    .filter(
+                        Q(
+                            test_execution=test_execution_record,
+                            status__in=call_phase_statuses,
+                        )
+                        | Q(
+                            test_execution=test_execution_record,
+                            call_metadata__has_any_keys=[
+                                EVAL_ONLY_RERUN_ID_KEY,
+                                EVAL_ONLY_PRIOR_STATUS_KEY,
+                            ],
+                        )
+                    )
+                    .order_by("id")
+                )
+
+                active_calls = [
+                    call for call in locked_calls if call.status in call_phase_statuses
+                ]
+                cancel_ids = [
+                    call.id
+                    for call in locked_calls
+                    if call.status in call_phase_statuses
+                    or (
+                        call.status == CallExecution.CallStatus.ANALYZING
+                        and isinstance(call.call_metadata, dict)
+                        and EVAL_ONLY_RERUN_ID_KEY in call.call_metadata
+                    )
+                ]
+                locked_ids = [call.id for call in locked_calls]
+
+                # 1. Cancel all CreateCallExecution records
+                cancelled_create_calls = CreateCallExecution.objects.filter(
+                    call_execution__test_execution=test_execution_record,
+                    status__in=[
+                        CreateCallExecution.CallStatus.PENDING,
+                        CreateCallExecution.CallStatus.REGISTERED,
+                    ],
+                ).update(status=CreateCallExecution.CallStatus.CANCELLED)
+                logger.info(
+                    f"Cancelled {cancelled_create_calls} pending "
+                    "CreateCallExecution records"
+                )
+
+                # 2. Cancel locked CallExecution rows and strip eval-only stamps
+                cancelled_calls = (
+                    CallExecution.objects.filter(id__in=cancel_ids).update(
+                        status=CallExecution.CallStatus.CANCELLED,
+                        ended_reason="Cancelled by user",
+                    )
+                    if cancel_ids
+                    else 0
+                )
+                if locked_ids:
+                    clear_eval_only_rerun_stamps(
+                        CallExecution.objects.filter(id__in=locked_ids)
+                    )
+
+                # 3. Update TestExecution status, unless the run has finished meanwhile:
+                # its outcome and completion time stay as they are.
+                now = timezone.now()
+                cancelled_status = TestExecution.ExecutionStatus.CANCELLED
+                if test_execution_record.status not in (
+                    TestExecution.ExecutionStatus.COMPLETED,
+                    TestExecution.ExecutionStatus.FAILED,
+                ):
+                    update_fields: list[str] = []
+                    if test_execution_record.status != cancelled_status:
+                        test_execution_record.status = cancelled_status
+                        test_execution_record.completed_at = now
+                        test_execution_record.picked_up_by_executor = False
+                        update_fields = [
+                            "status",
+                            "completed_at",
+                            "picked_up_by_executor",
+                        ]
+                    exec_meta = (
+                        dict(test_execution_record.execution_metadata)
+                        if isinstance(test_execution_record.execution_metadata, dict)
+                        else {}
+                    )
+                    if "active_rerun_workflow_id" in exec_meta:
+                        # Keep any in-flight eval_only_rerun_claim intact so Tx2
+                        # matches its token and observes CANCELLED.
+                        exec_meta.pop("active_rerun_workflow_id", None)
+                        test_execution_record.execution_metadata = exec_meta
+                        update_fields.append("execution_metadata")
+                    if update_fields:
+                        test_execution_record.updated_at = now
+                        update_fields.append("updated_at")
+                        test_execution_record.save(update_fields=update_fields)
+
+            test_execution_record.refresh_from_db()
             logger.info(
-                f"Cancelled {cancelled_create_calls} pending CreateCallExecution records"
+                f"Successfully cancelled test execution {test_execution_record.id} "
+                f"({cancelled_calls} calls)"
             )
 
-            # 2. Cancel all active CallExecution records
-            call_executions = CallExecution.objects.filter(
-                test_execution=test_execution_record,
-                status__in=[
-                    CallExecution.CallStatus.PENDING,
-                    CallExecution.CallStatus.REGISTERED,
-                    CallExecution.CallStatus.ONGOING,
-                ],
-            )
-            # Read once: update() below clears the queryset's cache, and the calls it
-            # cancels no longer match, so iterating it again would end no provider call.
-            active_calls = list(call_executions)
-
-            # Release phone numbers for outbound calls before cancelling (if phone was acquired)
-
+            # Release phone numbers and end provider calls post-commit for
+            # call-phase calls only (never holding DB locks across external I/O).
+            failed_cancellations = 0
             for call_execution in active_calls:
                 try:
-                    is_outbound = (
-                        call_execution.call_metadata.get("call_direction") == "outbound"
+                    call_meta = (
+                        call_execution.call_metadata
+                        if isinstance(call_execution.call_metadata, dict)
+                        else {}
                     )
+                    is_outbound = call_meta.get("call_direction") == "outbound"
                     if is_outbound:
-                        # Only release if phone was actually acquired (check if phone_id exists in metadata)
-                        simulation_phone_id = call_execution.call_metadata.get(
-                            "simulation_phone_id"
-                        )
+                        simulation_phone_id = call_meta.get("simulation_phone_id")
                         if simulation_phone_id:
                             PhoneNumberService.release_phone_number(simulation_phone_id)
                             logger.info(
-                                f"Released phone number for cancelled call {call_execution.id}"
+                                f"Released phone number for cancelled call "
+                                f"{call_execution.id}"
                             )
                 except Exception as e:
                     logger.error(
-                        f"Error releasing phone for cancelled call {call_execution.id}: {str(e)}"
+                        f"Error releasing phone for cancelled call "
+                        f"{call_execution.id}: {str(e)}"
                     )
 
-            cancelled_calls = 0
-            failed_cancellations = 0
-            call_executions.update(
-                status=CallExecution.CallStatus.CANCELLED,
-                ended_reason="Cancelled by user",
-            )
-
-            logger.info(
-                f"Cancelled {cancelled_calls} CallExecution records, {failed_cancellations} failed"
-            )
-
-            # 3. Update TestExecution status, unless the run has finished meanwhile:
-            # its outcome and completion time stay as they are.
-            now = timezone.now()
-            TestExecution.no_workspace_objects.filter(
-                id=test_execution_record.id
-            ).exclude(
-                status__in=[
-                    TestExecution.ExecutionStatus.COMPLETED,
-                    TestExecution.ExecutionStatus.FAILED,
-                    TestExecution.ExecutionStatus.CANCELLED,
-                ]
-            ).update(
-                status=TestExecution.ExecutionStatus.CANCELLED,
-                completed_at=now,
-                picked_up_by_executor=False,
-                updated_at=now,
-            )
-            test_execution_record.refresh_from_db()
-
-            logger.info(
-                f"Successfully cancelled test execution {test_execution_record.id}"
-            )
-
-            for call_execution in active_calls:
                 try:
-                    # If call has a service_provider_call_id and is ongoing, try to cancel it via API
                     if call_execution.service_provider_call_id:
                         try:
                             provider_payload = None
@@ -3532,13 +3728,14 @@ class TestExecutor:
                                 EndCallInput(provider_call_payload=provider_payload)
                             )
                             logger.info(
-                                f"Cancelled provider call {call_execution.service_provider_call_id}"
+                                f"Cancelled provider call "
+                                f"{call_execution.service_provider_call_id}"
                             )
                         except Exception as e:
                             logger.warning(
-                                f"Failed to cancel provider call {call_execution.service_provider_call_id}: {str(e)}"
+                                f"Failed to cancel provider call "
+                                f"{call_execution.service_provider_call_id}: {str(e)}"
                             )
-                            # Continue anyway to mark as cancelled in database
 
                 except Exception as e:
                     logger.error(
@@ -5757,53 +5954,7 @@ class TestExecutor:
         call_execution: CallExecution,
     ) -> tuple[int, bool, bool]:
         """Collect transcript coverage data for skip decision logic."""
-        message_count = 0
-        has_agent_message = False
-        has_customer_message = False
-
-        from simulate.utils.speaker_roles import SpeakerRoleResolver
-
-        is_outbound = SpeakerRoleResolver.detect_is_outbound(call_execution)
-
-        if call_execution.simulation_call_type == CallExecution.SimulationCallType.TEXT:
-            agent_roles = frozenset({ChatMessageModel.RoleChoices.ASSISTANT})
-            customer_roles = frozenset({ChatMessageModel.RoleChoices.USER})
-            for chat_message in call_execution.chat_messages.all().order_by(
-                "created_at"
-            ):
-                role_lower = str(getattr(chat_message, "role", "") or "").lower()
-                messages = getattr(chat_message, "messages", None) or []
-                for message in messages:
-                    message_count += 1
-                    text = str(message or "")
-                    has_content = bool(text.strip())
-                    if has_content and role_lower in agent_roles:
-                        has_agent_message = True
-                    if has_content and role_lower in customer_roles:
-                        has_customer_message = True
-        else:
-            provider = SpeakerRoleResolver.detect_provider(
-                call_execution.provider_call_data
-            )
-            agent_roles, customer_roles = (
-                SpeakerRoleResolver.get_skip_decision_role_sets(
-                    provider=provider,
-                    is_outbound=is_outbound,
-                )
-            )
-
-            for role, content in call_execution.transcripts.values_list(
-                "speaker_role", "content"
-            ):
-                message_count += 1
-                role_lower = str(role or "").lower()
-                has_content = bool(content and content.strip())
-                if has_content and role_lower in agent_roles:
-                    has_agent_message = True
-                if has_content and role_lower in customer_roles:
-                    has_customer_message = True
-
-        return message_count, has_agent_message, has_customer_message
+        return conversation_presence_signals(call_execution)
 
     def _get_call_transcript_data(self, call_execution, url_save_only=False):
         """
@@ -5850,14 +6001,33 @@ class TestExecutor:
                     assistant_chat_transcript_text = []
 
                     # Add context information at the beginning for evaluation agent
+                    from simulate.services.call_metadata_prompts import (
+                        resolve_call_metadata_prompt,
+                    )
+
                     context_info = []
-                    if call_execution.call_metadata.get("agent_description"):
-                        context_info.append(
-                            f"AGENT PROMPT: {call_execution.call_metadata.get('agent_description')}"
+                    exec_meta = (
+                        getattr(
+                            call_execution.test_execution, "execution_metadata", None
                         )
-                    if call_execution.call_metadata.get("dynamic_prompt"):
+                        if call_execution.test_execution_id
+                        else None
+                    )
+                    agent_desc = resolve_call_metadata_prompt(
+                        call_execution.call_metadata,
+                        "agent_description",
+                        execution_metadata=exec_meta,
+                    )
+                    if agent_desc:
+                        context_info.append(f"AGENT PROMPT: {agent_desc}")
+                    dyn_prompt = resolve_call_metadata_prompt(
+                        call_execution.call_metadata,
+                        "dynamic_prompt",
+                        execution_metadata=exec_meta,
+                    )
+                    if dyn_prompt:
                         context_info.append(
-                            f"SIMULATOR AGENT PROMPT USED: {call_execution.call_metadata.get('dynamic_prompt')}"
+                            f"SIMULATOR AGENT PROMPT USED: {dyn_prompt}"
                         )
                     if call_execution.call_metadata.get("language"):
                         context_info.append(
@@ -5912,7 +6082,8 @@ class TestExecutor:
                         )
 
                         eval_provider = SpeakerRoleResolver.detect_provider(
-                            call_execution.provider_call_data
+                            call_execution.provider_call_data,
+                            call_metadata=call_execution.call_metadata,
                         )
                         eval_is_outbound = SpeakerRoleResolver.detect_is_outbound(
                             call_execution
@@ -6978,6 +7149,20 @@ class TestExecutor:
                     # Store in call's column_order (for aggregation/verification later)
                     call_column_order.append(column_def)
 
+                    if idx >= MAX_TOOL_CALLS_PER_EVALUATION:
+                        call_execution.tool_outputs[tool_eval_id] = {
+                            "value": "Skipped",
+                            "reason": (
+                                f"Skipped: exceeded max {MAX_TOOL_CALLS_PER_EVALUATION}"
+                                " tool calls per call"
+                            ),
+                            "type": "Pass/Fail",
+                            "name": column_name,
+                            "error": False,
+                            "status": "skipped",
+                        }
+                        continue
+
                     # Store mapping for second phase
                     tool_eval_ids_map[idx] = {
                         "tool_eval_id": tool_eval_id,
@@ -7021,6 +7206,10 @@ class TestExecutor:
             # PHASE 2: Now run the evaluations and update status to "completed" or "error"
             from simulate.services.scoring_status import mark_eval_progress
 
+            expected_reset = getattr(self, "_eval_expected_reset", None)
+            bounded_context = _bound_tool_eval_context(
+                call_data.get("conversation_context")
+            )
             for idx, tool_eval_info in tool_eval_ids_map.items():
                 try:
                     tool_eval_id = tool_eval_info["tool_eval_id"]
@@ -7074,6 +7263,8 @@ class TestExecutor:
                             "error": True,
                             "status": "failed",
                         }
+                        if not _persist_tool_outputs(call_execution, expected_reset):
+                            return
                         continue
 
                     if api_call_log_row.status != APICallStatusChoices.PROCESSING.value:
@@ -7088,6 +7279,8 @@ class TestExecutor:
                             "error": True,
                             "status": "failed",
                         }
+                        if not _persist_tool_outputs(call_execution, expected_reset):
+                            return
                         continue
 
                     # Each tool call is its own slow model call, so the job
@@ -7110,8 +7303,8 @@ class TestExecutor:
                     # Now run the evaluation for this specific tool call
                     evaluation = agent._evaluate_single_tool_call(
                         tool_call=tool_call,
-                        conversation_context=call_data["conversation_context"],
-                        all_tool_calls=tool_calls_data,
+                        conversation_context=bounded_context,
+                        all_tool_calls=_bound_all_tool_calls(tool_calls_data, idx),
                     )
 
                     # Store result for this individual tool call in tool_outputs with status "completed"
@@ -7152,6 +7345,8 @@ class TestExecutor:
                             "simulate_tool_eval_cost_accrual_failed",
                             test_execution_id=str(test_execution.id),
                         )
+                    if not _persist_tool_outputs(call_execution, expected_reset):
+                        return
 
                 except Exception as e:
                     logger.error(
@@ -7174,30 +7369,14 @@ class TestExecutor:
                             "error": True,
                             "status": "failed",
                         }
+                        if not _persist_tool_outputs(call_execution, expected_reset):
+                            return
 
-            # Save all results in tool_outputs
-            expected_reset = getattr(self, "_eval_expected_reset", None)
-            if expected_reset is not None and isinstance(call_execution, CallExecution):
-                from simulate.services.scoring_status import locked_call_fields_update
-
-                new_tool_outputs = dict(call_execution.tool_outputs or {})
-
-                def _save_tools(locked: CallExecution) -> None:
-                    locked.tool_outputs = new_tool_outputs
-
-                updated_tools = locked_call_fields_update(
-                    call_execution.id,
-                    _save_tools,
-                    update_fields=["tool_outputs"],
-                    expected_reset=expected_reset,
-                )
-                if updated_tools is None:
-                    return
-                call_execution.tool_outputs = updated_tools.tool_outputs
-            else:
-                call_execution.save(update_fields=["tool_outputs"])
+            # Final persistence in case no per-item save ran (e.g. all skipped)
+            if not _persist_tool_outputs(call_execution, expected_reset):
+                return
             logger.info(
-                f"Successfully completed tool evaluation for call {call_execution.id} - evaluated {len(tool_calls_data)} tool call(s)"
+                f"Successfully completed tool evaluation for call {call_execution.id} - evaluated {len(tool_eval_ids_map)} tool call(s)"
             )
 
         except Exception as e:
@@ -7205,7 +7384,25 @@ class TestExecutor:
                 f"Error in _run_tool_evaluation for call {call_execution.id}: {str(e)}"
             )
             traceback.print_exc()
-            # Error is logged but we don't store partial results - evaluation just skipped for this call
+            if isinstance(getattr(call_execution, "tool_outputs", None), dict):
+                changed = False
+                for entry in call_execution.tool_outputs.values():
+                    if isinstance(entry, dict) and entry.get("status") == "running":
+                        entry["value"] = ""
+                        entry["reason"] = failed_evaluation_reason(e)
+                        entry["error"] = True
+                        entry["status"] = "failed"
+                        changed = True
+                if changed:
+                    try:
+                        _persist_tool_outputs(
+                            call_execution, getattr(self, "_eval_expected_reset", None)
+                        )
+                    except Exception:
+                        logger.exception(
+                            "simulate_tool_evaluation_abort_persist_failed",
+                            call_execution_id=str(call_execution.id),
+                        )
 
 
 @temporal_activity(
@@ -7395,5 +7592,53 @@ def run_new_evals_on_call_executions_task(call_execution_ids, eval_config_ids):
         logger.error(f"Error in run_new_evals_on_call_executions_task: {str(e)}")
         traceback.print_exc()
         return results
+    finally:
+        close_old_connections()
+
+
+@temporal_activity(
+    time_limit=600,
+    max_retries=0,
+    retry_delay=300,
+    queue="tasks_xl",
+)
+def dispatch_harness_run_eval_batch_task(batch, test_execution_id):
+    """Dispatch per-call evaluation tasks for a bounded chunk of stamped calls."""
+    from simulate.services.harness_run_evals import (
+        _clear_queued_stamps,
+        _dispatch_one,
+    )
+
+    dispatched = 0
+    try:
+        close_old_connections()
+        for index, entry in enumerate(batch):
+            call_execution_id, eval_config_ids = str(entry[0]), list(entry[1])
+            try:
+                _dispatch_one(call_execution_id, eval_config_ids)
+                dispatched += 1
+            except Exception as exc:  # noqa: BLE001 - stop chunk and unstamp rest
+                remaining = batch[index:]
+                logger.exception(
+                    "harness_run_eval_dispatch_failed",
+                    call_execution_id=call_execution_id,
+                    eval_config_ids=eval_config_ids,
+                    test_execution_id=str(test_execution_id),
+                    remaining_count=len(remaining),
+                    error=str(exc),
+                )
+                unreached: dict[str, list[str]] = {}
+                for rem_entry in remaining:
+                    rem_call_id, rem_cfg_ids = str(rem_entry[0]), rem_entry[1]
+                    for cfg_id in rem_cfg_ids:
+                        unreached.setdefault(str(cfg_id), []).append(rem_call_id)
+                for cfg_id, call_ids in unreached.items():
+                    _clear_queued_stamps(
+                        call_ids,
+                        cfg_id,
+                        test_execution_id=str(test_execution_id),
+                    )
+                break
+        return {"dispatched": dispatched, "total": len(batch)}
     finally:
         close_old_connections()

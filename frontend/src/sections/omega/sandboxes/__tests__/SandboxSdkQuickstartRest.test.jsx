@@ -86,7 +86,7 @@ describe("Sandbox API quickstart HTTP snippet", () => {
     expect(text).not.toContain('fetch("/omega/api');
   });
 
-  it("uses real fi.sandbox and futureagi CLI snippets when SDK/CLI tabs are enabled", () => {
+  it("uses real fi.sandbox and futureagi CLI snippets with FI_BASE_URL when SDK/CLI tabs are enabled", () => {
     render(
       <SandboxSdkModal
         open
@@ -137,6 +137,7 @@ describe("Sandbox API quickstart HTTP snippet", () => {
       expect(pyEnvIdx).toBeGreaterThan(-1);
       expect(pyApiKeyIdx).toBeGreaterThan(pyEnvIdx);
       expect(pySecretKeyIdx).toBeGreaterThan(pyApiKeyIdx);
+      expect(pyImportIdx).toBeGreaterThan(pyEnvIdx);
       expect(pyImportIdx).toBeGreaterThan(pySecretKeyIdx);
 
       const cliCode = snippets.cli.code;
@@ -149,6 +150,7 @@ describe("Sandbox API quickstart HTTP snippet", () => {
       expect(cliEnvIdx).toBeGreaterThan(-1);
       expect(cliApiKeyIdx).toBeGreaterThan(cliEnvIdx);
       expect(cliSecretKeyIdx).toBeGreaterThan(cliApiKeyIdx);
+      expect(cliCmdIdx).toBeGreaterThan(cliEnvIdx);
       expect(cliCmdIdx).toBeGreaterThan(cliSecretKeyIdx);
     }
   });

@@ -742,3 +742,27 @@ class DatasetStarResultSerializer(serializers.Serializer):
 class DatasetStarResponseSerializer(serializers.Serializer):
     status = serializers.BooleanField()
     result = DatasetStarResultSerializer()
+
+
+class UserEvalStatusCellsSerializer(serializers.Serializer):
+    total = serializers.IntegerField(min_value=0)
+    passed = serializers.IntegerField(min_value=0)
+    error = serializers.IntegerField(min_value=0)
+    running = serializers.IntegerField(min_value=0)
+
+    def get_fields(self):
+        fields = super().get_fields()
+        # The wire key is a Python keyword, matching CellStatus.PASS.value.
+        fields["pass"] = fields.pop("passed")
+        return fields
+
+
+class UserEvalStatusResultSerializer(serializers.Serializer):
+    status = serializers.CharField()
+    cells = UserEvalStatusCellsSerializer()
+    updated_at = serializers.DateTimeField(allow_null=True)
+
+
+class UserEvalStatusResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = UserEvalStatusResultSerializer()

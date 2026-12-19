@@ -2,7 +2,11 @@ import React, { useMemo, useState } from "react";
 import PropTypes from "prop-types";
 import { Box, Tab, Typography } from "@mui/material";
 import { ShowComponent } from "src/components/show";
-import { getChartData, getPassFailChartData } from "../chartData";
+import {
+  getChartData,
+  getPassFailChartData,
+  summarizePassFailEval,
+} from "../chartData";
 import Iconify from "src/components/iconify";
 import EvalsCardLoading from "../Loaders/EvalsCardLoading";
 import CriticalIssues from "../CriticalIssues";
@@ -43,6 +47,7 @@ const EvalsCardGraphs = ({
     const redarLabel = [];
     const redarData = [];
     const radarOutputType = [];
+    const passFailSummary = [];
 
     data?.forEach((item) => {
       if (mode === "develop" && !item?.isVisible) return;
@@ -52,10 +57,13 @@ const EvalsCardGraphs = ({
       ) {
         redarData.push(item.total_avg);
         redarLabel.push(item.name);
+        passFailSummary.push(null);
       }
       if (item.output_type === "Pass/Fail") {
+        const summary = summarizePassFailEval(item);
         redarLabel.push(item.name);
-        redarData.push(item.total_pass_rate);
+        redarData.push(summary.average);
+        passFailSummary.push(summary);
       }
       radarOutputType.push(item.output_type);
     });
@@ -63,6 +71,7 @@ const EvalsCardGraphs = ({
     if (redarLabel.length < 3) {
       return {
         label: redarLabel,
+        passFailSummary,
         data: redarLabel.map((item, index) => ({
           name: item,
           value: redarData.map((temp, ind) => (ind === index ? temp : null)),
@@ -73,6 +82,7 @@ const EvalsCardGraphs = ({
 
     return {
       label: redarLabel,
+      passFailSummary,
       data: [
         { value: redarData, name: redarLabel, outputType: radarOutputType },
       ],
@@ -186,21 +196,50 @@ const EvalsCardGraphs = ({
                 >
                   {temp}
                 </Typography>
-                <Typography
-                  typography="s1"
-                  fontWeight={"fontWeightSemiBold"}
-                  sx={{
-                    color: "text.primary",
-                    fontWeight: 600,
-                    fontSize: "1rem",
-                  }}
-                >
-                  {redarChart?.label?.length > 0 &&
-                  redarChart?.label?.length < 3
-                    ? redarChart?.data?.[ind]?.value || 0
-                    : redarChart?.data?.[0]?.value?.[ind] || 0}{" "}
-                  {getSuffixForCharts(data, ind)}
-                </Typography>
+                {(() => {
+                  const pf = redarChart.passFailSummary?.[ind];
+                  const rawValue =
+                    redarChart?.label?.length > 0 &&
+                    redarChart?.label?.length < 3
+                      ? redarChart?.data?.[ind]?.value?.[ind]
+                      : redarChart?.data?.[0]?.value?.[ind];
+                  const isUnknown = pf && (pf.isEmpty || pf.average == null);
+                  const displayValue = isUnknown
+                    ? "Unknown"
+                    : `${rawValue ?? 0} ${getSuffixForCharts(data, ind)}`.trim();
+                  const breakdownParts = [];
+                  if (pf && (pf.errorCount > 0 || pf.errorRate > 0)) {
+                    breakdownParts.push(
+                      `Error: ${pf.errorRate}%${pf.errorCount > 0 ? ` (${pf.errorCount})` : ""}`,
+                    );
+                  }
+                  if (pf && (pf.unknownCount > 0 || pf.unknownRate > 0)) {
+                    breakdownParts.push(
+                      `Unknown: ${pf.unknownRate}%${pf.unknownCount > 0 ? ` (${pf.unknownCount})` : ""}`,
+                    );
+                  }
+                  return (
+                    <>
+                      <Typography
+                        typography="s1"
+                        fontWeight="fontWeightSemiBold"
+                        color={isUnknown ? "text.secondary" : "text.primary"}
+                        data-testid={`radar-eval-summary-${ind}`}
+                      >
+                        {displayValue}
+                      </Typography>
+                      {breakdownParts.length > 0 && (
+                        <Typography
+                          typography="s3"
+                          color="text.secondary"
+                          data-testid={`radar-eval-breakdown-${ind}`}
+                        >
+                          {breakdownParts.join(" · ")}
+                        </Typography>
+                      )}
+                    </>
+                  );
+                })()}
               </Box>
             </Box>
           ))}
@@ -279,14 +318,31 @@ const EvalsCardGraphs = ({
           {data
             ?.filter((e) => (mode === "develop" ? e?.isVisible : true))
             ?.map((item) => {
+              const passFailSummary =
+                item.output_type == "Pass/Fail"
+                  ? summarizePassFailEval(item)
+                  : null;
               const headerData = {
                 name: item.name,
                 average:
                   item.output_type == "choices"
                     ? item.total_choices_avg
                     : item.output_type == "Pass/Fail"
-                      ? item.total_pass_rate
+                      ? passFailSummary.average
                       : item.total_avg,
+                ...(passFailSummary
+                  ? {
+                      errorRate: passFailSummary.errorRate,
+                      unknownRate: passFailSummary.unknownRate,
+                      errorCount: passFailSummary.errorCount,
+                      unknownCount: passFailSummary.unknownCount,
+                      passCount: passFailSummary.passCount,
+                      failCount: passFailSummary.failCount,
+                      totalCells: passFailSummary.totalCells,
+                      status: passFailSummary.status,
+                      isEmpty: passFailSummary.isEmpty,
+                    }
+                  : {}),
                 isNumericEval:
                   item.output_type == OutputTypes.NUMERIC
                     ? true

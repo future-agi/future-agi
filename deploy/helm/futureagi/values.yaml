@@ -1014,6 +1014,13 @@ agentccGateway:
   hostedToolsQualification: ""
   # -- Optional typed deployment environment (for example `staging` or `production`) paired with hosted qualification digests [AGENTCC_DEPLOYMENT_ENVIRONMENT]. Empty leaves it unset.
   deploymentEnvironment: ""
+  mcpFeatures:
+    # -- [AGENTCC_MCP_UPSTREAM_OAUTH_ENABLED] Enable upstream OAuth sign-in for catalog connectors. Self-hosted default: `true`; hosted default: `false` until platform OAuth apps are registered and installed.
+    upstreamOAuth: true
+    # -- [AGENTCC_MCP_CLIENT_OAUTH_ENABLED] Enable MCP OAuth authorization server for MCP clients. Self-hosted default: `true`; hosted default: `false` until hosted OAuth issuer and consent rollout is enabled.
+    clientOAuth: true
+    # -- [AGENTCC_MCP_K2_APPS_ENABLED] Enable K2 pilot REST OAuth connectors (Gmail, Google Calendar, Docs, Drive, Sheets, Slides). Self-hosted default: `true`; hosted default: `false` until Google vendor review completes.
+    k2Apps: true
   redis:
     # -- Keep Connected Accounts, rate limits, budgets and other shared gateway state in the release's Redis [AGENTCC_REDIS_ADDRESS, AGENTCC_REDIS_PASSWORD, AGENTCC_REDIS_DB]. `auto`: on whenever `redis.external.tls` is off (so single-replica and multi-replica deploys alike store Connected Accounts durably in Redis); with `redis.external.tls` (the gateway has no Redis TLS), point AGENTCC_REDIS_ADDRESS in `extraEnv` at a non-TLS Redis or enable `agentccGateway.poolStore.persistence` for single-replica PVC durability.
     enabled: auto
@@ -1475,14 +1482,27 @@ omega:
       # -- Key of the PEM CA.
       key: ca.crt
     console:
-      # -- Serve the Omega Console on its own origin from the gateway's second listener [OMEGA_CONSOLE_ORIGIN] (Console plan P6, D1): its own CSP with `frame-ancestors` the UI origin, pre-minted keys only. Needs `host`, and a gateway image that holds the Console build (`staticDir`).
+      # -- Serve the Omega Console on its own origin from the gateway's second listener [OMEGA_CONSOLE_ORIGIN] (Console plan P6, D1): its own CSP with `frame-ancestors` the UI origin, pre-minted keys only. Needs `host`, and either a gateway image that holds the Console build (`staticDir`) or an opt-in `bundleImage.repository` (initContainer unpacking an `omega-console-static` bundle into a read-only emptyDir once published).
       enabled: false
       # -- Host of the Console origin, routed by the Omega Ingress or Gateway API route. It must differ from the UI and API hosts, and `ingress.tls` (or the Gateway listener) must cover it.
       host: ""
-      # -- [OMEGA_CONSOLE_STATIC_DIR] Absolute path of the Console build inside the image. Empty: the Console origin serves its API only.
+      # -- [OMEGA_CONSOLE_STATIC_DIR] Absolute path of the Console build inside the gateway container. Defaults to `/srv/omega-console` when `bundleImage.repository` is set; empty with no `bundleImage.repository` serves the Console origin API only.
       staticDir: ""
       # -- [OMEGA_CONSOLE_TRUSTED_TYPES] `report` or `enforce`.
       trustedTypes: report
+      bundleImage:
+        # -- Registry of the opt-in Omega Console static bundle image (once published by omega-ee's `publish-ee-registry` workflow). Empty: `image.registry`.
+        registry: us-central1-docker.pkg.dev
+        # -- Opt-in repository of the prebuilt Omega Console static bundle image (empty by default so `omega.gateway.console.enabled=true` never pulls an unpublished image or shadows `staticDir`). Once published, set e.g. `futureagiprimary/omega-ee/omega-console-static` (and pin `digest`) to enable an initContainer that copies `sourceDir` into an emptyDir mounted read-only at `staticDir` (default `/srv/omega-console`).
+        repository: ""
+        # -- Tag of the Console bundle image when `repository` is set (required with `repository` unless `digest` is set).
+        tag: "1.0.0"
+        # -- Digest of the Console bundle image (`sha256:...`; recommended once published).
+        digest: ""
+        # -- Pull policy of the Console bundle image. Empty: `image.pullPolicy`.
+        pullPolicy: ""
+        # -- Absolute path of the built Console files inside `bundleImage`.
+        sourceDir: /srv/omega-console
     otlp:
       # -- [OMEGA_GATEWAY_OTLP_TRACES_URL] HTTPS OTLP/HTTP traces endpoint of a Future AGI Observe project for the gateway's request spans. Empty: no spans (the JSON access log on stdout stays).
       tracesUrl: ""

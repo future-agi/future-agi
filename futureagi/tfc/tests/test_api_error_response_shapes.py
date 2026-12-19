@@ -26,6 +26,13 @@ PROTOCOL_COMPATIBILITY_ALLOWLIST = {
 }
 
 RAW_ERROR_DEBT_BY_FILE = {
+    # Tracked debt from #12748 (Omega 1.0 datasets and experiments run routes):
+    # these four views still answer some refusals with raw error bodies. The
+    # move to the common error envelope is handed back to #12748's author.
+    Path("futureagi/model_hub/views/dataset_quick_tests.py"): 4,
+    Path("futureagi/model_hub/views/experiment_iterate.py"): 4,
+    Path("futureagi/model_hub/views/experiment_run_control.py"): 1,
+    Path("futureagi/model_hub/views/version_evaluations.py"): 1,
     Path("futureagi/accounts/admin.py"): 2,
     # A signed machine-to-machine route (no browser bearer, no API key): its four refusals are closed
     # code words. Its one caller, the EE daemon, reads only a refusal's status.

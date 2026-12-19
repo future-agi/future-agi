@@ -50,7 +50,9 @@ RESERVED_KEY_METADATA = frozenset(
         "mcp_personal",
         # A platform-minted key's scope and spend budget (CN22c): only the
         # control plane may set them, from its own records, never from a
-        # tenant's metadata. No mint in this build sets them.
+        # tenant's metadata. The Simulate sandbox key mint
+        # (simulate.services.sandbox_ephemeral_key) sets budget_limit_usd and
+        # budget_period from settings no tenant can write; no mint sets scopes.
         "scopes",
         "budget_limit_usd",
         "budget_period",

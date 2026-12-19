@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from "react";
 import { isRouteRefusedByGateway } from "../lib/routeCapabilities";
 import {
   CancelledError,
@@ -296,6 +297,8 @@ export function useSandboxNetworkPolicy(id, enabled = true) {
   });
 }
 
+export const DEFAULT_FILE_WATCH_POLL_MS = 5_000;
+
 export function useFileList(id, path, enabled) {
   const api = useSandboxesApi();
   const scope = useScope();
@@ -305,6 +308,152 @@ export function useFileList(id, path, enabled) {
     enabled: Boolean(id) && enabled,
     retry,
   });
+}
+
+/**
+ * Subscribe to live sandbox workspace file changes via `api.watchFiles` (SSE),
+ * immediately invalidating the sandbox file list query on every change event.
+ * Automatically falls back to periodic polling (`pollIntervalMs`, default 5s)
+ * when live watch is unsupported or unavailable, and tears down cleanly with
+ * zero leaked streams or timers on unmount or when `enabled` becomes false.
+ */
+export function useFileWatch(
+  id,
+  path = "",
+  {
+    enabled = true,
+    recursive = true,
+    pollIntervalMs = DEFAULT_FILE_WATCH_POLL_MS,
+    onEvent,
+  } = {},
+) {
+  const api = useSandboxesApi();
+  const scope = useScope();
+  const queryClient = useQueryClient();
+  const onEventRef = useRef(onEvent);
+  onEventRef.current = onEvent;
+
+  const [mode, setMode] = useState("idle");
+  const [connected, setConnected] = useState(false);
+  const [lastEvent, setLastEvent] = useState(null);
+
+  useEffect(() => {
+    if (!enabled || !id) {
+      setMode("idle");
+      setConnected(false);
+      return undefined;
+    }
+
+    let active = true;
+    let serverClosed = false;
+    let fallbackTimer = null;
+    let handle = null;
+    const controller = new AbortController();
+
+    const startFallbackPolling = () => {
+      if (!active || fallbackTimer !== null) return;
+      setMode("polling");
+      setConnected(false);
+      fallbackTimer = setInterval(() => {
+        if (!active) return;
+        void queryClient.invalidateQueries({
+          queryKey: sandboxKeys.sub(scope, id, "files", path),
+        });
+      }, pollIntervalMs);
+    };
+
+    if (typeof api.watchFiles !== "function") {
+      startFallbackPolling();
+    } else {
+      try {
+        handle = api.watchFiles(id, {
+          path,
+          recursive,
+          signal: controller.signal,
+          onOpen: () => {
+            if (!active) return;
+            setMode("live");
+            setConnected(true);
+          },
+          onEvent: (ev) => {
+            if (!active || !ev) return;
+            if (ev.event === "heartbeat") {
+              setMode("live");
+              setConnected(true);
+              return;
+            }
+            if (ev.event === "closed") {
+              serverClosed = true;
+              setConnected(false);
+              setMode("idle");
+              void queryClient.invalidateQueries({
+                queryKey: sandboxKeys.one(scope, id),
+              });
+              void queryClient.invalidateQueries({
+                queryKey: sandboxKeys.sub(scope, id, "files"),
+              });
+              return;
+            }
+            if (
+              ev.event === "change" ||
+              ev.event === "create" ||
+              ev.event === "modify" ||
+              ev.event === "delete" ||
+              ev.event === "rename"
+            ) {
+              const changeEvent = {
+                type: ev.type || ev.event,
+                path: typeof ev.path === "string" ? ev.path : "",
+                ...(typeof ev.previousPath === "string"
+                  ? { previousPath: ev.previousPath }
+                  : {}),
+                isDir: Boolean(ev.isDir),
+                size: ev.size,
+                mtimeMs: ev.mtimeMs,
+                seq: ev.seq,
+                at: ev.at,
+              };
+              setMode("live");
+              setConnected(true);
+              setLastEvent(changeEvent);
+              onEventRef.current?.(changeEvent);
+              void queryClient.invalidateQueries({
+                queryKey: sandboxKeys.sub(scope, id, "files"),
+              });
+            }
+          },
+        });
+
+        Promise.resolve(handle?.done).then(
+          (result) => {
+            if (!active || controller.signal.aborted || serverClosed) return;
+            if (result?.closed === true) return;
+            if (result?.ok === false || result?.ended === true) {
+              startFallbackPolling();
+            }
+          },
+          () => {
+            if (!active || controller.signal.aborted || serverClosed) return;
+            startFallbackPolling();
+          },
+        );
+      } catch {
+        startFallbackPolling();
+      }
+    }
+
+    return () => {
+      active = false;
+      controller.abort();
+      handle?.close?.();
+      if (fallbackTimer !== null) {
+        clearInterval(fallbackTimer);
+        fallbackTimer = null;
+      }
+    };
+  }, [api, enabled, id, path, pollIntervalMs, queryClient, recursive, scope]);
+
+  return { mode, connected, lastEvent };
 }
 
 export function useFileContent(id, relPath) {

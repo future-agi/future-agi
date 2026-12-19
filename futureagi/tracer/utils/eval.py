@@ -43,6 +43,12 @@ from tfc.middleware.workspace_context import restores_workspace_context
 from tfc.routers import force_primary, primary_required
 from tfc.temporal import temporal_activity
 from tfc.utils.case import to_camel_case, to_snake_case
+from tfc.utils.error_codes import UsageLimitDeclined, get_error_for_api_status
+from tfc.utils.evaluation_denials import (
+    DENIAL_CODE_KEY,
+    EvaluationDenied,
+    api_call_refusal_status,
+)
 from tracer.models.custom_eval_config import CustomEvalConfig, EvalOutputType
 from tracer.models.eval_task import EvalTask
 from tracer.models.observation_span import (
@@ -2462,7 +2468,24 @@ def _run_failure_text(error: BaseException) -> str:
         or str(error) == _SAFE_FILTER_MAPPING_ERROR
     ):
         return str(error)
+    if isinstance(error, (UsageLimitDeclined, EvaluationDenied)):
+        return str(error)
+    status = api_call_refusal_status(error)
+    if status is not None:
+        return str(get_error_for_api_status(status))
     return failed_evaluation_reason(error)
+
+
+def _denial_metadata(error: BaseException | str) -> dict[str, str]:
+    """The ``output_metadata`` entry naming a usage refusal's code, or {}."""
+    code: str | None = None
+    if isinstance(error, EvaluationDenied):
+        code = error.code
+    elif isinstance(error, UsageLimitDeclined):
+        code = error.error_code
+    elif isinstance(error, BaseException):
+        code = api_call_refusal_status(error)
+    return {DENIAL_CODE_KEY: code} if code else {}
 
 
 def _failure_reason(error: BaseException, event: str) -> str:
@@ -3290,6 +3313,7 @@ def _execute_evaluation(
                 **({"error_code": sandbox_cause["code"]} if sandbox_cause else {}),
                 "custom_eval_config_name": custom_eval_config.name,
                 "eval_template_name": eval_model.name,
+                **_denial_metadata(e),
             },
             "eval_explanation": f"Error during evaluation: {error_message}",
             "results_explanation": {"reason": error_message},
@@ -3486,7 +3510,11 @@ def _create_error_eval_logger(
         {
             "trace": observation_span.trace,
             "observation_span": observation_span,
-            "output_metadata": None if skipped_reason else {"error": message},
+            "output_metadata": (
+                None
+                if skipped_reason
+                else {"error": message, **_denial_metadata(error)}
+            ),
             "eval_explanation": (
                 None if skipped_reason else f"Error during evaluation: {message}"
             ),
@@ -5704,6 +5732,7 @@ def _execute_evaluation_for_trace(
                 **({"error_code": sandbox_cause["code"]} if sandbox_cause else {}),
                 "custom_eval_config_name": custom_eval_config.name,
                 "eval_template_name": eval_template.name,
+                **_denial_metadata(e),
             },
             "eval_explanation": f"Error during evaluation: {error_message}",
             "results_explanation": {"reason": error_message},
@@ -5982,6 +6011,7 @@ def _execute_evaluation_for_session(
                 **({"error_code": sandbox_cause["code"]} if sandbox_cause else {}),
                 "custom_eval_config_name": custom_eval_config.name,
                 "eval_template_name": eval_template.name,
+                **_denial_metadata(e),
             },
             "eval_explanation": f"Error during evaluation: {error_message}",
             "results_explanation": {"reason": error_message},
@@ -6014,6 +6044,8 @@ def _create_error_eval_logger_for_trace(
     custom_eval_config: CustomEvalConfig,
     eval_task_id,
     error_message: str,
+    *,
+    error: BaseException,
 ):
     """Persist a target_type='trace' EvalLogger row with error=True."""
     _persist_eval_logger(
@@ -6022,7 +6054,7 @@ def _create_error_eval_logger_for_trace(
             "trace": trace,
             "observation_span": anchor_span,
             "trace_session": None,
-            "output_metadata": {"error": error_message},
+            "output_metadata": {"error": error_message, **_denial_metadata(error)},
             "eval_explanation": f"Error during evaluation: {error_message}",
             "results_explanation": {"reason": error_message},
             "eval_task_id": eval_task_id,
@@ -6039,6 +6071,8 @@ def _create_error_eval_logger_for_session(
     custom_eval_config: CustomEvalConfig,
     eval_task_id,
     error_message: str,
+    *,
+    error: BaseException,
 ):
     """Persist a target_type='session' EvalLogger row with error=True."""
     _persist_eval_logger(
@@ -6050,7 +6084,7 @@ def _create_error_eval_logger_for_session(
             # write the FK by its id column (db_constraint=False), never the
             # relation. See ``_execute_evaluation_for_session``.
             "trace_session_id": str(trace_session.id),
-            "output_metadata": {"error": error_message},
+            "output_metadata": {"error": error_message, **_denial_metadata(error)},
             "eval_explanation": f"Error during evaluation: {error_message}",
             "results_explanation": {"reason": error_message},
             "eval_task_id": eval_task_id,
@@ -6191,7 +6225,7 @@ def evaluate_trace_observe(
             except Exception as save_err:
                 _log_failure_class("trace_eval_failed_spans_update_failed", save_err)
         _create_error_eval_logger_for_trace(
-            trace, anchor_span, custom_eval_config, eval_task_id, reason
+            trace, anchor_span, custom_eval_config, eval_task_id, reason, error=e
         )
         return False
     except Exception as e:
@@ -6337,7 +6371,7 @@ def evaluate_trace_session_observe(
             except Exception as save_err:
                 _log_failure_class("session_eval_failed_spans_update_failed", save_err)
         _create_error_eval_logger_for_session(
-            trace_session, custom_eval_config, eval_task_id, reason
+            trace_session, custom_eval_config, eval_task_id, reason, error=e
         )
         return False
     except Exception as e:

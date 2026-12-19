@@ -205,7 +205,13 @@ def resolve_pass_threshold(
     runtime_config: dict | None = None,
     resolved_version=None,
 ) -> float:
-    """Priority: runtime_config[run_config][pass_threshold] > runtime_config[pass_threshold] > resolved_version.pass_threshold > eval_template.pass_threshold > 0.5."""
+    """Priority: runtime_config[run_config][pass_threshold] > runtime_config[pass_threshold] > resolved_version.pass_threshold (or config_snapshot fallback) > eval_template.pass_threshold > 0.5.
+
+    When building from saved versions is enabled and a non-composite template
+    has a resolved version whose pass_threshold (and config_snapshot fallback)
+    is None, stop at the version and return 0.5 instead of falling through to
+    eval_template.pass_threshold.
+    """
     if isinstance(runtime_config, dict):
         run_config = runtime_config.get("run_config") or {}
         if (
@@ -217,9 +223,21 @@ def resolve_pass_threshold(
             return float(runtime_config["pass_threshold"])
 
     if resolved_version is not None:
-        version_threshold = getattr(resolved_version, "pass_threshold", None)
+        from model_hub.services.eval_template_as_of import (
+            COMPOSITE,
+            resolve_version_snapshot_field,
+        )
+
+        version_threshold = resolve_version_snapshot_field(
+            resolved_version, "pass_threshold"
+        )
         if version_threshold is not None:
             return float(version_threshold)
+        from evaluations.engine.version_switch import build_from_version_enabled
+
+        if build_from_version_enabled():
+            if getattr(eval_template, "template_type", None) != COMPOSITE:
+                return 0.5
 
     template_threshold = getattr(eval_template, "pass_threshold", None)
     if template_threshold is not None:

@@ -45,9 +45,36 @@ requires_cloud_billing = pytest.mark.skipif(
 # attempt with 200k output tokens adds $0.96.
 ONE_STAGE_USD = Decimal("0.585")
 TWO_ATTEMPTS_USD = Decimal("1.545")
+
 # The credits each is charged at the test catalog's rate (see catalog_rl_rate).
 ONE_STAGE_CREDITS = float(_credits(ONE_STAGE_USD))
 TWO_ATTEMPTS_CREDITS = float(_credits(TWO_ATTEMPTS_USD))
+
+# Usage is priced at the start of its attempt or turn, which is the real time
+# in these tests, and gemini-3.7-flash's price doubles on 1 Jan 2027. These
+# tests are about credits at the 2026 list price, so every price read is held
+# in 2026; which price is in force when is tested in
+# agentic_eval/core_evals/run_prompt/tests/test_price_schedule.py.
+PRICED_AT = datetime(2026, 6, 1, tzinfo=UTC)
+
+
+@pytest.fixture(autouse=True)
+def priced_in_2026(monkeypatch):
+    from agentic_eval.core_evals.fi_utils import token_count_helper
+    from agentic_eval.core_evals.run_prompt import model_pricing
+
+    get_pricing = model_pricing.get_model_pricing
+    total_cost = token_count_helper.calculate_total_cost
+    monkeypatch.setattr(
+        model_pricing,
+        "get_model_pricing",
+        lambda model_name, at=None: get_pricing(model_name, at=PRICED_AT),
+    )
+    monkeypatch.setattr(
+        token_count_helper,
+        "calculate_total_cost",
+        lambda *args, at=None, **kwargs: total_cost(*args, at=PRICED_AT, **kwargs),
+    )
 
 
 @pytest.fixture
