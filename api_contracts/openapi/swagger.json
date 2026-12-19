@@ -362496,8 +362496,8 @@
                 },
                 "req_data_config": {
                     "title": "Req data config",
+                    "description": "Omit to use the active_users system metric. If provided, include id and type.",
                     "type": "object",
-                    "default": {},
                     "properties": {
                         "id": {
                             "type": "string"

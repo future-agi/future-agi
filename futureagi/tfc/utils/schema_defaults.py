@@ -1,4 +1,4 @@
-"""Document encoded input defaults without changing serializer runtime values."""
+"""Document input defaults without changing serializer runtime values."""
 
 from drf_yasg import openapi
 from drf_yasg.inspectors import FieldInspector
@@ -39,4 +39,15 @@ class RepeatedQueryArrayInspector(FieldInspector):
             and collection_format
         ):
             result["collectionFormat"] = collection_format
+        return result
+
+
+class OmitInputDefaultInspector(FieldInspector):
+    """Hide an internal default that cannot be sent as a request value."""
+
+    def process_result(self, result, method_name, obj, **kwargs):
+        if isinstance(result, openapi.Schema) and getattr(
+            obj, "swagger_omit_input_default", False
+        ):
+            result.pop("default", None)
         return result

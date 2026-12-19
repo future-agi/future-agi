@@ -288,6 +288,10 @@ class ProjectUserMetricsRequestSerializer(StrictInputSerializer):
         return validate_users_filter_capabilities(value)
 
 
+class UsersAggregateGraphMetricConfigField(ObserveGraphMetricConfigField):
+    swagger_omit_input_default = True
+
+
 class ProjectUsersAggregateGraphDataRequestSerializer(StrictInputSerializer):
     project_id = serializers.UUIDField()
     interval = serializers.CharField(required=False, default="day", allow_blank=False)
@@ -295,7 +299,13 @@ class ProjectUsersAggregateGraphDataRequestSerializer(StrictInputSerializer):
     property = serializers.CharField(
         required=False, default="average", allow_blank=False
     )
-    req_data_config = ObserveGraphMetricConfigField(required=False, default=dict)
+    req_data_config = UsersAggregateGraphMetricConfigField(
+        required=False,
+        default=dict,
+        help_text=(
+            "Omit to use the active_users system metric. If provided, include id and type."
+        ),
+    )
 
     def validate_filters(self, value):
         return validate_users_filter_capabilities(value)
