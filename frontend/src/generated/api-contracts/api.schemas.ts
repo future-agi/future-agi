@@ -82250,14 +82250,47 @@ export interface TraceListTopicQueryApi {
 }
 
 /**
+ * Any valid JSON value.
+ */
+export type TraceListTableRowApiInput = JsonValueApi;
+
+/**
+ * Any valid JSON value.
+ */
+export type TraceListTableRowApiOutput = JsonValueApi;
+
+/**
+ * Observe eval bool and choice cells are counts of completed attempts; a detail eval_rollup separately selects the latest completed row per span. Rows also include an `issues` list of linked Error Feed issue summaries (cluster_id, title, severity, status, origin_span_id, symptom_span_id).
+ */
+export interface TraceListTableRowApi {
+  trace_id?: string | null;
+  project_id?: string | null;
+  trace_name?: string | null;
+  start_time?: string | null;
+  created_at?: string | null;
+  latency?: number | null;
+  status?: string | null;
+  node_type?: string | null;
+  model?: string | null;
+  provider?: string | null;
+  user_id?: string | null;
+  cost?: number | null;
+  total_tokens?: number | null;
+  prompt_tokens?: number | null;
+  completion_tokens?: number | null;
+  tags?: (string | null)[] | null;
+  /** Any valid JSON value. */
+  input?: TraceListTableRowApiInput | null;
+  /** Any valid JSON value. */
+  output?: TraceListTableRowApiOutput | null;
+  [key: string]: JsonValueApi | undefined;
+}
+
+/**
  * Capture coverage for returned rows only, keyed by project ID then trace ID. Omitted entries retain legacy presentation; never implies complete capture.
  */
 export type TraceObserveListResultApiTraceCaptureCoverage = {
   [key: string]: { [key: string]: CaptureCoverageApi };
-};
-
-export type TraceObserveListResultApiTableItem = {
-  [key: string]: JsonValueApi;
 };
 
 export interface TraceObserveListResultApi {
@@ -82265,7 +82298,7 @@ export interface TraceObserveListResultApi {
   trace_capture_coverage?: TraceObserveListResultApiTraceCaptureCoverage;
   metadata: TraceObserveListMetadataApi;
   /** Observe eval bool and choice cells are counts of completed attempts; a detail eval_rollup separately selects the latest completed row per span. Rows also include an `issues` list of linked Error Feed issue summaries (cluster_id, title, severity, status, origin_span_id, symptom_span_id). */
-  table: TraceObserveListResultApiTableItem[];
+  table: TraceListTableRowApi[];
   config: TraceObserveColumnConfigApi[];
 }
 
@@ -82332,10 +82365,6 @@ export interface TraceObserveListTopicQueryApi {
   topic?: string;
 }
 
-export type TraceVoiceCallListResponseApiResultsItem = {
-  [key: string]: JsonValueApi;
-};
-
 export type TraceVoiceCallListResponseApiQueryStatus =
   (typeof TraceVoiceCallListResponseApiQueryStatus)[keyof typeof TraceVoiceCallListResponseApiQueryStatus];
 
@@ -82351,6 +82380,25 @@ export const TraceVoiceCallListResponseApiQueryAppliedFilterVersion = {
   "canonical-json-sha256-v1": "canonical-json-sha256-v1",
 } as const;
 
+export interface TraceVoiceCallRowApi {
+  id?: string | null;
+  trace_id?: string | null;
+  project_id?: string | null;
+  call_id?: string | null;
+  phone_number?: string | null;
+  customer_name?: string | null;
+  status?: string | null;
+  call_type?: string | null;
+  ended_reason?: string | null;
+  call_summary?: string | null;
+  started_at?: string | null;
+  created_at?: string | null;
+  ended_at?: string | null;
+  duration_seconds?: number | null;
+  cost_cents?: number | null;
+  [key: string]: JsonValueApi | undefined;
+}
+
 export interface TraceVoiceCallListResponseApi {
   /** @minimum 0 */
   count: number;
@@ -82363,7 +82411,7 @@ export interface TraceVoiceCallListResponseApi {
   next: number | null;
   /** @minimum 1 */
   previous: number | null;
-  results: TraceVoiceCallListResponseApiResultsItem[];
+  results: TraceVoiceCallRowApi[];
   config: TraceObserveColumnConfigApi[];
   has_more: boolean;
   /** @minLength 1 */
