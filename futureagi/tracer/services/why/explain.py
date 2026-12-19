@@ -564,10 +564,16 @@ def _users_rest(mix: dict, cause: dict, leads: list[dict], unit: str) -> str:
 
 
 def _users_verdict(users, mix, leads, unit) -> dict:
+    """The new topic and its points as a cause's headline reads them
+    ("Cancel subscription · 2.5 of 4.4 points"; the page writes it "New
+    request: Cancel subscription · explains 57%"), and the design's
+    sentence: "Mostly a new kind of request: Cancel subscription (2.5 of
+    4.4 points). The rest is …"."""
     name = str(users["event"]["label"])
     prefix = "Mostly" if users["share"] >= MOSTLY_SHARE else "About half is"
     lead = f"{prefix} a new kind of request:"
-    headline = f"{lead} {_clip(name, HEADLINE_WORDS - len(lead.split()))}"
+    points = f"{_num(abs(users['d']))} of {_num(abs(users['total']))} points"
+    headline = _named([users["event"]], points)
     amount = _amount(users["d"], users["total"], unit)
     rest = _users_rest(mix, users["event"], leads, unit)
     sentence = f"{lead} {name} ({amount}). {rest}"

@@ -1324,7 +1324,8 @@ export const familyWord = (result) => FAMILY_WORD[result?.family] ?? "";
 
 // The numbers the server ends a cause or part-cause headline with.
 const POINTS_TAIL = /^(.+?) · ([\d.,]+) of ([\d.,]+) points$/;
-const SHARE_VERDICTS = new Set(["cause", "partial"]);
+// "mix": a new kind of request carried most of a number over every topic.
+const SHARE_VERDICTS = new Set(["cause", "partial", "mix"]);
 const toNumber = (text) => Number(String(text).replace(/,/g, ""));
 
 // The server's headline for normal ups and downs, which the page words as

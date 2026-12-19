@@ -122,8 +122,11 @@ def test_a_new_kind_of_request_that_carries_the_change_is_the_users_verdict():
     )
     assert result["family"] == explain.USERS
     assert result["verdict"]["kind"] == explain.MIX
-    assert result["verdict"]["headline"] == MOSTLY_CANCEL
-    assert "(10.9 of 10 points)" in result["verdict"]["sentence"]
+    # Named with its points as a cause is; the page writes "New request: ".
+    assert result["verdict"]["headline"] == "Cancel subscription · 10.9 of 10 points"
+    assert result["verdict"]["sentence"].startswith(
+        f"{MOSTLY_CANCEL} (10.9 of 10 points)."
+    )
     assert result["cause_event_id"] == traffic["id"]
     assert result["confidence"] == explain.LIKELY
     states = {row["source"]: row["state"] for row in result["sources"]}
@@ -159,8 +162,8 @@ def test_about_half_reads_so():
         unit="%",
         mix=mix,
     )
-    assert result["verdict"]["headline"].startswith(
-        "About half is a new kind of request:"
+    assert result["verdict"]["sentence"].startswith(
+        "About half is a new kind of request: Cancel subscription (4.5 of 10"
     )
     assert len(result["verdict"]["headline"].split()) <= explain.HEADLINE_WORDS
 
@@ -333,10 +336,9 @@ def test_every_topic_of_a_lens_resolves_to_all_topics(observe_project):
     assert topic_series.resolve(observe_project, wrong) is None
 
 
-@pytest.mark.django_db
-def test_an_explanation_of_every_topic_can_be_asked(
-    auth_client, observe_project, monkeypatch, settings
-):
+@pytest.fixture
+def opened(monkeypatch, settings):
+    """Insights, Topics and the explainer on, with no workflow started."""
     from tfc.capabilities import service
     from tfc.capabilities.service import CapabilityDecision
     from tracer.services.why import gate
@@ -352,6 +354,43 @@ def test_an_explanation_of_every_topic_can_be_asked(
     monkeypatch.setattr(gate, "why_enabled", lambda request: True)
     monkeypatch.setattr(why, "_start", lambda row: None)
     monkeypatch.setattr(why, "_spend", lambda org: True)
+
+
+@pytest.mark.django_db
+def test_the_split_api_splits_every_topic_by_its_topics(
+    auth_client, observe_project, opened
+):
+    _seed(observe_project)
+    every = {"type": topic_series.TYPE, "id": "resolution_rate", "lens": "want"}
+    body = {
+        "project_id": str(observe_project.id),
+        "metric": every,
+        "before": {"start": DAY.isoformat(), "end": ONSET.isoformat()},
+        "after": {"start": ONSET.isoformat(), "end": END.isoformat()},
+        "segment_key": topic_mix.SEGMENT_KEY,
+    }
+    response = auth_client.post("/tracer/why/decompose/", body, format="json")
+    assert response.status_code == 200, response.data
+    found = response.json()["result"]
+    assert found["delta"] == pytest.approx(-20.0)
+    assert found["mix"]["new_part"] == pytest.approx(-20.0)
+    rows = {row["key"]: row for row in found["segments"] if row["kind"] == "value"}
+    assert rows["Cancel subscription"]["new"] is True
+    # A topic measure splits by topic only, and only it splits by topic.
+    for changed in (
+        {"segment_key": "attr:channel"},
+        {"metric": {"type": "system_metric", "id": "error_rate"}},
+    ):
+        refused = auth_client.post(
+            "/tracer/why/decompose/", {**body, **changed}, format="json"
+        )
+        assert refused.status_code == 400, refused.data
+
+
+@pytest.mark.django_db
+def test_an_explanation_of_every_topic_can_be_asked(
+    auth_client, observe_project, opened
+):
     _topics(observe_project)
     body = {
         "project_id": str(observe_project.id),
@@ -447,4 +486,5 @@ def test_a_run_over_all_topics_names_the_new_kind_of_request(
     assert result["verdict"]["kind"] == explain.MIX
     assert result["family"] == explain.USERS
     assert result["cause_event_id"] == traffic["id"]
-    assert result["verdict"]["headline"] == MOSTLY_CANCEL
+    assert result["verdict"]["headline"] == "Cancel subscription · 20 of 20 points"
+    assert result["verdict"]["sentence"].startswith(MOSTLY_CANCEL)

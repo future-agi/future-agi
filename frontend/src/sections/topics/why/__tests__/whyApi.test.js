@@ -1888,6 +1888,17 @@ describe("the headline", () => {
     ).toBe("Prompt v2.4 · explains 100%");
   });
 
+  it("names a new kind of request that moved every topic's number", () => {
+    const mix = {
+      family: "users",
+      ...verdict("mix", "Cancel subscription · 2.5 of 4.4 points"),
+    };
+    expect(headlineOf(mix)).toEqual({
+      text: "New request: Cancel subscription · explains 57%",
+      points: "2.5 of 4.4 points",
+    });
+  });
+
   it("words normal ups and downs as the design does, when the run read a range", () => {
     const band = { normal_band: { lo: 80, hi: 95, method: "before_change" } };
     const none = { normal_band: { lo: null, hi: null, method: "none" } };

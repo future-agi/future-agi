@@ -5,6 +5,7 @@ import { Box, Button, Tooltip } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { paths } from "src/routes/paths";
 import { liveTopicHref } from "../explore/live/liveModel";
+import { topicErrorStatus, useTopicDetail } from "../explore/api/topicApi";
 import { ACTION, templateIdOf, usePromptVersion } from "./whyApi";
 
 // The page's one primary button, from primaryAction(): what fits the
@@ -97,6 +98,33 @@ RestoreButton.propTypes = {
   onRestore: PropTypes.func,
 };
 
+// The topic is read as its own page reads it, on the same key: the page
+// then opens from what was read here, and a topic that is gone (merged away
+// or removed since the explanation was saved) shows no button rather than
+// one that lands on "Not found".
+function TopicLink({ action, projectId, onClicked }) {
+  const { lens, topicId } = action.topic;
+  const topic = useTopicDetail(projectId, topicId);
+  if (topicErrorStatus(topic.error) === 404) return null;
+  return withTip(
+    action,
+    <Button
+      {...buttonProps(action)}
+      component={RouterLink}
+      to={liveTopicHref(projectId, lens, topicId)}
+      onClick={() => onClicked?.(action.id)}
+    >
+      {action.label}
+    </Button>,
+  );
+}
+
+TopicLink.propTypes = {
+  action: PropTypes.object.isRequired,
+  projectId: PropTypes.string.isRequired,
+  onClicked: PropTypes.func,
+};
+
 export default function VerdictAction({
   action,
   onAddMarker,
@@ -113,17 +141,8 @@ export default function VerdictAction({
   }
   // The new kind of request's topic, where its fix plan is.
   if (action.id === ACTION.OPEN_TOPIC && projectId && action.topic) {
-    const { lens, topicId } = action.topic;
-    return withTip(
-      action,
-      <Button
-        {...buttonProps(action)}
-        component={RouterLink}
-        to={liveTopicHref(projectId, lens, topicId)}
-        onClick={() => onClicked?.(action.id)}
-      >
-        {action.label}
-      </Button>,
+    return (
+      <TopicLink action={action} projectId={projectId} onClicked={onClicked} />
     );
   }
   if (action.id === ACTION.ADD_MARKER && onAddMarker) {
