@@ -42,7 +42,7 @@ from collections import defaultdict
 from datetime import UTC
 from typing import Any
 
-from django.db.models import Case, F, IntegerField, Q, TextField, Value, When, Window
+from django.db.models import F, TextField, Value, Window
 from django.db.models.fields.json import KeyTextTransform
 from django.db.models.functions import MD5, Coalesce, RowNumber, TruncDay
 
@@ -113,22 +113,6 @@ def lane_values(project, event: dict, peers: list[str] | None):
     return None
 
 
-def _side(got: set, other: set | None):
-    """1 for a session that ran the change, 0 for one that ran another value
-    of its lane, NULL for neither."""
-    without = (
-        Q(level__in=sorted(other))
-        if other is not None
-        else Q(level__isnull=False) & ~Q(level="")
-    )
-    return Case(
-        When(level__in=sorted(got), then=Value(1)),
-        When(without, then=Value(0)),
-        default=Value(None),
-        output_field=IntegerField(),
-    )
-
-
 def _ranked(project, metric, start, end, kind, got, other) -> list[dict]:
     """The topic's sessions with a reading on either side, each ranked in its
     day, other-lane value and side by the hash of its id, at most MAX_PAIRS
@@ -148,7 +132,7 @@ def _ranked(project, metric, start, end, kind, got, other) -> list[dict]:
             ),
             reading=topic_compare._reading(metric),
         )
-        .annotate(side=_side(got, other))
+        .annotate(side=topic_compare.side_case(got, other))
         .filter(reading__isnull=False, side__isnull=False)
         .annotate(
             slot=Window(

@@ -39,6 +39,7 @@ from django.db.models import (
     F,
     FloatField,
     IntegerField,
+    Q,
     Sum,
     Value,
     When,
@@ -165,6 +166,96 @@ def side_of(level, got: set, other: set | None) -> bool | None:
     if other is None or str(level) in other:
         return False
     return None
+
+
+def side_case(got: set, other: set | None):
+    """An expression over an annotated ``level``: 1 for a session that ran
+    the change, 0 for one that ran another value of its lane (any other,
+    when ``other`` is None), NULL for neither."""
+    without = (
+        Q(level__in=sorted(other))
+        if other is not None
+        else Q(level__isnull=False) & ~Q(level="")
+    )
+    return Case(
+        When(level__in=sorted(got), then=Value(1)),
+        When(without, then=Value(0)),
+        default=Value(None),
+        output_field=IntegerField(),
+    )
+
+
+# Other topics a change reached, at most, each with this many sessions on
+# each side at least.
+MAX_ELSEWHERE = 3
+MIN_ELSEWHERE = 20
+
+
+def elsewhere(project, metric, start, end, kind, got, other) -> list[dict]:
+    """The other topics of the lens whose sessions in ``[start, end)`` ran
+    the change, each ``{topic_id, name, with, without, n_with, n, gap,
+    change}``: the measure in points with the change and without it, the
+    sessions with it and in all, the gap (with less without) and what going
+    back moves the topic by, the gap undone on the share that ran it. Largest
+    gap by sessions first, at most MAX_ELSEWHERE; a rate or a pass/fail eval
+    only, and only topics with MIN_ELSEWHERE sessions on each side. What
+    Restore would do beyond the topic the explanation is about."""
+    if not supported(metric) or measures.kind_of(metric["id"]) == measures.MEAN:
+        return []
+    from tracer.services.topics import store
+
+    if other is not None and not other:
+        return []
+    window = (start, end)
+    lens = metric["lens"]
+    own = store._expand_merged(project, lens, [metric["topic_id"]])
+    rows = (
+        store.with_fact_scope(
+            store.assignments(project, lens, window=window, include_other=False),
+            project,
+            window,
+        )
+        .exclude(topic_id__in=own)
+        .annotate(level=KeyTextTransform(KEYS[kind], "fact__attrs"))
+        .annotate(side=side_case(got, other))
+        .filter(side__isnull=False)
+        .values("topic_id", "topic__name", "side")
+        .annotate(**measures.aggregates(metric["id"], "fact__"))
+        .order_by()
+    )
+    sides: dict[str, dict] = {}
+    for row in rows:
+        topic = sides.setdefault(
+            str(row["topic_id"]), {"name": str(row["topic__name"] or "")}
+        )
+        counts = measures.rate_counts(metric["id"], row)
+        if counts is not None and counts[1] > 0:
+            topic[int(row["side"])] = counts
+    found = []
+    for topic_id, topic in sides.items():
+        if 0 not in topic or 1 not in topic:
+            continue
+        (k_with, n_with), (k_without, n_without) = topic[1], topic[0]
+        if min(n_with, n_without) < MIN_ELSEWHERE:
+            continue
+        with_value = 100.0 * k_with / n_with
+        without_value = 100.0 * k_without / n_without
+        gap = with_value - without_value
+        n = n_with + n_without
+        found.append(
+            {
+                "topic_id": topic_id,
+                "name": topic["name"],
+                "with": round(with_value, 2),
+                "without": round(without_value, 2),
+                "n_with": n_with,
+                "n": n,
+                "gap": round(gap, 2),
+                "change": round(-gap * n_with / n, 2),
+            }
+        )
+    found.sort(key=lambda row: (-abs(row["gap"]) * row["n_with"], row["name"]))
+    return found[:MAX_ELSEWHERE]
 
 
 def _cells(project, metric, start, end, kind, got, other) -> list[dict]:
@@ -469,10 +560,12 @@ def compare_change(project, metric, start, end, event, peers=None) -> dict | Non
             for point in without["daily"]
         ]
     found["also_moved"] = []
+    found["elsewhere"] = []
     if found["days"]:
         same = compare._same_days([cell for cell in cells if cell["member"]])
         days = {cell["day"] for cell in cells if compare._day(cell) in same}
         found["also_moved"] = also_moved(
             project, metric, start, end, kind, got, other, days
         )
+        found["elsewhere"] = elsewhere(project, metric, start, end, kind, got, other)
     return found

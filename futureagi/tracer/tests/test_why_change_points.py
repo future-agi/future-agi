@@ -4,6 +4,7 @@ bounded series reads, empty buckets, eval output types, and the APIs' licence,
 project and eval config scope, input bounds, missing cluster and read-only
 access."""
 
+import math
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
@@ -202,6 +203,52 @@ def test_a_step_on_top_of_a_weekly_rhythm_is_still_found():
     found = result["onset"]["t"]
     assert T0 + timedelta(days=19) <= found <= T0 + timedelta(days=21)
     assert result["onset"]["direction"] == "down"
+
+
+def _jitter(i):
+    """A fixed wiggle within ±0.5, the same for the same day."""
+    x = math.sin((i + 5) * 12.9898) * 43758.5453
+    return x - math.floor(x) - 0.5
+
+
+def _weekly_step(length, step_at, size):
+    """Weekdays at 90 and weekends at 70 (T0 is a Monday), every day from
+    ``step_at`` on ``size`` lower."""
+    values = []
+    for i in range(length):
+        level = 70 if i % 7 in (5, 6) else 90
+        drop = size if i >= step_at else 0
+        values.append(level - drop + _jitter(i))
+    return daily(values)
+
+
+@pytest.mark.parametrize("step_at", [28, 29])
+def test_a_step_smaller_than_the_weekly_swing_is_found_where_it_landed(step_at):
+    # Four weeks before a 15-point drop on a 20-point weekly swing: the plain
+    # test's strongest split is three weekdays against the rest, which the
+    # rhythm explains, so the split is looked for with the rhythm set aside.
+    result = change_points.detect(_weekly_step(42, step_at, 15), min_effect=1)
+    assert result["is_noise"] is False
+    assert result["onset"]["t"] == T0 + timedelta(days=step_at)
+    assert result["onset"]["direction"] == "down"
+    assert result["onset"]["p"] < change_points.ALPHA
+    assert len(result["segments"]) == 2
+
+
+def test_a_late_step_smaller_than_the_weekly_swing_is_found():
+    # The drop lands on the last Thursday: four days after it, two of them a
+    # weekend, too few for the plain test, but each is 15 below its own
+    # weekday before.
+    result = change_points.detect(_weekly_step(42, 38, 15), min_effect=1)
+    assert result["is_noise"] is False
+    assert result["onset"]["t"] == T0 + timedelta(days=38)
+    assert result["onset"]["p"] < change_points.ALPHA
+
+
+def test_a_weekly_rhythm_with_a_wiggle_is_still_not_a_change():
+    for min_effect in (0.0, 1.0):
+        result = change_points.detect(_weekly_step(42, 99, 0), min_effect=min_effect)
+        assert result["onset"] is None and result["is_noise"] is True
 
 
 def test_a_change_smaller_than_min_effect_is_not_reported():

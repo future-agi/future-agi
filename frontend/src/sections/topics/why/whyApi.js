@@ -1023,6 +1023,29 @@ export function doseModel(
     maxX,
     bracket,
     unit,
+    ends: sign === 0 ? null : doseEnds(name, a, a + b, unit),
+  };
+}
+
+// Units the dose axis writes as a word, once, on its top tick: the line's
+// end labels leave them out, as the ticks do.
+const WORD_UNITS = new Set(["ms", "spans", "count", "score"]);
+
+/**
+ * The fitted line's two ends as the design labels them, within the card's
+ * word cap: at 0% the level of the runs on other versions ("Others 91%"),
+ * at 100% everything on the change ("All on v2.4 55%"). A fit that runs
+ * past what the metric can be reads at the edge it can reach: 0, or 100 for
+ * a percentage. A flat line has no ends to name.
+ */
+function doseEnds(name, start, end, unit) {
+  const possible = (value) =>
+    unit === "%" ? Math.min(100, Math.max(0, value)) : Math.max(0, value);
+  const write = (value) =>
+    formatValue(possible(value), WORD_UNITS.has(unit) ? "" : unit);
+  return {
+    start: `Others ${write(start)}`,
+    end: `All on ${name || "it"} ${write(end)}`,
   };
 }
 
@@ -3230,6 +3253,16 @@ const onsetDay = (result) =>
 // Suggestions at most.
 const ASK_CHIPS = 3;
 
+// A change's name as a chip writes it, short enough that two chips naming
+// it still read apart: a prompt version by its version alone ("Prompt
+// v2.4", not "support-agent system prompt v2.4"); any other by its label.
+const PROMPT_VERSION = /\s(v[\w.-]+)$/i;
+function askName(event) {
+  const name = isText(event?.label) ? event.label.trim() : "";
+  const version = event?.kind === "prompt" ? PROMPT_VERSION.exec(name) : null;
+  return version ? `Prompt ${version[1]}` : name;
+}
+
 // The question the explanation's family asks of each trace first: whether
 // it was scored correctly when the way it is measured changed, whether it
 // is a new kind of request when the users changed, and otherwise whether
@@ -3246,8 +3279,7 @@ function familyQuestion(explanation) {
   if (family === "users") {
     return { key: "requests", question: "Is this a new kind of request?" };
   }
-  const event = eventById(result, leadEventId(result));
-  const name = isText(event?.label) ? event.label.trim() : "";
+  const name = askName(eventById(result, leadEventId(result)));
   if (!name) return null;
   const worse =
     changeIsWorse(explanation?.request, changeOf(result)?.delta) === true;
@@ -3266,12 +3298,19 @@ function whereQuestion(explanation) {
   if (!worst) return null;
   const result = explanation?.result;
   const worse = changeIsWorse(explanation?.request, changeOf(result)?.delta);
+  // A service reads by its name ("in checkout"); an attribute's value
+  // names its attribute too ("for plan_tier plus"), or it reads as nothing.
+  // The attribute keeps its own spelling: one word, within the chip's six.
+  const key = result?.decompose?.segment_key;
+  const attribute =
+    isText(key) && key.startsWith(ATTRIBUTE_PREFIX) ? segmentWord(key) : "";
+  const where = attribute
+    ? `for ${attribute} ${worst.label}`
+    : `in ${worst.label}`;
   return {
     key: "where",
     question:
-      worse === true
-        ? `What went wrong in ${worst.label}?`
-        : `What changed in ${worst.label}?`,
+      worse === true ? `What went wrong ${where}?` : `What changed ${where}?`,
   };
 }
 
@@ -3282,8 +3321,7 @@ function failuresQuestion(explanation) {
   const result = explanation?.result;
   const family = result?.family ?? explanation?.family;
   if (family && family !== "agent") return null;
-  const event = eventById(result, leadEventId(result));
-  const name = isText(event?.label) ? event.label.trim() : "";
+  const name = askName(eventById(result, leadEventId(result)));
   const worse =
     changeIsWorse(explanation?.request, changeOf(result)?.delta) === true;
   if (!name || !worse) return null;

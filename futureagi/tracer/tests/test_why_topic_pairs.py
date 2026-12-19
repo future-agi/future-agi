@@ -19,6 +19,7 @@ from tracer.services.why import (
     gate,
     lanes,
     pairs,
+    topic_compare,
     topic_pairs,
     topic_series,
 )
@@ -402,6 +403,42 @@ def test_a_failing_sessions_root_is_the_exchange_it_broke_on(monkeypatch):
     # The first broke on its second exchange; the second's second root is
     # gone, so its last kept root stands in.
     assert picked == ["r2", "r4"]
+
+
+def test_restoring_reaches_the_other_topics_the_version_ran_in(pairs_story):
+    project = pairs_story["project"]
+    orders = Topic.no_workspace_objects.create(
+        project=project, lens="want", name="Order status"
+    )
+    for i in range(30):
+        at = DAY + timedelta(hours=3, minutes=i)
+        on_new = {"prompt_version": "v2.4", "model": "m0"}
+        on_old = {"prompt_version": "v2.3", "model": "m0"}
+        _fact(project, orders, at, "resolved" if i % 2 else "unresolved", on_new)
+        _fact(project, orders, at, "resolved" if i % 10 else "unresolved", on_old)
+    kind, got, other = topic_pairs.lane_values(
+        project, pairs_story["event"], pairs_story["peers"]
+    )
+    found = topic_compare.elsewhere(
+        project, pairs_story["metric"], DAY, NEXT, kind, got, other
+    )
+    # The topic asked about is never among them, nor one with too few
+    # sessions on a side (Charges ran one).
+    assert found == [
+        {
+            "topic_id": str(orders.pk),
+            "name": "Order status",
+            "with": 50.0,
+            "without": 90.0,
+            "n_with": 30,
+            "n": 60,
+            "gap": -40.0,
+            "change": 20.0,
+        }
+    ]
+    # A mean is not split this way.
+    cost = {**pairs_story["metric"], "id": "cost_per_session"}
+    assert topic_compare.elsewhere(project, cost, DAY, NEXT, kind, got, other) == []
 
 
 def test_which_reading_fails():

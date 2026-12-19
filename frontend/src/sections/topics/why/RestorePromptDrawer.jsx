@@ -19,6 +19,7 @@ import { enqueueSnackbar } from "src/components/snackbar";
 import { actionErrorMessage } from "src/sections/projects/requestErrors";
 import { Events, trackEvent } from "src/utils/Mixpanel";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
+import WhyDelta from "./WhyDelta";
 import {
   ACTION,
   changeOf,
@@ -72,6 +73,57 @@ export function restoreRow(explanation) {
   };
 }
 
+// A move under this many points reads as no change, as the design rounds it.
+const NO_CHANGE_POINTS = 0.5;
+const points = (value) => {
+  const size = Math.abs(value).toFixed(1).replace(/\.0$/, "");
+  return `${value < 0 ? "↓" : "↑"}${size}`;
+};
+
+/**
+ * The other topics the cause reached, as Restore would move them, from the
+ * snapshot's comparison of the cause (`elsewhere`): `{ rows, net }`. Each
+ * row is `{ name, chip, worse, tip }`, its chip the move in points ("↑1.3")
+ * or null for no change; `net` names where this topic goes back to and the
+ * largest move elsewhere ("Refund status back near 92%, Order status ↑1.3").
+ * Null with no other topic.
+ */
+export function restoreElsewhere(explanation) {
+  const result = explanation?.result;
+  const found = result?.comparisons?.[result?.cause_event_id]?.elsewhere;
+  if (!Array.isArray(found) || !found.length) return null;
+  const higherIsBetter = explanation?.request?.metric?.higher_is_better;
+  const rows = found
+    .filter((row) => isText(row?.name) && isNumber(row?.change))
+    .map((row) => {
+      const moved = Math.abs(row.change) >= NO_CHANGE_POINTS;
+      const fell = row.change < 0;
+      let worse = null;
+      if (moved && typeof higherIsBetter === "boolean") {
+        worse = fell === higherIsBetter;
+      }
+      return {
+        name: row.name,
+        chip: moved ? points(row.change) : null,
+        worse,
+        tip: moved
+          ? `${row.change > 0 ? "+" : "−"}${Math.abs(row.change).toFixed(1)} points after restoring`
+          : "No change",
+      };
+    });
+  if (!rows.length) return null;
+  const own = restoreRow(explanation);
+  const without = comparisonFor(result, result?.cause_event_id)?.withoutValue;
+  const top = rows.find((row) => row.chip);
+  const back = own
+    ? `${own.name} back near ${formatValue(without, unitOf(result))}`
+    : "";
+  const net = [back, top ? `${top.name} ${top.chip}` : ""]
+    .filter(Boolean)
+    .join(", ");
+  return { rows, net };
+}
+
 export default function RestorePromptDrawer({
   open,
   onClose,
@@ -87,6 +139,7 @@ export default function RestorePromptDrawer({
   const [error, setError] = useState("");
   const version = plan?.restore?.version ?? "";
   const row = restoreRow(explanation);
+  const others = restoreElsewhere(explanation);
   // "Prompts › Support": the page the restore changes.
   const lands = ["Prompts", plan?.template_name].filter(isText).join(" › ");
 
@@ -202,6 +255,49 @@ export default function RestorePromptDrawer({
                 {row.text}
               </Typography>
             </Stack>
+            {/* The other topics the version reached, and how far. */}
+            {others?.rows.map((other) => (
+              <Stack
+                key={other.name}
+                direction="row"
+                alignItems="baseline"
+                justifyContent="space-between"
+                gap={2}
+                data-testid="why-restore-elsewhere"
+              >
+                <Typography
+                  variant="s1"
+                  sx={{ minWidth: 0, color: "text.secondary" }}
+                  noWrap
+                >
+                  {other.name}
+                </Typography>
+                <Tooltip title={other.tip} describeChild>
+                  <Box component="span" tabIndex={0} sx={{ flexShrink: 0 }}>
+                    {other.chip ? (
+                      <WhyDelta change={other.chip} worse={other.worse} />
+                    ) : (
+                      <Typography
+                        variant="s1"
+                        component="span"
+                        sx={{ color: "text.tertiary" }}
+                      >
+                        –
+                      </Typography>
+                    )}
+                  </Box>
+                </Tooltip>
+              </Stack>
+            ))}
+            {others?.net && (
+              <Typography
+                variant="s1"
+                data-testid="why-restore-net"
+                sx={{ color: "text.secondary" }}
+              >
+                {`Net: ${others.net}`}
+              </Typography>
+            )}
           </Stack>
         )}
         <Typography variant="s1" sx={{ color: "text.secondary" }}>

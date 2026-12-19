@@ -119,6 +119,29 @@ describe("Failure and recovery", () => {
     expect(screen.getByText(/Too many records/)).toBeVisible();
     expect(screen.queryByText("What changed at recovery")).toBeNull();
   });
+  it("does not doubt a cause the same-days check compared", () => {
+    // The verdict's cause passed the same-days check; the journey's own
+    // record counts were too many to read.
+    view([{ ...loss, changes: [], stable: [], quality: "too_large" }], {
+      result: {
+        series: { unit: "%" },
+        verdict: { kind: "cause" },
+        checks: [{ id: "same_days", state: "pass" }],
+        change_journey: {
+          transitions: [{ ...loss, changes: [], quality: "too_large" }],
+        },
+      },
+    });
+    const panel = screen.getByRole("region", { name: "Failure and recovery" });
+    expect(panel).not.toHaveTextContent("cannot establish cause");
+    expect(panel).not.toHaveTextContent("Too many records");
+    expect(panel).not.toHaveTextContent("No verified version difference");
+    expect(panel).toHaveTextContent("Compared on the same days");
+    expect(panel).toHaveTextContent(
+      "compared with the sessions on the same days that did not have it",
+    );
+  });
+
   it("keeps numeric changes neutral when higher does not mean better", () => {
     view([{ ...loss, kind: "movement" }]);
     expect(screen.getByText("Change history")).toBeVisible();

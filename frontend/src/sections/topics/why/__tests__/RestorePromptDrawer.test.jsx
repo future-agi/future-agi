@@ -29,6 +29,7 @@ import { enqueueSnackbar } from "src/components/snackbar";
 import { AuthContext } from "src/auth/context/jwt/auth-context";
 import { Events, trackEvent } from "src/utils/Mixpanel";
 import RestorePromptDrawer, {
+  restoreElsewhere,
   restoreRow,
   useCanEditPrompts,
 } from "../RestorePromptDrawer";
@@ -211,6 +212,78 @@ describe("The row after restoring", () => {
       text: "61% → ~91%",
     });
     expect(saved.result.comparisons[PROMPT_EVENT].without.value).toBe(91);
+  });
+});
+
+describe("Where else restoring lands", () => {
+  // The cause's comparison names the other topics its sessions ran in.
+  const withElsewhere = () => {
+    const base = explanation();
+    const metric = {
+      type: "topic_measure",
+      id: "resolution_rate",
+      topic_id: "t1",
+      lens: "want",
+      name: "Refund status",
+      higher_is_better: true,
+    };
+    const cause = base.result.comparisons[PROMPT_EVENT];
+    return explanation({
+      request: { ...base.request, metric },
+      result: {
+        comparisons: {
+          [PROMPT_EVENT]: {
+            ...cause,
+            elsewhere: [
+              { name: "Order status", change: 1.3, gap: -4.1, n_with: 60 },
+              { name: "Track an order", change: -0.2, gap: 0.5, n_with: 40 },
+            ],
+          },
+        },
+      },
+    });
+  };
+
+  it("reads each topic's move and the net", () => {
+    const found = restoreElsewhere(withElsewhere());
+    expect(found.rows).toEqual([
+      {
+        name: "Order status",
+        chip: "↑1.3",
+        worse: false,
+        tip: "+1.3 points after restoring",
+      },
+      { name: "Track an order", chip: null, worse: null, tip: "No change" },
+    ]);
+    expect(found.net).toBe("Refund status back near 91%, Order status ↑1.3");
+    expect(restoreElsewhere(explanation())).toBeNull();
+  });
+
+  it("shows them under the row after restoring", () => {
+    const client = new QueryClient();
+    render(
+      <ThemeProvider theme={theme}>
+        <QueryClientProvider client={client}>
+          <MemoryRouter initialEntries={["/why"]}>
+            <RestorePromptDrawer
+              open
+              onClose={vi.fn()}
+              plan={PLAN}
+              explanation={withElsewhere()}
+              projectId="p1"
+            />
+          </MemoryRouter>
+        </QueryClientProvider>
+      </ThemeProvider>,
+    );
+    const rows = within(drawer()).getAllByTestId("why-restore-elsewhere");
+    expect(rows.map((row) => row.textContent)).toEqual([
+      "Order status↑1.3",
+      "Track an order–",
+    ]);
+    expect(within(drawer()).getByTestId("why-restore-net")).toHaveTextContent(
+      "Net: Refund status back near 91%, Order status ↑1.3",
+    );
   });
 });
 
