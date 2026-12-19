@@ -161,6 +161,18 @@ def _forwarded_address(value):
     return _address(host)
 
 
+def is_trusted_proxy_peer(peer_addr) -> bool:
+    """Whether ``peer_addr`` belongs to a configured AUTH_TRUSTED_PROXY_CIDRS network."""
+    if not peer_addr:
+        return False
+    try:
+        peer = _address(peer_addr)
+    except ValueError:
+        return False
+    trusted = trusted_proxy_networks()
+    return any(peer.version == net.version and peer in net for net in trusted)
+
+
 def _trusted_client_address(request):
     try:
         peer = _address(request.META.get("REMOTE_ADDR", ""))

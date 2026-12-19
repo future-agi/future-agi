@@ -1,5 +1,5 @@
 import json
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urlunsplit
 
 import structlog
 from django.conf import settings
@@ -242,6 +242,27 @@ def _can_manage_connector_user(user, connector):
     if is_creator and user.can_access_workspace(connector.workspace):
         return True
     return _is_workspace_admin(user, connector.workspace_id)
+
+
+def _oauth_redirect_uri(request, connector_id) -> str:
+    """Build the OAuth callback URI, preserving https when BASE_URL serves this host over TLS."""
+    uri = request.build_absolute_uri(
+        f"/falcon-ai/mcp-connectors/{connector_id}/oauth/callback/"
+    )
+    parts = urlsplit(uri)
+    if parts.scheme.lower() != "http":
+        return uri
+    base_parts = urlsplit(getattr(settings, "BASE_URL", "") or "")
+    base_host = (base_parts.hostname or "").rstrip(".").lower()
+    req_host = (parts.hostname or "").rstrip(".").lower()
+    if base_parts.scheme.lower() == "https" and base_host and req_host == base_host:
+        netloc = (
+            base_parts.netloc
+            if parts.port == 80 and base_parts.port is None
+            else parts.netloc
+        )
+        return urlunsplit(parts._replace(scheme="https", netloc=netloc))
+    return uri
 
 
 def _can_manage_connector(request, connector):
@@ -716,9 +737,7 @@ class MCPConnectorAuthenticateView(FalconAILicenseRequired, FalconCredentialAPIV
         if connector.auth_type == "oauth":
             from ee.falcon_ai.oauth_client import build_authorization_url
 
-            redirect_uri = request.build_absolute_uri(
-                f"/falcon-ai/mcp-connectors/{connector.id}/oauth/callback/"
-            )
+            redirect_uri = _oauth_redirect_uri(request, connector.id)
 
             connector.oauth_initiated_by = request.user
             try:
@@ -984,9 +1003,7 @@ class MCPConnectorOAuthCallbackView(APIView):
         # Exchange code for tokens
         from ee.falcon_ai.oauth_client import exchange_code_for_tokens
 
-        redirect_uri = request.build_absolute_uri(
-            f"/falcon-ai/mcp-connectors/{connector.id}/oauth/callback/"
-        )
+        redirect_uri = _oauth_redirect_uri(request, connector.id)
 
         try:
             exchange_code_for_tokens(connector, code, redirect_uri)
