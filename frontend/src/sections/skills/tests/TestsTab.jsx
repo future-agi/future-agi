@@ -103,6 +103,15 @@ const PREVIEW_STATES = {
 };
 
 const plural = (count, one, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
+// What a History run tested: a published version, a saved draft, or an AI proposal checked
+// against the draft it was written from.
+const versionTested = (run) => {
+  if (run.assistProposalId)
+    return `AI proposal on draft r${run.base?.draftRevision}`;
+  return run.candidate.draftRevision === null
+    ? `v${run.candidate.version}`
+    : `Draft r${run.candidate.draftRevision}`;
+};
 
 // One History row opens its run; the same action is the row's ⋯ (UXF-12).
 function RunHistory({ skillId, onOpen, selectedId }) {
@@ -153,11 +162,7 @@ function RunHistory({ skillId, onOpen, selectedId }) {
                   sx={[...(link.sx ? [link.sx] : []), { height: ROW_HEIGHT.default }]}
                 >
                   <TableCell>{fDateTime(run.createdAt)}</TableCell>
-                  <TableCell>
-                    {run.candidate.draftRevision === null
-                      ? `v${run.candidate.version}`
-                      : `Draft r${run.candidate.draftRevision}`}
-                  </TableCell>
+                  <TableCell>{versionTested(run)}</TableCell>
                   <TableCell>
                     <StatusBadge status={run.status} />
                   </TableCell>
@@ -317,6 +322,18 @@ function TestsContent({ skill }) {
                     setSelected(ids);
                     setRetry({ parentRunId });
                     setView("run");
+                  }
+                : undefined
+            }
+            onReviseFailures={
+              canWrite && options.data?.assistEnabled
+                ? (failingIds, sourceRunId) => {
+                    const search = new URLSearchParams({
+                      assist: "revise",
+                      run: sourceRunId,
+                      cases: failingIds.join(","),
+                    });
+                    navigate(`${paths.dashboard.skills.edit(skill.id)}?${search}`);
                   }
                 : undefined
             }

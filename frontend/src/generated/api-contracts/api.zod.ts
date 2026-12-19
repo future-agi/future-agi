@@ -58491,6 +58491,12 @@ export const modelHubSkillsContextsTestRunsListResponseResultResultsItemCompetit
 export const modelHubSkillsContextsTestRunsListResponseResultResultsItemCompetitorsItemExecutionManifestDigestRegExp =
   new RegExp("^sha256:[a-f0-9]{64}$");
 
+export const modelHubSkillsContextsTestRunsListResponseResultResultsItemBaseDigestRegExp =
+  new RegExp("^sha256:[a-f0-9]{64}$");
+
+export const modelHubSkillsContextsTestRunsListResponseResultResultsItemBaseExecutionManifestDigestRegExp =
+  new RegExp("^sha256:[a-f0-9]{64}$");
+
 export const modelHubSkillsContextsTestRunsListResponseResultResultsItemReferenceDigestRegExp =
   new RegExp("^sha256:[a-f0-9]{64}$");
 
@@ -58617,6 +58623,25 @@ export const ModelHubSkillsContextsTestRunsListResponse = zod.object({
               ),
           }),
         ),
+        base: zod.object({
+          skill_id: zod.guid(),
+          version_id: zod.guid().nullable(),
+          version: zod.number().nullable(),
+          draft_revision: zod.number().nullable(),
+          digest: zod
+            .string()
+            .min(1)
+            .regex(
+              modelHubSkillsContextsTestRunsListResponseResultResultsItemBaseDigestRegExp,
+            ),
+          execution_manifest_digest: zod
+            .string()
+            .min(1)
+            .regex(
+              modelHubSkillsContextsTestRunsListResponseResultResultsItemBaseExecutionManifestDigestRegExp,
+            ),
+        }),
+        assist_proposal_id: zod.guid().nullable(),
         suite_revision: zod.number().nullable(),
         selected_case_ids: zod.array(zod.guid()),
         full_suite: zod.boolean(),
@@ -59207,6 +59232,12 @@ export const modelHubSkillsContextsTestRunsPreviewCreateResponseResultCompetitor
 export const modelHubSkillsContextsTestRunsPreviewCreateResponseResultCompetitorsItemExecutionManifestDigestRegExp =
   new RegExp("^sha256:[a-f0-9]{64}$");
 
+export const modelHubSkillsContextsTestRunsPreviewCreateResponseResultBaseDigestRegExp =
+  new RegExp("^sha256:[a-f0-9]{64}$");
+
+export const modelHubSkillsContextsTestRunsPreviewCreateResponseResultBaseExecutionManifestDigestRegExp =
+  new RegExp("^sha256:[a-f0-9]{64}$");
+
 export const modelHubSkillsContextsTestRunsPreviewCreateResponseResultInventoryItemDigestRegExp =
   new RegExp("^sha256:[a-f0-9]{64}$");
 
@@ -59298,6 +59329,25 @@ export const ModelHubSkillsContextsTestRunsPreviewCreateResponse = zod.object({
           ),
       }),
     ),
+    base: zod.object({
+      skill_id: zod.guid(),
+      version_id: zod.guid().nullable(),
+      version: zod.number().nullable(),
+      draft_revision: zod.number().nullable(),
+      digest: zod
+        .string()
+        .min(1)
+        .regex(
+          modelHubSkillsContextsTestRunsPreviewCreateResponseResultBaseDigestRegExp,
+        ),
+      execution_manifest_digest: zod
+        .string()
+        .min(1)
+        .regex(
+          modelHubSkillsContextsTestRunsPreviewCreateResponseResultBaseExecutionManifestDigestRegExp,
+        ),
+    }),
+    assist_proposal_id: zod.guid().nullable(),
     case_count: zod.number(),
     variant_count: zod.number(),
     repetitions: zod.number(),
@@ -59501,6 +59551,12 @@ export const modelHubSkillsContextsTestRunsReadResponseResultCompetitorsItemDige
 export const modelHubSkillsContextsTestRunsReadResponseResultCompetitorsItemExecutionManifestDigestRegExp =
   new RegExp("^sha256:[a-f0-9]{64}$");
 
+export const modelHubSkillsContextsTestRunsReadResponseResultBaseDigestRegExp =
+  new RegExp("^sha256:[a-f0-9]{64}$");
+
+export const modelHubSkillsContextsTestRunsReadResponseResultBaseExecutionManifestDigestRegExp =
+  new RegExp("^sha256:[a-f0-9]{64}$");
+
 export const modelHubSkillsContextsTestRunsReadResponseResultReferenceDigestRegExp =
   new RegExp("^sha256:[a-f0-9]{64}$");
 
@@ -59625,6 +59681,25 @@ export const ModelHubSkillsContextsTestRunsReadResponse = zod.object({
           ),
       }),
     ),
+    base: zod.object({
+      skill_id: zod.guid(),
+      version_id: zod.guid().nullable(),
+      version: zod.number().nullable(),
+      draft_revision: zod.number().nullable(),
+      digest: zod
+        .string()
+        .min(1)
+        .regex(
+          modelHubSkillsContextsTestRunsReadResponseResultBaseDigestRegExp,
+        ),
+      execution_manifest_digest: zod
+        .string()
+        .min(1)
+        .regex(
+          modelHubSkillsContextsTestRunsReadResponseResultBaseExecutionManifestDigestRegExp,
+        ),
+    }),
+    assist_proposal_id: zod.guid().nullable(),
     suite_revision: zod.number().nullable(),
     selected_case_ids: zod.array(zod.guid()),
     full_suite: zod.boolean(),
@@ -68893,7 +68968,7 @@ export const modelHubSkillsAssistCreateBodyOutboundReviewFalsePositiveSecretFind
 export const modelHubSkillsAssistCreateBodyOutboundReviewFalsePositiveSecretFindingsItemReasonMax = 2000;
 
 export const ModelHubSkillsAssistCreateBody = zod.object({
-  kind: zod.enum(["draft", "description", "summary"]),
+  kind: zod.enum(["draft", "description", "summary", "revise"]),
   revision: zod.number().min(1).optional(),
   expected_digest: zod
     .string()
@@ -68980,7 +69055,7 @@ export const ModelHubSkillsAssistCreateResponse = zod.object({
     ]),
     poll_after_ms: zod.literal(2000),
     deadline_at: zod.iso.datetime({ offset: true }),
-    kind: zod.enum(["draft", "description", "summary"]),
+    kind: zod.enum(["draft", "description", "summary", "revise"]),
     base_revision: zod.number().nullable(),
     base_digest: zod
       .string()
@@ -69006,7 +69081,7 @@ export const modelHubSkillsAssistPreviewCreateBodyModelModelIdMax = 255;
 export const modelHubSkillsAssistPreviewCreateBodyModelMaxOutputTokensMax = 8192;
 
 export const ModelHubSkillsAssistPreviewCreateBody = zod.object({
-  kind: zod.enum(["draft", "description", "summary"]),
+  kind: zod.enum(["draft", "description", "summary", "revise"]),
   revision: zod.number().min(1).optional(),
   expected_digest: zod
     .string()
@@ -69167,6 +69242,14 @@ export const modelHubSkillsAssistReadResponseResultProposalOneTradeoffsItemMax =
 
 export const modelHubSkillsAssistReadResponseResultProposalOneTradeoffsMax = 20;
 
+export const modelHubSkillsAssistReadResponseResultProposalOneChangedPathsMax = 3;
+
+export const modelHubSkillsAssistReadResponseResultComparisonOneCapabilitiesBeforeDigestRegExp =
+  new RegExp("^sha256:[a-f0-9]{64}$");
+
+export const modelHubSkillsAssistReadResponseResultComparisonOneCapabilitiesAfterDigestRegExp =
+  new RegExp("^sha256:[a-f0-9]{64}$");
+
 export const ModelHubSkillsAssistReadResponse = zod.object({
   status: zod.boolean(),
   result: zod.object({
@@ -69181,7 +69264,7 @@ export const ModelHubSkillsAssistReadResponse = zod.object({
       "running",
       "timed_out",
     ]),
-    kind: zod.enum(["draft", "description", "summary"]),
+    kind: zod.enum(["draft", "description", "summary", "revise"]),
     base_revision: zod.number().nullable(),
     base_digest: zod
       .string()
@@ -69208,6 +69291,13 @@ export const ModelHubSkillsAssistReadResponse = zod.object({
           )
           .max(modelHubSkillsAssistReadResponseResultProposalOneTradeoffsMax)
           .optional(),
+        changed_paths: zod
+          .array(zod.string().min(1))
+          .max(modelHubSkillsAssistReadResponseResultProposalOneChangedPathsMax)
+          .optional()
+          .describe(
+            "Revision only: paths whose content differs from the base draft.",
+          ),
         files: zod
           .array(
             zod.object({
@@ -69287,6 +69377,113 @@ export const ModelHubSkillsAssistReadResponse = zod.object({
       zod.null(),
     ]),
     payload_expired: zod.boolean(),
+    comparison: zod.union([
+      zod.object({
+        diff: zod.union([
+          zod.object({
+            from: zod
+              .union([zod.number().min(1), zod.enum(["draft"])])
+              .describe("Positive version number or the literal draft."),
+            to: zod
+              .union([zod.number().min(1), zod.enum(["draft"])])
+              .describe("Positive version number or the literal draft."),
+            files: zod.array(
+              zod.object({
+                path: zod.string().min(1),
+                status: zod.enum(["added", "removed", "modified", "unchanged"]),
+                from_sha256: zod.string().min(1).nullable(),
+                to_sha256: zod.string().min(1).nullable(),
+                from_text: zod.string().nullish(),
+                to_text: zod.string().nullish(),
+              }),
+            ),
+            summary: zod.object({
+              added: zod.number(),
+              removed: zod.number(),
+              modified: zod.number(),
+              unchanged: zod.number(),
+            }),
+          }),
+          zod.null(),
+        ]),
+        capabilities: zod.object({
+          before_digest: zod
+            .string()
+            .min(1)
+            .regex(
+              modelHubSkillsAssistReadResponseResultComparisonOneCapabilitiesBeforeDigestRegExp,
+            ),
+          after_digest: zod
+            .string()
+            .min(1)
+            .regex(
+              modelHubSkillsAssistReadResponseResultComparisonOneCapabilitiesAfterDigestRegExp,
+            ),
+          changes: zod.array(
+            zod.object({
+              path: zod.string().min(1),
+              category: zod.string().min(1),
+              name: zod.string().min(1).nullable(),
+              change: zod.enum(["added", "removed", "modified"]),
+              before: zod.string().min(1).nullable(),
+              after: zod.string().min(1).nullable(),
+            }),
+          ),
+          scope: zod.string().min(1),
+          notice: zod.string().min(1),
+          fingerprint: zod.string().min(1),
+        }),
+      }),
+      zod.null(),
+    ]),
+    verification: zod.union([
+      zod.object({
+        run_id: zod.guid(),
+        status: zod.enum([
+          "cancelled",
+          "cancelling",
+          "completed",
+          "failed",
+          "interrupted",
+          "queued",
+          "running",
+          "timed_out",
+        ]),
+        validity: zod.enum(["reviewed", "diagnostic"]),
+        validity_reasons: zod.array(zod.string().min(1)),
+        proposal: zod.object({
+          planned: zod.number(),
+          completed: zod.number(),
+          routing_passed: zod.number(),
+          routing_graded: zod.number(),
+          delivery_passed: zod.number(),
+          delivery_graded: zod.number(),
+          answer_passed: zod.number(),
+          answer_graded: zod.number(),
+        }),
+        base: zod.object({
+          planned: zod.number(),
+          completed: zod.number(),
+          routing_passed: zod.number(),
+          routing_graded: zod.number(),
+          delivery_passed: zod.number(),
+          delivery_graded: zod.number(),
+          answer_passed: zod.number(),
+          answer_graded: zod.number(),
+        }),
+        decision: zod.object({
+          improved_cases: zod.number(),
+          regressed_cases: zod.number(),
+          unchanged_cases: zod.number(),
+          unmatched_cases: zod.number(),
+        }),
+        delta_percentage_points: zod
+          .number()
+          .nullable()
+          .describe("Null for diagnostic or incomplete checks."),
+      }),
+      zod.null(),
+    ]),
   }),
 });
 
@@ -71271,6 +71468,12 @@ export const modelHubSkillsTestRunsListResponseResultResultsItemCompetitorsItemD
 export const modelHubSkillsTestRunsListResponseResultResultsItemCompetitorsItemExecutionManifestDigestRegExp =
   new RegExp("^sha256:[a-f0-9]{64}$");
 
+export const modelHubSkillsTestRunsListResponseResultResultsItemBaseDigestRegExp =
+  new RegExp("^sha256:[a-f0-9]{64}$");
+
+export const modelHubSkillsTestRunsListResponseResultResultsItemBaseExecutionManifestDigestRegExp =
+  new RegExp("^sha256:[a-f0-9]{64}$");
+
 export const ModelHubSkillsTestRunsListResponse = zod.object({
   status: zod.boolean(),
   result: zod.object({
@@ -71391,6 +71594,25 @@ export const ModelHubSkillsTestRunsListResponse = zod.object({
               ),
           }),
         ),
+        base: zod.object({
+          skill_id: zod.guid(),
+          version_id: zod.guid().nullable(),
+          version: zod.number().nullable(),
+          draft_revision: zod.number().nullable(),
+          digest: zod
+            .string()
+            .min(1)
+            .regex(
+              modelHubSkillsTestRunsListResponseResultResultsItemBaseDigestRegExp,
+            ),
+          execution_manifest_digest: zod
+            .string()
+            .min(1)
+            .regex(
+              modelHubSkillsTestRunsListResponseResultResultsItemBaseExecutionManifestDigestRegExp,
+            ),
+        }),
+        assist_proposal_id: zod.guid().nullable(),
         suite_revision: zod.number().nullable(),
         selected_case_ids: zod.array(zod.guid()),
         full_suite: zod.boolean(),
@@ -71423,7 +71645,7 @@ export const ModelHubSkillsTestRunsListResponse = zod.object({
         }),
         answer_comparisons: zod.array(
           zod.object({
-            baseline: zod.enum(["production", "without_target"]),
+            baseline: zod.enum(["production", "without_target", "base"]),
             matched_cases: zod.number(),
             expected_cases: zod.number(),
             delta_percentage_points: zod.number().nullable(),
@@ -71538,7 +71760,7 @@ export const modelHubSkillsTestRunsCreateBodyInventoryReviewClassificationsItemR
 export const ModelHubSkillsTestRunsCreateBody = zod.object({
   configuration: zod.object({
     candidate: zod.object({
-      kind: zod.enum(["draft", "version"]),
+      kind: zod.enum(["draft", "version", "assist_proposal"]),
       revision: zod.number().min(1).optional(),
       version: zod.number().min(1).optional(),
       digest: zod
@@ -71547,6 +71769,7 @@ export const ModelHubSkillsTestRunsCreateBody = zod.object({
         .regex(
           modelHubSkillsTestRunsCreateBodyConfigurationCandidateDigestRegExp,
         ),
+      proposal_id: zod.guid().optional(),
     }),
     cases: zod.object({
       kind: zod.enum(["saved", "ad_hoc"]),
@@ -71633,9 +71856,10 @@ export const ModelHubSkillsTestRunsCreateBody = zod.object({
         .optional(),
     }),
     baselines: zod
-      .array(zod.enum(["production", "without_target"]))
+      .array(zod.enum(["production", "without_target", "base"]))
       .min(1)
-      .max(modelHubSkillsTestRunsCreateBodyConfigurationBaselinesMax),
+      .max(modelHubSkillsTestRunsCreateBodyConfigurationBaselinesMax)
+      .describe("base is accepted only, and alone, for an assist_proposal."),
     competitors: zod.array(
       zod.object({
         skill_id: zod.guid(),
@@ -71801,13 +72025,14 @@ export const modelHubSkillsTestRunsPreviewCreateBodyLimitsMaxTotalTokensMax = 10
 
 export const ModelHubSkillsTestRunsPreviewCreateBody = zod.object({
   candidate: zod.object({
-    kind: zod.enum(["draft", "version"]),
+    kind: zod.enum(["draft", "version", "assist_proposal"]),
     revision: zod.number().min(1).optional(),
     version: zod.number().min(1).optional(),
     digest: zod
       .string()
       .min(1)
       .regex(modelHubSkillsTestRunsPreviewCreateBodyCandidateDigestRegExp),
+    proposal_id: zod.guid().optional(),
   }),
   cases: zod.object({
     kind: zod.enum(["saved", "ad_hoc"]),
@@ -71892,9 +72117,10 @@ export const ModelHubSkillsTestRunsPreviewCreateBody = zod.object({
       .optional(),
   }),
   baselines: zod
-    .array(zod.enum(["production", "without_target"]))
+    .array(zod.enum(["production", "without_target", "base"]))
     .min(1)
-    .max(modelHubSkillsTestRunsPreviewCreateBodyBaselinesMax),
+    .max(modelHubSkillsTestRunsPreviewCreateBodyBaselinesMax)
+    .describe("base is accepted only, and alone, for an assist_proposal."),
   competitors: zod.array(
     zod.object({
       skill_id: zod.guid(),
@@ -71955,6 +72181,12 @@ export const modelHubSkillsTestRunsPreviewCreateResponseResultCompetitorsItemDig
   new RegExp("^sha256:[a-f0-9]{64}$");
 
 export const modelHubSkillsTestRunsPreviewCreateResponseResultCompetitorsItemExecutionManifestDigestRegExp =
+  new RegExp("^sha256:[a-f0-9]{64}$");
+
+export const modelHubSkillsTestRunsPreviewCreateResponseResultBaseDigestRegExp =
+  new RegExp("^sha256:[a-f0-9]{64}$");
+
+export const modelHubSkillsTestRunsPreviewCreateResponseResultBaseExecutionManifestDigestRegExp =
   new RegExp("^sha256:[a-f0-9]{64}$");
 
 export const modelHubSkillsTestRunsPreviewCreateResponseResultInventoryItemDigestRegExp =
@@ -72040,6 +72272,25 @@ export const ModelHubSkillsTestRunsPreviewCreateResponse = zod.object({
           ),
       }),
     ),
+    base: zod.object({
+      skill_id: zod.guid(),
+      version_id: zod.guid().nullable(),
+      version: zod.number().nullable(),
+      draft_revision: zod.number().nullable(),
+      digest: zod
+        .string()
+        .min(1)
+        .regex(
+          modelHubSkillsTestRunsPreviewCreateResponseResultBaseDigestRegExp,
+        ),
+      execution_manifest_digest: zod
+        .string()
+        .min(1)
+        .regex(
+          modelHubSkillsTestRunsPreviewCreateResponseResultBaseExecutionManifestDigestRegExp,
+        ),
+    }),
+    assist_proposal_id: zod.guid().nullable(),
     case_count: zod.number(),
     variant_count: zod.number(),
     repetitions: zod.number(),
@@ -72225,6 +72476,12 @@ export const modelHubSkillsTestRunsReadResponseResultCompetitorsItemDigestRegExp
 export const modelHubSkillsTestRunsReadResponseResultCompetitorsItemExecutionManifestDigestRegExp =
   new RegExp("^sha256:[a-f0-9]{64}$");
 
+export const modelHubSkillsTestRunsReadResponseResultBaseDigestRegExp =
+  new RegExp("^sha256:[a-f0-9]{64}$");
+
+export const modelHubSkillsTestRunsReadResponseResultBaseExecutionManifestDigestRegExp =
+  new RegExp("^sha256:[a-f0-9]{64}$");
+
 export const ModelHubSkillsTestRunsReadResponse = zod.object({
   status: zod.boolean(),
   result: zod.object({
@@ -72339,6 +72596,23 @@ export const ModelHubSkillsTestRunsReadResponse = zod.object({
           ),
       }),
     ),
+    base: zod.object({
+      skill_id: zod.guid(),
+      version_id: zod.guid().nullable(),
+      version: zod.number().nullable(),
+      draft_revision: zod.number().nullable(),
+      digest: zod
+        .string()
+        .min(1)
+        .regex(modelHubSkillsTestRunsReadResponseResultBaseDigestRegExp),
+      execution_manifest_digest: zod
+        .string()
+        .min(1)
+        .regex(
+          modelHubSkillsTestRunsReadResponseResultBaseExecutionManifestDigestRegExp,
+        ),
+    }),
+    assist_proposal_id: zod.guid().nullable(),
     suite_revision: zod.number().nullable(),
     selected_case_ids: zod.array(zod.guid()),
     full_suite: zod.boolean(),
@@ -72371,7 +72645,7 @@ export const ModelHubSkillsTestRunsReadResponse = zod.object({
     }),
     answer_comparisons: zod.array(
       zod.object({
-        baseline: zod.enum(["production", "without_target"]),
+        baseline: zod.enum(["production", "without_target", "base"]),
         matched_cases: zod.number(),
         expected_cases: zod.number(),
         delta_percentage_points: zod.number().nullable(),
@@ -72605,7 +72879,7 @@ export const ModelHubSkillsTestRunsAttemptsReadResponse = zod.object({
         })
         .optional(),
     }),
-    variant: zod.enum(["candidate", "production", "without_target"]),
+    variant: zod.enum(["candidate", "production", "without_target", "base"]),
     answer: zod.string().nullable(),
     target_requested: zod.boolean(),
     target_loaded: zod.boolean().nullable(),
@@ -72770,7 +73044,7 @@ export const modelHubSkillsTestRunsFilesListQueryMaxBytesMax = 49152;
 
 export const ModelHubSkillsTestRunsFilesListQueryParams = zod.object({
   snapshot_skill_id: zod.guid(),
-  variant: zod.enum(["candidate", "production", "without_target"]),
+  variant: zod.enum(["candidate", "production", "without_target", "base"]),
   path: zod.string().min(1).max(modelHubSkillsTestRunsFilesListQueryPathMax),
   offset: zod
     .number()
@@ -72858,7 +73132,12 @@ export const ModelHubSkillsTestRunsResultsListResponse = zod.object({
         ]),
         variants: zod.array(
           zod.object({
-            variant: zod.enum(["candidate", "production", "without_target"]),
+            variant: zod.enum([
+              "candidate",
+              "production",
+              "without_target",
+              "base",
+            ]),
             planned: zod.number(),
             completed: zod.number(),
             loaded: zod.number(),
@@ -72906,7 +73185,7 @@ export const ModelHubSkillsTestRunsResultsListResponse = zod.object({
         ),
         answer_comparisons: zod.array(
           zod.object({
-            baseline: zod.enum(["production", "without_target"]),
+            baseline: zod.enum(["production", "without_target", "base"]),
             matched_cases: zod.number(),
             expected_cases: zod.number(),
             delta_percentage_points: zod.number().nullable(),
