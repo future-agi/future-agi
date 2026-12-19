@@ -3,6 +3,7 @@ import PropTypes from "prop-types";
 import {
   Box,
   Button,
+  Divider,
   ListItemText,
   ListSubheader,
   Menu,
@@ -18,7 +19,12 @@ import {
 } from "src/sections/projects/runPermission";
 import { SelectText } from "./CompareMenu";
 import MenuSearch from "./MenuSearch";
-import { menuMatch, topicExplanationRequest } from "./whyApi";
+import {
+  ALL_TOPICS,
+  isAllTopicsMetric,
+  menuMatch,
+  topicExplanationRequest,
+} from "./whyApi";
 import {
   lensTopics,
   topicScopeText,
@@ -28,21 +34,20 @@ import {
 } from "./whyTopics";
 
 // A topic's Scope: explain the same number for another topic of the same
-// lens, over the same days. The lens's topics are read from Topics as the
-// page opens, for someone who can start one, so the menu lists them at
-// once. A topic measure exists only per topic, so there is no "All topics":
-// the menu says so.
+// lens, or for all of them ("All topics": every session, the change split by
+// kind of request), over the same days. The lens's topics are read from
+// Topics as the page opens, for someone who can start one, so the menu
+// lists them at once.
 
 export const SCOPE_MENU_TITLE = "Explain another topic";
-// A topic's number is read over its own sessions only.
-const PER_TOPIC = "This number is read per topic, so pick one.";
 
 const isText = (value) => typeof value === "string" && value.trim() !== "";
 
 /** The topic a topic's explanation is about, as its Scope names it. */
 export function topicScopeValue(explanation) {
-  const name = explanation?.request?.metric?.name;
-  return isText(name) ? name : "Topic";
+  const metric = explanation?.request?.metric;
+  if (isAllTopicsMetric(metric)) return ALL_TOPICS;
+  return isText(metric?.name) ? metric.name : "Topic";
 }
 
 function TopicList({ anchorEl, projectId, explanation, onClose, onPick }) {
@@ -53,6 +58,16 @@ function TopicList({ anchorEl, projectId, explanation, onClose, onPick }) {
   const all = lensTopics(topics.data);
   // The search filters the lens's topics by name.
   const rows = all.filter((row) => menuMatch(row.name, query));
+  const everyTopic = isAllTopicsMetric(metric);
+  // A report sample's topics are read from its run; every topic is read
+  // live, so a sample offers its own topics only.
+  const showAll = !isText(metric.run_id) && menuMatch(ALL_TOPICS, query);
+  // All topics counts every topic's sessions, once each has a count.
+  const counted = all.filter((row) => row.sessions !== null);
+  const total =
+    counted.length && counted.length === all.length
+      ? counted.reduce((sum, row) => sum + row.sessions, 0)
+      : null;
   return (
     <Menu
       open
@@ -65,6 +80,21 @@ function TopicList({ anchorEl, projectId, explanation, onClose, onPick }) {
       MenuListProps={{ "aria-label": SCOPE_MENU_TITLE }}
     >
       <MenuSearch value={query} onChange={setQuery} label="Search topics..." />
+      {showAll && (
+        <MenuItem
+          selected={everyTopic}
+          onClick={() => onPick(null)}
+          data-testid="why-scope-all-topics"
+        >
+          <ListItemText
+            primary={ALL_TOPICS}
+            secondary={total === null ? null : formatCount(total)}
+            primaryTypographyProps={{ variant: "s1", noWrap: true }}
+            secondaryTypographyProps={{ variant: "s3" }}
+          />
+        </MenuItem>
+      )}
+      {showAll && <Divider />}
       <ListSubheader>{lens.name || "Topics"}</ListSubheader>
       {topics.isPending && <MenuItem disabled>Loading topics</MenuItem>}
       {topics.isError && (
@@ -90,14 +120,6 @@ function TopicList({ anchorEl, projectId, explanation, onClose, onPick }) {
           />
         </MenuItem>
       ))}
-      {/* Why there is no choice across every topic: a note, not an item. */}
-      <ListSubheader
-        disableSticky
-        data-testid="why-scope-per-topic"
-        sx={{ typography: "s3", lineHeight: 1.5, py: 0.75 }}
-      >
-        {PER_TOPIC}
-      </ListSubheader>
     </Menu>
   );
 }
@@ -127,10 +149,21 @@ export default function TopicScopeMenu({
   const metric = explanation.request?.metric ?? {};
   const name = topicScopeValue(explanation);
 
+  // A topic row, or null for All topics.
   const pick = (row) => {
     close();
     // One start at a time, Measure's and Compare's included.
-    if (busy || row.id === metric.topic_id) return;
+    if (busy) return;
+    if (!row) {
+      if (isAllTopicsMetric(metric)) return;
+      start(topicExplanationRequest(explanation, { allTopics: true }), {
+        topic: true,
+        name: ALL_TOPICS,
+        lens: metric.lens ?? null,
+      });
+      return;
+    }
+    if (row.id === metric.topic_id) return;
     start(topicExplanationRequest(explanation, { topicId: row.id }), {
       topic: true,
       name: row.name,

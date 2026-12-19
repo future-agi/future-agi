@@ -38,6 +38,7 @@ import {
   headlineOf,
   heldRange,
   howChecks,
+  isAllTopicsMetric,
   isCurrentMeasure,
   isFinalError,
   isScopedRequest,
@@ -933,6 +934,30 @@ describe("A topic's explanation asked again", () => {
     expect(auto).not.toHaveProperty("compare");
     expect(auto).not.toHaveProperty("marker_id");
     expect(auto.start).toBe(compared.request.window.start);
+  });
+
+  it("asks the same measure over every topic of the lens (All topics)", () => {
+    const body = topicExplanationRequest(
+      topicExplanation({ metric: { run_id: "r1" } }),
+      { allTopics: true },
+    );
+    // A lens and no topic, read live: no topic and no report's run.
+    expect(body.metric).toEqual({
+      type: "topic_measure",
+      id: "resolution_rate",
+      lens: "want",
+    });
+    const every = topicExplanation({
+      metric: { topic_id: undefined, name: "All topics" },
+    });
+    expect(isAllTopicsMetric(every.request.metric)).toBe(true);
+    expect(isAllTopicsMetric(topicExplanation().request.metric)).toBe(false);
+    // Asked again with another measure, it stays over every topic.
+    expect(
+      topicExplanationRequest(every, { measureId: "escalation_rate" }).metric,
+    ).toEqual({ type: "topic_measure", id: "escalation_rate", lens: "want" });
+    // It is named by its measure: "Why did Resolution rate drop?".
+    expect(metricLabel(every)).toBe("Resolution rate");
   });
 });
 

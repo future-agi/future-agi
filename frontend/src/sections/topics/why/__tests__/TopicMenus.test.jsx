@@ -363,13 +363,61 @@ describe("A topic's toolbar", () => {
     });
     expect(within(menu).getByText("What users want")).toBeInTheDocument();
     const rows = within(menu).getAllByRole("menuitem");
+    // All topics first, counting every topic's sessions, as the design has
+    // it; then the lens's topics.
     expect(rows.map((row) => row.textContent)).toEqual([
+      "All topics1,550",
       "Refund status1,240",
       "Order tracking310",
     ]);
-    expect(rows[0]).toHaveClass("Mui-selected");
-    // A topic measure exists only per topic.
-    expect(within(menu).queryByText(/All topics/)).toBeNull();
+    expect(rows[0]).not.toHaveClass("Mui-selected");
+    expect(rows[1]).toHaveClass("Mui-selected");
+  });
+
+  it("starts the same measure over every topic from All topics", async () => {
+    renderMenus();
+    fireEvent.click(scopeButton());
+    const menu = await screen.findByRole("menu", { name: SCOPE_MENU_TITLE });
+    fireEvent.click(within(menu).getByTestId("why-scope-all-topics"));
+    await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(1));
+    const [, body] = vi.mocked(axios.post).mock.calls[0];
+    // A lens and no topic: the server reads every session.
+    expect(body.metric).toEqual({
+      type: "topic_measure",
+      id: "resolution_rate",
+      lens: "want",
+    });
+    expect((await openedState()).subject).toEqual({
+      topic: true,
+      name: "All topics",
+      lens: "want",
+    });
+  });
+
+  it("names All topics as the scope of an explanation over every topic", async () => {
+    const every = topicExplanation({
+      metric: { topic_id: undefined, name: "All topics" },
+    });
+    renderMenus({ saved: every });
+    expect(scopeButton()).toHaveTextContent(/^Scope All topics$/);
+    fireEvent.click(scopeButton());
+    const menu = await screen.findByRole("menu", { name: SCOPE_MENU_TITLE });
+    expect(within(menu).getByTestId("why-scope-all-topics")).toHaveClass(
+      "Mui-selected",
+    );
+    // Picking it again starts nothing; a topic explains that topic.
+    fireEvent.click(within(menu).getByTestId("why-scope-all-topics"));
+    expect(axios.post).not.toHaveBeenCalled();
+    fireEvent.click(scopeButton());
+    const again = await screen.findByRole("menu", { name: SCOPE_MENU_TITLE });
+    fireEvent.click(within(again).getByText("Order tracking"));
+    await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(axios.post).mock.calls[0][1].metric).toEqual({
+      type: "topic_measure",
+      id: "resolution_rate",
+      topic_id: OTHER_TOPIC,
+      lens: "want",
+    });
   });
 
   it("reads the lens's topics as the page opens, so the menu lists them at once", async () => {
@@ -385,9 +433,8 @@ describe("A topic's toolbar", () => {
     fireEvent.click(scopeButton());
     const menu = await screen.findByRole("menu", { name: SCOPE_MENU_TITLE });
     expect(within(menu).queryByText("Loading topics")).toBeNull();
-    // Why there is no choice across every topic.
-    expect(within(menu).getByTestId("why-scope-per-topic")).toHaveTextContent(
-      "This number is read per topic, so pick one.",
+    expect(within(menu).getByTestId("why-scope-all-topics")).toHaveTextContent(
+      "All topics1,550",
     );
   });
 
@@ -431,7 +478,9 @@ describe("A topic's toolbar", () => {
   it("reads a report sample's topics from its run", async () => {
     renderMenus({ saved: topicExplanation({ metric: { run_id: "r1" } }) });
     fireEvent.click(scopeButton());
-    await screen.findByRole("menu", { name: SCOPE_MENU_TITLE });
+    const menu = await screen.findByRole("menu", { name: SCOPE_MENU_TITLE });
+    // Every topic is read live, so a sample offers its own topics only.
+    expect(within(menu).queryByTestId("why-scope-all-topics")).toBeNull();
     expect(state.reads).toContainEqual({
       kind: "overview",
       params: {

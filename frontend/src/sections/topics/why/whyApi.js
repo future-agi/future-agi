@@ -1133,6 +1133,20 @@ const METRIC_LABEL = {
 const TOPIC_OWN_MEASURE = "resolution_rate";
 const TOPIC_OWN_WORD = "Resolution rate";
 
+// Scope's "All topics": a topic measure read over every topic of its lens,
+// a lens and no topic (and no saved report).
+export const ALL_TOPICS = "All topics";
+
+/** Whether a metric is a topic measure over every topic of its lens. */
+export function isAllTopicsMetric(metric) {
+  return (
+    metric?.type === "topic_measure" &&
+    !isText(metric.topic_id) &&
+    !isText(metric.run_id) &&
+    isText(metric.lens)
+  );
+}
+
 /**
  * A topic's measure by its own name, e.g. "Escalation rate": as the request
  * keeps it, or for a request that does not, the topic's own measure as
@@ -1158,6 +1172,11 @@ export function metricLabel(explanation) {
   const metric = explanation?.request?.metric ?? explanation?.metric;
   if (metric?.type === "system_metric" && METRIC_LABEL[metric.id]) {
     return METRIC_LABEL[metric.id];
+  }
+  // A measure over every topic is named by the measure alone, as the
+  // design asks it ("Why did Resolution rate drop?").
+  if (isAllTopicsMetric(metric) && topicMeasureName({ metric })) {
+    return topicMeasureName({ metric });
   }
   const topic =
     metric?.type === "topic_measure" && isText(metric.name)
@@ -4173,18 +4192,26 @@ export function topicMeasureOptions(catalog, { report = false } = {}) {
  */
 export function topicExplanationRequest(
   explanation,
-  { measureId = null, topicId = null, markerId = null, auto = false } = {},
+  {
+    measureId = null,
+    topicId = null,
+    markerId = null,
+    auto = false,
+    allTopics = false,
+  } = {},
 ) {
   const request = explanation?.request ?? {};
   const metric = request.metric ?? explanation?.metric ?? {};
   const window = request.window ?? {};
-  const runId = isText(metric.run_id) ? metric.run_id : null;
+  // Every topic of the lens is read live: no topic and no saved report.
+  const runId = !allTopics && isText(metric.run_id) ? metric.run_id : null;
+  const topic = isText(topicId) ? topicId : metric.topic_id;
   const body = {
     project_id: explanation?.project_id ?? null,
     metric: {
       type: "topic_measure",
       id: isText(measureId) ? measureId : metric.id,
-      topic_id: isText(topicId) ? topicId : metric.topic_id,
+      ...(!allTopics && isText(topic) ? { topic_id: topic } : {}),
       lens: metric.lens,
       ...(runId ? { run_id: runId } : {}),
     },

@@ -82,10 +82,12 @@ import {
   ACTION,
   ASK_ANSWER,
   COMPARE_VIEW_PARAM,
+  ALL_TOPICS,
   LANE_ICON,
   OPEN_STATUSES,
   STATE,
   actionWorse,
+  isAllTopicsMetric,
   isScopedRequest,
   baselineWord,
   canMarkExpected,
@@ -248,11 +250,19 @@ function subjectCrumbs(explanation, observeId, { root, lens = null }) {
           ...(isText(start) ? { start } : {}),
           ...(isText(end) ? { end } : {}),
         };
-    const topic = {
-      key: "subject",
-      label: isText(metric.name) ? metric.name : "Topic",
-      to: topicPath && `${topicPath}?${new URLSearchParams(query)}`,
-    };
+    // All topics names no topic: its crumb opens the lens on Topics.
+    const every = isAllTopicsMetric(metric) && projectId;
+    const topic = every
+      ? {
+          key: "subject",
+          label: ALL_TOPICS,
+          to: `${paths.dashboard.insightsHub.overview(projectId)}?${new URLSearchParams({ lens: metric.lens })}`,
+        }
+      : {
+          key: "subject",
+          label: isText(metric.name) ? metric.name : "Topic",
+          to: topicPath && `${topicPath}?${new URLSearchParams(query)}`,
+        };
     return root.key === "topics" && lens ? [lens, topic] : [topic];
   }
   if (root.key === "changes") {
