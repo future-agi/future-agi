@@ -4268,15 +4268,19 @@ class DashboardQueryBuilder:
                 # Scope the eval rows to the workspace (or organization when no
                 # workspace is set) and skip deleted rows, like the other eval
                 # joins. Restrict the physical read to the immutable tenant,
-                # template, and time dimensions before collapsing row versions
+                # template, and lower time bound before collapsing row versions
                 # with LIMIT 1 BY id so ClickHouse avoids an unbounded FINAL
                 # merge across the tenant's full usage_apicalllog history.
+                # For breakdowns the outer query filters spans to the window;
+                # omit an upper created_at < end_date bound because an eval can
+                # finish after the span window closes (e.g. yesterday preset,
+                # past custom ranges, or later eval runs over older traces)
+                # while never finishing before its span.
                 params["organization_id"] = self.organization_id
                 params["workspace_id"] = self.workspace_id
-                if "start_date" not in params or "end_date" not in params:
-                    start_date, end_date = self.parse_time_range()
-                    params.setdefault("start_date", start_date)
-                    params.setdefault("end_date", end_date)
+                if "start_date" not in params:
+                    start_date, _ = self.parse_time_range()
+                    params["start_date"] = start_date
                 eval_scope = (
                     f"{alias}.workspace_id = toUUID(%(workspace_id)s)"
                     if self.workspace_id
@@ -4304,7 +4308,6 @@ class DashboardQueryBuilder:
                         f"PREWHERE {scan_scope} "
                         f"AND {scan_alias}.source_id = %({param_key})s "
                         f"AND {scan_alias}.created_at >= %(start_date)s "
-                        f"AND {scan_alias}.created_at < %(end_date)s "
                         f"ORDER BY {scan_alias}._peerdb_version DESC "
                         f"LIMIT 1 BY {scan_alias}.id"
                         f") AS {latest_alias} "
@@ -4314,7 +4317,7 @@ class DashboardQueryBuilder:
                         f"AND {latest_alias}.eval_project_id != toUUID('{NIL_UUID}'))"
                     ),
                     params,
-                    ("start_date", "end_date"),
+                    ("start_date",),
                 )
                 join_clause = (
                     f"LEFT JOIN {eval_rows} AS {alias} "
