@@ -16,6 +16,7 @@ class TfcConfig(AppConfig):
         # importing Django before it's configured.
         from tfc.admin_site import install_default_site
         from tfc.db.fast_migrate import install_fast_migrate
+        from tfc.migration_database import install_migration_database_guard
         from tfc.utils import signals  # noqa: F401
         from tfc.utils.api_root_access import install_api_root_access
         from tfc.utils.path_redaction import install_request_log_filter
@@ -29,6 +30,7 @@ class TfcConfig(AppConfig):
         # Django's own request log lines carry the path; some links put a
         # token in it. Logging is configured by now, so attach the filter.
         install_request_log_filter()
+        install_migration_database_guard()
         install_fast_migrate()
         self._check_trusted_proxy_setting()
         self._check_admin_second_factor_setting()
