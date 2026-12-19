@@ -274,8 +274,10 @@ function roundCost(value) {
  * only when its hours average past it, so `threshold` is 24 times `value`
  * and the name says "averaging"; the drawer says the check reads the last
  * 24 hours (`checked`). Cost is worse when it rises, so the alert
- * watches for the spend going above the level (watchedLevel). A cost of the
- * project read inside filters gets none, nor does a level of no cost.
+ * watches for the spend going above the level (watchedLevel). Normal ups
+ * and downs get "Alert outside range" only for a day's cost: an hour's
+ * normal range has no 24-hour equivalent. A cost of the project read
+ * inside filters gets none, nor does a level of no cost.
  */
 export function costAlertPlan(explanation) {
   if (!isCost(explanation) || !wholeProject(explanation)) return null;
@@ -284,6 +286,11 @@ export function costAlertPlan(explanation) {
   if (!isNumber(hours)) return null;
   const watched = watchedLevel(explanation, true);
   if (!watched) return null;
+  // An hour's normal range is the spread of single hours: 24 of its top
+  // hour is far past any day's spend, so such an alert would never fire.
+  // A level (before or after a change) is the mean hour, which a day's
+  // spend reads as 24 of.
+  if (watched.kind === ALERT_KIND.OUTSIDE && hours !== 1) return null;
   const value = roundCost(watched.raw);
   if (value === null || value <= 0) return null;
   const level = formatValue(value, COST_UNIT);

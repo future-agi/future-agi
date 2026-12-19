@@ -429,20 +429,35 @@ describe("Alerts from an explanation", () => {
   });
 
   // Alerts' daily cost reads the project's spend over the last 24 hours, so
-  // an hour's normal range is watched as 24 such hours, with no eval list.
+  // a day's normal range is watched with no eval list. An hour's range has
+  // no 24-hour equivalent, so it offers none.
   it("offers a cost alert outside the normal range on the last 24 hours' spend", async () => {
     vi.mocked(axios.post).mockResolvedValue({ data: { status: true } });
-    state.query = loaded(
-      withMetric(
-        { type: "system_metric", id: "cost" },
-        noiseResult({ lo: 1.5, hi: 22.69 }),
-      ),
+    const cost = withMetric(
+      { type: "system_metric", id: "cost" },
+      noiseResult({ lo: 300, hi: 544.56 }),
     );
+    state.query = loaded(cost);
+    const { unmount } = renderPage();
+    openMenu();
+    expect(
+      screen.getByRole("menuitem", { name: "Mark a change" }),
+    ).toBeInTheDocument();
+    expect(alertItems()).toHaveLength(0);
+    unmount();
+
+    state.query = loaded({
+      ...cost,
+      request: {
+        ...cost.request,
+        window: { ...cost.request.window, bucket: "day" },
+      },
+    });
     renderPage();
     const drawer = await openAlert("Alert outside range");
     expect(evalReads()).toHaveLength(0);
     expect(within(drawer).getByTestId("why-alert-name")).toHaveTextContent(
-      "Cost averaging above $22.69 an hour",
+      "Cost above $544.56 a day",
     );
     const checked = within(drawer).getByText(
       "Checked every hour, on the last 24 hours",
@@ -452,7 +467,7 @@ describe("Alerts from an explanation", () => {
     create(drawer);
     await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(1));
     expect(axios.post).toHaveBeenCalledWith("/tracer/user-alerts/", {
-      name: "Cost averaging above $22.69 an hour",
+      name: "Cost above $544.56 a day",
       project: "p1",
       metric_type: "daily_cost",
       threshold_type: "static",
@@ -463,7 +478,7 @@ describe("Alerts from an explanation", () => {
     });
     await waitFor(() => expect(toasts("success")).toHaveLength(1));
     expect(toasts("success")[0][0]).toBe(
-      "Alert created: Cost averaging above $22.69 an hour",
+      "Alert created: Cost above $544.56 a day",
     );
   });
 

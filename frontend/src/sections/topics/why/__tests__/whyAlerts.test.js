@@ -517,36 +517,12 @@ describe("cost alerts", () => {
     filters: {},
   };
 
-  it("watches hourly cost leaving its normal range as the last 24 hours' spend", () => {
-    const exp = cost(noise({ lo: -20.34, hi: 22.69 }));
-    const plan = alertPlan(exp);
+  it("watches a day's cost leaving its normal range, on the last 24 hours", () => {
+    const plan = alertPlan(daily(cost(noise({ lo: 300, hi: 544.56 }))));
     expect(plan).toMatchObject({
       kind: ALERT_KIND.OUTSIDE,
       label: "Alert outside range",
       operator: "greater_than",
-      value: 22.69,
-      threshold: 544.56,
-      name: "Cost averaging above $22.69 an hour",
-      checked: TOPIC_CHECKED,
-      every: "hour",
-      frequency: 60,
-    });
-    expect(plan.monitor.type).toBe(MONITOR_TYPE.COST);
-    const body = monitorPayload(plan, { projectId: "p1" });
-    expect(body).toEqual({
-      ...COST_PAYLOAD,
-      name: "Cost averaging above $22.69 an hour",
-      critical_threshold_value: 544.56,
-    });
-    // Daily cost takes no metric and no label to watch.
-    expect(body).not.toHaveProperty("metric");
-    expect(body).not.toHaveProperty("threshold_metric_value");
-  });
-
-  it("watches a day's cost as it is, on the last 24 hours", () => {
-    const plan = alertPlan(daily(cost(noise({ lo: 300, hi: 544.56 }))));
-    expect(plan).toMatchObject({
-      kind: ALERT_KIND.OUTSIDE,
       value: 544.56,
       threshold: 544.56,
       name: "Cost above $544.56 a day",
@@ -554,6 +530,24 @@ describe("cost alerts", () => {
       every: "day",
       frequency: 60,
     });
+    expect(plan.monitor.type).toBe(MONITOR_TYPE.COST);
+    const body = monitorPayload(plan, { projectId: "p1" });
+    expect(body).toEqual({
+      ...COST_PAYLOAD,
+      name: "Cost above $544.56 a day",
+      critical_threshold_value: 544.56,
+    });
+    // Daily cost takes no metric and no label to watch.
+    expect(body).not.toHaveProperty("metric");
+    expect(body).not.toHaveProperty("threshold_metric_value");
+  });
+
+  // An hour's normal range is the spread of single hours. On a saved
+  // project's 14 days of hourly cost (range top $22.69), no 24 hours spent
+  // more than $303, far under 24 × $22.69, so a day's alert at that edge
+  // would never fire.
+  it("offers no range alert for hourly cost, which no day's spend reads", () => {
+    expect(alertPlan(cost(noise({ lo: -20.34, hi: 22.69 })))).toBeNull();
   });
 
   it("watches a fall in cost for going back above the level before", () => {
@@ -586,11 +580,11 @@ describe("cost alerts", () => {
   });
 
   it("writes a cost under a dollar to a tenth of a cent", () => {
-    const plan = alertPlan(cost(noise({ lo: 0.01, hi: 0.0421 })));
+    const plan = alertPlan(daily(cost(noise({ lo: 0.01, hi: 0.0421 }))));
     expect(plan).toMatchObject({
       value: 0.042,
-      threshold: 1.01,
-      name: "Cost averaging above $0.042 an hour",
+      threshold: 0.042,
+      name: "Cost above $0.042 a day",
     });
   });
 
@@ -598,7 +592,7 @@ describe("cost alerts", () => {
     [
       "cost inside filters",
       () => {
-        const exp = cost(noise({ lo: 1, hi: 22.69 }));
+        const exp = daily(cost(noise({ lo: 1, hi: 22.69 })));
         return {
           ...exp,
           request: {
@@ -612,7 +606,7 @@ describe("cost alerts", () => {
     ],
     [
       "a normal range topping out at no cost",
-      () => cost(noise({ lo: 0, hi: 0 })),
+      () => daily(cost(noise({ lo: 0, hi: 0 }))),
     ],
     [
       "a bucket no daily cost reads",
