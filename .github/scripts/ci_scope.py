@@ -32,6 +32,8 @@ BACKEND_FREE = ("frontend/**", "docs/**", "e2e/**", "*.md")
 BACKEND_READS = (
     "INSTALLATION.md",
     "README.md",
+    # agentcc/tests/test_mcp_service_provisioning.py reads the attach contract.
+    "docs/gateway/connectors/omega-ee-attach.md",
     "docs/readme/**",
     # simulate/tests/test_e2e_seed_chat_eval.py loads and runs it.
     "e2e/lib/harness_environment_seed.py",

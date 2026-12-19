@@ -80,6 +80,7 @@ class Filed(NamedTuple):
 
 _VIEWS = "simulate/views/run_test.py"
 _EXECUTOR = "simulate/services/test_executor.py"
+_SMALL = "simulate/temporal/activities/small.py"
 _XL = "simulate/temporal/activities/xl.py"
 
 WRITERS = {
@@ -131,7 +132,10 @@ WRITERS = {
         GRADES, "the Temporal grader; dispatched as the one above"
     ),
     f"{_XL}::_run_evaluations_standalone": Filed(
-        GRADES, "marks evals skipped when the call has no transcript, as above"
+        GRADES,
+        "marks evals skipped when the call has no transcript, or failed when "
+        "grading raises without a stored row, leaving existing dict rows and "
+        "cancelled, in-call-phase, or restaged rows untouched",
     ),
     f"{_EXECUTOR}::TestExecutor._mark_processing_skipped_for_eval_rerun": Filed(
         GRADES, "the grader's skip outcome; skip_existing keeps a stored verdict"
@@ -144,18 +148,20 @@ WRITERS = {
     "simulate/services/alk_simulate_ingestion.py::_apply_harness_evaluation_outputs": Filed(
         GRADES, "the harness's own verdicts, arriving with the call's result"
     ),
+    "simulate/services/alk_simulate_ingestion.py::_skip_harness_evals_without_agent": Filed(
+        GRADES,
+        "withholds passing harness verdicts into skipped payloads when the agent never answered",
+    ),
     "simulate/services/hosted_harness_ingestion.py::_apply_receipt_to_call": Filed(
         GRADES,
         "saves the harness's own verdicts that _apply_harness_evaluation_outputs "
         "wrote into the slots, with the rest of the hosted call's receipt",
     ),
-    "simulate/temporal/activities/small.py::persist_processing_skip_state": Filed(
+    f"{_SMALL}::_persist_processing_skip_state_locked": Filed(
         GRADES,
-        "the call workflow's failure step: overwrites only what the current "
-        "attempt wrote, and the verdicts the rerun replaced were kept by its "
-        "route. Known loss: verdicts that attempt wrote before failing. A "
-        "failure step does as little as it can, so it gets no write; the later "
-        "fix is to mark only slots that hold no verdict",
+        "the call workflow's failure step under a row lock: fenced by eval-only "
+        "owner stamp, skips slots holding a sealed platform or harness verdict, "
+        "restores held harness results, and marks only unsealed slots skipped",
     ),
     # --- placeholders -------------------------------------------------------------
     "simulate/services/scoring_status.py::close_due_scoring": Filed(
@@ -520,6 +526,23 @@ def test_every_writer_of_eval_outputs_is_filed():
     )
     assert {filed.category for filed in WRITERS.values()} <= set(CATEGORIES)
     assert all(filed.reason for filed in WRITERS.values())
+
+
+def test_standalone_grader_guards_its_failure_row_fallback():
+    standalone_names = _names_used(_function(_XL, "_run_evaluations_standalone"))
+    assert {
+        "_can_write_standalone_failure_rows",
+        "_has_existing_eval_row",
+        "REASON_EVAL_GRADING_FAILED",
+        "REASON_EVAL_RESULT_NOT_SAVED",
+    } <= standalone_names
+    gate_names = _names_used(_function(_XL, "_can_write_standalone_failure_rows"))
+    assert {
+        "CANCELLING",
+        "CANCELLED",
+        "_CALL_PHASE_STATUSES",
+        "_staged_at_token",
+    } <= gate_names
 
 
 def test_every_path_that_replaces_a_verdict_keeps_it_through_the_one_function():

@@ -374,6 +374,57 @@ class TestApplyVersionSnapshotToTemplate:
         v.refresh_from_db()
         assert v.eval_tags == ["a", "b"]
 
+    def test_non_nullable_snapshot_fields_skip_none_and_write_falsy_when_switch_on(
+        self, user_template, user, organization, workspace
+    ):
+        from django.test import override_settings
+
+        from model_hub.views.separate_evals import (
+            _apply_version_snapshot_to_template,
+        )
+
+        user_template.error_localizer_enabled = True
+        user_template.eval_tags = ["keep-me"]
+        user_template.save()
+
+        v_null = EvalTemplateVersion.objects.create_version(
+            eval_template=user_template,
+            criteria="X",
+            model="turing_large",
+            user=user,
+            organization=organization,
+            workspace=workspace,
+            error_localizer_enabled=None,
+            eval_tags=None,
+        )
+        v_falsy = EvalTemplateVersion.objects.create_version(
+            eval_template=user_template,
+            criteria="X",
+            model="turing_large",
+            user=user,
+            organization=organization,
+            workspace=workspace,
+            error_localizer_enabled=False,
+            eval_tags=[],
+        )
+
+        with override_settings(EVAL_BUILD_FROM_VERSION_ENABLED=1):
+            fields_null = _apply_version_snapshot_to_template(user_template, v_null)
+            assert "error_localizer_enabled" not in fields_null
+            assert "eval_tags" not in fields_null
+            user_template.save(update_fields=fields_null)
+            user_template.refresh_from_db()
+            assert user_template.error_localizer_enabled is True
+            assert user_template.eval_tags == ["keep-me"]
+
+            fields_falsy = _apply_version_snapshot_to_template(user_template, v_falsy)
+            assert "error_localizer_enabled" in fields_falsy
+            assert "eval_tags" in fields_falsy
+            user_template.save(update_fields=fields_falsy)
+            user_template.refresh_from_db()
+            assert user_template.error_localizer_enabled is False
+            assert user_template.eval_tags == []
+
 
 @pytest.mark.unit
 @pytest.mark.django_db

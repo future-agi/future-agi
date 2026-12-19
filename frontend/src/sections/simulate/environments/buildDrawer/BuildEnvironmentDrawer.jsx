@@ -68,6 +68,7 @@ import {
   worldWayOf,
 } from "./starts/startItems";
 import EnvironmentCatalogueView from "../catalogue/EnvironmentCatalogueView";
+import { RL_ENVIRONMENT_COST_NOTE } from "./starts/fromCode";
 
 const activeStartItems = () =>
   resolveContainerImageWorldsEnabled()
@@ -570,6 +571,12 @@ export default function BuildEnvironmentDrawer({
           </Typography>
           <Typography noWrap sx={{ ...T12, color: "text.secondary" }}>
             Connect an agent or design an environment from scratch.
+          </Typography>
+          <Typography
+            data-testid="rl-drawer-cost-note"
+            sx={{ ...T12, color: "text.secondary", mt: 0.25 }}
+          >
+            {RL_ENVIRONMENT_COST_NOTE}
           </Typography>
         </Box>
         <Button

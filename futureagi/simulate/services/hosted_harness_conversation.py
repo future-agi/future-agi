@@ -9,12 +9,13 @@ import tarfile
 import uuid
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 from functools import partial
 from typing import Any
 
 from django.conf import settings
-from django.db import transaction
+from django.db import Error as DatabaseDriverError
+from django.db import connection, transaction
 from django.db.models import Exists, F, Func, JSONField, OuterRef, Q, Value
 from django.utils import timezone
 from minio.error import S3Error
@@ -45,6 +46,8 @@ from simulate.services.run_outcome import (
     receipt_outcome_expressions,
 )
 from simulate.services.run_results_v3_page import run_outcome_summaries
+from simulate.services.run_results_v3_scoring import HARNESS_PASSED
+from simulate.utils.processing_outcomes import is_harness_verdict_withheld
 from tfc.settings.settings import UPLOAD_BUCKET_NAME
 from tfc.utils.storage_client import ensure_bucket, get_storage_client
 
@@ -60,6 +63,8 @@ logger = logging.getLogger(__name__)
 # A chat process polls for commands every half second, even mid-turn; one that has not
 # polled for this long is gone, whatever its provider still reports.
 RUNTIME_STALE_SECONDS = 90
+# Own-chat leases silent this long are reaped and their sandboxes stopped even when idle.
+RUNTIME_DEAD_SECONDS = max(10 * 60, 6 * RUNTIME_STALE_SECONDS)
 _HEARTBEAT_WRITE_SECONDS = 5
 # Restarts that keep failing back off, then give up so the user is not left waiting forever.
 RUNTIME_RETRY_BACKOFF_SECONDS = 60
@@ -413,6 +418,7 @@ def recover_stalled_conversations(
         "abandoned": 0,
         "lost": 0,
         "errors": 0,
+        "reaped": 0,
     }
     for candidate in candidates:
         lease = leases.get(candidate.id)
@@ -455,6 +461,8 @@ def recover_stalled_conversations(
             counts["errors"] += 1
             continue
         counts["restarted"] += 1
+    # Run after the candidates loop so give-up and abandon still observe ACTIVE leases.
+    counts["reaped"] = _reap_dead_chat_leases(now, limit=limit)
     return counts
 
 
@@ -601,6 +609,95 @@ def _abandon_outstanding(conversation_id) -> int:
         )
 
 
+def _reap_dead_chat_leases(now: datetime, *, limit: int = 100) -> int:
+    """Expire own-chat leases silent past RUNTIME_DEAD_SECONDS and stop their sandboxes."""
+    cutoff = now - timedelta(seconds=RUNTIME_DEAD_SECONDS)
+    dead = list(
+        HostedHarnessConversationLease.no_workspace_objects.filter(
+            state=HostedHarnessConversationLease.State.ACTIVE,
+            attempt__isnull=True,
+            heartbeat_at__lt=cutoff,
+        )
+        .exclude(provider_ref="")
+        .exclude(provider_ref__startswith="pending:")
+        .order_by("heartbeat_at", "id")
+        .values_list("id", "conversation_id", "provider_ref")[:limit]
+    )
+    started_in_autocommit = (
+        not connection.in_atomic_block and transaction.get_autocommit()
+    )
+    stops: list[tuple[str, str]] = []
+    try:
+        for lease_id, conversation_id, provider_ref in dead:
+            with transaction.atomic():
+                # Lock conversation before lease to match the global conversation -> lease order.
+                conversation = (
+                    HostedHarnessConversation.no_workspace_objects.select_for_update()
+                    .filter(id=conversation_id)
+                    .first()
+                )
+                # Re-check heartbeat and ref so a lease that resumed polling or restarted is spared.
+                updated = HostedHarnessConversationLease.no_workspace_objects.filter(
+                    id=lease_id,
+                    state=HostedHarnessConversationLease.State.ACTIVE,
+                    attempt__isnull=True,
+                    provider_ref=provider_ref,
+                    heartbeat_at__lt=cutoff,
+                ).update(
+                    state=HostedHarnessConversationLease.State.EXPIRED,
+                    updated_at=now,
+                )
+                if not updated:
+                    continue
+                if (
+                    conversation is not None
+                    and conversation.state == HostedHarnessConversation.State.WARM_IDLE
+                    and not conversation.active_invocation_id
+                    and not _unacked_commands(conversation).exists()
+                ):
+                    conversation.state = HostedHarnessConversation.State.COLD
+                    conversation.save(update_fields=["state", "updated_at"])
+            stops.append((str(conversation_id), str(provider_ref)))
+    finally:
+        # Flush committed stops even if a later row fails or drops the connection;
+        # outer rollback still drops the hook.
+        if stops:
+            try:
+                stop_chat_sandboxes_after_commit(stops)
+            except DatabaseDriverError:
+                if started_in_autocommit and not connection.in_atomic_block:
+                    _dispatch_chat_sandbox_stops(stops)
+                else:
+                    raise
+    reaped = len(stops)
+    if limit > 0 and len(dead) == limit:
+        logger.warning(
+            "dead_chat_lease_reaper_limit_reached reaped=%d limit=%d",
+            reaped,
+            limit,
+        )
+    return reaped
+
+
+def _dispatch_chat_sandbox_stops(pending: list[tuple[str, str]]) -> None:
+    from simulate.services.chat_sandbox_cleanup import retain_pending_sandbox_stop
+    from simulate.tasks import harness_nudges as nudge_tasks
+
+    for index, (conversation_id, provider_ref) in enumerate(pending):
+        try:
+            nudge_tasks.schedule_sandbox_stop(conversation_id, provider_ref)
+        except Exception:  # noqa: BLE001 - durable markers cover remaining stops
+            remaining = pending[index:]
+            logger.exception(
+                "stop_chat_sandboxes_failed conversation=%s skipped=%d",
+                conversation_id,
+                len(remaining) - 1,
+            )
+            for rem_conversation_id, rem_provider_ref in remaining:
+                retain_pending_sandbox_stop(rem_conversation_id, rem_provider_ref)
+            return
+
+
 def stop_chat_sandbox_after_commit(conversation_id: Any, provider_ref: str) -> None:
     """Delete a chat's own sandbox once this transaction commits; at once in autocommit.
     A failure to schedule retains a durable pending-stop marker and never fails the caller."""
@@ -620,22 +717,7 @@ def stop_chat_sandboxes_after_commit(stops: Iterable[tuple[Any, str]]) -> None:
         return
 
     def stop_chat_sandboxes() -> None:
-        from simulate.services.chat_sandbox_cleanup import retain_pending_sandbox_stop
-        from simulate.tasks import harness_nudges as nudge_tasks
-
-        for index, (conversation_id, provider_ref) in enumerate(pending):
-            try:
-                nudge_tasks.schedule_sandbox_stop(conversation_id, provider_ref)
-            except Exception:  # noqa: BLE001 - durable markers cover remaining stops
-                remaining = pending[index:]
-                logger.exception(
-                    "stop_chat_sandboxes_failed conversation=%s skipped=%d",
-                    conversation_id,
-                    len(remaining) - 1,
-                )
-                for rem_conversation_id, rem_provider_ref in remaining:
-                    retain_pending_sandbox_stop(rem_conversation_id, rem_provider_ref)
-                return
+        _dispatch_chat_sandbox_stops(pending)
 
     transaction.on_commit(stop_chat_sandboxes, robust=True)
 
@@ -1522,8 +1604,17 @@ def ingest_conversation_events(
                 sequence__lte=acknowledged_through,
                 state=HostedHarnessConversationMessage.State.QUEUED,
             ).update(state=HostedHarnessConversationMessage.State.DELIVERED)
+        pending_messages: dict[str, HostedHarnessConversationMessage] = {}
         for event in events:
-            _ingest_event(conversation, event, chat_only=lease.attempt_id is None)
+            if event.get("kind") not in {"assistant_delta", "assistant_message"}:
+                _flush_pending_messages(pending_messages)
+            _ingest_event(
+                conversation,
+                event,
+                chat_only=lease.attempt_id is None,
+                pending_messages=pending_messages,
+            )
+        _flush_pending_messages(pending_messages)
         lease.command_watermark = max(
             lease.command_watermark, conversation.command_acked_through
         )
@@ -1557,11 +1648,22 @@ def ingest_conversation_events(
     return {"acked_through_sequence": conversation.event_acked_through}
 
 
+def _flush_pending_messages(
+    pending_messages: dict[str, HostedHarnessConversationMessage],
+) -> None:
+    if not pending_messages:
+        return
+    for message in pending_messages.values():
+        message.save(update_fields=["content", "state", "updated_at"])
+    pending_messages.clear()
+
+
 def _ingest_event(
     conversation: HostedHarnessConversation,
     event: dict[str, Any],
     *,
     chat_only: bool = False,
+    pending_messages: dict[str, HostedHarnessConversationMessage] | None = None,
 ) -> None:
     canonical = {key: value for key, value in event.items() if key != "digest"}
     if canonical_digest(canonical) != event["digest"]:
@@ -1642,7 +1744,7 @@ def _ingest_event(
         transaction.on_commit(
             partial(bill_builder_turn, str(conversation.id), event.get("payload") or {})
         )
-    _project_event(conversation, event)
+    _project_event(conversation, event, pending_messages=pending_messages)
 
 
 # Why an answer was not taken: the builder asked its question again, to be answered with one of its options.
@@ -2030,7 +2132,10 @@ def _close_taken_answers(conversation: HostedHarnessConversation) -> None:
 
 
 def _project_event(
-    conversation: HostedHarnessConversation, event: dict[str, Any]
+    conversation: HostedHarnessConversation,
+    event: dict[str, Any],
+    *,
+    pending_messages: dict[str, HostedHarnessConversationMessage] | None = None,
 ) -> None:
     kind = event["kind"]
     payload = event.get("payload") or {}
@@ -2064,7 +2169,12 @@ def _project_event(
                 f"{kind} requires message_id",
                 status_code=422,
             )
-        message = conversation.messages.filter(id=message_id).first()
+        message_key = str(message_id)
+        message = (
+            pending_messages.get(message_key) if pending_messages is not None else None
+        )
+        if message is None:
+            message = conversation.messages.filter(id=message_id).first()
         if message is None:
             message = HostedHarnessConversationMessage.no_workspace_objects.create(
                 id=message_id,
@@ -2085,7 +2195,10 @@ def _project_event(
         else:
             message.content = text or message.content
             message.state = HostedHarnessConversationMessage.State.COMPLETED
-        message.save(update_fields=["content", "state", "updated_at"])
+        if pending_messages is not None:
+            pending_messages[message_key] = message
+        else:
+            message.save(update_fields=["content", "state", "updated_at"])
         return
     if kind in {"question_requested", "confirmation_requested"}:
         _project_question(
@@ -2873,23 +2986,52 @@ def conversation_runs(
     # replacement receipts and soft-deleted calls are historical, not results.
     # Each row also carries the graded outcome the run tallies count it as; the
     # raw receipt status stays for clients that already read it.
+    from simulate.services.hosted_harness_ingestion import withheld_receipt
+
     call_outcome, outcome = receipt_outcome_expressions()
     receipts = (
         HostedHarnessReceipt.no_workspace_objects.filter(current_receipt_filter(run))
         .exclude(receipt_of_deleted_call)
         .annotate(call_outcome=call_outcome, outcome=outcome)
-        .select_related("scenario", "execution")
+        .select_related(
+            "scenario",
+            "execution",
+            "execution__call_execution",
+            "scenario__call_execution",
+        )
     )
     calls = []
     for receipt in receipts.order_by("scenario__number", "created_at"):
-        body = receipt.body if isinstance(receipt.body, dict) else {}
+        call_exec = (
+            receipt.execution.call_execution
+            if receipt.execution is not None
+            else (
+                receipt.scenario.call_execution
+                if receipt.scenario is not None
+                else None
+            )
+        )
+        withheld = is_harness_verdict_withheld(
+            call_exec.call_metadata if call_exec is not None else None
+        )
+        raw_body = receipt.body if isinstance(receipt.body, dict) else {}
+        body = (
+            withheld_receipt({**raw_body, "status": receipt.status})
+            if withheld
+            else raw_body
+        )
+        shown_status = (
+            "inconclusive"
+            if withheld and str(receipt.status or "").strip().lower() in HARNESS_PASSED
+            else receipt.status
+        )
         call = body.get("call") or {}
         shown_body = _sanitize_customer_receipt(body) if customer_view else body
         calls.append(
             {
                 "number": receipt.scenario.number,
                 "name": receipt.scenario.name,
-                "status": receipt.status,
+                "status": shown_status,
                 "outcome": receipt.outcome,
                 "trial": receipt.execution.trial_index if receipt.execution else 1,
                 "scenario_attempt": body.get("scenario_attempt"),
