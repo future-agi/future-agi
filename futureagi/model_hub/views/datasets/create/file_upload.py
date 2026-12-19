@@ -534,12 +534,12 @@ def process_dataset_from_file(dataset_id, file_url, original_filename):
 
             data.columns = data.columns.str.strip()
 
-            # Strip whitespace and convert empty strings to None (pandas will convert to NaN)
-            # This ensures empty cells are properly handled as null values instead of empty strings
+            # Convert empty or whitespace-only strings to None (pandas will convert to NaN)
+            # while preserving legitimate leading/trailing whitespace in non-empty cells
+            # so persisted values match the upload preview parser.
             def process_value(x):
                 if isinstance(x, str):
-                    stripped = x.strip()
-                    return None if stripped == "" else stripped
+                    return None if x.strip() == "" else x
                 return x
 
             data = data.map(process_value)
