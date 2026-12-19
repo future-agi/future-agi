@@ -665,6 +665,15 @@ describe("changeRow", () => {
       role: "No effect found",
       lead: false,
     });
+    // Only while the week's No effect found group lists it: from before
+    // the week, it names its lane alone.
+    expect(changeRow(kb, roles, true, "2026-12-03T00:00:00Z").role).toBe(
+      "No effect found",
+    );
+    expect(changeRow(kb, roles, true, "2026-12-04T00:00:00Z")).toMatchObject({
+      role: "",
+      laneLabel: "Knowledge base",
+    });
   });
 
   it("falls back to the lane's name, with nothing made up", () => {

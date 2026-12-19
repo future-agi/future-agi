@@ -1214,9 +1214,9 @@ export default function WhyListPage() {
   // An older explanation missing from a capped or stale list could still
   // name one of these changes.
   const complete = snapshots.complete && !capped && !query.isError;
-  const changes = recent.events
-    ? recent.events.map((event) => changeRow(event, roles, complete))
-    : null;
+  // A change reads "No effect found" only where that group lists it.
+  const rowOf = (event) => changeRow(event, roles, complete, week.start);
+  const changes = recent.events ? recent.events.map(rowOf) : null;
   const weekChanges = recent.events
     ? unnamedChanges(recent.events, roles, week.start)
     : [];
