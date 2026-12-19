@@ -41,6 +41,7 @@ from django.db.models import (
 from django.db.models.functions import JSONObject, Round
 from django.http.request import RawPostDataException
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 from drf_yasg import openapi
 from rest_framework import serializers, status
 from rest_framework.decorators import action
@@ -839,6 +840,22 @@ def _build_eval_metric_entry(
         return (100.0 if output_bool else 0.0), "bool"
 
     return None, None
+
+
+def _span_start_instant(start, end=None) -> datetime | None:
+    """A posted span's start (else its end) as a zoned instant, for pricing it
+    at that time. A time with no offset, or one that isn't a date and time, is
+    skipped; with neither usable the span is priced at the clock. Validation of
+    the fields is left as it is."""
+    for value in (start, end):
+        if isinstance(value, str):
+            try:
+                value = parse_datetime(value)
+            except ValueError:
+                continue
+        if isinstance(value, datetime) and value.utcoffset() is not None:
+            return value
+    return None
 
 
 def _matches_resolved_project(span, project_id):
@@ -2394,6 +2411,12 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     # up in the request organization above.
                     organization_id=observation_span["project"].organization_id,
                     workspace=observation_span["project"].workspace,
+                    # Priced at the span's own start, as the collector prices
+                    # spans; no usable start leaves it at the clock.
+                    at=_span_start_instant(
+                        observation_span.get("start_time"),
+                        observation_span.get("end_time"),
+                    ),
                 )
 
                 observation_span["cost"] = cost
@@ -5227,9 +5250,9 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
 
         Returns:
             spans/voiceCalls: distinct span_attributes keys
-            traces:           trace fields + spans.<n>.<key>
-            sessions:         session fields + traces.<i>.<trace_field>
-                              + traces.<i>.spans.<j>.<key>
+            traces:           trace fields + spans.<n> + spans.<n>.<key>
+            sessions:         session fields + traces.<i> + traces.<i>.<trace_field>
+                              + traces.<i>.spans.<j> + traces.<i>.spans.<j>.<key>
 
         Indexed positions are sized to the project's observed maxes;
         ordering of ``traces.<i>`` / ``spans.<n>`` slots is decided at
@@ -5502,12 +5525,14 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
         *,
         max_spans: int | None = None,
     ) -> list:
-        """Trace-level paths: trace fields + ``spans.<n>.<key>`` for each
-        index up to the observed max spans-per-trace."""
+        """Trace-level paths: trace fields + ``spans.<n>`` and
+        ``spans.<n>.<key>`` for each index up to the observed max
+        spans-per-trace."""
         paths = list(self._TRACE_PUBLIC_FIELDS)
         if max_spans is None:
             max_spans = self._max_spans_per_trace(project_id)
         for i in range(max_spans):
+            paths.append(f"spans.{i}")
             for field in self._SPAN_PUBLIC_FIELDS:
                 paths.append(f"spans.{i}.{field}")
             for key in span_attribute_keys:
@@ -5524,7 +5549,8 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
     ) -> list:
         """Session-level paths: session fields, the whole conversation
         (``transcript``, and ``transcript_full`` with tool calls) +
-        ``traces.<i>.<trace_field>`` + ``traces.<i>.spans.<j>.<key>`` up to
+        ``traces.<i>`` + ``traces.<i>.<trace_field>`` +
+        ``traces.<i>.spans.<j>`` + ``traces.<i>.spans.<j>.<key>`` up to
         the observed max traces-per-session and spans-per-trace."""
         from tracer.utils.eval import (
             SESSION_FULL_TRANSCRIPT_FIELD,
@@ -5541,9 +5567,11 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
         if max_spans is None:
             max_spans = self._max_spans_per_trace(project_id)
         for i in range(max_traces):
+            paths.append(f"traces.{i}")
             for trace_field in self._TRACE_PUBLIC_FIELDS:
                 paths.append(f"traces.{i}.{trace_field}")
             for j in range(max_spans):
+                paths.append(f"traces.{i}.spans.{j}")
                 for field in self._SPAN_PUBLIC_FIELDS:
                     paths.append(f"traces.{i}.spans.{j}.{field}")
                 for key in span_attribute_keys:

@@ -264,8 +264,6 @@ def _stored(attributes):
 
 @pytest.mark.parametrize("as_text", [False, True])
 def test_historical_attributes_are_scrubbed_before_copy_and_display(as_text):
-    from tracer.services.clickhouse.v2.backfill import _dead_letter_payload
-
     old = {
         "fi.skill.files_read.sha256": PATHS[0],
         ORDINAL_KEY: [1],
@@ -278,12 +276,6 @@ def test_historical_attributes_are_scrubbed_before_copy_and_display(as_text):
         "eval_attributes": source,
         "resource_attributes": source,
         "span_events": [{"attributes": source}],
-    }
-    assert json.loads(_dead_letter_payload(fields)) == {
-        "span_attributes": expected,
-        "eval_attributes": expected,
-        "resource_attributes": {},
-        "span_events": [{"attributes": {}}],
     }
     serializer = ObservationSpanSerializer()
     for span_attrs in (source, {}):

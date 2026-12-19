@@ -2699,6 +2699,7 @@ class CHSpanReader:
                 query_fn=query_fn,
                 state=state,
                 surface="span_activity",
+                project_id=project_id,
             )
             if any(p.missing for p in prefixes):
                 raise TrajectoryContentUnavailable(

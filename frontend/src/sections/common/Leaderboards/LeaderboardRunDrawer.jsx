@@ -19,6 +19,7 @@ import { fmtTimeAbsolute } from "src/sections/common/format/fmt";
 import TagChips from "src/sections/common/Tags/TagChips";
 import { isSystemMetric, NoDataChip, RankBadge, ScoreBar } from "./BoardParts";
 import { columnStats, rankOnMetric } from "./boardStats";
+import LeaderboardProvenance from "./LeaderboardProvenance";
 import { experimentHref, isModifiedClick } from "./runHref";
 import useIsPhone from "./useIsPhone";
 import {
@@ -292,6 +293,10 @@ export default function LeaderboardRunDrawer({
               );
             })}
           </Stack>
+          <LeaderboardProvenance
+            variant="drawer"
+            sortColumn={rankedBy ?? null}
+          />
           <Button
             component={RouterLink}
             to={experimentHref(run, { from: `${pathname}${search}` })}

@@ -1,4 +1,5 @@
 import math
+from datetime import datetime
 from typing import Any
 
 import structlog
@@ -281,6 +282,7 @@ def calculate_total_cost(
     fallback_pricing: dict | None = None,
     *,
     custom_endpoint: bool = False,
+    at: datetime | None = None,
 ) -> dict:
     """
     Calculate total cost for a model inference using pricing from AVAILABLE_MODELS.
@@ -307,6 +309,8 @@ def calculate_total_cost(
         custom_endpoint: The caller resolved a custom endpoint, so
             fallback_pricing is that endpoint's configured rate and wins over
             a catalogue entry that only matches the endpoint's name.
+        at: The instant the usage happened, timezone-aware; catalogue prices
+            are those in force then. None means now.
 
     Returns:
         Dict with keys:
@@ -334,7 +338,7 @@ def calculate_total_cost(
         # Try to get pricing from available_models.py. Placeholder entries with
         # no finite numeric rate (e.g. "Varies by deployment", "pay-per-token",
         # "N/A") are treated as missing so they never report verified $0.
-        pricing = get_model_pricing(model_name)
+        pricing = get_model_pricing(model_name, at=at)
         if isinstance(pricing, dict) and not _has_numeric_pricing(pricing):
             pricing = None
         pricing_source = "available_models"

@@ -3801,6 +3801,7 @@ class ClickHouseFilterBuilder:
                         f"(positionCaseInsensitive({col_id}, %({prefilter_param})s) > 0 "
                         f"AND {inner})"
                     )
+                inner = self._system_metric_content_guard(col_id, inner)
         elif col_id in self.SYSTEM_METRIC_MAP:
             ch_col = (
                 self.DISPLAY_TRACE_NAME_EXPR
@@ -4430,6 +4431,14 @@ class ClickHouseFilterBuilder:
     _TRAJECTORY_RAW_ATTRIBUTE_COLUMNS = frozenset(
         {"attributes_extra", "span_attributes_raw"}
     )
+
+    def _system_metric_content_guard(
+        self, col_id: str, inner: str | None
+    ) -> str | None:
+        """The input/output system-metric comparison as emitted. This compiler
+        refuses it wherever a compacted row can match its preview
+        (``_refuse_preview_content_filter``) and keeps the dev SQL otherwise."""
+        return inner
 
     def _refuse_preview_content_filter(
         self, column: str, filter_op: str | None
