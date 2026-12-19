@@ -9,7 +9,8 @@
 # its Gmail MCP tool reference (label_thread, unlabel_thread, create_label,
 # create_draft): unlabel is destructive (it can archive a thread or drop a
 # label), label is not. Sending mail reaches people outside the mailbox, so
-# send_message and send_draft are openWorld.
+# send_message, send_draft and create_filter (a filter can forward mail) are
+# openWorld.
 #
 # Replying in a thread takes two calls, because a generated tool makes one
 # request: get_message with format=metadata and metadataHeaders Message-ID,
@@ -281,3 +282,59 @@ tools:
     scopes: [https://www.googleapis.com/auth/gmail.modify]
     response:
       fields: [id, messages.id, messages.labelIds]
+
+  - name: list_filters
+    title: List mailbox filters
+    description: >-
+      List the Gmail filters configured for the connected mailbox.
+    operation: { id: gmail.users.settings.filters.list }
+    params:
+      fixed: { userId: me }
+    annotations: { openWorldHint: false }
+    posture: auto
+    scopes: [https://www.googleapis.com/auth/gmail.settings.basic]
+    response:
+      fields: [filter]
+
+  - name: create_filter
+    title: Create a mailbox filter
+    description: >-
+      Create a Gmail filter with matching criteria (from, to, subject, query) and actions (addLabelIds,
+      removeLabelIds, forward).
+    operation: { id: gmail.users.settings.filters.create }
+    params:
+      fixed: { userId: me }
+    body:
+      fields:
+        [
+          criteria.from,
+          criteria.to,
+          criteria.subject,
+          criteria.query,
+          criteria.hasAttachment,
+          action.addLabelIds,
+          action.removeLabelIds,
+          action.forward,
+        ]
+      required: [criteria, action]
+      description: The filter to create.
+    annotations:
+      { destructiveHint: false, idempotentHint: false, openWorldHint: true }
+    posture: ask
+    scopes: [https://www.googleapis.com/auth/gmail.settings.basic]
+    response:
+      fields: [id, criteria, action]
+
+  - name: delete_filter
+    title: Delete a mailbox filter
+    description: >-
+      Delete a Gmail filter by its filter id from list_filters.
+    operation: { id: gmail.users.settings.filters.delete }
+    params:
+      fixed: { userId: me }
+      describe:
+        id: "Filter id from list_filters."
+    annotations:
+      { destructiveHint: true, idempotentHint: true, openWorldHint: false }
+    posture: deny
+    scopes: [https://www.googleapis.com/auth/gmail.settings.basic]

@@ -133,11 +133,14 @@ export function runTracesView(page, { status } = {}) {
     first_error: null,
   }));
   const results = status ? all.filter((t) => t.status === status) : all;
+  const notJoined = Array.isArray(page.not_joined) ? page.not_joined : [];
   return {
     summary: summarize(all),
     count: results.length,
     results,
     failed_evals: [],
+    items_with_trace: page.items_with_trace ?? all.length,
+    not_joined: notJoined,
     offset: page.offset ?? 0,
     has_more: Boolean(page.has_more),
   };

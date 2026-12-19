@@ -56,6 +56,13 @@ class AgentFixIssueLook:
 
 
 @dataclass(frozen=True)
+class AgentFixIssueCloseInput:
+    job_id: str
+    code: str = ""
+    message: str = ""
+
+
+@dataclass(frozen=True)
 class AgentFixVerifyInput:
     fix_run_id: str
     # True for stale re-check runs so the workflow runs the git-apply preparation activity

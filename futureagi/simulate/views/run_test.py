@@ -18,6 +18,8 @@ from typing import Any, Literal
 from urllib.parse import urlencode
 
 import structlog
+from django.conf import settings as django_settings
+from django.core.cache import cache
 from django.db import DatabaseError, OperationalError, connection, models, transaction
 from django.db.models import (
     Avg,
@@ -29,9 +31,10 @@ from django.db.models import (
     Q,
     Subquery,
     Sum,
+    TextField,
     Window,
 )
-from django.db.models.functions import Coalesce, RowNumber
+from django.db.models.functions import Cast, Coalesce, RowNumber
 from django.http import Http404, HttpResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -188,8 +191,10 @@ from simulate.services.call_rerun import (
     clear_call_for_rerun,
     closed_attempt_metadata,
     has_active_eval_only_claim,
+    has_active_eval_only_rerun,
     has_newer_eval_stamp,
     hide_earlier_call_logs,
+    new_eval_only_rerun_id,
     restore_eval_only_rerun_state,
     stage_eval_only_calls_locked,
 )
@@ -260,6 +265,7 @@ from simulate.utils.agent_optimiser import (
     dispatch_optimiser_run,
     get_latest_optimiser_result,
     get_or_create_optimiser_for_test_execution,
+    populate_optimiser_run_input,
 )
 from simulate.utils.baseline import resolve_baseline_id
 from simulate.utils.eval_summary import (
@@ -6195,6 +6201,35 @@ class UpdateEvalConfigView(APIView):
             )
 
 
+_COVERED_SCENARIO_COUNT_CACHE_TTL_SECONDS = 300
+_COVERED_SCENARIO_COUNT_CACHE_PREFIX = "simulate:covered_scenario_count:v1"
+
+
+def _covered_scenario_count_cache_key(
+    run_test_id: Any,
+    *,
+    execution_count: int,
+    max_id: Any,
+    max_created_at: Any,
+    max_updated_at: Any,
+    total_scenarios_sum: int = 0,
+) -> str:
+    created_ts = (
+        max_created_at.isoformat()
+        if hasattr(max_created_at, "isoformat")
+        else str(max_created_at or "")
+    )
+    updated_ts = (
+        max_updated_at.isoformat()
+        if hasattr(max_updated_at, "isoformat")
+        else str(max_updated_at or "")
+    )
+    return (
+        f"{_COVERED_SCENARIO_COUNT_CACHE_PREFIX}:"
+        f"{run_test_id}:{execution_count}:{max_id or ''}:{created_ts}:{updated_ts}:{total_scenarios_sum}"
+    )
+
+
 def _covered_scenario_count(run_test) -> int:
     """How many distinct scenarios the run test's executions have covered, over every execution.
 
@@ -6203,15 +6238,54 @@ def _covered_scenario_count(run_test) -> int:
     so they would count as a single scenario. Runs without keys are native
     runs, where each entry in ``scenario_ids`` is a scenario of its own.
     """
-    covered: set[str] = set()
-    rows = (
-        user_executions()
-        .filter(run_test=run_test)
-        .values_list("scenario_ids", "execution_metadata__selected_scenario_keys")
+    qs = user_executions().filter(run_test=run_test)
+    watermark = qs.aggregate(
+        execution_count=Count("id"),
+        max_id=Max(Cast("id", TextField())),
+        max_created_at=Max("created_at"),
+        max_updated_at=Max("updated_at"),
+        total_scenarios_sum=Coalesce(Sum("total_scenarios"), 0),
     )
+    execution_count = int(watermark.get("execution_count") or 0)
+    if execution_count == 0:
+        return 0
+
+    run_test_id = getattr(run_test, "id", run_test)
+    cache_key = _covered_scenario_count_cache_key(
+        run_test_id,
+        execution_count=execution_count,
+        max_id=watermark.get("max_id"),
+        max_created_at=watermark.get("max_created_at"),
+        max_updated_at=watermark.get("max_updated_at"),
+        total_scenarios_sum=int(watermark.get("total_scenarios_sum") or 0),
+    )
+    try:
+        cached = cache.get(cache_key)
+    except Exception:  # noqa: BLE001 - cache lookup must fail open to DB computation
+        structlog.get_logger(__name__).warning(
+            "covered_scenario_count_cache_get_failed",
+            run_test_id=str(run_test_id),
+            exc_info=True,
+        )
+        cached = None
+    if isinstance(cached, int) and not isinstance(cached, bool):
+        return cached
+
+    covered: set[str] = set()
+    rows = qs.values_list("scenario_ids", "execution_metadata__selected_scenario_keys")
     for scenario_ids, keys in rows:
         covered.update(str(item) for item in (keys or scenario_ids or []))
-    return len(covered)
+    count = len(covered)
+
+    try:
+        cache.set(cache_key, count, timeout=_COVERED_SCENARIO_COUNT_CACHE_TTL_SECONDS)
+    except Exception:  # noqa: BLE001 - cache write failure must not break runs polling
+        structlog.get_logger(__name__).warning(
+            "covered_scenario_count_cache_set_failed",
+            run_test_id=str(run_test_id),
+            exc_info=True,
+        )
+    return count
 
 
 def _version_labels(labels: dict[str, Any], execution_id: Any) -> dict[str, Any]:
@@ -7499,9 +7573,11 @@ class TestExecutionOptimiserAnalysisRefreshView(APIView):
 
                 optimiser = get_or_create_optimiser_for_test_execution(test_execution)
 
-                run = create_optimiser_run_for_test_execution(test_execution, optimiser)
+                run = create_optimiser_run_for_test_execution(
+                    test_execution, optimiser, prepare_input=False
+                )
 
-            if run:
+            if run and populate_optimiser_run_input(run, test_execution.id):
                 dispatch_optimiser_run(run, test_execution.id)
                 logger.info(
                     f"Created optimiser analysis run {run.id} for test execution {test_execution_id}"
@@ -7586,11 +7662,22 @@ def _create_rerun_call_execution(call_execution):
     """Create new CreateCallExecution for rerun"""
 
     # Get the original call data from metadata
+    from simulate.services.call_metadata_prompts import resolve_call_metadata_prompt
+
     call_metadata = call_execution.call_metadata or {}
-    phone_number = call_execution.phone_number
-    system_prompt = call_metadata.get("dynamic_prompt") or call_metadata.get(
-        "base_prompt", ""
+    exec_meta = (
+        getattr(call_execution.test_execution, "execution_metadata", None)
+        if call_execution.test_execution_id
+        else None
     )
+    phone_number = call_execution.phone_number
+    resolved_base_prompt = resolve_call_metadata_prompt(
+        call_metadata, "base_prompt", execution_metadata=exec_meta
+    )
+    resolved_dynamic_prompt = resolve_call_metadata_prompt(
+        call_metadata, "dynamic_prompt", execution_metadata=exec_meta
+    )
+    system_prompt = resolved_dynamic_prompt or resolved_base_prompt or ""
     voice_settings = call_metadata.get("voice_settings", {})
 
     metadata = {
@@ -7603,8 +7690,8 @@ def _create_rerun_call_execution(call_execution):
         "row_id": str(call_execution.row_id) if call_execution.row_id else None,
         "row_data": call_metadata.get("row_data", {}),
         "dataset_id": call_metadata.get("dataset_id"),
-        "base_prompt": call_metadata.get("base_prompt"),
-        "dynamic_prompt": call_metadata.get("dynamic_prompt"),
+        "base_prompt": resolved_base_prompt,
+        "dynamic_prompt": resolved_dynamic_prompt,
         "call_direction": call_metadata.get("call_direction", "inbound"),
         "user_assistant_id": call_metadata.get("user_assistant_id"),
         "user_phone_number": call_metadata.get("user_phone_number"),
@@ -7842,6 +7929,7 @@ class _PreparedEvalOnlyExecution:
     failed_reruns: list[dict[str, str]]
     snapshot_ids_by_call: dict[str, Any]
     stamped_at: Any = None
+    rerun_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -7924,12 +8012,22 @@ def _prepare_eval_only_rerun_for_execution(
                 if not calls:
                     return None
 
+                stamp_enabled = bool(
+                    getattr(
+                        django_settings,
+                        "EVAL_ONLY_RERUN_OWNER_STAMP_ENABLED",
+                        False,
+                    )
+                )
+                rerun_id = new_eval_only_rerun_id(stamped_at) if stamp_enabled else None
+
                 successful_ids, failed_reruns, snapshot_ids_by_call = (
                     stage_eval_only_calls_locked(
                         calls,
                         rerun_eval_ids=rerun_eval_ids,
                         replacement=replacement,
                         now=stamped_at,
+                        rerun_id=rerun_id,
                     )
                 )
                 pre_rerun_status = locked_execution.status
@@ -7947,10 +8045,13 @@ def _prepare_eval_only_rerun_for_execution(
                 claim_token = str(uuid.uuid4())
                 exec_meta.pop("active_rerun_workflow_id", None)
                 exec_meta.pop("rerun_dispatch_failed", None)
-                exec_meta[EVAL_ONLY_CLAIM_KEY] = {
+                claim_payload: dict[str, Any] = {
                     "token": claim_token,
                     "claimed_at": stamped_at.isoformat(),
                 }
+                if rerun_id is not None:
+                    claim_payload["rerun_id"] = rerun_id
+                exec_meta[EVAL_ONLY_CLAIM_KEY] = claim_payload
                 locked_execution.execution_metadata = exec_meta
                 update_fields = ["execution_metadata"]
                 if pre_rerun_status != TestExecution.ExecutionStatus.RUNNING:
@@ -7967,6 +8068,7 @@ def _prepare_eval_only_rerun_for_execution(
                     failed_reruns=failed_reruns,
                     snapshot_ids_by_call=snapshot_ids_by_call,
                     stamped_at=stamped_at,
+                    rerun_id=rerun_id,
                 )
         except OperationalError as exc:
             if not _is_deadlock(exc):
@@ -7992,17 +8094,51 @@ def _assert_no_eval_only_rerun_in_progress(test_execution_id: Any) -> None:
             if isinstance(locked_execution.execution_metadata, dict)
             else {}
         )
-        active_wf = exec_meta.get("active_rerun_workflow_id")
         if (
             locked_execution.status == TestExecution.ExecutionStatus.EVALUATING
-            or has_active_eval_only_claim(exec_meta, now=timezone.now())
-            or (
-                locked_execution.status == TestExecution.ExecutionStatus.RUNNING
-                and isinstance(active_wf, str)
-                and active_wf.startswith("rerun-coord-eval-")
-            )
+            or has_active_eval_only_rerun(exec_meta, now=timezone.now())
         ):
             raise _EvalOnlyRerunAlreadyRunning()
+
+
+def _record_call_and_eval_dispatch_locked(
+    test_execution_id: Any,
+    *,
+    dispatch_error_message: str | None,
+    workflow_id: str | None,
+    merged: bool,
+) -> None:
+    with transaction.atomic():
+        locked_execution = (
+            TestExecution.objects.select_for_update()
+            .filter(id=test_execution_id)
+            .first()
+        )
+        if locked_execution is None:
+            return
+        now = timezone.now()
+        fresh_meta = (
+            dict(locked_execution.execution_metadata)
+            if isinstance(locked_execution.execution_metadata, dict)
+            else {}
+        )
+        eval_only_active = has_active_eval_only_rerun(fresh_meta, now=now)
+        update_fields = ["execution_metadata", "updated_at"]
+        if dispatch_error_message:
+            fresh_meta["rerun_dispatch_failed"] = dispatch_error_message
+            if not eval_only_active:
+                locked_execution.status = TestExecution.ExecutionStatus.FAILED
+                locked_execution.picked_up_by_executor = False
+                update_fields.extend(["status", "picked_up_by_executor"])
+        else:
+            fresh_meta.pop("rerun_dispatch_failed", None)
+            locked_execution.status = TestExecution.ExecutionStatus.RUNNING
+            locked_execution.picked_up_by_executor = True
+            update_fields.extend(["status", "picked_up_by_executor"])
+            if not merged and workflow_id and not eval_only_active:
+                fresh_meta["active_rerun_workflow_id"] = workflow_id
+        locked_execution.execution_metadata = fresh_meta
+        locked_execution.save(update_fields=update_fields)
 
 
 def _has_open_grading_calls(test_execution_id: Any, *, stamped_at: Any) -> bool:
@@ -8065,6 +8201,7 @@ def _complete_eval_only_rerun_dispatch(
     call_execution_ids: list[str],
     snapshot_ids: Mapping[str, Any],
     stamped_at: Any = None,
+    rerun_id: str | None = None,
 ) -> Literal["recorded", "cancelled", "superseded"]:
     workflow_id = rerun_result.get("workflow_id")
     outcome: Literal["recorded", "cancelled", "superseded"]
@@ -8152,7 +8289,7 @@ def _complete_eval_only_rerun_dispatch(
                 stopped = terminate_eval_only_rerun_workflow(
                     workflow_id,
                     call_execution_ids=call_execution_ids,
-                    rerun_id=rerun_result.get("rerun_id"),
+                    rerun_id=rerun_result.get("rerun_id") or rerun_id,
                     reason=restore_reason,
                 )
                 if not stopped:
@@ -8176,6 +8313,7 @@ def _complete_eval_only_rerun_dispatch(
             restore_reason,
             snapshot_ids=snapshot_ids,
             stamped_at=stamped_at,
+            rerun_id=rerun_id,
         )
 
         if outcome == "superseded":
@@ -8211,12 +8349,14 @@ def _rollback_eval_only_rerun_dispatch(
     *,
     snapshot_ids: Mapping[str, Any],
     stamped_at: Any = None,
+    rerun_id: str | None = None,
 ) -> None:
     restore_eval_only_rerun_state(
         call_execution_ids,
         dispatch_error_message,
         snapshot_ids=snapshot_ids,
         stamped_at=stamped_at,
+        rerun_id=rerun_id,
     )
     with transaction.atomic():
         locked_execution = (
@@ -8280,6 +8420,7 @@ def _dispatch_eval_only_rerun_for_execution(
                 workspace_id=workspace_id_str,
                 eval_only=True,
                 active_workflow_id=None,
+                rerun_id=prepared.rerun_id,
             )
         except Exception as dispatch_error:
             dispatch_error_message = str(dispatch_error)
@@ -8298,6 +8439,7 @@ def _dispatch_eval_only_rerun_for_execution(
                 dispatch_error_message,
                 snapshot_ids=prepared.snapshot_ids_by_call,
                 stamped_at=prepared.stamped_at,
+                rerun_id=prepared.rerun_id,
             )
         else:
             outcome = _complete_eval_only_rerun_dispatch(
@@ -8308,6 +8450,7 @@ def _dispatch_eval_only_rerun_for_execution(
                 call_execution_ids=successful_reruns,
                 snapshot_ids=prepared.snapshot_ids_by_call,
                 stamped_at=prepared.stamped_at,
+                rerun_id=prepared.rerun_id,
             )
             if outcome == "recorded":
                 logger.info(
@@ -8833,10 +8976,6 @@ class CallExecutionRerunView(APIView):
                             error=dispatch_error_message,
                         )
 
-                    # Store workflow info in execution_metadata
-                    if not test_execution.execution_metadata:
-                        test_execution.execution_metadata = {}
-
                     if dispatch_error_message:
                         now = timezone.now()
                         CreateCallExecution.objects.filter(
@@ -8852,26 +8991,15 @@ class CallExecutionRerunView(APIView):
                             ),
                             updated_at=now,
                         )
-                        test_execution.status = TestExecution.ExecutionStatus.FAILED
-                        test_execution.picked_up_by_executor = False
-                        test_execution.execution_metadata["rerun_dispatch_failed"] = (
-                            dispatch_error_message
-                        )
-                    else:
-                        # Update status to RUNNING since Temporal is executing
-                        test_execution.status = TestExecution.ExecutionStatus.RUNNING
-                        test_execution.picked_up_by_executor = True
-                        test_execution.execution_metadata.pop(
-                            "rerun_dispatch_failed", None
-                        )
 
-                    # Store active workflow ID for merge strategy (only if new workflow started)
-                    if not dispatch_error_message and not rerun_result.get("merged"):
-                        test_execution.execution_metadata[
-                            "active_rerun_workflow_id"
-                        ] = rerun_result.get("workflow_id")
-
-                    test_execution.save()
+                    raw_wf_id = rerun_result.get("workflow_id")
+                    wf_id = raw_wf_id if isinstance(raw_wf_id, str) else None
+                    _record_call_and_eval_dispatch_locked(
+                        test_execution.id,
+                        dispatch_error_message=dispatch_error_message,
+                        workflow_id=wf_id,
+                        merged=bool(rerun_result.get("merged")),
+                    )
 
                     merged_info = " (merged)" if rerun_result.get("merged") else ""
                     logger.info(
@@ -9450,29 +9578,15 @@ class TestExecutionRerunView(APIView):
                             ),
                             updated_at=now,
                         )
-                        test_execution.status = TestExecution.ExecutionStatus.FAILED
-                        test_execution.picked_up_by_executor = False
-                    else:
-                        # Update status only after workflow dispatch starts.
-                        test_execution.status = TestExecution.ExecutionStatus.RUNNING
-                        test_execution.picked_up_by_executor = True
 
-                    if not test_execution.execution_metadata:
-                        test_execution.execution_metadata = {}
-                    if not dispatch_error_message:
-                        test_execution.execution_metadata.pop(
-                            "rerun_dispatch_failed", None
-                        )
-                    if not dispatch_error_message and not rerun_result.get("merged"):
-                        test_execution.execution_metadata[
-                            "active_rerun_workflow_id"
-                        ] = rerun_result.get("workflow_id")
-                    if dispatch_error_message:
-                        test_execution.execution_metadata["rerun_dispatch_failed"] = (
-                            dispatch_error_message
-                        )
-
-                    test_execution.save()
+                    raw_wf_id = rerun_result.get("workflow_id")
+                    wf_id = raw_wf_id if isinstance(raw_wf_id, str) else None
+                    _record_call_and_eval_dispatch_locked(
+                        test_execution.id,
+                        dispatch_error_message=dispatch_error_message,
+                        workflow_id=wf_id,
+                        merged=bool(rerun_result.get("merged")),
+                    )
 
                     merged_info = " (merged)" if rerun_result.get("merged") else ""
                     logger.info(

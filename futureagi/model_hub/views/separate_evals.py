@@ -8221,6 +8221,13 @@ class VersionCompareView(APIView):
         from model_hub.types import VersionCompareResponse, VersionDiff
 
         try:
+            try:
+                template = _get_accessible_eval_template_for_request(
+                    template_id, request
+                )
+            except EvalTemplate.DoesNotExist:
+                return self._gm.not_found("Eval template not found.")
+
             version_a = request.query_params.get("a")
             version_b = request.query_params.get("b")
 
@@ -8231,10 +8238,10 @@ class VersionCompareView(APIView):
 
             try:
                 va = EvalTemplateVersion.objects.get(
-                    eval_template_id=template_id, version_number=int(version_a)
+                    eval_template=template, version_number=int(version_a)
                 )
                 vb = EvalTemplateVersion.objects.get(
-                    eval_template_id=template_id, version_number=int(version_b)
+                    eval_template=template, version_number=int(version_b)
                 )
             except EvalTemplateVersion.DoesNotExist:
                 return self._gm.not_found("One or both versions not found.")
@@ -8266,7 +8273,7 @@ class VersionCompareView(APIView):
             )
 
             response = VersionCompareResponse(
-                template_id=str(template_id),
+                template_id=str(template.id),
                 version_a=va.version_number,
                 version_b=vb.version_number,
                 diffs=[d.model_dump() for d in diffs],

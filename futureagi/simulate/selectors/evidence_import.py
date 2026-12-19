@@ -35,7 +35,7 @@ from simulate.pydantic_schemas.evidence_import import (
     StoredTurn,
 )
 from simulate.selectors.dataset_evidence import dataset_evidence, text_evidence
-from simulate.utils.transcript_parse import ParsedTranscript
+from simulate.utils.transcript_parse import ParsedTranscript, ParsedTurn
 from tracer.models.project import Project
 from tracer.models.trace_error_analysis import TraceErrorGroup
 from tracer.selectors.observe_evidence import (
@@ -48,6 +48,7 @@ from tracer.selectors.observe_evidence import (
     traces_in_sessions,
 )
 from tracer.utils.pii_scrubber import (
+    STRADDLE_CHARS,
     PiiFinding,
     cut_clear,
     find_pii,
@@ -79,6 +80,9 @@ DRAFT_BATCH = 20
 # on each read: about 45 microseconds a character on the shared dev box
 # (8 vCPU, batched), so this keeps a read near 2.6 s.
 MAX_IMPORT_CHARS = 60_000
+# Safety margin kept past each transcript's share of MAX_IMPORT_CHARS before PII
+# analysis so values near the cut boundary stay intact while bounding scanner input.
+PRE_REDACT_MARGIN = STRADDLE_CHARS * 2
 # Findings one bundle lists; the rest are counted.
 MAX_FINDINGS = 1000
 # The longest line of the evidence document a builder reads.
@@ -820,28 +824,35 @@ def current_evidence(
 def stored_transcripts(
     named: list[tuple[str, ParsedTranscript]],
 ) -> tuple[list[StoredTranscript], StoredRedaction]:
-    """Named transcripts as an import stores them: every value redaction finds, in
-    the text and in the name, replaced with its token, then each cut to its equal
-    share of the import's budget. Redacted whole first, so a cut can never leave
-    part of a value (a card number split at one of its spaces) where redaction no
-    longer recognises it. Nothing unredacted is returned."""
+    """Named transcripts as an import stores them: each transcript is pre-trimmed
+    at whitespace boundaries to its share of the import's budget plus a safety
+    margin before PII analysis, every value redaction finds in the text and name
+    is replaced with its token, and each transcript is then finalized to its exact
+    equal share. Nothing unredacted is returned."""
     share = MAX_IMPORT_CHARS // max(1, len(named))
-    texts = [name for name, _ in named] + [
-        turn.text for _, parsed in named for turn in parsed.turns
+    budgeted = [(name, *_pre_cut_transcript(parsed, share)) for name, parsed in named]
+    texts = [name for name, *_ in budgeted] + [
+        turn.text for _, parsed, _, _ in budgeted for turn in parsed.turns
     ]
     found, method, reason = _analysed(texts)
     redacted = iter(
         [redact(text, hits) for text, hits in zip(texts, found, strict=True)]
     )
-    names = [next(redacted) for _ in named]
+    names = [next(redacted) for _ in budgeted]
     clean = [
-        replace(
-            parsed,
-            turns=tuple(replace(turn, text=next(redacted)) for turn in parsed.turns),
+        (
+            replace(
+                parsed,
+                turns=tuple(
+                    replace(turn, text=next(redacted)) for turn in parsed.turns
+                ),
+            ),
+            pre_truncated,
+            pre_omitted,
         )
-        for _, parsed in named
+        for _, parsed, pre_truncated, pre_omitted in budgeted
     ]
-    cut = [_cut_transcript(parsed, share) for parsed in clean]
+    cut = [_cut_transcript(parsed, share) for parsed, _, _ in clean]
     stored = [
         StoredTranscript(
             name=name,
@@ -849,14 +860,77 @@ def stored_transcripts(
                 StoredTurn(role=turn.role, text=turn.text, truncated=turn.truncated)
                 for turn in source.turns
             ],
-            turns_truncated=source.turns_truncated,
-            turns_omitted=source.turns_omitted,
+            turns_truncated=source.turns_truncated or pre_truncated,
+            turns_omitted=source.turns_omitted + pre_omitted,
             left_out=parsed.left_out,
         )
-        for name, source, parsed in zip(names, cut, clean, strict=True)
+        for name, source, (parsed, pre_truncated, pre_omitted) in zip(
+            names, cut, clean, strict=True
+        )
     ]
     total = sum(len(hits) for hits in found)
     return stored, StoredRedaction(method=method, reason=reason, total=total)
+
+
+def _trim_to_whitespace(text: str, limit: int) -> str:
+    """Cut ``text`` to at most ``limit`` characters at a whitespace boundary so
+    no token at the cut point is split before PII redaction."""
+    if len(text) <= limit:
+        return text
+    if limit <= 0:
+        return ""
+    prefix = text[:limit]
+    if text[limit].isspace():
+        return prefix.rstrip()
+    trimmed = _to_whitespace(prefix)
+    return trimmed or prefix
+
+
+def _pre_cut_transcript(
+    parsed: ParsedTranscript, share: int
+) -> tuple[ParsedTranscript, bool, int]:
+    """Trim ``parsed`` to ``share + PRE_REDACT_MARGIN`` characters at whitespace
+    boundaries (preserving head and tail turns like ``_cut_turns``) before PII
+    analysis. Small transcripts within the budget are returned unchanged."""
+    budget = share + PRE_REDACT_MARGIN
+    turns = parsed.turns
+    if sum(len(turn.text) for turn in turns) <= budget:
+        return parsed, False, 0
+    if len(turns) == 1:
+        trimmed = _trim_to_whitespace(turns[0].text, budget)
+        return replace(parsed, turns=(replace(turns[0], text=trimmed),)), True, 0
+    tail_room = budget // 2
+    tail: list[ParsedTurn] = []
+    end = len(turns)
+    while end > 0 and tail_room > 0:
+        turn = turns[end - 1]
+        if len(turn.text) > tail_room:
+            if not tail:
+                tail.append(
+                    replace(turn, text=_trim_to_whitespace(turn.text, tail_room))
+                )
+                tail_room, end = 0, end - 1
+            break
+        tail.append(turn)
+        tail_room -= len(turn.text)
+        end -= 1
+    head_room = budget - budget // 2 + tail_room
+    head: list[ParsedTurn] = []
+    start = 0
+    while start < end and head_room > 0:
+        turn = turns[start]
+        if len(turn.text) > head_room:
+            trimmed = _trim_to_whitespace(turn.text, head_room)
+            if trimmed:
+                head.append(replace(turn, text=trimmed))
+            head_room = 0
+            start += 1
+            break
+        head.append(turn)
+        head_room -= len(turn.text)
+        start += 1
+    omitted = max(0, end - start)
+    return replace(parsed, turns=tuple(head + tail[::-1])), True, omitted
 
 
 def _cut_transcript(parsed: ParsedTranscript, chars: int) -> SourceEvidence:
@@ -1062,6 +1136,39 @@ def import_bundle(
             else:
                 deferred_ids.add(case.source_id)
     transcript = is_transcript(evidence_import)
+    case_bundles = tuple(
+        _case(
+            case,
+            current.get(case.source_id),
+            evidence_import.source_kind,
+            _stored(case) if transcript else None,
+            name=_row_name(evidence_import, case)
+            if is_dataset(evidence_import)
+            else "",
+            also_from=also.get(case.id, 0),
+            duplicate_of=(
+                repeated.get(case.duplicate_of_id) if case.duplicate_of_id else None
+            ),
+            deferred=case.parts is not None and case.source_id in deferred_ids,
+        )
+        for case in cases
+    )
+    if transcript:
+        redaction = _stored_redaction(evidence_import)
+    else:
+        by_slot, method, reason = _analysed_sources(cases, current)
+        redaction = _redaction_from_analysis(cases, current, by_slot, method, reason)
+        if readable is not None:
+            case_bundles = tuple(
+                _redact_case_bundle(bundle, bundle.source_id, by_slot)
+                for bundle in case_bundles
+            )
+            redaction = Redaction(
+                method=redaction.method,
+                reason=redaction.reason,
+                findings=(),
+                total=redaction.total,
+            )
     return ImportBundle(
         id=evidence_import.id,
         environment_id=evidence_import.environment_id,
@@ -1073,28 +1180,8 @@ def import_bundle(
         drafting=evidence_import.drafting_job_id is not None,
         simulated=is_simulated(evidence_import),
         production=is_production(evidence_import),
-        cases=tuple(
-            _case(
-                case,
-                current.get(case.source_id),
-                evidence_import.source_kind,
-                _stored(case) if transcript else None,
-                name=_row_name(evidence_import, case)
-                if is_dataset(evidence_import)
-                else "",
-                also_from=also.get(case.id, 0),
-                duplicate_of=(
-                    repeated.get(case.duplicate_of_id) if case.duplicate_of_id else None
-                ),
-                deferred=case.parts is not None and case.source_id in deferred_ids,
-            )
-            for case in cases
-        ),
-        redaction=(
-            _stored_redaction(evidence_import)
-            if transcript
-            else _redaction(cases, current)
-        ),
+        cases=case_bundles,
+        redaction=redaction,
     )
 
 
@@ -2018,11 +2105,14 @@ def _analysed_sources(
     return by_slot, method, reason
 
 
-def _redaction(
-    cases: list[EvidenceImportCase], evidence: dict[str, SourceEvidence | None]
+def _redaction_from_analysis(
+    cases: list[EvidenceImportCase],
+    evidence: dict[str, SourceEvidence | None],
+    by_slot: Mapping[tuple[str, str, int, str], tuple[str, list[PiiFinding]]],
+    method: RedactionMethod,
+    reason: str,
 ) -> Redaction:
-    """What redaction would replace in every text the bundle carries."""
-    by_slot, method, reason = _analysed_sources(cases, evidence)
+    """Build a ``Redaction`` summary from pre-computed ``_analysed_sources`` results."""
     findings = [
         RedactionFinding(
             case_id=case.id,
@@ -2043,6 +2133,102 @@ def _redaction(
         reason=reason,
         findings=tuple(findings[:MAX_FINDINGS]),
         total=len(findings),
+    )
+
+
+def _redaction(
+    cases: list[EvidenceImportCase], evidence: dict[str, SourceEvidence | None]
+) -> Redaction:
+    """What redaction would replace in every text the bundle carries."""
+    by_slot, method, reason = _analysed_sources(cases, evidence)
+    return _redaction_from_analysis(cases, evidence, by_slot, method, reason)
+
+
+def _redact_slot(
+    by_slot: Mapping[tuple[str, str, int, str], tuple[str, list[PiiFinding]]],
+    source_id: str,
+    part: str,
+    index: int,
+    field: str,
+    fallback: str,
+) -> str:
+    entry = by_slot.get((source_id, part, index, field))
+    if entry is None:
+        return fallback
+    text, hits = entry
+    return redact(text, hits) if hits else text
+
+
+def _redact_label_value(
+    value: Any,
+    by_slot: Mapping[tuple[str, str, int, str], tuple[str, list[PiiFinding]]],
+    source_id: str,
+    index: int,
+) -> Any:
+    entry = by_slot.get((source_id, "labels", index, "value"))
+    if entry is None:
+        return value
+    text, hits = entry
+    if not hits:
+        return value
+    redacted = redact(text, hits)
+    if isinstance(value, str):
+        return redacted
+    try:
+        return json.loads(redacted)
+    except ValueError:
+        return redacted
+
+
+def _redact_case_bundle(
+    bundle: CaseBundle,
+    source_id: str,
+    by_slot: Mapping[tuple[str, str, int, str], tuple[str, list[PiiFinding]]],
+) -> CaseBundle:
+    """Return ``bundle`` with turns, tool calls, labels, and expected outcome redacted."""
+    turns = tuple(
+        replace(
+            turn,
+            text=_redact_slot(by_slot, source_id, "transcript", i, "text", turn.text),
+        )
+        for i, turn in enumerate(bundle.transcript.turns)
+    )
+    calls = tuple(
+        replace(
+            call,
+            name=_redact_slot(by_slot, source_id, "tool_calls", i, "name", call.name),
+            input=_redact_slot(
+                by_slot, source_id, "tool_calls", i, "input", call.input
+            ),
+            output=_redact_slot(
+                by_slot, source_id, "tool_calls", i, "output", call.output
+            ),
+            error=_redact_slot(
+                by_slot, source_id, "tool_calls", i, "error", call.error
+            ),
+        )
+        for i, call in enumerate(bundle.tool_calls.calls)
+    )
+    labels = tuple(
+        replace(
+            label,
+            name=_redact_slot(by_slot, source_id, "labels", i, "name", label.name),
+            value=_redact_label_value(label.value, by_slot, source_id, i),
+            notes=_redact_slot(by_slot, source_id, "labels", i, "notes", label.notes),
+        )
+        for i, label in enumerate(bundle.labels.labels)
+    )
+    expected_text = bundle.expected_outcome.text
+    if expected_text:
+        expected_text = _redact_slot(
+            by_slot, source_id, "expected_outcome", 0, "text", expected_text
+        )
+    return replace(
+        bundle,
+        transcript=replace(bundle.transcript, turns=turns),
+        tool_calls=replace(bundle.tool_calls, calls=calls),
+        labels=replace(bundle.labels, labels=labels),
+        expected_outcome=replace(bundle.expected_outcome, text=expected_text),
     )
 
 

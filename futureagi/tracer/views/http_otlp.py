@@ -4,7 +4,6 @@ import structlog
 from drf_yasg import openapi
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework import serializers
-from rest_framework.parsers import JSONParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -15,7 +14,7 @@ from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.payload_storage import PAYLOAD_DEFAULT_TTL, payload_storage
 from tracer.utils.otlp_file_evidence import sanitize_otlp_json
-from tracer.utils.parsers import ProtobufParser
+from tracer.utils.parsers import IngestSafeJSONParser, ProtobufParser
 from tracer.utils.trace_ingestion import bulk_create_observation_span_task
 
 logger = structlog.get_logger(__name__)
@@ -45,7 +44,7 @@ class OTLPTraceHTTPView(APIView):
     and Langfuse SDK Basic auth (Authorization: Basic base64(pk:sk)).
     """
 
-    parser_classes = [ProtobufParser, JSONParser]
+    parser_classes = [ProtobufParser, IngestSafeJSONParser]
     authentication_classes = [LangfuseBasicAuthentication, APIKeyAuthentication]
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()

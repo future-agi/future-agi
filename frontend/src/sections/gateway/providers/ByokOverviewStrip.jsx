@@ -3,7 +3,7 @@ import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import ButtonBase from "@mui/material/ButtonBase";
 import Typography from "@mui/material/Typography";
-import { alpha, useTheme } from "@mui/material/styles";
+import { useTheme } from "@mui/material/styles";
 
 import { LogoMark } from "../components/frame";
 import { GatewayIcon } from "../shell/gateway-icons";
@@ -13,11 +13,7 @@ import {
   providerBrandSrc,
 } from "./providerBrands";
 
-function KpiCard({ label, value, detail, icon, accent, children }) {
-  const theme = useTheme();
-  const isDark = theme.palette.mode === "dark";
-  const tone = accent || theme.palette.primary.main;
-
+function KpiCard({ label, value, detail, icon, children }) {
   return (
     <Box
       sx={{
@@ -43,8 +39,8 @@ function KpiCard({ label, value, detail, icon, accent, children }) {
             display: "flex",
             alignItems: "center",
             justifyContent: "center",
-            bgcolor: alpha(tone, isDark ? 0.18 : 0.1),
-            color: tone,
+            bgcolor: "background.neutral",
+            color: "text.secondary",
             flexShrink: 0,
           }}
         >
@@ -91,7 +87,6 @@ KpiCard.propTypes = {
   value: PropTypes.node,
   detail: PropTypes.string,
   icon: PropTypes.string.isRequired,
-  accent: PropTypes.string,
   children: PropTypes.node,
 };
 
@@ -106,7 +101,6 @@ export default function ByokOverviewStrip({
   onQuickConnect,
 }) {
   const theme = useTheme();
-  const isDark = theme.palette.mode === "dark";
 
   const connectedKeys = useMemo(() => {
     const keys = new Set();
@@ -173,7 +167,6 @@ export default function ByokOverviewStrip({
               : `${healthyCount} active in gateway`
           }
           icon="providers"
-          accent={theme.palette.primary.main}
         />
 
         <KpiCard
@@ -181,7 +174,6 @@ export default function ByokOverviewStrip({
           value={totalModels}
           detail="Routable across all workspaces"
           icon="catalog"
-          accent={theme.palette.info.main}
         />
       </Box>
 
@@ -220,8 +212,8 @@ export default function ByokOverviewStrip({
               <Box
                 component="span"
                 sx={{
-                  px: 0.85,
-                  py: 0.15,
+                  px: 1,
+                  py: 0.25,
                   borderRadius: 99,
                   fontSize: 11,
                   fontWeight: 600,
@@ -252,7 +244,7 @@ export default function ByokOverviewStrip({
                 md: "repeat(4, minmax(0, 1fr))",
                 lg: "repeat(6, minmax(0, 1fr))",
               },
-              gap: 1.15,
+              gap: 1.25,
             }}
           >
             {POPULAR_BYOK_PROVIDERS.map((item) => {
@@ -267,10 +259,11 @@ export default function ByokOverviewStrip({
                   data-testid={`quick-connect-${item.id}`}
                   sx={{
                     p: 1.25,
+                    minWidth: 0,
                     borderRadius: 1,
                     border: "1px solid",
                     borderColor: connected
-                      ? alpha(theme.palette.success.main, isDark ? 0.4 : 0.35)
+                      ? "status.success.border"
                       : "divider",
                     bgcolor: "background.paper",
                     textAlign: "left",
@@ -283,13 +276,20 @@ export default function ByokOverviewStrip({
                       "border-color 140ms ease, background-color 140ms ease",
                     "&:hover": {
                       borderColor: connected
-                        ? "success.main"
+                        ? "status.success.fg"
                         : "text.secondary",
                       bgcolor: "action.hover",
                     },
                   }}
                 >
-                  <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+                  <Box
+                    sx={{
+                      display: "flex",
+                      alignItems: "center",
+                      gap: 1,
+                      minWidth: 0,
+                    }}
+                  >
                     {src ? (
                       <LogoMark
                         name={item.label}
@@ -343,17 +343,14 @@ export default function ByokOverviewStrip({
                         sx={{
                           display: "inline-flex",
                           alignItems: "center",
-                          gap: 0.6,
-                          px: 0.85,
-                          py: 0.2,
+                          gap: 0.5,
+                          px: 1,
+                          py: 0.25,
                           borderRadius: 99,
                           fontSize: 11,
                           fontWeight: 600,
-                          color: "success.main",
-                          bgcolor: alpha(
-                            theme.palette.success.main,
-                            isDark ? 0.18 : 0.1,
-                          ),
+                          color: "status.success.fg",
+                          bgcolor: "status.success.bg",
                         }}
                       >
                         <Box
@@ -362,7 +359,7 @@ export default function ByokOverviewStrip({
                             width: 6,
                             height: 6,
                             borderRadius: "50%",
-                            bgcolor: "success.main",
+                            bgcolor: "status.success.solid",
                           }}
                         />
                         Connected
@@ -373,9 +370,9 @@ export default function ByokOverviewStrip({
                         sx={{
                           display: "inline-flex",
                           alignItems: "center",
-                          gap: 0.4,
-                          px: 0.85,
-                          py: 0.2,
+                          gap: 0.5,
+                          px: 1,
+                          py: 0.25,
                           borderRadius: 99,
                           fontSize: 11,
                           fontWeight: 600,

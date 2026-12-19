@@ -247,6 +247,7 @@ function Container({ children }) {
     const setupOrgPath = paths.auth?.jwt?.setup_org || "/auth/jwt/setup-org";
     if (
       window.location.pathname.startsWith("/mcp/") ||
+      window.location.pathname === "/gateway/mcp/authorize" ||
       window.location.pathname === setupOrgPath
     ) {
       return;
@@ -346,6 +347,7 @@ function Container({ children }) {
   useEffect(() => {
     // Skip redirect logic for standalone pages (e.g. MCP OAuth consent)
     if (window.location.pathname.startsWith("/mcp/")) return;
+    if (window.location.pathname === "/gateway/mcp/authorize") return;
     if (!user || !isOrgReady) return;
     if (user?.requires_org_setup) return;
     // Once onboarding is complete, users with an organization_role are fully
