@@ -4399,10 +4399,13 @@ def _seeded_extras(projects: list[Project]) -> dict:
     from model_hub.models.develop_annotations import AnnotationsLabels
     from tracer.management.commands import _insights_demo_annotations as notes
     from tracer.management.commands import _insights_demo_compare as compare
+    from tracer.management.commands import _insights_demo_rescore as rescores
     from tracer.models.monitor import UserAlertMonitor
 
-    # The eval story's explanation, its expected mark and its monitor.
+    # The eval story's explanation, its expected mark and its monitor, and
+    # its re-score's task and pinned copies.
     eval_story = scenarios.eval_story_rows(keyed)
+    rescored = rescores.rescore_rows(keyed)
     changes = [*markers, *scenarios.marked_ids(keyed)]
     changes += eval_story.get(ChangeMarker, [])
     return {
@@ -4422,8 +4425,12 @@ def _seeded_extras(projects: list[Project]) -> dict:
             compare.compare_config_id(report_run_id(support.id)),
         ],
         PromptTemplate: [template],
-        EvalTask: seeded_ask_ids(projects, "task"),
-        CustomEvalConfig: seeded_ask_ids(projects, "config") + evals[CustomEvalConfig],
+        EvalTask: seeded_ask_ids(projects, "task") + rescored.get(EvalTask, []),
+        CustomEvalConfig: [
+            *seeded_ask_ids(projects, "config"),
+            *evals[CustomEvalConfig],
+            *rescored.get(CustomEvalConfig, []),
+        ],
         EvalTemplate: seeded_ask_ids(projects, "template") + evals[EvalTemplate],
     }
 
@@ -4452,7 +4459,13 @@ def reset(projects: list[Project], batch: int) -> int:
     # the same ids again.
     from tracer.services.eval_tasks.entries import soft_delete_eval_results
 
-    tasks = seeded_ask_ids(projects, "task")
+    from tracer.management.commands import _insights_demo_rescore as rescores
+
+    # The eval story's re-score runs as an Ask run does: its results and
+    # rows go the same way.
+    tasks = seeded_ask_ids(projects, "task") + rescores.task_ids(
+        by_spec_key(projects)
+    )
     answers = EvalLogger._base_manager.filter(
         eval_task_id__in=[str(task) for task in tasks]
     )
@@ -4840,13 +4853,15 @@ class Command(BaseCommand):
         line = scenarios.read_behaviour(explanation_id(support.project.id))
         if line:
             self.stdout.write(line)
-        self._stories(seeds)
+        self._stories(seeds, plans)
 
-    def _stories(self, seeds) -> None:
+    def _stories(self, seeds, plans=None) -> None:
         """The scenarios' Why stories, each asked of the explainer over the
-        seeded data once it is all written (``scenarios.seed_stories``)."""
+        seeded data once it is all written (``scenarios.seed_stories``), and
+        with the spans' ``plans`` the eval story's re-score."""
         for line in scenarios.seed_stories(seeds):
             self.stdout.write(line)
-        # The eval's own change, read from its results as Observe reads them.
-        for line in scenarios.seed_eval_story(seeds):
+        # The eval's own change, read from its results as Observe reads them,
+        # and its re-score over every unit's rows.
+        for line in scenarios.seed_eval_story(seeds, plans):
             self.stdout.write(line)

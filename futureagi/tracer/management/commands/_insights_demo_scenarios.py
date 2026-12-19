@@ -1115,11 +1115,13 @@ def _eval_monitor(seed, config) -> None:
     )
 
 
-def seed_eval_story(seeds) -> list[str]:
+def seed_eval_story(seeds, plans=None) -> list[str]:
     """The eval story (``EVAL_STORY``), once the eval results are written
     and ClickHouse holds them: the explanation run through the stages, its
-    change marked as expected and the monitor. A line; a story that fails
-    leaves nothing behind."""
+    change marked as expected and the monitor; then, over every unit's
+    plan (``plans``), its finished re-score with both versions
+    (``_insights_demo_rescore``). A line each; a part that fails leaves
+    nothing behind."""
     from django.db import transaction
 
     from tracer.models.why import WhyExplanation
@@ -1173,11 +1175,26 @@ def seed_eval_story(seeds) -> list[str]:
     verdict = (saved.result or {}).get("verdict") or {}
     mark = "" if kind in EVAL_STORY_KINDS else f"{STORY_MISMATCH}, "
     note = "marked as expected" if marked else "not marked"
-    return [
+    lines = [
         f"{name}: {mark}{saved.status}, {kind}: {verdict.get('headline', '')} "
         f"(read over {held:,} of {written:,} results; {note}; monitor "
         f'"{MONITOR_NAME}")'
     ]
+    plan = next(
+        (p for p in plans or () if p.spec.key == key and getattr(p, "every", False)),
+        None,
+    )
+    if kind in EVAL_STORY_KINDS and plan is not None:
+        from tracer.management.commands import _insights_demo_rescore as rescores
+
+        try:
+            with transaction.atomic():
+                lines.append(rescores.seed_rescore(seed, plan, saved))
+        except Exception as exc:  # noqa: BLE001 - the story stands without it
+            lines.append(
+                f"Why re-score: not written ({type(exc).__name__}: {exc})"[:200]
+            )
+    return lines
 
 
 def read_behaviour(explanation_id) -> str:
