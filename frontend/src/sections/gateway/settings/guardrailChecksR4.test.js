@@ -48,6 +48,44 @@ describe("selected configuration readiness R4", () => {
     },
   );
 
+  it("checks indirect-prompt-injection against the gateway's rules", () => {
+    const name = "indirect-prompt-injection";
+    for (const config of [
+      undefined,
+      {},
+      { categories: [], scan_roles: [] },
+      { sensitivity: "HIGH" },
+      { categories: ["structured_payload", "model_addressing"] },
+      { scan_roles: ["tool", "function", "system", "developer", "assistant"] },
+      { max_scan_bytes: 1024 },
+      { max_scan_bytes: 16777216 },
+      { on_oversize: "scan_ends" },
+      { on_oversize: "unavailable", max_scan_bytes: 65536, extra: [42] },
+    ]) {
+      expect(selectedConfigErrors(name, config)).toEqual({});
+    }
+    for (const [config, field] of [
+      [{ categories: ["instruction_override", "nope"] }, "categories"],
+      [{ categories: null }, "categories"],
+      [{ sensitivity: " medium " }, "sensitivity"],
+      [{ scan_roles: ["tools"] }, "scan_roles"],
+      [{ scan_roles: ["user"] }, "scan_roles"],
+      [{ scan_roles: ["Tool"] }, "scan_roles"],
+      [{ scan_roles: "tool" }, "scan_roles"],
+      [{ scan_roles: null }, "scan_roles"],
+      [{ max_scan_bytes: 10 }, "max_scan_bytes"],
+      [{ max_scan_bytes: 16777217 }, "max_scan_bytes"],
+      [{ max_scan_bytes: 4096.5 }, "max_scan_bytes"],
+      [{ max_scan_bytes: "64k" }, "max_scan_bytes"],
+      [{ on_oversize: "scan_all" }, "on_oversize"],
+      [{ on_oversize: null }, "on_oversize"],
+      [null, "config"],
+      [[], "config"],
+    ]) {
+      expect(selectedConfigErrors(name, config)).toHaveProperty(field);
+    }
+  });
+
   it.each([0, -1, 0.5, 50.5, true, null, "3", Infinity, NaN, 2 ** 63])(
     "rejects invalid category match count %s without truncation",
     (category_threshold) => {

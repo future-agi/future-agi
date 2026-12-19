@@ -36,6 +36,12 @@ const cases = [
     { categories: ["instruction_override"], sensitivity: "HIGH" },
   ],
   [
+    "indirect-prompt-injection",
+    "Indirect Prompt Injection",
+    { scan_roles: ["user"], on_oversize: "unavailable" },
+    { scan_roles: ["tool", "system"], on_oversize: "unavailable" },
+  ],
+  [
     "content-moderation",
     "Content Moderation",
     { categories: ["toxicity"], category_threshold: 50.5 },
