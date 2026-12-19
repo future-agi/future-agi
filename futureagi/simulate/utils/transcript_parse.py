@@ -45,7 +45,10 @@ _LEADING_TIMESTAMP = re.compile(
     r")(?:[ \t]+(?:[-|][ \t]+)?|[ \t]*)"
 )
 _KNOWN_SPEAKERS = _USER | _AGENT | _LEFT_OUT
-_NUMBERED_SPEAKER_BASES = _KNOWN_SPEAKERS | frozenset(
+# Participant roles that are neither the user nor the agent (nor left-out
+# system/tool roles): rejected as unknown speakers even mid-turn so
+# multi-party transcripts are never silently merged into an open turn.
+_UNKNOWN_SPEAKER_ROLES = frozenset(
     {
         "speaker",
         "participant",
@@ -71,168 +74,7 @@ _NUMBERED_SPEAKER_BASES = _KNOWN_SPEAKERS | frozenset(
         "nurse",
     }
 )
-# Structured field and annotation prefixes that commonly start a line inside an
-# open turn (e.g. "Note: ...", "Order: 123", "Status: OK", "Time: 10:30",
-# "URL: https://...") rather than introducing an unknown third speaker.
-_CONTINUATION_LABELS = frozenset(
-    {
-        "account",
-        "action",
-        "actions",
-        "actual",
-        "address",
-        "alert",
-        "amount",
-        "background",
-        "balance",
-        "bcc",
-        "body",
-        "card",
-        "case",
-        "category",
-        "cause",
-        "caution",
-        "caveat",
-        "cc",
-        "city",
-        "code",
-        "confirmation",
-        "context",
-        "cost",
-        "count",
-        "country",
-        "created",
-        "currency",
-        "date",
-        "delivery",
-        "description",
-        "detail",
-        "details",
-        "disclaimer",
-        "discount",
-        "due",
-        "duration",
-        "email",
-        "end",
-        "endpoint",
-        "error",
-        "eta",
-        "example",
-        "examples",
-        "expected",
-        "expires",
-        "expiry",
-        "fee",
-        "field",
-        "fix",
-        "format",
-        "from",
-        "fw",
-        "fwd",
-        "fyi",
-        "headers",
-        "hint",
-        "hours",
-        "id",
-        "impact",
-        "important",
-        "info",
-        "input",
-        "invoice",
-        "issue",
-        "item",
-        "items",
-        "key",
-        "label",
-        "level",
-        "limit",
-        "link",
-        "location",
-        "method",
-        "mode",
-        "name",
-        "nb",
-        "next",
-        "note",
-        "notes",
-        "notice",
-        "option",
-        "options",
-        "order",
-        "orders",
-        "otp",
-        "outcome",
-        "output",
-        "path",
-        "payload",
-        "payment",
-        "phone",
-        "pin",
-        "plan",
-        "port",
-        "price",
-        "priority",
-        "product",
-        "ps",
-        "qty",
-        "quantity",
-        "re",
-        "reason",
-        "receipt",
-        "ref",
-        "reference",
-        "refund",
-        "region",
-        "reminder",
-        "result",
-        "results",
-        "schedule",
-        "score",
-        "sent",
-        "severity",
-        "shipment",
-        "shipping",
-        "sku",
-        "solution",
-        "source",
-        "start",
-        "state",
-        "status",
-        "step",
-        "steps",
-        "subject",
-        "subtotal",
-        "summary",
-        "tag",
-        "tags",
-        "target",
-        "tax",
-        "ticket",
-        "tier",
-        "time",
-        "timeout",
-        "timestamp",
-        "tip",
-        "tips",
-        "title",
-        "tldr",
-        "to",
-        "token",
-        "topic",
-        "total",
-        "tracking",
-        "type",
-        "update",
-        "updated",
-        "url",
-        "value",
-        "version",
-        "warning",
-        "website",
-        "workaround",
-        "zip",
-    }
-)
+_NUMBERED_SPEAKER_BASES = _KNOWN_SPEAKERS | _UNKNOWN_SPEAKER_ROLES
 _JSON_GAP = " \t\r\n,"
 # An unknown speaker is named in the refusal, cut to this: a role cell can hold
 # anything, and the refusal should not repeat a transcript back.
@@ -319,13 +161,12 @@ def _json(text: str) -> tuple[list[ParsedTurn], int]:
 
 def _content(message: dict, line: int | None) -> str | None:
     """A message's text; None for an agent message holding only tool calls."""
-    key = next((key for key in _TEXT_COLUMNS if key in message), None)
-    if key is not None:
-        value = message[key]
-    elif "parts" in message:
+    value = next(
+        (message[key] for key in _TEXT_COLUMNS if message.get(key) is not None),
+        None,
+    )
+    if value is None and "parts" in message:
         value = message["parts"]
-    else:
-        value = None
     if value is None:
         if message.get("tool_calls"):
             return None
@@ -377,31 +218,36 @@ def _message_lines(text: str, messages: list, *, top_level: bool) -> list[int | 
     return lines
 
 
-def _match_speaker(line: str) -> tuple[str, str, bool] | None:
+def _match_speaker(line: str) -> tuple[str, str, bool, bool] | None:
     """Match a speaker prefix, ignoring an optional leading timestamp.
 
-    Returns ``(speaker, rest, has_timestamp)`` or ``None``.
+    Returns ``(speaker, rest, has_timestamp, is_numbered)`` or ``None``.
     """
     candidate, subs = _LEADING_TIMESTAMP.subn("", line, count=1)
     has_timestamp = subs > 0
     if found := _SPEAKER.match(candidate):
-        return found.group(1), found.group(2) or "", has_timestamp
+        return found.group(1), found.group(2) or "", has_timestamp, False
     if (numbered := _NUMBERED_SPEAKER.match(candidate)) and numbered.group(
         2
     ).lower() in _NUMBERED_SPEAKER_BASES:
-        return numbered.group(1), numbered.group(3) or "", has_timestamp
+        return numbered.group(1), numbered.group(3) or "", has_timestamp, True
     return None
 
 
 def _is_mid_turn_continuation_label(
-    speaker: str, *, has_timestamp: bool, has_open_turn: bool
+    speaker: str,
+    *,
+    has_timestamp: bool,
+    is_numbered: bool,
+    has_open_turn: bool,
 ) -> bool:
-    """True when a colon-prefixed line inside an open turn is a structured
-    field or annotation (e.g. ``Note: ...``, ``Order: 123``) rather than an
-    unknown speaker label (e.g. ``Manager: ...``, ``Caller 2: ...``)."""
-    if has_timestamp or not has_open_turn:
+    """True when a colon-prefixed line inside an open turn is message text
+    (e.g. ``Note: ...``, ``Order: 123``, ``Question: ...``, ``Symptom: ...``)
+    rather than an unknown speaker label (e.g. ``Manager: ...``,
+    ``Caller 2: ...``, or a timestamped speaker line)."""
+    if has_timestamp or is_numbered or not has_open_turn:
         return False
-    return speaker.strip().lower() in _CONTINUATION_LABELS
+    return speaker.strip().lower() not in _UNKNOWN_SPEAKER_ROLES
 
 
 def _text(text: str) -> tuple[list[ParsedTurn], int]:
@@ -412,7 +258,7 @@ def _text(text: str) -> tuple[list[ParsedTurn], int]:
     for number, line in enumerate(text.splitlines(), start=1):
         matched = _match_speaker(line)
         if matched is not None:
-            speaker, rest, has_timestamp = matched
+            speaker, rest, has_timestamp, is_numbered = matched
             if speaker.strip().lower() in _KNOWN_SPEAKERS:
                 role = _role(speaker, number)
                 if role is None:
@@ -424,6 +270,7 @@ def _text(text: str) -> tuple[list[ParsedTurn], int]:
             elif _is_mid_turn_continuation_label(
                 speaker,
                 has_timestamp=has_timestamp,
+                is_numbered=is_numbered,
                 has_open_turn=bool(turns or left_out),
             ):
                 if current is not None:
