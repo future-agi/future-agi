@@ -29,6 +29,7 @@ import {
   SS_KEY_ORG_ROLE,
   SS_KEY_USER_ID,
 } from "src/utils/sessionKeys";
+import { clearTwoFactorChallenge } from "src/utils/twoFactorChallenge";
 import {
   awaitPendingSsoHandoff,
   hasPendingSsoHandoff,
@@ -416,7 +417,7 @@ export function AuthProvider({ children }) {
       setSession(null);
       clearTokens();
       resetPostHogUser();
-      sessionStorage.removeItem("2fa_challenge");
+      clearTwoFactorChallenge();
       sessionStorage.removeItem(SS_KEY_USER_ID);
       localStorage.removeItem(AUTH_ACCOUNT_ID_KEY);
       localStorage.removeItem("initial-render"); // Clear flag so next login triggers redirect logic

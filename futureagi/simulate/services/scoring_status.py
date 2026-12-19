@@ -93,6 +93,10 @@ SCORING_JOB_TIMEOUT = timedelta(minutes=10)
 # A dispatched job that has not started after this long is stuck: long enough
 # that a big run's queue wait is not mistaken for a dead worker.
 SCORING_START_TIMEOUT = timedelta(minutes=30)
+# Safety ceiling for calls deferred by per-org grading fairness before admission
+# into tasks_xl: prevents premature 30-minute start_timeout while still closing
+# orphaned calls eventually.
+SCORING_FAIRNESS_WAIT_TIMEOUT = timedelta(hours=6)
 # The sweeper visits only runs still scoring or being stopped, of any age.
 SWEEP_RUN_STATUSES = ("evaluating", "cancelling")
 TRANSPORT_RUN_STATUSES = ("pending", "running")
@@ -105,6 +109,7 @@ SCORING_SWEEP_TIME_LIMIT_SECONDS = 300
 EVAL_PROGRESS_KEY = "eval_progress_at"
 CSAT_STAMP_KEY = "csat_stamped_at"
 EVAL_DISPATCH_FAILED_KEY = "eval_dispatch_failed"
+EVAL_FAIRNESS_WAITING_KEY = "eval_fairness_waiting_at"
 
 ScoringStatus = Literal["not_applicable", "pending", "succeeded", "failed", "timed_out"]
 EvalStatus = Literal["pending", "succeeded", "failed", "timed_out", "skipped"]
@@ -131,6 +136,10 @@ REASON_EVAL_EXPIRED = "Scoring did not finish."
 REASON_EVAL_RUN_CANCELLED = "Not scored: the run was cancelled."
 REASON_EVAL_NO_RESULT = "The evaluator returned no result."
 REASON_EVAL_CALL_ERRORED = "Not run: the call errored."
+REASON_EVAL_GRADING_FAILED = "Not scored: grading failed before this evaluator ran."
+REASON_EVAL_RESULT_NOT_SAVED = (
+    "Not scored: this evaluator failed before its result could be saved."
+)
 REASON_CSAT_TIMED_OUT_RUNNING = "CSAT timed out: no result within 10 minutes."
 REASON_CSAT_TIMED_OUT_NOT_STARTED = (
     "CSAT timed out: scoring did not start within 30 minutes."
@@ -248,6 +257,9 @@ def locked_store_eval_row(
     row: dict[str, Any],
     *,
     expected_reset: str | None = None,
+    child_rerun_id: str | None = None,
+    cancel_event: Any = None,
+    owner_lost: Any = None,
 ) -> bool:
     """Merge one eval row into ``call_execution.eval_outputs`` under a row lock."""
     key = str(eval_config_id)
@@ -257,11 +269,36 @@ def locked_store_eval_row(
         and not call_execution._state.adding
     ):
         with transaction.atomic():
+            fields = ["id", "eval_outputs"]
+            if child_rerun_id is not None:
+                fields.extend(["status", "call_metadata", "test_execution_id"])
             locked = (
                 CallExecution.objects.select_for_update()
-                .only("id", "eval_outputs")
+                .only(*fields)
                 .get(id=call_execution.pk)
             )
+            if cancel_event is not None and cancel_event.is_set():
+                return False
+            if child_rerun_id is not None:
+                from simulate.services.call_rerun import is_eval_only_child_owner
+
+                te_row = (
+                    TestExecution.no_workspace_objects.filter(
+                        id=locked.test_execution_id
+                    )
+                    .values("status", "execution_metadata")
+                    .first()
+                )
+                if te_row is None or not is_eval_only_child_owner(
+                    call_status=locked.status,
+                    call_metadata=locked.call_metadata,
+                    test_execution_status=te_row["status"],
+                    test_execution_metadata=te_row["execution_metadata"],
+                    child_rerun_id=child_rerun_id,
+                ):
+                    if owner_lost is not None:
+                        owner_lost.set()
+                    return False
             if not _attempt_matches_locked(call_execution.pk, expected_reset):
                 return False
             outputs = (
@@ -276,6 +313,8 @@ def locked_store_eval_row(
         call_execution.eval_outputs = outputs
         return written
 
+    if cancel_event is not None and cancel_event.is_set():
+        return False
     if not isinstance(call_execution.eval_outputs, dict):
         call_execution.eval_outputs = {}
     written = bool(store_eval_row(call_execution.eval_outputs, key, row))
@@ -356,6 +395,7 @@ SCORING_META_KEYS = (
     "csat_error",
     CSAT_STAMP_KEY,
     EVAL_DISPATCH_FAILED_KEY,
+    EVAL_FAIRNESS_WAITING_KEY,
 )
 
 
@@ -439,11 +479,19 @@ def scoring_due(
     stamps = meta.get(EVAL_QUEUED_KEY)
     stamps = stamps if isinstance(stamps, Mapping) else {}
     progress = _bounded(parse_stamp(meta.get(EVAL_PROGRESS_KEY)), now)
+    fairness_waiting = _bounded(parse_stamp(meta.get(EVAL_FAIRNESS_WAITING_KEY)), now)
+    waiting_for_admission = (
+        fairness_waiting is not None
+        and now < fairness_waiting + SCORING_FAIRNESS_WAIT_TIMEOUT
+    )
     evals: dict[str, tuple[str, str, str]] = {}
     eval_side = True
     for key in sorted(pending):
         if cancelled:
             evals[key] = ("skipped", REASON_EVAL_RUN_CANCELLED, "run_cancelled")
+            continue
+        if waiting_for_admission:
+            eval_side = False
             continue
         queued = _bounded(parse_stamp(stamps.get(key)), now) or inp.anchor
         due, reason, code = _eval_clock(queued, progress, now)
@@ -452,13 +500,16 @@ def scoring_due(
         else:
             eval_side = False
     if not pending and not cancelled:
-        # Open with nothing pending (a legacy call whose job never wrote):
-        # close it once its newest dispatch is past the clock.
-        newest = max(
-            filter(None, (_bounded(parse_stamp(v), now) for v in stamps.values())),
-            default=inp.anchor,
-        )
-        eval_side = _eval_clock(newest, progress, now)[0]
+        if waiting_for_admission:
+            eval_side = False
+        else:
+            # Open with nothing pending (a legacy call whose job never wrote):
+            # close it once its newest dispatch is past the clock.
+            newest = max(
+                filter(None, (_bounded(parse_stamp(v), now) for v in stamps.values())),
+                default=inp.anchor,
+            )
+            eval_side = _eval_clock(newest, progress, now)[0]
     csat: tuple[str, str | None, str] | None = None
     if meta.get("csat_status") in CSAT_OPEN_STATUSES:
         running = meta.get("csat_status") == "running"

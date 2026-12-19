@@ -144,6 +144,20 @@ def require_production_scenarios_allowed(
         )
 
 
+def require_import_production_scenarios_allowed(
+    evidence_import: EvidenceImport,
+    *,
+    environment: HostedHarnessJob | None = None,
+) -> None:
+    """Enforce ``allow_production_scenarios`` for an existing ``EvidenceImport``."""
+    require_production_scenarios_allowed(
+        environment or evidence_import.environment,
+        source_kind=evidence_import.source_kind,
+        project=evidence_import.project,
+        declared_production=evidence_import.declared_production,
+    )
+
+
 @dataclass(frozen=True)
 class ErrorFeedPick:
     """One situation or trace selected from an Error Feed issue."""
@@ -1696,12 +1710,15 @@ def add_to_suite(
     with transaction.atomic():
         locked = (
             HostedHarnessJob.no_workspace_objects.select_for_update(of=("self",))
-            .select_related("environment_version", "suite_version")
+            .select_related("environment_version", "suite_version", "workspace")
             .get(id=evidence_import.environment_id)
         )
-        if not EvidenceImport.no_workspace_objects.filter(
-            id=evidence_import.id, deleted=False
-        ).exists():
+        locked_import = (
+            EvidenceImport.no_workspace_objects.select_related("project")
+            .filter(id=evidence_import.id, deleted=False)
+            .first()
+        )
+        if locked_import is None:
             raise HostedHarnessError(
                 "evidence_import_not_found",
                 "Evidence import not found",
@@ -1710,6 +1727,7 @@ def add_to_suite(
         earlier = _earlier_add(locked, evidence_import, wanted, idempotency_key)
         if earlier is not None:
             return earlier
+        require_import_production_scenarios_allowed(locked_import, environment=locked)
         seen = {
             piece: expected.get(piece, drafts.NO_DRAFT) for piece in drafts.DRAFT_PIECES
         }

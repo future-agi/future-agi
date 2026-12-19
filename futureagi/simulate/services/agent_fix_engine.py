@@ -226,11 +226,20 @@ def pack_tree(files: dict[str, bytes], links: dict[str, str] | None = None) -> b
 
 
 def candidate_patch(
-    base: dict[str, bytes], files: dict[str, bytes], locked_paths: list[str]
+    base: dict[str, bytes],
+    files: dict[str, bytes],
+    locked_paths: list[str],
+    *,
+    subfolder: str | None = None,
 ) -> bytes:
     """The files' change on the base as a git patch, refusing a change git cannot write,
-    a change to a locked path and a patch over the size limit."""
+    a change to CI/automation configuration or paths outside a declared agent subfolder,
+    a change to a locked path, and a patch over the size limit."""
     refuse_unwritable(base, files)
+    changed = [
+        path for path in base.keys() | files.keys() if base.get(path) != files.get(path)
+    ]
+    refuse_disallowed_paths(changed, subfolder=subfolder)
     _refuse_locked_changes(locked_paths, base, files)
     patch = _patch(base, files)
     if len(patch) > MAX_PATCH_BYTES:
@@ -377,7 +386,10 @@ def add_candidate(
     base = archive_tree(source_archive(fix_run))
     proposed = upload.with_pinned_links(base.links)
     patch = candidate_patch(
-        base.files, proposed.files, fix_run.request.get("locked_paths") or []
+        base.files,
+        proposed.files,
+        fix_run.request.get("locked_paths") or [],
+        subfolder=_declared_agent_subfolder(fix_run),
     )
     patch_key = _patch_key(fix_run, attempt, patch)
     created = False
@@ -458,6 +470,110 @@ def _is_utf8(path: str) -> bool:
     except UnicodeEncodeError:
         return False
     return True
+
+
+DISALLOWED_AUTOMATION_DIRS = frozenset({".github", ".circleci", ".buildkite"})
+DISALLOWED_AUTOMATION_FILES = frozenset(
+    {
+        ".gitlab-ci.yml",
+        "jenkinsfile",
+        ".azure-pipelines.yml",
+        "azure-pipelines.yml",
+        ".travis.yml",
+    }
+)
+
+
+def _normalize_tree_path(path: str) -> str | None:
+    """Normalize a repository-relative path, returning None for non-UTF-8,
+    absolute, empty, or parent-traversing paths."""
+    if not _is_utf8(path):
+        return None
+    normalized = path.replace("\\", "/")
+    if normalized.startswith("/"):
+        return None
+    parts: list[str] = []
+    for part in normalized.split("/"):
+        if part in ("", "."):
+            continue
+        if part == "..":
+            return None
+        parts.append(part)
+    if not parts:
+        return None
+    return "/".join(parts)
+
+
+def _normalize_subfolder(subfolder: str | None) -> str | None:
+    if not isinstance(subfolder, str):
+        return None
+    cleaned = subfolder.strip()
+    if not cleaned or cleaned in (".", "/"):
+        return None
+    return _normalize_tree_path(cleaned)
+
+
+def _is_disallowed_automation_path(path: str) -> bool:
+    normalized = _normalize_tree_path(path)
+    if normalized is None:
+        return True
+    parts = [part.lower() for part in normalized.split("/")]
+    if any(part in DISALLOWED_AUTOMATION_DIRS for part in parts):
+        return True
+    return parts[-1] in DISALLOWED_AUTOMATION_FILES
+
+
+def _declared_agent_subfolder(fix_run: Any) -> str | None:
+    """Return the normalized agent source subfolder if declared on the fix run
+    or its base agent runtime source metadata, else None."""
+    if fix_run is None:
+        return None
+    request = getattr(fix_run, "request", None)
+    if isinstance(request, dict):
+        for key in ("source_subfolder", "subfolder", "subdir"):
+            sub = _normalize_subfolder(request.get(key))
+            if sub is not None:
+                return sub
+    base_version = getattr(fix_run, "base_agent_version", None)
+    runtime = getattr(base_version, "harness_runtime", None) if base_version else None
+    source = getattr(runtime, "source", None) if runtime else None
+    if isinstance(source, dict):
+        for key in ("subfolder", "subdir", "source_subfolder", "directory"):
+            sub = _normalize_subfolder(source.get(key))
+            if sub is not None:
+                return sub
+    return None
+
+
+def refuse_disallowed_paths(paths: Any, *, subfolder: str | None = None) -> None:
+    """Refuse changed paths targeting CI/automation configuration files,
+    parent-traversing paths, or paths outside a declared agent subfolder."""
+    path_list = list(paths)
+    disallowed = sorted(
+        path.encode("utf-8", "backslashreplace").decode()
+        for path in path_list
+        if _is_disallowed_automation_path(path)
+    )
+    if disallowed:
+        raise HostedHarnessError(
+            "fix_automation_path_changed",
+            f"the candidate changes disallowed configuration paths: {', '.join(disallowed[:10])}",
+            status_code=422,
+        )
+    norm_sub = _normalize_subfolder(subfolder)
+    if norm_sub is not None:
+        outside = sorted(
+            path
+            for path in path_list
+            if (norm := _normalize_tree_path(path)) is None
+            or (norm != norm_sub and not norm.startswith(f"{norm_sub}/"))
+        )
+        if outside:
+            raise HostedHarnessError(
+                "fix_outside_agent_subfolder",
+                f"the candidate changes paths outside the agent subfolder ({norm_sub}): {', '.join(outside[:10])}",
+                status_code=422,
+            )
 
 
 def _candidate_upload(fix_run: AgentFixRun, attempt: int, tree: bytes) -> ArchiveTree:

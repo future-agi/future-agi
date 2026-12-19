@@ -39,6 +39,9 @@ func kafkaFromEnv(c KafkaConfig, getenv func(string) string) (KafkaConfig, error
 	if v := getenv(envPrefix + "KAFKA_GROUP"); v != "" {
 		c.Group = v
 	}
+	if v := getenv(envPrefix + "KAFKA_OFFSET_RESET"); v != "" {
+		c.OffsetResetPolicy = v
+	}
 	if v := getenv(envPrefix + "KAFKA_CLIENT_ID"); v != "" {
 		c.ClientID = v
 	}

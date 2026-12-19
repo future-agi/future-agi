@@ -9,6 +9,10 @@ from model_hub.views.annotation_queues import (
     QueueItemViewSet,
 )
 from model_hub.views.best_of import DatasetBestOfView
+from model_hub.views.composite_jury import (
+    CompositeJuryConfigView,
+    CompositeJuryReportView,
+)
 from model_hub.views.custom_model import (
     CustomAIModelCreateView,
     CustomAIModelDetailsView,
@@ -29,18 +33,18 @@ from model_hub.views.dataset_share import (
     DatasetAccessView,
     WorkspaceSharingPolicyView,
 )
+from model_hub.views.dataset_splits import (
+    DatasetSplitDetailView,
+    DatasetSplitExportView,
+    DatasetSplitMembershipView,
+    DatasetSplitsView,
+)
 from model_hub.views.dataset_version_changes import DatasetVersionChangesView
 from model_hub.views.dataset_version_table import DatasetVersionTableView
 from model_hub.views.dataset_versions import (
     DatasetVersionDetailView,
     DatasetVersionListView,
     DatasetVersionResolveView,
-)
-from model_hub.views.dataset_splits import (
-    DatasetSplitDetailView,
-    DatasetSplitExportView,
-    DatasetSplitMembershipView,
-    DatasetSplitsView,
 )
 from model_hub.views.datasets.add_rows.existing_dataset import AddRowsFromExistingView
 from model_hub.views.datasets.add_rows.huggingface import AddRowsFromHuggingFaceView
@@ -73,8 +77,8 @@ from model_hub.views.derived_variables import (
 from model_hub.views.develop_annotations import (
     AnnotationsLabelsViewSet,
     AnnotationSummaryView,
-    AnnotationTaskViewSet,
     AnnotationsViewSet,
+    AnnotationTaskViewSet,
     UserViewSet,
 )
 from model_hub.views.develop_dataset import *  # noqa: F403
@@ -101,14 +105,15 @@ from model_hub.views.dynamic_columns import (
     AddVectorDBColumnView,
     ClassifyColumnView,
     ConditionalColumnView,
-    ExecutePythonCodeView,
     ExtractEntitiesView,
     ExtractJsonColumnView,
     GetOperationConfigView,
     PreviewDatasetOperationView,
     RerunOperationView,
 )
+from model_hub.views.eval_agreement import EvalAgreementView
 from model_hub.views.eval_group import EvalGroupView
+from model_hub.views.eval_improve import EvalImproveView
 from model_hub.views.eval_runner import (
     CustomEvalTemplateCreateView,
     DatasetEvalStatsView,
@@ -119,6 +124,7 @@ from model_hub.views.eval_summary_templates import (
     EvalSummaryTemplateDetailView,
     EvalSummaryTemplateListView,
 )
+from model_hub.views.eval_version_impact import EvalVersionImpactView
 from model_hub.views.experiment_ci_summary import (
     ExperimentCICommentView,
     ExperimentCISummaryView,
@@ -133,6 +139,7 @@ from model_hub.views.experiment_frozen_results import (
     ExperimentFrozenResultsDetailView,
     ExperimentFrozenResultsListView,
 )
+from model_hub.views.experiment_run_traces import ExperimentRunTracesView
 from model_hub.views.experiment_schedules import ExperimentScheduleView
 from model_hub.views.experiment_summary import SummaryBindingView, SummaryScoresView
 from model_hub.views.experiments import (
@@ -155,6 +162,7 @@ from model_hub.views.experiments import (
     ExperimentRerunV2View,
     ExperimentRerunView,
     ExperimentsTableDetailView,
+    ExperimentsTableV2CarryOverPreviewView,
     ExperimentsTableV2CreateView,
     ExperimentsTableV2DetailView,
     ExperimentsTableView,
@@ -165,6 +173,7 @@ from model_hub.views.experiments import (
     GetRowDiffView,
     RunAdditionalEvaluationsView,
 )
+from model_hub.views.expression_columns import ExpressionColumnView
 from model_hub.views.judge_agreement import JudgeAgreementView
 from model_hub.views.kb import KnowledgeBaseViewSet
 from model_hub.views.leaderboards import (
@@ -210,6 +219,7 @@ from model_hub.views.performance_report import (
     PerformanceReportApiView,
     PerformanceReportDetailApiView,
 )
+from model_hub.views.project_automation import ProjectAutomationRuleViewSet
 from model_hub.views.prompt_base_template import PromptBaseTemplateViewSet
 from model_hub.views.prompt_folder import PromptFolderViewSet
 from model_hub.views.prompt_labels import PromptLabelViewSet
@@ -235,6 +245,7 @@ from model_hub.views.results_to_dataset import (
 )
 from model_hub.views.row_activity import RowActivityView
 from model_hub.views.row_runs import DatasetRowRunsView
+from model_hub.views.run_comparison import RunComparisonView
 from model_hub.views.run_prompt import *  # noqa: F403
 from model_hub.views.run_prompt import (
     ApiKeyViewSet,
@@ -259,13 +270,10 @@ from model_hub.views.separate_evals import (
     EvalTemplateBulkDeleteView,
     EvalTemplateCreateV2View,
     EvalTemplateDetailView,
+    EvalTemplateExportView,
+    EvalTemplateImportView,
     EvalTemplateListChartsView,
     EvalTemplateListView,
-)
-from model_hub.views.separate_evals import (
-    EvalTemplateUpdateView as EvalTemplateUpdateViewV2,
-)
-from model_hub.views.separate_evals import (
     EvalTemplateVersionCreateView,
     EvalTemplateVersionListView,
     EvalUsageStatsView,
@@ -285,7 +293,9 @@ from model_hub.views.separate_evals import (
     TestEvaluationTemplateAPIView,
     UpdateEvalTemplateView,
 )
-from model_hub.views.run_comparison import RunComparisonView
+from model_hub.views.separate_evals import (
+    EvalTemplateUpdateView as EvalTemplateUpdateViewV2,
+)
 from model_hub.views.task_comparison import (
     ResultsMatchView,
     TaskCompareView,
@@ -297,6 +307,61 @@ from model_hub.views.workspace_tags import (
     ExperimentTagsView,
     WorkspaceTagDetailView,
     WorkspaceTagsView,
+)
+
+# isort: split
+
+from model_hub.views.dataset_collab_comments import (
+    DatasetCommentsView,
+    DatasetRowCommentsView,
+    DatasetRowCommentView,
+)
+from model_hub.views.dataset_preview_promote import DatasetPreviewPromoteRunView
+from model_hub.views.dataset_quick_tests import DatasetQuickTestsView
+from model_hub.views.dataset_result_reviews import (
+    DatasetResultReviewsView,
+    PublicReviewItemView,
+    PublicReviewView,
+    QueueReviewInviteDetailView,
+    QueueReviewInvitesView,
+)
+from model_hub.views.dataset_row_read import DatasetRowReadView
+from model_hub.views.dataset_runs import DatasetExperimentRunsView
+from model_hub.views.dataset_schema import DatasetSchemaView
+from model_hub.views.dataset_views import (
+    DatasetSavedViewDetailView,
+    DatasetSavedViewsView,
+)
+from model_hub.views.dataset_voice_summary import DatasetVoiceSummaryView
+from model_hub.views.develop_dataset import UserEvalStatusView
+from model_hub.views.eval_mapping_preview import EvalMappingPreviewView
+from model_hub.views.execute_code import SandboxedExecutePythonCodeView
+from model_hub.views.experiment_iterate import IterateRunsView, IterateSessionView
+from model_hub.views.experiment_recording import ExperimentRunRecordView
+from model_hub.views.experiment_run_api import (
+    ExperimentRunDetailView,
+    ExperimentRunItemsView,
+    ExternalRunCreateView,
+    ExternalRunEvaluationView,
+    ExternalRunResultsView,
+)
+from model_hub.views.experiment_run_control import (
+    ExperimentResumeV2View,
+    ExperimentRunControlView,
+)
+from model_hub.views.experiment_run_trace_source import TraceRunCreateView
+from model_hub.views.experiment_trend import ExperimentTrendView
+from model_hub.views.external_metrics import ExternalMetricsView
+from model_hub.views.http_endpoint_test import HttpEndpointTestView
+from model_hub.views.mcp_tool_test import McpToolCallView, McpToolListView
+from model_hub.views.run_paths import RunPathsView
+from model_hub.views.separate_evals import VersionCompareView
+from model_hub.views.version_evaluations import (
+    EndpointOriginView,
+    VersionEvaluationCancelView,
+    VersionEvaluationCreateView,
+    VersionEvaluationDetailView,
+    VersionEvaluationVerdictsView,
 )
 
 router = DefaultRouter()
@@ -328,6 +393,11 @@ router.register(
 )
 router.register(
     r"annotation-queues", AnnotationQueueViewSet, basename="annotation-queues"
+)
+router.register(
+    r"projects/(?P<project_id>[^/.]+)/automation-rules",
+    ProjectAutomationRuleViewSet,
+    basename="project-automation-rules",
 )
 router.register(r"scores", ScoreViewSet, basename="scores")
 router.register(
@@ -907,6 +977,11 @@ urlpatterns = [
         name="get-datasets-names",
     ),
     path(
+        "develops/<uuid:dataset_id>/add_expression_column/",
+        ExpressionColumnView.as_view(),
+        name="add-expression-column",
+    ),
+    path(
         "develops/<uuid:dataset_id>/add_static_column/",
         AddStaticColumnView.as_view(),  # noqa: F405
         name="add-static-column",
@@ -1239,6 +1314,16 @@ urlpatterns = [
         name="eval-template-create-composite",
     ),
     path(
+        "eval-templates/<uuid:template_id>/export/",
+        EvalTemplateExportView.as_view(),
+        name="eval-template-export",
+    ),
+    path(
+        "eval-templates/import/",
+        EvalTemplateImportView.as_view(),
+        name="eval-template-import",
+    ),
+    path(
         "eval-templates/<uuid:template_id>/detail/",
         EvalTemplateDetailView.as_view(),
         name="eval-template-detail",
@@ -1269,6 +1354,11 @@ urlpatterns = [
         name="eval-template-version-restore",
     ),
     path(
+        "eval-templates/<uuid:template_id>/versions/<str:version>/preview/",
+        EvalVersionImpactView.as_view(),
+        name="eval-template-version-impact",
+    ),
+    path(
         "eval-templates/<uuid:template_id>/usage/",
         EvalUsageStatsView.as_view(),
         name="eval-template-usage",
@@ -1297,6 +1387,26 @@ urlpatterns = [
         "eval-templates/composite/execute-adhoc/",
         CompositeEvalAdhocExecuteView.as_view(),
         name="eval-template-composite-execute-adhoc",
+    ),
+    path(
+        "eval-templates/<uuid:template_id>/composite/jury/config/",
+        CompositeJuryConfigView.as_view(),
+        name="eval-template-composite-jury-config",
+    ),
+    path(
+        "eval-templates/<uuid:template_id>/composite/jury/",
+        CompositeJuryReportView.as_view(),
+        name="eval-template-composite-jury-report",
+    ),
+    path(
+        "eval-templates/<uuid:template_id>/agreement/",
+        EvalAgreementView.as_view(),
+        name="eval-agreement",
+    ),
+    path(
+        "eval-templates/<uuid:template_id>/improve/",
+        EvalImproveView.as_view(),
+        name="eval-improve",
     ),
     path(
         "eval-templates/<uuid:template_id>/ground-truth/",
@@ -1478,6 +1588,11 @@ urlpatterns = [
         name="experiments-v2-create",
     ),
     path(
+        "experiments/v2/carry-over-preview/",
+        ExperimentsTableV2CarryOverPreviewView.as_view(),
+        name="experiments-v2-carry-over-preview",
+    ),
+    path(
         "experiments/v2/<uuid:experiment_id>/",
         ExperimentsTableV2DetailView.as_view(),
         name="experiments-v2-detail",
@@ -1622,6 +1737,11 @@ urlpatterns = [
         "experiment-runs/compare/",
         RunComparisonView.as_view(),
         name="experiment-run-compare",
+    ),
+    path(
+        "experiment-runs/<uuid:run_id>/traces/",
+        ExperimentRunTracesView.as_view(),
+        name="experiment-run-traces",
     ),
     # Frozen experiment results snapshots and regression diff comparison.
     path(
@@ -1830,5 +1950,244 @@ urlpatterns += [
         "eval-templates/remote/jobs/<uuid:job_id>/",
         RemoteJobView.as_view(),
         name="remote-eval-job",
+    ),
+    # Ported datasets views, schema, comments & eval helper routes
+    path(
+        "r4/endpoints/test/",
+        HttpEndpointTestView.as_view(),
+        name="http-endpoint-test",
+    ),
+    path(
+        "r4/mcp/list-tools/",
+        McpToolListView.as_view(),
+        name="r4-mcp-list-tools",
+    ),
+    path(
+        "r4/mcp/call/",
+        McpToolCallView.as_view(),
+        name="r4-mcp-call",
+    ),
+    path(
+        "develops/<uuid:dataset_id>/user-evals/<uuid:user_eval_id>/status/",
+        UserEvalStatusView.as_view(),
+        name="user-eval-status",
+    ),
+    path(
+        "eval-templates/<uuid:template_id>/versions/compare/",
+        VersionCompareView.as_view(),
+        name="eval-template-version-compare",
+    ),
+    path(
+        "datasets/<uuid:dataset_id>/experiment-trend/",
+        ExperimentTrendView.as_view(),
+        name="dataset-experiment-trend",
+    ),
+    path(
+        "datasets/<uuid:dataset_id>/external-metrics/",
+        ExternalMetricsView.as_view(),
+        name="dataset-external-metrics",
+    ),
+    path(
+        "r4/runs/<uuid:run_id>/paths/",
+        RunPathsView.as_view(),
+        name="r4-run-paths",
+    ),
+    path(
+        "r4/datasets/<uuid:dataset_id>/voice-summary/",
+        DatasetVoiceSummaryView.as_view(),
+        name="dataset-voice-summary",
+    ),
+    path(
+        "r3/saved-views/",
+        DatasetSavedViewsView.as_view(),
+        name="dataset-saved-views",
+    ),
+    path(
+        "r3/saved-views/<uuid:view_id>/",
+        DatasetSavedViewDetailView.as_view(),
+        name="dataset-saved-view-detail",
+    ),
+    path(
+        "datasets/<uuid:dataset_id>/schema/",
+        DatasetSchemaView.as_view(),
+        name="dataset-schema",
+    ),
+    path(
+        "eval-mapping-preview/",
+        EvalMappingPreviewView.as_view(),
+        name="eval-mapping-preview",
+    ),
+    path(
+        "datasets/<uuid:dataset_id>/rows/<uuid:row_id>/",
+        DatasetRowReadView.as_view(),
+        name="dataset-row-read",
+    ),
+    path(
+        "datasets/<uuid:dataset_id>/comments/",
+        DatasetCommentsView.as_view(),
+        name="dataset-comments",
+    ),
+    path(
+        "datasets/<uuid:dataset_id>/rows/<uuid:row_id>/comments/",
+        DatasetRowCommentsView.as_view(),
+        name="dataset-row-comments",
+    ),
+    path(
+        "datasets/<uuid:dataset_id>/rows/<uuid:row_id>/comments/<uuid:comment_id>/",
+        DatasetRowCommentView.as_view(),
+        name="dataset-row-comment",
+    ),
+    # Ported datasets & experiments run/execution routes
+    path(
+        "datasets/<uuid:dataset_id>/execute-code/",
+        SandboxedExecutePythonCodeView.as_view(),
+        name="execute-python",
+    ),
+    path(
+        "datasets/<uuid:dataset_id>/experiment-runs/",
+        DatasetExperimentRunsView.as_view(),
+        name="dataset-experiment-runs",
+    ),
+    path(
+        "datasets/<uuid:dataset_id>/experiment-runs/promote-preview/",
+        DatasetPreviewPromoteRunView.as_view(),
+        name="dataset-preview-promote-experiment-run",
+    ),
+    path(
+        "datasets/<uuid:dataset_id>/trace-runs/",
+        TraceRunCreateView.as_view(),
+        name="dataset-trace-runs",
+    ),
+    path(
+        "datasets/<uuid:dataset_id>/quick-tests/",
+        DatasetQuickTestsView.as_view(),
+        name="dataset-quick-tests",
+    ),
+    path(
+        "datasets/<uuid:dataset_id>/result-reviews/",
+        DatasetResultReviewsView.as_view(),
+        name="dataset-result-reviews",
+    ),
+    path(
+        "annotation-queues/<uuid:queue_id>/invites/",
+        QueueReviewInvitesView.as_view(),
+        name="queue-review-invites",
+    ),
+    path(
+        "annotation-queues/<uuid:queue_id>/invites/<uuid:invite_id>/",
+        QueueReviewInviteDetailView.as_view(),
+        name="queue-review-invite-detail",
+    ),
+    path(
+        "review-links/<str:token>/",
+        PublicReviewView.as_view(),
+        name="public-review",
+    ),
+    path(
+        "review-links/<str:token>/items/<uuid:item_id>/",
+        PublicReviewItemView.as_view(),
+        name="public-review-item",
+    ),
+    path(
+        "version-evaluations/",
+        VersionEvaluationCreateView.as_view(),
+        name="version-evaluations-create",
+    ),
+    path(
+        "version-evaluations/endpoint-origin/",
+        EndpointOriginView.as_view(),
+        name="version-evaluations-endpoint-origin",
+    ),
+    path(
+        "version-evaluations/<str:evaluation_id>/",
+        VersionEvaluationDetailView.as_view(),
+        name="version-evaluations-detail",
+    ),
+    path(
+        "version-evaluations/<str:evaluation_id>/verdicts/",
+        VersionEvaluationVerdictsView.as_view(),
+        name="version-evaluations-verdicts",
+    ),
+    path(
+        "version-evaluations/<str:evaluation_id>/cancel/",
+        VersionEvaluationCancelView.as_view(),
+        name="version-evaluations-cancel",
+    ),
+    path(
+        "experiment-runs/",
+        ExternalRunCreateView.as_view(),
+        name="experiment-runs-create",
+    ),
+    path(
+        "experiment-runs/<uuid:run_id>/evaluate/",
+        ExternalRunEvaluationView.as_view(),
+        name="experiment-run-evaluate",
+    ),
+    path(
+        "experiment-runs/<uuid:run_id>/results/",
+        ExternalRunResultsView.as_view(),
+        name="experiment-run-results",
+    ),
+    path(
+        "experiment-runs/<uuid:run_id>/",
+        ExperimentRunDetailView.as_view(),
+        name="experiment-run-detail",
+    ),
+    path(
+        "experiment-runs/<uuid:run_id>/items/",
+        ExperimentRunItemsView.as_view(),
+        name="experiment-run-items",
+    ),
+    path(
+        "experiments/v2/<uuid:experiment_id>/runs/",
+        IterateRunsView.as_view(),
+        name="experiments-v2-iterate-runs",
+    ),
+    path(
+        "experiments/v2/<uuid:experiment_id>/runs/<uuid:run_id>/session/",
+        IterateSessionView.as_view(),
+        name="experiments-v2-iterate-session",
+    ),
+    path(
+        "experiments/v2/<uuid:experiment_id>/runs/<uuid:run_id>/record/",
+        ExperimentRunRecordView.as_view(),
+        name="experiments-v2-run-record",
+    ),
+    path(
+        "experiments/v2/<uuid:experiment_id>/resume/",
+        ExperimentResumeV2View.as_view(),
+        name="experiments-v2-resume",
+    ),
+    path(
+        "experiments/v2/<uuid:experiment_id>/run-control/",
+        ExperimentRunControlView.as_view(),
+        name="experiments-v2-run-control",
+    ),
+]
+
+# Dataset collaboration: translate and review corrections
+from model_hub.views.dataset_collab_corrections import (  # noqa: E402
+    DatasetCorrectionsView,
+    DatasetCorrectionView,
+)
+from model_hub.views.dataset_collab_translate import (  # noqa: E402
+    DatasetCollabTranslateView,
+)
+
+urlpatterns += [
+    path(
+        "datasets/<uuid:dataset_id>/translate/",
+        DatasetCollabTranslateView.as_view(),
+        name="dataset-collab-translate",
+    ),
+    path(
+        "datasets/<uuid:dataset_id>/corrections/",
+        DatasetCorrectionsView.as_view(),
+        name="dataset-corrections",
+    ),
+    path(
+        "datasets/<uuid:dataset_id>/corrections/<uuid:correction_id>/",
+        DatasetCorrectionView.as_view(),
+        name="dataset-correction",
     ),
 ]

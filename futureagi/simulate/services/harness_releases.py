@@ -2649,6 +2649,11 @@ def _settle_adaptation(
             "updated_at",
         ]
     )
+    from simulate.services.hosted_harness_key_retirement import (
+        schedule_job_sandbox_key_retirement,
+    )
+
+    schedule_job_sandbox_key_retirement(job.id)
     # The builder has finished; nothing it asked is left to answer.
     HostedHarnessConversation.no_workspace_objects.filter(job=job).update(
         blocking_input=None, updated_at=now
@@ -3602,6 +3607,12 @@ def continue_customization(job: HostedHarnessJob) -> tuple[HostedHarnessJob, boo
         metadata.update(next_run_cycle(locked))
         payload["metadata"] = metadata
         locked.payload = payload
+        # A retry starts a new attempt: a lapse left by the old one must not hand it a place.
+        from simulate.services.sandbox_admission import (
+            fence_lapsed_hosted_job_slots,
+        )
+
+        fence_lapsed_hosted_job_slots(locked.id)
         locked.state = HostedHarnessJob.State.QUEUED
         locked.current_stage = HostedHarnessJob.State.QUEUED
         locked.failure = None
@@ -3770,6 +3781,11 @@ def _settle_customization(
             "updated_at",
         ]
     )
+    from simulate.services.hosted_harness_key_retirement import (
+        schedule_job_sandbox_key_retirement,
+    )
+
+    schedule_job_sandbox_key_retirement(job.id)
     HostedHarnessConversation.no_workspace_objects.filter(job=job).update(
         blocking_input=None, updated_at=now
     )

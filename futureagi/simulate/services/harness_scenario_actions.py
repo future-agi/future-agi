@@ -911,7 +911,9 @@ def archive_scenarios(
     from simulate.services.harness_versioning import read as version_reads
     from simulate.services.harness_versioning.drafts import draft_rows
     from simulate.services.harness_versioning.versions import lock_environment
+    from simulate.services.public_benchmarks import assert_benchmark_mutable
 
+    assert_benchmark_mutable(environment)
     version_reads.require_versioning()
     wanted = list(dict.fromkeys(str(one) for one in keys if str(one).strip()))
     if not wanted or len(wanted) > ARCHIVE_KEYS_MAX:

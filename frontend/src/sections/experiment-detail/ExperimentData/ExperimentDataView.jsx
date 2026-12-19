@@ -19,6 +19,8 @@ import axios, { endpoints } from "src/utils/axios";
 import EvaluationDrawer from "src/sections/common/EvaluationDrawer/EvaluationDrawer";
 import {
   isCanonicalRunCatalogUnavailableError,
+  isDatasetRunsCatalogFallback,
+  isEmptyInlineRunCatalog,
   useDatasetRuns,
   useExperimentDetail,
 } from "src/api/develop/runs";
@@ -163,7 +165,9 @@ function ExperimentDataView() {
   });
   const useClassicResultsFallback =
     isCanonicalRunCatalogUnavailableError(error) ||
-    isCanonicalRunCatalogUnavailableError(failureReason);
+    isCanonicalRunCatalogUnavailableError(failureReason) ||
+    isDatasetRunsCatalogFallback(experiment) ||
+    isEmptyInlineRunCatalog(experiment);
 
   const allRuns = useMemo(() => experiment?.runs ?? [], [experiment]);
   // The runs a link names, kept inside the experiment's readable catalog,
@@ -173,7 +177,9 @@ function ExperimentDataView() {
   const { history, runs, linked, apart } = useExperimentComparison(allRuns);
   const runIds = useMemo(() => runs.map((r) => r.run_id), [runs]);
   const datasetId = experiment?.dataset_id;
-  const { data: datasetRuns } = useDatasetRuns(datasetId);
+  const { data: datasetRuns } = useDatasetRuns(datasetId, {
+    enabled: Boolean(datasetId) && !useClassicResultsFallback,
+  });
   const hostRef = useRef(null);
   const openerRef = useRef(null);
   const wasOpen = useRef(false);

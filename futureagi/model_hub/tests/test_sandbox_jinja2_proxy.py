@@ -11,7 +11,11 @@ def local_python_sandbox(monkeypatch, settings):
     """Run Python code evals in the real local RestrictedPython subprocess."""
     monkeypatch.setattr(sandbox, "CODE_EXECUTOR_URL", "")
     settings.CODE_EXECUTOR_LOCAL_FALLBACK = True
-    monkeypatch.setattr(sandbox, "_local_fallback_allowed", lambda _lang: True)
+    from agentic_eval.core_evals.fi_utils.tests._local_sandbox_harness import (
+        patch_local_executor,
+    )
+
+    patch_local_executor(monkeypatch)
     settings.CLOUD_DEPLOYMENT = ""
 
 

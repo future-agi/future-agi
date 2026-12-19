@@ -11,7 +11,11 @@ from django.db import DataError, connection, models, transaction
 from django.utils import timezone
 
 from agentcc.models import AgentccAPIKey, AgentccRequestLog, AgentccSession
-from agentcc.services.key_metadata import RL_SESSION_METERING_PURPOSE
+from agentcc.services.key_metadata import (
+    KEY_BILLING_METADATA,
+    PLATFORM_FUNDED_BILLING,
+    RL_SESSION_METERING_PURPOSE,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -268,6 +272,23 @@ def _parse_datetime(value):
         return None
 
 
+def _entry_priced_at(entry):
+    """The entry's own UTC timestamp (else its start), the instant its catalogue
+    price is read at.
+
+    The gateway writes UTC, so a timestamp without an offset is read as UTC.
+    None (price at the clock) when the entry has neither as a usable time.
+    """
+    for value in (entry.get("timestamp"), entry.get("started_at")):
+        parsed = _parse_datetime(value) if value else None
+        if not isinstance(parsed, datetime):
+            continue
+        if parsed.tzinfo is None or parsed.utcoffset() is None:
+            return parsed.replace(tzinfo=UTC)
+        return parsed.astimezone(UTC)
+    return None
+
+
 def _truncate_json(value, max_size=MAX_BODY_SIZE):
     if value is None:
         return None
@@ -352,6 +373,7 @@ def _compute_cost(entry):
     )
     from agentic_eval.core_evals.run_prompt.model_pricing import get_model_info
 
+    priced_at = _entry_priced_at(entry)
     input_characters = optional_usage_count(metadata.get("input_characters"))
     output_characters = optional_usage_count(metadata.get("output_characters"))
     audio_seconds = optional_audio_seconds(metadata.get("audio_seconds"))
@@ -411,7 +433,7 @@ def _compute_cost(entry):
             token_usage["quality"] = quality
 
         try:
-            result = calculate_total_cost(model, token_usage) or {}
+            result = calculate_total_cost(model, token_usage, at=priced_at) or {}
             # Do not store generic default fallback estimates (such as the
             # $15/1M character TTS default) as a known request cost; leave
             # unpriced requests at 0 so they stay marked unpriced.
@@ -751,6 +773,25 @@ def _stored_payload_bytes(obj: AgentccRequestLog) -> int:
     )
 
 
+def _non_billed_platform_key_ids(key_ids) -> set[str]:
+    """Return gateway key ids whose traffic must not emit GATEWAY_REQUEST billing.
+
+    Includes both RL session metering keys (charged on the RL episode) and
+    org-bound platform gateway keys (already billed at the platform activity
+    level for Run prompt, eval judges, experiments, and Playground). Their
+    request logs, guardrails, and org budgets still apply normally.
+    """
+    ids = {key_id for key_id in key_ids if key_id}
+    if not ids:
+        return set()
+    platform_ids = set(
+        AgentccAPIKey.no_workspace_objects.filter(
+            gateway_key_id__in=ids, is_platform_key=True
+        ).values_list("gateway_key_id", flat=True)
+    )
+    return platform_ids | _rl_metering_key_ids(ids)
+
+
 def _rl_metering_key_ids(key_ids) -> set[str]:
     """Return gateway key ids bound to RL sessions as platform metering keys.
 
@@ -774,6 +815,17 @@ def _rl_metering_key_ids(key_ids) -> set[str]:
         )
         .values_list("gateway_key_id", flat=True)
     )
+
+
+_KEY_BILLING_LOG_METADATA = f"key_{KEY_BILLING_METADATA}"
+
+
+def _is_platform_funded_entry(entry: Any) -> bool:
+    """True when the gateway stamped ``key_billing=platform_funded`` from a key."""
+    metadata = entry.get("metadata") if isinstance(entry, dict) else None
+    if not isinstance(metadata, dict):
+        return False
+    return metadata.get(_KEY_BILLING_LOG_METADATA) == PLATFORM_FUNDED_BILLING
 
 
 def emit_gateway_log_bytes(
@@ -892,13 +944,14 @@ def _ingest_org_logs(org, logs):
         except Exception:  # noqa: BLE001 - email alert failure must not break ingestion
             logger.exception("email_alert_dispatch_failed", org_id=str(org.id))
 
-    # An RL session's metering key is the platform's own simulator traffic,
-    # charged on the episode (OME-2660): never a gateway request or stored-log row it bills itself.
-    metering_keys = _rl_metering_key_ids(o.api_key_id for o in objects)
+    # RL metering keys, org platform BYOK keys, and gateway-stamped
+    # platform-funded keys are platform traffic: never billed as gateway
+    # requests or stored log bytes.
+    metering_keys = _non_billed_platform_key_ids(o.api_key_id for o in objects)
     billed_pairs = [
         (o, e)
         for o, e in zip(objects, entries, strict=True)
-        if o.api_key_id not in metering_keys
+        if o.api_key_id not in metering_keys and not _is_platform_funded_entry(e)
     ]
     billed_objects = [o for o, _ in billed_pairs]
     billed_entries = [e for _, e in billed_pairs]
@@ -951,9 +1004,14 @@ def _ingest_unstored_logs(org, logs):
         compute_cost=_compute_cost,
         key_id_of=lambda e: _entry_key_id(e) or "",
     )
-    metering_keys = _rl_metering_key_ids(_entry_key_id(e) or "" for e in entries)
+    metering_keys = _non_billed_platform_key_ids(
+        _entry_key_id(e) or "" for e in entries
+    )
     billed_entries = [
-        e for e in entries if (_entry_key_id(e) or "") not in metering_keys
+        e
+        for e in entries
+        if (_entry_key_id(e) or "") not in metering_keys
+        and not _is_platform_funded_entry(e)
     ]
     _meter_requests(
         org,

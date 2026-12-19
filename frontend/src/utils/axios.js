@@ -1748,6 +1748,14 @@ export const endpoints = {
       // sections/common/Analysis/workbench/w5Api.js.
       // GET two runs' rows matched by a key
       resultsMatch: apiPath("/model-hub/results/match/"),
+      // POST promote a dataset preview evaluation into a persisted ranked ExperimentRun
+      promotePreviewRun: (datasetId) =>
+        apiPath(
+          "/model-hub/datasets/{dataset_id}/experiment-runs/promote-preview/",
+          {
+            dataset_id: datasetId,
+          },
+        ),
       // GET · POST leaderboards across datasets
       leaderboards: apiPath("/model-hub/leaderboards/"),
       // GET · PATCH · DELETE one leaderboard
@@ -1861,6 +1869,12 @@ export const endpoints = {
           "/model-hub/datasets/{dataset_id}/versions/{version_id}/changes/",
           { dataset_id: datasetId, version_id: versionId },
         ),
+    },
+    experimentRuns: {
+      traces: (runId) =>
+        apiPath("/model-hub/experiment-runs/{run_id}/traces/", {
+          run_id: runId,
+        }),
     },
     // Served runner routes only (src/api/develop/r4.js).
     r4: {
@@ -2899,13 +2913,9 @@ export const endpoints = {
     testPlayground: (id) =>
       apiPath("/agentcc/gateways/{id}/test-playground/", { id: id }),
     testPlaygroundStream: (id) =>
-      uncontractedApiPath("/agentcc/gateways/{id}/test-playground-stream/", {
-        id,
-      }),
-    managedModels: uncontractedApiPath("/agentcc/managed-models/"),
-    managedModelsCatalog: uncontractedApiPath(
-      "/agentcc/managed-models/catalog/",
-    ),
+      apiPath("/agentcc/gateways/{id}/test-playground-stream/", { id: id }),
+    managedModels: apiPath("/agentcc/managed-models/"),
+    managedModelsCatalog: apiPath("/agentcc/managed-models/catalog/"),
     toggleGuardrail: (id) =>
       apiPath("/agentcc/gateways/{id}/toggle-guardrail/", { id: id }),
     updateGuardrail: (id) =>
@@ -2997,11 +3007,11 @@ export const endpoints = {
         app_id: appId,
       }),
     connectorConnection: (appId) =>
-      uncontractedApiPath("/agentcc/connectors/apps/{app_id}/connection/", {
+      apiPath("/agentcc/connectors/apps/{app_id}/connection/", {
         app_id: appId,
       }),
     connectorAppConnection: (appId) =>
-      uncontractedApiPath("/agentcc/connectors/apps/{app_id}/connection/", {
+      apiPath("/agentcc/connectors/apps/{app_id}/connection/", {
         app_id: appId,
       }),
     mcpAnalytics: (gatewayId) =>

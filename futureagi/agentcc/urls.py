@@ -6,6 +6,10 @@ from agentcc.urls_connector_catalog import urlpatterns as connector_catalog_urlp
 from agentcc.urls_connector_oauth_clients import (
     urlpatterns as connector_oauth_clients_urlpatterns,
 )
+from agentcc.urls_hosted_connect import urlpatterns as hosted_connect_urlpatterns
+from agentcc.urls_hosted_connect_accounts import (
+    urlpatterns as hosted_connect_accounts_urlpatterns,
+)
 from agentcc.urls_mcp_analytics import urlpatterns as mcp_analytics_urlpatterns
 from agentcc.urls_mcp_approvals import urlpatterns as mcp_approvals_urlpatterns
 from agentcc.urls_mcp_connect import urlpatterns as mcp_connect_urlpatterns
@@ -31,6 +35,7 @@ from agentcc.views.gateway import AgentccGatewayViewSet
 from agentcc.views.guardrail_config import AgentccGuardrailConfigViewSet
 from agentcc.views.guardrail_feedback import AgentccGuardrailFeedbackViewSet
 from agentcc.views.guardrail_policy import AgentccGuardrailPolicyViewSet
+from agentcc.views.managed_models import AgentccManagedModelsViewSet
 from agentcc.views.managed_tool_pricing import ManagedToolPriceCardsInternalView
 from agentcc.views.managed_tool_usage import (
     ManagedToolSettingsView,
@@ -108,6 +113,11 @@ router.register(
     AgentccProviderCredentialViewSet,
     basename="agentcc-provider-credential",
 )
+router.register(
+    r"managed-models",
+    AgentccManagedModelsViewSet,
+    basename="agentcc-managed-models",
+)
 
 urlpatterns = [
     path("webhook/logs/", GatewayWebhookView.as_view(), name="agentcc-webhook-logs"),
@@ -160,6 +170,8 @@ urlpatterns = [
     *mcp_analytics_urlpatterns,
     *mcp_approvals_urlpatterns,
     *mcp_connect_urlpatterns,
+    *hosted_connect_urlpatterns,
+    *hosted_connect_accounts_urlpatterns,
     *mcp_credentials_urlpatterns,
     path("", include("agentcc.urls_mcp_oauth")),
     *mcp_registry_urlpatterns,
@@ -168,8 +180,11 @@ urlpatterns = [
     *connector_catalog_urlpatterns,
     *connector_oauth_clients_urlpatterns,
     *mcp_vendors_urlpatterns,
+    path("", include("agentcc.urls_mcp_service_provisioning")),
     *account_pools_urlpatterns,
     *siem_urlpatterns,
     path("", include("agentcc.urls_billing")),
+    # Settled-entry stream for enterprise billing service credentials.
+    path("", include("agentcc.urls_settled_entries")),
     *router.urls,
 ]

@@ -169,7 +169,9 @@ def configured_capacity(
         limited_by: WidthLimit
         if not enabled:
             limited_by = "flag_off"
-        elif org_limited or org_cap < global_ceiling:
+        elif (
+            org_limited or org_cap < global_ceiling
+        ) and capacity.parallelism >= ceiling:
             limited_by = "slot_limit"
         elif (
             profiles

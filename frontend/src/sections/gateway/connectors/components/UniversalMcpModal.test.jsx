@@ -27,7 +27,6 @@ describe("Universal MCP helpers", () => {
       clientId: "claude-code",
       mcpUrl: url,
       authMode: "oauth",
-      visibility: "all",
     });
     expect(oauth).toContain("claude mcp add --transport http");
     expect(oauth).not.toContain("Authorization");
@@ -35,9 +34,9 @@ describe("Universal MCP helpers", () => {
       clientId: "cursor",
       mcpUrl: url,
       authMode: "token",
-      visibility: "workspace",
     });
-    expect(token).toContain("future-agi-workspace");
+    expect(token).toContain("future-agi-mcp");
+    expect(token).not.toContain("future-agi-workspace");
     expect(token).toContain("Authorization");
     expect(token).toContain("AGENTCC_API_KEY");
   });
@@ -48,7 +47,6 @@ describe("Universal MCP helpers", () => {
       clientId: "vscode",
       mcpUrl: url,
       authMode: "oauth",
-      visibility: "all",
     });
     const parsed = JSON.parse(vscodeOauth.replace(/^\/\/[^\n]*\n/, ""));
     expect(parsed.inputs).toBeUndefined();
@@ -61,7 +59,6 @@ describe("Universal MCP helpers", () => {
       clientId: "codex",
       mcpUrl: url,
       authMode: "oauth",
-      visibility: "all",
     });
     expect(codexOauth).toContain("[mcp_servers.future-agi-mcp]");
     expect(codexOauth).not.toContain("bearer_token_env_var");
@@ -94,11 +91,6 @@ describe("UniversalMcpModal", () => {
       "Authorization: Bearer",
     );
 
-    fireEvent.click(screen.getByTestId("universal-mcp-scope-workspace"));
-    expect(screen.getByTestId("universal-mcp-exposure-pill")).toHaveTextContent(
-      "Exposes 3 Workspace apps · 62 tools",
-    );
-
     fireEvent.click(screen.getByTestId("universal-mcp-client-vscode"));
     expect(screen.getByTestId("universal-mcp-snippet")).toHaveTextContent(
       ".vscode/mcp.json",
@@ -115,7 +107,7 @@ describe("UniversalMcpModal", () => {
       }),
     ]);
     expect(
-      parsedVscode.servers["future-agi-workspace"].headers.Authorization,
+      parsedVscode.servers["future-agi-mcp"].headers.Authorization,
     ).toBe("Bearer ${input:agentccApiKey}");
 
     fireEvent.click(screen.getByTestId("universal-mcp-client-codex"));
@@ -123,8 +115,37 @@ describe("UniversalMcpModal", () => {
       "universal-mcp-snippet",
     ).textContent;
     expect(codexSnippet).toContain("~/.codex/config.toml");
-    expect(codexSnippet).toContain("[mcp_servers.future-agi-workspace]");
+    expect(codexSnippet).toContain("[mcp_servers.future-agi-mcp]");
     expect(codexSnippet).toContain('bearer_token_env_var = "AGENTCC_API_KEY"');
+  });
+
+  it("offers no connection visibility scope choice the setup cannot enforce", () => {
+    renderMcp(
+      <UniversalMcpModal
+        open
+        onClose={vi.fn()}
+        baseUrl="https://gw.example.com"
+        personalCount={1}
+        workspaceCount={1}
+        personalTools={2}
+        workspaceTools={3}
+      />,
+    );
+    expect(
+      screen.queryByRole("radiogroup", {
+        name: "Universal MCP connection visibility",
+      }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId("universal-mcp-scope-all"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId("universal-mcp-scope-workspace"),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText(/Workspace apps only/)).not.toBeInTheDocument();
+    expect(screen.getByTestId("universal-mcp-snippet")).not.toHaveTextContent(
+      "future-agi-workspace",
+    );
   });
 
   it("unwraps snippetBaseUrl objects without rendering [object Object]", () => {
@@ -547,6 +568,42 @@ describe("Universal MCP search-mode, filtered, unknown, and Omega CLI exposure",
       />,
     );
     expect(screen.queryByTestId("universal-mcp-auth-oauth")).toBeNull();
-    expect(screen.getByTestId("universal-mcp-auth-token")).toBeTruthy();
+    expect(screen.getByTestId("universal-mcp-auth-token")).toHaveTextContent(
+      "API Key / Scoped Token (Recommended)",
+    );
+  });
+
+  it("selects OAuth by default when clientOAuthEnabled is true", () => {
+    renderMcp(
+      <UniversalMcpModal
+        open
+        onClose={() => {}}
+        baseUrl="https://gw.example.com"
+        mcpConfig={CATALOG_MCP_CONFIG}
+        connectedApps={CONNECTED_APPS}
+        clientOAuthEnabled={true}
+      />,
+    );
+    const oauthOption = screen.getByTestId("universal-mcp-auth-oauth");
+    expect(oauthOption).toHaveTextContent("Sign in with OAuth (Recommended)");
+    expect(oauthOption.querySelector("input[type='radio']")).toBeChecked();
+  });
+
+  it("disables Copy URL and Copy snippet when the gateway URL is a placeholder", () => {
+    renderMcp(
+      <UniversalMcpModal
+        open
+        onClose={() => {}}
+        baseUrl={{ url: "https://YOUR_GATEWAY_URL/v1", isPlaceholder: true }}
+        mcpConfig={CATALOG_MCP_CONFIG}
+        connectedApps={CONNECTED_APPS}
+        clientOAuthEnabled={false}
+      />,
+    );
+    expect(screen.getByTestId("copy-universal-mcp-url-btn")).toBeDisabled();
+    expect(screen.getByTestId("copy-universal-mcp-snippet-btn")).toBeDisabled();
+    expect(
+      screen.getByTestId("universal-mcp-placeholder-notice"),
+    ).toBeInTheDocument();
   });
 });

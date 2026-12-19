@@ -27,7 +27,7 @@ import {
 } from "src/utils/postLoginTarget";
 import { useSnackbar } from "src/components/snackbar";
 import { claimPendingAwsMarketplaceLink } from "../aws-marketplace-link";
-import { redeemSsoHandoff } from "../saml-bootstrap";
+import { redeemSsoHandoff, replaceLocationWithout } from "../saml-bootstrap";
 
 // ----------------------------------------------------------------------
 
@@ -44,34 +44,6 @@ const SSO_URL_PARAMS = ["sso_code", "sso_token", "is_new_user"];
 
 function readHandoffParam(hashParams, queryParams, name) {
   return hashParams.get(name) ?? queryParams.get(name);
-}
-
-function stripSsoParamsFromUrl(queryParams, hashParams) {
-  const hasQueryParam = SSO_URL_PARAMS.some((name) => queryParams.has(name));
-  const hasHashParam = SSO_URL_PARAMS.some((name) => hashParams.has(name));
-  if (!hasQueryParam && !hasHashParam) return;
-
-  let nextSearch = window.location.search || "";
-  if (hasQueryParam) {
-    const cleanQuery = new URLSearchParams(queryParams);
-    SSO_URL_PARAMS.forEach((name) => cleanQuery.delete(name));
-    const serialized = cleanQuery.toString();
-    nextSearch = serialized ? `?${serialized}` : "";
-  }
-
-  let nextHash = window.location.hash || "";
-  if (hasHashParam) {
-    const cleanHash = new URLSearchParams(hashParams);
-    SSO_URL_PARAMS.forEach((name) => cleanHash.delete(name));
-    const serialized = cleanHash.toString();
-    nextHash = serialized ? `#${serialized}` : "";
-  }
-
-  window.history.replaceState(
-    null,
-    "",
-    `${window.location.pathname}${nextSearch}${nextHash}`,
-  );
 }
 
 // ----------------------------------------------------------------------
@@ -125,7 +97,7 @@ function Container({ children }) {
       if (ssoCode) {
         if (handoffAttempted.current) return;
         handoffAttempted.current = true;
-        stripSsoParamsFromUrl(queryParams, hashParams);
+        replaceLocationWithout(SSO_URL_PARAMS);
         redeemSsoHandoff(ssoCode, handoffKind)
           .then(() => {
             if (isNewOAuthUser) {
@@ -190,7 +162,7 @@ function Container({ children }) {
 
       router.replace(href);
     } else {
-      stripSsoParamsFromUrl(queryParams, hashParams);
+      replaceLocationWithout(SSO_URL_PARAMS);
       const storedSamlNext = sessionStorage.getItem("fai_saml_next");
       if (storedSamlNext !== null) {
         sessionStorage.removeItem("fai_saml_next");
@@ -247,6 +219,7 @@ function Container({ children }) {
     const setupOrgPath = paths.auth?.jwt?.setup_org || "/auth/jwt/setup-org";
     if (
       window.location.pathname.startsWith("/mcp/") ||
+      window.location.pathname === "/gateway/mcp/authorize" ||
       window.location.pathname === setupOrgPath
     ) {
       return;
@@ -346,6 +319,7 @@ function Container({ children }) {
   useEffect(() => {
     // Skip redirect logic for standalone pages (e.g. MCP OAuth consent)
     if (window.location.pathname.startsWith("/mcp/")) return;
+    if (window.location.pathname === "/gateway/mcp/authorize") return;
     if (!user || !isOrgReady) return;
     if (user?.requires_org_setup) return;
     // Once onboarding is complete, users with an organization_role are fully

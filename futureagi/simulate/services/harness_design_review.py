@@ -667,6 +667,11 @@ def _close_reading(
             "updated_at",
         ]
     )
+    from simulate.services.hosted_harness_key_retirement import (
+        schedule_job_sandbox_key_retirement,
+    )
+
+    schedule_job_sandbox_key_retirement(job.id)
     project_terminal_job_onto_run(job, now)
     logger.info("design_reading_failed", environment_id=str(job.id), code=code)
 
@@ -1573,6 +1578,13 @@ def approve(
                     "approved_seed_key": seed_key,
                 },
             )
+            # The approval starts a new build under this job's id: what an earlier
+            # attempt's lapsed lease left must not carry its place into it.
+            from simulate.services.sandbox_admission import (
+                fence_lapsed_hosted_job_slots,
+            )
+
+            fence_lapsed_hosted_job_slots(locked.id)
             locked.state = HostedHarnessJob.State.QUEUED
             locked.current_stage = AWAITING_REVIEW if sourced else "queued"
             locked.save(

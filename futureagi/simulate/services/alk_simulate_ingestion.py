@@ -50,6 +50,10 @@ from simulate.models.test_execution import CallTranscript
 from simulate.pydantic_schemas.chat import ChatRole
 from simulate.semantics import SupportedProviders
 from simulate.serializers.alk_simulate_ingestion import MAX_RESULT_DURATION_SECONDS
+from simulate.services.call_metadata_prompts import (
+    CALL_PROMPT_REFS_KEY,
+    deduplicate_call_metadata_prompts,
+)
 from simulate.services.call_provider import HOSTED_TARGET_PROVIDER
 from simulate.services.call_transcripts import SpokenTurn, store_transcript
 from simulate.services.harness_run_evals import stamp_eval_queued
@@ -70,6 +74,14 @@ from simulate.services.test_executor import (
 from simulate.types import worker_subject_id
 from simulate.utils.ended_reason import to_canonical_ended_reason
 from simulate.utils.eval_summary import INCONCLUSIVE_OUTPUT, NOT_APPLICABLE_OUTPUT
+from simulate.utils.processing_outcomes import (
+    HARNESS_VERDICT_WITHHELD_KEY,
+    SILENT_AGENT_SKIP_REASON,
+    build_skipped_eval_output_payload,
+    is_harness_verdict_withheld,
+    is_silent_agent_skip,
+    set_processing_skip_metadata,
+)
 from simulate.utils.test_execution_utils import (
     generate_simulator_agent_prompt,
     is_fix_check_run,
@@ -725,6 +737,11 @@ def _provision_agent_definition(
             raise ALKSimulateIngestionError(
                 "agent definition modality does not match the ALK run modality"
             )
+        # A run recorded against an existing agent is use of it: the Agents
+        # list orders by this.
+        AgentDefinition.no_workspace_objects.filter(id=agent_definition.id).update(
+            updated_at=timezone.now()
+        )
         return agent_definition
     return AgentDefinition.objects.create(
         agent_name=agent_name or "alk-sdk-agent",
@@ -866,6 +883,7 @@ def provision_alk_sim_run_test(
                     f"scenario(s) not found: {', '.join(missing)}"
                 )
 
+        supplied_agent = agent_definition is not None
         agent_definition = agent_definition or _provision_agent_definition(
             organization,
             agent_definition_id,
@@ -885,6 +903,12 @@ def provision_alk_sim_run_test(
         ):
             raise ALKSimulateIngestionError(
                 "Tool-call evaluation is not available for a voice environment yet"
+            )
+        if supplied_agent:
+            # A run recorded against an agent the caller handed in is use of it
+            # too, as when it is found by id: the Agents list orders by this.
+            AgentDefinition.no_workspace_objects.filter(id=agent_definition.id).update(
+                updated_at=timezone.now()
             )
 
         if scenario_ids:
@@ -1666,6 +1690,12 @@ def create_alk_sim_call_execution_batch(
             CallExecution.objects.bulk_update(adopted, ["call_metadata"])
         update_fields = []
         if new_calls:
+            if deduplicate_call_metadata_prompts(
+                locked_execution,
+                new_calls,
+                total_expected_calls=len(expected_calls),
+            ):
+                update_fields.append("execution_metadata")
             CallExecution.objects.bulk_create(new_calls)
             locked_execution.total_calls = len(existing_calls) + len(new_calls)
             update_fields.append("total_calls")
@@ -1718,11 +1748,20 @@ def precreate_alk_sim_call_executions(
             missing_calls.append(expected_call)
             ordered_calls.append(expected_call)
 
+        prompt_store_changed = False
         if missing_calls:
+            prompt_store_changed = deduplicate_call_metadata_prompts(
+                locked_execution,
+                missing_calls,
+                total_expected_calls=len(expected_calls),
+            )
             CallExecution.objects.bulk_create(missing_calls)
 
         locked_execution.total_calls = len(ordered_calls)
-        locked_execution.save(update_fields=["total_calls"])
+        update_fields = ["total_calls"]
+        if prompt_store_changed:
+            update_fields.append("execution_metadata")
+        locked_execution.save(update_fields=update_fields)
         return [str(call.id) for call in ordered_calls]
 
 
@@ -2332,6 +2371,7 @@ PREALLOCATED_CALL_METADATA_KEYS = (
     "max_call_duration_in_minutes",
     "initial_message_delay",
     "system_prompt",
+    CALL_PROMPT_REFS_KEY,
     "harness_execution_key",
     "harness_scenario_key",
     "harness_trial_index",
@@ -2524,7 +2564,6 @@ def _apply_payload(
     _reconcile_template_row_attribution(call_execution, payload, sdk_caller=sdk_caller)
 
     segments = payload.get("transcript") or []
-    _apply_harness_evaluation_outputs(call_execution, transcript_segments=segments)
     is_text = (
         call_execution.simulation_call_type == CallExecution.SimulationCallType.TEXT
     )
@@ -2542,6 +2581,7 @@ def _apply_payload(
             _store_alk_chat_messages(call_execution, segments)
             call_execution.transcript_available = True
             call_execution.message_count = len(segments)
+        _apply_harness_verdicts(call_execution, segments)
         call_execution.save()
         from simulate.utils.chat_simulation import _aggregate_chat_metrics
 
@@ -2592,6 +2632,7 @@ def _apply_payload(
             )
             call_execution.transcript_available = True
 
+        _apply_harness_verdicts(call_execution, segments)
         _apply_conversation_metrics(call_execution)
         if not duration_frozen:
             # A re-PATCH that omits the duration cannot lower the stored one.
@@ -2882,7 +2923,7 @@ def _store_alk_chat_messages(
     current: dict | None = None
     for seg in segments:
         role = (seg.get("speaker_role") or "").lower()
-        if not (seg.get("content") or "").strip():
+        if not (seg.get("content") or "").strip() and not seg.get("tool_calls"):
             continue
         if role in {"user", "customer", "actor", "task"}:
             # Someone else in the conversation (an actor) writes on the person's side, as their own turn.
@@ -3201,10 +3242,177 @@ def _render_harness_transcript(segments: list[dict[str, Any]]) -> str:
     return "\n".join(lines)
 
 
+def _agent_acted_in(segments: list[dict[str, Any]] | None) -> bool:
+    """Whether an agent segment carries tool calls: it answered without words."""
+    return any(
+        isinstance(segment, dict)
+        and segment.get("tool_calls")
+        and str(segment.get("speaker_role") or "").lower()
+        in {"assistant", "tool_calls"}
+        for segment in segments or ()
+    )
+
+
+def _call_agent_acted(
+    call_execution: CallExecution, segments: list[dict[str, Any]] | None = None
+) -> bool:
+    """Whether the tested agent spoke, called tools, or took visual CUA actions."""
+    from simulate.services.hosted_harness_ingestion import (
+        _cua_agent_acted,
+        has_stored_tool_calls_data,
+    )
+    from simulate.services.test_executor import conversation_presence_signals
+
+    _, has_agent_message, _ = conversation_presence_signals(call_execution)
+    return (
+        has_agent_message
+        or _agent_acted_in(segments)
+        or has_stored_tool_calls_data(
+            getattr(call_execution, "provider_call_data", None)
+        )
+        or _cua_agent_acted(call_execution)
+    )
+
+
+def _skip_harness_evals_without_agent(
+    call_execution: CallExecution, segments: list[dict[str, Any]] | None = None
+) -> bool:
+    """Withhold passing harness verdicts of a call the agent never answered.
+
+    Explicit failing harness entries are preserved; passing, scored, and other
+    non-failing harness entries become skipped payloads, and the call is marked
+    ``processing_skipped`` and ``harness_verdict_withheld``. Run once transcript
+    rows and visual/tool artifacts are stored. A call that later shows agent
+    activity loses an earlier silent-agent mark.
+    """
+    from simulate.services.hosted_harness_ingestion import _is_failing_harness_entry
+
+    if _call_agent_acted(call_execution, segments):
+        metadata = call_execution.call_metadata
+        if is_silent_agent_skip(metadata):
+            metadata = set_processing_skip_metadata(metadata, skipped=False)
+        if is_harness_verdict_withheld(metadata):
+            metadata = {
+                k: v for k, v in metadata.items() if k != HARNESS_VERDICT_WITHHELD_KEY
+            }
+        call_execution.call_metadata = metadata
+        return False
+
+    outputs = dict(call_execution.eval_outputs or {})
+    harness_ids = [
+        output_id
+        for output_id, entry in outputs.items()
+        if isinstance(entry, dict) and entry.get("source") == "harness"
+    ]
+    specs: Mapping[str, Any] = {}
+    if harness_ids:
+        execution = getattr(call_execution, "test_execution", None)
+        run_test_id = getattr(execution, "run_test_id", None)
+        if run_test_id is not None:
+            from simulate.services.run_results_v3_scoring import live_eval_specs
+
+            specs = live_eval_specs(run_test_id)
+
+    for output_id in harness_ids:
+        entry = outputs[output_id]
+        live = specs.get(str(output_id))
+        spec = live.spec if live is not None else None
+        if _is_failing_harness_entry(entry, spec):
+            continue
+        skipped_entry: dict[str, Any] = {
+            **build_skipped_eval_output_payload(
+                eval_name=entry.get("name") or "",
+                reason=SILENT_AGENT_SKIP_REASON,
+            ),
+            "source": "harness",
+        }
+        for preserved_key in ("subject", "kind", "platform_template"):
+            if preserved_key in entry:
+                skipped_entry[preserved_key] = entry[preserved_key]
+        outputs[output_id] = skipped_entry
+
+    call_execution.eval_outputs = outputs
+    call_execution.call_metadata = {
+        **set_processing_skip_metadata(
+            call_execution.call_metadata,
+            skipped=True,
+            reason=SILENT_AGENT_SKIP_REASON,
+        ),
+        HARNESS_VERDICT_WITHHELD_KEY: True,
+    }
+    return True
+
+
+def _should_skip_silent_withhold_for_alk_call(
+    call_execution: CallExecution, segments: list[dict[str, Any]]
+) -> bool:
+    from simulate.services.run_results_v3_scoring import HARNESS_ERROR, HARNESS_FAILED
+
+    if call_execution.status in (
+        CallExecution.CallStatus.FAILED,
+        CallExecution.CallStatus.CANCELLED,
+    ):
+        return True
+    metadata = (
+        call_execution.call_metadata
+        if isinstance(call_execution.call_metadata, dict)
+        else {}
+    )
+    outcome_status = str(metadata.get("harness_outcome_status") or "").strip().lower()
+    if outcome_status in (*HARNESS_ERROR, "skipped"):
+        return True
+    receipt = metadata.get("hosted_harness_receipt")
+    if isinstance(receipt, dict):
+        receipt_status = str(receipt.get("status") or "").strip().lower()
+        if receipt_status in (*HARNESS_ERROR, "skipped"):
+            return True
+        if (
+            "call" in receipt
+            and receipt.get("call") is None
+            and (receipt_status in HARNESS_FAILED or outcome_status in HARNESS_FAILED)
+        ):
+            return True
+        receipt_call = receipt.get("call")
+        if (
+            isinstance(receipt_call, dict)
+            and not segments
+            and not call_execution.transcript_available
+            and not metadata.get("alk_visual_artifacts")
+            and isinstance(receipt_call.get("turns"), int)
+            and not isinstance(receipt_call.get("turns"), bool)
+            and receipt_call["turns"] > 0
+        ):
+            return True
+    return False
+
+
+def _apply_harness_verdicts(
+    call_execution: CallExecution, segments: list[dict[str, Any]]
+) -> None:
+    """Store harness verdicts, then withhold passing ones if the agent never answered."""
+    _apply_harness_evaluation_outputs(
+        call_execution,
+        transcript_segments=segments,
+        localize_errors=_call_agent_acted(call_execution, segments),
+    )
+    if _should_skip_silent_withhold_for_alk_call(call_execution, segments):
+        metadata = call_execution.call_metadata
+        if is_silent_agent_skip(metadata):
+            metadata = set_processing_skip_metadata(metadata, skipped=False)
+        if is_harness_verdict_withheld(metadata):
+            metadata = {
+                k: v for k, v in metadata.items() if k != HARNESS_VERDICT_WITHHELD_KEY
+            }
+        call_execution.call_metadata = metadata
+        return
+    _skip_harness_evals_without_agent(call_execution, segments)
+
+
 def _apply_harness_evaluation_outputs(
     call_execution: CallExecution,
     *,
     transcript_segments: list[dict[str, Any]] | None = None,
+    localize_errors: bool = True,
 ) -> None:
     """Normalize execution-backed harness checks into the platform eval shape.
 
@@ -3225,6 +3433,7 @@ def _apply_harness_evaluation_outputs(
     # Nobody reads the localizer on a fix's check run, so it is not paid for there.
     # Asked once, and only when a localizer would run.
     check_run: bool | None = None
+    keeps_recordings: bool | None = None
     for evaluation in evaluations:
         if not isinstance(evaluation, dict):
             continue
@@ -3253,6 +3462,23 @@ def _apply_harness_evaluation_outputs(
                     else f"{run_test.id}:{kind}:{name}",
                 )
             )
+
+        if bool(evaluation.get("grading_error")):
+            outputs[output_id] = {
+                "name": name,
+                "output": None,
+                "output_type": "Pass/Fail",
+                "reason": str(evaluation.get("reason") or "")[:10000],
+                **({"subject": subject} if worker else {}),
+                "status": "failed",
+                "source": "harness",
+                "kind": kind,
+                "platform_template": str(evaluation.get("platform_template") or "")[
+                    :2000
+                ],
+                "grading_error": True,
+            }
+            continue
 
         if evaluation.get("score") is not None:
             try:
@@ -3289,12 +3515,19 @@ def _apply_harness_evaluation_outputs(
         # that the native evaluator would create; merely setting
         # SimulateEvalConfig.error_localizer does not dispatch one. The task's
         # deterministic (call, config) source ID keeps result retries idempotent.
-        if config is not None and config.error_localizer:
+        if localize_errors and config is not None and config.error_localizer:
             if check_run is None:
                 check_run = is_fix_check_run(call_execution.test_execution_id)
+            if keeps_recordings is None:
+                from simulate.utils.recording_visibility import call_recordings_kept
+
+                try:
+                    keeps_recordings = call_recordings_kept(call_execution)
+                except Exception:  # noqa: BLE001 - fail closed when visibility cannot be read
+                    keeps_recordings = False
             transcript = (
                 ""
-                if check_run
+                if check_run or not keeps_recordings
                 else _render_harness_transcript(transcript_segments or [])
             )
             if transcript:

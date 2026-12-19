@@ -30,6 +30,7 @@ import { paths } from "src/routes/paths";
 import { isSurfaceShown } from "src/launch/launchSwitch";
 import { omegaDashboardRoutes, omegaSettingsRoutes } from "./omega";
 import DatasetListPageGate from "./DatasetListPageGate";
+import DatasetTabGate from "./DatasetTabGate";
 import InsightsHubGate from "src/sections/insights-hub/InsightsHubGate";
 import InsightsHubLanding from "src/sections/insights-hub/InsightsHubLanding";
 import { HUB_TABS } from "src/sections/insights-hub/insightsHubLinks";
@@ -56,14 +57,32 @@ const Develop = lazyWithRetry(
 const DevelopDetail = lazyWithRetry(
   () => import("src/pages/dashboard/Develop/DevelopDetail"),
 );
+const NativeCompareIndexRedirect = lazyWithRetry(
+  () => import("./NativeCompareIndexRedirect"),
+);
 const ExperimentWrapper = lazyWithRetry(
   () => import("src/pages/dashboard/Develop/ExperimentWrapper"),
+);
+const ExperimentMatrix = lazyWithRetry(
+  () => import("src/pages/dashboard/Develop/ExperimentMatrix"),
+);
+const ExperimentPaths = lazyWithRetry(
+  () => import("src/pages/dashboard/Develop/ExperimentPaths"),
+);
+const DatasetCompare = lazyWithRetry(
+  () => import("src/pages/dashboard/Develop/DatasetCompare"),
+);
+const DatasetReview = lazyWithRetry(
+  () => import("src/pages/dashboard/Develop/DatasetReview"),
 );
 const ExperimentData = lazyWithRetry(
   () => import("src/pages/dashboard/Develop/ExperimentData"),
 );
 const ExperimentSummary = lazyWithRetry(
   () => import("src/pages/dashboard/Develop/ExperimentSummary"),
+);
+const ExperimentTraces = lazyWithRetry(
+  () => import("src/sections/experiment-detail/traces/ExperimentTraces"),
 );
 const TaskCompare = lazyWithRetry(
   () => import("src/pages/dashboard/Develop/TaskCompare"),
@@ -141,6 +160,9 @@ const OrgSettings = lazyWithRetry(
 );
 const SkillsSpendPolicyPage = lazyWithRetry(
   () => import("src/pages/dashboard/skills/SkillsSpendPolicyPage"),
+);
+const SkillsWebhooksPage = lazyWithRetry(
+  () => import("src/pages/dashboard/skills/SkillsWebhooksPage"),
 );
 const SkillsWorkspaceLayout = lazyWithRetry(
   () => import("src/sections/skills/components/SkillsWorkspaceLayout"),
@@ -838,6 +860,14 @@ const DashboardRoutes = () => {
     </AuthGuard>
   );
 };
+
+function CompareIndexRedirect() {
+  return (
+    <Suspense fallback={<LoadingScreen />}>
+      <NativeCompareIndexRedirect />
+    </Suspense>
+  );
+}
 
 // `whyExplainer`: whether the change explainer routes (the list and one
 // explanation) are registered. The Router passes useWhyExplainerRoute();
@@ -1597,6 +1627,17 @@ export const dashboardRoutes = (
           path: ":dataset/compare/tasks",
           element: <TaskCompare />,
         },
+        {
+          path: ":dataset/compare",
+          element: <DatasetCompare />,
+          children: [
+            { index: true, element: <CompareIndexRedirect /> },
+            { path: "data", element: null },
+            { path: "matrix", element: null },
+            { path: "paths", element: null },
+            { path: "summary", element: null },
+          ],
+        },
         // Keep the deep-link routes ahead of the dataset wildcard. When the
         // launch surface is off, redirect at the route boundary so the page
         // never mounts and cannot start Leaderboards queries.
@@ -1617,8 +1658,16 @@ export const dashboardRoutes = (
           ),
         },
         {
+          path: ":dataset/review/:queueId",
+          element: <DatasetReview />,
+        },
+        {
           path: ":dataset",
-          element: <DevelopDetail />,
+          element: (
+            <DatasetTabGate>
+              <DevelopDetail />
+            </DatasetTabGate>
+          ),
           children: [
             {
               path: "preview/:id",
@@ -1639,8 +1688,20 @@ export const dashboardRoutes = (
               element: <ExperimentData />,
             },
             {
+              path: "matrix",
+              element: <ExperimentMatrix />,
+            },
+            {
+              path: "paths",
+              element: <ExperimentPaths />,
+            },
+            {
               path: "summary",
               element: <ExperimentSummary />,
+            },
+            {
+              path: "traces",
+              element: <ExperimentTraces />,
             },
           ],
         },
@@ -1707,6 +1768,7 @@ export const dashboardRoutes = (
         { path: "reviews", element: <SkillsReviewsPage /> },
         { path: "archived", element: <ArchivedSkillsPage /> },
         { path: "allowance", element: <SkillsSpendPolicyPage /> },
+        { path: "webhooks", element: <SkillsWebhooksPage /> },
         { path: ":skillId", element: <SkillDetailPage /> },
         { path: ":skillId/edit", element: <SkillEditorPage /> },
         { path: ":skillId/compare", element: <SkillComparePage /> },

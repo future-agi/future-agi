@@ -57,6 +57,7 @@ const REFUSAL_FIELDS = {
   api_key: "apiKey",
   assistant_id: "assistantId",
   instrumentation: "observabilityEnabled",
+  observability_enabled: "observabilityEnabled",
 };
 
 export const useAgentSubmit = ({

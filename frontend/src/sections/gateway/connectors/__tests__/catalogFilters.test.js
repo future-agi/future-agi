@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -180,7 +181,7 @@ describe("catalogFilters", () => {
     }
 
     const deadHostsFile = path.resolve(
-      __dirname,
+      path.dirname(fileURLToPath(import.meta.url)),
       "../../../../../agentcc-gateway/catalog/connectors/dead-hosts.json",
     );
     if (fs.existsSync(deadHostsFile)) {

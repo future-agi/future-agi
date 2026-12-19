@@ -66,7 +66,7 @@ describe("GatewayRail spacing contract (browser fit pending)", () => {
     ).toBeNull();
     expect(screen.queryByRole("button")).toBeNull();
   });
-  it("has 19 items in 6 groups, Connected Accounts, Connectors & MCP among them, Billing & credits not", () => {
+  it("has 19 items in 6 groups, Connected accounts, Connectors & MCP among them, Billing & credits not", () => {
     const groups = gatewayRailGroups({ integrations: true });
     expect(groups).toHaveLength(6);
     const titles = groups.flatMap((group) => group.items.map((i) => i.title));

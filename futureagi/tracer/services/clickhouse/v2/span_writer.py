@@ -1,21 +1,28 @@
 """Post-commit PG span snapshots -> v2 ClickHouse spans, without legacy CDC.
 
-Callers capture the rows inside their PG transaction and schedule the mirror
-with on_commit. Versions come from the saved PG revision, not callback time:
-retries are idempotent and a delayed older callback cannot beat a newer update.
-Like the trace/curated writers this is best-effort; failures are logged, and PG
-retains the rows for reconciliation.
+Callers capture the rows, or only their ids, inside their PG transaction and
+schedule the mirror with on_commit. Versions come from the saved PG revision,
+not callback time: retries are idempotent and a delayed older callback cannot
+beat a newer update, so a PG write that changes a span also moves its
+``updated_at``. Callers check
+``span_dual_write_enabled`` before capturing, so nothing is copied while the
+legacy chain still feeds ``spans``. Like the trace/curated writers this is
+best-effort; failures are logged, and PG retains the rows for reconciliation.
 """
 
+import os
+import sys
 from copy import deepcopy
 from datetime import UTC, datetime
 
 import structlog
+from django.db import DatabaseError, InterfaceError, models, transaction
 
 from tracer.services.clickhouse.v2 import trace_writer
 from tracer.services.clickhouse.v2.adapter import (
     CH_INSERT_COLUMNS,
     EXPECTED_PG_COLUMNS,
+    AdapterError,
     adapt,
     row_to_tuple,
 )
@@ -23,6 +30,26 @@ from tracer.services.clickhouse.v2.adapter import (
 log = structlog.get_logger("ch25.span_writer")
 _COLUMNS = (*CH_INSERT_COLUMNS, "_version")
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+# Stored rows read back per insert: each holds a span's full content.
+_STORED_ROWS_CHUNK = 500
+# Trace ids per tombstone call. The ids are inlined into each statement, and
+# ClickHouse parses at most max_query_size (256 KiB) of one (span_reader
+# binds 2,500 ids for the same reason).
+_TOMBSTONE_TRACE_CHUNK = 1000
+# Trace ids per queued tombstone task, so its arguments stay a small payload.
+_TOMBSTONE_TASK_TRACES = 5000
+# How long a request waits for Temporal to accept a tombstone task.
+_QUEUE_TIMEOUT_SECONDS = 5
+
+
+def span_dual_write_enabled():
+    """Mirror PG spans while the legacy CDC chain is dropped (this writer
+    replaces it) or when CH25_SPAN_DUAL_WRITE is set. An explicit value wins,
+    independently of the trace flag."""
+    explicit = os.getenv("CH25_SPAN_DUAL_WRITE")
+    return trace_writer._truthy(
+        explicit if explicit is not None else os.getenv("CH25_DROP_LEGACY_CDC_CHAIN")
+    )
 
 
 def span_to_pg_row(span, trace_session_id):
@@ -37,6 +64,178 @@ def span_to_pg_row(span, trace_session_id):
             "trace_session_id": trace_session_id,
         }
     )
+
+
+def stored_span_rows(span_ids, *, project_id=None):
+    """Adapter rows of these spans as the current transaction stores them.
+
+    For writers whose in-memory spans can differ from what PG kept. Each row
+    takes its trace's session id from the same query; a span whose trace row
+    is missing is left out.
+
+    Best-effort: the read runs in its own savepoint, so a database error
+    neither aborts the caller's transaction nor fails its write. It is logged
+    with counts and the error class only, and ``None`` is returned: the
+    caller then sends nothing for that write, since a partial read could
+    leave a moved span under two keys.
+    """
+    from tracer.models.observation_span import ObservationSpan
+
+    ids = list(dict.fromkeys(str(span_id) for span_id in span_ids if span_id))
+    if not ids:
+        return []
+    columns = [name for name in EXPECTED_PG_COLUMNS if name != "trace_session_id"]
+    rows: models.QuerySet[ObservationSpan] = models.QuerySet(
+        model=ObservationSpan, using="default"
+    )
+    rows = rows.filter(pk__in=ids)
+    if project_id is not None:
+        rows = rows.filter(project_id=project_id)
+    try:
+        with transaction.atomic(using="default"):
+            return [
+                {
+                    **{name: row[name] for name in columns},
+                    "trace_session_id": row["trace__session_id"],
+                }
+                for row in rows.order_by().values(*columns, "trace__session_id")
+            ]
+    except (DatabaseError, InterfaceError) as exc:
+        log.warning(
+            "span_dual_write_read_failed",
+            n_spans=len(ids),
+            error_type=type(exc).__name__,
+        )
+        return None
+
+
+def changed_span_rows(rows, previous_spans):
+    """The ``rows`` whose stored content differs from their pre-image.
+
+    ``updated_at`` is left out of the comparison. The insert-time rollups on
+    ``spans`` count every insert, so a replay that changed nothing is not sent.
+    """
+    previous = {row["id"]: row for row in previous_spans}
+    return [
+        row
+        for row in rows
+        if row["id"] not in previous
+        or any(
+            value != previous[row["id"]].get(name)
+            for name, value in row.items()
+            if name != "updated_at"
+        )
+    ]
+
+
+def deleted_span_rows(rows):
+    """Copies of ``rows`` marked deleted, versioned now, for spans PG removed."""
+    now = datetime.now(UTC)
+    return [{**row, "deleted": True, "updated_at": now} for row in rows]
+
+
+def mirror_stored_spans_on_commit(span_ids, *, previous_spans=()):
+    """Mirror the stored rows of these spans to ClickHouse ``spans`` after commit.
+
+    Only the ids are held until the caller's transaction commits, so a write
+    that rolls back sends nothing. The rows are then read back,
+    ``_STORED_ROWS_CHUNK`` at a time, and each chunk is one insert, so the
+    mirror carries what PG stored, versioned by its ``updated_at``, and holds
+    one chunk at a time. ``previous_spans`` are pre-images whose old key is
+    retired (``mirror_spans_to_clickhouse``). Outside a transaction the rows
+    are read and sent at once. Nothing is read while the flag is off.
+    """
+    if not span_dual_write_enabled():
+        return
+    ids = list(dict.fromkeys(str(span_id) for span_id in span_ids if span_id))
+    if not ids:
+        return
+    previous = list(previous_spans)
+
+    def mirror():
+        for start in range(0, len(ids), _STORED_ROWS_CHUNK):
+            rows = stored_span_rows(ids[start : start + _STORED_ROWS_CHUNK])
+            if rows:
+                mirror_spans_to_clickhouse(rows, previous_spans=previous)
+
+    transaction.on_commit(mirror)
+
+
+def retire_trace_spans_on_commit(project_id, trace_ids):
+    """After the PG soft delete of these traces commits, queue their tombstones.
+
+    A PG soft delete is a queryset update, so no mirrored row carries it. The
+    commit callback only queues ``tombstone_trace_spans_task``, one per
+    ``_TOMBSTONE_TASK_TRACES`` trace ids, and reads nothing from ClickHouse on
+    the request thread. The task (``tombstone_trace_spans``) reads the traces'
+    live spans through ``collector_tombstones`` and writes ``is_deleted`` rows
+    at a newer version, so the deleted spans leave Observe once it runs; the
+    worker retries a run that fails. A task that cannot be queued is logged
+    with counts only, and the PG delete stands. Nothing is queued while the
+    flag is off.
+    """
+    if not span_dual_write_enabled():
+        return
+    ids = list(dict.fromkeys(str(trace_id) for trace_id in trace_ids if trace_id))
+    if not ids:
+        return
+    project = str(project_id)
+
+    def retire():
+        _queue_tombstones(project, ids)
+
+    transaction.on_commit(retire)
+
+
+def _queue_tombstones(project_id, trace_ids):
+    from tracer.tasks.span_tombstones import tombstone_trace_spans_task
+
+    for start in range(0, len(trace_ids), _TOMBSTONE_TASK_TRACES):
+        chunk = trace_ids[start : start + _TOMBSTONE_TASK_TRACES]
+        try:
+            tombstone_trace_spans_task.apply_async(
+                args=[project_id, chunk],
+                dispatch_timeout_seconds=_QUEUE_TIMEOUT_SECONDS,
+            )
+        except Exception as exc:  # noqa: BLE001 - best-effort; the PG delete stands
+            log.error(
+                "span_dual_write_tombstone_not_queued",
+                n_traces=len(chunk),
+                error_type=type(exc).__name__,
+            )
+
+
+def tombstone_trace_spans(project_id, trace_ids):
+    """Write ``is_deleted`` rows for every live ClickHouse span of these traces.
+
+    The body of ``tombstone_trace_spans_task``: ``_TOMBSTONE_TRACE_CHUNK``
+    traces per ``collector_tombstones`` call, each paged through with no cap,
+    so a delete of any size leaves no live span. A failure is logged with
+    counts and the error class only, then raised without its message (a
+    ClickHouse error can quote span content) so the worker retries the task.
+    A retry is idempotent: a span already tombstoned is no longer live.
+    Returns the number of tombstones written.
+    """
+    from tracer.services.clickhouse.v2 import collector_tombstones
+
+    ids = list(dict.fromkeys(str(trace_id) for trace_id in trace_ids if trace_id))
+    written = 0
+    for start in range(0, len(ids), _TOMBSTONE_TRACE_CHUNK):
+        try:
+            written += collector_tombstones.tombstone_spans(
+                project_id,
+                ids[start : start + _TOMBSTONE_TRACE_CHUNK],
+                limit=sys.maxsize,
+            )
+        except Exception as exc:  # noqa: BLE001 - raised again without the message
+            log.warning(
+                "span_dual_write_tombstone_failed",
+                n_traces=len(ids),
+                n_spans=written,
+                error_type=type(exc).__name__,
+            )
+            raise RuntimeError("span tombstones were not written") from None
+    return written
 
 
 def _version(row):
@@ -66,34 +265,52 @@ def mirror_spans_to_clickhouse(spans, *, previous_spans=()):
     Retire the old physical key when an update changes its time bucket/type;
     otherwise a synthetic root whose earliest child changed would appear twice.
     An explicit span flag overrides the cutover default independently of traces.
+    A row the adapter cannot convert is skipped, not the batch. A pre-image it
+    cannot convert leaves its old key in place; the current row is still sent.
     """
-    import os
-
-    explicit = os.getenv("CH25_SPAN_DUAL_WRITE")
-    if not trace_writer._truthy(
-        explicit if explicit is not None else os.getenv("CH25_DROP_LEGACY_CDC_CHAIN")
-    ):
+    if not span_dual_write_enabled():
         return True
     rows = []
+    skipped = 0
+    unretired = 0
     try:
         previous = {row["id"]: row for row in previous_spans}
         for pg_row in spans:
-            current = adapt(pg_row)
+            try:
+                current = adapt(pg_row)
+            except AdapterError:
+                skipped += 1
+                continue
             version = _version(current)
             old_pg_row = previous.get(pg_row["id"])
             if old_pg_row is not None:
-                old = adapt(old_pg_row)
-                if _physical_key(old) != _physical_key(current):
-                    old.is_deleted = 1
-                    rows.append((*row_to_tuple(old), version))
+                try:
+                    old = adapt(old_pg_row)
+                except AdapterError:
+                    unretired += 1
+                else:
+                    if _physical_key(old) != _physical_key(current):
+                        # One below the live row, which stays the newest
+                        # version of the span id, and still above the old
+                        # row (a PG revision moves updated_at by >= 1 us).
+                        old.is_deleted = 1
+                        rows.append((*row_to_tuple(old), version - 1))
             rows.append((*row_to_tuple(current), version))
+        # Counts only: the rows hold span content. PG keeps them.
+        if skipped:
+            log.warning("span_dual_write_rows_skipped", n_rows=skipped)
+        if unretired:
+            log.warning("span_dual_write_previous_rows_skipped", n_rows=unretired)
         if rows:
             trace_writer.insert_rows("spans", rows, list(_COLUMNS))
         return True
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - best-effort by design
         # Best-effort: PG keeps the spans. Nothing re-sends a batch that failed
         # twice; an operator run of ch25_doctor --fix copies it again. The log
-        # carries the row count, not the rows.
-        log.exception("span_dual_write_failed", n_rows=len(rows))
+        # carries the row count and the error class, never the message: a
+        # ClickHouse error or a traceback's frames can quote span content.
+        log.warning(
+            "span_dual_write_failed", n_rows=len(rows), error_type=type(exc).__name__
+        )
         trace_writer._reset_client()
         return False

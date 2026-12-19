@@ -578,6 +578,8 @@ CLICKHOUSE = {
     "CH_PORT": os.getenv("CH_PORT", "8123"),
     "CH_USERNAME": os.getenv("CH_USERNAME", "default"),
     "CH_PASSWORD": os.getenv("CH_PASSWORD", ""),
+    "CH_AUTH_MODE": os.getenv("CH_AUTH_MODE", "password"),
+    "CH_TOKEN_FILE": os.getenv("CH_TOKEN_FILE", ""),
     "CH_DATABASE": os.getenv("CH_DATABASE", "futureagi"),
     # Phase 6: ClickHouse Analytics Backend
     "CH_ENABLED": os.getenv("CH_ENABLED", "false").lower() in ("true", "1", "yes"),
@@ -1015,6 +1017,17 @@ CELERY_IMPORTS = [
 # When enabled, test executions use Temporal workflows instead of Celery tasks
 TEMPORAL_TEST_EXECUTION_ENABLED = os.getenv(
     "TEMPORAL_TEST_EXECUTION_ENABLED", "false"
+).lower() in ("true", "1", "yes")
+# Stamp eval-only reruns with an owner id (e<ms><hex>) on CallExecution
+# metadata and child workflow ids so cancelled or superseded children cannot
+# overwrite results and stalled ANALYZING calls can be recovered. Off: legacy
+# numeric rerun ids are used. Read only where reruns are started (web). Turn
+# it on only once every web pod and Temporal worker (tasks_s, tasks_l,
+# tasks_xl) runs this release. Before rolling workers back past this release:
+# turn it off and wait for in-flight eval-only reruns to finish so no stamped
+# child runs on an older worker that neither fences nor clears the stamp.
+EVAL_ONLY_RERUN_OWNER_STAMP_ENABLED = os.getenv(
+    "EVAL_ONLY_RERUN_OWNER_STAMP_ENABLED", "false"
 ).lower() in ("true", "1", "yes")
 # Seconds a .delay()/.apply_async() made inside an activity waits to start its
 # workflow when the caller sets no dispatch_timeout_seconds (0 = no limit).
@@ -1600,6 +1613,8 @@ ALK_E2B_TEMPLATE_CPU_UNITS = _env_int("ALK_E2B_TEMPLATE_CPU_UNITS", 4)
 ALK_E2B_TEMPLATE_MEMORY_MB = _env_int("ALK_E2B_TEMPLATE_MEMORY_MB", 8192)
 ALK_E2B_TEMPLATE_DISK_GB = _env_int("ALK_E2B_TEMPLATE_DISK_GB", 10)
 ALK_E2B_MAX_TTL_SECONDS = _env_int("ALK_E2B_MAX_TTL_SECONDS", 0)
+# Bounded renewable E2B lease window for hosted runs with active poll renewal.
+ALK_E2B_LEASE_TTL_SECONDS = _env_int("ALK_E2B_LEASE_TTL_SECONDS", 1800)
 # "Fix my agent": the improvement engine runs in its own E2B template, built on the hosted ALK
 # template (the svc-control user and /opt/alk-venv the E2B bootstrap expects).
 AGENT_FIX_E2B_TEMPLATE_REFERENCE = os.getenv("AGENT_FIX_E2B_TEMPLATE_REFERENCE", "")
@@ -2688,8 +2703,8 @@ DATA_UPLOAD_MAX_MEMORY_SIZE = int(
     os.getenv("DJANGO_DATA_UPLOAD_MAX_MEMORY_SIZE", str(10 * 1024 * 1024))
 )  # 10 MiB default
 FILE_UPLOAD_MAX_MEMORY_SIZE = int(
-    os.getenv("DJANGO_FILE_UPLOAD_MAX_MEMORY_SIZE", str(25 * 1024 * 1024))
-)  # 25 MiB default
+    os.getenv("DJANGO_FILE_UPLOAD_MAX_MEMORY_SIZE", str(10 * 1024 * 1024))
+)  # 10 MiB default
 # The agent folder upload (and the frontend's MAX_UPLOAD_FILES) allows 1000 files.
 DATA_UPLOAD_MAX_NUMBER_FILES = 1000
 # A folder upload sends one `paths` field per file plus `name`, so the field
@@ -2782,6 +2797,12 @@ def _clickhouse_v2_connection(env, legacy):
         ),
         "CH25_USER": _ch25_setting(env, "CH25_USER", legacy.get("CH_USERNAME")),
         "CH25_PASSWORD": _ch25_setting(env, "CH25_PASSWORD", legacy.get("CH_PASSWORD")),
+        "CH25_AUTH_MODE": _ch25_setting(
+            env, "CH25_AUTH_MODE", legacy.get("CH_AUTH_MODE", "password")
+        ),
+        "CH25_TOKEN_FILE": _ch25_setting(
+            env, "CH25_TOKEN_FILE", legacy.get("CH_TOKEN_FILE", "")
+        ),
         "CH25_DATABASE": _ch25_setting(env, "CH25_DATABASE", legacy.get("CH_DATABASE")),
     }
 

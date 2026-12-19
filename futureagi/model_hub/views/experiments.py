@@ -55,6 +55,7 @@ from model_hub.serializers.contracts import (
 )
 from model_hub.serializers.experiment_contracts import (
     ExperimentAddEvalResponseSerializer,
+    ExperimentCarryOverPreviewResponseSerializer,
     ExperimentComparisonDetailsResponseSerializer,
     ExperimentCreateV2ResponseSerializer,
     ExperimentDatasetComparisonResponseSerializer,
@@ -76,6 +77,7 @@ from model_hub.serializers.experiment_contracts import (
     ExperimentWorkflowResponseSerializer,
 )
 from model_hub.serializers.experiments import (
+    ExperimentCarryOverPreviewSerializer,
     ExperimentCreateV2Serializer,
     ExperimentDetailV2Serializer,
     ExperimentListSerializer,
@@ -86,6 +88,7 @@ from model_hub.serializers.experiments import (
     ExperimentsTableUpdateSerializer,
     ExperimentUpdateV2Serializer,
 )
+from model_hub.serializers.results_runs import ExperimentDetailV2QuerySerializer
 from model_hub.services import eval_template_audit
 from model_hub.services.bounded_dataset_read import (
     DATASET_ROW_ADJACENCY_MAX_ROWS,
@@ -4168,16 +4171,26 @@ class ExperimentsTableV2View(APIView):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
 
-    @swagger_auto_schema(
+    @validated_request(
+        query_serializer=ExperimentDetailV2QuerySerializer,
         responses={
             200: ExperimentV2DetailResponseSerializer,
             **MODEL_HUB_ERROR_RESPONSES,
-        }
+        },
+        reject_unknown_fields=True,
     )
     def get(self, request, experiment_id):
-        organization = (
-            getattr(request, "organization", None) or request.user.organization
+        from model_hub.services.results_catalog import (
+            ResultsReadError,
+            detail_results_projection,
         )
+        from model_hub.services.results_grid import bound_response
+        from model_hub.utils.workspace_scope import request_organization
+        from tfc.utils.api_errors import build_error_envelope
+
+        organization = request_organization(request)
+        if organization is None:
+            return self._gm.not_found("Experiment not found")
 
         try:
             experiment = (
@@ -4200,17 +4213,35 @@ class ExperimentsTableV2View(APIView):
                 .get(
                     id=experiment_id,
                     dataset__organization=organization,
+                    dataset__deleted=False,
                     deleted=False,
                 )
             )
         except ExperimentsTable.DoesNotExist:
             return self._gm.not_found("Experiment not found")
 
-        serializer = ExperimentDetailV2Serializer(
-            experiment,
-            context={"organization_id": str(organization.id), "request": request},
-        )
-        return self._gm.success_response(serializer.data)
+        query = request.validated_query_data
+        try:
+            projection = detail_results_projection(
+                request,
+                experiment,
+                limit=query.get("limit", 500),
+                offset=query["offset"],
+            )
+            serializer = ExperimentDetailV2Serializer(
+                experiment,
+                context={
+                    "organization_id": str(organization.id),
+                    "request": request,
+                    "results_projection": projection,
+                },
+            )
+            return self._gm.success_response(bound_response(serializer.data))
+        except ResultsReadError as exc:
+            return Response(
+                build_error_envelope(str(exc), status_code=exc.status),
+                status=exc.status,
+            )
 
     @validated_request(
         request_serializer=ExperimentCreateV2Serializer,
@@ -4711,9 +4742,16 @@ class ExperimentsTableV2View(APIView):
                     column_changed=column_changed,
                 )
 
+            from model_hub.services.results_catalog import detail_results_projection
+
+            projection = detail_results_projection(request, experiment)
             exp_serializer = ExperimentDetailV2Serializer(
                 experiment,
-                context={"organization_id": str(organization.id), "request": request},
+                context={
+                    "organization_id": str(organization.id),
+                    "request": request,
+                    "results_projection": projection,
+                },
             )
             return self._gm.success_response(exp_serializer.data)
 
@@ -4726,6 +4764,281 @@ class ExperimentsTableV2View(APIView):
 
 class ExperimentsTableV2CreateView(ExperimentsTableV2View):
     http_method_names = ["post", "options"]
+
+
+class ExperimentsTableV2CarryOverPreviewView(ExperimentsTableV2View):
+    """What carrying over from an earlier experiment would copy. Writes nothing."""
+
+    http_method_names = ["post", "options"]
+
+    @validated_request(
+        request_serializer=ExperimentCarryOverPreviewSerializer,
+        responses={
+            200: ExperimentCarryOverPreviewResponseSerializer,
+            **MODEL_HUB_ERROR_RESPONSES,
+        },
+        reject_unknown_fields=True,
+    )
+    def post(self, request):
+        from model_hub.models.dataset_versions import DatasetVersion
+        from model_hub.services import experiment_carry_over
+        from model_hub.services.experiment_recording import source_available
+        from model_hub.services.experiment_run_writes import RunWriteError
+        from model_hub.utils.workspace_scope import (
+            request_organization,
+            request_workspace,
+            scoped_dataset_queryset,
+        )
+
+        data = request.validated_data
+        organization = request_organization(request)
+        if organization is None:
+            return self._gm.not_found("Dataset not found")
+        workspace = request_workspace(request)
+
+        dataset = scoped_dataset_queryset(request).filter(id=data["dataset_id"]).first()
+        if dataset is None:
+            return self._gm.not_found("Dataset not found")
+
+        if not source_available(
+            request, dataset, data["carry_over_from_experiment_id"]
+        ):
+            return self._gm.not_found("Source experiment not found")
+        carry_source = ExperimentsTable.no_workspace_objects.filter(
+            pk=data["carry_over_from_experiment_id"],
+            dataset=dataset,
+            deleted=False,
+        ).first()
+        if carry_source is None:
+            return self._gm.not_found("Source experiment not found")
+
+        column = None
+        if data.get("column_id"):
+            column = Column.objects.filter(
+                id=data["column_id"],
+                dataset=dataset,
+                deleted=False,
+            ).first()
+            if column is None:
+                return self._gm.not_found("Column not found in dataset")
+
+        dataset_version = None
+        if data.get("dataset_version_id") is not None:
+            dataset_version = DatasetVersion.no_workspace_objects.filter(
+                id=data["dataset_version_id"],
+                dataset=dataset,
+                organization_id=dataset.organization_id,
+                workspace_id=dataset.workspace_id,
+                deleted=False,
+            ).first()
+            if dataset_version is None:
+                return self._gm.not_found("Dataset version not found")
+
+        experiment_type = data.get("experiment_type", "llm")
+        validated_prompt_versions = {}
+        validated_agent_versions = {}
+        try:
+            if experiment_type == "llm":
+                for entry in data["prompt_config"]:
+                    is_agent = bool(entry.get("agent_id")) and bool(
+                        entry.get("agent_version")
+                    )
+                    if is_agent:
+                        gv = resolve_agent_version(
+                            dataset.id,
+                            entry["agent_id"],
+                            entry["agent_version"],
+                            workspace=workspace,
+                        )
+                        validated_agent_versions[entry["agent_version"]] = gv
+                    else:
+                        try:
+                            prompt_version = _scoped_prompt_version_queryset(
+                                organization,
+                                request=request,
+                            ).get(id=entry["prompt_version"])
+                        except PromptVersion.DoesNotExist:
+                            return self._gm.bad_request(
+                                f"PromptVersion {entry['prompt_version']} not found."
+                            )
+                        if str(prompt_version.original_template_id) != str(
+                            entry["prompt_id"]
+                        ):
+                            return self._gm.bad_request(
+                                "Selected prompt version does not belong to the selected prompt."
+                            )
+                        if prompt_version.is_draft:
+                            return self._gm.bad_request(
+                                f"Prompt '{prompt_version.original_template.name} {prompt_version.template_version}' is in draft state and cannot be used in experiments."
+                            )
+                        validated_prompt_versions[entry["prompt_version"]] = (
+                            prompt_version
+                        )
+
+            try:
+                _check_eval_entries_before_write(
+                    data.get("user_eval_metrics", []),
+                    organization,
+                    request=request,
+                )
+            except _EvalTemplateOutOfScope:
+                return self._gm.not_found("Eval template not found")
+
+            preview_name = data.get("name") or f"carry-over-preview-{uuid.uuid4().hex}"
+            run_policy = {
+                key: data[key]
+                for key in ("error_policy", "trials", "max_concurrency")
+                if key in data
+            }
+
+            with transaction.atomic():
+                try:
+                    experiment = ExperimentsTable.objects.create(
+                        name=preview_name,
+                        dataset=dataset,
+                        column=column,
+                        experiment_type=experiment_type,
+                        prompt_config=[],
+                        user=request.user,
+                        run_policy=run_policy,
+                    )
+                    snapshot_dataset, column_mapping, _ = create_dataset_snapshot(
+                        dataset,
+                        experiment,
+                        native_identity=True,
+                        **(
+                            {"rows_from_version": dataset_version}
+                            if dataset_version is not None
+                            else {}
+                        ),
+                    )
+                    if column and column.id in column_mapping:
+                        experiment.column = column_mapping[column.id]
+                        experiment.save(update_fields=["column"])
+
+                    order = 0
+                    for entry in data["prompt_config"]:
+                        is_agent = bool(entry.get("agent_id")) and bool(
+                            entry.get("agent_version")
+                        )
+                        if is_agent:
+                            agent_gv = validated_agent_versions.get(
+                                entry["agent_version"]
+                            )
+                            if not agent_gv:
+                                agent_gv = resolve_agent_version(
+                                    dataset.id,
+                                    entry["agent_id"],
+                                    entry["agent_version"],
+                                    workspace=workspace,
+                                )
+                            agent_name = (
+                                entry.get("name")
+                                or f"{agent_gv.graph.name} v{agent_gv.version_number}"
+                            )
+                            edt = ExperimentDatasetTable.objects.create(
+                                name=agent_name,
+                                experiment=experiment,
+                                status=StatusType.NOT_STARTED.value,
+                            )
+                            ExperimentAgentConfig.objects.create(
+                                experiment_dataset=edt,
+                                graph_id=agent_gv.graph_id,
+                                graph_version_id=agent_gv.id,
+                                name=agent_name,
+                                order=order,
+                            )
+                            order += 1
+                        else:
+                            model_spec = entry.get("model")
+                            model_params = entry.get("model_params", {})
+                            configuration = entry.get("configuration", {})
+                            output_format = entry.get("output_format", "string")
+                            messages = entry.get("messages")
+                            if messages and column_mapping:
+                                from model_hub.views.utils.utils import update_column_id
+
+                                col_id_str_mapping = {
+                                    str(old_id): str(new_col.id)
+                                    for old_id, new_col in column_mapping.items()
+                                }
+                                messages = [
+                                    update_column_id(dict(msg), col_id_str_mapping)
+                                    for msg in messages
+                                ]
+                            voice_input_column_id = entry.get("voice_input_column_id")
+                            prompt_entry_name = entry.get("name", "")
+                            prompt_template = None
+                            prompt_version = None
+                            if experiment_type == "llm":
+                                prompt_version = validated_prompt_versions[
+                                    entry["prompt_version"]
+                                ]
+                                prompt_template = prompt_version.original_template
+                            voice_input_column = None
+                            if voice_input_column_id:
+                                voice_input_column = (
+                                    column_mapping.get(voice_input_column_id)
+                                    or Column.objects.filter(
+                                        id=voice_input_column_id,
+                                        dataset=snapshot_dataset,
+                                        deleted=False,
+                                    ).first()
+                                )
+                            model_name, model_display_name, model_config = (
+                                parse_model_spec(model_spec)
+                            )
+                            edt_name = (
+                                f"{prompt_entry_name}-{model_name}"
+                                if prompt_entry_name
+                                else model_name
+                            )
+                            edt = ExperimentDatasetTable.objects.create(
+                                name=edt_name,
+                                experiment=experiment,
+                                status=StatusType.NOT_STARTED.value,
+                            )
+                            ExperimentPromptConfig.objects.create(
+                                experiment_dataset=edt,
+                                prompt_template=prompt_template,
+                                prompt_version=prompt_version,
+                                name=edt_name,
+                                model=model_name,
+                                model_display_name=model_display_name,
+                                model_config=model_config,
+                                model_params=model_params,
+                                configuration=configuration,
+                                output_format=output_format,
+                                order=order,
+                                messages=messages,
+                                voice_input_column=voice_input_column,
+                            )
+                            order += 1
+
+                    eval_metrics_data = data.get("user_eval_metrics", [])
+                    if eval_metrics_data:
+                        created_metrics = _create_eval_metrics_inline(
+                            eval_entries=eval_metrics_data,
+                            experiment=experiment,
+                            snapshot_dataset=snapshot_dataset,
+                            organization=organization,
+                            user=request.user,
+                            column_mapping=column_mapping,
+                            workspace=workspace,
+                        )
+                        experiment.user_eval_template_ids.set(created_metrics)
+
+                    carry_plan = experiment_carry_over.plan(
+                        carry_source, experiment, workspace=workspace
+                    )
+                    summary = carry_plan.summary()
+                finally:
+                    # Everything written above is thrown away with this request.
+                    transaction.set_rollback(True)
+
+            return self._gm.success_response({"carry_over": summary})
+        except (experiment_carry_over.CarryRefused, RunWriteError, ValueError) as exc:
+            return self._gm.bad_request(str(exc))
 
 
 class ExperimentsTableV2DetailView(ExperimentsTableV2View):
@@ -6997,3 +7310,29 @@ class ExperimentNameValidationView(APIView):
                 {"is_valid": False, "message": "Experiment name already exists"}
             )
         return self._gm.success_response({"is_valid": True})
+
+
+def _request_graph_versions(request):
+    """Graph versions whose graph is in the request's organization and workspace."""
+    from agent_playground.models.graph_version import GraphVersion
+    from tfc.utils.tenant_scope import scope_to_caller
+
+    return scope_to_caller(
+        GraphVersion.no_workspace_objects.select_related("graph"),
+        request,
+        organization_field="graph__organization",
+        workspace_field="graph__workspace",
+    )
+
+
+def _request_prompt_versions(request):
+    """Prompt versions whose template is in the request's organization and
+    workspace."""
+    from tfc.utils.tenant_scope import scope_to_caller
+
+    return scope_to_caller(
+        PromptVersion.objects.select_related("original_template"),
+        request,
+        organization_field="original_template__organization",
+        workspace_field="original_template__workspace",
+    )

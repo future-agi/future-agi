@@ -12,7 +12,9 @@ import hashlib
 import hmac
 import json
 import time
+from collections.abc import Mapping
 from dataclasses import dataclass
+from typing import Any
 
 import requests
 import structlog
@@ -33,6 +35,17 @@ SIGNATURE_HEADER = "X-FAGI-Telemetry-Signature"
 
 _MAX_ATTEMPTS = 3
 _RETRY_DELAYS_SECONDS = (0.2, 0.5)
+# A 4xx means the receiver rejected this request; sending it again gets the
+# same answer. Only a timeout (408) or a rate limit (429) is worth retrying.
+_RETRYABLE_CLIENT_ERRORS = frozenset({408, 429})
+
+
+def is_final_rejection(status_code: int | None) -> bool:
+    return (
+        status_code is not None
+        and 400 <= status_code < 500
+        and status_code not in _RETRYABLE_CLIENT_ERRORS
+    )
 
 
 def compute_signature(secret: str, body: bytes) -> str:
@@ -47,7 +60,7 @@ class TelemetryResponse:
     data: dict | None = None
 
 
-def _encode(payload: dict) -> bytes:
+def _encode(payload: Mapping[str, Any]) -> bytes:
     return json.dumps(
         payload,
         separators=(",", ":"),
@@ -68,7 +81,7 @@ class TelemetryClient:
         self._timeout = timeout or get_telemetry_timeout_seconds()
         self._secret = secret or ""
 
-    def post(self, path: str, payload: dict) -> TelemetryResponse:
+    def post(self, path: str, payload: Mapping[str, Any]) -> TelemetryResponse:
         """POST a payload. Signs the body when a secret is configured.
 
         Returns ``TelemetryResponse(ok=...)``; ``data`` is the parsed JSON
@@ -88,11 +101,15 @@ class TelemetryClient:
             headers[SIGNATURE_HEADER] = compute_signature(self._secret, body)
 
         url = f"{self._base_url}{path}"
+        last_status_code: int | None = None
         for attempt in range(_MAX_ATTEMPTS):
+            if telemetry_is_disabled():
+                return TelemetryResponse(ok=False)
             try:
                 response = requests.post(
                     url, data=body, headers=headers, timeout=self._timeout
                 )
+                last_status_code = response.status_code
                 if 200 <= response.status_code < 300:
                     data = None
                     try:
@@ -110,7 +127,10 @@ class TelemetryClient:
                     status_code=response.status_code,
                     attempt=attempt + 1,
                 )
+                if is_final_rejection(response.status_code):
+                    return TelemetryResponse(ok=False, status_code=response.status_code)
             except requests.RequestException:
+                last_status_code = None
                 logger.warning(
                     "deployment_telemetry_request_unreachable",
                     endpoint=path,
@@ -120,4 +140,4 @@ class TelemetryClient:
 
             if attempt < len(_RETRY_DELAYS_SECONDS):
                 time.sleep(_RETRY_DELAYS_SECONDS[attempt])
-        return TelemetryResponse(ok=False)
+        return TelemetryResponse(ok=False, status_code=last_status_code)
