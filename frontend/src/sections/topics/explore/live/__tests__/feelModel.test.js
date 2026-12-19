@@ -69,7 +69,12 @@ describe("the feel picture's model", () => {
   });
 
   it("calls out a request 5 points or more past the average, the wrong way", () => {
-    const feelings = { satisfied: 50, neutral: 20, confused: 5, frustrated: 25 };
+    const feelings = {
+      satisfied: 50,
+      neutral: 20,
+      confused: 5,
+      frustrated: 25,
+    };
     const rows = feelRows(
       [
         request("refunds", 0.25, feelings),

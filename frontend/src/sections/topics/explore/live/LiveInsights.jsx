@@ -3602,7 +3602,7 @@ export default function LiveInsights({
           <ExploreMore
             view={view}
             scope={scope}
-            measureId={measure.id}
+            measureId={scope.measure}
             title={title}
           />
         )}

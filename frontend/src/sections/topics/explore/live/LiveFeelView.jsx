@@ -312,10 +312,7 @@ export default function LiveFeelView({
             height={24}
             onPart={(topic) => topicPath(topic)}
           />
-          <Typography
-            variant="s1"
-            sx={{ fontWeight: 600, textAlign: "right" }}
-          >
+          <Typography variant="s1" sx={{ fontWeight: 600, textAlign: "right" }}>
             {Number.isFinite(average) ? formatPercent(average) : "–"}
           </Typography>
         </Box>
