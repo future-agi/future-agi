@@ -322,7 +322,6 @@ def prepare_simulation_analysis_input(test_execution_id: str) -> dict | None:
         call_executions = CallExecution.objects.filter(
             _analysis_readable_call_filter(),
             test_execution=test_execution,
-            deleted=False,
         )
 
         call_count = call_executions.count()

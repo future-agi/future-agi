@@ -80,11 +80,16 @@ def test_analysis_readable_call_filter_requires_connected_for_cancelled_calls() 
 
     q_filter = agent_optimiser._analysis_readable_call_filter()
     assert q_filter.connector == "OR"
-    rendered = str(q_filter)
-    assert "completed" in rendered
-    assert "failed" in rendered
-    assert "cancelled" in rendered
-    assert str(CONNECTED) in rendered
+    assert len(q_filter.children) == 2
+    terminal_branch, cancelled_branch = q_filter.children
+    assert terminal_branch == (
+        "status__in",
+        (CallExecution.CallStatus.COMPLETED, CallExecution.CallStatus.FAILED),
+    )
+    assert cancelled_branch.connector == "AND"
+    assert ("status", CallExecution.CallStatus.CANCELLED) in cancelled_branch.children
+    assert CONNECTED in cancelled_branch.children
+    rendered = str(q_filter).lower()
     assert "pending" not in rendered
     assert "registered" not in rendered
     assert "in_progress" not in rendered
@@ -143,7 +148,7 @@ def test_prepare_simulation_analysis_input_includes_failed_call_status_and_null_
     pos_args, kw_args = captured_calls[0]
     assert len(pos_args) == 1
     assert str(pos_args[0]) == str(agent_optimiser._analysis_readable_call_filter())
-    assert kw_args == {"test_execution": te, "deleted": False}
+    assert kw_args == {"test_execution": te}
 
     assert len(payload["scenarios"]) == 1
     scenario = payload["scenarios"][0]
