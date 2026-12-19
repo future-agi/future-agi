@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import uuid
 from contextlib import nullcontext
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -577,7 +577,7 @@ def test_cancel_unreject_relaunches_with_fresh_idempotency_key_in_db(
 ) -> None:
     settings.HARNESS_VERSIONING_ENABLED = True
     settings.HARNESS_BUNDLE_CERTIFY_ENABLED = False
-    drafted, _other = _landed(environment, cases, storage)
+    drafted, other = _landed(environment, cases, storage)
     imp = drafted.evidence_import
     imp.reproduce_trials = 1
     imp.save(update_fields=["reproduce_trials", "updated_at"])
@@ -585,6 +585,10 @@ def test_cancel_unreject_relaunches_with_fresh_idempotency_key_in_db(
     EvidenceImportCase.objects.filter(id=drafted.id).update(
         reproduction={"status": "running", "trials": 1, "run_id": "run-old"}
     )
+    EvidenceImportCase.objects.filter(id=other.id).update(
+        reproduction={"status": "reproduced", "trials": 1, "run_id": "run-settled"}
+    )
+    deadline = timezone.now() + timedelta(hours=1)
     canceled_job = HostedHarnessJob.objects.create(
         organization=environment.organization,
         workspace=environment.workspace,
@@ -594,6 +598,11 @@ def test_cancel_unreject_relaunches_with_fresh_idempotency_key_in_db(
         request_digest="sha256:" + "0" * 64,
         schema_version="v1",
         payload={},
+        seed=1,
+        scenario_count=1,
+        artifact_level="minimal",
+        max_artifact_bytes=1024,
+        deadline_at=deadline,
         state=HostedHarnessJob.State.CANCELED,
     )
     EvidenceReproduceRun.objects.create(
@@ -617,7 +626,22 @@ def test_cancel_unreject_relaunches_with_fresh_idempotency_key_in_db(
     drafted.refresh_from_db()
     assert drafted.status == EvidenceImportCase.Status.DRAFTED
 
-    fresh_run = SimpleNamespace(id=uuid.uuid4(), state=HostedHarnessJob.State.QUEUED)
+    fresh_run = HostedHarnessJob.objects.create(
+        organization=environment.organization,
+        workspace=environment.workspace,
+        environment=environment,
+        run_id=uuid.uuid4(),
+        idempotency_key=f"evidence-repro:{imp.id}:c0:r{canceled_job.id}",
+        request_digest="sha256:" + "1" * 64,
+        schema_version="v1",
+        payload={},
+        seed=1,
+        scenario_count=1,
+        artifact_level="minimal",
+        max_artifact_bytes=1024,
+        deadline_at=deadline,
+        state=HostedHarnessJob.State.QUEUED,
+    )
     with (
         patch.object(er, "require_harness_call_usage"),
         patch.object(
