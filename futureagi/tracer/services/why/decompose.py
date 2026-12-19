@@ -43,6 +43,7 @@ from tracer.services.clickhouse.v2.query_builders import why_decompose, why_seri
 from tracer.services.why import events
 from tracer.services.why.series import EVAL_METRIC
 from tracer.utils.semantic_conventions import AttributeAliases
+from tracer.utils.skill_files_read import stored_attribute_value
 
 TOPIC = "topic"
 TOP = 4
@@ -364,9 +365,17 @@ def split(
     }
 
 
-def _segments(rows: list[dict]) -> list[Segment]:
+def _segments(rows: list[dict], segment_key: str | None = None) -> list[Segment]:
     """One segment per value; units without one form a single not-set
-    segment, and the segments the read merged form one Other segment."""
+    segment, and the segments the read merged form one Other segment.
+
+    The value of an ``attr:<key>`` segment is read as the value of that span
+    attribute without skill file-read evidence (``stored_attribute_value``).
+    Values that read the same form one segment, and a value that reads empty
+    is not set."""
+    attribute: str | None = None
+    if segment_key and segment_key.startswith(why_decompose.ATTRIBUTE_PREFIX):
+        attribute = segment_key[len(why_decompose.ATTRIBUTE_PREFIX) :]
     merged: dict[tuple[str, str | None], Segment] = {}
     for row in rows:
         key: str | None = None
@@ -375,6 +384,10 @@ def _segments(rows: list[dict]) -> list[Segment]:
             kind = OTHER
         elif row["has_value"]:
             key, kind = str(row["segment"]), VALUE
+            if attribute is not None:
+                key = stored_attribute_value(key, key=attribute) or None
+                if key is None:
+                    kind = NOT_SET
         seg = merged.setdefault((kind, key), Segment(key=key, kind=kind))
         # A side with no units sums to nothing.
         seg.n0 += int(row["n0"] or 0)
@@ -550,7 +563,7 @@ def build(project, metric, before, after, segment_key, top=TOP, run=None) -> dic
         raise TooManySegments("This key has too many values to split by.")
     return {
         "unit": unit,
-        **split(_segments(found), top, rate),
+        **split(_segments(found, segment_key), top, rate),
         "factors": None,
         "traces": None,
     }

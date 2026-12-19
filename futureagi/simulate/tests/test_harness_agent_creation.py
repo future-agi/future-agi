@@ -585,6 +585,132 @@ class TestPerEnvironmentAgents:
         }
 
 
+def _aged(definition_id):
+    """Set the agent's updated time far in the past and return it."""
+    long_ago = timezone.now() - timedelta(days=30)
+    AgentDefinition.no_workspace_objects.filter(id=definition_id).update(
+        updated_at=long_ago
+    )
+    return long_ago
+
+
+def _moved_at(definition_id):
+    return AgentDefinition.no_workspace_objects.get(id=definition_id).updated_at
+
+
+def _connected_customer_agent(user, workspace, *, status):
+    """A voice agent connected on the Agents page, whose one version has a check
+    in ``status``."""
+    customer = AgentDefinition.no_workspace_objects.create(
+        organization=user.organization,
+        workspace=workspace,
+        agent_name="Customer",
+        agent_type="voice",
+        inbound=True,
+        description="theirs",
+        provider="vapi",
+        assistant_id="asst-1",
+    )
+    theirs = customer.create_version(
+        description="theirs", commit_message="theirs", status="active"
+    )
+    HarnessAgentVersionRuntime.no_workspace_objects.create(
+        organization=user.organization,
+        agent_definition=customer,
+        agent_version=theirs,
+        source_kind=HarnessAgentVersionRuntime.SourceKind.PROVIDER,
+        source={"kind": "provider"},
+        preflight_status=status,
+        agent_payload={"connector": "vapi", "definition_owner": "connected"},
+    )
+    return customer, theirs
+
+
+class TestUseOfAnAgentMovesItInTheList:
+    """The Agents list orders by ``updated_at``. Reusing an agent for an
+    environment, versioning it, or binding a build to it is use of it."""
+
+    def test_the_shared_route_moves_it(self, client, user, workspace, gates):
+        first = _job(_post(client, workspace, _vapi()))
+        definition_id = first.agent_version.agent_definition_id
+        long_ago = _aged(definition_id)
+
+        same = _job(_post(client, workspace, _vapi()))
+
+        assert same.agent_version.agent_definition_id == definition_id
+        assert _moved_at(definition_id) > long_ago
+
+    def test_the_requested_route_moves_it(self, client, user, workspace, gates):
+        first = _job(_post(client, workspace, _vapi()))
+        definition_id = first.agent_version.agent_definition_id
+        long_ago = _aged(definition_id)
+        body = _vapi()
+        body["metadata"] = {"agent_definition_id": str(definition_id)}
+
+        job = _job(_post(client, workspace, body))
+
+        assert job.agent_version.agent_definition_id == definition_id
+        assert _moved_at(definition_id) > long_ago
+
+    def test_a_pinned_environment_version_moves_it(
+        self, client, user, workspace, gates
+    ):
+        first = _job(_post(client, workspace, _vapi()))
+        definition_id = first.agent_version.agent_definition_id
+        long_ago = _aged(definition_id)
+        body = _vapi()
+        body["metadata"] = {
+            "agent_definition_id": str(definition_id),
+            "agent_version_id": str(first.agent_version_id),
+        }
+
+        job = _job(_post(client, workspace, body))
+
+        assert job.agent_version_id == first.agent_version_id
+        assert _moved_at(definition_id) > long_ago
+
+    def test_a_connected_agent_bound_to_an_environment_moves_it(
+        self, client, user, workspace, gates
+    ):
+        customer, _ = _connected_customer_agent(
+            user, workspace, status=HarnessAgentVersionRuntime.PreflightStatus.PASSED
+        )
+        long_ago = _aged(customer.id)
+        body = _vapi()
+        body["metadata"] = {"agent_definition_id": str(customer.id)}
+
+        job = _job(_post(client, workspace, body))
+
+        assert job.agent_version.agent_definition_id == customer.id
+        assert _moved_at(customer.id) > long_ago
+
+    def test_a_bind_that_is_refused_leaves_the_agent_where_it_was(
+        self, client, user, workspace, gates
+    ):
+        customer, _ = _connected_customer_agent(
+            user, workspace, status=HarnessAgentVersionRuntime.PreflightStatus.FAILED
+        )
+        long_ago = _aged(customer.id)
+        body = _vapi()
+        body["metadata"] = {"agent_definition_id": str(customer.id)}
+
+        response = _post(client, workspace, body)
+
+        assert response.status_code != 202
+        assert _moved_at(customer.id) == long_ago
+
+    def test_a_credential_change_moves_it(self, client, user, workspace, gates):
+        job = _job(_post(client, workspace, _vapi()))
+        definition_id = job.agent_version.agent_definition_id
+        long_ago = _aged(definition_id)
+
+        service.change_credentials(
+            job, secret_values={"VAPI_API_KEY": "val-vapi-2"}, activate=False
+        )
+
+        assert _moved_at(definition_id) > long_ago
+
+
 class TestRequestedAgent:
     def test_an_environment_owned_agent_with_the_same_key_is_bound(
         self, client, user, workspace, gates

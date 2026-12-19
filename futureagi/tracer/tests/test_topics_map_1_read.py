@@ -249,6 +249,23 @@ def test_attr_keys_and_story_key():
     assert map_read._story_key(points, keys) == "prompt_version"
 
 
+def test_attr_keys_never_pick_a_skill_file_read_key():
+    # Every key is on every dot with two or three values, so each would
+    # otherwise be picked.
+    points = [
+        {
+            "outcome": "resolved",
+            "attrs": {
+                "plan": "business" if i % 2 else "free",
+                "fi.skill": "pdf-tools" if i % 2 else "csv-tools",
+                "fi.skill.files_read.dropped_count": i % 3,
+            },
+        }
+        for i in range(40)
+    ]
+    assert map_read._attr_keys(points) == ["plan"]
+
+
 def test_other_is_carved_into_suggestions_by_nearest_centroid():
     islands = [{"id": "sug:1", "vector": [1.0, 0.0]}]
     rows = [{"unit_id": f"n{i}", "vector": [1.0, 0.05]} for i in range(3)] + [

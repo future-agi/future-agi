@@ -5,6 +5,7 @@ other topics are never read, the other lane is gridded and balanced on, a
 percentile is not compared, and a topic explanation whose drop follows a
 prompt version names that version as its cause."""
 
+import json
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from uuid import uuid4
@@ -512,3 +513,49 @@ def test_the_metric_phrase_reads_as_one_noun_phrase():
     system = {"type": "system_metric", "id": "error_rate"}
     assert explanations.metric_phrase(system, "error rate") == "error rate"
     assert explanations.metric_phrase(system, "") == "the number"
+
+
+def test_a_topic_split_reads_no_skill_file_read_evidence(observe_project):
+    """A key whose values are never read back is never split by, and each
+    value is read as decompose reads an attribute segment: without the
+    evidence, so one that reads as nothing is not set."""
+    project = observe_project
+    TopicConfig.no_workspace_objects.create(
+        project=project, status="live", enabled=True
+    )
+    refunds = Topic.no_workspace_objects.create(
+        project=project, lens="want", name="Refunds"
+    )
+    path = "/srv/skills/pdf-tools/SKILL.md"
+    # Cut short, so nothing of it can be shown free of evidence.
+    cut_short = '{"files_read": {"path": "' + path + '"'
+    named = json.dumps({"name": "pdf-tools", "files_read": {"path": path}})
+    for day in range(DAYS):
+        for i in range(12):
+            at = DAY + timedelta(days=day, minutes=10 + i)
+            skill = [named, cut_short, "csv-tools"][i % 3]
+            attrs = {"fi.skill": "pdf-tools", "agent.fi.skill": skill}
+            outcome = "unresolved" if skill == named and day >= 7 else "resolved"
+            _fact(project, refunds, at, outcome, attrs)
+    metric = topic_series.resolve(
+        project,
+        {
+            "type": topic_series.TYPE,
+            "id": "resolution_rate",
+            "topic_id": str(refunds.pk),
+            "lens": "want",
+        },
+    )
+    windows = ((DAY, ONSET), (ONSET, END))
+
+    assert topic_compare.split_keys(project, metric, DAY, END) == ["agent.fi.skill"]
+    assert topic_compare.split_by(project, metric, *windows, "fi.skill") is None
+    found = topic_compare.split_by(project, metric, *windows, "agent.fi.skill")
+
+    assert path not in json.dumps(found)
+    kinds = {row["key"]: row["kind"] for row in found["segments"]}
+    assert kinds == {
+        '{"name": "pdf-tools"}': "value",
+        "csv-tools": "value",
+        None: "not_set",
+    }

@@ -53,6 +53,7 @@ from tracer.services.clickhouse.v2.query_builders import why_compare
 from tracer.services.topics import measures
 from tracer.services.why import compare, topic_series
 from tracer.services.why.lanes import utc
+from tracer.utils.skill_files_read import reserved_value_key, stored_attribute_value
 
 PROMPT = "prompt"
 MODEL = "model"
@@ -399,8 +400,9 @@ ONE_SEGMENT = "one_segment"
 
 def split_keys(project, metric, start, end, skip=frozenset()) -> list[str]:
     """The attributes the topic's sessions in ``[start, end)`` carry that can
-    group them, at most MAX_KEYS, in name order: not ids, not the user, and
-    not those in ``skip``."""
+    group them, at most MAX_KEYS, in name order: not ids, not the user, not
+    a key whose values are never read back (``reserved_value_key``: skill
+    file-read evidence and its containers), and not those in ``skip``."""
     from tracer.services.topics import split as topic_split
 
     # The names are read from the newest sessions only, a bounded sample, as
@@ -418,6 +420,8 @@ def split_keys(project, metric, start, end, skip=frozenset()) -> list[str]:
     for key in sorted(found):
         if key in NOT_SPLIT or key in skip or key in topic_split.ID_KEYS:
             continue
+        if reserved_value_key(key):
+            continue
         if topic_split.ID_RE.search(key):
             continue
         kept.append(key)
@@ -427,9 +431,16 @@ def split_keys(project, metric, start, end, skip=frozenset()) -> list[str]:
 def split_by(project, metric, before, after, key) -> dict | None:
     """``decompose.split`` of the topic's change between the ``before`` and
     ``after`` windows by the attribute ``key``: each session one unit. None
-    when the attribute has more than MAX_LEVELS values in the windows."""
+    when the attribute has more than MAX_LEVELS values in the windows, or is
+    a key whose values are never read back (``reserved_value_key``).
+
+    Each value is read as ``decompose`` reads an attribute segment, without
+    skill file-read evidence (``stored_attribute_value``): values that read
+    the same form one segment, and one that reads empty is not set."""
     from tracer.services.why import decompose
 
+    if reserved_value_key(key):
+        return None
     at = before[1]
     rows = (
         topic_series._facts(project, metric, before[0], after[1])
@@ -460,7 +471,10 @@ def split_by(project, metric, before, after, key) -> dict | None:
     scale = 100.0 if topic_series.unit_of(metric) == "%" else 1.0
     sums: dict[str | None, list[float]] = {}
     for row in rows:
-        level = row["level"] if row["level"] not in (None, "") else None
+        level = row["level"]
+        if level is not None:
+            # One check per grouped value, never per session.
+            level = stored_attribute_value(str(level), key=key) or None
         cell = sums.setdefault(level, [0, 0.0, 0.0, 0, 0.0, 0.0])
         at_side = 3 * int(row["side"])
         cell[at_side] += int(row["n"] or 0)

@@ -961,6 +961,37 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             ),
         ),
     },
+    "model_hub.services.import_image_slots": {
+        "_adopt": filed(
+            NO_SPAN_TABLE,
+            why=(
+                "adopts a shared import image object by locking the dataset cell, "
+                "row and dataset"
+            ),
+            table="Cell, Row and Dataset",
+        ),
+        "_cells_referencing": filed(
+            NO_SPAN_TABLE,
+            why="finds dataset cells referencing an imported image object key",
+            table="Cell, Row and Dataset",
+        ),
+        "_hold_target": filed(
+            NO_SPAN_TABLE,
+            why=(
+                "locks target dataset row, column and dataset before recording an "
+                "image slot claim"
+            ),
+            table="Row, Column and Dataset",
+        ),
+        "_target_still_gone": filed(
+            NO_SPAN_TABLE,
+            why=(
+                "checks whether a claimed image slot's dataset, row or column is "
+                "deleted before purge"
+            ),
+            table="Dataset, Row and Column",
+        ),
+    },
     "model_hub.services.skills_hub.v11.adoption": {
         "adoption_summary": filed(
             NO_SPAN_TABLE,
@@ -4870,6 +4901,7 @@ ROW_TYPES = {
     "integrations.IntegrationConnection.project": USER_MADE,
     "model_hub.AnnotationQueue.project": USER_MADE,
     "model_hub.AnnotationsLabels.project": USER_MADE,
+    "model_hub.AutomationRule.project": USER_MADE,
     "prism.AgentccProject.tracer_project": USER_MADE,
     # Only the attachment session bootstrap makes one: a disabled row
     # (enabled=False), for a writer allowed to write to the workspace, never

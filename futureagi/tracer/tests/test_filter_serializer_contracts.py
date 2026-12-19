@@ -55,6 +55,7 @@ from tracer.serializers.trace_session import (
     TraceSessionListQuerySerializer,
     TraceSessionRetrieveQuerySerializer,
 )
+from tracer.utils.skill_files_read import RESERVED_KEY_MESSAGE
 from tracer.views.trace_session import TraceSessionView
 
 
@@ -163,6 +164,71 @@ class TestFilterSerializerContracts:
 
         assert not serializer.is_valid()
         assert "filters" in serializer.errors
+
+    @pytest.mark.parametrize(
+        "attribute_key", ["fi.skill.files_read", "fi.skill.files_read.name"]
+    )
+    def test_users_query_serializer_refuses_skill_file_evidence_keys(
+        self, attribute_key
+    ):
+        projection = UsersQuerySerializer(
+            data={"attribute_keys": json.dumps([attribute_key])}
+        )
+        payload = _span_attr_filter()
+        payload["column_id"] = attribute_key
+        filtered = UsersQuerySerializer(data={"filters": json.dumps([payload])})
+
+        assert not projection.is_valid()
+        assert projection.errors == {"attribute_keys": [RESERVED_KEY_MESSAGE]}
+        assert not filtered.is_valid()
+        assert filtered.errors == {"filters": [RESERVED_KEY_MESSAGE]}
+
+    @pytest.mark.parametrize("attribute_key", ["fi", "fi.skill"])
+    def test_users_query_serializer_refuses_container_key_filters(self, attribute_key):
+        # A filter on a container key matches the evidence stored inside it.
+        # Projecting the same key is not refused: its value is cleaned on read.
+        projection = UsersQuerySerializer(
+            data={"attribute_keys": json.dumps([attribute_key])}
+        )
+        payload = _span_attr_filter()
+        payload["column_id"] = attribute_key
+        filtered = UsersQuerySerializer(data={"filters": json.dumps([payload])})
+
+        projection.is_valid()
+        assert RESERVED_KEY_MESSAGE not in json.dumps(projection.errors)
+        assert not filtered.is_valid()
+        assert filtered.errors == {"filters": [RESERVED_KEY_MESSAGE]}
+
+    def test_users_manager_refuses_skill_file_evidence_keys(self):
+        from tracer.services.users_list_manager import UsersListManager
+
+        payload = _span_attr_filter()
+        payload["column_id"] = "fi.skill.files_read.name"
+        for kwargs in (
+            {"attribute_keys": ["fi.skill.files_read.name"]},
+            {"filters": [payload]},
+        ):
+            with pytest.raises(ValueError, match=RESERVED_KEY_MESSAGE):
+                UsersListManager(
+                    organization_id="1372e742-a10b-4d98-9ca4-31ef4d67115f",
+                    allowed_project_ids=[],
+                    **kwargs,
+                )
+
+    @pytest.mark.parametrize("attribute_key", ["fi", "fi.skill"])
+    def test_users_manager_refuses_container_key_filters(self, attribute_key):
+        # Projecting a container key stays allowed (its value is cleaned on
+        # read); see test_user_attribute_native_key_collision.
+        from tracer.services.users_list_manager import UsersListManager
+
+        payload = _span_attr_filter()
+        payload["column_id"] = attribute_key
+        with pytest.raises(ValueError, match=RESERVED_KEY_MESSAGE):
+            UsersListManager(
+                organization_id="1372e742-a10b-4d98-9ca4-31ef4d67115f",
+                allowed_project_ids=[],
+                filters=[payload],
+            )
 
     def test_users_cursor_rejects_ambiguous_numbered_pagination(self):
         with_cursor_and_page = UsersQuerySerializer(
@@ -870,6 +936,58 @@ class TestFilterSerializerContracts:
 
         assert not serializer.is_valid()
         assert "attribute_keys" in serializer.errors
+
+    @pytest.mark.parametrize(
+        "serializer_class",
+        [
+            TraceObserveListQuerySerializer,
+            TraceExportQuerySerializer,
+            TraceVoiceCallListQuerySerializer,
+        ],
+    )
+    @pytest.mark.parametrize(
+        "attribute_key",
+        [
+            "fi.skill.files_read",
+            "fi.skill.files_read.name",
+            "fi.skill.files_read.sha256",
+            "fi.skill.files_read.ordinal.0",
+        ],
+    )
+    def test_trace_column_queries_refuse_skill_file_evidence_keys(
+        self, serializer_class, attribute_key
+    ):
+        serializer = serializer_class(
+            data={
+                "project_id": "1372e742-a10b-4d98-9ca4-31ef4d67115f",
+                "attribute_keys": json.dumps(["final_status", attribute_key]),
+            }
+        )
+
+        assert not serializer.is_valid()
+        assert serializer.errors == {"attribute_keys": [RESERVED_KEY_MESSAGE]}
+
+    @pytest.mark.parametrize(
+        "serializer_class",
+        [
+            TraceObserveListQuerySerializer,
+            TraceExportQuerySerializer,
+            TraceVoiceCallListQuerySerializer,
+        ],
+    )
+    def test_trace_column_queries_keep_neighbouring_attribute_keys(
+        self, serializer_class
+    ):
+        keys = ["fi.skill.files_reader", "fi.skill.load.root_file", "fi.skill", "fi"]
+        serializer = serializer_class(
+            data={
+                "project_id": "1372e742-a10b-4d98-9ca4-31ef4d67115f",
+                "attribute_keys": json.dumps(keys),
+            }
+        )
+
+        assert serializer.is_valid(), serializer.errors
+        assert serializer.validated_data["attribute_keys"] == keys
 
     def test_trace_observe_list_query_rejects_camel_case_aliases(self):
         serializer = TraceObserveListQuerySerializer(

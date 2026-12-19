@@ -62,6 +62,11 @@ from tracer.models.topics import Topic, TopicConfig, TopicStatus
 from tracer.serializers.topics import BUILTIN_LENSES
 from tracer.services.topics import pg_memory
 from tracer.services.topics.alerts import status_of as alert_status
+from tracer.utils.skill_files_read import (
+    RESERVED_KEY_MESSAGE,
+    reserved_value_key,
+    stored_attribute_value,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -340,8 +345,11 @@ def _catalog_items(catalog) -> list[dict]:
 def known_measure(project, lens: str, measure_id: str) -> bool:
     """Whether ``measure_id`` names a measure of the lens: one of the
     catalog's (when measures.py is installed), a built-in one, or an
-    ``eval:`` / ``attr:`` measure."""
+    ``eval:`` / ``attr:`` measure. An ``attr:`` measure of a key whose values
+    are never read back (``reserved_value_key``) names none."""
     if not measure_id:
+        return False
+    if measure_id.startswith("attr:") and reserved_value_key(measure_id[5:]):
         return False
     for prefix in ("eval:", "attr:"):
         if measure_id.startswith(prefix) and len(measure_id) > len(prefix):
@@ -2116,25 +2124,38 @@ def _measure_card(ctx, prop: dict, filters=(), batch=None) -> dict | None:
     )
 
 
-def _value_expr(prop: dict):
+def _attrs_key(prop: dict) -> str | None:
+    """The facts.attrs key a property's values are stored under; None for an
+    eval, whose values are read from the evals."""
     key = str(prop.get("key") or "")
     kind = prop.get("type") or "attribute"
     if kind == "eval":
-        config_id = key.split(":", 1)[1] if key.startswith("eval:") else key
-        return KeyTextTransform("passed", KeyTransform(config_id, "evals"))
+        return None
     if kind == "annotation":
         name = key.split(":", 1)[1] if key.startswith("annotation:") else key
-        return KeyTextTransform(
-            name if name.startswith("annotation.") else f"annotation.{name}", "attrs"
-        )
-    return KeyTextTransform(key, "attrs")
+        return name if name.startswith("annotation.") else f"annotation.{name}"
+    return key
 
 
-def _counts(qs, expr) -> dict:
+def _value_expr(prop: dict):
+    attrs_key = _attrs_key(prop)
+    if attrs_key is None:
+        key = str(prop.get("key") or "")
+        config_id = key.split(":", 1)[1] if key.startswith("eval:") else key
+        return KeyTextTransform("passed", KeyTransform(config_id, "evals"))
+    return KeyTextTransform(attrs_key, "attrs")
+
+
+def _counts(qs, expr, attrs_key: str | None = None) -> dict:
+    """Units per value. A value stored under ``attrs_key`` is read without
+    skill file-read evidence (``stored_attribute_value``); values that read
+    the same add up, and one that reads empty is not set."""
     rows = qs.annotate(cv=expr).order_by().values("cv").annotate(n=Count("id"))
     out: dict[str | None, int] = {}
     for row in rows:
         value = row["cv"]
+        if attrs_key is not None and value is not None:
+            value = stored_attribute_value(str(value), key=attrs_key)
         value = None if value in (None, "") else str(value)
         out[value] = out.get(value, 0) + row["n"]
     return out
@@ -2216,14 +2237,19 @@ def _value_label(prop: dict, value: str) -> str:
 
 def _incidence_card(ctx, prop: dict) -> dict:
     """How often this topic happens per value: the share of each value's
-    units (all units in scope, not the topic's) that are in the topic."""
+    units (all units in scope, not the topic's) that are in the topic. A
+    property stored under a key whose values are never read back
+    (``reserved_value_key``) has no values."""
+    attrs_key = _attrs_key(prop)
+    if attrs_key is not None and reserved_value_key(attrs_key):
+        return _card("incidence", prop, note=RESERVED_KEY_MESSAGE)
     expr = _value_expr(prop)
     unit = ctx.unit_label["many"]
     if prop.get("value_type") == "number":
         groups, n_scope, n_topic = _number_groups(ctx, expr)
     else:
-        scope_counts = _counts(ctx.scope_now, expr)
-        topic_counts = _counts(ctx.facts_now, expr)
+        scope_counts = _counts(ctx.scope_now, expr, attrs_key)
+        topic_counts = _counts(ctx.facts_now, expr, attrs_key)
         named = {k: v for k, v in scope_counts.items() if k is not None}
         if len(named) > HIGH_CARDINALITY:
             return _card("incidence", prop, answer="Differs per topic", folded=True)
@@ -2341,7 +2367,8 @@ def _suggested_props(ctx) -> list[dict]:
     props, seen = [], set()
     for item in items or []:
         key = str(item.get("key") or "")
-        if not key or key in AUTO_SKIP or key in seen:
+        # A key whose values are never read back is never auto-picked.
+        if not key or key in AUTO_SKIP or key in seen or reserved_value_key(key):
             continue
         seen.add(key)
         props.append(
@@ -2848,7 +2875,8 @@ def _key_as_stored(ctx, key: str) -> str:
         .distinct()[:KEY_SCAN]
     )
     for found in stored:
-        if str(found).casefold() == wanted:
+        # A key whose values are never read back is never the one read.
+        if str(found).casefold() == wanted and not reserved_value_key(str(found)):
             return str(found)
     return key
 

@@ -25,6 +25,8 @@ from urllib.parse import urlencode
 
 import structlog
 
+from tracer.utils.skill_files_read import nonspan_attributes, reserved_value_key
+
 logger = structlog.get_logger(__name__)
 
 # The API's outcome buckets (CONTRACT §2.2), from what a reading recorded.
@@ -139,13 +141,19 @@ def _chip_value(value) -> str | None:
 def chips_for(attrs: dict | None, limit: int = 6) -> list[dict]:
     """The unit's attributes as chips ``{key, label, value}``: the known
     system dimensions first in a fixed order, then the rest by key, at most
-    ``limit``."""
-    attrs = attrs if isinstance(attrs, dict) else {}
+    ``limit``. The attributes are read without skill file-read evidence
+    (``nonspan_attributes``), and a key whose values are never read back
+    (``reserved_value_key``: the ``fi`` and ``fi.skill`` containers too) is
+    never a chip."""
+    attrs = nonspan_attributes(attrs) if isinstance(attrs, dict) else {}
     known = [key for key in CHIP_KEYS if key in attrs]
     rest = sorted(
         key
         for key in attrs
-        if key not in CHIP_KEYS and key not in _SKIPPED_KEYS and isinstance(key, str)
+        if key not in CHIP_KEYS
+        and key not in _SKIPPED_KEYS
+        and isinstance(key, str)
+        and not reserved_value_key(key)
     )
     chips = []
     for key in [*known, *rest]:
