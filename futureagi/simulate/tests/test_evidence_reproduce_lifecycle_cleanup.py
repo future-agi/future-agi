@@ -672,3 +672,300 @@ def test_cancel_unreject_relaunches_with_fresh_idempotency_key_in_db(
     assert drafted.reproduction is not None
     assert drafted.reproduction["status"] == "running"
     assert drafted.reproduction["run_id"] == str(fresh_run.id)
+
+
+def _make_harness_job(
+    environment,
+    *,
+    idempotency_key: str,
+    state: str,
+    digest_char: str,
+) -> HostedHarnessJob:
+    return HostedHarnessJob.no_workspace_objects.create(
+        organization=environment.organization,
+        workspace=environment.workspace,
+        environment=environment,
+        run_id=uuid.uuid4(),
+        idempotency_key=idempotency_key,
+        request_digest="sha256:" + digest_char * 64,
+        schema_version="v1",
+        payload={},
+        seed=1,
+        scenario_count=1,
+        artifact_level="minimal",
+        max_artifact_bytes=1024,
+        deadline_at=timezone.now() + timedelta(hours=1),
+        state=state,
+    )
+
+
+def _create_extra_drafted_cases(
+    imp, count: int, *, start_pos: int = 10
+) -> list[EvidenceImportCase]:
+    created: list[EvidenceImportCase] = []
+    for offset in range(count):
+        idx = start_pos + offset
+        created.append(
+            EvidenceImportCase.no_workspace_objects.create(
+                evidence_import=imp,
+                position=idx,
+                source_id=f"src-chunk-{idx}",
+                status=EvidenceImportCase.Status.DRAFTED,
+                proposal_object_key=f"obj/chunk-{idx}.json",
+                scenario_key=f"scen-chunk-{idx}",
+            )
+        )
+    return created
+
+
+@pytest.mark.django_db
+def test_multi_chunk_relaunch_targets_only_canceled_link_unsettled_cases_in_db(
+    environment, cases, storage
+) -> None:
+    """Restoring 1 case from canceled L0 while sibling L1 is in flight launches only
+    that restored case and excludes cases already owned by non-terminal L1."""
+    c0, c1 = _landed(environment, cases, storage)
+    imp = c0.evidence_import
+    imp.reproduce_trials = 1
+    imp.save(update_fields=["reproduce_trials", "updated_at"])
+    c2, c3 = _create_extra_drafted_cases(imp, 2)
+
+    job0 = _make_harness_job(
+        environment,
+        idempotency_key=f"evidence-repro:{imp.id}:c0",
+        state=HostedHarnessJob.State.CANCELED,
+        digest_char="a",
+    )
+    job1 = _make_harness_job(
+        environment,
+        idempotency_key=f"evidence-repro:{imp.id}:c1",
+        state=HostedHarnessJob.State.RUNNING,
+        digest_char="b",
+    )
+    EvidenceReproduceRun.no_workspace_objects.create(
+        evidence_import=imp,
+        run=job0,
+        chunk_index=0,
+        case_ids=[str(c0.id), str(c1.id)],
+    )
+    EvidenceReproduceRun.no_workspace_objects.create(
+        evidence_import=imp,
+        run=job1,
+        chunk_index=1,
+        case_ids=[str(c2.id), str(c3.id)],
+    )
+    inflight_payload = {"status": "running", "trials": 1, "run_id": str(job1.id)}
+    EvidenceImportCase.objects.filter(id__in=[c2.id, c3.id]).update(
+        reproduction=inflight_payload
+    )
+
+    ei.reject_cases(
+        imp,
+        [str(c0.id), str(c1.id)],
+        reason="reject chunk 0",
+        promotion_reads=ei.RepeatReads(),
+    )
+    ei.unreject_cases(imp, [str(c0.id)], repeat_reads=ei.RepeatReads())
+
+    fresh_run = _make_harness_job(
+        environment,
+        idempotency_key=f"evidence-repro:{imp.id}:c0:r{job0.id}",
+        state=HostedHarnessJob.State.QUEUED,
+        digest_char="c",
+    )
+    with (
+        patch.object(er, "_chunk_size", return_value=2),
+        patch.object(er, "_max_concurrent_chunks", return_value=3),
+        patch.object(er, "require_harness_call_usage"),
+        patch.object(
+            er,
+            "_build_private_versions",
+            return_value=(
+                SimpleNamespace(id=environment.environment_version_id),
+                SimpleNamespace(id=environment.suite_version_id),
+            ),
+        ),
+        patch.object(
+            er,
+            "create_selected_harness_run",
+            return_value=(fresh_run, True),
+        ) as create_run_mock,
+        patch.object(er, "_dispatch_run") as dispatch_mock,
+    ):
+        done = er.advance_reproduce(str(imp.id))
+
+    assert done is False
+    create_run_mock.assert_called_once()
+    kwargs = create_run_mock.call_args.kwargs
+    assert kwargs["reproduce_chunk_index"] == 0
+    assert kwargs["idempotency_key"] == f"evidence-repro:{imp.id}:c0:r{job0.id}"
+    assert kwargs["scenario_keys"] == [c0.scenario_key]
+    assert kwargs["reproduce_case_ids"] == [str(c0.id)]
+    dispatch_mock.assert_called_once_with(fresh_run)
+    for sibling in (c2, c3):
+        sibling.refresh_from_db()
+        assert sibling.reproduction == inflight_payload
+
+
+@pytest.mark.django_db
+def test_multi_chunk_relaunch_does_not_strand_cases_when_earlier_chunks_shrink_in_db(
+    environment, cases, storage
+) -> None:
+    """When earlier chunks shrink below a canceled link's chunk_index, restoring a case
+    from the later chunk still relaunches that exact case instead of stranding it."""
+    c0, c1 = _landed(environment, cases, storage)
+    imp = c0.evidence_import
+    imp.reproduce_trials = 1
+    imp.save(update_fields=["reproduce_trials", "updated_at"])
+    c2, c3, c4, c5 = _create_extra_drafted_cases(imp, 4)
+
+    job0 = _make_harness_job(
+        environment,
+        idempotency_key=f"evidence-repro:{imp.id}:c0",
+        state=HostedHarnessJob.State.CANCELED,
+        digest_char="1",
+    )
+    job1 = _make_harness_job(
+        environment,
+        idempotency_key=f"evidence-repro:{imp.id}:c1",
+        state=HostedHarnessJob.State.CANCELED,
+        digest_char="2",
+    )
+    job2 = _make_harness_job(
+        environment,
+        idempotency_key=f"evidence-repro:{imp.id}:c2",
+        state=HostedHarnessJob.State.CANCELED,
+        digest_char="3",
+    )
+    EvidenceReproduceRun.no_workspace_objects.create(
+        evidence_import=imp,
+        run=job0,
+        chunk_index=0,
+        case_ids=[str(c0.id), str(c1.id)],
+    )
+    EvidenceReproduceRun.no_workspace_objects.create(
+        evidence_import=imp,
+        run=job1,
+        chunk_index=1,
+        case_ids=[str(c2.id), str(c3.id)],
+    )
+    EvidenceReproduceRun.no_workspace_objects.create(
+        evidence_import=imp,
+        run=job2,
+        chunk_index=2,
+        case_ids=[str(c4.id), str(c5.id)],
+    )
+
+    ei.reject_cases(
+        imp,
+        [str(c.id) for c in (c0, c1, c2, c3, c4, c5)],
+        reason="reject all",
+        promotion_reads=ei.RepeatReads(),
+    )
+    ei.unreject_cases(imp, [str(c4.id)], repeat_reads=ei.RepeatReads())
+
+    fresh_run = _make_harness_job(
+        environment,
+        idempotency_key=f"evidence-repro:{imp.id}:c2:r{job2.id}",
+        state=HostedHarnessJob.State.QUEUED,
+        digest_char="4",
+    )
+    with (
+        patch.object(er, "_chunk_size", return_value=2),
+        patch.object(er, "_max_concurrent_chunks", return_value=3),
+        patch.object(er, "require_harness_call_usage"),
+        patch.object(
+            er,
+            "_build_private_versions",
+            return_value=(
+                SimpleNamespace(id=environment.environment_version_id),
+                SimpleNamespace(id=environment.suite_version_id),
+            ),
+        ),
+        patch.object(
+            er,
+            "create_selected_harness_run",
+            return_value=(fresh_run, True),
+        ) as create_run_mock,
+        patch.object(er, "_dispatch_run") as dispatch_mock,
+    ):
+        done = er.advance_reproduce(str(imp.id))
+
+    assert done is False
+    create_run_mock.assert_called_once()
+    kwargs = create_run_mock.call_args.kwargs
+    assert kwargs["reproduce_chunk_index"] == 2
+    assert kwargs["idempotency_key"] == f"evidence-repro:{imp.id}:c2:r{job2.id}"
+    assert kwargs["scenario_keys"] == [c4.scenario_key]
+    assert kwargs["reproduce_case_ids"] == [str(c4.id)]
+    dispatch_mock.assert_called_once_with(fresh_run)
+
+
+@pytest.mark.django_db
+def test_multi_chunk_prelaunch_failure_marks_only_target_unsettled_cases_failed_in_db(
+    environment, cases, storage
+) -> None:
+    """Pre-launch failure fails only the canceled link's unsettled target cases,
+    leaving settled verdicts and in-flight sibling chunk cases untouched."""
+    c0, c1 = _landed(environment, cases, storage)
+    imp = c0.evidence_import
+    imp.reproduce_trials = 1
+    imp.save(update_fields=["reproduce_trials", "updated_at"])
+    c2, c3 = _create_extra_drafted_cases(imp, 2)
+
+    settled_payload = {
+        "status": "reproduced",
+        "trials": 1,
+        "run_id": "run-settled-0",
+    }
+    job0 = _make_harness_job(
+        environment,
+        idempotency_key=f"evidence-repro:{imp.id}:c0",
+        state=HostedHarnessJob.State.CANCELED,
+        digest_char="d",
+    )
+    job1 = _make_harness_job(
+        environment,
+        idempotency_key=f"evidence-repro:{imp.id}:c1",
+        state=HostedHarnessJob.State.RUNNING,
+        digest_char="e",
+    )
+    inflight_payload = {"status": "running", "trials": 1, "run_id": str(job1.id)}
+    EvidenceImportCase.objects.filter(id=c0.id).update(reproduction=None)
+    EvidenceImportCase.objects.filter(id=c1.id).update(reproduction=settled_payload)
+    EvidenceImportCase.objects.filter(id__in=[c2.id, c3.id]).update(
+        reproduction=inflight_payload
+    )
+    EvidenceReproduceRun.no_workspace_objects.create(
+        evidence_import=imp,
+        run=job0,
+        chunk_index=0,
+        case_ids=[str(c0.id), str(c1.id)],
+    )
+    EvidenceReproduceRun.no_workspace_objects.create(
+        evidence_import=imp,
+        run=job1,
+        chunk_index=1,
+        case_ids=[str(c2.id), str(c3.id)],
+    )
+
+    with (
+        patch.object(er, "_chunk_size", return_value=2),
+        patch.object(er, "_max_concurrent_chunks", return_value=3),
+        patch.object(
+            er,
+            "require_harness_call_usage",
+            side_effect=RuntimeError("usage check failed"),
+        ),
+    ):
+        done = er.advance_reproduce(str(imp.id))
+
+    assert done is False
+    c0.refresh_from_db()
+    assert c0.reproduction is not None
+    assert c0.reproduction["status"] == "failed"
+    c1.refresh_from_db()
+    assert c1.reproduction == settled_payload
+    for sibling in (c2, c3):
+        sibling.refresh_from_db()
+        assert sibling.reproduction == inflight_payload
