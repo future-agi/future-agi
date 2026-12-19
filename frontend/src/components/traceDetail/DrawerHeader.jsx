@@ -1,9 +1,10 @@
-import React, { useEffect, useCallback } from "react";
+import React, { useContext, useEffect, useCallback } from "react";
 import PropTypes from "prop-types";
 import { Chip, IconButton, Stack, Tooltip, Typography } from "@mui/material";
 import { Link as RouterLink } from "react-router-dom";
 import Iconify from "src/components/iconify";
 import { enqueueSnackbar } from "notistack";
+import { TraceTopicContext } from "./traceTopicContext";
 
 /* ── Icon button ── */
 
@@ -61,7 +62,6 @@ const DrawerHeader = ({
   open = true,
   closeOnEscape = true,
   traceId,
-  projectId,
   onClose,
   onPrev,
   onNext,
@@ -78,8 +78,11 @@ const DrawerHeader = ({
   onDelete,
   canDelete = true,
   deleteDisabledReason = null,
-  topic = null,
+  topic: topicProp = null,
 }) => {
+  // The trace's topic: given, or from the opener (TraceTopicContext).
+  const openerTopic = useContext(TraceTopicContext);
+  const topic = topicProp ?? openerTopic;
   // Keyboard shortcuts: J = next, K = prev, Esc = close. They belong to the
   // open drawer only: the persistent Drawer keeps this header mounted while
   // closed, and a document listener would otherwise act on the page behind it.
@@ -335,7 +338,8 @@ DrawerHeader.propTypes = {
   onDelete: PropTypes.func,
   canDelete: PropTypes.bool,
   deleteDisabledReason: PropTypes.string,
-  // The trace's topic, shown as a chip leading to it: {name, href}.
+  // The trace's topic, shown as a chip leading to it: {name, href}. Without
+  // one, the opener's (TraceTopicContext).
   topic: PropTypes.shape({ name: PropTypes.string, href: PropTypes.string }),
 };
 

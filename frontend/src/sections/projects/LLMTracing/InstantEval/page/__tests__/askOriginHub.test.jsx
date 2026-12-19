@@ -25,15 +25,22 @@ vi.mock("notistack", async (importOriginal) => ({
   enqueueSnackbar: vi.fn(),
 }));
 vi.mock("src/components/iconify", () => ({ default: () => null }));
-// The trace drawer says which topic it was handed.
-vi.mock("src/components/traceDetail/TraceDetailDrawerV2", () => ({
-  // eslint-disable-next-line react/prop-types
-  default: ({ topic }) => (
-    <div role="dialog" aria-label="Trace">
-      {topic ? `Topic: ${topic.name} at ${topic.href}` : "No topic"}
-    </div>
-  ),
-}));
+// The trace drawer says which topic its opener gave its header.
+vi.mock("src/components/traceDetail/TraceDetailDrawerV2", async () => {
+  const { useContext } = await import("react");
+  const { TraceTopicContext } = await import(
+    "src/components/traceDetail/traceTopicContext"
+  );
+  const Drawer = () => {
+    const topic = useContext(TraceTopicContext);
+    return (
+      <div role="dialog" aria-label="Trace">
+        {topic ? `Topic: ${topic.name} at ${topic.href}` : "No topic"}
+      </div>
+    );
+  };
+  return { default: Drawer };
+});
 vi.mock("src/hooks/useCapabilities", async (importOriginal) => ({
   ...(await importOriginal()),
   useFeatureDenied: () => false,

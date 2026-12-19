@@ -560,8 +560,6 @@ const TraceDetailDrawerV2 = ({
   // Offer Delete trace in the header. Only a host that lists the project's
   // traces turns it on, so it can refresh that list after a delete.
   allowDelete = false,
-  // The trace's topic, when the opener knows it: {name, href}.
-  topic = null,
 }) => {
   const navigate = useNavigate();
   const canDeleteTraces = useCanDeleteTraces();
@@ -1461,7 +1459,6 @@ const TraceDetailDrawerV2 = ({
           closeOnEscape={!initialFullscreen}
           traceId={traceId}
           projectId={projectId}
-          topic={topic}
           onClose={onClose}
           onPrev={onPrev}
           onNext={onNext}
@@ -2379,7 +2376,6 @@ TraceDetailDrawerV2.propTypes = {
   readOnly: PropTypes.bool,
   sharedToken: PropTypes.string,
   displayTemplate: PropTypes.object,
-  topic: PropTypes.shape({ name: PropTypes.string, href: PropTypes.string }),
 };
 
 export default React.memo(TraceDetailDrawerV2);

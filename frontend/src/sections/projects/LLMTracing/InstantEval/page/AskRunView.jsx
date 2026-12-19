@@ -35,6 +35,7 @@ import Iconify from "src/components/iconify";
 import StatusBadge from "src/components/status-badge";
 import { CustomTabs } from "src/components/tabs/tabs";
 import TraceDetailDrawerV2 from "src/components/traceDetail/TraceDetailDrawerV2";
+import { TraceTopicContext } from "src/components/traceDetail/traceTopicContext";
 import { CAPABILITY, useFeatureDenied } from "src/hooks/useCapabilities";
 import { paths } from "src/routes/paths";
 import { getSafeActionErrorMessage } from "src/utils/errorUtils";
@@ -2661,18 +2662,22 @@ export default function AskRunView({
         </Suspense>
       )}
       {opened && (unit === "traces" || unit === "spans") && (
-        <TraceDetailDrawerV2
-          open
-          onClose={() => setOpened(null)}
-          projectId={projectId}
-          traceId={unit === "spans" ? opened.trace_id : opened.id}
-          initialSpanId={unit === "spans" ? opened.id : undefined}
-          onPrev={() => stepTo(-1)}
-          onNext={() => stepTo(1)}
-          hasPrev={openedAt > 0}
-          hasNext={openedAt >= 0 && openedAt < tableRows.length - 1}
-          topic={unit === "traces" ? openedTopicChip : undefined}
-        />
+        // A trace's topic shows in the drawer's header, as a session's does.
+        <TraceTopicContext.Provider
+          value={unit === "traces" ? openedTopicChip || null : null}
+        >
+          <TraceDetailDrawerV2
+            open
+            onClose={() => setOpened(null)}
+            projectId={projectId}
+            traceId={unit === "spans" ? opened.trace_id : opened.id}
+            initialSpanId={unit === "spans" ? opened.id : undefined}
+            onPrev={() => stepTo(-1)}
+            onNext={() => stepTo(1)}
+            hasPrev={openedAt > 0}
+            hasNext={openedAt >= 0 && openedAt < tableRows.length - 1}
+          />
+        </TraceTopicContext.Provider>
       )}
     </Box>
   );

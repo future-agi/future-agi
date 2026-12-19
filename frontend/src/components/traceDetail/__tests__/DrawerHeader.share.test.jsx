@@ -2,6 +2,7 @@ import React from "react";
 import { render } from "src/utils/test-utils";
 import { describe, expect, it, vi } from "vitest";
 import DrawerHeader from "../DrawerHeader";
+import { TraceTopicContext } from "../traceTopicContext";
 
 vi.mock("src/components/iconify", () => ({
   default: ({ icon }) => <span data-icon={icon} />,
@@ -52,6 +53,20 @@ describe("trace drawer header topic", () => {
       "href",
       "/dashboard/insights/p1/topics",
     );
+  });
+
+  it("shows the topic its opener gives through the context", () => {
+    const { getByRole } = render(
+      <TraceTopicContext.Provider
+        value={{ name: "Refund status", href: "/dashboard/insights/p1" }}
+      >
+        <DrawerHeader open onClose={vi.fn()} />
+      </TraceTopicContext.Provider>,
+    );
+
+    expect(
+      getByRole("link", { name: "Topic: Refund status" }),
+    ).toBeInTheDocument();
   });
 
   it("shows no topic when it is handed none", () => {
