@@ -52,3 +52,30 @@ export function clearBuildDrafts(way, keep = []) {
     return false;
   }
 }
+
+export const SECRET_ENV_NAME =
+  /(KEY|SECRET|TOKEN|PASSWORD|PASS|DSN|CREDENTIAL|AUTH)/i;
+
+export const isSecretEnvName = (name) =>
+  SECRET_ENV_NAME.test(String(name || ""));
+
+// Keep plain environment values in sessionStorage so a page reload does not
+// silently wipe them, while never persisting secret values and recording which
+// secret fields had been filled so the form can prompt the user to re-enter them.
+export function splitEnvDraftValues(values) {
+  const plainValues = {};
+  const filledSecretNames = [];
+  if (!values || typeof values !== "object") {
+    return { plainValues, filledSecretNames };
+  }
+  Object.entries(values).forEach(([name, raw]) => {
+    const text = String(raw ?? "");
+    if (!text.trim()) return;
+    if (isSecretEnvName(name)) {
+      filledSecretNames.push(name);
+    } else {
+      plainValues[name] = text;
+    }
+  });
+  return { plainValues, filledSecretNames };
+}
