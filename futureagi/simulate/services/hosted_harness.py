@@ -185,7 +185,9 @@ class HostedHarnessError(Exception):
 
     def headers(self) -> dict[str, str]:
         retry_after = (self.details or {}).get("retry_after")
-        if self.status_code in (429, 503) and retry_after:
+        if (
+            self.status_code == 429 or (self.status_code == 503 and self.retryable)
+        ) and retry_after:
             return {"Retry-After": str(int(retry_after))}
         return {}
 

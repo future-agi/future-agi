@@ -64,7 +64,15 @@ def test_hosted_harness_error_headers_emit_retry_after_for_429_and_503() -> None
         details={"retry_after": 5},
     )
 
+    err_503_non_retryable = HostedHarnessError(
+        "upstream_unavailable",
+        "Unavailable",
+        status_code=503,
+        details={"retry_after": 30},
+    )
+
     assert err_503.headers() == {"Retry-After": "4"}
+    assert err_503_non_retryable.headers() == {}
     assert err_429.headers() == {"Retry-After": "7"}
     assert err_400.headers() == {}
 
