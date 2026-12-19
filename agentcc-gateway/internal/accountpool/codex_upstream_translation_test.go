@@ -283,3 +283,56 @@ func TestCodexUpstream_RefusesUnmappableFieldsWithoutCallingUpstream(t *testing.
 		})
 	}
 }
+
+func TestCodexUpstream_IncompleteReplyEndsWithLengthAndKeepsUsage(t *testing.T) {
+	allowInsecureLoopbackForTest.Store(true)
+	defer allowInsecureLoopbackForTest.Store(false)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		for _, ev := range []string{
+			`{"type":"response.created","response":{"id":"resp_2","model":"gpt-5.3-codex"}}`,
+			`{"type":"response.output_text.delta","delta":"The image shows"}`,
+			`{"type":"response.incomplete","response":{"id":"resp_2","model":"gpt-5.3-codex","incomplete_details":{"reason":"max_output_tokens"},"usage":{"input_tokens":50,"output_tokens":20,"total_tokens":70}}}`,
+		} {
+			_, _ = w.Write([]byte("data: " + ev + "\n\n"))
+		}
+	}))
+	defer srv.Close()
+	provider := NewCodexUpstreamProvider("tok", "acct", srv.URL, srv.Client())
+	raw := `{"model":"gpt-5.3-codex","max_tokens":20,"messages":[{"role":"user","content":"Describe this image"}]}`
+
+	resp, err := provider.ChatCompletion(context.Background(), codexChatRequest(t, raw))
+	if err != nil {
+		t.Fatalf("ChatCompletion: %v", err)
+	}
+	if len(resp.Choices) != 1 || resp.Choices[0].FinishReason != "length" {
+		t.Fatalf("choices = %+v, want one choice with finish_reason length", resp.Choices)
+	}
+	if resp.Usage == nil || resp.Usage.CompletionTokens != 20 || resp.Usage.PromptTokens != 50 {
+		t.Fatalf("usage = %+v, want prompt 50 / completion 20", resp.Usage)
+	}
+
+	chunks, errs := provider.StreamChatCompletion(context.Background(), codexChatRequest(t, raw))
+	var finish string
+	var streamUsage *models.Usage
+	for c := range chunks {
+		for _, ch := range c.Choices {
+			if ch.FinishReason != nil {
+				finish = *ch.FinishReason
+			}
+		}
+		if c.Usage != nil {
+			streamUsage = c.Usage
+		}
+	}
+	if err := <-errs; err != nil {
+		t.Fatalf("StreamChatCompletion: %v", err)
+	}
+	if finish != "length" {
+		t.Fatalf("stream finish_reason = %q, want length", finish)
+	}
+	if streamUsage == nil || streamUsage.CompletionTokens != 20 {
+		t.Fatalf("stream usage = %+v, want completion 20", streamUsage)
+	}
+}

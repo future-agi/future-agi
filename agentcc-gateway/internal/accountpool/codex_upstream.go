@@ -546,6 +546,7 @@ func (p *CodexUpstreamProvider) ChatCompletion(ctx context.Context, req *models.
 		toolByKey    = make(map[string]*models.ToolCall)
 		usage        *models.Usage
 		finishReason = "stop"
+		incomplete   string
 	)
 
 	scanner := bufio.NewScanner(resp.Body)
@@ -619,7 +620,10 @@ func (p *CodexUpstreamProvider) ChatCompletion(ctx context.Context, req *models.
 					}
 				}
 			}
-		case "response.completed":
+		case "response.completed", "response.incomplete":
+			if ev.Type == "response.incomplete" {
+				incomplete = codexIncompleteFinishReason(ev.Response)
+			}
 			if ev.Response != nil {
 				if ev.Response.ID != "" {
 					respID = ev.Response.ID
@@ -647,6 +651,9 @@ func (p *CodexUpstreamProvider) ChatCompletion(ctx context.Context, req *models.
 	}
 	if len(toolCalls) > 0 {
 		finishReason = "tool_calls"
+	}
+	if incomplete != "" {
+		finishReason = incomplete
 	}
 
 	var contentRaw json.RawMessage
@@ -903,10 +910,13 @@ func (p *CodexUpstreamProvider) StreamChatCompletion(ctx context.Context, req *m
 						}
 					}
 				}
-			case "response.completed":
+			case "response.completed", "response.incomplete":
 				finish := "stop"
 				if nextToolIdx > 0 {
 					finish = "tool_calls"
+				}
+				if ev.Type == "response.incomplete" {
+					finish = codexIncompleteFinishReason(ev.Response)
 				}
 				var usage *models.Usage
 				if ev.Response != nil {
@@ -1024,9 +1034,22 @@ type codexOutputItem struct {
 }
 
 type codexResponseBody struct {
-	ID    string      `json:"id"`
-	Model string      `json:"model"`
-	Usage *codexUsage `json:"usage,omitempty"`
+	ID                string      `json:"id"`
+	Model             string      `json:"model"`
+	Usage             *codexUsage `json:"usage,omitempty"`
+	IncompleteDetails *struct {
+		Reason string `json:"reason"`
+	} `json:"incomplete_details,omitempty"`
+}
+
+// codexIncompleteFinishReason maps a response.incomplete event (sent when the
+// reply stopped early, for example at max_output_tokens) to the Chat
+// Completions finish_reason.
+func codexIncompleteFinishReason(resp *codexResponseBody) string {
+	if resp != nil && resp.IncompleteDetails != nil && strings.EqualFold(strings.TrimSpace(resp.IncompleteDetails.Reason), "content_filter") {
+		return "content_filter"
+	}
+	return "length"
 }
 
 type codexUsage struct {
