@@ -92,9 +92,9 @@ from simulate.services.hosted_sandbox import (
 from simulate.services.sandbox_relay import (
     MAX_REQUEST_BYTES,
     MAX_RESPONSE_BYTES,
-    RESPONSE_HEADERS_TO_SKIP,
     RelayDeadlineExceededError,
     RelayResponseTooLargeError,
+    apply_relayed_response_headers,
     read_bounded_response,
     sandbox_preview,
     target_url,
@@ -1813,6 +1813,15 @@ def starting_response(
     return response
 
 
+def buffered_http_response(
+    status: int, content: bytes, content_type: str
+) -> HttpResponse:
+    """Build an HttpResponse from a buffered sandbox relay with safe response headers."""
+    response = HttpResponse(content, status=status, content_type=content_type)
+    apply_relayed_response_headers(response, {})
+    return response
+
+
 def tools_http_response(status: int, content: bytes, content_type: str) -> HttpResponse:
     """Build an HttpResponse from ``discover_tools`` output, preserving 503 retry headers."""
     if status == 503:
@@ -1825,11 +1834,11 @@ def tools_http_response(status: int, content: bytes, content_type: str) -> HttpR
                 retry_after = max(1, payload["retry_after"])
         except (ValueError, TypeError):
             pass
-        response = HttpResponse(content, status=503, content_type=content_type)
+        response = buffered_http_response(503, content, content_type)
         response["X-Backend-State"] = "starting"
         response["Retry-After"] = str(retry_after)
         return response
-    return HttpResponse(content, status=status, content_type=content_type)
+    return buffered_http_response(status, content, content_type)
 
 
 def ensure_booting(session: RlSession) -> bool:
@@ -3463,9 +3472,7 @@ def relay(
         ),
         status=upstream.status_code,
     )
-    for name, value in upstream.headers.items():
-        if name.lower() not in RESPONSE_HEADERS_TO_SKIP:
-            response[name] = value
+    apply_relayed_response_headers(response, upstream.headers)
     return response
 
 
