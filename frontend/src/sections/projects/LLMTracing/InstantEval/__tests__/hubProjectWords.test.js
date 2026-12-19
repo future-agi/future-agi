@@ -40,7 +40,21 @@ describe("the hub's words for a project's units", () => {
     );
     expect(examplesFor("sessions", "run")).toBe(EXAMPLES.sessions);
     expect(examplesFor("traces", null)).toBe(EXAMPLES.traces);
-    expect(presetLabels("traces", "run")).toContain("Bug fix");
+    // The Categories presets are the design's, per kind of project.
+    expect(presetLabels("traces", "run")).toEqual([
+      "Fix or debug",
+      "New feature",
+      "Refactor",
+      "Tests",
+      "Something else",
+    ]);
+    expect(presetLabels("traces", "call")).toEqual([
+      "Appointments",
+      "Prescriptions",
+      "Billing and insurance",
+      "Clinic info",
+      "Something else",
+    ]);
     // An example asked as offered still names its problem answer.
     expect(
       exampleProblemAnswer(
@@ -61,7 +75,17 @@ describe("the hub's words for a project's units", () => {
       "Only the task and the final answer",
     );
     expect(HUB_RUN_READS[0]).toBe("trace_tree");
-    // Outside the hub, and a voice project's calls, keep their words.
+    // A voice project's calls in the hub: the whole call first.
+    expect(hub("traces", "trace_tree", "call", PROJECT_KINDS.VOICE)).toBe(
+      "The whole call",
+    );
+    expect(hub("traces", "input_output", "call", PROJECT_KINDS.VOICE)).toBe(
+      "The call's input and output",
+    );
+    // Outside the hub, and a voice project's sessions, keep their words.
+    expect(hub("traces", "trace_tree", undefined, PROJECT_KINDS.VOICE)).toBe(
+      "The call's steps",
+    );
     expect(hub("sessions", "transcript")).toBe("The conversation only");
     expect(hub("sessions", "transcript", "call", PROJECT_KINDS.VOICE)).toBe(
       "The transcript only",

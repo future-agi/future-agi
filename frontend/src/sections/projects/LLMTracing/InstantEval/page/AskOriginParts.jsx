@@ -20,6 +20,7 @@ import { ANSWER_TYPES } from "../instantEvalPayloads";
 import { unitMeta } from "../instantEvalUnits";
 import { answerColor } from "../results/answerColors";
 import { originProblem, splitSides, splitTitle } from "./askOrigin";
+import { windowLabel } from "./askFormat";
 import { VizCard } from "./viz/vizParts";
 
 // The answers a split side gave a question, without failures and skips.
@@ -37,7 +38,7 @@ const pct = (share) => `${(share * 100).toFixed(1)}%`;
  * they average back to the headline answer above. Nothing without a split
  * both sides of which were answered.
  */
-export function SplitCard({ split: read, question, origin, unit }) {
+export function SplitCard({ split: read, question, origin, unit, runWindow }) {
   const theme = useTheme();
   // The server names the split by its value; the origin kept its label.
   const split = read && { ...read, label: read.label || origin?.split?.label };
@@ -64,7 +65,9 @@ export function SplitCard({ split: read, question, origin, unit }) {
     split.by === "window"
       ? `${newerShare}% of these ${meta.plural} came after the change`
       : `${newerShare}% of these ${meta.plural} ran on ${split.label || split.value}`;
-  const caption = `Yes share for ${names.with} and ${names.without.toLowerCase()}, same days · ${onNewer}`;
+  // The days both sides were read, as the design names them.
+  const days = windowLabel(runWindow);
+  const caption = `Yes share for ${names.with} and ${names.without.toLowerCase()}, same days${days ? ` (${days})` : ""} · ${onNewer}`;
   const bar = (label, share, color) => (
     <Box
       key={label}
@@ -128,6 +131,8 @@ SplitCard.propTypes = {
   question: PropTypes.object,
   origin: PropTypes.object,
   unit: PropTypes.string.isRequired,
+  // The run's days, [from, to], named in the caption.
+  runWindow: PropTypes.arrayOf(PropTypes.string),
 };
 
 /**

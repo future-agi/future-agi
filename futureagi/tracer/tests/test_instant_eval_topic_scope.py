@@ -801,6 +801,23 @@ def test_a_large_filtered_topic_is_counted_on_the_list_builders_in_one_statement
     assert any(external for _, external in sent)
 
 
+def test_a_topic_past_the_ids_a_view_reads_keeps_its_newest_units(
+    auth_client, observe_project, refunds, view_reads, monkeypatch
+):
+    """Capped, a filtered topic reads its newest units, as the Sessions list
+    narrows to a topic: a longer window keeps every unit a shorter one ending
+    at the same time keeps, so its lower-bound count is never the smaller."""
+    refund, _old, ids = refunds
+    monkeypatch.setattr(instant_eval_scale, "TOPIC_VIEW_IDS", 4)
+    response = _estimate(
+        auth_client, observe_project, refund, filters=[*WINDOW, STATUS_FILTER]
+    )
+    assert response.status_code == status.HTTP_200_OK, response.content
+    _unit, filters = view_reads["count"][-1]
+    # The refund sessions start an hour apart: the last four are the newest.
+    assert set(filters[-1]["filter_config"]["filter_value"]) == set(ids[8:12])
+
+
 def test_a_topic_past_the_ids_a_view_reads_counts_a_lower_bound(
     auth_client, observe_project, refunds, view_reads, monkeypatch
 ):

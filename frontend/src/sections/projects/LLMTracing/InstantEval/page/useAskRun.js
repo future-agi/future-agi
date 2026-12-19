@@ -93,6 +93,19 @@ export const askRunKeys = {
  * What the cache holds of one run (its summary, squares and rows), whichever
  * case its ids were written in: a filter for the query client.
  */
+// Runs being deleted from this page, by id (lower case). A run is marked
+// before its delete is sent: its summary is never read again (the server
+// would answer 404), whatever render or poll comes first. A delete that
+// fails is unmarked.
+const deletedRuns = new Set();
+const runMark = (taskId) => String(taskId ?? "").toLowerCase();
+
+/** Mark a run deleted (or, `deleted` false, no longer) for its reads. */
+export function markRunDeleted(taskId, deleted = true) {
+  if (deleted) deletedRuns.add(runMark(taskId));
+  else deletedRuns.delete(runMark(taskId));
+}
+
 export function runQueryFilter(projectId, taskId) {
   const kinds = new Set(Object.values(askRunKeys).map((key) => key()[0]));
   const same = (value, id) =>
@@ -318,6 +331,9 @@ export function useAskRun({
     queryKey: summaryKey,
     enabled: Boolean(projectId && taskId),
     queryFn: async ({ signal }) => {
+      // A run being deleted keeps what was read of it, and reads no more.
+      if (deletedRuns.has(runMark(taskId)))
+        return queryClient.getQueryData(summaryKey) ?? null;
       const started = Date.now();
       try {
         const read = await fetchSummary({

@@ -102,7 +102,12 @@ function renderRail({ hub = true } = {}) {
     <QueryClientProvider client={client}>
       <ThemeProvider theme={theme}>
         <InsightsHubContext.Provider
-          value={{ inHub: hub, projectId: "p1", setProject: () => {} }}
+          value={{
+            inHub: hub,
+            projectId: "p1",
+            setProject: () => {},
+            unitWord: "session",
+          }}
         >
           <MemoryRouter>
             <AskRail
@@ -488,6 +493,59 @@ describe("the rail's Always on group", () => {
     ).toBeInTheDocument();
     expect(within(group).getByRole("button", { name: STOP })).toBeDisabled();
     expect(http.post).not.toHaveBeenCalled();
+  });
+
+  it("shows a live card's answers bar and Yes count, and since when it answers", async () => {
+    serve([[task()]], 2295);
+    const isRuns = (url) => url.includes("instant-eval/runs");
+    const served = http.get.getMockImplementation();
+    http.get.mockImplementation((url, options) =>
+      isRuns(url)
+        ? Promise.resolve(
+            ok({
+              runs: [
+                {
+                  task_id: "live-1",
+                  status: "running",
+                  run_type: "continuous",
+                  unit: "sessions",
+                  config_ids: ["c1"],
+                  questions: [QUESTION],
+                  counts: { c1: { Yes: 1620, No: 675 } },
+                },
+              ],
+              has_more: false,
+            }),
+          )
+        : served(url, options),
+    );
+    renderRail();
+    const group = await screen.findByRole("region", { name: "Always on" });
+    const card = within(group).getByRole("link");
+    expect(await within(card).findByText("1,620 Yes")).toBeInTheDocument();
+    expect(
+      within(card).getByRole("img", { name: "Answers: Yes 1620 · No 675" }),
+    ).toBeInTheDocument();
+    const runsCall = http.get.mock.calls.find(([url]) => isRuns(url));
+    expect(runsCall[1].params).toMatchObject({ project_id: "p1", live: true });
+    fireEvent.mouseOver(await within(card).findByText("Live · 2,295 answered"));
+    expect(
+      await screen.findByText(
+        "Answers every new session as it arrives · 2,295 since Dec 1. Saved as an eval in Evals › Instant eval.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("words the group's tooltip in the project's unit", async () => {
+    serve([[task()]]);
+    renderRail();
+    const group = await screen.findByRole("region", { name: "Always on" });
+    fireEvent.mouseOver(
+      within(group).getByRole("heading", { name: "Always on" }),
+    );
+    expect(
+      await screen.findByText("Answers every new session"),
+    ).toBeInTheDocument();
   });
 
   it("opens a live question's task", async () => {

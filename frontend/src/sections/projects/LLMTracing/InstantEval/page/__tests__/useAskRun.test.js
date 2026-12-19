@@ -26,6 +26,7 @@ import {
   SLOW_POLL_MS,
   SUMMARY_POLL_MS,
   livePollMs,
+  markRunDeleted,
   useAskRun,
 } from "../useAskRun";
 
@@ -624,6 +625,36 @@ describe("useAskRun", () => {
     expect(result.current.answered).toBe(40);
     // The same function from one render to the next.
     expect(result.current.readNow).toBe(readNow);
+  });
+
+  // Deleted from the page, a run is never read again: the server would
+  // answer 404. What was read of it stays until the page moves on.
+  it("reads no more of a run being deleted, by poll or on demand", async () => {
+    http.get.mockResolvedValue(
+      ok(summary({ status: "running", total: 9000, answered: 10 })),
+    );
+    const { result } = renderHook(
+      () =>
+        useAskRun({ projectId: "p1", taskId: "task-gone", unit: "sessions" }),
+      { wrapper: wrapper() },
+    );
+    await tick(0);
+    expect(calls("/summary")).toHaveLength(1);
+    markRunDeleted("TASK-GONE");
+    await tick(SUMMARY_POLL_MS * 3);
+    await act(async () => {
+      result.current.readNow();
+    });
+    await tick(0);
+    expect(calls("/summary")).toHaveLength(1);
+    expect(result.current.answered).toBe(10);
+    // A delete that failed reads it again.
+    markRunDeleted("task-gone", false);
+    await act(async () => {
+      result.current.readNow();
+    });
+    await tick(0);
+    expect(calls("/summary")).toHaveLength(2);
   });
 
   it("pauses through the control endpoint and reads the summary again", async () => {

@@ -656,7 +656,11 @@ function ScopeCard({
   // Every row: "Every one of the N" in the hub (and on a view too small to
   // sample), "All N" beside a sample on Observe.
   const everyLead = sizes.length && !embedded ? "All " : "Every one of the ";
-  const everyTitle = `${everyLead}${count.toLocaleString()}`;
+  // A count that is only a lower bound keeps its "+", as the headline does.
+  const everyTitle = `${everyLead}${formatCount(
+    count,
+    estimate?.population_is_lower_bound,
+  )}`;
   const everyChoice = (
     <ChoiceCard
       key="every"
@@ -1245,11 +1249,15 @@ export default function AskComposer({
       ? PROJECT_KINDS.VOICE
       : undefined;
   // What Jev reads, worded in the hub for the project's own unit (an
-  // agent's run read whole, a session's messages).
-  const hubWord = inHub ? unitWord : undefined;
+  // agent's run read whole, a session's messages, a voice call read whole).
+  const hubWord = inHub ? (projectKind ? "call" : unitWord) : undefined;
   const readWords = (value) => readOption(unit, value, projectKind, hubWord);
-  // The hub reads an agent's runs whole by default, as the design does.
-  const runReads = Boolean(inHub && unit === "traces" && unitWord === "run");
+  // The hub reads an agent's runs and a voice project's calls whole by
+  // default, with their task (or input) and final answer the one other
+  // choice, as the design does.
+  const runReads = Boolean(
+    inHub && unit === "traces" && (unitWord === "run" || hubWord === "call"),
+  );
   // A sample size typed in, read before the scope's estimate is known so
   // the server can cost it too.
   const [customText, setCustomText] = useState("");

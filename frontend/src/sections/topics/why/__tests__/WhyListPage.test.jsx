@@ -640,6 +640,21 @@ describe("The list of change explanations", () => {
     });
   });
 
+  // Opened from Topics (its changes pill), the list hands Topics on, so the
+  // explanation keeps Topics highlighted and its first crumb is Topics.
+  it("passes a Topics origin on to the explanation it opens", async () => {
+    renderPage({ pathname: URL, state: { from: "topics" } });
+    await allRead();
+    const [first] = rowsIn("Moved your numbers");
+    fireEvent.click(first);
+    expect(await screen.findByText("explainer page a")).toBeInTheDocument();
+    const opened = screen.getByTestId("explainer-state").textContent;
+    expect(JSON.parse(opened)).toEqual({
+      from: "topics",
+      subject: { topic: false, name: "Error rate", lens: null },
+    });
+  });
+
   it("names a topic's explanation by its topic for the page it opens", async () => {
     const metric = {
       type: "topic_measure",

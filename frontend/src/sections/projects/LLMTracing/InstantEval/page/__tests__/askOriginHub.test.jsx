@@ -13,6 +13,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { palette } from "src/theme/palette";
 import { InsightsHubContext } from "src/sections/insights-hub/hubContext";
 import { readHandoff } from "src/sections/projects/observeHandoff";
+import { enqueueSnackbar } from "notistack";
 
 const http = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
 vi.mock("src/utils/axios", async (importOriginal) => ({
@@ -24,9 +25,22 @@ vi.mock("notistack", async (importOriginal) => ({
   enqueueSnackbar: vi.fn(),
 }));
 vi.mock("src/components/iconify", () => ({ default: () => null }));
-vi.mock("src/components/traceDetail/TraceDetailDrawerV2", () => ({
-  default: () => null,
-}));
+// The trace drawer says which topic its opener gave its header.
+vi.mock("src/components/traceDetail/TraceDetailDrawerV2", async () => {
+  const { useContext } = await import("react");
+  const { TraceTopicContext } = await import(
+    "src/components/traceDetail/traceTopicContext"
+  );
+  const Drawer = () => {
+    const topic = useContext(TraceTopicContext);
+    return (
+      <div role="dialog" aria-label="Trace">
+        {topic ? `Topic: ${topic.name} at ${topic.href}` : "No topic"}
+      </div>
+    );
+  };
+  return { default: Drawer };
+});
 vi.mock("src/hooks/useCapabilities", async (importOriginal) => ({
   ...(await importOriginal()),
   useFeatureDenied: () => false,
@@ -183,6 +197,13 @@ describe("a run seeded from a change explanation, in the hub", () => {
     ).toBeInTheDocument();
     // "Yes" is the problem answer here, and the newer version has more.
     expect(card.querySelector('[data-worse="newer"]')).not.toBeNull();
+    // Its ⓘ names the days both sides were read, as the design does.
+    expect(
+      within(card).getByLabelText("About Split by prompt version"),
+    ).toHaveAttribute(
+      "title",
+      expect.stringMatching(/, same days \(\w+ \d+ – \w+ \d+\) · 40% of /),
+    );
     const asked = http.get.mock.calls.find(([url]) =>
       url.includes("instant-eval/summary"),
     );
@@ -309,6 +330,55 @@ describe("a session opened from its answer, in the hub", () => {
   });
 });
 
+describe("a trace opened from its answer, in the hub", () => {
+  // An agent's runs are its traces, and Topics counts them: the trace drawer
+  // shows the topic as the session drawer does.
+  it("shows the topic Topics put it in, leading to it", async () => {
+    http.get.mockImplementation((url) =>
+      url.includes("instant-eval/rows")
+        ? ok({
+            rows: [
+              {
+                id: "t1",
+                time: "2026-11-30T10:00:00Z",
+                excerpt: "Fix the failing test",
+                answers: {
+                  [CONFIG]: { answer: "No", confidence: 0.9, status: "done" },
+                },
+              },
+            ],
+            total: 1,
+            next_cursor: null,
+          })
+        : ok({}),
+    );
+    http.post.mockImplementation((url, body) =>
+      url.includes("assignments/lookup")
+        ? ok({
+            topics: {
+              [body.unit_ids[0]]: [
+                { lens: "want", topic_id: "t-9", name: "Fix a test" },
+              ],
+            },
+          })
+        : ok({}),
+    );
+    renderRun(runOf({ unit: "traces" }));
+    fireEvent.click(await screen.findByText("Fix the failing test"));
+    const drawer = await screen.findByRole("dialog", { name: "Trace" });
+    await waitFor(() =>
+      expect(drawer).toHaveTextContent(
+        "Topic: Fix a test at /dashboard/insights/project-1/topics/want/t-9",
+      ),
+    );
+    expect(http.post).toHaveBeenCalledWith(
+      expect.stringContaining("assignments/lookup"),
+      { project_id: "project-1", unit_ids: ["t1"], lenses: ["want"] },
+      expect.anything(),
+    );
+  });
+});
+
 describe("the run's ⋯ menu in the hub", () => {
   const openMenu = () =>
     fireEvent.click(screen.getByRole("button", { name: "More actions" }));
@@ -376,11 +446,16 @@ describe("the run's ⋯ menu in the hub", () => {
       "http://app.test",
     );
     const seed = readHandoff(where.searchParams.get("seed"));
+    // Its way back names the run it came from, and a toast says what was
+    // filled in, as the design does.
     expect(seed).toMatchObject({
       check: "resolution",
       filters: [],
-      origin: { kind: "ask", label: "The rows in view" },
+      origin: { kind: "ask", label: "The run on 1,000 sessions" },
     });
+    expect(enqueueSnackbar).toHaveBeenCalledWith(
+      "Same question, on a random 1,000 of all sessions. Check it and press Ask.",
+    );
   });
 
   it("opens the random 1,000 already asked", async () => {

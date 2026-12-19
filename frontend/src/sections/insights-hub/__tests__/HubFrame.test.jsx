@@ -411,6 +411,17 @@ describe("the How they fit together popover", () => {
     ).toBeInTheDocument();
   });
 
+  it("says on hover that each column opens its tab", async () => {
+    renderFrame({ url: "/dashboard/insights/p1/ask", activeTab: "ask" });
+    const dialog = openFit();
+    fireEvent.mouseOver(
+      within(dialog).getByRole("link", {
+        name: "Reports, Why is it happening?",
+      }),
+    );
+    expect(await screen.findByText("Open the Reports tab")).toBeInTheDocument();
+  });
+
   it("says what the ⓘ opens on hover", async () => {
     renderFrame();
     fireEvent.mouseOver(screen.getByRole("button", { name: NAME }));

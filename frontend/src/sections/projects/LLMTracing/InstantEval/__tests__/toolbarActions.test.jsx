@@ -230,6 +230,23 @@ describe("the Evaluate menu with the Insights hub on", () => {
     expect(topics.previousElementSibling).toHaveClass("MuiDivider-root");
   });
 
+  // The tooltip is the whole row's, padding included, not only its words.
+  it("shows each item's tooltip from anywhere on its row", async () => {
+    setTopicsTabOverride(true);
+    renderToolbar({ mode: "sessions", ...handlers() });
+    openMenu();
+    const patterns = item(/Find patterns/);
+    const body = within(patterns).getByTestId("evaluate-item-patterns");
+    // The body is the row itself: the item keeps no padding of its own.
+    expect(patterns.firstElementChild).toBe(body);
+    fireEvent.mouseOver(body);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "A report on these sessions. Result: Insights › Reports",
+    );
+    // Not the words alone: the row's padding is part of the same body.
+    expect(body.textContent).toContain("Find patterns");
+  });
+
   it("has no Sort into topics with Topics off", () => {
     renderToolbar({ mode: "sessions", ...handlers() });
     openMenu();

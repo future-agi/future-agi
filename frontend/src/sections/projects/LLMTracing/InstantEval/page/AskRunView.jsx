@@ -35,6 +35,7 @@ import Iconify from "src/components/iconify";
 import StatusBadge from "src/components/status-badge";
 import { CustomTabs } from "src/components/tabs/tabs";
 import TraceDetailDrawerV2 from "src/components/traceDetail/TraceDetailDrawerV2";
+import { TraceTopicContext } from "src/components/traceDetail/traceTopicContext";
 import { CAPABILITY, useFeatureDenied } from "src/hooks/useCapabilities";
 import { paths } from "src/routes/paths";
 import { getSafeActionErrorMessage } from "src/utils/errorUtils";
@@ -58,7 +59,12 @@ import {
 } from "src/sections/topics/explore/track/TrackAsTopicMenuItems";
 import { ANSWER_TYPES, readOption } from "../instantEvalPayloads";
 import { answerText, quoted } from "../instantEvalAnswers";
-import { formatCount, formatWhen, unitMeta } from "../instantEvalUnits";
+import {
+  formatCount,
+  formatWhen,
+  hubUnitMeta,
+  unitMeta,
+} from "../instantEvalUnits";
 import {
   AI_PROVIDERS_SETTINGS_PATH,
   AskBusy,
@@ -115,6 +121,8 @@ import {
   SUMMARY_POLL_MS,
   isNotFound,
   isUnavailable,
+  markRunDeleted,
+  runQueryFilter,
 } from "./useAskRun";
 import {
   GRID_LINK_MAX,
@@ -1025,6 +1033,16 @@ SelectionBar.propTypes = {
 };
 
 /**
+ * The run a new question was made from, as that question's way back names
+ * it: "The run on 420 sessions".
+ */
+function sourceRunLabel(run, meta) {
+  const rows = run?.total || 0;
+  if (!rows) return "The run";
+  return `The run on ${rows.toLocaleString()} ${rows === 1 ? meta.noun : meta.plural}`;
+}
+
+/**
  * One Instant eval run, full page: the question, where Jev is (with pause,
  * resume, cancel and retry), what a sample estimates for the whole view, the
  * charts drawn from the server's counts, and the rows themselves, paged from
@@ -1054,7 +1072,7 @@ export default function AskRunView({
   // Run again needs Jev, as Ask does: without a key it is disabled and says
   // why, rather than failing after the press.
   const jev = useJevAvailability();
-  const { inHub } = useInsightsHub();
+  const { inHub, unitWord } = useInsightsHub();
   const { user } = useSafeAuthContext();
   // The rows table, which a pattern's Show brings into view in the hub.
   const rowsRef = useRef(null);
@@ -1365,12 +1383,23 @@ export default function AskRunView({
     }
     setOpened(record);
   };
-  // Inside the hub a session opened from its answer shows its topic.
+  // Inside the hub a session or trace opened from its answer shows its
+  // topic (a trace's where Topics counts traces: an agent's runs).
   const openedTopic = useRowTopic({
     projectId,
     rowId: opened?.id,
-    enabled: inHub && unit === "sessions",
+    enabled: inHub && (unit === "sessions" || unit === "traces"),
   });
+  const openedTopicChip = openedTopic
+    ? {
+        name: openedTopic.name,
+        href: paths.dashboard.insightsHub.topic(
+          projectId,
+          openedTopic.lens,
+          openedTopic.topic_id,
+        ),
+      }
+    : undefined;
   // Next / Previous in the drawer walk the table's rows in their order.
   const openedAt = opened
     ? tableRows.findIndex((item) => item.id === opened.id)
@@ -1879,18 +1908,29 @@ export default function AskRunView({
     ...extra,
   });
   const here = `${globalThis.location?.pathname || ""}${globalThis.location?.search || ""}`;
-  const askOnSample = () =>
+  // The new question's way back names this run, and a toast says what was
+  // filled in, as the design does, in the hub's words (an agent's runs).
+  const askOnSample = () => {
+    const words = hubUnitMeta(unit, unitWord);
     navigate(
       askLink(
         projectId,
         {
           ...hubSeed({ filters: [], topic: undefined }),
           check: "resolution",
-          origin: { kind: "ask", label: "The rows in view", href: here },
+          origin: {
+            kind: "ask",
+            label: sourceRunLabel(run, words),
+            href: here,
+          },
         },
         { target: HUB_TARGET },
       ),
     );
+    enqueueSnackbar(
+      `Same question, on a random 1,000 of all ${words.plural}. Check it and press Ask.`,
+    );
+  };
   let larger = null;
   if (resolutionInView && largerRun)
     larger = {
@@ -1910,6 +1950,10 @@ export default function AskRunView({
   const deleteRun = async () => {
     setDeleting(true);
     setActionError(null);
+    // Its reads stop before the delete is sent: a summary read landing
+    // after it would be answered 404.
+    markRunDeleted(run.taskId);
+    queryClient.cancelQueries(runQueryFilter(projectId, run.taskId));
     try {
       await deleteAskRun(run.taskId);
       if (onDeleted) {
@@ -1922,6 +1966,7 @@ export default function AskRunView({
     } catch (error) {
       // Refused: it may have been resumed since the dialog opened. It is read
       // again so the page shows where it stands, and nothing else is tried.
+      markRunDeleted(run.taskId, false);
       run.refetch?.();
       setActionError(
         getSafeActionErrorMessage(error, "The run couldn't be deleted."),
@@ -2534,6 +2579,7 @@ export default function AskRunView({
                 question={question}
                 origin={origin}
                 unit={unit}
+                runWindow={run.window}
               />
             )}
             <AskChartBoundary name="Timeline" resetKey={summary}>
@@ -2654,33 +2700,27 @@ export default function AskRunView({
             open
             onClose={() => setOpened(null)}
             rowData={{ session_id: opened.id }}
-            topic={
-              openedTopic
-                ? {
-                    name: openedTopic.name,
-                    href: paths.dashboard.insightsHub.topic(
-                      projectId,
-                      openedTopic.lens,
-                      openedTopic.topic_id,
-                    ),
-                  }
-                : undefined
-            }
+            topic={openedTopicChip}
           />
         </Suspense>
       )}
       {opened && (unit === "traces" || unit === "spans") && (
-        <TraceDetailDrawerV2
-          open
-          onClose={() => setOpened(null)}
-          projectId={projectId}
-          traceId={unit === "spans" ? opened.trace_id : opened.id}
-          initialSpanId={unit === "spans" ? opened.id : undefined}
-          onPrev={() => stepTo(-1)}
-          onNext={() => stepTo(1)}
-          hasPrev={openedAt > 0}
-          hasNext={openedAt >= 0 && openedAt < tableRows.length - 1}
-        />
+        // A trace's topic shows in the drawer's header, as a session's does.
+        <TraceTopicContext.Provider
+          value={unit === "traces" ? openedTopicChip || null : null}
+        >
+          <TraceDetailDrawerV2
+            open
+            onClose={() => setOpened(null)}
+            projectId={projectId}
+            traceId={unit === "spans" ? opened.trace_id : opened.id}
+            initialSpanId={unit === "spans" ? opened.id : undefined}
+            onPrev={() => stepTo(-1)}
+            onNext={() => stepTo(1)}
+            hasPrev={openedAt > 0}
+            hasNext={openedAt >= 0 && openedAt < tableRows.length - 1}
+          />
+        </TraceTopicContext.Provider>
       )}
     </Box>
   );

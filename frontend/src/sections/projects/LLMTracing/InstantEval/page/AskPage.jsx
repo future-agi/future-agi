@@ -92,6 +92,9 @@ const UNIT_CHOICES = ["traces", "spans", "sessions", "users"];
 // A voice project's calls are traces, and it has no Sessions or Users (as
 // its Observe tab bar shows): the hub asks about its traces, or spans.
 const VOICE_UNIT_CHOICES = ["traces", "spans"];
+// The hub's words for a project whose unit is its traces: an agent's runs,
+// a voice project's calls.
+const HUB_TRACE_PROJECTS = new Set(["run", "call"]);
 
 const readRailCollapsed = (key) => {
   try {
@@ -239,7 +242,7 @@ Welcome.propTypes = { onNew: PropTypes.func.isRequired };
 
 export default function AskPage() {
   const { observeId } = useParams();
-  const { inHub } = useInsightsHub();
+  const { inHub, unitWord } = useInsightsHub();
   const { enqueueSnackbar } = useSnackbar();
   const railKey = inHub ? `hub-${RAIL_KEY}` : RAIL_KEY;
   const [searchParams, setSearchParams] = useSearchParams();
@@ -252,13 +255,17 @@ export default function AskPage() {
   const { data: projectDetail } = useGetProjectDetails(observeId, inHub);
   const voice = inHub && projectDetail?.source === PROJECT_SOURCE.SIMULATOR;
   const unitChoices = voice ? VOICE_UNIT_CHOICES : UNIT_CHOICES;
+  // With no unit named, the project's own: an agent's runs and a voice
+  // project's calls are its traces, anything else asks about sessions.
+  const ownUnit =
+    voice || (inHub && HUB_TRACE_PROJECTS.has(unitWord))
+      ? "traces"
+      : "sessions";
   const unit = UNITS[unitParam]
     ? unitParam
     : UNITS[handedOff?.unit]
       ? handedOff.unit
-      : voice
-        ? "traces"
-        : "sessions";
+      : ownUnit;
   // What a new question reads: the hand-over's date and filters (or its
   // rows), else the past week. Edits made here live in state, not the URL,
   // since every move replaces the page's params.
@@ -280,6 +287,8 @@ export default function AskPage() {
   const [pending, setPending] = useState(null);
   const [startError, setStartError] = useState(null);
   const [rerunning, setRerunning] = useState(false);
+  // The run just deleted (its id, lower case): its view is never shown again.
+  const [deletedRun, setDeletedRun] = useState(null);
   // The open run's counts, for its card in History.
   const [openProgress, setOpenProgress] = useState(null);
   // A Run again the server holds back until its credits are confirmed:
@@ -464,9 +473,12 @@ export default function AskPage() {
   // the page opens the newest one, which must not be the run just deleted.
   // Its reads still under way are cancelled and what was read of it (its
   // summary, squares and rows) leaves the cache, so it is never shown from
-  // there again. Its id is matched in any case, as the server reads it.
+  // there again. Its id is matched in any case, as the server reads it. Its
+  // view closes in the same render: still shown, it would read the run
+  // again (a 404) before the page moves on.
   const afterDelete = (taskId) => {
     const deleted = String(taskId).toLowerCase();
+    setDeletedRun(deleted);
     const readOfRun = runQueryFilter(observeId, taskId);
     queryClient.cancelQueries(readOfRun);
     queryClient.removeQueries(readOfRun);
@@ -810,7 +822,7 @@ export default function AskPage() {
     );
   } else if (composing) {
     content = null;
-  } else if (runId) {
+  } else if (runId && String(runId).toLowerCase() !== deletedRun) {
     content = (
       <RunPane
         key={runId}
@@ -835,6 +847,9 @@ export default function AskPage() {
         onLiveSaved={refreshLive}
       />
     );
+  } else if (runId) {
+    // The run just deleted, until the page opens the next one.
+    content = null;
   } else if (latest.isError) {
     content = (
       <Box sx={{ px: 3, pt: 2.5, maxWidth: 1180, mx: "auto" }}>

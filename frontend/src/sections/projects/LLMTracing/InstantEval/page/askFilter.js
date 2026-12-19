@@ -1,5 +1,6 @@
 import { answerText, summarizeCounts } from "../instantEvalAnswers";
 import { ANSWER_TYPES } from "../instantEvalPayloads";
+import { formatShare } from "./viz/askAnswers";
 
 // What the charts select, as the filter the rows and export endpoints read:
 //   {time_from, time_to}                   a time range (ISO or epoch ms)
@@ -321,4 +322,22 @@ export function answeredSplit(item, counts) {
     answered,
     failed,
   };
+}
+
+/**
+ * The answer a rail card leads with: a Yes/No question's Yes count ("25
+ * Yes"); a category question's top answer, as its share in the hub
+ * ("Refunds 34%") and as its count on Observe.
+ */
+export function topAnswer(item, counts, inHub = false) {
+  const split = answeredSplit(item, counts);
+  if (inHub && item.answerType !== ANSWER_TYPES.CATEGORY) {
+    const yes = split.labels.find((entry) => entry.label === "Yes");
+    if (yes) return `${yes.count.toLocaleString()} Yes`;
+  }
+  const top = [...split.labels].sort((a, b) => b.count - a.count)[0];
+  if (!top?.count) return "";
+  if (inHub && item.answerType === ANSWER_TYPES.CATEGORY)
+    return `${answerText(top.label)} ${formatShare(top.share)}`;
+  return `${top.count.toLocaleString()} ${answerText(top.label)}`;
 }
