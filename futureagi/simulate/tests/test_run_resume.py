@@ -426,3 +426,35 @@ def test_unfinished_only_takes_no_other_selection(
     response = _resume(auth_client, interrupted_run, **extra)
 
     assert response.status_code == 400, response.content
+
+
+@pytest.mark.django_db
+def test_resume_states_batches_execution_checks_in_constant_queries(
+    finished_run,  # noqa: F811
+    calls,  # noqa: F811
+):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    from simulate.selectors.run_resume import ResumeState, resume_states
+
+    first, second = calls
+    _result(finished_run, first, status="passed")
+    _result(
+        finished_run,
+        second,
+        status="errored",
+        body={
+            "call": CALL,
+            "failure": _failure("platform_sync", "result_not_received"),
+        },
+    )
+    execution = finished_run.test_execution
+
+    with CaptureQueriesContext(connection) as queries:
+        states = resume_states([execution])
+
+    assert len(queries) == 2
+    assert states[execution.id] == ResumeState(
+        resumable=True, finished=1, unfinished=1, history=[]
+    )
