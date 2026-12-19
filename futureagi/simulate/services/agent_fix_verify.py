@@ -1358,20 +1358,19 @@ def _score_and_finish(
         for key in target_eval_keys
         if _in_most_trials(base_by_key.get(key)) is not True
     ]
+    fix_set = set(to_fix)
+    to_keep = [key for key in target_eval_keys if key not in fix_set]
     has_target_failures = any(
         base_by_key[key].failing_sub_goals
         for key in target_eval_keys
         if key in base_by_key
     )
-    # An all-passing baseline (no failing targets, not a re-check) is a pure
-    # regression check with held_back=[] and protected=[]; require every target
-    # scenario to be judged so an unjudged case can never slip through accepted.
-    regression_check = (
-        bool(target_eval_keys)
-        and not to_fix
-        and req.recheck is None
-        and not has_target_failures
-    )
+    # When no target has failing sub-goals and this is not a re-check, the selector
+    # collapses held-back and must-pass into target_scenario_keys. Whenever that
+    # target set carries baseline-passing scenarios (to_keep) — whether all-passing
+    # or mixed with errored/eval-only-failed scenarios — require every target to be
+    # judged so an unjudged case can never slip through accepted.
+    regression_check = bool(to_keep) and req.recheck is None and not has_target_failures
 
     target_total = len(target_eval_keys)
     held_total = len(held_keys)
@@ -1453,8 +1452,6 @@ def _score_and_finish(
     if to_fix:
         _, _, base_fix_rate = _pass_rate(to_fix, base_by_key)
         _, cand_fix_n, cand_fix_rate = _pass_rate(to_fix, cand_by_key)
-        fix_set = set(to_fix)
-        to_keep = [key for key in target_eval_keys if key not in fix_set]
         target_ok = (
             cand_fix_n > 0
             and cand_fix_rate > base_fix_rate

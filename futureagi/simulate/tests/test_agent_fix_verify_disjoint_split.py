@@ -411,3 +411,187 @@ def test_all_passing_baseline_all_judged_passing_accepts_and_failure_rejects() -
     assert regressed.fix_run.state == AgentFixRun.State.NO_IMPROVEMENT
     assert regressed.candidate.outcome == CandidateOutcome.REJECTED.value
     assert regressed.candidate.verdict["accepted"] is False
+
+
+def _no_subgoal_baseline(total: int, mode: str) -> list[LaunchScenario]:
+    if mode == "eval_failed":
+        first = _scenario(
+            "s-0",
+            passed=False,
+            failing_sub_goals=[],
+            trial_outcomes=["failed"],
+        )
+    elif mode == "errored":
+        first = _scenario(
+            "s-0",
+            passed=None,
+            failing_sub_goals=[],
+            trial_outcomes=[None],
+        )
+    else:
+        raise ValueError(f"unexpected baseline mode: {mode}")
+    return [first, *[_scenario(f"s-{i}") for i in range(1, total)]]
+
+
+def _verify_request_from_baseline(base_rows: list[LaunchScenario]) -> FixRequest:
+    source_run = SimpleNamespace(id=uuid.uuid4())
+    with (
+        patch(f"{SELECTOR}.scenario_results", return_value=base_rows),
+        patch(f"{SELECTOR}.run_locked_version", return_value=None),
+    ):
+        split = compute_verify_split(source_run)
+
+    assert split.target_keys == [row.key for row in base_rows]
+    assert split.held_back_keys == []
+    assert split.protected_keys == []
+    return FixRequest(
+        target_scenario_keys=split.target_keys,
+        protected_scenario_keys=split.protected_keys,
+        held_back_scenario_keys=split.held_back_keys,
+        failing_sub_goals=split.failing_sub_goals,
+        surfaces=[Surface.PROMPT],
+        budget_usd=15.0,
+        max_minutes=60,
+        verify_change=VerifyChangeSpec(
+            candidate_agent_version_id=uuid.uuid4(),
+            candidate_version_number=8,
+            summary="Verify candidate",
+            number=1,
+        ),
+    ).validate_disjoint_scenario_keys()
+
+
+@pytest.mark.parametrize(
+    ("total", "baseline_mode", "unjudged_keys", "unjudged_mode"),
+    [
+        pytest.param(
+            4, "eval_failed", ("s-2",), "unjudged_row", id="eval-failed-4-unjudged"
+        ),
+        pytest.param(
+            4, "eval_failed", ("s-2",), "missing_row", id="eval-failed-4-missing"
+        ),
+        pytest.param(
+            5, "eval_failed", ("s-1",), "unjudged_row", id="eval-failed-5-s1-unjudged"
+        ),
+        pytest.param(
+            5, "eval_failed", ("s-4",), "unjudged_row", id="eval-failed-5-s4-unjudged"
+        ),
+        pytest.param(
+            5, "errored", ("s-2",), "unjudged_row", id="errored-5-s2-unjudged"
+        ),
+        pytest.param(5, "errored", ("s-2",), "missing_row", id="errored-5-s2-missing"),
+        pytest.param(
+            5, "errored", ("s-2",), "undecided_trials", id="errored-5-s2-undecided"
+        ),
+        pytest.param(
+            8,
+            "eval_failed",
+            ("s-3", "s-6"),
+            "unjudged_row",
+            id="eval-failed-8-two-unjudged",
+        ),
+        pytest.param(
+            5, "errored", ("s-0",), "unjudged_row", id="errored-5-to-fix-unjudged"
+        ),
+    ],
+)
+def test_no_subgoal_failure_baseline_unjudged_candidate_fails_closed(
+    total: int,
+    baseline_mode: str,
+    unjudged_keys: tuple[str, ...],
+    unjudged_mode: str,
+) -> None:
+    """When a baseline has no failing sub-goals but includes an eval-only-failed
+    or errored scenario alongside baseline-passing scenarios, the selector zeroes
+    held-back and must-pass; any unjudged or missing candidate target must still
+    fail closed as fix_verify_unjudged rather than slipping through at >=75%."""
+    base_rows = _no_subgoal_baseline(total, baseline_mode)
+    req = _verify_request_from_baseline(base_rows)
+
+    unjudged_set = set(unjudged_keys)
+    cand_rows: list[LaunchScenario] = []
+    for i in range(total):
+        key = f"s-{i}"
+        if key not in unjudged_set:
+            cand_rows.append(_scenario(key))
+        elif unjudged_mode == "unjudged_row":
+            cand_rows.append(_scenario(key, passed=None, trial_outcomes=[None]))
+        elif unjudged_mode == "undecided_trials":
+            cand_rows.append(
+                _scenario(key, passed=None, trial_outcomes=["passed", None, "failed"])
+            )
+        # missing_row omits the key from cand_rows entirely
+
+    out = _run_verify_score(
+        base_rows=base_rows,
+        cand_rows=cand_rows,
+        req=req,
+        dominant_error=("evidence_unmeasured", len(unjudged_keys)),
+    )
+
+    judged = total - len(unjudged_keys)
+    assert out.done is True
+    out.close_mock.assert_called_once()
+    assert out.close_mock.call_args.args == (
+        out.fix_run.id,
+        AgentFixRun.State.FAILED,
+    )
+    failure = out.close_mock.call_args.kwargs["failure"]
+    assert failure["code"] == "fix_verify_unjudged"
+    assert f"target {judged}/{total} judged" in failure["message"]
+    assert "need at least 100%" in failure["message"]
+    assert f"evidence_unmeasured ({len(unjudged_keys)})" in failure["message"]
+    out.dom_mock.assert_called_once_with(out.check_run, list(unjudged_keys))
+    out.candidate.save.assert_not_called()
+    out.fix_run.save.assert_not_called()
+    assert out.fix_run.state != AgentFixRun.State.READY
+
+
+@pytest.mark.parametrize("baseline_mode", ["eval_failed", "errored"])
+def test_no_subgoal_failure_baseline_all_judged_scores_fix_and_regression(
+    baseline_mode: str,
+) -> None:
+    """When every target is judged on an eval-only-failed or errored baseline,
+    fixing s-0 while holding s-1..s-4 accepts, while regressing a baseline-passing
+    target or failing to fix s-0 rejects as no_improvement."""
+    base_rows = _no_subgoal_baseline(5, baseline_mode)
+    req = _verify_request_from_baseline(base_rows)
+
+    ok = _run_verify_score(
+        base_rows=base_rows,
+        cand_rows=[_scenario(f"s-{i}") for i in range(5)],
+        req=req,
+    )
+    ok.close_mock.assert_not_called()
+    assert ok.fix_run.state == AgentFixRun.State.READY
+    assert ok.candidate.outcome == CandidateOutcome.WINNER.value
+    assert ok.candidate.verdict["accepted"] is True
+
+    regressed = _run_verify_score(
+        base_rows=base_rows,
+        cand_rows=[
+            _scenario("s-0"),
+            _scenario("s-1"),
+            _scenario("s-2", passed=False, trial_outcomes=["failed"]),
+            _scenario("s-3"),
+            _scenario("s-4"),
+        ],
+        req=req,
+    )
+    regressed.close_mock.assert_not_called()
+    assert regressed.fix_run.state == AgentFixRun.State.NO_IMPROVEMENT
+    assert regressed.candidate.outcome == CandidateOutcome.REJECTED.value
+    assert regressed.candidate.verdict["accepted"] is False
+
+    unfixed = _run_verify_score(
+        base_rows=base_rows,
+        cand_rows=[
+            _scenario("s-0", passed=False, trial_outcomes=["failed"]),
+            *[_scenario(f"s-{i}") for i in range(1, 5)],
+        ],
+        req=req,
+    )
+    unfixed.close_mock.assert_not_called()
+    assert unfixed.fix_run.state == AgentFixRun.State.NO_IMPROVEMENT
+    assert unfixed.candidate.outcome == CandidateOutcome.REJECTED.value
+    assert unfixed.candidate.verdict["accepted"] is False
