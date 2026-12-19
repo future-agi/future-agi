@@ -15,7 +15,7 @@ import pathlib
 import sys
 import types
 import uuid
-from contextlib import nullcontext
+from contextlib import ExitStack, contextmanager, nullcontext
 from datetime import UTC, datetime
 from decimal import Decimal
 from types import SimpleNamespace
@@ -228,13 +228,32 @@ def _make_eval_config(run_test_id, name="eval-a"):
     return SimpleNamespace(
         id=uuid.uuid4(),
         run_test_id=run_test_id,
+        eval_template_id=uuid.uuid4(),
         name=name,
-        eval_template=SimpleNamespace(config={"output": "Pass/Fail"}, name=name),
+        config={},
+        mapping={"output": "response"},
+        filters=[],
+        model="",
+        kb_id_id=None,
+        error_localizer=False,
+        eval_template=SimpleNamespace(
+            config={"output": "Pass/Fail"},
+            name=name,
+            owner="user",
+            eval_type="llm",
+        ),
     )
 
 
+def _stub_job_dollar_cap(job):
+    return Decimal(str(job.max_credits)) if job.max_credits is not None else None
+
+
+@contextmanager
 def _patch_queue_orm(execution, calls, run_job):
-    """Patch ORM managers used by ``queue_evals_for_finished_calls``."""
+    """Patch ORM managers, transactions, and helper lookups used by
+    ``queue_evals_for_finished_calls`` so tests run cleanly both standalone
+    and under the full Django test suite."""
     te_qs = MagicMock()
     te_qs.only.return_value.get.return_value = execution
     te_update_qs = MagicMock()
@@ -246,21 +265,116 @@ def _patch_queue_orm(execution, calls, run_job):
     job_qs = MagicMock()
     job_qs.order_by.return_value.first.return_value = run_job
 
-    return (
-        patch.object(
-            HRE.TestExecution.objects, "select_for_update", return_value=te_qs
-        ),
-        patch.object(HRE.TestExecution.objects, "filter", return_value=te_update_qs),
-        patch.object(
-            HRE.CallExecution.objects, "select_for_update", return_value=ce_qs
-        ),
-        patch.object(HRE.CallExecution.objects, "bulk_update", MagicMock()),
-        patch(
-            "simulate.models.HostedHarnessJob.no_workspace_objects.filter",
-            return_value=job_qs,
-        ),
-        patch.object(HRE, "_dispatch_batch_after_commit", MagicMock()),
-    )
+    with ExitStack() as stack:
+        stack.enter_context(
+            patch.object(
+                HRE.transaction, "atomic", side_effect=lambda *a, **kw: nullcontext()
+            )
+        )
+        stack.enter_context(
+            patch.object(
+                HRE.transaction, "on_commit", side_effect=lambda fn, **_kw: fn()
+            )
+        )
+        stack.enter_context(
+            patch(
+                "django.conf.settings.AGENT_FIX_WORST_CASE_USD_PER_EVAL",
+                "0.02",
+                create=True,
+            )
+        )
+        stack.enter_context(
+            patch.object(
+                HRE, "regrade_mapping", side_effect=lambda _cfg: {"output": "response"}
+            )
+        )
+        stack.enter_context(patch.object(HRE, "has_stored_verdict", return_value=False))
+        stack.enter_context(
+            patch.object(
+                HRE,
+                "pending_placeholder",
+                side_effect=lambda existing=None, **_kw: {"status": "pending"},
+            )
+        )
+        stack.enter_context(
+            patch.object(
+                HRE, "merge_grading_snapshot", side_effect=lambda prev, *_a, **_kw: prev
+            )
+        )
+        stack.enter_context(
+            patch(
+                "simulate.services.harness_evals.live_eval_config_ids",
+                return_value=set(),
+            )
+        )
+        stack.enter_context(
+            patch(
+                "simulate.services.harness_evals.runnable_eval_config_ids",
+                return_value=set(),
+            )
+        )
+        stack.enter_context(
+            patch(
+                "simulate.services.scoring_status.scoring_due",
+                return_value=SimpleNamespace(eval_side=False),
+            )
+        )
+        stack.enter_context(
+            patch(
+                "simulate.services.scoring_status.scoring_input_from_call",
+                side_effect=lambda call: call,
+            )
+        )
+        stack.enter_context(
+            patch(
+                "simulate.services.eval_result_store.keep_replaced_verdicts",
+                MagicMock(),
+            )
+        )
+        stack.enter_context(
+            patch(
+                "simulate.services.eval_result_store.replaced_verdict_rows",
+                return_value=[],
+            )
+        )
+        stack.enter_context(
+            patch(
+                "simulate.services.credit_cap_migration.job_dollar_cap",
+                side_effect=_stub_job_dollar_cap,
+            )
+        )
+        stack.enter_context(
+            patch(
+                "simulate.services.native_run_budget._execution_org_id_from_model",
+                return_value="org-1",
+            )
+        )
+        stack.enter_context(
+            patch.object(
+                HRE.TestExecution.objects, "select_for_update", return_value=te_qs
+            )
+        )
+        stack.enter_context(
+            patch.object(HRE.TestExecution.objects, "filter", return_value=te_update_qs)
+        )
+        stack.enter_context(
+            patch.object(
+                HRE.CallExecution.objects, "select_for_update", return_value=ce_qs
+            )
+        )
+        bulk_mock = stack.enter_context(
+            patch.object(HRE.CallExecution.objects, "bulk_update", MagicMock())
+        )
+        stack.enter_context(
+            patch(
+                "simulate.models.HostedHarnessJob.no_workspace_objects.filter",
+                return_value=job_qs,
+            )
+        )
+        dispatch_mock = stack.enter_context(
+            patch.object(HRE, "_dispatch_batch_after_commit", MagicMock())
+        )
+        yield bulk_mock, dispatch_mock
 
 
 class TestQueueEvalsCreditHeadroom:
@@ -275,16 +389,8 @@ class TestQueueEvalsCreditHeadroom:
             id=uuid.uuid4(), max_credits=Decimal("5.00"), limit_reached_at=None
         )
 
-        p1, p2, p3, bulk_mock, p5, dispatch_mock = _patch_queue_orm(
-            execution, calls, run_job
-        )
         with (
-            p1,
-            p2,
-            p3,
-            bulk_mock as bm,
-            p5,
-            dispatch_mock as dm,
+            _patch_queue_orm(execution, calls, run_job) as (bm, dm),
             patch(
                 "simulate.services.harness_usage.is_cloud_billing_active",
                 return_value=True,
@@ -315,16 +421,8 @@ class TestQueueEvalsCreditHeadroom:
             id=uuid.uuid4(), max_credits=Decimal("5.00"), limit_reached_at=None
         )
 
-        p1, p2, p3, bulk_mock, p5, dispatch_mock = _patch_queue_orm(
-            execution, calls, run_job
-        )
         with (
-            p1,
-            p2,
-            p3,
-            bulk_mock as bm,
-            p5,
-            dispatch_mock as dm,
+            _patch_queue_orm(execution, calls, run_job) as (bm, dm),
             patch(
                 "simulate.services.harness_usage.is_cloud_billing_active",
                 return_value=True,
@@ -352,16 +450,8 @@ class TestQueueEvalsCreditHeadroom:
             id=uuid.uuid4(), max_credits=Decimal("5.00"), limit_reached_at=None
         )
 
-        p1, p2, p3, bulk_mock, p5, dispatch_mock = _patch_queue_orm(
-            execution, calls, run_job
-        )
         with (
-            p1,
-            p2,
-            p3,
-            bulk_mock as bm,
-            p5,
-            dispatch_mock as dm,
+            _patch_queue_orm(execution, calls, run_job) as (bm, dm),
             patch(
                 "simulate.services.harness_usage.is_cloud_billing_active",
                 return_value=True,
@@ -393,16 +483,8 @@ class TestQueueEvalsCreditHeadroom:
             id=uuid.uuid4(), max_credits=Decimal("5.00"), limit_reached_at=None
         )
 
-        p1, p2, p3, bulk_mock, p5, dispatch_mock = _patch_queue_orm(
-            execution, calls, run_job
-        )
         with (
-            p1,
-            p2,
-            p3,
-            bulk_mock as bm,
-            p5,
-            dispatch_mock as dm,
+            _patch_queue_orm(execution, calls, run_job) as (bm, dm),
             patch(
                 "simulate.services.harness_usage.is_cloud_billing_active",
                 return_value=True,
@@ -435,16 +517,8 @@ class TestQueueEvalsCreditHeadroom:
         cfg = _make_eval_config(run_test_id)
         calls = [_make_call() for _ in range(20)]
 
-        p1, p2, p3, bulk_mock, p5, dispatch_mock = _patch_queue_orm(
-            execution, calls, None
-        )
         with (
-            p1,
-            p2,
-            p3,
-            bulk_mock as bm,
-            p5,
-            dispatch_mock as dm,
+            _patch_queue_orm(execution, calls, None) as (bm, dm),
             patch(
                 "simulate.services.harness_usage.is_cloud_billing_active",
                 return_value=True,
@@ -476,16 +550,8 @@ class TestQueueEvalsCreditHeadroom:
             id=uuid.uuid4(), max_credits=None, limit_reached_at=None
         )
 
-        p1, p2, p3, bulk_mock, p5, dispatch_mock = _patch_queue_orm(
-            execution, calls, run_job
-        )
         with (
-            p1,
-            p2,
-            p3,
-            bulk_mock as bm,
-            p5,
-            dispatch_mock as dm,
+            _patch_queue_orm(execution, calls, run_job) as (bm, dm),
             patch(
                 "simulate.services.harness_usage.is_cloud_billing_active",
                 return_value=True,
@@ -500,8 +566,11 @@ class TestQueueEvalsCreditHeadroom:
         assert dm.call_count == 1
 
 
+@contextmanager
 def _patch_regrade_orm(execution, eval_configs, completed_count, run_job):
-    """Patch ORM managers used by ``regrade_run_evals``."""
+    """Patch ORM managers, transactions, and helper lookups used by
+    ``regrade_run_evals`` so tests run cleanly both standalone and under the
+    full Django test suite."""
     call_ids = [uuid.uuid4() for _ in range(completed_count)]
 
     cfg_qs = MagicMock()
@@ -529,27 +598,88 @@ def _patch_regrade_orm(execution, eval_configs, completed_count, run_job):
     job_qs = MagicMock()
     job_qs.order_by.return_value.first.return_value = run_job
 
-    return (
-        patch.object(RR.SimulateEvalConfig.objects, "filter", return_value=cfg_qs),
-        patch.object(
-            RR.CallExecution.objects, "filter", side_effect=ce_filter_side_effect
-        ),
-        patch.object(RR.TestExecution.objects, "filter", return_value=te_claim_qs),
-        patch.object(
-            RR.TestExecution.all_objects, "select_for_update", return_value=te_lock_qs
-        ),
-        patch.object(RR.TestExecution.all_objects, "bulk_update", MagicMock()),
-        patch.object(RR, "pend_evals", return_value=SimpleNamespace(calls=call_ids)),
-        patch.object(
-            RR.run_new_evals_on_call_executions_task,
-            "apply_async",
-            return_value=SimpleNamespace(id="task-1"),
-        ),
-        patch(
-            "simulate.models.HostedHarnessJob.no_workspace_objects.filter",
-            return_value=job_qs,
-        ),
-    )
+    with ExitStack() as stack:
+        stack.enter_context(
+            patch.object(
+                RR.transaction, "atomic", side_effect=lambda *a, **kw: nullcontext()
+            )
+        )
+        stack.enter_context(
+            patch.object(
+                HRE.transaction, "atomic", side_effect=lambda *a, **kw: nullcontext()
+            )
+        )
+        stack.enter_context(
+            patch(
+                "django.conf.settings.AGENT_FIX_WORST_CASE_USD_PER_EVAL",
+                "0.02",
+                create=True,
+            )
+        )
+        stack.enter_context(
+            patch.object(
+                RR, "regrade_mapping", side_effect=lambda _cfg: {"output": "response"}
+            )
+        )
+        stack.enter_context(
+            patch.object(RR, "require_recording_if_mapped", return_value=None)
+        )
+        stack.enter_context(patch.object(RR, "build_grading_snapshot", return_value={}))
+        stack.enter_context(
+            patch.object(
+                RR, "merge_grading_snapshot", side_effect=lambda prev, *_a, **_kw: prev
+            )
+        )
+        stack.enter_context(
+            patch(
+                "simulate.services.credit_cap_migration.job_dollar_cap",
+                side_effect=_stub_job_dollar_cap,
+            )
+        )
+        stack.enter_context(
+            patch(
+                "simulate.services.native_run_budget._execution_org_id_from_model",
+                return_value="org-1",
+            )
+        )
+        stack.enter_context(
+            patch.object(RR.SimulateEvalConfig.objects, "filter", return_value=cfg_qs)
+        )
+        stack.enter_context(
+            patch.object(
+                RR.CallExecution.objects, "filter", side_effect=ce_filter_side_effect
+            )
+        )
+        stack.enter_context(
+            patch.object(RR.TestExecution.objects, "filter", return_value=te_claim_qs)
+        )
+        stack.enter_context(
+            patch.object(
+                RR.TestExecution.all_objects,
+                "select_for_update",
+                return_value=te_lock_qs,
+            )
+        )
+        stack.enter_context(
+            patch.object(RR.TestExecution.all_objects, "bulk_update", MagicMock())
+        )
+        pend_mock = stack.enter_context(
+            patch.object(RR, "pend_evals", return_value=SimpleNamespace(calls=call_ids))
+        )
+        task_mock = stack.enter_context(
+            patch.object(
+                RR.run_new_evals_on_call_executions_task,
+                "apply_async",
+                return_value=SimpleNamespace(id="task-1"),
+            )
+        )
+        stack.enter_context(
+            patch(
+                "simulate.models.HostedHarnessJob.no_workspace_objects.filter",
+                return_value=job_qs,
+            )
+        )
+        yield pend_mock, task_mock
 
 
 class TestRegradeRunEvalsCreditHeadroom:
@@ -563,18 +693,8 @@ class TestRegradeRunEvalsCreditHeadroom:
             id=uuid.uuid4(), max_credits=Decimal("5.00"), limit_reached_at=None
         )
 
-        p1, p2, p3, p4, p5, pend_mock, task_mock, p8 = _patch_regrade_orm(
-            execution, [cfg], 10, run_job
-        )
         with (
-            p1,
-            p2,
-            p3,
-            p4,
-            p5,
-            pend_mock as pm,
-            task_mock as tm,
-            p8,
+            _patch_regrade_orm(execution, [cfg], 10, run_job) as (pm, tm),
             patch(
                 "simulate.services.harness_usage.is_cloud_billing_active",
                 return_value=True,
@@ -610,18 +730,8 @@ class TestRegradeRunEvalsCreditHeadroom:
             limit_reached_at=datetime(2026, 12, 19, 11, 0, 0, tzinfo=UTC),
         )
 
-        p1, p2, p3, p4, p5, pend_mock, task_mock, p8 = _patch_regrade_orm(
-            execution, [cfg], 5, run_job
-        )
         with (
-            p1,
-            p2,
-            p3,
-            p4,
-            p5,
-            pend_mock as pm,
-            task_mock as tm,
-            p8,
+            _patch_regrade_orm(execution, [cfg], 5, run_job) as (pm, tm),
             patch(
                 "simulate.services.harness_usage.is_cloud_billing_active",
                 return_value=True,
@@ -650,18 +760,8 @@ class TestRegradeRunEvalsCreditHeadroom:
             id=uuid.uuid4(), max_credits=Decimal("5.00"), limit_reached_at=None
         )
 
-        p1, p2, p3, p4, p5, pend_mock, task_mock, p8 = _patch_regrade_orm(
-            execution, [cfg], 30, run_job
-        )
         with (
-            p1,
-            p2,
-            p3,
-            p4,
-            p5,
-            pend_mock as pm,
-            task_mock as tm,
-            p8,
+            _patch_regrade_orm(execution, [cfg], 30, run_job) as (pm, tm),
             patch(
                 "simulate.services.harness_usage.is_cloud_billing_active",
                 return_value=True,
@@ -698,18 +798,8 @@ class TestRegradeRunEvalsCreditHeadroom:
             id=uuid.uuid4(), max_credits=Decimal("5.00"), limit_reached_at=None
         )
 
-        p1, p2, p3, p4, p5, pend_mock, task_mock, p8 = _patch_regrade_orm(
-            execution, [cfg], 10, run_job
-        )
         with (
-            p1,
-            p2,
-            p3,
-            p4,
-            p5,
-            pend_mock as pm,
-            task_mock as tm,
-            p8,
+            _patch_regrade_orm(execution, [cfg], 10, run_job) as (pm, tm),
             patch(
                 "simulate.services.harness_usage.is_cloud_billing_active",
                 return_value=True,
@@ -747,18 +837,8 @@ class TestRegradeRunEvalsCreditHeadroom:
         )
         cfg = _make_eval_config(run_test_id)
 
-        p1, p2, p3, p4, p5, pend_mock, task_mock, p8 = _patch_regrade_orm(
-            execution, [cfg], 20, None
-        )
         with (
-            p1,
-            p2,
-            p3,
-            p4,
-            p5,
-            pend_mock as pm,
-            task_mock as tm,
-            p8,
+            _patch_regrade_orm(execution, [cfg], 20, None) as (pm, tm),
             patch(
                 "simulate.services.harness_usage.is_cloud_billing_active",
                 return_value=True,
@@ -794,18 +874,8 @@ class TestRegradeRunEvalsCreditHeadroom:
             id=uuid.uuid4(), max_credits=None, limit_reached_at=None
         )
 
-        p1, p2, p3, p4, p5, pend_mock, task_mock, p8 = _patch_regrade_orm(
-            execution, [cfg], 100, run_job
-        )
         with (
-            p1,
-            p2,
-            p3,
-            p4,
-            p5,
-            pend_mock as pm,
-            task_mock as tm,
-            p8,
+            _patch_regrade_orm(execution, [cfg], 100, run_job) as (pm, tm),
             patch(
                 "simulate.services.harness_usage.is_cloud_billing_active",
                 return_value=True,
