@@ -263,6 +263,9 @@ const ObserveToolbar = ({
   onInsights,
   // Spans view — swaps "Trace Name" filter label to "Span Name"
   isSpansView = false,
+  // A view's own actions at the end of the row, after Evaluate (Users'
+  // Open Topics), so they sit in the toolbar rather than a row of their own.
+  endActions = null,
 }) => {
   // Traces, Sessions and project Users draw a Compare graph with its own
   // date and filters. The standalone users page (no observeId, as in
@@ -1075,6 +1078,7 @@ const ObserveToolbar = ({
               topicsHref={topicsHref}
             />
           )}
+          {!oneRowTraceToolbar && endActions}
 
           {oneRowTraceToolbar && (
             <>
@@ -1243,6 +1247,7 @@ ObserveToolbar.propTypes = {
   filterTarget: PropTypes.string,
   onApplyCompareExtraFilters: PropTypes.func,
   isSpansView: PropTypes.bool,
+  endActions: PropTypes.node,
 };
 
 export default React.memo(ObserveToolbar);

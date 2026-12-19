@@ -1,7 +1,7 @@
 import React, { forwardRef, useMemo } from "react";
 import PropTypes from "prop-types";
 import { useNavigate } from "react-router-dom";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { closeSnackbar, enqueueSnackbar } from "notistack";
 import {
   Button,
@@ -126,10 +126,40 @@ InTopicsChip.propTypes = {
   unitOne: PropTypes.string,
 };
 
+// How long the server's "Topics already counts this" answers are kept.
+const MATCHED_KEEP_MS = 30 * 60 * 1000;
+
+/**
+ * The report's categories the server said Topics already counts as
+ * another topic, `{category id: existing}`. Nothing is fetched: the server
+ * answers this only when asked to add a category (`rememberMatch`).
+ */
+function useMatched(projectId, configId) {
+  return (
+    useQuery({
+      queryKey: trackKeys.matched(projectId, configId),
+      queryFn: () => ({}),
+      enabled: false,
+      staleTime: Infinity,
+      gcTime: MATCHED_KEEP_MS,
+    }).data || {}
+  );
+}
+
+function rememberMatch(queryClient, projectId, configId, categoryId, existing) {
+  if (!categoryId || !existing?.topic_id) return;
+  queryClient.setQueryData(trackKeys.matched(projectId, configId), (prev) => ({
+    ...(prev || {}),
+    [String(categoryId)]: existing,
+  }));
+}
+
 /**
  * The menu item. `tracked` is the category's tracked item when it is
- * already in Topics; then a click only says so. Extra props (from the Menu)
- * reach the MenuItem, so keyboard focus works.
+ * already in Topics; a category the server said Topics already counts as
+ * another topic is remembered. Either way the item reads "Open in Topics"
+ * and opens that topic, as the design labels matching rows up front.
+ * Extra props (from the Menu) reach the MenuItem, so keyboard focus works.
  */
 export const TrackCategoryMenuItem = forwardRef(function TrackCategoryMenuItem(
   {
@@ -155,25 +185,32 @@ export const TrackCategoryMenuItem = forwardRef(function TrackCategoryMenuItem(
   // looks the id up in a report's sample instead.
   const topicHref = (lens, topicId) =>
     `${paths.dashboard.insightsHub.topic(projectId, lens, topicId)}?source=live`;
-  const topicsHref = `${hubPath(projectId, HUB_TABS.TOPICS)}?${new URLSearchParams({ lens: lensId })}`;
+  const lensTopics = (lens) =>
+    `${hubPath(projectId, HUB_TABS.TOPICS)}?${new URLSearchParams({ lens })}`;
+  const topicsHref = lensTopics(lensId);
+  const matched = useMatched(projectId, configId)[String(category?.id ?? "")];
+  const lensWords = (lens) =>
+    topicLens(lens)?.name || (lens === lensId ? name : lens);
 
+  // Where a category Topics already holds opens, as the design has it: one
+  // added from here opens Topics on its lens, one Topics already counted
+  // opens that topic.
+  let open = null;
   let tip = `Adds it to Topics · ${name}, counted on every new ${unitOne}`;
-  if (tracked)
+  if (tracked) {
+    open = lensTopics(tracked.lens || lensId);
     tip = tracked.sorting
-      ? `Already in Topics · ${name}, sorting the last 30 days`
-      : `Already in Topics · ${name}`;
+      ? `In Topics · ${name}. Sorting the last 30 days. Opens Topics.`
+      : `In Topics · ${name}. Opens Topics.`;
+  } else if (matched) {
+    open = topicHref(matched.lens || lensId, matched.topic_id);
+    tip = `Topics already counts this as “${matched.name}” in ${lensWords(matched.lens)}. Opens that topic.`;
+  }
 
   const add = async () => {
     onClose?.();
-    if (tracked) {
-      enqueueSnackbar(`Already added to Topics · ${name}`, {
-        variant: "info",
-        action: toastAction(
-          "Open topic",
-          topicHref(tracked.lens || lensId, tracked.topic_id),
-          navigate,
-        ),
-      });
+    if (open) {
+      navigate(open);
       return;
     }
     try {
@@ -200,9 +237,9 @@ export const TrackCategoryMenuItem = forwardRef(function TrackCategoryMenuItem(
         existing &&
         existing.reason !== "same_source"
       ) {
-        const where =
-          topicLens(existing.lens)?.name ||
-          (existing.lens === lensId ? name : existing.lens);
+        // The item opens that topic from now on.
+        rememberMatch(queryClient, projectId, configId, category?.id, existing);
+        const where = lensWords(existing.lens);
         enqueueSnackbar(`Already a topic in ${where}: ${existing.name}`, {
           variant: "info",
           action: toastAction(
@@ -254,7 +291,7 @@ export const TrackCategoryMenuItem = forwardRef(function TrackCategoryMenuItem(
         <ListItemIcon>
           <Iconify icon={ICON} width={16} />
         </ListItemIcon>
-        <ListItemText primary="Track as a topic" />
+        <ListItemText primary={open ? "Open in Topics" : "Track as a topic"} />
       </MenuItem>
     </Tooltip>
   );

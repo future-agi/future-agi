@@ -3332,74 +3332,59 @@ export function reportQuestion(explanation, unit = "traces") {
   return `What changed in ${metricLabel(explanation) || "this number"}?`;
 }
 
-// The Observe filter on the model each trace ran, as the Traces filter
-// panel's Model field writes it. A change explanation names a model
-// "provider/model", a trace either that or the bare name, so both match.
-function modelFilter(value) {
-  const bare = value.includes("/") ? value.slice(value.indexOf("/") + 1) : "";
-  return {
-    column_id: "model",
-    display_name: "Model",
-    filter_config: {
-      col_type: "SYSTEM_METRIC",
-      filter_type: "text",
-      filter_op: "in",
-      filter_value: bare && bare !== value ? [value, bare] : [value],
-    },
-  };
-}
-
 /**
- * The two groups a before/after report compares, `{a, b}` each `{label,
- * window}`: the days after the change against the days before. Named for
- * the prompt version that leads ("Prompt v2.4" against "earlier
- * versions"), else "After the change" against "Before the change". Null
- * without both windows, and where a model leads: that report reads the
- * model's own traffic after the change.
+ * The two groups a before/after report compares, `{a, b, split?}` each
+ * group `{label, window?}`. Where a prompt version or a model leads, the
+ * groups are what each unit ran (`split`, the server puts each unit in its
+ * group by its LLM spans): "Prompt v2.4" against "earlier versions", or the
+ * model against "other models". Otherwise the days after the change
+ * against the days before ("After the change" and "Before the change").
+ * Null without both windows.
  */
 export function reportGroups(seed) {
   const before = seed?.windows?.before;
   const after = seed?.windows?.after;
-  if (!before || !after || seed?.split?.lane === "model") return null;
-  const byPrompt = seed?.split?.lane === "prompt";
+  if (!before || !after) return null;
+  const split = seed?.split;
+  if (split && OTHER_SIDE[split.lane]) {
+    return {
+      a: { label: split.label },
+      b: {
+        label: split.lane === "prompt" ? EARLIER_VERSIONS : OTHER_SIDE.model,
+      },
+      // The days both groups are read over: a topic's sessions are handed
+      // over by id, with no days of their own.
+      split: {
+        lane: split.lane,
+        value: split.value,
+        window: [before[0], after[1]],
+      },
+    };
+  }
   return {
-    a: {
-      label: byPrompt ? seed.split.label : "After the change",
-      window: after,
-    },
-    b: {
-      label: byPrompt ? EARLIER_VERSIONS : "Before the change",
-      window: before,
-    },
+    a: { label: "After the change", window: after },
+    b: { label: "Before the change", window: before },
   };
 }
 
 /**
  * What the hub's new report opens with: a starting question, and its
  * scope. With a change inside the window the report compares two groups
- * (`compare`): the days after the change against the days before, both
- * read, so its scope runs from the first to the last of them. A model that
- * leads narrows the report to the model's traffic after the change
- * instead; without an onset it reads the whole window. The windows and the
- * split ride along.
+ * (`compare`) over the days before and after the change, both read, so
+ * its scope runs from the first to the last of them; without an onset it
+ * reads the whole window. The windows and the split ride along.
  */
 export function reportSeed(explanation, options = {}) {
   const seed = scopeSeed(explanation, options);
   const after = seed.windows?.after ?? null;
-  const byModel = seed.split?.lane === "model";
   const compare = reportGroups(seed);
-  const read = compare ? [compare.b.window[0], compare.a.window[1]] : after;
+  const read = compare ? [seed.windows.before[0], after[1]] : after;
   const days = read
     ? windowLabel({ window: { start: read[0], end: read[1] } })
     : windowLabel(explanation?.request);
-  let scope = "Whole project";
-  if (byModel) scope = seed.split.label;
-  else if (seed.topic) scope = seed.topic.name || "This topic";
+  const scope = seed.topic ? seed.topic.name || "This topic" : "Whole project";
   return {
     ...seed,
-    filters: byModel
-      ? [...seed.filters, modelFilter(seed.split.value)]
-      : seed.filters,
     ...(read ? { dateOption: "Custom", window: read } : {}),
     ...(compare ? { compare } : {}),
     label: [scope, days].filter(Boolean).join(" · "),

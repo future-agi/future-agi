@@ -863,6 +863,12 @@ const UsersView = ({
         }
         onInstantEval={observeId ? openAsk : undefined}
         onInsights={observeId ? openInsights : undefined}
+        // With the Insights hub and Topics on, this project's Topics is a
+        // click away, in the toolbar as on Query; the page itself works as
+        // it always has.
+        endActions={
+          observeId ? <OpenTopicsButton projectId={observeId} /> : null
+        }
       />
 
       {/* Filter chips. Inject `display_name` so chips render the column's
@@ -893,14 +899,6 @@ const UsersView = ({
           setIsFilterOpen(true);
         }}
       />
-
-      {/* With the Insights hub and Topics on, this project's Topics is a
-          click away; the page itself works as it always has. */}
-      {observeId && (
-        <Box sx={{ px: 2, display: "flex", justifyContent: "flex-end" }}>
-          <OpenTopicsButton projectId={observeId} />
-        </Box>
-      )}
 
       {/* Graph — hidden in cross-project mode (no project context to
           aggregate metrics over) */}

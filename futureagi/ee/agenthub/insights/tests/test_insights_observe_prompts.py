@@ -119,23 +119,25 @@ def ask_fingerprint(report_module, unit, monkeypatch) -> str:
     return hashlib.sha256("\n".join(sent[0]).encode()).hexdigest()[:16]
 
 
-# Taken from the code before reports over calls were added.
+# Taken from the code before reports over calls were added. The summary
+# prompts since then ask for the design's number-first finding headlines
+# (summary.HEADLINE_RULE), the one change made to them on purpose.
 GOLDEN = {
     "traces": {
         "summary_system": "5fa7ded7f42fd498",
-        "summary_prompt": "205e86b4b56c4f15",
+        "summary_prompt": "f2beccb1dc1c19e3",
         "read_system": "bb3f5ed9815891d0",
         "read_prompt": "22a89ee3a986d777",
     },
     "sessions": {
         "summary_system": "5fa7ded7f42fd498",
-        "summary_prompt": "fe14fe7347e49696",
+        "summary_prompt": "21d48a49fa3a8b42",
         "read_system": "d1f63c38b4425b0b",
         "read_prompt": "68430021c780d32d",
     },
     "users": {
         "summary_system": "5fa7ded7f42fd498",
-        "summary_prompt": "2eabdbbf07642cc1",
+        "summary_prompt": "bd4a02a26d60167e",
         "read_system": "c73d725f08f1a340",
         "read_prompt": "22a89ee3a986d777",
     },
