@@ -1,6 +1,6 @@
 """Copy a dataset between workspaces of one organization, with a preview.
 
-A move is refused (409) after the same authorization checks as a copy.
+Move is removed from the transfer contract and rejected with 400.
 """
 
 import json
@@ -286,11 +286,21 @@ def test_preview_describes_a_copy_and_refuses_a_move_without_writing(actors):
             "columns": 1,
             "columns_left_out": 1,
             "leaves_folder": False,
+            "versions_left_out": 0,
+            "experiments_left_out": 0,
+            "runs_left_out": 0,
+            "not_migrated": [
+                "dataset_versions",
+                "experiments",
+                "experiment_runs",
+                "generated_columns",
+                "annotation_queues",
+                "leaderboards",
+            ],
         },
     }
     move = post(client, a["dataset"], target, "move", dry_run=True)
-    assert move.status_code == 409, move.content
-    assert move.data["result"] == MOVE_REFUSED
+    assert move.status_code == 400, move.content
     assert counts() == before
     a["dataset"].refresh_from_db()
     assert a["dataset"].workspace_id == a["workspace"].id
@@ -360,9 +370,7 @@ def test_every_move_is_refused_and_leaves_the_dataset_where_it_is(actors, used_b
     before = counts()
     for dry_run in (True, False):
         refused = post(client, a["dataset"], target, "move", dry_run=dry_run)
-        assert refused.status_code == 409, refused.content
-        assert refused.data["result"] == MOVE_REFUSED
-        assert refused.data["code"] == "dataset_transfer_conflict"
+        assert refused.status_code == 400, refused.content
     assert counts() == before
     a["dataset"].refresh_from_db()
     assert (a["dataset"].workspace_id, a["dataset"].folder_id) == (
@@ -436,8 +444,7 @@ def test_a_move_cannot_strand_a_queue_item_written_while_it_runs(actors):
         thread.join(20)
     assert not thread.is_alive(), result
     assert "error" not in result, result
-    assert moved.status_code == 409, moved.content
-    assert moved.data["result"] == MOVE_REFUSED
+    assert moved.status_code == 400, moved.content
     item = QueueItem._base_manager.get(pk=result["value"])
     dataset = Dataset.no_workspace_objects.get(pk=a["dataset"].pk)
     assert item.dataset_row_id == row.id
@@ -457,7 +464,7 @@ def test_foreign_inactive_and_unwritable_targets_are_refused(actors):
     allowed = post(client, a["dataset"], target, "copy", dry_run=True)
     assert allowed.status_code == 200, allowed.content
     assert counts() == before
-    for mode in ("copy", "move"):
+    for mode in ("copy",):
         for dry_run in (True, False):
             # Another organization can neither see the dataset nor receive it.
             for caller, dataset, destination in (
@@ -478,7 +485,7 @@ def test_foreign_inactive_and_unwritable_targets_are_refused(actors):
     )
     try:
         clients = [signed_in(user, a) for user in (writer, unassigned, viewer)]
-        for mode in ("copy", "move"):
+        for mode in ("copy",):
             for dry_run in (True, False):
                 for caller in clients:
                     denied = post(caller, a["dataset"], target, mode, dry_run=dry_run)

@@ -9,6 +9,9 @@ import CustomTooltip from "src/components/tooltip";
 import { ShowComponent } from "src/components/show/ShowComponent";
 import { useReRunExperiment, useStopExperiment } from "../Experiment/api";
 import { AuthContext } from "src/auth/context/jwt/auth-context";
+import { absentTemplateOf } from "src/launch/absentPathGuard";
+import { isLaunchBuild, SHOW_UNRELEASED_PARTS } from "src/launch/launchSwitch";
+import { endpoints } from "src/utils/axios";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 
 // The Experiments list's table: its columns, status badge and row actions.
@@ -67,6 +70,158 @@ StatusChip.propTypes = { status: PropTypes.string };
 
 const COMPLETED_STATUSES = ["completed", "failed", "cancelled"];
 const RUNNING_STATUSES = ["running", "queued", "notstarted"];
+const NON_RERUNNABLE_TYPES = new Set(["external", "uploaded", "sdk_upload"]);
+const ClassicExperimentRowContext = React.createContext(null);
+
+export const CLASSIC_RERUN_MESSAGES = Object.freeze({
+  enabled: "Rerun Experiment",
+  viewer:
+    "Viewers can't rerun experiments. Ask a workspace admin for Member access.",
+  capabilityUnavailable:
+    "Rerun isn't available because the server capability is disabled.",
+  externalRun:
+    "Uploaded or external experiments can't be rerun from the server.",
+  noRunnableConfig:
+    "This experiment has no runnable prompts, agents, or evaluations to rerun.",
+  ineligible: "This experiment isn't eligible for rerun.",
+});
+
+/**
+ * Determine whether a classic experiment row can be rerun given its terminal
+ * status, server capability (`exp.rerun` or row-level capability flag), row
+ * eligibility metadata, and user role.
+ */
+export function getClassicRerunEligibility(
+  experiment,
+  {
+    canRunExp = true,
+    capabilityAvailable = !(isLaunchBuild() && !SHOW_UNRELEASED_PARTS && Boolean(absentTemplateOf(endpoints.develop.experiment.rerun))),
+  } = {},
+) {
+  const normalizedStatus = experiment?.status?.toLowerCase();
+  if (!COMPLETED_STATUSES.includes(normalizedStatus)) {
+    return {
+      isTerminal: false,
+      eligible: false,
+      reason: null,
+    };
+  }
+  if (!canRunExp) {
+    return {
+      isTerminal: true,
+      eligible: false,
+      reason: CLASSIC_RERUN_MESSAGES.viewer,
+    };
+  }
+  const serverCapDisabled =
+    !capabilityAvailable ||
+    experiment?.capabilities?.rerun === false ||
+    experiment?.rerun_supported === false;
+  if (serverCapDisabled) {
+    return {
+      isTerminal: true,
+      eligible: false,
+      reason:
+        experiment?.rerun_disabled_reason ||
+        CLASSIC_RERUN_MESSAGES.capabilityUnavailable,
+    };
+  }
+  const explicitIneligible =
+    experiment?.can_rerun === false ||
+    experiment?.rerun_eligible === false ||
+    experiment?.is_rerunnable === false;
+  if (explicitIneligible) {
+    return {
+      isTerminal: true,
+      eligible: false,
+      reason:
+        experiment?.rerun_disabled_reason ||
+        experiment?.rerun_ineligible_reason ||
+        CLASSIC_RERUN_MESSAGES.ineligible,
+    };
+  }
+  const expType = String(
+    experiment?.experiment_type ||
+      experiment?.origin_type ||
+      experiment?.source ||
+      "",
+  ).toLowerCase();
+  if (experiment?.is_external === true || NON_RERUNNABLE_TYPES.has(expType)) {
+    return {
+      isTerminal: true,
+      eligible: false,
+      reason:
+        experiment?.rerun_disabled_reason || CLASSIC_RERUN_MESSAGES.externalRun,
+    };
+  }
+  const hasExplicitZeroTargets =
+    typeof experiment?.models_count === "number" &&
+    typeof experiment?.eval_templates_count === "number" &&
+    experiment.models_count === 0 &&
+    experiment.eval_templates_count === 0 &&
+    (experiment?.agents_count === undefined || experiment.agents_count === 0);
+  if (hasExplicitZeroTargets) {
+    return {
+      isTerminal: true,
+      eligible: false,
+      reason:
+        experiment?.rerun_disabled_reason ||
+        CLASSIC_RERUN_MESSAGES.noRunnableConfig,
+    };
+  }
+  return {
+    isTerminal: true,
+    eligible: true,
+    reason: CLASSIC_RERUN_MESSAGES.enabled,
+  };
+}
+
+const IneligibleExperimentRerunAction = ({ reason }) => (
+  <Box
+    sx={{
+      display: "flex",
+      alignItems: "center",
+      justifyContent: "center",
+      height: "100%",
+      width: "100%",
+      gap: 1,
+    }}
+    onClick={(e) => e.stopPropagation()}
+  >
+    <CustomTooltip
+      size="small"
+      type="black"
+      arrow={true}
+      show={true}
+      title={reason || CLASSIC_RERUN_MESSAGES.ineligible}
+    >
+      <span>
+        <IconButton
+          size="small"
+          sx={{
+            border: "1px solid",
+            borderColor: "text.disabled",
+            backgroundColor: "transparent",
+            p: 0,
+          }}
+          aria-label="Rerun Experiment"
+          data-testid="classic-experiment-rerun"
+          onClick={() => {}}
+          disabled
+        >
+          <SvgColor
+            sx={{ width: 20, height: 20 }}
+            src="/assets/icons/navbar/ic_refresh.svg"
+          />
+        </IconButton>
+      </span>
+    </CustomTooltip>
+  </Box>
+);
+
+IneligibleExperimentRerunAction.propTypes = {
+  reason: PropTypes.string,
+};
 
 const ExperimentActions = ({ experimentId, status, onRefresh }) => {
   const normalizedStatus = status?.toLowerCase();
@@ -83,6 +238,19 @@ const ExperimentActions = ({ experimentId, status, onRefresh }) => {
   const canRunExp = role
     ? Boolean(RolePermission.PROTOTYPING[PERMISSIONS.RUN_EXP][role])
     : true;
+  const experiment = useContext(ClassicExperimentRowContext);
+  const rerunCheck = getClassicRerunEligibility(
+    experiment || { id: experimentId, status },
+    { canRunExp },
+  );
+  if (
+    !isReRunningExperiment &&
+    rerunCheck.isTerminal &&
+    canRunExp &&
+    !rerunCheck.eligible
+  ) {
+    return <IneligibleExperimentRerunAction reason={rerunCheck.reason} />;
+  }
 
   return (
     <Box
@@ -248,11 +416,13 @@ export function useClassicExperimentColumns(refetch) {
         size: 100,
         enableSorting: false,
         cell: ({ row }) => (
+          <ClassicExperimentRowContext.Provider value={row.original}>
           <ExperimentActions
             experimentId={row.original.id}
             status={row.original.status}
             onRefresh={refetch}
           />
+          </ClassicExperimentRowContext.Provider>
         ),
       },
       {

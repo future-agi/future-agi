@@ -126,7 +126,9 @@ class TestSSOTwoFactorEnforcement:
             reverse("auth0_callback"), {"code": "synthetic-code", "state": state}
         )
         assert response.status_code == 302
-        params = parse_qs(urlparse(response["Location"]).query)
+        parsed_location = urlparse(response["Location"])
+        assert "sso_code" not in parse_qs(parsed_location.query)
+        params = parse_qs(parsed_location.fragment)
         assert "sso_code" in params
         assert "sso_token" not in params
         assert "challenge_token" not in params

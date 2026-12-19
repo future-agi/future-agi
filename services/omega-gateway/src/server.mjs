@@ -31,6 +31,21 @@ import {
   resolveClientIp,
 } from "./client-ip.mjs";
 import {
+  apiKeyAssertionPoolKey,
+  createAssertionPool,
+} from "./assertion-pool.mjs";
+import {
+  API_KEY_REVOCATION_PREFIX,
+  createApiKeyRevocationTracker,
+  isValidRevocationToken,
+  REVOCATION_ENDPOINT,
+  REVOCATION_MAX_BODY_BYTES,
+  REVOCATION_MAX_TOKENS,
+  REVOCATION_SIGNATURE_HEADER,
+  revocationTokensForApiKey,
+  verifyRevocationRequest,
+} from "./revocation.mjs";
+import {
   apiKeyCredential,
   checkPresentedAssertion,
   mintFromCredential,
@@ -162,7 +177,12 @@ function getCachedApiKeyIdentity(cache, key, now = Date.now()) {
   return entry;
 }
 
-function setCachedApiKeyIdentity(cache, key, claims, now = Date.now()) {
+function setCachedApiKeyIdentity(
+  cache,
+  key,
+  claims,
+  { now = Date.now(), apiKeyHash = "", legacyDigest = "", credentialDigest = "" } = {},
+) {
   if (!cache || !claims?.sub || !claims?.org_id || !claims?.workspace_id) return;
   cache.delete(key);
   if (cache.size >= API_KEY_IDENTITY_CACHE_MAX) {
@@ -174,11 +194,53 @@ function setCachedApiKeyIdentity(cache, key, claims, now = Date.now()) {
     orgId: claims.org_id,
     workspaceId: claims.workspace_id,
     plan: typeof claims.plan === "string" && claims.plan ? claims.plan : "default",
+    apiKeyHash,
+    legacyDigest,
+    credentialDigest,
     // The verified claims, so the pre-limit runs only where the route, verb and product
     // decisions would admit the key (a refused verb spends no token).
     claims,
     expiresAt: now + API_KEY_IDENTITY_CACHE_TTL_MS,
   });
+}
+
+function evictApiKeyIdentityByToken(cache, token) {
+  if (!cache || typeof token !== "string" || !token || cache.size === 0) return 0;
+  const isApiKeyHash = token.startsWith(API_KEY_REVOCATION_PREFIX);
+  const hashVal = isApiKeyHash
+    ? token.slice(API_KEY_REVOCATION_PREFIX.length)
+    : "";
+  const pairs =
+    typeof cache.entries === "function"
+      ? [...cache.entries()]
+      : typeof cache.keys === "function" && typeof cache.get === "function"
+        ? [...cache.keys()].map((k) => [k, cache.get(k)])
+        : [];
+  let removed = 0;
+  for (const [cacheKey, entry] of pairs) {
+    if (!entry) continue;
+    const matches = isApiKeyHash
+      ? entry.apiKeyHash === hashVal
+      : entry.legacyDigest === token || entry.credentialDigest === token;
+    if (matches) {
+      cache.delete(cacheKey);
+      removed += 1;
+    }
+  }
+  return removed;
+}
+
+async function readBoundedBytes(request, maxBytes) {
+  const chunks = [];
+  let total = 0;
+  for await (const chunk of request) {
+    total += chunk.length;
+    if (total > maxBytes) {
+      return { tooLarge: true, body: null };
+    }
+    chunks.push(chunk);
+  }
+  return { tooLarge: false, body: Buffer.concat(chunks) };
 }
 
 const PROBE_PATHS = Object.freeze(["/healthz", "/readyz"]);
@@ -295,8 +357,11 @@ export function createGateway({
   config = loadConfig(),
   fetchImpl = globalThis.fetch,
   rateLimiter,
-  apiKeyPreExchangeLimiter = createApiKeyDigestLimiter(),
+  apiKeyPreExchangeLimiter,
   apiKeyIdentityCache = new Map(),
+  apiKeyAssertionPool,
+  apiKeyRevocationTracker,
+  revocationRedisClient,
   exporter,
   log = defaultLog,
   manifest,
@@ -356,13 +421,65 @@ export function createGateway({
     maxPerKeyBytes: maxWorkspaceJsonBufferedBytes,
   });
   const proxyWarningState = { warned: false };
+  const preExchangeLimiter =
+    apiKeyPreExchangeLimiter !== undefined
+      ? apiKeyPreExchangeLimiter
+      : createApiKeyDigestLimiter({
+          maxEntries: config.apiKeyDigestLimit?.maxEntries,
+          capacity: config.apiKeyDigestLimit?.capacity,
+          perSecond: config.apiKeyDigestLimit?.perSecond,
+        });
+  const assertionPool =
+    apiKeyAssertionPool !== undefined
+      ? apiKeyAssertionPool
+      : createAssertionPool({
+          maxEntries: config.assertionCache?.maxEntries,
+          batchSize: config.assertionCache?.batchSize,
+          ttlMs: config.assertionCache?.ttlMs,
+          refreshSkewMs: config.assertionCache?.refreshSkewMs,
+        });
+  const handleRevokedToken = (token) => {
+    assertionPool?.deleteByRevocationToken?.(token);
+    evictApiKeyIdentityByToken(apiKeyIdentityCache, token);
+  };
+  // Auth revocation MUST use the dedicated Django revocation Redis URL
+  // (`OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL`) and NEVER fall back to
+  // `OMEGA_GATEWAY_RATE_LIMIT_REDIS_URL`. Without a verified dedicated Redis feed,
+  // API-key assertion pooling fails closed to synchronous `count=1` exchanges.
+  const authRevocationRedis =
+    config.authRevocationStore?.kind === "redis"
+      ? config.authRevocationStore
+      : null;
+  const revocationTracker =
+    apiKeyRevocationTracker !== undefined
+      ? apiKeyRevocationTracker
+      : createApiKeyRevocationTracker({
+          redisOptions:
+            !revocationRedisClient && authRevocationRedis
+              ? authRevocationRedis
+              : null,
+          redisClient: revocationRedisClient ?? null,
+          secretsFile: config.routeManifest?.secretsFile || "",
+          onRevoke: handleRevokedToken,
+          onFeedDegraded: () => {
+            assertionPool?.clear?.();
+          },
+          log,
+        });
+  if (apiKeyRevocationTracker !== undefined) {
+    revocationTracker?.addListener?.(handleRevokedToken);
+  } else if (authRevocationRedis && !revocationRedisClient) {
+    revocationTracker.start();
+  }
   // One exchange per cold key at a time: concurrent first calls wait for it, then go
   // through the cached pre-limit instead of each paying an exchange.
   const apiKeyIdentityInflight = new Map();
   const deps = {
     apiKeyIdentityCache,
     apiKeyIdentityInflight,
-    apiKeyPreExchangeLimiter,
+    apiKeyAssertionPool: assertionPool,
+    apiKeyRevocationTracker: revocationTracker,
+    apiKeyPreExchangeLimiter: preExchangeLimiter,
     config,
     fetchImpl,
     limiter,
@@ -434,12 +551,32 @@ export function createGateway({
     console: consoleServer,
     lifecycle,
     rateLimiter: limiter,
+    revocationTracker,
+    revokeApiKey({ token, apiKeyHash, apiKeyDigest, legacyDigest, revokedAtMs } = {}) {
+      let count = 0;
+      if (token && revocationTracker?.markRevoked?.(token, revokedAtMs)) count += 1;
+      if (
+        apiKeyHash &&
+        revocationTracker?.markRevoked?.(
+          `${API_KEY_REVOCATION_PREFIX}${apiKeyHash}`,
+          revokedAtMs,
+        )
+      ) {
+        count += 1;
+      }
+      if (legacyDigest && revocationTracker?.markRevoked?.(legacyDigest, revokedAtMs))
+        count += 1;
+      if (apiKeyDigest && revocationTracker?.markRevoked?.(apiKeyDigest, revokedAtMs))
+        count += 1;
+      return count;
+    },
     exporter: spans,
     /** The Console route manifest in force: `current()`, `ready` (first load), `refresh()`. */
     routeManifest: manifestSource,
     /** Stop taking work, end streams, wait for the rest (bounded), flush spans, release Redis. */
     async drain(drainMs = config.drainMs) {
       manifestSource.stop();
+      revocationTracker?.close?.();
       const outcome = await lifecycle.drain(servers, drainMs);
       await spans.shutdown().catch(() => {});
       limiter.close();
@@ -476,6 +613,8 @@ async function handle(
     proxyWarningState,
     apiKeyIdentityCache,
     apiKeyIdentityInflight,
+    apiKeyAssertionPool,
+    apiKeyRevocationTracker,
     apiKeyPreExchangeLimiter,
   },
 ) {
@@ -726,6 +865,59 @@ async function handle(
       ? { ready, checks: { ...state.checks, manifest: manifestCheck } }
       : { ready };
     return respond(ready ? 200 : 503, body);
+  }
+  // Authenticated internal API-key revocation endpoint (signed with OMEGA_HOST_EVENTS_SECRETS_FILE).
+  if (
+    !isConsole &&
+    (target.path === REVOCATION_ENDPOINT || routePath === REVOCATION_ENDPOINT)
+  ) {
+    context.route = REVOCATION_ENDPOINT;
+    if (request.method !== "POST") {
+      return respond(405, { error: "method_not_allowed" });
+    }
+    const readRes = await readBoundedBytes(request, REVOCATION_MAX_BODY_BYTES);
+    if (readRes.tooLarge) {
+      return respond(413, { error: "revocation_body_too_large" });
+    }
+    const check = verifyRevocationRequest({
+      secretsFile: config.routeManifest?.secretsFile || "",
+      header: request.headers[REVOCATION_SIGNATURE_HEADER],
+      rawBody: readRes.body,
+    });
+    if (!check.ok) {
+      return respond(check.reason === "revocation_unconfigured" ? 503 : 401, {
+        error: "revocation_unauthorized",
+        reason: check.reason,
+      });
+    }
+    let payload;
+    try {
+      payload = JSON.parse(readRes.body.toString("utf8"));
+    } catch {
+      return respond(400, { error: "revocation_invalid_json" });
+    }
+    const tokens = payload?.tokens;
+    if (
+      !Array.isArray(tokens) ||
+      tokens.length === 0 ||
+      tokens.length > REVOCATION_MAX_TOKENS ||
+      tokens.some((tok) => !isValidRevocationToken(tok))
+    ) {
+      return respond(400, { error: "revocation_invalid_tokens" });
+    }
+    const revokedAtMs =
+      typeof payload.revokedAtMs === "number" &&
+      Number.isFinite(payload.revokedAtMs) &&
+      payload.revokedAtMs > 0
+        ? payload.revokedAtMs
+        : Date.now();
+    let revoked = 0;
+    for (const token of tokens) {
+      if (apiKeyRevocationTracker?.markRevoked?.(token, revokedAtMs)) {
+        revoked += 1;
+      }
+    }
+    return respond(200, { ok: true, revoked });
   }
   if (lifecycle.draining)
     return respond(
@@ -1026,7 +1218,7 @@ async function handle(
     ...context.outboundHeaders(),
     "x-forwarded-for": derivedIp,
   });
-  const mint = async () => {
+  const mint = async ({ count = 1 } = {}) => {
     const enforcePreExchange =
       typeof limiter.hasClass === "function"
         ? limiter.hasClass("exchange-attempt")
@@ -1064,6 +1256,7 @@ async function handle(
         config,
         fetchImpl,
         exchangeHeaders(),
+        { count },
       ),
     );
     if (enforcePreExchange && minted?.token) {
@@ -1084,26 +1277,64 @@ async function handle(
     return product.ok ? null : product;
   };
   let apiKeyDigest = null;
+  let credentialDigest = null;
+  let apiKeyRevocationIds = null;
+  let assertionPoolKey = null;
+  let apiKeyIdentityCached = false;
+  let digestLimitTaken = null;
   let finishColdExchange = null;
+  const refundDigestLimit = () => {
+    if (!digestLimitTaken) return;
+    const taken = digestLimitTaken;
+    digestLimitTaken = null;
+    apiKeyPreExchangeLimiter?.refund?.(taken.digest, {
+      rateClass: taken.rateClass,
+      limit: taken.limit,
+    });
+  };
   if (presented.kind === "api-key") {
-    const credentialDigest = hashApiKeyCredential(
+    credentialDigest = hashApiKeyCredential(
       presented.apiKey,
       presented.secretKey,
     );
-    const preExchangeDigestLimit =
-      apiKeyPreExchangeLimiter?.take(credentialDigest);
+    apiKeyRevocationIds = revocationTokensForApiKey(
+      presented.apiKey,
+      presented.secretKey,
+      credentialDigest,
+    );
+    const routeLimit = limitDescriptor(rateClass);
+    const preExchangeDigestLimit = apiKeyPreExchangeLimiter?.take(
+      credentialDigest,
+      { rateClass, limit: routeLimit },
+    );
     if (preExchangeDigestLimit && !preExchangeDigestLimit.allowed) {
       return refuse({
         status: 429,
         error: "omega_rate_limited",
         reason: "rate_limited",
-        rateClass: "api-key-exchange",
-        limit: preExchangeDigestLimit.limit,
+        rateClass: preExchangeDigestLimit.rateClass || rateClass,
+        limit: preExchangeDigestLimit.limit ?? routeLimit,
         plan: preExchangeDigestLimit.plan || "default",
         retryAfterSeconds: preExchangeDigestLimit.retryAfterSeconds,
       });
     }
+    if (preExchangeDigestLimit?.allowed) {
+      digestLimitTaken = {
+        digest: credentialDigest,
+        rateClass,
+        limit: routeLimit,
+      };
+    }
     apiKeyDigest = apiKeyCacheKey(presented, request);
+    assertionPoolKey = apiKeyAssertionPoolKey({
+      apiKeyDigest: credentialDigest,
+      request,
+      scoped: decision.scoped,
+      routeTemplate: decision.route.path,
+      routePath,
+      rateClass,
+      issuer: config.assertionIssuer,
+    });
     let cached = getCachedApiKeyIdentity(apiKeyIdentityCache, apiKeyDigest);
     if (!cached && apiKeyIdentityInflight) {
       const pending = apiKeyIdentityInflight.get(apiKeyDigest);
@@ -1123,6 +1354,7 @@ async function handle(
         };
       }
     }
+    apiKeyIdentityCached = Boolean(cached);
     // Pre-limit only a call the cached claims would admit: a session-only verb, a role below
     // the floor, a scope pivot or a closed product is refused below on the verified claims,
     // before the limiter, and spends nothing.
@@ -1162,25 +1394,122 @@ async function handle(
       preLimitedIdentity = cached;
     }
   }
+  const evictAllForApiKey = () => {
+    if (apiKeyRevocationIds?.apiKeyHash) {
+      apiKeyAssertionPool?.deleteByApiKeyHash?.(apiKeyRevocationIds.apiKeyHash);
+      evictApiKeyIdentityByToken(
+        apiKeyIdentityCache,
+        `${API_KEY_REVOCATION_PREFIX}${apiKeyRevocationIds.apiKeyHash}`,
+      );
+    }
+    if (apiKeyRevocationIds?.legacyDigest) {
+      apiKeyAssertionPool?.deleteByLegacyDigest?.(
+        apiKeyRevocationIds.legacyDigest,
+      );
+    }
+    if (credentialDigest) {
+      apiKeyAssertionPool?.deleteByApiKeyDigest?.(credentialDigest);
+    }
+    if (assertionPoolKey) {
+      apiKeyAssertionPool?.delete?.(assertionPoolKey);
+    }
+    if (apiKeyDigest) {
+      apiKeyIdentityCache?.delete?.(apiKeyDigest);
+    }
+  };
   let credential;
+  let credentialFromPool = false;
   try {
-    credential =
-      presented.kind === "assertion"
-        ? checkPresentedAssertion(presented.token, request, config)
-        : await mint();
+    if (presented.kind === "assertion") {
+      credential = checkPresentedAssertion(presented.token, request, config);
+    } else if (
+      presented.kind === "api-key" &&
+      assertionPoolKey &&
+      apiKeyAssertionPool
+    ) {
+      // If the identity cache entry was evicted or expired, never serve stale pooled assertions;
+      // drop the scope queue so the next call re-validates live against Django.
+      if (!apiKeyIdentityCached && apiKeyAssertionPool.has?.(assertionPoolKey)) {
+        apiKeyAssertionPool.delete?.(assertionPoolKey);
+      }
+      credential = await apiKeyAssertionPool.acquire(
+        assertionPoolKey,
+        (count) => mint({ count }),
+        {
+          apiKeyDigest: credentialDigest || "",
+          apiKeyHash: apiKeyRevocationIds?.apiKeyHash || "",
+          legacyDigest: apiKeyRevocationIds?.legacyDigest || "",
+          canPool: async () => {
+            if (!apiKeyRevocationTracker?.hasRedis) return false;
+            const feed = await apiKeyRevocationTracker.verifyFeed();
+            return Boolean(feed?.ok);
+          },
+          isRevoked: async (hit) => {
+            if (!apiKeyRevocationTracker?.hasRedis) {
+              return { revoked: false, unavailable: true };
+            }
+            const check = await apiKeyRevocationTracker.checkRevoked({
+              apiKeyHash: apiKeyRevocationIds?.apiKeyHash || "",
+              legacyDigest: apiKeyRevocationIds?.legacyDigest || "",
+              apiKeyDigest: credentialDigest || "",
+              mintedAt: hit?.mintedAt || 0,
+            });
+            if (check.revoked) {
+              evictAllForApiKey();
+              return { revoked: true };
+            }
+            if (check.unavailable) {
+              return { unavailable: true };
+            }
+            return false;
+          },
+          wasRevokedSince: (mintStartedAt) => {
+            if (!apiKeyRevocationTracker) return false;
+            const latest = apiKeyRevocationTracker.localRevokedAtMs({
+              apiKeyHash: apiKeyRevocationIds?.apiKeyHash || "",
+              legacyDigest: apiKeyRevocationIds?.legacyDigest || "",
+              apiKeyDigest: credentialDigest || "",
+            });
+            return latest > 0 && latest >= mintStartedAt;
+          },
+        },
+      );
+      credentialFromPool = Boolean(credential?.fromPool);
+    } else {
+      credential = await mint();
+    }
     if (apiKeyDigest && credential.token) {
-      setCachedApiKeyIdentity(apiKeyIdentityCache, apiKeyDigest, credential.claims);
+      setCachedApiKeyIdentity(apiKeyIdentityCache, apiKeyDigest, credential.claims, {
+        apiKeyHash: apiKeyRevocationIds?.apiKeyHash || "",
+        legacyDigest: apiKeyRevocationIds?.legacyDigest || "",
+        credentialDigest: credentialDigest || "",
+      });
+      if (credentialDigest) {
+        const plan =
+          typeof credential.claims.plan === "string" && credential.claims.plan
+            ? credential.claims.plan
+            : "default";
+        apiKeyPreExchangeLimiter?.rememberPlan?.(credentialDigest, plan);
+      }
     }
   } finally {
     finishColdExchange?.();
   }
   if (!credential.token) {
+    if (credential.status === 401) {
+      evictAllForApiKey();
+    } else if (assertionPoolKey) {
+      apiKeyAssertionPool?.delete(assertionPoolKey);
+    }
+    if (preLimitedIdentity) refundDigestLimit();
     await refundPreLimit();
     return refuse(credential);
   }
   knownClaims = credential.claims;
   const closed = productWall(credential.claims);
   if (closed) {
+    if (assertionPoolKey) apiKeyAssertionPool?.delete(assertionPoolKey);
+    refundDigestLimit();
     await refundPreLimit();
     return refuse(closed);
   }
@@ -1192,11 +1521,19 @@ async function handle(
     sessionOnly,
   );
   if (humanOnly) {
+    if (assertionPoolKey) apiKeyAssertionPool?.delete(assertionPoolKey);
+    refundDigestLimit();
     await refundPreLimit();
     return refuse(humanOnly);
   }
   const refusal = await admit(credential.claims);
-  if (refusal) return refuse(refusal);
+  if (refusal) {
+    if (refusal.status === 403) {
+      if (assertionPoolKey) apiKeyAssertionPool?.delete(assertionPoolKey);
+      refundDigestLimit();
+    }
+    return refuse(refusal);
+  }
   // Proven, admitted to the product and limited like any request; never read or forwarded.
   if (decision.route.hiddenBy !== undefined) return respondHidden();
   const got = await read(credential.claims);
@@ -1219,59 +1556,108 @@ async function handle(
           "The key expired while the upload was read. Retry with a fresh key.",
       });
     }
-    if (
-      presented.kind !== "assertion" &&
-      credential.claims.exp - Math.floor(Date.now() / 1000) < REMINT_BELOW_SECONDS
-    ) {
-      const admitted = credential.claims;
-      credential = await mint();
-      if (!credential.token) return refuse(credential);
-      // The new key must speak for the person, tenant and credential the request was admitted
-      // with: an issuer answer for another workspace (a re-pinned key, a changed default) is
-      // refused, never forwarded (the Future AGI tab's copy for it says to reload). The refusal
-      // line names the tenant the request was admitted for.
-      if (!sameIdentity(admitted, credential.claims))
-        return refuse({
+    const revalidateFreshCredential = (admitted, fresh) => {
+      if (!fresh.token) {
+        if (assertionPoolKey) apiKeyAssertionPool?.delete(assertionPoolKey);
+        return fresh;
+      }
+      if (!sameIdentity(admitted, fresh.claims)) {
+        if (assertionPoolKey) apiKeyAssertionPool?.delete(assertionPoolKey);
+        return {
           status: 403,
           error: "omega_scope_mismatch",
           reason: "scope_mismatch",
           claims: admitted,
-        });
-      knownClaims = credential.claims;
-      const reclosed = productWall(credential.claims);
-      if (reclosed) return refuse(reclosed);
-      const identity = decideIdentity(decision, credential.claims);
-      if (!identity.allowed)
-        return refuse({
+        };
+      }
+      knownClaims = fresh.claims;
+      const reclosed = productWall(fresh.claims);
+      if (reclosed) {
+        if (assertionPoolKey) apiKeyAssertionPool?.delete(assertionPoolKey);
+        return reclosed;
+      }
+      const reHumanOnly = decideSessionOnly(
+        decision.route,
+        fresh.claims,
+        sessionOnly,
+      );
+      if (reHumanOnly) {
+        if (assertionPoolKey) apiKeyAssertionPool?.delete(assertionPoolKey);
+        return reHumanOnly;
+      }
+      const identity = decideIdentity(decision, fresh.claims);
+      if (!identity.allowed) {
+        if (assertionPoolKey) apiKeyAssertionPool?.delete(assertionPoolKey);
+        return {
           status: 403,
           error:
             identity.reason === "role_below_floor"
               ? "omega_role_not_permitted"
               : "omega_scope_mismatch",
           reason: identity.reason,
-        });
+        };
+      }
+      return null;
+    };
+    if (
+      presented.kind !== "assertion" &&
+      credential.claims.exp - Math.floor(Date.now() / 1000) < REMINT_BELOW_SECONDS
+    ) {
+      const admitted = credential.claims;
+      credential = await mint({ count: 1 });
+      credentialFromPool = false;
+      const remintRefusal = revalidateFreshCredential(admitted, credential);
+      if (remintRefusal) return refuse(remintRefusal);
     }
     const body = got.body;
-    const result = await forwardToEe({
-      request,
-      response,
-      config,
-      context,
-      route: decision.route,
-      path: routePath,
-      search: target.search,
-      fetchImpl: mintAwareFetch(fetchImpl, {
-        decision,
-        routePath,
-        manifest,
-        bindings: channels,
-        claims: credential.claims,
-      }),
-      token: credential.token,
-      body,
-      headers: base,
-      trackStream: lifecycle.trackStream,
-    });
+    const sendUpstream = (cred, allowRetry) =>
+      forwardToEe({
+        request,
+        response,
+        config,
+        context,
+        route: decision.route,
+        path: routePath,
+        search: target.search,
+        fetchImpl: mintAwareFetch(fetchImpl, {
+          decision,
+          routePath,
+          manifest,
+          bindings: channels,
+          claims: cred.claims,
+        }),
+        token: cred.token,
+        body,
+        headers: base,
+        trackStream: lifecycle.trackStream,
+        // Only retry on 401 (rejected/expired/revoked assertion); genuine 403 permission
+        // denials are streamed directly to the caller without wasting a fresh exchange + retry.
+        shouldRetry: allowRetry ? (status) => status === 401 : undefined,
+      });
+    let result = await sendUpstream(
+      credential,
+      Boolean(assertionPoolKey && credentialFromPool),
+    );
+    if (assertionPoolKey && result.status === 401) {
+      evictAllForApiKey();
+      if (result.retry) {
+        const admitted = credential.claims;
+        const fresh = await mint({ count: 1 });
+        const retryRefusal = revalidateFreshCredential(admitted, fresh);
+        if (retryRefusal) {
+          evictAllForApiKey();
+          return refuse(retryRefusal);
+        }
+        credential = fresh;
+        credentialFromPool = false;
+        result = await sendUpstream(credential, false);
+        if (result.status === 401) {
+          evictAllForApiKey();
+        }
+      }
+    } else if (assertionPoolKey && result.status === 403) {
+      apiKeyAssertionPool?.delete(assertionPoolKey);
+    }
     if (result.error && !response.headersSent)
       respond(result.status, { error: result.error });
   } finally {

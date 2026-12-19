@@ -105,6 +105,10 @@ def _get_client():
                 password=cfg["password"] or "",
                 database=cfg["database"],
                 send_receive_timeout=15,
+                # Inserts only, from request, thread-pool and activity threads
+                # that share this client: a session id would make
+                # clickhouse-connect refuse a second in-flight insert.
+                autogenerate_session_id=False,
             )
     return _client
 

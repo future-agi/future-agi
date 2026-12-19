@@ -12,6 +12,7 @@ from django.core.cache import cache
 from django.db import DatabaseError, transaction
 from django.db.models import Count, Max, Q, Sum
 from django.utils import timezone
+from drf_yasg import openapi
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError as DRFValidationError
@@ -19,6 +20,10 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ViewSet
 
 from accounts.permissions import RefusesSupportSession
+from accounts.stream_access import (
+    IncrementalStreamingHttpResponse,
+    stream_while_member,
+)
 from agentcc.guardrail_config_validation import (
     GuardrailSecretNotKept,
     canonical_check_name,
@@ -35,6 +40,7 @@ from agentcc.guardrail_settings import (
     normalize_saved_guardrail_settings,
     without_client_policy_refs,
 )
+from agentcc.mcp_features import client_oauth_enabled
 from agentcc.mcp_settings import (
     MCPCredentialNotKept,
     MCPTextRefused,
@@ -189,6 +195,7 @@ from agentcc.services.outbound_settings import (
     guardrail_secret_reference_error,
     guardrail_settings_error,
 )
+from agentcc.services.playground_stream import relay_chat_stream, sse
 from agentcc.services.settings_errors import (
     GATEWAY_FAILED,
     READ_FAILED,
@@ -811,7 +818,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
         if self.action in self._ADMIN_WRITE_ACTIONS:
             permissions.append(IsOrgGatewayAdmin())
         if (
-            self.action == "test_playground"
+            self.action in ("test_playground", "test_playground_stream")
             or self.action in self._SUPPORT_REFUSED_ACTIONS
         ):
             # The playground mints a gateway key and these actions mutate
@@ -1059,7 +1066,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             org_config = AgentccOrgConfig.no_workspace_objects.filter(
                 organization=org, is_active=True, deleted=False
             ).first()
-            org_data = {"cost_tracking": default_cost_tracking_config()}
+            org_data: dict[str, Any] = {"cost_tracking": default_cost_tracking_config()}
             if org_config:
                 from agentcc.serializers.org_config import AgentccOrgConfigSerializer
 
@@ -2362,6 +2369,84 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
         error_type = error.get("type")
         return isinstance(error_type, str) and error_type == "guardrail_error"
 
+    def _revoke_playground_key(self, client, playground_key_id):
+        if not playground_key_id:
+            return
+        try:
+            client.revoke_key(playground_key_id)
+        except GatewayClientError as e:
+            log_failure(
+                logger,
+                "playground_key_revoke_failed",
+                e,
+                key_id=playground_key_id,
+            )
+
+    def _prepare_playground_call(self, request):
+        """Validate playground inputs, sync org config, and mint a temporary key."""
+        prompt = request.validated_data["prompt"]
+        if not prompt.strip():
+            return None, self._gm.bad_request("prompt is required")
+
+        model = request.validated_data.get("model", "")
+        system_prompt = request.validated_data.get("system_prompt", "")
+        temperature = request.validated_data.get("temperature")
+        max_tokens = request.validated_data.get("max_tokens")
+        top_p = request.validated_data.get("top_p")
+        tools = request.validated_data.get("tools")
+        tool_choice = request.validated_data.get("tool_choice")
+        client = get_gateway_client()
+
+        org_id = self._current_org_id(request)
+        if not org_id:
+            return None, self._gm.bad_request(
+                "An active organization is required for playground testing"
+            )
+        if not self._ensure_org_config_pushed(client, org_id):
+            return None, self._gm.bad_request(
+                "Could not sync the active organization config to the gateway"
+            )
+
+        playground_key_id, api_key = self._create_playground_api_key(
+            client, org_id, user_id=request.user.pk
+        )
+        if not api_key:
+            self._revoke_playground_key(client, playground_key_id)
+            return None, self._gm.bad_request(
+                "Could not obtain an API key for playground testing"
+            )
+
+        try:
+            if not model:
+                model = self._pick_default_model(request, org_id=org_id)
+                if not model:
+                    self._revoke_playground_key(client, playground_key_id)
+                    return None, self._gm.bad_request(
+                        "No model specified and no providers configured. "
+                        "Please specify a model or configure a provider first."
+                    )
+
+            return (
+                {
+                    "client": client,
+                    "organization": self._current_org(request) or org_id,
+                    "playground_key_id": playground_key_id,
+                    "api_key": api_key,
+                    "prompt": prompt,
+                    "model": model,
+                    "system_prompt": system_prompt,
+                    "temperature": temperature,
+                    "max_tokens": max_tokens,
+                    "top_p": top_p,
+                    "tools": tools,
+                    "tool_choice": tool_choice,
+                },
+                None,
+            )
+        except BaseException:
+            self._revoke_playground_key(client, playground_key_id)
+            raise
+
     @validated_request(
         request_serializer=GatewayPlaygroundTestRequestSerializer,
         responses={
@@ -2373,53 +2458,27 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
     @action(detail=True, methods=["post"], url_path="test-playground")
     def test_playground(self, request, pk=None):
         """Send a real chat completion through the gateway to test guardrails."""
+        client = None
         playground_key_id = None
         try:
-            prompt = request.validated_data["prompt"]
-            if not prompt.strip():
-                return self._gm.bad_request("prompt is required")
-
-            model = request.validated_data.get("model", "")
-            system_prompt = request.validated_data.get("system_prompt", "")
-            tools = request.validated_data.get("tools")
-            tool_choice = request.validated_data.get("tool_choice")
-            client = get_gateway_client()
-            # Ensure the org's active config is pushed to the gateway
-            org_id = self._current_org_id(request)
-            if not org_id:
-                return self._gm.bad_request(
-                    "An active organization is required for playground testing"
-                )
-            if not self._ensure_org_config_pushed(client, org_id):
-                return self._gm.bad_request(
-                    "Could not sync the active organization config to the gateway"
-                )
-
-            playground_key_id, api_key = self._create_playground_api_key(
-                client, org_id, user_id=request.user.pk
-            )
-            if not api_key:
-                return self._gm.bad_request(
-                    "Could not obtain an API key for playground testing"
-                )
-
-            # If no model specified, try to pick the first available one
-            if not model:
-                model = self._pick_default_model(request, org_id=org_id)
-                if not model:
-                    return self._gm.bad_request(
-                        "No model specified and no providers configured. "
-                        "Please specify a model or configure a provider first."
-                    )
+            prep, err = self._prepare_playground_call(request)
+            if err is not None:
+                return err
+            client = prep["client"]
+            playground_key_id = prep["playground_key_id"]
+            model = prep["model"]
 
             status_code, body, headers = client.send_chat_completion(
-                prompt=prompt,
+                prompt=prep["prompt"],
                 model=model,
-                api_key=api_key,
-                system_prompt=system_prompt or None,
+                api_key=prep["api_key"],
+                system_prompt=prep["system_prompt"] or None,
                 cache_control="no-store",
-                tools=tools,
-                tool_choice=tool_choice,
+                tools=prep["tools"],
+                tool_choice=prep["tool_choice"],
+                temperature=prep["temperature"],
+                max_tokens=prep["max_tokens"],
+                top_p=prep["top_p"],
             )
 
             # Extract guardrail info from response
@@ -2449,16 +2508,99 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
         except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
             return self._failed("test_playground_error", e, GATEWAY_FAILED)
         finally:
-            if playground_key_id:
+            if client is not None:
+                self._revoke_playground_key(client, playground_key_id)
+
+    @validated_request(
+        request_serializer=GatewayPlaygroundTestRequestSerializer,
+        responses={
+            200: openapi.Response(
+                description="Server-Sent Events stream of playground chat completion chunks.",
+                schema=openapi.Schema(type=openapi.TYPE_STRING),
+            ),
+            **GATEWAY_BAD_REQUEST_RESPONSES,
+        },
+        produces=["text/event-stream"],
+        reject_unknown_fields=True,
+    )
+    @action(detail=True, methods=["post"], url_path="test-playground-stream")
+    def test_playground_stream(self, request, pk=None):
+        """Stream a real chat completion through the gateway as Server-Sent Events."""
+        try:
+            prep, err = self._prepare_playground_call(request)
+            if err is not None:
+                return err
+        except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
+            return self._failed("test_playground_stream_error", e, GATEWAY_FAILED)
+
+        client = prep["client"]
+        playground_key_id = prep["playground_key_id"]
+        model = prep["model"]
+        organization = prep["organization"]
+        revoked = False
+
+        def _revoke_once():
+            nonlocal revoked
+            if not revoked:
+                revoked = True
+                self._revoke_playground_key(client, playground_key_id)
+
+        def _event_stream():
+            try:
+                with client.stream_chat_completion(
+                    prompt=prep["prompt"],
+                    model=model,
+                    api_key=prep["api_key"],
+                    system_prompt=prep["system_prompt"] or None,
+                    cache_control="no-store",
+                    tools=prep["tools"],
+                    tool_choice=prep["tool_choice"],
+                    temperature=prep["temperature"],
+                    max_tokens=prep["max_tokens"],
+                    top_p=prep["top_p"],
+                ) as upstream_response:
+                    yield from relay_chat_stream(upstream_response, model)
+            except Exception as e:  # noqa: BLE001 - SSE boundary: fixed message, logged by class
+                log_failure(logger, "test_playground_stream_error", e)
+                yield sse("error", {"message": GATEWAY_FAILED})
+            finally:
+                _revoke_once()
+
+        def _guarded_stream():
+            guarded = stream_while_member(_event_stream(), request, organization)
+            try:
+                yield from guarded
+            finally:
+                close = getattr(guarded, "close", None)
+                if close is not None:
+                    close()
+                _revoke_once()
+
+        class _ClosableStream:
+            def __init__(self, inner):
+                self._inner = inner
+
+            def __iter__(self):
+                return self
+
+            def __next__(self):
+                return next(self._inner)
+
+            def close(self):
                 try:
-                    client.revoke_key(playground_key_id)
-                except GatewayClientError as e:
-                    log_failure(
-                        logger,
-                        "playground_key_revoke_failed",
-                        e,
-                        key_id=playground_key_id,
-                    )
+                    close = getattr(self._inner, "close", None)
+                    if close is not None:
+                        close()
+                finally:
+                    _revoke_once()
+
+        response = IncrementalStreamingHttpResponse(
+            _ClosableStream(_guarded_stream()),
+            content_type="text/event-stream",
+        )
+        response["Cache-Control"] = "no-cache"
+        response["X-Accel-Buffering"] = "no"
+        return response
 
     def _ensure_org_config_pushed(self, client, org_id):
         """Push the org's active config to the gateway (idempotent)."""
@@ -2946,7 +3088,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 "credential_vault": _env_flag(
                     "AGENTCC_MCP_CREDENTIAL_VAULT_ENABLED", True
                 ),
-                "client_oauth": _env_flag("AGENTCC_MCP_CLIENT_OAUTH_ENABLED", True),
+                "client_oauth": client_oauth_enabled(),
             },
         }
         caps = probe_gateway_runtime_capabilities()

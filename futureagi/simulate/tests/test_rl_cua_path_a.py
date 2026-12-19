@@ -210,6 +210,7 @@ def test_hosted_harness_ingestion_normalizes_rlds_and_rejects_per_call_cua_certi
         object_key="harness-trial-media/org/job/abc123",
         sha256="abc123",
         content_type="application/vnd.apache.parquet",
+        size=128,
     )
     _ingest_hosted_visual_artifacts([rlds_art], meta)
     assert meta["alk_visual_artifacts"]["rlds_trajectory"]["format"] == "parquet"

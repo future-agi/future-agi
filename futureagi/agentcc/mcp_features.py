@@ -1,0 +1,197 @@
+"""Independent deployment gates, never organization-writable configuration.
+
+Upstream OAuth, client OAuth and K2 apps default on only when self-hosted;
+other missing/invalid settings fail closed.
+"""
+
+from __future__ import annotations
+
+import os
+
+from django.conf import settings
+from django.core.exceptions import ValidationError
+from django.http import JsonResponse
+
+from agentcc.services.siem_settings import export_enabled
+from tfc.ee_loader import is_cloud_env
+from tfc.utils.api_errors import build_error_envelope
+
+UPSTREAM_OAUTH = "AGENTCC_MCP_UPSTREAM_OAUTH_ENABLED"
+CLIENT_OAUTH = "AGENTCC_MCP_CLIENT_OAUTH_ENABLED"
+K2_APPS = "AGENTCC_MCP_K2_APPS_ENABLED"
+APPROVALS = "AGENTCC_MCP_APPROVALS_ENABLED"
+CLIENT_INSTALLS = "AGENTCC_MCP_CLIENT_INSTALLS_ENABLED"
+TOOL_CALL_EXPLORER = "AGENTCC_MCP_TOOL_CALL_EXPLORER_ENABLED"
+TOOL_CALL_DOWNLOAD = "AGENTCC_MCP_TOOL_CALL_DOWNLOAD_ENABLED"
+CATALOG = "AGENTCC_MCP_CATALOG_ENABLED"
+CREDENTIAL_VAULT = "AGENTCC_MCP_CREDENTIAL_VAULT_ENABLED"
+VIRTUAL_SERVERS = "AGENTCC_MCP_VIRTUAL_SERVERS_ENABLED"
+
+_DEFAULT_ON_SELF_HOSTED = frozenset({UPSTREAM_OAUTH, CLIENT_OAUTH, K2_APPS})
+_FALSY = frozenset({"0", "false", "no", "off"})
+_TRUTHY = frozenset({"1", "true", "yes", "on"})
+K2_GROUPS = frozenset({"google", "microsoft", "arcade"})
+K2_IDS = frozenset(
+    {
+        "gmail",
+        "google-calendar",
+        "google-bigquery",
+        "microsoft-outlook",
+        "microsoft-teams",
+        "arcade",
+    }
+)
+OAUTH_KINDS = frozenset({"oauth", "oauth2", "mcp_oauth"})
+
+
+def _read_raw(name: str) -> object:
+    val = getattr(settings, name, None)
+    if val is not None:
+        return val
+    return os.environ.get(name)
+
+
+def _parse_bool(raw: object) -> bool | None:
+    if isinstance(raw, bool):
+        return raw
+    if isinstance(raw, int):
+        return raw != 0
+    if isinstance(raw, str):
+        cleaned = raw.strip().lower()
+        if not cleaned:
+            return None
+        if cleaned in _FALSY:
+            return False
+        if cleaned in _TRUTHY:
+            return True
+    return None
+
+
+def is_hosted_deployment() -> bool:
+    """Return True when running under the hosted deployment profile."""
+    for key in ("AGENTCC_DEPLOYMENT_PROFILE", "DEPLOYMENT_PROFILE"):
+        raw = _read_raw(key)
+        if isinstance(raw, str) and raw.strip():
+            return raw.strip().lower() == "hosted"
+
+    for key in ("FUTURE_AGI_HOSTED", "FUTUREAGI_CLOUD", "IS_HOSTED"):
+        parsed = _parse_bool(_read_raw(key))
+        if parsed is not None:
+            return parsed
+
+    self_hosted = _parse_bool(_read_raw("SELF_HOSTED"))
+    if self_hosted is not None:
+        return not self_hosted
+
+    return is_cloud_env(getattr(settings, "CLOUD_DEPLOYMENT", ""))
+
+
+def feature_enabled(name: str, *, default: bool | None = None) -> bool:
+    """Evaluate a connector/MCP feature flag with hosted vs self-hosted defaults."""
+    parsed = _parse_bool(_read_raw(name))
+    if parsed is not None:
+        return parsed
+    if name in _DEFAULT_ON_SELF_HOSTED:
+        return not is_hosted_deployment()
+    return True if default is None else bool(default)
+
+
+def upstream_oauth_enabled() -> bool:
+    return feature_enabled(UPSTREAM_OAUTH)
+
+
+def client_oauth_enabled() -> bool:
+    return feature_enabled(CLIENT_OAUTH)
+
+
+def k2_apps_enabled() -> bool:
+    return feature_enabled(K2_APPS)
+
+
+def oauth_feature_flags() -> dict[str, bool]:
+    """Return the effective state of the three connector/MCP OAuth flags."""
+    return {
+        "upstream_oauth": upstream_oauth_enabled(),
+        "client_oauth": client_oauth_enabled(),
+        "k2_apps": k2_apps_enabled(),
+    }
+
+
+def enabled(name: str) -> bool:
+    """Return whether deployment feature gate ``name`` is enabled."""
+    if name in _DEFAULT_ON_SELF_HOSTED:
+        value = os.environ.get(name)
+        if value is None:
+            return not is_cloud_env(getattr(settings, "CLOUD_DEPLOYMENT", ""))
+        return value.strip().lower() in {"true", "1", "yes", "on"}
+    return getattr(settings, name, False) is True
+
+
+def capabilities() -> dict[str, bool]:
+    """Return deployment-level MCP capability flags."""
+    return {
+        "catalog": enabled(CATALOG),
+        "credential_vault": enabled(CREDENTIAL_VAULT),
+        "virtual_servers": enabled(VIRTUAL_SERVERS),
+        "upstream_oauth": enabled(UPSTREAM_OAUTH),
+        "connector_oauth_callback_v2": True,
+        "client_oauth": enabled(CLIENT_OAUTH),
+        "k2_apps": enabled(K2_APPS),
+        "client_installs": enabled(CLIENT_INSTALLS),
+        "tool_call_explorer": enabled(TOOL_CALL_EXPLORER),
+        "tool_call_download": enabled(TOOL_CALL_EXPLORER)
+        and enabled(TOOL_CALL_DOWNLOAD),
+        "siem_export": export_enabled(),
+        "approvals": True,
+    }
+
+
+def k2_app(app_id: str, card: object = None) -> bool:
+    """Return whether ``app_id`` is a K2 pilot app."""
+    return app_id in K2_IDS
+
+
+def app_visible(app_id: str, card: object = None) -> bool:
+    """Return whether catalog app ``app_id`` is visible on this deployment."""
+    return enabled(K2_APPS) or not k2_app(app_id, card)
+
+
+def server_visible(entry: object) -> bool:
+    """Return whether an org MCP server entry is visible under deployment gates."""
+    if not isinstance(entry, dict):
+        return True
+    credential = entry.get("credential")
+    credential = credential if isinstance(credential, dict) else {}
+    if not enabled(UPSTREAM_OAUTH) and (
+        credential.get("mode") == "per_user" or credential.get("kind") in OAUTH_KINDS
+    ):
+        return False
+    ref = entry.get("catalog_ref") or entry.get("catalogRef") or ""
+    ref = ref if isinstance(ref, str) else ""
+    if ref and not enabled(CATALOG):
+        return False
+    app_id = ref.split("/", 1)[0]
+    return app_visible(app_id)
+
+
+def hidden_server(org_id: object, server_id: str) -> bool:
+    """Return True when ``server_id`` exists in ``org_id`` but is feature-gated off."""
+    if enabled(CATALOG) and enabled(UPSTREAM_OAUTH) and enabled(K2_APPS):
+        return False
+    from agentcc.services.mcp_upstream_oauth import server_entry
+
+    try:
+        entry = server_entry(org_id, server_id, include_hidden=True)
+    except (ValueError, ValidationError):
+        return False
+    return entry is not None and not server_visible(entry)
+
+
+def not_found() -> JsonResponse:
+    """Return a standard 404 error envelope with no-store caching."""
+    response = JsonResponse(
+        build_error_envelope("Not found.", status_code=404, code="not_found"),
+        status=404,
+    )
+    response["Cache-Control"] = "no-store"
+    return response

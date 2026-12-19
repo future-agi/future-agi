@@ -300,7 +300,12 @@ class ComposeContractTests(unittest.TestCase):
                 ):
                     self.assertNotIn(retired, services)
                 for service in services.values():
-                    for dependency in service.get("depends_on", {}):
+                    for dependency, gate in service.get("depends_on", {}).items():
+                        # Only an optional gate (post-rollout-reconcile on the
+                        # per-queue workers) may name a service an inactive
+                        # profile leaves out.
+                        if not gate.get("required", True):
+                            continue
                         self.assertIn(dependency, services)
                 consumer = services["fi-property-catalog-consumer"]
                 self.assertEqual(
@@ -744,6 +749,7 @@ class ProductionCatalogContractTests(unittest.TestCase):
             "metrics-schema-bootstrap",
             "peerdb-init",
             "peerdb-temporal-init",
+            "post-rollout-reconcile",
         ]
         apps = ["backend", "serving", "agentcc-gateway"]
         for name in [*apps, *workers, *bootstrap_jobs]:
@@ -785,7 +791,7 @@ class ProductionCatalogContractTests(unittest.TestCase):
         }
         for name in ("backend", "postgres-schema-bootstrap", "clickhouse-native-bootstrap",
                      "clickhouse-cdc-bootstrap", "metrics-schema-bootstrap", "peerdb-init",
-                     "peerdb-temporal-init"):
+                     "peerdb-temporal-init", "post-rollout-reconcile"):
             expected[name] = "futureagi/future-agi:contract-test"
         for name in services:
             if name.startswith("worker") and name != "worker-simulation-runner":
@@ -820,10 +826,16 @@ class ProductionCatalogContractTests(unittest.TestCase):
             "peerdb-init": ["--wait-for-mirrors", "--timeout", "900"],
             "clickhouse-cdc-bootstrap": ["--phase", "cdc", "--wait-for-mirrors", "--timeout", "900"],
             "metrics-schema-bootstrap": ["--check", "--advisory"],
+            # Reports seal status; the post-rollout step is an operator step.
+            "post-rollout-reconcile": ["--status"],
         }
         for name, command in expected.items():
             self.assertEqual(services[name]["command"], command)
-        for name in ("postgres-schema-bootstrap", "backend", "worker", "worker-exact-aggregation"):
+        self.assertEqual(services["post-rollout-reconcile"]["entrypoint"],
+                         ["python", "manage.py", "seal_org_api_keys"])
+        self.assertEqual(services["post-rollout-reconcile"]["environment"]["STARTUP_DB_MUTATION_MODE"], "disabled")
+        for name in ("postgres-schema-bootstrap", "backend", "worker", "worker-exact-aggregation",
+                     "post-rollout-reconcile"):
             self.assertEqual(services[name]["environment"]["NO_STARTUP_DB_MUTATIONS"], "true")
 
     def test_blank_simulate_cutoff_in_the_env_file_reaches_the_app(self):

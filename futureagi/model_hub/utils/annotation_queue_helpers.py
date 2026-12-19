@@ -84,6 +84,22 @@ AUTOMATION_RULE_FILTER_ERROR_MESSAGE = (
     "Rule evaluation failed while applying filters. Check the selected fields "
     "and values, then try again."
 )
+AUTOMATION_RULE_RUN_FAILED_ERROR = (
+    "Rule run failed unexpectedly. Please retry; contact support if it persists."
+)
+AUTOMATION_RULE_SCOPE_ERROR = (
+    "Automation rule source is outside the queue workspace or unavailable."
+)
+AUTOMATION_RULE_SCOPE_CODE = "automation_rule_scope_unavailable"
+AUTOMATION_RULE_ACTOR_CODE = "automation_rule_actor_unavailable"
+AUTOMATION_RULE_ACTOR_ERROR = (
+    "Automation rule actor is unavailable or no longer authorized."
+)
+AUTOMATION_RULE_DISABLED_ERROR = "Rule is disabled. Enable it before running."
+AUTOMATION_RULE_ENTITLEMENT_CODE = "automation_rule_entitlement_refused"
+AUTOMATION_RULE_ENTITLEMENT_ERROR = (
+    "Automation rules are unavailable under the organization's current entitlement."
+)
 TRACE_IN_PROGRESS_ADD_ERROR = (
     "Trace is still in progress and can't be added to an annotation queue yet."
 )
@@ -2730,6 +2746,29 @@ def preview_payload_for_source(source_type, source_obj):
     return None
 
 
+def _resolve_pairwise_sources(item, resolver):
+    from model_hub.models.annotation_queues import QueueItem
+
+    content: dict[str, Any] = {"type": "pairwise"}
+    for side in ("source_a", "source_b"):
+        reference = getattr(item, side) or {}
+        source_type = reference.get("source_type")
+        fk = get_fk_field_name(source_type)
+        if not fk or not isinstance(source_type, str) or not reference.get("source_id"):
+            content[side] = {"type": source_type, "deleted": True}
+            continue
+        source_item = QueueItem(
+            queue_id=item.queue_id,
+            organization_id=item.organization_id,
+            workspace_id=item.workspace_id,
+            source_type=source_type,
+            project_id=reference.get("project_id"),
+            **{f"{fk}_id": reference["source_id"]},
+        )
+        content[side] = resolver(source_item)
+    return content
+
+
 def resolve_source_preview(item, *, ch_cache=None):
     """Return a standardized preview dict for a QueueItem's source.
 
@@ -2737,6 +2776,8 @@ def resolve_source_preview(item, *, ch_cache=None):
     ``ch_cache`` (opt-in :class:`CollectorSourceCache`): when supplied, they read
     from the page-batched map instead of a per-item CH point-read. Single-item
     callers pass ``None`` and keep the per-item read."""
+    if item.source_type == "pairwise":
+        return _resolve_pairwise_sources(item, resolve_source_preview)
     try:
         if item.source_type == QueueItemSourceType.DATASET_ROW.value:
             row = item.dataset_row
@@ -3578,6 +3619,8 @@ def resolve_source_content(
     shared by its items; without one the item gets a gate of its own. Raises
     :class:`SourceRecordingsUnavailable` where the gate reaches no verdict and
     was not built to withhold."""
+    if item.source_type == "pairwise":
+        return _resolve_pairwise_sources(item, resolve_source_content)
     try:
         if item.source_type == QueueItemSourceType.DATASET_ROW.value:
             row = item.dataset_row
@@ -3949,6 +3992,9 @@ def calculate_agreement(queue):
     annotations = (
         Score.objects.filter(queue_item__queue=queue, deleted=False)
         .select_related("label")
+        # A stable row order keeps disagreement_items (and its first-20 cut)
+        # the same between reads; without it Postgres may reorder the rows.
+        .order_by("queue_item_id", "label_id", "annotator_id", "id")
         .values_list(
             "queue_item_id",
             "label_id",
@@ -4529,22 +4575,309 @@ def is_automation_rule_due(rule, now=None):
     return now - rule.last_triggered_at >= interval
 
 
-def _update_rule_stats(rule):
-    """Atomically bump trigger_count + last_triggered_at on the rule.
+def _organization_default_workspace(organization_id, *, using=None):
+    """The organization's active default workspace, or None."""
+    from accounts.models.workspace import Workspace
 
-    Uses ``F("trigger_count") + 1`` so concurrent evaluators don't lose
-    increments, and refreshes the in-memory rule afterwards so callers see
-    the new value.
-    """
+    if not organization_id:
+        return None
+    return (
+        Workspace.no_workspace_objects.using(using)
+        .filter(organization_id=organization_id, is_active=True, is_default=True)
+        .first()
+    )
+
+
+def _queue_scope_workspace(queue, *, using=None):
+    """The live workspace whose rule decides what ``queue`` may reach, or None."""
+    from accounts.models.workspace import Workspace
+
+    if not queue or not getattr(queue, "organization_id", None):
+        return None
+    if not queue.workspace_id:
+        return _organization_default_workspace(queue.organization_id, using=using)
+    return (
+        Workspace.no_workspace_objects.using(using)
+        .filter(
+            pk=queue.workspace_id,
+            organization_id=queue.organization_id,
+            is_active=True,
+        )
+        .first()
+    )
+
+
+def _queue_source_workspace_q(workspace, field="workspace"):
+    """Rows whose ``field`` lies in ``workspace`` by the managers' rule."""
+    from tfc.utils.tenant_scope import workspace_scope_q
+
+    if workspace is None:
+        return Q(pk__in=[])
+    return workspace_scope_q(workspace, field)
+
+
+def _live_queue_workspace(queue, *, user=None, require_actor=False, using=None):
+    """The queue's live scope workspace (:func:`_queue_scope_workspace`) or None."""
+    from types import SimpleNamespace
+
+    from tfc.utils.tenant_scope import scope_to_caller
+
+    workspace = _queue_scope_workspace(queue, using=using)
+    if workspace is None:
+        return None
+    if require_actor or user is not None:
+        allowed = scope_to_caller(
+            type(queue)
+            .no_workspace_objects.using(using)
+            .filter(
+                pk=queue.pk,
+                workspace_id=queue.workspace_id,
+            ),
+            SimpleNamespace(
+                user=user,
+                organization=queue.organization,
+                workspace=workspace,
+            ),
+        ).exists()
+        if not allowed:
+            return None
+    return workspace
+
+
+def _queue_workspace_is_live(queue, *, user=None, require_actor=False, using=None):
+    """Whether ``queue`` has a live scope workspace, open to the actor if given."""
+    return (
+        _live_queue_workspace(
+            queue, user=user, require_actor=require_actor, using=using
+        )
+        is not None
+    )
+
+
+def automation_rule_scope_is_allowed(
+    queue,
+    source_type,
+    conditions,
+    *,
+    user=None,
+    require_actor=False,
+    using=None,
+):
+    """Validate every scope locator and queue binding, including saved old rules."""
+    from django.core.exceptions import ValidationError
+
+    from model_hub.models.develop_dataset import Dataset
+    from simulate.models import AgentDefinition
+    from tracer.models.project import Project
+
+    workspace = _live_queue_workspace(
+        queue, user=user, require_actor=require_actor, using=using
+    )
+    if workspace is None:
+        return False
+    if not queue.is_default:
+        if queue.dataset_id and source_type not in ("dataset_row", "prototype_run"):
+            return False
+        if queue.project_id and source_type not in _CH_NATIVE_SOURCE_TYPES:
+            return False
+        if queue.agent_definition_id and source_type != "call_execution":
+            return False
+    if conditions is not None and not isinstance(conditions, dict):
+        return False
+    scope = (conditions or {}).get("scope") or {}
+    if not isinstance(scope, dict) or set(scope) - {
+        "dataset_id",
+        "project_id",
+        "agent_definition_id",
+        "is_voice_call",
+        "remove_simulation_calls",
+    }:
+        return False
+    scope_models = {
+        "dataset_id": (Dataset, queue.dataset_id),
+        "project_id": (
+            (AgentDefinition, queue.agent_definition_id)
+            if source_type == "call_execution"
+            else (Project, queue.project_id)
+        ),
+        "agent_definition_id": (AgentDefinition, queue.agent_definition_id),
+    }
+    try:
+        for key, (model, binding) in scope_models.items():
+            selected = scope.get(key)
+            if key in scope and not selected:
+                return False
+            for source_id in {str(v) for v in (selected, binding) if v}:
+                if (
+                    not model.no_workspace_objects.using(using)
+                    .filter(
+                        _queue_source_workspace_q(workspace),
+                        pk=source_id,
+                        organization_id=queue.organization_id,
+                        deleted=False,
+                    )
+                    .exists()
+                ):
+                    return False
+        if (
+            source_type == "call_execution"
+            and scope.get("agent_definition_id")
+            and scope.get("project_id")
+        ):
+            if str(scope["agent_definition_id"]) != str(scope["project_id"]):
+                return False
+    except (ValidationError, ValueError, TypeError):
+        return False
+    return True
+
+
+def _automation_rule_actor(queue, user):
+    """Reload run authority; ownership-only helpers must never substitute for it."""
+    from django.contrib.auth import get_user_model
+    from django.core.exceptions import ValidationError
+
+    from model_hub.models.annotation_queues import (
+        AnnotationQueueAnnotator,
+        user_has_annotation_queue_admin_access,
+    )
+
+    if user is None or not getattr(user, "pk", None):
+        return None
+    try:
+        actor = get_user_model().objects.filter(pk=user.pk, is_active=True).first()
+    except (ValidationError, ValueError, TypeError):
+        return None
+    if actor is None or not _queue_workspace_is_live(
+        queue, user=actor, require_actor=True
+    ):
+        return None
+    if user_has_annotation_queue_admin_access(queue, actor):
+        return actor
+    membership = AnnotationQueueAnnotator.no_workspace_objects.filter(
+        queue_id=queue.pk, user=actor, deleted=False
+    ).first()
+    if membership and AnnotatorRole.MANAGER.value in membership.normalized_roles:
+        return actor
+    return None
+
+
+def _automation_actor_refusal(rule):
+    logger.warning(
+        "automation_rule_actor_refused",
+        rule_id=str(rule.pk),
+        reason=AUTOMATION_RULE_ACTOR_CODE,
+    )
+    return {
+        "matched": 0,
+        "added": 0,
+        "duplicates": 0,
+        "error": AUTOMATION_RULE_ACTOR_ERROR,
+    }
+
+
+def _automation_scope_refusal(rule):
+    logger.warning(
+        "automation_rule_scope_refused",
+        rule_id=str(rule.pk),
+        reason=AUTOMATION_RULE_SCOPE_CODE,
+    )
+    return {
+        "matched": 0,
+        "added": 0,
+        "duplicates": 0,
+        "error": AUTOMATION_RULE_SCOPE_ERROR,
+    }
+
+
+def automation_rule_entitlement_check(rule, *, cache=None):
+    """Apply create's optional EE quota policy to an existing rule."""
+    org_id = str(rule.organization_id)
+    if cache is not None and org_id in cache:
+        return cache[org_id]
+    try:
+        import tfc.ee_gates
+        from model_hub.models.annotation_queues import AutomationRule
+
+        get_entitlement_service = getattr(tfc.ee_gates, "get_entitlement_service", None)
+        if get_entitlement_service is None:
+            raise ImportError("entitlement service unavailable")
+        entitlements = get_entitlement_service()
+        current_count = (
+            AutomationRule.no_workspace_objects.filter(
+                organization_id=rule.organization_id,
+                deleted=False,
+            )
+            .exclude(pk=rule.pk)
+            .count()
+        )
+        check = entitlements.can_create(org_id, "automation_rules", current_count)
+    except ImportError:
+        check = None
+    if cache is not None:
+        cache[org_id] = check
+    return check
+
+
+def _update_rule_stats(rule, added=0):
+    """Atomically bump trigger_count, routed_count + last_triggered_at on the rule."""
     from django.db.models import F
     from django.utils import timezone as tz
 
     AutomationRule = type(rule)
-    AutomationRule.objects.filter(pk=rule.pk).update(
+    AutomationRule.no_workspace_objects.filter(pk=rule.pk).update(
         last_triggered_at=tz.now(),
         trigger_count=F("trigger_count") + 1,
+        routed_count=F("routed_count") + added,
     )
-    rule.refresh_from_db(fields=["last_triggered_at", "trigger_count"])
+    rule.refresh_from_db(fields=["last_triggered_at", "trigger_count", "routed_count"])
+
+
+def _automation_receipt_scope(rule, project_id=None):
+    scope = (rule.conditions or {}).get("scope") or {}
+    if rule.source_type in _CH_NATIVE_SOURCE_TYPES:
+        queue_proj = getattr(rule.queue, "project_id", None) if rule.queue_id else None
+        return str(
+            project_id or scope.get("project_id") or rule.project_id or queue_proj or ""
+        )
+    if rule.source_type in ("dataset_row", "prototype_run"):
+        queue_ds = getattr(rule.queue, "dataset_id", None) if rule.queue_id else None
+        return str(scope.get("dataset_id") or queue_ds or "")
+    queue_agent = (
+        getattr(rule.queue, "agent_definition_id", None) if rule.queue_id else None
+    )
+    return str(
+        scope.get("agent_definition_id") or scope.get("project_id") or queue_agent or ""
+    )
+
+
+def _automation_receipted_ids(rule, source_ids, project_id=None):
+    from model_hub.models.annotation_queues import AutomationRuleReceipt
+
+    return set(
+        AutomationRuleReceipt.objects.filter(
+            rule=rule,
+            source_type=rule.source_type,
+            source_scope=_automation_receipt_scope(rule, project_id),
+            source_id__in=[str(value) for value in source_ids],
+        ).values_list("source_id", flat=True)
+    )
+
+
+def _record_automation_receipts(rule, source_ids, project_id=None):
+    from model_hub.models.annotation_queues import AutomationRuleReceipt
+
+    AutomationRuleReceipt.objects.bulk_create(
+        [
+            AutomationRuleReceipt(
+                rule=rule,
+                source_type=rule.source_type,
+                source_scope=_automation_receipt_scope(rule, project_id),
+                source_id=str(source_id),
+            )
+            for source_id in set(source_ids)
+        ],
+        ignore_conflicts=True,
+    )
 
 
 def _finalize_automation_items(rule, created_items):
@@ -5001,7 +5334,7 @@ def _add_source_ids_to_queue(
         )
         _finalize_automation_items(rule, created_items)
 
-    _update_rule_stats(rule)
+    _update_rule_stats(rule, added=added)
     result = {
         "matched": total_matching,
         "added": added,
@@ -5277,8 +5610,10 @@ def evaluate_rule(
     dry_run: bool = False,
     user: Any | None = None,
     cap: int = AUTOMATION_RULE_MATCH_LIMIT,
+    *,
+    entitlement_cache=None,
 ) -> dict[str, Any]:
-    """Evaluate an automation rule and add matching items to the queue.
+    """Evaluate an automation rule and add matching items to the queue or destination.
     Returns dict with 'matched', 'added', 'duplicates' counts.
     """
     from django.db import transaction
@@ -5286,7 +5621,47 @@ def evaluate_rule(
     from model_hub.models.annotation_queues import AutomationRule
 
     if dry_run:
-        return _evaluate_rule_inner(rule, dry_run, user, cap)
+        return dict(
+            _evaluate_rule_inner(
+                rule, dry_run, user, cap, entitlement_cache=entitlement_cache
+            )
+        )
+
+    if rule.destination in ("webhook", "add_tags"):
+        # External side effects cannot roll back: run outside a transaction
+        # under a session advisory lock so each receipt commits right after
+        # its delivery/tag write and a later failure never re-sends it.
+        from model_hub.services.automation_actions import rule_run_lock
+
+        with rule_run_lock(rule.pk) as acquired:
+            current = (
+                AutomationRule.no_workspace_objects.select_related(
+                    "queue", "queue__workspace"
+                )
+                .filter(pk=rule.pk, deleted=False)
+                .first()
+            )
+            if current is None:
+                return _automation_scope_refusal(rule)
+            if not acquired:
+                return {
+                    "matched": 0,
+                    "added": 0,
+                    "duplicates": 0,
+                    "error": "This rule is already running.",
+                }
+            if not current.enabled:
+                return {
+                    "matched": 0,
+                    "added": 0,
+                    "duplicates": 0,
+                    "error": AUTOMATION_RULE_DISABLED_ERROR,
+                }
+            return dict(
+                _evaluate_rule_inner(
+                    current, dry_run, user, cap, entitlement_cache=entitlement_cache
+                )
+            )
 
     # Serialize concurrent evaluations of the SAME rule. Without this, two
     # firings (e.g. manual + scheduled, or two scheduled retries) can both
@@ -5296,8 +5671,12 @@ def evaluate_rule(
     # rows. We hold the lock only for this rule, so different rules on
     # the same queue can still evaluate concurrently.
     with transaction.atomic():
-        list(AutomationRule.objects.select_for_update().filter(pk=rule.pk))
-        return _evaluate_rule_inner(rule, dry_run, user, cap)
+        list(AutomationRule.no_workspace_objects.select_for_update().filter(pk=rule.pk))
+        return dict(
+            _evaluate_rule_inner(
+                rule, dry_run, user, cap, entitlement_cache=entitlement_cache
+            )
+        )
 
 
 def _source_organization_q(source_type, model, organization):
@@ -5365,8 +5744,44 @@ def filter_dataset_rows_to_workspace(qs, workspace):
     return qs.filter(workspace_q, dataset__deleted=False)
 
 
-def _evaluate_rule_inner(rule, dry_run, user, cap):
+def _evaluate_rule_inner(rule, dry_run, user, cap, *, entitlement_cache=None):
     from model_hub.models.annotation_queues import QueueItem
+
+    if rule.destination == "dataset":
+        from model_hub.services.automation_destinations import (
+            evaluate_dataset_rule,
+            rule_actor,
+        )
+
+        check = automation_rule_entitlement_check(rule, cache=entitlement_cache)
+        if check is not None and not check.allowed:
+            return {
+                "matched": 0,
+                "added": 0,
+                "duplicates": 0,
+                "error": AUTOMATION_RULE_ENTITLEMENT_ERROR,
+            }
+        actor = rule_actor(rule, user)
+        if actor is None:
+            return _automation_actor_refusal(rule)
+        return evaluate_dataset_rule(rule, actor, dry_run=dry_run, cap=cap)
+
+    if rule.destination in ("webhook", "add_tags"):
+        from model_hub.services.automation_actions import evaluate_action_rule
+        from model_hub.services.automation_destinations import rule_actor
+
+        check = automation_rule_entitlement_check(rule, cache=entitlement_cache)
+        if check is not None and not check.allowed:
+            return {
+                "matched": 0,
+                "added": 0,
+                "duplicates": 0,
+                "error": AUTOMATION_RULE_ENTITLEMENT_ERROR,
+            }
+        actor = rule_actor(rule, user)
+        if actor is None:
+            return _automation_actor_refusal(rule)
+        return evaluate_action_rule(rule, actor, dry_run=dry_run, cap=cap)
 
     model = get_source_model(rule.source_type)
     if not model:
@@ -5661,7 +6076,7 @@ def _evaluate_rule_inner(rule, dry_run, user, cap):
                 if created_items:
                     _finalize_automation_items(rule, created_items)
 
-    _update_rule_stats(rule)
+    _update_rule_stats(rule, added=added)
 
     result = {"matched": matched, "added": added, "duplicates": duplicates}
     if truncated:

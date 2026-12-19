@@ -21,6 +21,7 @@ from accounts.models.workspace import Workspace
 # back from this module — a cycle that surfaces under settings where the
 # ClickHouse client warms up at startup. Keep it lazy.
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
+from agentic_eval.core_evals.fi_utils.code_sandbox_cause import code_sandbox_cause
 from agentic_eval.core_evals.fi_utils.token_count_helper import known_total_cost
 from common.utils.data_injection import normalize as _di_normalize
 from evaluations.api_call_log import record_eval_call_error
@@ -42,6 +43,12 @@ from tfc.middleware.workspace_context import restores_workspace_context
 from tfc.routers import force_primary, primary_required
 from tfc.temporal import temporal_activity
 from tfc.utils.case import to_camel_case, to_snake_case
+from tfc.utils.error_codes import UsageLimitDeclined, get_error_for_api_status
+from tfc.utils.evaluation_denials import (
+    DENIAL_CODE_KEY,
+    EvaluationDenied,
+    api_call_refusal_status,
+)
 from tracer.models.custom_eval_config import CustomEvalConfig, EvalOutputType
 from tracer.models.eval_task import EvalTask
 from tracer.models.observation_span import (
@@ -2461,7 +2468,24 @@ def _run_failure_text(error: BaseException) -> str:
         or str(error) == _SAFE_FILTER_MAPPING_ERROR
     ):
         return str(error)
+    if isinstance(error, (UsageLimitDeclined, EvaluationDenied)):
+        return str(error)
+    status = api_call_refusal_status(error)
+    if status is not None:
+        return str(get_error_for_api_status(status))
     return failed_evaluation_reason(error)
+
+
+def _denial_metadata(error: BaseException | str) -> dict[str, str]:
+    """The ``output_metadata`` entry naming a usage refusal's code, or {}."""
+    code: str | None = None
+    if isinstance(error, EvaluationDenied):
+        code = error.code
+    elif isinstance(error, UsageLimitDeclined):
+        code = error.error_code
+    elif isinstance(error, BaseException):
+        code = api_call_refusal_status(error)
+    return {DENIAL_CODE_KEY: code} if code else {}
 
 
 def _failure_reason(error: BaseException, event: str) -> str:
@@ -3274,7 +3298,10 @@ def _execute_evaluation(
         deferred = None if _inputs_built else _deferred_input_error(e)
         if deferred is None:
             _report_eval_failure(e)
-        error_message = _run_failure_text(e)
+        sandbox_cause = code_sandbox_cause(e)
+        error_message = (
+            sandbox_cause["reason"] if sandbox_cause else _run_failure_text(e)
+        )
         record_eval_call_error(api_call_log_row, e, error_message)
         if deferred is not None:
             raise deferred from e
@@ -3283,8 +3310,10 @@ def _execute_evaluation(
             "observation_span": observation_span,
             "output_metadata": {
                 "error": error_message,
+                **({"error_code": sandbox_cause["code"]} if sandbox_cause else {}),
                 "custom_eval_config_name": custom_eval_config.name,
                 "eval_template_name": eval_model.name,
+                **_denial_metadata(e),
             },
             "eval_explanation": f"Error during evaluation: {error_message}",
             "results_explanation": {"reason": error_message},
@@ -3481,7 +3510,11 @@ def _create_error_eval_logger(
         {
             "trace": observation_span.trace,
             "observation_span": observation_span,
-            "output_metadata": None if skipped_reason else {"error": message},
+            "output_metadata": (
+                None
+                if skipped_reason
+                else {"error": message, **_denial_metadata(error)}
+            ),
             "eval_explanation": (
                 None if skipped_reason else f"Error during evaluation: {message}"
             ),
@@ -3868,6 +3901,28 @@ def evaluate_observation_span_observe(
         return False
 
 
+def _save_eval_status(observation_span, eval_status) -> None:
+    """Save the span's ``eval_status`` and mirror the change to ClickHouse
+    ``spans`` after commit (span_writer). Only the status is written, so a
+    span deleted or edited while its evals ran keeps that change. A span read
+    from ClickHouse is not saved to Postgres (eval_loader), so its stored row
+    does not change and is not sent again."""
+    from tracer.services.clickhouse.v2 import span_writer
+
+    mirror = span_writer.span_dual_write_enabled()
+    before = span_writer.stored_span_rows([observation_span.id]) if mirror else []
+    observation_span.eval_status = eval_status
+    observation_span.save(update_fields=["eval_status", "updated_at"])
+    if mirror:
+        # The status never moves the span's key, so a pre-image that could
+        # not be read only makes the row count as changed.
+        rows = span_writer.changed_span_rows(
+            span_writer.stored_span_rows([observation_span.id]) or [], before or []
+        )
+        if rows:
+            transaction.on_commit(lambda: span_writer.mirror_spans_to_clickhouse(rows))
+
+
 @temporal_activity(
     # Same rationale as the two activities above — tag-triggered rerun
     # also benefits from idempotent retries.
@@ -3906,8 +3961,7 @@ def eval_observation_span_runner(observation_span_id, eval_tags):
             return
         if not _span_trace_belongs_to_span_org(observation_span):
             _log_span_trace_outside_organization(observation_span)
-            observation_span.eval_status = StatusType.FAILED.value
-            observation_span.save()
+            _save_eval_status(observation_span, StatusType.FAILED.value)
             return
 
         if isinstance(eval_tags, str):
@@ -3976,16 +4030,14 @@ def eval_observation_span_runner(observation_span_id, eval_tags):
 
         # TODO(tech-debt): Setting eval_status on the span is lossy — it collapses
         # N eval results into one flag. Should be derived from EvalLogger rows instead.
-        observation_span.eval_status = StatusType.COMPLETED.value
-        observation_span.save()
+        _save_eval_status(observation_span, StatusType.COMPLETED.value)
     except Exception as e:
         _log_failure_class("eval_observation_span_runner_failed", e)
         if observation_span is None:
             # The span did not load, so there is nothing to mark failed. Raise
             # the load error so the activity retries it.
             raise
-        observation_span.eval_status = StatusType.FAILED.value
-        observation_span.save()
+        _save_eval_status(observation_span, StatusType.FAILED.value)
 
 
 def score_evals(evals: list):
@@ -5682,7 +5734,10 @@ def _execute_evaluation_for_trace(
         deferred = None if _inputs_built else _deferred_input_error(e)
         if deferred is None:
             _report_eval_failure(e)
-        error_message = _run_failure_text(e)
+        sandbox_cause = code_sandbox_cause(e)
+        error_message = (
+            sandbox_cause["reason"] if sandbox_cause else _run_failure_text(e)
+        )
         record_eval_call_error(api_call_log_row, e, error_message)
         if deferred is not None:
             raise deferred from e
@@ -5693,8 +5748,10 @@ def _execute_evaluation_for_trace(
             "trace_session": None,
             "output_metadata": {
                 "error": error_message,
+                **({"error_code": sandbox_cause["code"]} if sandbox_cause else {}),
                 "custom_eval_config_name": custom_eval_config.name,
                 "eval_template_name": eval_template.name,
+                **_denial_metadata(e),
             },
             "eval_explanation": f"Error during evaluation: {error_message}",
             "results_explanation": {"reason": error_message},
@@ -5955,7 +6012,10 @@ def _execute_evaluation_for_session(
         deferred = None if _inputs_built else _deferred_input_error(e)
         if deferred is None:
             _report_eval_failure(e)
-        error_message = _run_failure_text(e)
+        sandbox_cause = code_sandbox_cause(e)
+        error_message = (
+            sandbox_cause["reason"] if sandbox_cause else _run_failure_text(e)
+        )
         record_eval_call_error(api_call_log_row, e, error_message)
         if deferred is not None:
             raise deferred from e
@@ -5967,8 +6027,10 @@ def _execute_evaluation_for_session(
             "trace_session_id": str(trace_session.id),
             "output_metadata": {
                 "error": error_message,
+                **({"error_code": sandbox_cause["code"]} if sandbox_cause else {}),
                 "custom_eval_config_name": custom_eval_config.name,
                 "eval_template_name": eval_template.name,
+                **_denial_metadata(e),
             },
             "eval_explanation": f"Error during evaluation: {error_message}",
             "results_explanation": {"reason": error_message},
@@ -6001,6 +6063,8 @@ def _create_error_eval_logger_for_trace(
     custom_eval_config: CustomEvalConfig,
     eval_task_id,
     error_message: str,
+    *,
+    error: BaseException,
 ):
     """Persist a target_type='trace' EvalLogger row with error=True."""
     _persist_eval_logger(
@@ -6009,7 +6073,7 @@ def _create_error_eval_logger_for_trace(
             "trace": trace,
             "observation_span": anchor_span,
             "trace_session": None,
-            "output_metadata": {"error": error_message},
+            "output_metadata": {"error": error_message, **_denial_metadata(error)},
             "eval_explanation": f"Error during evaluation: {error_message}",
             "results_explanation": {"reason": error_message},
             "eval_task_id": eval_task_id,
@@ -6026,6 +6090,8 @@ def _create_error_eval_logger_for_session(
     custom_eval_config: CustomEvalConfig,
     eval_task_id,
     error_message: str,
+    *,
+    error: BaseException,
 ):
     """Persist a target_type='session' EvalLogger row with error=True."""
     _persist_eval_logger(
@@ -6037,7 +6103,7 @@ def _create_error_eval_logger_for_session(
             # write the FK by its id column (db_constraint=False), never the
             # relation. See ``_execute_evaluation_for_session``.
             "trace_session_id": str(trace_session.id),
-            "output_metadata": {"error": error_message},
+            "output_metadata": {"error": error_message, **_denial_metadata(error)},
             "eval_explanation": f"Error during evaluation: {error_message}",
             "results_explanation": {"reason": error_message},
             "eval_task_id": eval_task_id,
@@ -6178,7 +6244,7 @@ def evaluate_trace_observe(
             except Exception as save_err:
                 _log_failure_class("trace_eval_failed_spans_update_failed", save_err)
         _create_error_eval_logger_for_trace(
-            trace, anchor_span, custom_eval_config, eval_task_id, reason
+            trace, anchor_span, custom_eval_config, eval_task_id, reason, error=e
         )
         return False
     except Exception as e:
@@ -6324,7 +6390,7 @@ def evaluate_trace_session_observe(
             except Exception as save_err:
                 _log_failure_class("session_eval_failed_spans_update_failed", save_err)
         _create_error_eval_logger_for_session(
-            trace_session, custom_eval_config, eval_task_id, reason
+            trace_session, custom_eval_config, eval_task_id, reason, error=e
         )
         return False
     except Exception as e:
