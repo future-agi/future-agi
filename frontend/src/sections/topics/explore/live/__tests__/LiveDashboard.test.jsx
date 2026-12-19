@@ -248,7 +248,7 @@ describe("Live Topics reads", () => {
     expect(readsOf("overview")).toBe(1);
   });
 
-  it("keeps the topics on screen while a newer window loads", async () => {
+  it("keeps the topics on screen while they are read again", async () => {
     setup();
     await table();
     expect(await lead("Refunds dropped")).toBeVisible();
