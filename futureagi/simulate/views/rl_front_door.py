@@ -338,7 +338,7 @@ class PingView(_OrsView):
         status, content, content_type = rl_sessions.relay_buffered(
             session, "POST", "ping", b""
         )
-        return HttpResponse(content, status=status, content_type=content_type)
+        return rl_sessions.buffered_http_response(status, content, content_type)
 
 
 class CreateView(_OrsView):
@@ -358,7 +358,7 @@ class CreateView(_OrsView):
         ):
             rl_sessions.record_start(session, vetted, playable)
             return JsonResponse({"sid": str(session.id)})
-        return HttpResponse(content, status=status, content_type=content_type)
+        return rl_sessions.buffered_http_response(status, content, content_type)
 
 
 class DeleteView(_OrsView):
@@ -385,7 +385,7 @@ class DeleteView(_OrsView):
                 session, "POST", "delete", b""
             )
             if not 200 <= status < 300:
-                return HttpResponse(content, status=status, content_type=content_type)
+                return rl_sessions.buffered_http_response(status, content, content_type)
         return JsonResponse({"sid": str(session.id)})
 
 
