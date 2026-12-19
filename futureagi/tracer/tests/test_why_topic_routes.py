@@ -105,13 +105,16 @@ def test_changes_summary_counts_the_numbers_that_moved_this_week(
         events, "collect", lambda *_: {"events": [], "sources": lanes.source_states({})}
     )
 
-    def saved(family, change, status=COMPLETED):
+    def saved(family, change, status=COMPLETED, measure="resolution_rate"):
         return WhyExplanation.no_workspace_objects.create(
             project=observe_project,
             organization_id=observe_project.organization_id,
             workspace_id=observe_project.workspace_id,
             status=status,
-            request={"window": {"end": now.isoformat()}},
+            request={
+                "metric": {"type": "system_metric", "id": measure},
+                "window": {"end": now.isoformat()},
+            },
             result={"family": family, "change": change},
         )
 
@@ -119,8 +122,10 @@ def test_changes_summary_counts_the_numbers_that_moved_this_week(
     moved = {"onset": onset, "segments": [{"mean": 92.0}, {"mean": 61.0}]}
     earlier = {**moved, "onset": {**onset, "t": (now - timedelta(days=9)).isoformat()}}
     saved("agent", moved)
+    # The same drop explained again: one number, counted once.
+    saved("agent", moved)
     # Not sure yet: no cause, but the number moved.
-    saved(None, moved)
+    saved(None, moved, measure="error_rate")
     saved("noise", {**moved, "is_noise": True})
     # A topic with no readings in its filters.
     saved(None, None)
