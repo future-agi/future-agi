@@ -16,8 +16,8 @@ vi.mock("src/components/snackbar", async (importOriginal) => ({
 
 import { AuthContext } from "src/auth/context/jwt/auth-context";
 import { enqueueSnackbar } from "src/components/snackbar";
-import MarkExpectedButton, { markedToast } from "../MarkExpectedButton";
-import { markExpected } from "../whyApi";
+import MarkExpectedButton from "../MarkExpectedButton";
+import { markExpected, markedToast } from "../whyApi";
 
 const theme = createTheme({ palette: palette("light") });
 

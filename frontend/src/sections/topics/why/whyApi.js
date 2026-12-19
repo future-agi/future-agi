@@ -5131,6 +5131,19 @@ export function canMarkExpected(result, worse) {
 }
 
 /**
+ * What Mark as expected's toast says once marked, as the design words it:
+ * 'Marked as expected. Every Tone chart now shows a "Tone v4" break, and
+ * alerts skip this step.', or with no number or change to name, that alerts
+ * skip it.
+ */
+export function markedToast(measure, change) {
+  if (!isText(measure) || !isText(change)) {
+    return "Marked as expected. Alerts skip this change.";
+  }
+  return `Marked as expected. Every ${measure.trim()} chart now shows a "${change.trim()}" break, and alerts skip this step.`;
+}
+
+/**
  * Marks an explanation's change as expected and returns its marker. The
  * same change again returns the marker already recorded. The path is
  * resolved inside the call, so one missing from the generated contract

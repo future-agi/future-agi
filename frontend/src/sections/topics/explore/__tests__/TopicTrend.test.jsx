@@ -3,7 +3,8 @@ import { render, screen } from "@testing-library/react";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { describe, expect, it } from "vitest";
 import { palette } from "src/theme/palette";
-import TopicTrend, { measureValues, releaseIndex } from "../TopicTrend";
+import TopicTrend from "../TopicTrend";
+import { measureValues, releaseIndex } from "../topicTrendModel";
 
 // The Table's Trend: the topic's measure a day over its last 14 days, with
 // the release the topic is worse on as a dashed line on its day; sessions a

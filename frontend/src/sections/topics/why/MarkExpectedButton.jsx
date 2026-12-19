@@ -5,7 +5,7 @@ import Iconify from "src/components/iconify";
 import { enqueueSnackbar } from "src/components/snackbar";
 import { actionErrorMessage } from "src/sections/projects/requestErrors";
 import { useCanStartRuns } from "src/sections/projects/runPermission";
-import { markExpected } from "./whyApi";
+import { markExpected, markedToast } from "./whyApi";
 
 // "Mark as expected": records the change the explanation found as one the
 // team meant to make. Every chart of the number notes it as a break, and
@@ -16,19 +16,6 @@ import { markExpected } from "./whyApi";
 const MARK_TIP =
   "Notes on every chart of this number that the change was expected, and alerts skip this step.";
 const VIEWER_CANT_MARK = "Viewers can read this but can't mark it.";
-
-/**
- * What the toast says once marked, as the design words it: 'Marked as
- * expected. Every Tone chart now shows a "Tone v4" break, and alerts skip
- * this step.', or with no number or change to name, that alerts skip it.
- */
-export function markedToast(measure, change) {
-  const named = (text) => typeof text === "string" && text.trim() !== "";
-  if (!named(measure) || !named(change)) {
-    return "Marked as expected. Alerts skip this change.";
-  }
-  return `Marked as expected. Every ${measure.trim()} chart now shows a "${change.trim()}" break, and alerts skip this step.`;
-}
 
 export default function MarkExpectedButton({
   explanationId,
