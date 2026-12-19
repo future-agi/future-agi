@@ -55,6 +55,34 @@ describe("Explore tiles", () => {
     expect(screen.queryByTestId("tile-icon-silent")).toBeNull();
   });
 
+  // The Silent failures tile looked the same in every project: it now draws
+  // the topics the overview flags as failing with no error.
+  it("draws Silent failures from the topics failing with no error", () => {
+    const quiet = [
+      {
+        ...topic("promo", 400, 0),
+        silent: { signal: "reasked", rate: 0.38, project_rate: 0.12 },
+      },
+      {
+        ...topic("wifi", 300, 0),
+        silent: { signal: "reasked", rate: 0.21, project_rate: 0.12 },
+      },
+      topic("track", 700, 0.02),
+    ];
+    const { container } = setup({ topics: quiet });
+    expect(screen.getByTestId("tile-chart-silent")).toBeInTheDocument();
+    expect(screen.queryByTestId("tile-sketch-silent")).toBeNull();
+    const rows = container.querySelectorAll(
+      '[data-testid="tile-chart-silent"] g[data-tone]',
+    );
+    expect([...rows].map((g) => g.getAttribute("data-tone"))).toEqual([
+      "worse",
+      "muted",
+    ]);
+    // Evals has nothing in the overview: still its sketch.
+    expect(screen.getByTestId("tile-sketch-evals")).toBeInTheDocument();
+  });
+
   // What moved: one column per topic's share of the change, around a line;
   // only the biggest change the wrong way is red.
   it("marks the biggest change the wrong way red, and only it", () => {
