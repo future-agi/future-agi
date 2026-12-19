@@ -53,6 +53,29 @@ export const attrValueName = (row) => String(row.v_label ?? row.v ?? "");
 export const factText = (row, overall) =>
   `${attrValueName(row)} · ${pct(row.share)} here vs ${pct(overall)} overall`;
 
+// The groupings: a failing part named after a group of one is not an
+// attribute.
+const GROUPINGS = new Set(["want", "short", "feel", "did"]);
+
+/**
+ * A failing part's fact line: the attribute that sets it apart ("Prompt
+ * v2.4 · 96% here vs 85% overall"), the one on nearly all of it first, as
+ * the map's own why line picks. A part named after a group of the paired
+ * grouping would only restate its name, so that row never says it; a row
+ * with no overall share has nothing to say against.
+ */
+export function partFact(lobe) {
+  const restates = (row) =>
+    GROUPINGS.has(row.key) || String(row.v_label ?? "") === lobe.name;
+  const rows = (lobe?.top_attrs ?? []).filter(
+    (row) => row && !restates(row) && Number.isFinite(row.overall),
+  );
+  const pure = rows
+    .filter((row) => (row.share ?? 0) >= 0.9)
+    .sort((a, b) => (b.share ?? 0) - (a.share ?? 0));
+  return pure[0] ?? rows[0] ?? null;
+}
+
 /** "Fails 3.2× · 40% vs 12%". */
 export function failText(row) {
   const x = (row.bad_here || 0) / Math.max(row.bad_rest || 0, 0.02);

@@ -1170,6 +1170,17 @@ def test_a_selection_across_groups(world, explain):
     assert result["text"] == "30 sessions · across 3 groups · 0% failed"
 
 
+def test_a_selection_across_groups_says_none_of_their_names(world, explain):
+    """In common never lists the names of the groups the dots are in, and
+    one word alone does not name a selection across groups."""
+    result = explain(world, {"unit_ids": ["ra0", "ra1", "b0", "b1", "s0", "s1"]})
+    terms = " ".join(k["term"] for k in result["keywords"])
+    for name in ("refund", "status", "billing", "shipping"):
+        assert name not in terms
+    name = result["suggested_name"]
+    assert " " in name or name.startswith("Across")
+
+
 # ─── Windows ─────────────────────────────────────────────────────────────────
 def test_last_week_reads_the_dots_scaled_to_last_week(world, explain):
     result = explain(world, {"cluster_id": world["R"]}, window="last")

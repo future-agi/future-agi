@@ -56,9 +56,10 @@ export function headerChips(topic, alert, { silentTip = null } = {}) {
     const since = Number.isFinite(Date.parse(topic.first_seen_at))
       ? `First seen ${shortDay(topic.first_seen_at)}`
       : null;
+    // "First seen Dec 13. Found by the nightly run.", as the design's chip.
     const words =
       id === "new"
-        ? since
+        ? since && `${since}. Found by the nightly run.`
         : id === "silent_failure" && silentTip
           ? `${silentTip}. Silent failure: ${tip.charAt(0).toLowerCase()}${tip.slice(1)}.`
           : tip;

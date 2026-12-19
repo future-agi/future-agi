@@ -31,6 +31,7 @@ import {
   groupChip,
   memberText,
   overallShare,
+  partFact,
   pct,
   sizeChange,
   standingRows,
@@ -320,7 +321,7 @@ function FailingPart({ lobe, sessions, days, unit, onExplain, onSelect }) {
   const size = lobe.size ?? 0;
   const failed =
     ((mix.unresolved ?? 0) + (mix.escalated ?? 0)) / Math.max(1, size);
-  const top = lobe.top_attrs?.[0];
+  const top = partFact(lobe);
   let line = `${pct(failed)} failed`;
   if (lobe.since_day > 0 && days[lobe.since_day])
     line += ` · since ${formatDay(days[lobe.since_day])}`;

@@ -1647,9 +1647,10 @@ def _explain_selection(ctx: _Context, unit_ids: list[str]) -> dict:
     top = rows[0]
     top_share = by_cluster[top["cluster_id"]] / total if total else 0.0
     standing = stands_out(in_pts, rest, ctx.attr_keys, selection=True)
-    # What the dots have in common, apart from the name of the group most of
-    # them are in.
-    named = [row["name"] for row in rows[:1] if row["name"]]
+    # What the dots have in common, apart from the names of the groups they
+    # are in (a selection across Login and Refund status has nothing in
+    # common in "refund status").
+    named = [row["name"] for row in rows if row["name"]]
     words = ctx.keywords(in_pts, rest, named)
 
     if top_share >= MOSTLY and top["cluster_id"] != OTHER:
@@ -1693,7 +1694,10 @@ def _explain_selection(ctx: _Context, unit_ids: list[str]) -> dict:
         definition = f"Mostly Other · {pct(bad)} failed"
         scope = "mostly Other"
     else:
-        suggested = _phrase_name(words) or f"Across {len(rows)} groups"
+        # Across groups, only a phrase names it ("Price match"); one word
+        # ("Item") says less than where it lies.
+        phrases = [w for w in words if " " in str(w.get("term") or "").strip()]
+        suggested = _phrase_name(phrases) or f"Across {len(rows)} groups"
         definition = f"Across {len(rows)} groups · {pct(bad)} failed"
         scope = f"across {len(rows)} groups"
 

@@ -8,6 +8,7 @@ import {
   mapAskSeed,
   mapReportSeed,
   overallShare,
+  partFact,
   pointsInLasso,
   selectionTop,
   sizeChange,
@@ -18,6 +19,49 @@ import {
 
 const unit = { key: "sessions", one: "session", many: "sessions" };
 const dot = (id, extra = {}) => ({ id, sessions: 10, ...extra });
+
+describe("a failing part's fact line", () => {
+  const said = {
+    key: "short",
+    v: "s1",
+    v_label: "Said it was done but the tool failed",
+    share: 1,
+    overall: 0.04,
+  };
+  const uk = { key: "country", v: "UK", v_label: "UK", share: 0.2 };
+  const v24 = {
+    key: "prompt_version",
+    v: "v2.4",
+    v_label: "Prompt v2.4",
+    share: 0.96,
+    overall: 0.85,
+  };
+
+  it("never restates a part named after a paired group, and leads with the value on nearly all of it", () => {
+    const lobe = {
+      name: "Said it was done but the tool failed",
+      top_attrs: [said, uk, v24],
+    };
+    expect(partFact(lobe)).toBe(v24);
+    expect(factText(partFact(lobe), 0.85)).toBe(
+      "Prompt v2.4 · 96% here vs 85% overall",
+    );
+  });
+
+  it("keeps the value a part is named by, and says nothing with no overall", () => {
+    const spanish = {
+      key: "language",
+      v: "Spanish",
+      v_label: "Spanish",
+      share: 1,
+      overall: 0.2,
+    };
+    expect(partFact({ name: "Spanish part", top_attrs: [spanish] })).toBe(
+      spanish,
+    );
+    expect(partFact({ name: "Said done", top_attrs: [said, uk] })).toBeNull();
+  });
+});
 
 describe("the group panel's words", () => {
   it("compares a value here with the whole map, weighted by units", () => {
