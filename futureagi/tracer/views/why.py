@@ -1323,8 +1323,8 @@ def _read_result(explanation: WhyExplanation) -> dict:
     the list alike. Only the whole project's number with no point saved at
     all, and not one counted as zero when nothing arrives (cost, span
     count), reads so, as the run decides it. Nothing is written back."""
-    result = explanation.result or {}
-    asked = explanation.request or {}
+    result: dict = explanation.result or {}
+    asked: dict = explanation.request or {}
     metric = asked.get("metric") or {}
     kept = result.get("series")
     if (
