@@ -38,7 +38,7 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 from enum import StrEnum
 from pathlib import Path
-from typing import Any, NamedTuple, NoReturn
+from typing import Any, NamedTuple, NoReturn, IO, cast
 from urllib.parse import quote, unquote, urlparse
 from xml.etree.ElementTree import ParseError
 
@@ -4538,7 +4538,7 @@ class _BoundedWriteStream:
         size = len(data)
         if self.written + size > self._max_bytes:
             raise _ArchiveSizeLimitExceeded
-        written = self._target.write(data)
+        written = int(self._target.write(data))
         self.written += written
         return written
 
@@ -4557,7 +4557,7 @@ def _build_bounded_checkout_archive(
     with tempfile.SpooledTemporaryFile(max_size=spool_limit, dir=temp_dir) as spool:
         bounded = _BoundedWriteStream(spool, max_bytes=max_bytes)
         try:
-            with tarfile.open(fileobj=bounded, mode="w:gz") as tar:
+            with tarfile.open(fileobj=cast(IO[bytes], bounded), mode="w:gz") as tar:
                 tar.add(checkout, arcname="source", recursive=True)
                 counts = TreeSize.from_members(tar.getmembers(), stop_at_limit=False)
         except _ArchiveSizeLimitExceeded as exc:
@@ -17265,7 +17265,9 @@ def store_source_archive(
     # Use fast gzip compression (level 1) instead of stdlib's default level 9 so
     # synchronous source folder uploads do not stall on CPU compression.
     try:
-        with tarfile.open(fileobj=bounded_archive, mode="w:gz", compresslevel=1) as tar:
+        with tarfile.open(
+            fileobj=cast(IO[bytes], bounded_archive), mode="w:gz", compresslevel=1
+        ) as tar:
             for relative in sorted([*members, *links], key=path_order):
                 if relative in links:
                     target = links[relative]
