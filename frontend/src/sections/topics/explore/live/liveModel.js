@@ -574,9 +574,10 @@ export function liveRows(overview, changes, split, basic = false, days = 14) {
     const cells = new Map(
       (splitRows.get(topic.id)?.cells ?? []).map((c) => [c.v, c]),
     );
-    // A story that counts (falls short's "2× as often"): its number is units
-    // a day against a count goal, not the measure.
-    const countStory = hero && counts && card.kind === "regression";
+    // A story that counts (falls short's "2× as often", or a peak the
+    // server made the hero, framed in units a day): its number is units a
+    // day against a count goal, not the measure.
+    const countStory = hero && counts;
     return {
       ...topic,
       // Read from the server's live tables, not from a saved report.

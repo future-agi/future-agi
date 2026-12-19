@@ -183,6 +183,29 @@ describe("live Topics", () => {
     ]);
   });
 
+  // Voice's falls-short hero is a peak framed in calls a day (14.3 a day
+  // against 23.1, goal 10); it was drawn as the topic's ended-badly rate.
+  it("reads a hero of any kind that counts as its count story", () => {
+    const peak = {
+      id: "c2",
+      kind: "peaks",
+      title: "Shipping peaks on reschedule",
+      topic_id: "b",
+      goal: 10,
+      value: { unit: "count", now: 14.3, before: 23.1 },
+      series: [{ date: "2026-06-01", value: 15, sessions: 15 }],
+    };
+    const [, shipping] = liveRows(overview, { hero_id: "c2", cards: [peak] });
+    expect(shipping).toMatchObject({
+      headline: "Shipping peaks on reschedule",
+      countValue: { unit: "count", now: 14.3, before: 23.1 },
+      countGoal: 10,
+    });
+    // As a side card it keeps its own figure.
+    const [, side] = liveRows(overview, { hero_id: null, cards: [peak] });
+    expect(side.countValue).toBeNull();
+  });
+
   it("gives the hero of any kind its title, series and goal on the measure", () => {
     const hero = {
       id: "c2",
