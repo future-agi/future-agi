@@ -1060,6 +1060,20 @@ describe("live topic facts", () => {
     );
   });
 
+  it("says an empty time range in the project's own unit", () => {
+    h.detail.mockReturnValue({
+      data: detail({
+        topic: { sessions: 0 },
+        unit: "traces",
+        unit_label: { one: "run", many: "runs" },
+      }),
+    });
+    mount();
+    expect(
+      screen.getByText("No sorted runs in this time range."),
+    ).toBeInTheDocument();
+  });
+
   it("keeps the ⋯ menu on a topic with no sessions in the time range", () => {
     h.detail.mockReturnValue({ data: detail({ topic: { sessions: 0 } }) });
     mount();

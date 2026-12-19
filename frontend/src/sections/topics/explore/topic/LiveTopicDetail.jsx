@@ -1568,7 +1568,9 @@ function ScopedTopic({
           onRemove={canRun ? removeTopic : undefined}
         />
       ) : !topic.sessions ? (
-        <Alert severity="info">No sorted sessions in this time range.</Alert>
+        <Alert severity="info">
+          {`No sorted ${units} in this time range.`}
+        </Alert>
       ) : (
         <>
           {strip.length > 0 && (
