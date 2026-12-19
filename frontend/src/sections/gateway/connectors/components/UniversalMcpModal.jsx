@@ -61,7 +61,6 @@ export default function UniversalMcpModal({
   const [authMode, setAuthMode] = useState(() =>
     clientOAuthEnabled === true ? "oauth" : "token",
   );
-  const [visibility, setVisibility] = useState("all");
   const [clientTab, setClientTab] = useState("claude-code");
   const [selectedKeyId, setSelectedKeyId] = useState("");
   const [selectedVirtualSlug, setSelectedVirtualSlug] = useState("");
@@ -109,10 +108,9 @@ export default function UniversalMcpModal({
     return `Connected inventory: ${personalCount} Personal + ${workspaceCount} Workspace apps · ${toolsText}`;
   }, [personalCount, workspaceCount, inventoryTools, hasUnknownInventoryTools]);
 
-  const legacyExposedTools =
-    visibility === "workspace"
-      ? workspaceTools
-      : personalTools + workspaceTools;
+  // Without gateway config the dialog can only report the connected
+  // inventory. Access is set by the gateway key, so there is no scope choice.
+  const legacyExposedTools = personalTools + workspaceTools;
 
   const exposedTools = hasExposureProps
     ? hasGatewayConfig
@@ -123,9 +121,6 @@ export default function UniversalMcpModal({
   const exposureSummary = useMemo(() => {
     if (!hasExposureProps) {
       const toolsText = `${legacyExposedTools.toLocaleString()} ${legacyExposedTools === 1 ? "tool" : "tools"}`;
-      if (visibility === "workspace") {
-        return `Exposes ${workspaceCount} Workspace ${workspaceCount === 1 ? "app" : "apps"} · ${toolsText}`;
-      }
       return `Exposes ${personalCount} Personal + ${workspaceCount} Workspace apps · ${toolsText}`;
     }
     if (!hasGatewayConfig) {
@@ -163,7 +158,6 @@ export default function UniversalMcpModal({
     resolvedEndpoint,
     exposedTools,
     legacyExposedTools,
-    visibility,
     personalCount,
     workspaceCount,
   ]);
@@ -180,9 +174,8 @@ export default function UniversalMcpModal({
         clientId: clientTab,
         mcpUrl,
         authMode: effectiveAuthMode,
-        visibility: hasExposureProps ? undefined : visibility,
       }),
-    [clientTab, mcpUrl, effectiveAuthMode, hasExposureProps, visibility],
+    [clientTab, mcpUrl, effectiveAuthMode],
   );
 
   const copyText = async (key, text) => {
@@ -670,43 +663,7 @@ export default function UniversalMcpModal({
           </RadioGroup>
         </Box>
 
-        {/* 3. Connection Visibility Scope Toggle */}
-        {!hasExposureProps && (
-          <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
-            <Typography typography="s2" fontWeight={600} color="text.primary">
-              Connection visibility scope
-            </Typography>
-            <RadioGroup
-              row
-              aria-label="Universal MCP connection visibility"
-              value={visibility}
-              onChange={(event) => setVisibility(event.target.value)}
-              sx={{ columnGap: 2, rowGap: 0.5 }}
-            >
-              {[
-                {
-                  id: "all",
-                  label: `My Personal + Workspace apps (${personalCount + workspaceCount})`,
-                },
-                {
-                  id: "workspace",
-                  label: `Workspace apps only (${workspaceCount})`,
-                },
-              ].map((opt) => (
-                <FormControlLabel
-                  key={opt.id}
-                  value={opt.id}
-                  data-testid={`universal-mcp-scope-${opt.id}`}
-                  control={<Radio size="small" />}
-                  label={opt.label}
-                  sx={{ m: 0, fontVariantNumeric: "tabular-nums" }}
-                />
-              ))}
-            </RadioGroup>
-          </Box>
-        )}
-
-        {/* 4. 1-Click Copy Client Config Tabs */}
+        {/* 3. 1-Click Copy Client Config Tabs */}
         <Box
           sx={{
             borderRadius: 1.5,
