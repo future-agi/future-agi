@@ -826,7 +826,7 @@ def _hosted_counts(evaluation: RlEvaluation) -> Counts:
     live = run.state not in TERMINAL_JOB_STATES
     played: set[str] = set()
     for execution in run.scenario_executions.select_related(
-        "source_scenario", "receipt"
+        "source_scenario", "receipt", "call_execution"
     ):
         task_key = execution.source_scenario.scenario_key
         played.add(task_key)

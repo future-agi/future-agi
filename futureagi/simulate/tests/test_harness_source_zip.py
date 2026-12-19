@@ -138,3 +138,16 @@ def test_zip_keeps_nested_build_and_dist_folders_while_dropping_root_ones():
             "agent/build/prompts.py",
             "packages/web/dist/index.js",
         ]
+
+
+def test_zip_excludes_root_build_and_dist_before_limits_and_single_root_strip():
+    oversized_root_dist = source_zip(
+        [
+            ("my-agent/main.py", b"print(1)"),
+            ("my-agent/dist/big.bundle.js", b"x" * 5000),
+            ("build/extra.bin", b"y" * 5000),
+        ],
+        filename="my-agent.zip",
+    )
+    with unpack_source_zip(oversized_root_dist, 1024, 2) as (_, paths, _):
+        assert paths == ["main.py"]

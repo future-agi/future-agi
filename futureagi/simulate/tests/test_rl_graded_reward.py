@@ -41,8 +41,20 @@ def test_receipt_reward_marks_proof_withheld_pass_as_inconclusive():
     assert code == "inconclusive"
 
 
-def test_receipt_reward_scores_agent_domain_errored_trial_as_zero():
-    receipt = SimpleNamespace(
+def test_receipt_reward_scores_agent_domain_errored_trial_as_zero_only_when_policy_called():
+    called_receipt = SimpleNamespace(
+        status="errored",
+        body={
+            "status": "errored",
+            "call": {"policy_calls": 1},
+            "failure": {"domain": "agent", "code": "agent_stalled"},
+        },
+    )
+    value, code = rl_runs.receipt_reward(called_receipt)
+    assert value == 0.0
+    assert code is None
+
+    uncalled_receipt = SimpleNamespace(
         status="errored",
         body={
             "status": "errored",
@@ -50,9 +62,28 @@ def test_receipt_reward_scores_agent_domain_errored_trial_as_zero():
             "failure": {"domain": "agent", "code": "agent_stalled"},
         },
     )
-    value, code = rl_runs.receipt_reward(receipt)
-    assert value == 0.0
-    assert code is None
+    value2, code2 = rl_runs.receipt_reward(uncalled_receipt)
+    assert value2 is None
+    assert code2 == rl_runs.POLICY_NOT_CALLED
+
+
+def test_attempt_status_separates_no_score_and_inconclusive_from_grading_error():
+    run = SimpleNamespace(cancel_requested_at=None, state="completed", cancel_reason="")
+    no_score_exec = SimpleNamespace(
+        receipt=SimpleNamespace(
+            status="passed",
+            body={
+                "status": "passed",
+                "call": {"policy_calls": 1},
+                "sub_goals": [
+                    {"name": "g1", "held": True, "verdict": "not_applicable"}
+                ],
+                "evaluations": [],
+            },
+        ),
+        call_execution=None,
+    )
+    assert rl_runs._attempt_status(run, no_score_exec) == ("no_score", None, "no_score")
 
 
 def test_receipt_reward_keeps_platform_domain_errored_trial_as_null():

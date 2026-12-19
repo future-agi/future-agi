@@ -701,6 +701,8 @@ def receipt_reward(
     if outcome in ("no_score", "inconclusive"):
         return None, outcome
     if outcome == "errored" and failure.get("domain") == "agent":
+        if not policy_calls:
+            return None, POLICY_NOT_CALLED
         return 0.0, None
     return reward(outcome, policy_calls, reward_definition)
 
@@ -1335,11 +1337,12 @@ def _attempt_status(
 
     receipt = getattr(execution, "receipt", None)
     value = None
+    code = None
     if receipt is not None:
         call_metadata = getattr(
             getattr(execution, "call_execution", None), "call_metadata", None
         )
-        value, _ = receipt_reward(receipt, call_metadata=call_metadata)
+        value, code = receipt_reward(receipt, call_metadata=call_metadata)
     if value is not None:
         return "complete", value, None
     # A cancelled run's unfinished episodes also get a receipt with no reward: the cancel,
@@ -1350,7 +1353,9 @@ def _attempt_status(
     ):
         return "cancelled", None, (run.cancel_reason or run.state)
     if receipt is not None:
-        return "grading_error", None, None
+        if code in ("no_score", "inconclusive"):
+            return code, None, code
+        return "grading_error", None, code
     if run.state in TERMINAL_JOB_STATES:
         return "cancelled", None, (run.cancel_reason or run.state)
     return "running", None, None
@@ -1381,7 +1386,7 @@ def attempt_rows(
             Prefetch(
                 "scenario_executions",
                 queryset=HostedHarnessExecution.no_workspace_objects.select_related(
-                    "source_scenario", "receipt"
+                    "source_scenario", "receipt", "call_execution"
                 ).order_by("source_scenario__scenario_key", "trial_index"),
             )
         )
