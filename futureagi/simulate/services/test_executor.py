@@ -1545,12 +1545,41 @@ class TestExecutor:
             )
             return []
 
+    def prefetch_row_data(
+        self, row_ids: list[Any] | tuple[Any, ...] | set[Any]
+    ) -> dict[str, tuple[dict[str, Any], str | None]]:
+        """Bulk-load dataset row metadata and cell values in two queries."""
+        unique_ids = list(dict.fromkeys(row_id for row_id in row_ids if row_id))
+        if not unique_ids:
+            return {}
+        dataset_by_row: dict[str, str | None] = {}
+        for found_row_id, dataset_id in Row.objects.filter(
+            id__in=unique_ids
+        ).values_list("id", "dataset_id"):
+            dataset_by_row[str(found_row_id)] = (
+                str(dataset_id) if dataset_id is not None else None
+            )
+        if not dataset_by_row:
+            return {}
+        cells_by_row: dict[str, dict[str, Any]] = {rid: {} for rid in dataset_by_row}
+        for cell_row_id, column_name, cell_value in (
+            Cell.objects.filter(row_id__in=unique_ids)
+            .select_related("column")
+            .values_list("row_id", "column__name", "value")
+        ):
+            rid = str(cell_row_id)
+            if rid in cells_by_row:
+                cells_by_row[rid][column_name] = cell_value
+        return {rid: (cells_by_row[rid], dataset_by_row[rid]) for rid in dataset_by_row}
+
     def _get_row_data_and_generate_prompt(
         self,
         row_id: str,
         base_prompt: str,
         agent_version: AgentVersion | None,
         call_type: str | None = None,
+        *,
+        prefetched_rows: dict[str, tuple[dict[str, Any], str | None]] | None = None,
     ) -> dict[str, Any]:
         """
         Get row data from dataset and generate dynamic prompt
@@ -1563,17 +1592,16 @@ class TestExecutor:
             Dict containing row data and dynamic prompt
         """
         try:
-            # Get the row
-            row = Row.objects.get(id=row_id)
-
-            # Get all cells for this row
-            cells = Cell.objects.filter(row=row)
-            row_data = {}
-
-            # Build row data dictionary
-            for cell in cells:
-                column_name = cell.column.name
-                row_data[column_name] = cell.value
+            row_key = str(row_id)
+            if prefetched_rows is not None and row_key in prefetched_rows:
+                row_data, dataset_id_str = prefetched_rows[row_key]
+            else:
+                row = Row.objects.only("id", "dataset_id").get(id=row_id)
+                dataset_id_str = (
+                    str(row.dataset_id) if row.dataset_id is not None else None
+                )
+                cells = Cell.objects.filter(row=row).select_related("column")
+                row_data = {cell.column.name: cell.value for cell in cells}
 
             # Generate dynamic prompt by substituting variables
             dynamic_prompt = self._generate_dynamic_prompt(
@@ -1584,7 +1612,7 @@ class TestExecutor:
                 "row_data": row_data,
                 "dynamic_prompt": dynamic_prompt,
                 "row_id": row_id,
-                "dataset_id": str(row.dataset.id),
+                "dataset_id": dataset_id_str,
             }
 
         except Exception as e:
