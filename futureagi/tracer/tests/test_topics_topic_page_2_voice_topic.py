@@ -166,6 +166,69 @@ def test_the_call_list_filters_to_the_topics_calls_and_says_so(observe_project):
     assert meta["matched"] == 2
 
 
+def _topic_entry(ids):
+    """The id-list filter ``topic_filter_entries`` gives a calls topic."""
+    return {
+        "column_id": "trace_id",
+        "filter_config": {
+            "filter_type": "text",
+            "filter_op": "in",
+            "filter_value": list(ids),
+        },
+    }
+
+
+def _voice_builder(ids):
+    from tracer.services.clickhouse.v2.query_builders.voice_call_list import (
+        VoiceCallListQueryBuilderV2,
+    )
+
+    end = timezone.now()
+    return VoiceCallListQueryBuilderV2(
+        project_id=PROJECT,
+        filters=[
+            {
+                "column_id": "created_at",
+                "filter_config": {
+                    "filter_type": "datetime",
+                    "filter_op": "between",
+                    "filter_value": [
+                        (end - timedelta(days=7)).isoformat(),
+                        end.isoformat(),
+                    ],
+                },
+            },
+            _topic_entry(ids),
+        ],
+        page_size=25,
+    )
+
+
+def test_the_call_list_query_reads_the_topics_calls():
+    """The voice call list's own query (its classifier over a candidate
+    batch, through the trace selector it delegates to) takes the topic's
+    id-list filter and binds its ids."""
+    builder = _voice_builder(["topic-call-a", "topic-call-b"])
+    sql, params = builder.build_filter_match_query(["trace-a"])
+
+    bound = repr(sorted(params.items(), key=lambda item: item[0]))
+    assert "topic-call-a" in sql + bound
+    assert "topic-call-b" in sql + bound
+
+
+def test_the_call_list_query_sends_a_10k_topic_as_external_data():
+    """A topic of 10,000 calls keeps its ids out of the statement's text, as
+    on the trace list, so the statement stays under max_query_size."""
+    from tracer.services.clickhouse.external_id_sets import externalize_id_sets
+
+    ids = [f"call-{index:05d}" for index in range(observe_filter.MAX_IDS)]
+    sql, params = _voice_builder(ids).build_filter_match_query(["trace-a"])
+
+    sent, _bound, tables = externalize_id_sets(sql, params)
+    assert tables, sql[:400]
+    assert ids[0] not in sent and ids[-1] not in sent
+
+
 @pytest.mark.django_db
 def test_without_a_topic_the_call_list_reads_as_before(observe_project):
     _calls(observe_project, 2)
