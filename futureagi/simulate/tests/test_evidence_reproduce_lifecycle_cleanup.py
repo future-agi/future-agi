@@ -589,7 +589,7 @@ def test_cancel_unreject_relaunches_with_fresh_idempotency_key_in_db(
         reproduction={"status": "reproduced", "trials": 1, "run_id": "run-settled"}
     )
     deadline = timezone.now() + timedelta(hours=1)
-    canceled_job = HostedHarnessJob.objects.create(
+    canceled_job = HostedHarnessJob.no_workspace_objects.create(
         organization=environment.organization,
         workspace=environment.workspace,
         environment=environment,
@@ -605,7 +605,7 @@ def test_cancel_unreject_relaunches_with_fresh_idempotency_key_in_db(
         deadline_at=deadline,
         state=HostedHarnessJob.State.CANCELED,
     )
-    EvidenceReproduceRun.objects.create(
+    EvidenceReproduceRun.no_workspace_objects.create(
         evidence_import=imp,
         run=canceled_job,
         chunk_index=0,
@@ -626,7 +626,7 @@ def test_cancel_unreject_relaunches_with_fresh_idempotency_key_in_db(
     drafted.refresh_from_db()
     assert drafted.status == EvidenceImportCase.Status.DRAFTED
 
-    fresh_run = HostedHarnessJob.objects.create(
+    fresh_run = HostedHarnessJob.no_workspace_objects.create(
         organization=environment.organization,
         workspace=environment.workspace,
         environment=environment,

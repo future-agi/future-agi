@@ -387,6 +387,7 @@ def _launch_reproduce_chunks(
     *,
     active_chunk_indices: set[int] | None = None,
     relaunch_from_run_id: dict[int, str] | None = None,
+    canceled_relaunch_links: dict[int, EvidenceReproduceRun] | None = None,
     skip_dispatch_chunk_indices: set[int] | None = None,
 ) -> bool:
     """Build private versions and idempotently launch/dispatch chunked check
@@ -452,6 +453,7 @@ def _launch_reproduce_chunks(
     now = timezone.now()
     skipped_dispatch = skip_dispatch_chunk_indices or set()
     relaunch_prev = relaunch_from_run_id or {}
+    canceled_links = canceled_relaunch_links or {}
     for idx, existing_link in existing_by_chunk.items():
         if idx in skipped_dispatch:
             continue
@@ -483,6 +485,9 @@ def _launch_reproduce_chunks(
             else f"evidence-repro:{evidence_import.id}:c{idx}"
         )
         try:
+            canceled_link = canceled_links.get(idx)
+            if canceled_link is not None:
+                canceled_link.delete()
             run, created = create_selected_harness_run(
                 environment,
                 scenario_keys=[c.scenario_key for c in target_cases],
@@ -763,6 +768,7 @@ def advance_reproduce(evidence_import_id: str) -> bool:
     active_chunk_indices: set[int] = set()
     cancelled_chunk_indices: set[int] = set()
     relaunch_from_run_id: dict[int, str] = {}
+    canceled_relaunch_links: dict[int, EvidenceReproduceRun] = {}
 
     for repro_run in existing_runs:
         run = repro_run.run
@@ -786,8 +792,10 @@ def advance_reproduce(evidence_import_id: str) -> bool:
         if run.state == HostedHarnessJob.State.CANCELED:
             # Restored DRAFTED cases (e.g. after unreject_cases) should relaunch with a
             # fresh idempotency key instead of settling as failed or replaying the canceled run.
+            # Defer deleting the link until the chunk acquires a launch slot so deferred ticks
+            # still preserve relaunch_from_run_id.
             relaunch_from_run_id[repro_run.chunk_index] = str(run.id)
-            repro_run.delete()
+            canceled_relaunch_links[repro_run.chunk_index] = repro_run
             existing_by_chunk.pop(repro_run.chunk_index, None)
             cancelled_chunk_indices.add(repro_run.chunk_index)
             continue
@@ -834,6 +842,7 @@ def advance_reproduce(evidence_import_id: str) -> bool:
             existing_by_chunk,
             active_chunk_indices=active_chunk_indices,
             relaunch_from_run_id=relaunch_from_run_id,
+            canceled_relaunch_links=canceled_relaunch_links,
             skip_dispatch_chunk_indices=cancelled_chunk_indices,
         )
         if any_active:
