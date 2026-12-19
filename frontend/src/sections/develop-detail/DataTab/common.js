@@ -390,7 +390,10 @@ export const getColumnConfig = ({
   const onCellValueChanged = cellWriter({ versioned, queryClient, dataset });
   // L1: on the real backend the versioned grid still shows row numbers and
   // stats, but an edit is written at once (no change-set, no versions).
-  const classicWrites = usesClassicDatasetWrites(gridWritesClassic(), endpoints);
+  const classicWrites = usesClassicDatasetWrites(
+    gridWritesClassic(),
+    endpoints,
+  );
   const staged = versioned && !classicWrites;
 
   const editCell = useEditCellStore.getState().editCell;
@@ -420,7 +423,7 @@ export const getColumnConfig = ({
   const isEditable =
     !isViewerRole &&
     !NonEditableColumns.includes(colOriginType) &&
-    !["audio", "persona"].includes(colDataType);
+    !["persona"].includes(colDataType);
   // Media cells edit in their own dialogs (double-click, Upload / Replace /
   // Link / Delete), never in AG's text editor (the interface contract C1).
   const inlineEditable = isEditable && !MEDIA_TYPES.includes(colDataType);
@@ -805,7 +808,10 @@ const getMainMenuItems =
  * CONTRACT row 61 keeps scenario-only).
  */
 export const cellWriter = ({ versioned, queryClient, dataset }) => {
-  const classicWrites = usesClassicDatasetWrites(gridWritesClassic(), endpoints);
+  const classicWrites = usesClassicDatasetWrites(
+    gridWritesClassic(),
+    endpoints,
+  );
   return versioned && !classicWrites
     ? versionedCellEdit({
         datasetId: dataset,
