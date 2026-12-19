@@ -429,6 +429,34 @@ def keywords(
     return found
 
 
+def top_term(in_pts: list[dict], out_pts: list[dict], exclude, *, terms=None):
+    """The word or phrase most common in ``in_pts``' summaries against
+    ``out_pts``', with no floor on its lift: what a neighbour's row says
+    when no term clears ``keywords``' bar, so every row has one. Held by at
+    least MIN_DF of ``in_pts``, no word of ``exclude``; ranked by how much
+    more of ``in_pts`` holds it, then by how many. None when no term is held
+    that often."""
+    terms = terms or _summary_terms
+    banned = {word for name in (exclude or ()) for word in tokens(name) if word}
+    df_in: Counter = Counter()
+    for point in in_pts:
+        df_in.update(terms(point))
+    df_out: Counter = Counter()
+    for point in out_pts:
+        df_out.update(terms(point))
+    n_in = max(1, len(in_pts))
+    n_out = max(1, len(out_pts))
+    ranked = sorted(
+        (
+            (df / n_in - df_out.get(term, 0) / n_out, df, term)
+            for term, df in df_in.items()
+            if df >= MIN_DF and not any(part in banned for part in term.split(" "))
+        ),
+        key=lambda item: (-item[0], -item[1], item[2]),
+    )
+    return ranked[0][2] if ranked else None
+
+
 # ─── The model ───────────────────────────────────────────────────────────────
 def _load_model(project, lens: str) -> dict:
     """The lens's map for the 14 days ending at the next whole hour, as the
@@ -1067,16 +1095,23 @@ def _neighbours(
                     "there": pct(holding / other_total if other_total else 0.0),
                 }
             )
-        words = ctx.keywords(
-            other_pts, in_pts, [other.get("name") or ""], NEIGHBOUR_KEYWORDS_K
-        )
+        exclude = [other.get("name") or ""]
+        words = [
+            w["term"]
+            for w in ctx.keywords(other_pts, in_pts, exclude, NEIGHBOUR_KEYWORDS_K)
+        ]
+        if not words:
+            # No term clears the bar: the one most common there against
+            # here, so every row names one.
+            fallback = top_term(other_pts, in_pts, exclude, terms=ctx.terms)
+            words = [fallback] if fallback else []
         found.append(
             {
                 "cluster_id": str(other["id"]),
                 "name": str(other.get("name") or ""),
                 "sessions": int(_num(other.get("size"))),
                 "diff": diff,
-                "keywords": [w["term"] for w in words],
+                "keywords": words,
             }
         )
     return found

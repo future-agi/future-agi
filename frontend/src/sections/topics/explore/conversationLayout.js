@@ -474,6 +474,11 @@ function layoutCloud(groups, width, height) {
         ((p.y - center[1]) * factor - y) ** 2,
       0,
     );
+    // A suggestion's island is as big as its share, on the scale of the
+    // groups around it (the server's radius), so a bigger island always
+    // reads bigger; its few dots' spread would say little.
+    const world = g.topic?.worldRadius;
+    const island = g.topic?.kind === "emerging" && world > 0;
     return {
       ...g,
       x,
@@ -481,7 +486,10 @@ function layoutCloud(groups, width, height) {
       z,
       center,
       factor,
-      radius: Math.max(8, Math.sqrt(r2 / g.points.length) * 1.25),
+      radius: Math.max(
+        8,
+        island ? world * factor : Math.sqrt(r2 / g.points.length) * 1.25,
+      ),
     };
   });
 }

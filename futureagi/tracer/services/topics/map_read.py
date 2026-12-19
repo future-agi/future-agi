@@ -78,6 +78,9 @@ FACT_OUTCOMES = {
 }
 BAD = frozenset({"unresolved", "escalated"})
 CAT_SEQ = (2, 6, 3, 5, 7, 4)
+# Palette slots close enough in hue to read as one colour side by side
+# (amber 4 and orange 6): near groups never take both.
+LOOK_ALIKE = {4: frozenset({6}), 6: frozenset({4})}
 # Groups whose centres are closer than this many times their two radii
 # together count as side by side and never share a colour.
 NEAR_RADII = 2.0
@@ -956,10 +959,11 @@ def _near_pairs(clusters: list[dict]) -> list[tuple[str, str]]:
 def color_indexes(clusters: list[dict]) -> None:
     """Greedy by size: each cluster takes a categorical colour that none of
     its near clusters (its neighbours, the clusters that list it as a
-    neighbour, and those whose halos sit close) already has, the one used
-    least so far, so every colour gets used and two groups side by side never
-    share one. Suggestions get 1, Other gets 8, a merged cluster its
-    target's colour."""
+    neighbour, and those whose halos sit close) already has, nor one that
+    looks like it (``LOOK_ALIKE``), the one used least so far, so every
+    colour gets used and two groups side by side never read as one.
+    Suggestions get 1, Other gets 8, a merged cluster its target's
+    colour."""
     by_id = {c["id"]: c for c in clusters}
     near: dict[str, set] = defaultdict(set)
     for cluster in clusters:
@@ -987,11 +991,16 @@ def color_indexes(clusters: list[dict]) -> None:
             for other in near[cluster["id"]]
             if other in by_id and by_id[other]["color_index"] is not None
         )
-        free = [index for index in CAT_SEQ if index not in used]
-        pool = free or list(CAT_SEQ)
+        # A colour that looks like one used near counts as used too.
+        alike = Counter(used)
+        for index, n in used.items():
+            for twin in LOOK_ALIKE.get(index, ()):
+                alike[twin] += n
+        free = [index for index in CAT_SEQ if index not in alike]
+        pool = free or [index for index in CAT_SEQ if index not in used]
         cluster["color_index"] = min(
-            pool,
-            key=lambda index: (used[index], taken[index], CAT_SEQ.index(index)),
+            pool or list(CAT_SEQ),
+            key=lambda index: (alike[index], taken[index], CAT_SEQ.index(index)),
         )
         taken[cluster["color_index"]] += 1
     for cluster in clusters:

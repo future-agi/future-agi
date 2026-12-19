@@ -888,6 +888,23 @@ def test_groups_side_by_side_never_share_a_colour():
     assert by_id["c"] not in (by_id["a"], by_id["b"])
 
 
+def test_groups_side_by_side_never_take_colours_that_look_alike():
+    """Amber and orange read as one colour side by side: near groups never
+    take both, while every group keeps a colour of its own."""
+    look_alike = {4, 6}
+    for n in range(2, 7):
+        ids = [f"g{i}" for i in range(n)]
+        clusters = [
+            _c(cid, 100 - i, neighbors=[o for o in ids if o != cid])
+            for i, cid in enumerate(ids)
+        ]
+        color_indexes(clusters)
+        colours = [c["color_index"] for c in clusters]
+        assert len(set(colours)) == n
+        if n <= len(map_read.CAT_SEQ) - 1:
+            assert not look_alike <= set(colours), (n, colours)
+
+
 def test_story_attributes_come_from_the_failing_parts():
     def lobe(lid, failing, rows):
         return {
