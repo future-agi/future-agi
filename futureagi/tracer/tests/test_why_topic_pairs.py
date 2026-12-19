@@ -121,7 +121,9 @@ def pairs_story(observe_project, organization, user, workspace):
     # one on a model no earlier version ran that day.
     _fact(project, other, DAY, "unresolved", {"prompt_version": "v2.4", "model": "m3"})
     _fact(project, refunds, DAY, "unresolved", {"model": "m4"})
-    _fact(project, refunds, DAY, "unresolved", {"prompt_version": "v2.4", "model": "x"})
+    unpaired = _fact(
+        project, refunds, DAY, "unresolved", {"prompt_version": "v2.4", "model": "x"}
+    )
     metric = topic_series.resolve(
         project,
         {
@@ -141,6 +143,7 @@ def pairs_story(observe_project, organization, user, workspace):
         "event": event,
         "peers": [str(old.id)],
         "units": units,
+        "unpaired": unpaired,
     }
 
 
@@ -277,14 +280,16 @@ def test_a_read_cut_at_its_cap_keeps_the_lowest_ranks_of_every_cell(
     every = topic_pairs._ranked(
         project, pairs_story["metric"], DAY, NEXT, kind, got, other
     )
-    assert len(every) == 2 * MODELS + 4
-    # Cut to the twenty cells' two first ranks: no rank 2 or 3 is kept in
-    # place of one.
-    monkeypatch.setattr(topic_pairs, "MAX_ROWS", 2 * MODELS)
+    # Each model's two first ranks, the unpaired session on model x, and the
+    # four more.
+    first = 2 * MODELS + 1
+    assert len(every) == first + 4
+    # Cut to the first ranks: no rank 2 or 3 is kept in place of one.
+    monkeypatch.setattr(topic_pairs, "MAX_ROWS", first)
     cut = topic_pairs._ranked(
         project, pairs_story["metric"], DAY, NEXT, kind, got, other
     )
-    assert len(cut) == 2 * MODELS
+    assert len(cut) == first
     assert {row["slot"] for row in cut} == {1}
 
 
@@ -328,8 +333,12 @@ def test_the_failing_sessions_are_what_a_guard_saves(pairs_story):
         pairs_story["peers"],
         limit=100,
     )
-    assert {item["unit_id"] for item in failing} == {units[(k, "b")] for k in WORSE}
-    assert {item["broke_turn"] for item in failing} == {2}
+    # Every session on the new version that failed, the one on a model no
+    # earlier version ran that day too: a guard saves failing runs, paired
+    # or not.
+    saved = {units[(k, "b")] for k in WORSE} | {pairs_story["unpaired"]}
+    assert {item["unit_id"] for item in failing} == saved
+    assert {item["broke_turn"] for item in failing} == {2, None}
     first = topic_pairs.failing_units(
         pairs_story["project"],
         pairs_story["metric"],
