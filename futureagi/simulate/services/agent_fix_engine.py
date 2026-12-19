@@ -198,8 +198,7 @@ def store_outside_trees(
     organization_id: Any, fix_run_id: Any, *, base: bytes, submitted: ArchiveTree
 ) -> None:
     """Keep an outside attempt's base and submitted tree before its fix exists, so its
-    engine reads the base the submission was checked on. An object no fix points at is
-    harmless."""
+    engine reads the base the submission was checked on."""
     _put(
         fix_object_key(organization_id, fix_run_id, BASE_SOURCE),
         base,
@@ -210,6 +209,12 @@ def store_outside_trees(
         pack_tree(submitted.files, submitted.links),
         "application/gzip",
     )
+
+
+def delete_outside_trees(organization_id: Any, fix_run_id: Any) -> None:
+    """Best-effort cleanup of staged outside-attempt trees after a refused submission."""
+    for name in (BASE_SOURCE, SUBMITTED_SOURCE):
+        _remove(fix_object_key(organization_id, fix_run_id, name))
 
 
 def pack_tree(files: dict[str, bytes], links: dict[str, str] | None = None) -> bytes:
@@ -1404,3 +1409,26 @@ def _put(key: str, body: bytes, content_type: str) -> None:
         length=len(body),
         content_type=content_type,
     )
+
+
+def _remove(key: str) -> None:
+    try:
+        client: Any = get_storage_client()
+        remove_fn = getattr(client, "remove_object", None)
+        if remove_fn is None:
+            return
+        remove_fn(bucket_name=UPLOAD_BUCKET_NAME, object_name=key)
+    except S3Error as exc:
+        if exc.code == "NoSuchKey":
+            return
+        logger.warning(
+            "agent_fix_outside_tree_cleanup_failed",
+            object_key=key,
+            error_type=type(exc).__name__,
+        )
+    except Exception as exc:  # noqa: BLE001 - cleanup must not mask refusal
+        logger.warning(
+            "agent_fix_outside_tree_cleanup_failed",
+            object_key=key,
+            error_type=type(exc).__name__,
+        )

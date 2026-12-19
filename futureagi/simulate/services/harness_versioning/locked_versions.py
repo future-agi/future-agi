@@ -137,6 +137,15 @@ def default_run_pins(job: HostedHarnessJob) -> ResolvedPins | None:
         ) from refused
 
 
+def _alignment_unscorable(job: HostedHarnessJob) -> frozenset[str]:
+    composition = composition_of(job) or {}
+    return frozenset(
+        registration_key(str(one["scenario_key"]))
+        for one in (composition.get("alignment") or {}).get("unscorable") or []
+        if one.get("scenario_key")
+    )
+
+
 def production_bound(
     job: HostedHarnessJob, pins: ResolvedPins | None
 ) -> frozenset[str]:
@@ -148,12 +157,7 @@ def production_bound(
     actors are on: off, no tool reaches production, and the read stays off the
     contract and the suite documents. ``pins`` are the default run's, from
     default_run_pins."""
-    composition = composition_of(job) or {}
-    unscorable = frozenset(
-        registration_key(str(one["scenario_key"]))
-        for one in (composition.get("alignment") or {}).get("unscorable") or []
-        if one.get("scenario_key")
-    )
+    unscorable = _alignment_unscorable(job)
     if not actors_enabled():
         return unscorable
     return unscorable | frozenset(
@@ -817,17 +821,40 @@ def _plan_lock(
             },
         )
     if plan.test < MIN_TEST_TASKS:
-        raise HostedHarnessError(
-            "lock_too_few_test",
-            (
+        if left_out:
+            refusal_message = (
                 f"A trainer's sandbox can serve only {len(tasks)} of these scenarios"
                 f" ({left_out} can't be served), which leaves {plan.test} for the test"
                 f" split, and it needs at least {MIN_TEST_TASKS}. Add scenarios, or fix"
                 " the ones that can't be served, to lock."
-                if left_out
-                else "Add scenarios to lock: a test split needs at least"
-                f" {MIN_TEST_TASKS}."
-            ),
+            )
+        else:
+            unscorable_keys = _alignment_unscorable(job)
+            all_unscorable_by_binding = (
+                not tasks
+                and bool(unscorable_keys)
+                and bool(
+                    scorable_tasks(
+                        pair.suite.id,
+                        environment_version_id=pair.environment.id,
+                        blocked=blocked - unscorable_keys,
+                    )
+                )
+            )
+            if all_unscorable_by_binding:
+                refusal_message = (
+                    "None of this environment's scenarios can be scored with the"
+                    " current agent binding, so it can't be locked. Update the agent"
+                    " binding so scenarios can be scored, then try again."
+                )
+            else:
+                refusal_message = (
+                    f"Add scenarios to lock: a test split needs at least"
+                    f" {MIN_TEST_TASKS}."
+                )
+        raise HostedHarnessError(
+            "lock_too_few_test",
+            refusal_message,
             status_code=422,
             details={
                 "train": plan.train,

@@ -1134,6 +1134,12 @@ Distributed's `backend` read them too.
     text = "LiveKit project the simulator joins. Must own the SIP trunk below. The API also hands it to phone runs in hosted sandboxes, which is why Standalone's `app` reads it."
 
     [[part.section.row]]
+    keys = ["LIVEKIT_NEXT_API_KEY", "LIVEKIT_NEXT_API_SECRET"]
+    default = "empty"
+    setups = ["S", "D", "H"]
+    text = "Optional secondary LiveKit API key and secret accepted alongside `LIVEKIT_API_KEY` and `LIVEKIT_API_SECRET` when verifying inbound LiveKit webhooks during key rotation."
+
+    [[part.section.row]]
     keys = ["INTERNAL_API_SECRET"]
     default = "empty"
     setups = ["S", "D", "H"]
