@@ -130,9 +130,12 @@ class BulkDeleteEvalsView(APIView):
                                 source_id__endswith=suffix,
                             )
 
+                        col_scope = {"dataset__organization": organization}
+                        if getattr(dataset, "workspace_id", None) is not None:
+                            col_scope["dataset__workspace_id"] = dataset.workspace_id
                         per_edt_cols = list(
                             Column.objects.select_related("dataset").filter(
-                                col_q, deleted=False
+                                col_q, deleted=False, **col_scope
                             )
                         )
                         if per_edt_cols:

@@ -3123,12 +3123,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
     def bulk_delete_evaluation_configs(self, request, pk=None):
         """Soft-delete multiple evaluation configurations from a PromptTemplate in one transaction."""
         try:
-            organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
-            template = PromptTemplate.objects.filter(
-                id=pk, organization=organization
-            ).first()
+            template = self.get_queryset().filter(id=pk).first()
             if not template:
                 return self._gm.not_found("Prompt template not found")
 
@@ -3164,8 +3159,8 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             )
         except Exception as e:
             logger.exception("Error bulk deleting evaluation configs: %s", e)
-            return self._gm.bad_request(
-                f"Failed to delete evaluation configurations: {str(e)}"
+            return self._gm.internal_server_error_response(
+                "Failed to delete evaluation configurations"
             )
 
     @action(detail=True, methods=["post"], url_path="run-evals-on-multiple-versions")
