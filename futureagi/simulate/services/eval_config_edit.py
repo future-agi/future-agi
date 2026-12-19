@@ -262,3 +262,25 @@ def update_eval_config(
     # Save the eval config
     eval_config.save()
     return eval_config
+
+
+def is_harness_owned_eval_config(eval_config) -> bool:
+    """Whether ``eval_config`` is a harness-filled result column on a harness run.
+
+    A harness-owned column either carries the deterministic harness UUID5
+    primary key or has at least one ``source="harness"`` verdict recorded under
+    its ID on this run test, regardless of whether a mapping was later added.
+    """
+    from simulate.models import CallExecution
+    from simulate.services.alk_simulate_ingestion import _HARNESS_EVAL_NAMESPACE
+
+    expected_id = uuid.uuid5(
+        _HARNESS_EVAL_NAMESPACE,
+        f"{eval_config.run_test_id}:{eval_config.eval_template_id}:{eval_config.name}",
+    )
+    if eval_config.id == expected_id:
+        return True
+    return CallExecution.no_workspace_objects.filter(
+        test_execution__run_test_id=eval_config.run_test_id,
+        eval_outputs__contains={str(eval_config.id): {"source": "harness"}},
+    ).exists()
