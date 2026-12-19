@@ -354,9 +354,7 @@ describe("the designed property picker", () => {
     propertyCatalogMock.mockReturnValue(exact(39, 35, 3, 1, 0));
     catalogPanel({ designedPicker: true });
     fireEvent.click(screen.getByRole("button", { name: "Property" }));
-    expect(screen.getByLabelText("All property count")).toHaveTextContent(
-      "39",
-    );
+    expect(screen.getByLabelText("All property count")).toHaveTextContent("39");
     expect(screen.getByLabelText("Evals property count")).toHaveTextContent(
       "3",
     );
@@ -377,9 +375,7 @@ describe("the designed property picker", () => {
         propertyCatalogMock.mock.calls.some(([a]) => a?.search === "model"),
       ).toBe(true),
     );
-    expect(screen.getByLabelText("All property count")).toHaveTextContent(
-      "39",
-    );
+    expect(screen.getByLabelText("All property count")).toHaveTextContent("39");
     expect(screen.getByLabelText("System property count")).toHaveTextContent(
       "35",
     );
