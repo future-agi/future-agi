@@ -211,6 +211,8 @@ def test_a_drop_after_an_attributed_release_is_the_hero(observe_project, monkeyp
     assert all(point["measure"] == point["value"] for point in first["series"])
     assert first["filtered_note"] is None
     assert first["tooltip"].startswith("Resolution rate 92% to 61% this week.")
+    # Its fix can be simulated, and the tooltip says so.
+    assert first["tooltip"].endswith(", where a fix can be tested.")
 
 
 def test_a_short_window_still_names_the_release_its_chart_shows(
@@ -557,6 +559,10 @@ def test_feel_cards_are_never_the_hero(observe_project):
     assert result["cards"][0]["kind"] == "regression"
     assert result["hero_id"] is None
     assert result["cards"][0]["action"]["id"] == "open_topic"
+    # It only opens its topic, so it never says a fix can be tested there.
+    tooltip = result["cards"][0]["tooltip"]
+    assert "where a fix can be tested" not in tooltip
+    assert tooltip.endswith("times sessions.")
 
 
 # ── Filtered notes (F123) ───────────────────────────────────────────────────

@@ -55,6 +55,9 @@ CONCENTRATION_GAP = -0.08
 CONCENTRATION_TOPICS = 2
 GENERIC_DROPS = 2
 GENERIC_PEAKS = 2
+# How a drop's "picked by" line ends on a card whose fix Simulate can test;
+# a card that only opens its topic leaves it out.
+FIX_TESTED = ", where a fix can be tested"
 
 KIND_CHIP = {
     "regression": "got_worse",
@@ -951,7 +954,7 @@ def _cards_body(
             tooltip=(
                 f"{m_label} {fmt(change['previous'], m_unit)} to {fmt(change['value'], m_unit)} "
                 f"{this_period}. Biggest {move} {this_period}: picked by the {move} in "
-                f"{m_label.lower()} times {words['many']}, where a fix can be tested."
+                f"{m_label.lower()} times {words['many']}{FIX_TESTED}."
             ),
             value={
                 "now": change["value"],
@@ -1364,6 +1367,9 @@ def _cards_body(
                 if eligible
                 else {"id": "open_topic", "label": "Open topic"}
             )
+        # Only a card whose fix can be simulated says one can be tested.
+        if card["action"]["id"] != "simulate_fix" and card.get("tooltip"):
+            card["tooltip"] = card["tooltip"].replace(FIX_TESTED, "")
         if card["kind"] == "regression":
             card["why"] = refs.get(card["topic_id"])
         out.append({"id": card_id, **card})

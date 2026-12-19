@@ -852,6 +852,115 @@ DayBars.propTypes = {
 // opening it never opens the topic.
 const stop = (event) => event.stopPropagation();
 
+// A side card's big number, with what it is in its tooltip.
+function BigNumber({ tip = null, children }) {
+  const value = (
+    <Box sx={number} data-testid="card-number">
+      {children}
+    </Box>
+  );
+  if (!tip) return value;
+  return (
+    <Tooltip title={tip} arrow describeChild slotProps={KEEP_IN_VIEW}>
+      {value}
+    </Tooltip>
+  );
+}
+BigNumber.propTypes = {
+  tip: PropTypes.string,
+  children: PropTypes.node,
+};
+
+// A drop's title, as the design heads a grouping's generated drop card:
+// "Neutral down 3 points" on a rate, the size of the change otherwise.
+function dropTitle(name, value) {
+  const delta = Number.isFinite(value.delta)
+    ? value.delta
+    : value.now - value.before;
+  const way = delta < 0 ? "down" : "up";
+  if (value.unit !== "pct")
+    return `${name} ${way} ${metric(Math.abs(delta), value.unit)}`;
+  const n = Math.round(Math.abs(delta) * 100);
+  return `${name} ${way} ${n} ${n === 1 ? "point" : "points"}`;
+}
+
+// A drop's line, as the design's side card draws it: the measure a day
+// across the card in red, what it was before printed at its start and a
+// dot on the last day (the value now is the card's big number).
+const DROP_W = 100;
+const DROP_H = 32;
+function DropLine({ days, before, unit, label }) {
+  const theme = useTheme();
+  const points = days
+    .map((d, i) => [d.value, i])
+    .filter(([value]) => Number.isFinite(value));
+  if (points.length < 2) return null;
+  const read = points.map(([value]) => value);
+  if (Number.isFinite(before)) read.push(before);
+  const pad = (Math.max(...read) - Math.min(...read)) * 0.1 || 0.01;
+  const lo = Math.min(...read) - pad;
+  const hi = Math.max(...read) + pad;
+  const x = (i) => (DROP_W * i) / Math.max(1, days.length - 1);
+  const y = (value) => (DROP_H * (hi - value)) / (hi - lo);
+  const [lastValue, lastIndex] = points.at(-1);
+  const red = theme.palette.error.main;
+  return (
+    <Stack
+      direction="row"
+      alignItems="center"
+      gap={0.75}
+      role="img"
+      aria-label={label}
+      data-testid="card-drop-line"
+      sx={{ width: "100%" }}
+    >
+      {Number.isFinite(before) && (
+        <Box sx={{ ...caption, flexShrink: 0 }} data-testid="card-drop-was">
+          {metric(before, unit)}
+        </Box>
+      )}
+      <Box sx={{ position: "relative", flex: 1, height: DROP_H }}>
+        <Box
+          component="svg"
+          viewBox={`0 0 ${DROP_W} ${DROP_H}`}
+          preserveAspectRatio="none"
+          aria-hidden="true"
+          sx={{ width: "100%", height: DROP_H, display: "block" }}
+        >
+          <path
+            d={smoothPath(points.map(([value, i]) => [x(i), y(value)]))}
+            fill="none"
+            stroke={red}
+            strokeWidth={2}
+            strokeLinecap="round"
+            vectorEffect="non-scaling-stroke"
+          />
+        </Box>
+        <Box
+          aria-hidden="true"
+          sx={{
+            position: "absolute",
+            left: `${(100 * x(lastIndex)) / DROP_W}%`,
+            top: `${(100 * y(lastValue)) / DROP_H}%`,
+            width: 6,
+            height: 6,
+            borderRadius: "50%",
+            bgcolor: "error.main",
+            transform: "translate(-50%, -50%)",
+          }}
+        />
+      </Box>
+    </Stack>
+  );
+}
+DropLine.propTypes = {
+  // The measure a day: `{ date, value }`.
+  days: PropTypes.array.isRequired,
+  before: PropTypes.number,
+  unit: PropTypes.string,
+  label: PropTypes.string,
+};
+
 // A peak's two bars: the share of that ask, then of everyone.
 function PeakBars({ peak }) {
   const rows = [
@@ -1010,12 +1119,48 @@ function Side({
     live && kind === "peaks" && Number.isFinite(topic.cardValue?.now)
       ? topic.cardValue
       : null;
+  // A drop the server found (a rate down 3 points or more, as a grouping's
+  // generated cards on How users feel are): the design's card line. Its
+  // title says the drop, its number is the value now with what it was in
+  // its tooltip, and its chart is the measure a day from what it was.
+  const drop =
+    live &&
+    kind === "regression" &&
+    topic.cardValue?.unit !== "count" &&
+    Number.isFinite(topic.cardValue?.now) &&
+    Number.isFinite(topic.cardValue?.before)
+      ? topic.cardValue
+      : null;
+  const dropDays = drop
+    ? (topic.daily ?? []).filter((d) => Number.isFinite(d.value))
+    : [];
+  const title = drop ? dropTitle(topic.name, drop) : topic.name;
+  // What the big number is, for its tooltip.
+  const period = topic.periodDays === 7 ? "this week" : "in this period";
+  let figureTip = live
+    ? `${formatCount(topic.sessions)} ${units.many} ${period}`
+    : null;
   if (peak) {
     figure = [
       metric(peak.now, "pct"),
       `vs ${metric(peak.before, "pct")} across all`,
     ];
     chart = <PeakBars peak={peak} />;
+    figureTip = null;
+  } else if (drop) {
+    figure = [metric(drop.now, drop.unit), "now"];
+    figureTip = [
+      measure.label,
+      `Was ${metric(drop.before, drop.unit)}${topic.comparison ? ` (${topic.comparison.toLowerCase()})` : ""}`,
+    ].join(" · ");
+    chart = dropDays.length > 1 && (
+      <DropLine
+        days={topic.daily}
+        before={drop.before}
+        unit={drop.unit}
+        label={`${measure.label} a day: from ${metric(drop.before, drop.unit)} to ${metric(drop.now, drop.unit)} now`}
+      />
+    );
   } else if (fresh) {
     const { last, days: seen, partial } = newTopicDays(days);
     figure = last
@@ -1046,6 +1191,15 @@ function Side({
   } else if (counted) {
     figure = [formatCount(topic.sessions), units.many];
   }
+  // The measure's own number: what it is, and what it was before.
+  if (!figure && live)
+    figureTip = [
+      measure.label,
+      Number.isFinite(topic.measure.previous) &&
+        `Was ${metric(topic.measure.previous, measure.unit)}${topic.comparison ? ` (${topic.comparison.toLowerCase()})` : ""}`,
+    ]
+      .filter(Boolean)
+      .join(" · ");
   if (!chart && !fresh)
     chart =
       counted && values.length > 1 ? (
@@ -1123,13 +1277,17 @@ function Side({
       >
         <Stack {...horizontal} sx={{ pr: menu ? 3.5 : 0 }}>
           {/* The title carries the card's story too, as its chip does. */}
-          <Typography
-            noWrap
-            title={story ? `${topic.name}: ${story}` : topic.name}
-            sx={{ ...titleStyle, flex: 1 }}
+          <Tooltip
+            title={story ? `${title}: ${story}` : title}
+            arrow
+            describeChild
+            placement="top-start"
+            slotProps={KEEP_IN_VIEW}
           >
-            {topic.name}
-          </Typography>
+            <Typography noWrap sx={{ ...titleStyle, flex: 1 }}>
+              {title}
+            </Typography>
+          </Tooltip>
           {chips.map((id) => (
             <TopicChip
               key={id}
@@ -1146,14 +1304,14 @@ function Side({
           <Stack {...horizontal} alignItems="baseline">
             {figure ? (
               <>
-                <Box sx={number}>{figure[0]}</Box>
+                <BigNumber tip={figureTip}>{figure[0]}</BigNumber>
                 <Box sx={caption}>{figure[1]}</Box>
               </>
             ) : (
               <>
-                <Box sx={number}>
+                <BigNumber tip={figureTip}>
                   {metric(topic.measure.value, measure.unit)}
-                </Box>
+                </BigNumber>
                 <Box sx={caption}>{measure.label.toLowerCase()}</Box>
                 {change && (
                   <Delta

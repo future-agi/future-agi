@@ -502,6 +502,58 @@ describe("Worth your attention on live Topics", () => {
     expect(within(card).getByText("vs 4% across all")).toBeVisible();
   });
 
+  // How users feel's generated drops (74% to 71%) showed only "71%
+  // resolution rate" with an outcome bar: nothing said they dropped.
+  it("shows a generated drop's fall: its title, the value now and what it was, and its line", async () => {
+    const neutral = {
+      ...refund,
+      id: "neutral",
+      name: "Neutral",
+      lens: "feel",
+      hero: false,
+      chips: [],
+      action: { id: "open_topic", label: "Open topic" },
+      tooltip:
+        "Resolution rate 74% to 71% this week. Biggest drop this week: picked by the drop in resolution rate times sessions.",
+      measure: { value: 0.71, previous: 0.74, delta: -0.03 },
+      cardValue: { now: 0.71, before: 0.74, unit: "pct", delta: -0.03 },
+      daily: days([
+        0.75, 0.74, 0.74, 0.73, 0.74, 0.74, 0.74, 0.72, 0.71, 0.71, 0.7, 0.71,
+        0.71, 0.71,
+      ]),
+      goal: null,
+      marker: null,
+    };
+    renderCards({ ranked: [neutral, cancel, address] });
+    const card = screen.getByRole("button", { name: "Open topic: Neutral" });
+    const title = within(card).getByText("Neutral down 3 points");
+    expect(within(card).getByTestId("card-number")).toHaveTextContent("71%");
+    expect(within(card).getByText("now")).toBeVisible();
+    expect(within(card).getByTestId("card-drop-was")).toHaveTextContent("74%");
+    expect(within(card).getByTestId("card-drop-line")).toHaveAttribute(
+      "aria-label",
+      "Resolution rate a day: from 74% to 71% now",
+    );
+    // The drop is the title: no "Got worse" chip and no outcome bar.
+    expect(within(card).queryByText("Got worse")).toBeNull();
+    const tips = () =>
+      screen.queryAllByRole("tooltip").map((tip) => tip.textContent);
+    fireEvent.mouseOver(within(card).getByTestId("card-number"));
+    await waitFor(() =>
+      expect(tips()).toContain("Resolution rate · Was 74% (previous 7 days)"),
+    );
+    fireEvent.mouseOver(title);
+    await waitFor(() =>
+      expect(
+        tips().some((tip) =>
+          tip.startsWith(
+            "Neutral down 3 points: Resolution rate 74% to 71% this week.",
+          ),
+        ),
+      ).toBe(true),
+    );
+  });
+
   it("shows no section when the server has no story", () => {
     renderCards({ ranked: [] });
     expect(
