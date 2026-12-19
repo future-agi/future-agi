@@ -89,6 +89,11 @@ def answer(found: dict) -> dict:
     }
 
 
+def _is_change(row, event_id: str) -> bool:
+    """Whether a saved change is the one asked for, with its time."""
+    return isinstance(row, dict) and row.get("id") == event_id and bool(row.get("at"))
+
+
 def check(explanation, event: dict) -> dict | None:
     """``event``'s same-days comparison, read as the explanation's compare
     stage reads one; None when it cannot be compared."""
@@ -118,11 +123,11 @@ class WhyCheckView(InsightsLicenseRequired, APIView):
         )
         if explanation is None or _project(request, explanation.project_id) is None:
             return self._gm.not_found(NOT_FOUND)
-        result = explanation.result or {}
-        saved = explanations._events_back(result.get("events") or [])
-        event = next((row for row in saved if row.get("id") == data["event_id"]), None)
-        if event is None:
+        saved = (explanation.result or {}).get("events") or []
+        found = [row for row in saved if _is_change(row, data["event_id"])]
+        if not found:
             return self._gm.not_found(NO_CHANGE)
+        event = explanations._events_back(found[:1])[0]
         if not explanations._metric_readable(explanation):
             return self._gm.not_found(NOT_READABLE)
         read: dict = {}
