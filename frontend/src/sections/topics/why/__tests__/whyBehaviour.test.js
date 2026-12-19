@@ -303,6 +303,24 @@ describe("behaviourOf", () => {
     expect(behaviourOf({ behaviour: part })).toBeNull();
   });
 
+  it("leaves a topic release's pairs alone, with no rows owed", () => {
+    // A release is read from the topic's sessions only: no rows, no path
+    // and no reason, so the section draws just the pairs.
+    const part = {
+      event_id: "agent:1",
+      reason: null,
+      summary: {
+        rows: null,
+        path: null,
+        reason: null,
+        flips: { worse: 12, better: 2, same: 40 },
+        example_pair: null,
+      },
+    };
+    expect(behaviourOf({ behaviour: part })).toBeNull();
+    expect(flipsOf({ behaviour: part }).pairs).toBe(54);
+  });
+
   it.each([
     [
       { summary: { rows: null, path: null, reason: "too_few_traces" } },
@@ -541,6 +559,18 @@ describe("examplePairOf", () => {
     expect(pair.after.traceId).toBe("");
   });
 
+  it("names the person in the project's words when the pair says who", () => {
+    const pair = examplePairOf({
+      example_pair: { ...EXAMPLE_PAIR, user_word: "Caller" },
+    });
+    expect(pair.before.turns.map((turn) => turn.role)).toEqual([
+      "Caller",
+      "Tool reply",
+      "Agent",
+    ]);
+    expect(pair.after.turns[0].role).toBe("Caller");
+  });
+
   it("keeps no trace id that is not text", () => {
     const pair = examplePairOf({
       example_pair: {
@@ -670,6 +700,40 @@ describe("the example's span trees", () => {
     ]);
     expect(spans[1].attrs).toEqual({ model: "gpt-5" });
     expect(traceSpans(null)).toEqual([]);
+  });
+
+  it("compares the prompt version, release and speech model a span names", () => {
+    const stt = (model) =>
+      span("s", "stt", {
+        observation_type: "llm",
+        span_attributes: { "gen_ai.voice.stt.model": model, "tool.name": "x" },
+      });
+    const root = (version, release) =>
+      span("r", "agent.run", {
+        observation_type: "agent",
+        span_attributes: { "llm.prompt_template.version": version },
+        resource_attributes: { "service.version": release },
+      });
+    const before = traceSpans({
+      observation_spans: [node(root("v2.3", "1.8"), [node(stt("nova-3"))])],
+    });
+    const after = traceSpans({
+      observation_spans: [
+        node(root("v2.4", "1.9"), [node(stt("nova-3-medical"))]),
+      ],
+    });
+    expect(before[0].attrs).toEqual({
+      prompt_version: "v2.3",
+      "agent.version": "1.8",
+    });
+    const rows = alignSpans(before, after);
+    expect(rows[0].diffs).toEqual([
+      { key: "prompt_version", a: "v2.3", b: "v2.4" },
+      { key: "agent.version", a: "1.8", b: "1.9" },
+    ]);
+    expect(rows[1].diffs).toEqual([
+      { key: "stt.model", a: "nova-3", b: "nova-3-medical" },
+    ]);
   });
 
   it("reads at most MAX_TRACE_SPANS spans", () => {

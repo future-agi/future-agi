@@ -1293,14 +1293,16 @@ def summarise_behaviour(explanation_id: str) -> None:
     metric = explanation.request["metric"]
     # A topic's leading change is read across every topic's runs: the runs
     # keep which version or model they ran, not which topic they are in. The
-    # part says so ("across"). A report's sample has no runs of its own.
+    # part says so ("across"). Its matched pairs and their example are the
+    # topic's own sessions (``_topic_pairs``). A report's sample has no runs
+    # of its own.
     is_topic = metric["type"] == topic_series.TYPE
-    usable = _named_version if is_topic else _comparable
+    usable = _topic_lead if is_topic else _comparable
     if scope_filters(explanation.request) or (is_topic and metric.get("run_id")):
         reason = SCOPE_NOT_SUPPORTED
     elif event is None or onset is None or not usable(event):
         reason = NO_LEAD
-    else:
+    elif event["kind"] in COMPARED_KINDS:
         module = _behaviour()
         value = str(event["ref"])
         if event["kind"] == "prompt":
@@ -1317,16 +1319,68 @@ def summarise_behaviour(explanation_id: str) -> None:
                 if not _unavailable(exc):
                     raise
                 reason = UNAVAILABLE
-    if is_topic and summary is not None:
-        # The rows and the path are every topic's runs, and say so. Matched
-        # pairs and their example are single conversations, which may be
-        # another topic's, so a topic's page shows none.
-        summary = {**summary, "flips": None, "example_pair": None}
-        summary["pairs_reason"] = SCOPE_NOT_SUPPORTED
+    across = is_topic and summary is not None
+    if is_topic and event is not None and onset is not None and reason is None:
+        matched = _topic_pairs(explanation, metric, event, onset, (start, end))
+        # A release is not on the spans' version reads, so its part holds
+        # the topic's pairs alone, named by the release.
+        summary = {**(summary or _pairs_only(event)), **matched}
     part: dict = {"event_id": lead, "summary": summary, "reason": reason}
-    if is_topic and summary is not None:
+    if across:
         part["across"] = PROJECT_RUNS
     _keep_behaviour(explanation, part, generation)
+
+
+def _topic_lead(event: dict) -> bool:
+    """A change a topic's sessions keep: a prompt version, a model or a named
+    release."""
+    return _named_version(event) or _named_release(event)
+
+
+def _pairs_only(event: dict) -> dict:
+    """A behaviour summary with no rows or path, for a change whose runs the
+    spans' reads cannot split (a release): only its matched pairs."""
+    return {
+        "a": {"label": "Other releases"},
+        "b": {"label": str(event.get("label") or "")},
+        "rows": None,
+        "path": None,
+        "traces": None,
+        "reason": None,
+    }
+
+
+def _topic_pairs(explanation, metric, event, onset, window) -> dict:
+    """The leading change's matched pairs inside the topic, over the same
+    window its same-days comparison read, up to the series' last closed
+    bucket (``topic_pairs.compare``); an example only when the change made
+    the measure worse."""
+    from tracer.services.why import topic_pairs
+
+    start, end = window
+    as_of = (explanation.result.get("series") or {}).get("as_of")
+    if as_of:
+        end = min(end, _at(as_of))
+    at = lanes.utc(onset["t"])
+    since, until = _compare_window(event, at, start, end)
+    peers: list[str] | None = []
+    if event["kind"] == "prompt":
+        peers = _compare().prompt_peers(explanation.project, str(event["ref"]))
+    topic = _topic_metric(explanation, metric)
+    hib = topic.get("higher_is_better")
+    delta = float(onset.get("delta") or 0.0)
+    worse = hib is not None and (delta < 0) == bool(hib)
+    empty = {"flips": None, "example_pair": None}
+    if peers is None or until <= since:
+        return {**empty, "pairs_reason": topic_pairs.pairs.TOO_FEW_PAIRS}
+    try:
+        found: dict = topic_pairs.compare(
+            explanation.project, topic, since, until, event, peers, worse_change=worse
+        )
+    except ValueError:
+        # A filtered topic whose sessions could not all be resolved.
+        return {**empty, "pairs_reason": topic_pairs.pairs.UNREADABLE}
+    return found
 
 
 def save(explanation_id: str, now: datetime | None = None) -> None:

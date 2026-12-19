@@ -17,6 +17,7 @@ from tracer.models.topics import Topic, TopicAssignment, TopicConfig, TopicSessi
 from tracer.models.why import WhyExplanation
 from tracer.services.why import (
     change_points,
+    events,
     explain,
     explanations,
     lanes,
@@ -180,11 +181,51 @@ def test_a_topic_drop_that_follows_a_release_names_it_the_cause(release_story):
     assert result["family"] == explain.AGENT
     step = next(row for row in result["waterfall"] if row["kind"] == "step")
     assert step["source"] == "agent"
-    # A topic's cause by a release reads no behaviour: its runs keep no
-    # prompt version or model to compare.
+
+
+def test_a_topic_release_cause_pairs_the_topics_own_sessions(
+    release_story, monkeypatch
+):
+    """The spans keep no release to split runs by, so no rows or path are
+    read; the topic's sessions keep the release they ran, so its matched
+    pairs are read from them: each day and model pairs a session on 1.9
+    with one on 1.8."""
+    release = _release()
+    explanation = _stored(
+        release_story["project"],
+        release_story["metric"],
+        [release],
+        {"agent": agent.FROM_MARKERS},
+    )
+    explanations.compare_candidates(str(explanation.id))
+    explanations.decide(str(explanation.id))
+
+    def no_spans_read():
+        raise AssertionError("a release is not read from the spans")
+
+    def no_cluster(*_):
+        raise events.NotConnected
+
+    monkeypatch.setattr(explanations, "_behaviour", no_spans_read)
+    monkeypatch.setattr(events, "connected_rows", no_cluster)
     explanations.summarise_behaviour(str(explanation.id))
     explanation.refresh_from_db()
-    assert explanation.result["behaviour"]["reason"] == explanations.NO_LEAD
+    part = explanation.result["behaviour"]
+    assert part["event_id"] == release["id"]
+    assert part["reason"] is None
+    # Nothing was read across every topic's runs.
+    assert "across" not in part
+    summary = part["summary"]
+    assert summary["rows"] is None and summary["path"] is None
+    assert summary["a"] == {"label": "Other releases"}
+    assert summary["b"] == {"label": "Agent 1.9"}
+    # On days 7 to 13, 4 sessions on 1.8 per day on one model and 6 on the
+    # other each pair with one on 1.9: 70 pairs.
+    flips = summary["flips"]
+    assert flips["worse"] + flips["better"] + flips["same"] == 70
+    assert flips["worse"] > flips["better"]
+    assert summary["pairs_reason"] is None
+    assert summary["example_pair"] is None
 
 
 @pytest.fixture

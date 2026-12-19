@@ -133,13 +133,22 @@ describe("Guard next version", () => {
       },
     });
     expect(guardOffer(filtered)).toBeNull();
-    const topic = rampedExplanation({
+    // A saved report's sample, or a topic answer inside filters.
+    const report = rampedExplanation({
+      request: {
+        ...base.request,
+        metric: { type: "topic_measure", id: "resolution_rate", run_id: "r1" },
+      },
+    });
+    expect(guardOffer(report)).toBeNull();
+    const topicFiltered = rampedExplanation({
       request: {
         ...base.request,
         metric: { type: "topic_measure", id: "resolution_rate" },
+        scope: { filters: [{ key: "service_name", op: "eq", value: "x" }] },
       },
     });
-    expect(guardOffer(topic)).toBeNull();
+    expect(guardOffer(topicFiltered)).toBeNull();
     // Not finished, or led by no prompt or model.
     expect(guardOffer({ ...base, status: "running" })).toBeNull();
     expect(
@@ -154,6 +163,59 @@ describe("Guard next version", () => {
       },
     });
     expect(guardOffer(toolLeads)).toBeNull();
+  });
+
+  it("is offered on a topic's answer led by a change its sessions record", () => {
+    // The topic's sessions keep the version they ran, ramp or not.
+    const base = explanation();
+    const topicRequest = {
+      ...base.request,
+      metric: { type: "topic_measure", id: "resolution_rate" },
+      scope: { topic_id: "t1" },
+    };
+    const unramped = explanation({
+      request: topicRequest,
+      result: {
+        events: base.result.events.map((event) =>
+          event.id === PROMPT_EVENT ? { ...event, ramp: null } : event,
+        ),
+      },
+    });
+    expect(guardOffer(unramped)?.lead).toBe("Prompt v2.4");
+    // A named release, as its marker names it.
+    const release = explanation({
+      request: topicRequest,
+      result: {
+        events: [
+          {
+            id: "agent:1",
+            kind: "agent",
+            ref: "m1",
+            label: "Agent 1.9",
+            origin: "from release markers",
+          },
+        ],
+        cause_event_id: "agent:1",
+      },
+    });
+    expect(guardOffer(release)?.lead).toBe("Agent 1.9");
+    // A note marked by hand is not a release the sessions keep.
+    const note = explanation({
+      request: topicRequest,
+      result: {
+        events: [
+          {
+            id: "agent:2",
+            kind: "agent",
+            ref: "m2",
+            label: "Deploy",
+            origin: "from marked changes",
+          },
+        ],
+        cause_event_id: "agent:2",
+      },
+    });
+    expect(guardOffer(note)).toBeNull();
   });
 
   it("posts the explanation to the guard route", async () => {

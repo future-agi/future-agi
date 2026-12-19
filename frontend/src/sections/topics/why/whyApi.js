@@ -4252,24 +4252,58 @@ export function isScopedRequest(request) {
   return isText(topic?.topic_id);
 }
 
+// The releases a topic's sessions keep by name: from a marker or the spans.
+const RELEASE_ORIGINS = [
+  "from release markers",
+  "from span attribute service.version",
+];
+
+// Whether a topic's sessions record the change, so a guard can save the
+// topic's own failing sessions with it: a prompt version Prompts knows (not
+// a label moved onto one), a model, or a named release.
+function topicGuardLead(lead) {
+  if (lead.kind === "agent") {
+    return isText(lead.label) && RELEASE_ORIGINS.includes(lead.origin);
+  }
+  if (!GUARDED_KINDS.includes(lead.kind) || !isText(lead.ref)) return false;
+  if (lead.kind === "model") return true;
+  return (
+    UUID_TEXT.test(lead.ref.trim()) &&
+    !String(lead.id ?? "").startsWith("prompt:label-")
+  );
+}
+
 /**
  * "Guard next version": the failing runs of the change that leads are saved
  * as a dataset (and a Simulate scenario when the project has an agent), so
  * the next version is tested on them before release. Offered only where the
  * server can save them: a whole-project answer whose leading change is a
- * prompt version Prompts knows, or a model, that ramped up on the spans.
- * `{ label, tip, lead }`, or null.
+ * prompt version Prompts knows, or a model, that ramped up on the spans; or
+ * a topic's answer (with no scope filters, not a saved report) whose
+ * leading change its sessions record, when the topic's own failing sessions
+ * are saved. `{ label, tip, lead }`, or null.
  */
 export function guardOffer(explanation) {
   if (explanation?.status !== "completed") return null;
-  if (isScopedRequest(explanation?.request)) return null;
+  const request = explanation?.request;
   const result = explanation?.result;
   const lead = eventById(result, leadEventId(result));
-  if (!lead || !GUARDED_KINDS.includes(lead.kind)) return null;
-  if (!isText(lead.ref) || !Array.isArray(lead.ramp) || !lead.ramp.length) {
-    return null;
+  if (!lead) return null;
+  if (request?.metric?.type === "topic_measure") {
+    const filters = request?.scope?.filters;
+    if (Array.isArray(filters) && filters.length > 0) return null;
+    if (isText(request?.metric?.run_id) || !topicGuardLead(lead)) return null;
+  } else {
+    if (isScopedRequest(request) || !GUARDED_KINDS.includes(lead.kind)) {
+      return null;
+    }
+    if (!isText(lead.ref) || !Array.isArray(lead.ramp) || !lead.ramp.length) {
+      return null;
+    }
+    if (lead.kind === "prompt" && !UUID_TEXT.test(lead.ref.trim())) {
+      return null;
+    }
   }
-  if (lead.kind === "prompt" && !UUID_TEXT.test(lead.ref.trim())) return null;
   const name = isText(lead.label) ? lead.label.trim() : lead.ref;
   return {
     label: "Guard next version",

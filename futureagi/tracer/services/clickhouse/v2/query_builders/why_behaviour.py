@@ -393,6 +393,28 @@ def transcript_query(
     return sql, params
 
 
+def units_present_query(
+    project_id, start, end, unit_ids, *, sessions: bool
+) -> tuple[str, dict]:
+    """Which of ``unit_ids`` (session ids with ``sessions``, else trace ids)
+    have a live stored span copy in the whole UTC hours the window touches:
+    one ``unit`` row each, the id as text. It reads ids only, never span
+    text, so a topic's example pair can pick the sessions whose spans are
+    still there before it reads any transcript."""
+    params = _params(project_id, start, end)
+    params["unit_ids"] = tuple(str(unit) for unit in unit_ids)
+    column = "trace_session_id" if sessions else "trace_id"
+    sql = f"""
+    SELECT DISTINCT toString({column}) AS unit
+    FROM spans
+    PREWHERE {_SCAN}
+      AND {column} IN %(unit_ids)s
+    WHERE is_deleted = 0
+    ORDER BY unit{_BOUNDS}
+    """  # noqa: S608 - fragments built in code; values are bound
+    return sql, params
+
+
 def arrival_query(project_id, start, end, trace_ids) -> tuple[str, dict]:
     """When each of ``trace_ids`` first arrived: per trace with a span in the
     whole UTC hours the window touches, its ``trace_id`` and the earliest

@@ -1,0 +1,427 @@
+"""Matched pairs of a topic's own sessions: a session on the new prompt
+version against one on the same day and model that ran another version, the
+flip read from the topic measure's own per-session reading, and one example
+pair whose two transcripts are the sessions' own, the failing reply marked.
+Other topics, sessions with no version and sessions with no partner are
+never paired."""
+
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+from uuid import uuid4
+
+import pytest
+
+from model_hub.models.run_prompt import PromptTemplate, PromptVersion
+from tracer.models.topics import Topic, TopicAssignment, TopicConfig, TopicSessionFact
+from tracer.models.why import COMPLETED, WhyExplanation
+from tracer.services.why import (
+    explanations,
+    gate,
+    lanes,
+    pairs,
+    topic_pairs,
+    topic_series,
+)
+from tracer.tests.test_why_markers import EDITOR, _member, _session
+from tracer.views import why_actions
+
+pytestmark = pytest.mark.django_db
+
+
+@pytest.fixture
+def editor(organization, workspace, monkeypatch, settings):
+    """A signed-in editor with the explainer on, as the Why routes need."""
+    from tfc.capabilities import service
+    from tfc.capabilities.service import CapabilityDecision
+
+    settings.TOPICS_TAB = settings.TOPICS_LIVE = True
+    monkeypatch.setattr(service, "_configured", True)
+    monkeypatch.setattr(
+        service,
+        "check",
+        lambda feature_id, **_: CapabilityDecision(allowed=True, feature_id=feature_id),
+    )
+    monkeypatch.setattr(gate, "why_enabled", lambda request: True)
+    return _session(_member(organization, workspace, **EDITOR), organization, workspace)
+
+DAY = datetime(2026, 11, 3, tzinfo=UTC)
+NEXT = DAY + timedelta(days=1)
+ARRIVED = DAY + timedelta(hours=2)
+# Twenty models, one session on each version per model: twenty pairs.
+# The first three went better, the next twelve worse, the last five the same.
+BETTER = range(0, 3)
+WORSE = range(3, 15)
+MODELS = 20
+
+
+def _fact(project, topic, at, outcome, attrs, broke_turn=None):
+    unit_id = str(uuid4())
+    fact = TopicSessionFact.no_workspace_objects.create(
+        project=project,
+        unit_id=unit_id,
+        started_at=at,
+        outcome=outcome,
+        attrs=attrs,
+        broke_turn=broke_turn,
+        metrics={"cost_usd": 0.01},
+    )
+    TopicAssignment.no_workspace_objects.create(
+        project=project,
+        lens="want",
+        fact=fact,
+        unit_id=unit_id,
+        started_at=at,
+        topic=topic,
+    )
+    return unit_id
+
+
+@pytest.fixture
+def pairs_story(observe_project, organization, user, workspace):
+    project = observe_project
+    TopicConfig.no_workspace_objects.create(
+        project=project, status="live", enabled=True
+    )
+    refunds, other = (
+        Topic.no_workspace_objects.create(project=project, lens="want", name=name)
+        for name in ("Refund status", "Charges")
+    )
+    template = PromptTemplate.objects.create(
+        name="Support", organization=organization, workspace=workspace, created_by=user
+    )
+    old, new = (
+        PromptVersion.objects.create(original_template=template, template_version=v)
+        for v in ("v2.3", "v2.4")
+    )
+    units = {}
+    for k in range(MODELS):
+        at = DAY + timedelta(hours=1, minutes=k)
+        model = f"m{k}"
+        before_ok = k not in BETTER
+        after_ok = k not in WORSE
+        units[(k, "a")] = _fact(
+            project,
+            refunds,
+            at,
+            "resolved" if before_ok else "unresolved",
+            {"prompt_version": "v2.3", "model": model},
+        )
+        units[(k, "b")] = _fact(
+            project,
+            refunds,
+            at,
+            "resolved" if after_ok else "unresolved",
+            {"prompt_version": "v2.4", "model": model},
+            broke_turn=None if after_ok else 2,
+        )
+    # Never paired: another topic's session, a session with no version and
+    # one on a model no earlier version ran that day.
+    _fact(project, other, DAY, "unresolved", {"prompt_version": "v2.4", "model": "m3"})
+    _fact(project, refunds, DAY, "unresolved", {"model": "m4"})
+    _fact(project, refunds, DAY, "unresolved", {"prompt_version": "v2.4", "model": "x"})
+    metric = topic_series.resolve(
+        project,
+        {
+            "type": topic_series.TYPE,
+            "id": "resolution_rate",
+            "topic_id": str(refunds.pk),
+            "lens": "want",
+        },
+    )
+    event = lanes.event(
+        "prompt", str(new.id), DAY, "Prompt v2.4", "from Prompts", str(new.id)
+    )
+    return {
+        "project": project,
+        "metric": metric,
+        "event": event,
+        "peers": [str(old.id)],
+        "units": units,
+    }
+
+
+def _text(k, side):
+    """A session's text as the topic page's loader reads it: two exchanges,
+    the second one where the refund tool says it is still pending."""
+    reply = (
+        "Done, I've refunded you."
+        if side == "b" and k in WORSE
+        else "It is pending and settles in 2 days."
+    )
+    content = "\n".join(
+        [
+            f"[Turn 1] User: Where is my refund for RO-{k}?",
+            'Tool refund.status {"order_id": "RO-1"} -> {"status": "issued"}',
+            "Assistant: It is on its way.",
+            "[Turn 2] User: Has it gone through?",
+            'Tool refund.create {"order_id": "RO-1"} -> {"status": "pending"}',
+            f"Assistant: {reply}",
+        ]
+    )
+    return SimpleNamespace(
+        content=content,
+        content_unavailable=False,
+        source_created_at=ARRIVED + timedelta(minutes=k),
+        metrics={"source_trace_ids": [f"t-{k}-{side}-1", f"t-{k}-{side}-2"]},
+    )
+
+
+def _loaded(story, present):
+    """Fakes for the two ClickHouse reads: which units still have spans, and
+    their texts, for the units in ``present``."""
+    by_id = {unit: key for key, unit in story["units"].items()}
+
+    def run(sql, params):
+        assert "trace_session_id" in sql
+        return [{"unit": unit} for unit in params["unit_ids"] if unit in present]
+
+    def texts(project, unit, unit_ids):
+        assert unit == "sessions"
+        assert set(unit_ids) <= present
+        return {uid: _text(*by_id[uid]) for uid in unit_ids}
+
+    return run, texts
+
+
+def _compare(story, run, **options):
+    return topic_pairs.compare(
+        story["project"],
+        story["metric"],
+        DAY,
+        NEXT,
+        story["event"],
+        story["peers"],
+        run=run,
+        **options,
+    )
+
+
+def test_the_flips_read_each_sessions_own_reading(pairs_story, monkeypatch):
+    run, texts = _loaded(pairs_story, set())
+    monkeypatch.setattr(topic_pairs, "_texts", texts)
+    found = _compare(pairs_story, run)
+    assert found["flips"] == {
+        "worse": len(WORSE),
+        "better": len(BETTER),
+        "same": MODELS - len(WORSE) - len(BETTER),
+        "matched_on": "same day, topic and model",
+    }
+    assert found["pairs_reason"] is None
+    # No unit still has spans: no example, and the counts stand.
+    assert found["example_pair"] is None
+
+
+def test_the_example_is_a_worse_pair_with_both_transcripts(pairs_story, monkeypatch):
+    present = set(pairs_story["units"].values())
+    run, texts = _loaded(pairs_story, present)
+    monkeypatch.setattr(topic_pairs, "_texts", texts)
+    example = _compare(pairs_story, run)["example_pair"]
+    before, after = example["before"], example["after"]
+    assert before["label"] == "v2.3 · Resolved"
+    assert after["label"] == "v2.4 · Unresolved"
+    assert example["user_word"] == "Customer"
+    roles = [turn["role"] for turn in after["turns"]]
+    assert roles == ["user", "tool", "assistant", "user", "tool", "assistant"]
+    # The reply of the exchange it broke on is the one marked, on both sides.
+    marked = [turn for turn in after["turns"] if turn["differs"]]
+    assert marked == [
+        {"role": "assistant", "text": "Done, I've refunded you.", "differs": True}
+    ]
+    assert [turn["text"] for turn in before["turns"] if turn["differs"]] == [
+        "It is pending and settles in 2 days."
+    ]
+    # Each side opens the trace of that exchange.
+    k = int(after["trace_id"].split("-")[1])
+    assert k in WORSE
+    assert after["trace_id"] == f"t-{k}-b-2"
+    assert before["trace_id"] == f"t-{k}-a-2"
+    assert example[pairs.ARRIVED] == ARRIVED + timedelta(minutes=k)
+
+
+def test_a_pair_whose_spans_are_gone_is_passed_over(pairs_story, monkeypatch):
+    units = pairs_story["units"]
+    # Only the seventh model's two sessions still have spans.
+    present = {units[(7, "a")], units[(7, "b")], units[(1, "a")]}
+    run, texts = _loaded(pairs_story, present)
+    monkeypatch.setattr(topic_pairs, "_texts", texts)
+    example = _compare(pairs_story, run)["example_pair"]
+    assert example["after"]["trace_id"] == "t-7-b-2"
+
+
+def test_a_change_for_the_better_shows_no_failing_example(pairs_story, monkeypatch):
+    present = set(pairs_story["units"].values())
+    run, texts = _loaded(pairs_story, present)
+    monkeypatch.setattr(topic_pairs, "_texts", texts)
+    found = _compare(pairs_story, run, worse_change=False)
+    assert found["flips"]["worse"] == len(WORSE)
+    assert found["example_pair"] is None
+
+
+def test_a_mean_has_no_failing_session_and_few_pairs_say_so(pairs_story):
+    cost = {**pairs_story["metric"], "id": "cost_per_session"}
+    found = topic_pairs.compare(
+        pairs_story["project"],
+        cost,
+        DAY,
+        NEXT,
+        pairs_story["event"],
+        pairs_story["peers"],
+        run=lambda *_: [],
+    )
+    assert found == {
+        "flips": None,
+        "example_pair": None,
+        "pairs_reason": pairs.NOT_PASS_FAIL,
+    }
+    # The day before has no session: under twenty pairs.
+    found = topic_pairs.compare(
+        pairs_story["project"],
+        pairs_story["metric"],
+        DAY - timedelta(days=1),
+        DAY,
+        pairs_story["event"],
+        pairs_story["peers"],
+        run=lambda *_: [],
+    )
+    assert found["pairs_reason"] == pairs.TOO_FEW_PAIRS
+
+
+def test_the_failing_sessions_are_what_a_guard_saves(pairs_story):
+    units = pairs_story["units"]
+    failing = topic_pairs.failing_units(
+        pairs_story["project"],
+        pairs_story["metric"],
+        DAY,
+        NEXT,
+        pairs_story["event"],
+        pairs_story["peers"],
+        limit=100,
+    )
+    assert {item["unit_id"] for item in failing} == {units[(k, "b")] for k in WORSE}
+    assert {item["broke_turn"] for item in failing} == {2}
+    assert len(
+        topic_pairs.failing_units(
+            pairs_story["project"],
+            pairs_story["metric"],
+            DAY,
+            NEXT,
+            pairs_story["event"],
+            pairs_story["peers"],
+            limit=5,
+        )
+    ) == 5
+
+
+def _completed(story):
+    """A saved answer about the topic whose drop the new version leads."""
+    metric, event = story["metric"], story["event"]
+    label = "Refund status · Resolution rate"
+    start = DAY - timedelta(days=3)
+    asked = explanations.request_for(metric, label, start, NEXT, "day")
+    return WhyExplanation.no_workspace_objects.create(
+        project=story["project"],
+        organization_id=story["project"].organization_id,
+        workspace_id=story["project"].workspace_id,
+        status=COMPLETED,
+        request=asked,
+        result=explanations.plain(
+            {
+                "cause_event_id": event["id"],
+                "events": [event],
+                "change": {"onset": {"t": DAY, "delta": -30.0}},
+                "series": {"as_of": NEXT},
+            }
+        ),
+    )
+
+
+def test_a_topic_guard_saves_the_topics_own_failing_sessions(
+    pairs_story, editor, monkeypatch
+):
+    saved = _completed(pairs_story)
+    asked = []
+
+    def roots(project, unit, failing, window):
+        asked.append((unit, failing))
+        return []
+
+    monkeypatch.setattr(why_actions, "_unit_root_span_ids", roots)
+    response = editor.post(
+        "/tracer/why/actions/guard/",
+        {"explanation_id": str(saved.pk), "max_sessions": 200},
+        format="json",
+    )
+    # No root span came back, so nothing was saved; the sessions asked for
+    # are the topic's twelve with the new version that failed.
+    assert response.status_code == 409, response.content
+    assert response.json()["code"] == "nothing_to_guard"
+    [(unit, failing)] = asked
+    units = pairs_story["units"]
+    assert unit == "sessions"
+    assert {item["unit_id"] for item in failing} == {units[(k, "b")] for k in WORSE}
+
+
+def test_a_topic_guard_refuses_a_report_sample(pairs_story, editor):
+    saved = _completed(pairs_story)
+    request = {**saved.request, "metric": {**saved.request["metric"], "run_id": "r"}}
+    WhyExplanation.no_workspace_objects.filter(pk=saved.pk).update(request=request)
+    response = editor.post(
+        "/tracer/why/actions/guard/",
+        {"explanation_id": str(saved.pk), "max_sessions": 200},
+        format="json",
+    )
+    assert response.status_code == 409, response.content
+    assert response.json()["code"] == "guard_unavailable"
+
+
+def test_a_failing_sessions_root_is_the_exchange_it_broke_on(monkeypatch):
+    from tracer.services import analysis_retention
+    from tracer.services.topics import unit_data
+
+    def root(trace, span, minute):
+        at = DAY + timedelta(minutes=minute)
+        return SimpleNamespace(trace_id=trace, id=span, start_time=at)
+
+    found = {
+        "s1": [root("t1", "r1", 1), root("t2", "r2", 2), root("t3", "r3", 3)],
+        "s2": [root("t4", "r4", 1), root("t5", "r5", 2)],
+    }
+    monkeypatch.setattr(unit_data, "roots_for_units", lambda *_args: found)
+    # The retention sweep has taken the second session's last root.
+    monkeypatch.setattr(
+        analysis_retention,
+        "retained_spans",
+        lambda project_id, roots: [r for r in roots if r.id != "r5"],
+    )
+    picked = why_actions._unit_root_span_ids(
+        SimpleNamespace(id="p"),
+        "sessions",
+        [{"unit_id": "s1", "broke_turn": 2}, {"unit_id": "s2", "broke_turn": 2}],
+        (DAY, NEXT),
+    )
+    # The first broke on its second exchange; the second's second root is
+    # gone, so its last kept root stands in.
+    assert picked == ["r2", "r4"]
+
+
+def test_which_reading_fails():
+    assert topic_pairs.outcome_of({"id": "resolution_rate"}) is True
+    assert topic_pairs.outcome_of({"id": "escalation_rate"}) is False
+    assert topic_pairs.outcome_of({"id": "cost_per_session"}) is None
+    assert topic_pairs.outcome_of({"id": "latency_p95"}) is None
+    # A pass/fail eval fails a session; a score or a reversed check does not.
+    assert topic_pairs.outcome_of({"id": "eval:x", "output": "PASS_FAIL"}) is True
+    assert topic_pairs.outcome_of({"id": "eval:x", "output": "SCORE"}) is None
+    reversed_check = {"id": "eval:x", "output": "PASS_FAIL", "reverse_output": True}
+    assert topic_pairs.outcome_of(reversed_check) is None
+
+
+def test_the_turns_keep_the_marked_one_in_a_long_conversation():
+    messages = [
+        {"role": "user" if i % 2 == 0 else "agent", "text": f"t{i}", "turn": i // 2}
+        for i in range(12)
+    ]
+    turns = topic_pairs._turns(messages, 9)
+    assert len(turns) == pairs.MAX_TURNS
+    assert [turn["text"] for turn in turns if turn["differs"]] == ["t9"]
+    assert turns[-1]["text"] == "t10"
