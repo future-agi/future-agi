@@ -582,9 +582,9 @@ def _live_ids(fake: EveryClickHouse, table: str, project_id: str) -> set[str]:
     return {str(row[keys[-1]]) for row in fake.project_rows(table, project_id)}
 
 
-def test_every_unit_gets_its_rows_by_default(organization, workspace, every_clickhouse):
+def test_every_unit_gets_its_rows(organization, workspace, every_clickhouse):
     end = _end()
-    out = _seed(organization, workspace, end=end, span_units=None)
+    out = _seed(organization, workspace, end=end, every_unit=True)
     ids = _project_ids(organization, workspace)
     facts = TopicSessionFact._base_manager.filter(project_id=ids["support"])
     units = set(facts.values_list("unit_id", flat=True))
@@ -619,11 +619,11 @@ def test_a_rerun_buries_the_whole_earlier_run_in_clickhouse(
     organization, workspace, every_clickhouse
 ):
     end = _end()
-    _seed(organization, workspace, end=end, span_units=None)
+    _seed(organization, workspace, end=end, every_unit=True)
     ids = _project_ids(organization, workspace)
     before = _live_ids(every_clickhouse, "trace_sessions", ids["support"])
     later = end + timedelta(minutes=5)
-    _seed(organization, workspace, end=later, reset=True, span_units=None)
+    _seed(organization, workspace, end=later, reset=True, every_unit=True)
     after = _live_ids(every_clickhouse, "trace_sessions", ids["support"])
     units = set(
         TopicSessionFact._base_manager.filter(project_id=ids["support"]).values_list(
@@ -647,12 +647,12 @@ def test_a_rerun_buries_the_whole_earlier_run_in_clickhouse(
 
 def test_every_unit_is_written_once_a_run(organization, workspace, every_clickhouse):
     end = _end()
-    _seed(organization, workspace, end=end, span_units=None)
+    _seed(organization, workspace, end=end, every_unit=True)
     ids = _project_ids(organization, workspace)
     facts = TopicSessionFact._base_manager.filter(project_id=ids["support"])
     kept = set(facts.values_list("unit_id", flat=True))
     with pytest.raises(CommandError, match="once a --end"):
-        _seed(organization, workspace, end=end, reset=True, span_units=None)
+        _seed(organization, workspace, end=end, reset=True, every_unit=True)
     # Refused before anything changed: the run before stands.
     assert set(facts.values_list("unit_id", flat=True)) == kept
     assert _live_ids(every_clickhouse, "trace_sessions", ids["support"]) == kept
@@ -662,7 +662,7 @@ def test_a_newest_run_after_every_unit_buries_them_first(
     organization, workspace, every_clickhouse
 ):
     end = _end()
-    _seed(organization, workspace, end=end, span_units=None)
+    _seed(organization, workspace, end=end, every_unit=True)
     ids = _project_ids(organization, workspace)
     later = end + timedelta(minutes=5)
     _seed(organization, workspace, end=later, reset=True)

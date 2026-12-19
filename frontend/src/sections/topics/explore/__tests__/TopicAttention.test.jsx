@@ -737,6 +737,35 @@ describe("a side card's action and the row it marks", () => {
     ).toBeNull();
   });
 
+  it("offers the fix plan, not Simulate fix, where no environment can replay the cases", async () => {
+    const onFixPlan = vi.fn();
+    renderCards({
+      ranked: [cancel, refund, address],
+      onFixPlan,
+      simulateReady: false,
+    });
+    expect(
+      screen.queryByRole("button", { name: "Simulate fix: Refund status" }),
+    ).toBeNull();
+    const plan = screen.getByRole("button", {
+      name: "Fix plan: Refund status",
+    });
+    fireEvent.mouseOver(plan);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "No environment can replay its sessions yet",
+    );
+    fireEvent.click(plan);
+    expect(onFixPlan).toHaveBeenCalledWith(refund);
+  });
+
+  it("puts the fix plan on a live lead where nothing can be simulated", () => {
+    const onFixPlan = vi.fn();
+    renderCards({ onFixPlan, simulateReady: false });
+    expect(screen.queryByRole("button", { name: "Simulate fix" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Fix plan" }));
+    expect(onFixPlan).toHaveBeenCalledWith(refund);
+  });
+
   it("offers no fix on a side card when the page cannot write", () => {
     renderCards({ ranked: [cancel, refund, address], onFix: undefined });
     expect(

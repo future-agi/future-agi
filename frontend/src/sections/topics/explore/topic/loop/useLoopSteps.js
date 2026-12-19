@@ -3,6 +3,19 @@ import { useCanStartRuns } from "src/sections/projects/runPermission";
 import { STEP_IDS, stepOrder, takesCases } from "./loopModel";
 
 /**
+ * Whether an environment of the project can replay a topic's cases, so
+ * Simulate fix has something to run: false while the environments read,
+ * true when they cannot be read (as Close the loop treats them).
+ */
+export function useSimulateReady(projectId, { enabled = true } = {}) {
+  const environments = useLinkedEnvironments(projectId, { enabled });
+  return (
+    environments.isError ||
+    (environments.isSuccess && (environments.data ?? []).some(takesCases))
+  );
+}
+
+/**
  * The steps Close the loop shows, in order, and what decides them: Create
  * eval (none where Ask is denied; on a project that counts runs only as the
  * Ask hand-off), or Cheaper model on a route; Build dataset; Simulate fix

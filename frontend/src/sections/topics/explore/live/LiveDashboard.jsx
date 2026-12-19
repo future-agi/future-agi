@@ -102,6 +102,7 @@ import { fetchTopicUnits } from "../api/topicApi";
 import { REPORT_HANDOVER, liveReportSeed } from "../topicHandoffs";
 import { insightsReportLink } from "src/sections/projects/observeHandoff";
 import { useCanStartRuns } from "src/sections/projects/runPermission";
+import { useSimulateReady } from "../topic/loop/useLoopSteps";
 import LensSorting from "./customize/LensSorting";
 import {
   ADD_GROUPING,
@@ -690,6 +691,9 @@ function ReadyDashboard({
   const navigate = useNavigate();
   const why = useWhyInTopics();
   const canRun = useCanStartRuns();
+  // Simulate fix only where an environment can replay the cases; else the
+  // cards offer the topic's fix plan.
+  const simulateReady = useSimulateReady(projectId, { enabled: canWrite });
   // A row's Explain in Reports while it collects the topic's sessions.
   const [reporting, setReporting] = useState(false);
   const [review, setReview] = useState(false);
@@ -1560,6 +1564,7 @@ function ReadyDashboard({
               onFix={canWrite ? (t) => open(t, "simulate") : undefined}
               // Close the loop shows only to people who can start its steps.
               onFixPlan={canWrite ? (t) => open(t, "fix") : undefined}
+              simulateReady={simulateReady}
               onMore={jump}
               filtered={narrowed}
               onHover={setHovered}

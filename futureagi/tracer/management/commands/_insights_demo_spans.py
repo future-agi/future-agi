@@ -486,11 +486,15 @@ def note_run(seeds: list[seed.ProjectSeed]) -> None:
     """Adds this run's ``--end`` to each project that gets spans. Called in
     the Topics rows' transaction, before ClickHouse is written, so rows a
     refusal leaves behind are found by the next run. A project whose every
-    unit was written (``Every``) has recorded its run already."""
+    unit is written (``Every``) is marked so, and so is one whose live rows
+    are an earlier such run's, so the next write buries them all first."""
     for project_seed in seeds:
-        if isinstance(project_seed.picker, Picker):
+        picker = project_seed.picker
+        if isinstance(picker, Picker | Every):
             project = project_seed.project
-            every = bool((project.metadata or {}).get(EVERY_KEY))
+            every = isinstance(picker, Every) or bool(
+                (project.metadata or {}).get(EVERY_KEY)
+            )
             record_runs(
                 project,
                 [*live_runs(project), project_seed.timeline.end],
@@ -903,36 +907,46 @@ def _coding(plan: Plan, unit: SpanUnit, end: datetime) -> None:
 
 
 # ── Every unit ──────────────────────────────────────────────────────────────
-# The default (``--span-units`` left out): every unit the Topics rows count,
-# both weeks, gets its rows, so Observe, the filters, Ask, New report and
-# Build dataset read the population Topics counts. Spans go in this many to
-# an insert.
+# With --every-unit, every unit the Topics rows count, both weeks, gets its
+# rows, so Observe, the filters, Ask, New report and Build dataset read the
+# population Topics counts. The units are kept while the Topics rows are
+# made; their rows are built and written after the commit, this many spans
+# built at a time.
 EVERY_BATCH = 50_000
 # The seeded project's metadata flag that its live rows are a whole run's:
 # the next run buries them in ClickHouse itself (``bury_project``), whatever
 # it writes.
 EVERY_KEY = "seed_span_every"
-EVERY_REFUSED = (
-    "ClickHouse refused the spans ({reason}). Nothing was saved; run again "
-    "with --reset."
-)
 EVERY_SAME_END = (
     "This --end's ClickHouse rows are live already. Every unit's rows are "
     "written once a --end: run again with --reset and a later --end (or "
     "none, for now)."
 )
+EVERY_REFUSED = (
+    "Topics rows are saved; ClickHouse refused the spans ({reason}). Run "
+    "again with --reset and a later --end (or none)."
+)
+# The seed's own statements are capped, so on a stack whose ClickHouse is
+# small (the live one has 3 GiB) a statement of the seed's fails before the
+# server has to stop someone else's read.
+SEED_MEMORY = 600_000_000
 BURY_SETTINGS = {
     "insert_allow_materialized_columns": 1,
     "async_insert": 0,
     "max_threads": 2,
+    "max_insert_threads": 1,
+    "max_memory_usage": SEED_MEMORY,
 }
-# Spans in one insert: small enough for the live stack's ClickHouse memory,
-# large enough to keep the parts few.
-EVERY_INSERT = 10_000
-
-
-class Refused(CommandError):
-    """ClickHouse refused a write while the Topics rows were being made."""
+EVERY_INSERT_SETTINGS = {
+    **SPAN_INSERT_SETTINGS,
+    "max_threads": 1,
+    "max_insert_threads": 1,
+    "max_memory_usage": SEED_MEMORY,
+}
+# Spans in one insert (each goes through the rollups' materialized views
+# too), and a breath between inserts for the merges.
+EVERY_INSERT = 5_000
+EVERY_PAUSE = 0.2
 
 
 # Each table's time column and how much of the project's time one burial
@@ -1039,22 +1053,24 @@ def bury_project(client, project_id: str) -> int:
 
 
 class Every:
-    """Writes every unit of a spanned project, both weeks, to ClickHouse as
-    the seed makes it, ``EVERY_BATCH`` spans an insert: support-agent a
-    session a unit and a trace a turn, coding-agent a trace a unit, each
-    built as the newest units are (``build``). ``start`` first buries the
-    project's live rows of earlier runs. This week's units are kept on
-    ``plan.units``, as the Ask runs and the eval results read them. Offers
-    draw nothing at random. Any ClickHouse failure raises ``Refused``."""
+    """Keeps every unit of a spanned project, both weeks, as the seed makes
+    it, and after the Topics rows are committed writes them to ClickHouse
+    (``write``): the project's live rows of earlier runs buried first, then
+    support-agent a session a unit and a trace a turn, coding-agent a trace
+    a unit, each built as the newest units are (``build``), ``EVERY_BATCH``
+    spans at a time. This week's units are also on ``plan.units``, as the
+    Ask runs and the eval results read them. Offers draw nothing at random.
+    """
 
     every_day = True
 
-    def __init__(self, project_seed: seed.ProjectSeed, prompt: dict, client):
+    def __init__(self, project_seed: seed.ProjectSeed, prompt: dict):
         self.project = project_seed.project
         self.spec = project_seed.spec
         self.timeline = project_seed.timeline
         self.prompt = prompt
-        self.client = client
+        self.client = None
+        self.entries: list[dict] = []
         self.plan = Plan(self.project, self.spec, [], every=True)
         self.counts: Counter = Counter()
         self.first: datetime | None = None
@@ -1063,32 +1079,45 @@ class Every:
         self.version = 0
         self.buried = 0
 
-    def _guard(self, step: Callable[[], Any]) -> Any:
-        try:
-            return step()
-        except CommandError:
-            raise
-        except Exception as exc:
-            raise Refused(EVERY_REFUSED.format(reason=_reason(exc))) from exc
-
     def start(self) -> None:
-        """Buries what an earlier run left live. Refuses a --end whose rows
-        are live already, as writing them again would count them twice in
-        the per-session rollups."""
+        """Refuses a --end whose rows are live already, as writing them again
+        would count them twice in the per-session rollups."""
         if self.timeline.end in live_runs(self.project):
             raise CommandError(EVERY_SAME_END)
-        self.buried = self._guard(
-            lambda: bury_project(self.client, str(self.project.id))
-        )
-        self.version = time.time_ns()
 
     def offer(self, entry: dict) -> None:
-        unit = SpanUnit(entry, self.project, self.spec)
+        self.entries.append(entry)
         if int(entry.get("day", seed.WEEK)) >= seed.WEEK:
-            self.plan.units.append(unit)
-        build(self.plan, unit, self.prompt, self.timeline.end)
-        if len(self.plan.spans) >= EVERY_BATCH:
-            self._guard(self.flush)
+            self.plan.units.append(SpanUnit(entry, self.project, self.spec))
+
+    def write(self, client) -> Published:
+        """Buries what earlier runs left live, writes every kept unit's rows
+        and every end user, records this run as the project's one live run,
+        and says what went in. Raises what ClickHouse raises."""
+        self.client = client
+        self.buried = bury_project(client, str(self.project.id))
+        self.version = time.time_ns()
+        end = self.timeline.end
+        for entry in self.entries:
+            unit = SpanUnit(entry, self.project, self.spec)
+            build(self.plan, unit, self.prompt, end)
+            if len(self.plan.spans) >= EVERY_BATCH:
+                self.flush()
+        self.flush()
+        self._end_users()
+        record_runs(self.project, [end], every=True)
+        until = self.last + timedelta(microseconds=1) if self.last else None
+        return Published(
+            name=self.spec.name,
+            project_id=str(self.project.id),
+            spans=self.counts["spans"],
+            traces=self.counts["traces"],
+            sessions=self.counts["sessions"],
+            end_users=self.counts["end_users"],
+            tombstoned=self.buried,
+            since=self.first,
+            until=until,
+        )
 
     def flush(self) -> None:
         from tracer.services.clickhouse.v2.adapter import (
@@ -1121,8 +1150,11 @@ class Every:
                 self.version,
                 types=self.types,
                 batch=EVERY_INSERT,
+                settings=EVERY_INSERT_SETTINGS,
+                pause=EVERY_PAUSE,
             )
             self.counts["spans"] += len(rows)
+        settings = {"async_insert": 0, "max_memory_usage": SEED_MEMORY}
         for start in range(0, len(plan.traces), EVERY_INSERT):
             client.insert(
                 "traces",
@@ -1131,7 +1163,7 @@ class Every:
                     for trace in plan.traces[start : start + EVERY_INSERT]
                 ],
                 column_names=list(_TRACE_COLUMNS),
-                settings={"async_insert": 0},
+                settings=settings,
             )
         self.counts["traces"] += len(plan.traces)
         if plan.sessions:
@@ -1139,7 +1171,7 @@ class Every:
                 "trace_sessions",
                 [trace_session_to_row(session) for session in plan.sessions],
                 column_names=list(_TRACE_SESSION_COLUMNS),
-                settings={"async_insert": 0},
+                settings=settings,
             )
             self.counts["sessions"] += len(plan.sessions)
         plan.spans, plan.traces, plan.sessions = [], [], []
@@ -1159,47 +1191,33 @@ class Every:
                     for user in users[start : start + EVERY_INSERT]
                 ],
                 column_names=list(_END_USER_COLUMNS),
-                settings={"async_insert": 0},
+                settings={"async_insert": 0, "max_memory_usage": SEED_MEMORY},
             )
         self.counts["end_users"] = len(users)
 
-    def finish(self) -> Published:
-        """Writes what is left and every end user, records this run as the
-        project's one live run, and says what went in."""
-        self._guard(self.flush)
-        self._guard(self._end_users)
-        record_runs(self.project, [self.timeline.end], every=True)
-        until = self.last + timedelta(microseconds=1) if self.last else None
-        return Published(
-            name=self.spec.name,
-            project_id=str(self.project.id),
-            spans=self.counts["spans"],
-            traces=self.counts["traces"],
-            sessions=self.counts["sessions"],
-            end_users=self.counts["end_users"],
-            tombstoned=self.buried,
-            since=self.first,
-            until=until,
-        )
 
-
-def every_for(project_seed: seed.ProjectSeed, prompt: dict, client) -> Every | None:
-    """The writer of every unit of a project that gets spans, started (an
-    earlier run's rows buried); None for a project that gets none."""
+def every_for(project_seed: seed.ProjectSeed, prompt: dict) -> Every | None:
+    """The keeper of every unit of a project that gets spans (a --end whose
+    rows are live refused); None for a project that gets none."""
     if project_seed.spec.key not in SPANNED:
         return None
-    writer = Every(project_seed, prompt, client)
+    writer = Every(project_seed, prompt)
     writer.start()
     return writer
 
 
-def open_client():
-    """A ClickHouse client for a whole run, as ``publish`` opens one; refused
-    as ``Refused`` when ClickHouse can't be reached."""
+def write_every(writers: list[Every], timeline: seed.Timeline) -> list[Published]:
+    """Writes each project's kept units to ClickHouse, after the Topics rows
+    are committed (``Every.write``). Any failure raises a CommandError that
+    says the Topics rows are saved and how to finish; the projects record
+    this run, so the next run buries whatever this one left."""
+    if not writers:
+        return []
     try:
-        return _client()
+        with _client() as client:
+            return [writer.write(client) for writer in writers]
     except Exception as exc:
-        raise Refused(EVERY_REFUSED.format(reason=_reason(exc))) from exc
+        raise CommandError(EVERY_REFUSED.format(reason=_reason(exc))) from exc
 
 
 # ── Publication ─────────────────────────────────────────────────────────────
@@ -1523,17 +1541,22 @@ def _insert_spans(
     *,
     types: dict[str, str] | None = None,
     batch: int = INSERT_BATCH,
+    settings: dict | None = None,
+    pause: float = 0.0,
 ) -> None:
     """Inserts spans as the onboarding publisher does: with the trace's name
     (its dictionary may not hold a new trace yet) and the server's own column
     types (the client's lookup leaves materialized columns out). Every row
     carries one version newer than any span read live, so a span written
-    again after its tombstone is the one that stays."""
+    again after its tombstone is the one that stays. ``pause`` seconds pass
+    between inserts."""
     names = [*columns, "trace_name", "_version"]
     if types is None:
         types = _span_types(client)
     version = max(time.time_ns(), newest + 2)
     for start in range(0, len(rows), batch):
+        if pause and start:
+            time.sleep(pause)
         client.insert(
             "spans",
             [
@@ -1542,5 +1565,5 @@ def _insert_spans(
             ],
             column_names=names,
             column_type_names=[types[name] for name in names],
-            settings=SPAN_INSERT_SETTINGS,
+            settings=settings or SPAN_INSERT_SETTINGS,
         )

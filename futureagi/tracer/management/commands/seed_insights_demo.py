@@ -28,24 +28,25 @@ holds exactly its own week until the next UTC midnight, so run it again with
 ``--reset`` on the day of a demo. A unit's id is taken from ``--end`` as well,
 so each ``--end`` names its own sessions and traces.
 
-The data is synthetic. Every unit the Topics rows count also gets its
-ClickHouse rows, written with them in bulk inserts (``_insights_demo_spans``
-``Every``): each support-agent session of both weeks, a trace a turn, and
-each coding-agent trace. Observe, the hub filters, Split by, Ask, New report
-and Build dataset then read the population Topics counts; an earlier run's
-rows are buried first, in ClickHouse itself. A refusal there undoes the run:
-rerun with ``--reset``. ``--span-units N`` writes only this week's newest N
-support-agent sessions of every topic and a quarter as many coding-agent
-traces, after the Topics rows are committed; the units the root causes and
-the report cite, and those each topic's example cards show, are always among
-them, and a rerun with ``--reset`` after a ClickHouse failure writes only the
-spans that are not already there. Each unit's spans are built from its own
-reading: the same turns, quotes, attributes, cost and tokens. Completed Ask
-runs are then seeded over those sessions and traces: three on support-agent,
-one on coding-agent (``_insights_demo_ask``). voice-concierge gets no spans:
-its call list needs call logs and recordings a seed cannot make.
-``--span-units 0`` writes the Topics rows only, and takes out the ClickHouse
-rows of an earlier run.
+The data is synthetic. Once the Topics rows are committed, ``--span-units``
+(default 2,000) also writes ClickHouse rows for this week's newest
+support-agent sessions of every topic, and a quarter as many coding-agent
+traces (``_insights_demo_spans``). The units the root causes and the report
+cite, and those each topic's example cards show, are always among them.
+``--every-unit`` writes every unit the Topics rows count instead, each
+support-agent session of both weeks and each coding-agent trace, so
+Observe, the hub filters, Split by, Ask, New report and Build dataset read
+the population Topics counts; an earlier run's rows are buried first, in
+ClickHouse itself. At about ten spans a session, pick ``--scale`` for the
+ClickHouse at hand. Each unit's spans are built from its own reading: the
+same turns, quotes, attributes, cost and tokens. Completed Ask runs are then
+seeded over those sessions and traces: three on support-agent, one on
+coding-agent (``_insights_demo_ask``). voice-concierge gets no spans: its
+call list needs call logs and recordings a seed cannot make. ``--span-units
+0`` writes the Topics rows only, and takes out the ClickHouse rows of an
+earlier run. Rerun with ``--reset`` after a ClickHouse failure: with
+``--span-units`` only the spans that are not already there are written
+again; with ``--every-unit``, a later ``--end`` writes them all again.
 
 Every unit is also read in the two groupings the map adds: "How it feels"
 (a lens of the project, one topic per feeling) and the map-only "What the AI
@@ -133,9 +134,10 @@ WEEK = 7
 DEFAULT_BATCH = 5000
 MIN_BATCH = 100
 MAX_SCALE = 2.0
-# With --span-units, the support-agent sessions written to ClickHouse (the
-# newest of each topic this week; coding-agent gets a quarter as many
-# traces). Left out, every unit is.
+# Support-agent sessions written to ClickHouse, the newest of each topic this
+# week; coding-agent gets a quarter as many traces. --every-unit writes every
+# unit instead.
+DEFAULT_SPAN_UNITS = 2000
 MAX_SPAN_UNITS = 20_000
 # The seeded Ask runs on support-agent, by key.
 ASK_KEYS = ("resolve", "reason")
@@ -4565,15 +4567,24 @@ class Command(BaseCommand):
             "--span-units",
             dest="span_units",
             type=int,
-            default=None,
+            default=DEFAULT_SPAN_UNITS,
             help=(
-                "Left out (the default), every unit Topics counts gets its "
-                "ClickHouse rows: each support-agent session and coding-agent "
-                "trace of both weeks. A number writes only that many "
-                "support-agent sessions, the newest of each topic this week, "
-                "and a quarter as many coding-agent traces; the units the "
-                "root causes, the report and each topic's example cards show "
-                f"come on top. 0 writes none (at most {MAX_SPAN_UNITS:,})."
+                "Support-agent sessions to write to ClickHouse, the newest of "
+                "each topic this week; coding-agent gets a quarter as many "
+                "traces. The units the root causes, the report and each "
+                "topic's example cards show come on top. 0 writes none "
+                f"(default {DEFAULT_SPAN_UNITS:,}, at most {MAX_SPAN_UNITS:,})."
+            ),
+        )
+        parser.add_argument(
+            "--every-unit",
+            dest="every_unit",
+            action="store_true",
+            help=(
+                "Write every unit Topics counts to ClickHouse instead (each "
+                "support-agent session and coding-agent trace of both weeks), "
+                "so every view reads the same population. About ten spans a "
+                "session: pick --scale for the ClickHouse at hand."
             ),
         )
         parser.add_argument(
@@ -4601,16 +4612,14 @@ class Command(BaseCommand):
         if batch < MIN_BATCH:
             raise CommandError(f"--batch-size must be at least {MIN_BATCH}.")
         span_units = options.get("span_units")
-        # Left out: every unit gets its ClickHouse rows, written with the
-        # Topics rows (``_insights_demo_spans.Every``).
-        every = span_units is None
-        if not every:
-            span_units = int(span_units)
-            if not 0 <= span_units <= MAX_SPAN_UNITS:
-                raise CommandError(
-                    f"--span-units must be from 0 to {MAX_SPAN_UNITS:,} "
-                    "(0 writes none), or left out for every unit."
-                )
+        span_units = DEFAULT_SPAN_UNITS if span_units is None else int(span_units)
+        if not 0 <= span_units <= MAX_SPAN_UNITS:
+            raise CommandError(
+                f"--span-units must be from 0 to {MAX_SPAN_UNITS:,} (0 writes none)."
+            )
+        # Every unit's ClickHouse rows, kept with the Topics rows and written
+        # after the commit (``_insights_demo_spans.Every``).
+        every = bool(options.get("every_unit"))
         map_units = options.get("map_units")
         map_units = DEFAULT_MAP_UNITS if map_units is None else int(map_units)
         if not 0 <= map_units <= MAX_MAP_UNITS:
@@ -4623,57 +4632,46 @@ class Command(BaseCommand):
         except ValueError as exc:
             raise CommandError(f"--end: {exc}") from exc
 
-        # Every unit's ClickHouse rows go in with the Topics rows, on one
-        # client; a refusal there undoes the run.
-        client = demo_spans.open_client() if every else None
-        written: list = []
-        try:
-            with transaction.atomic():
-                projects = [
-                    ensure_project(spec, organization, workspace, user)
-                    for spec in PROJECTS
-                ]
-                removed = None
-                if options.get("reset"):
-                    removed = reset(projects, batch)
-                elif already_seeded(projects):
-                    raise CommandError(ALREADY_SEEDED)
-                seeds = []
-                for spec, project in zip(PROJECTS, projects, strict=True):
-                    seed = ProjectSeed(
-                        spec, project, timeline, scale=scale, batch=batch, user=user
-                    )
-                    writer = None
-                    if every:
-                        writer = demo_spans.every_for(
-                            seed, prompt_ids(projects[0]), client
-                        )
-                        seed.picker = writer
-                    else:
-                        seed.picker = demo_spans.picker_for(seed, span_units)
-                    seed.map_units = map_units
-                    seed.run()
+        writers: list = []
+        with transaction.atomic():
+            projects = [
+                ensure_project(spec, organization, workspace, user) for spec in PROJECTS
+            ]
+            removed = None
+            if options.get("reset"):
+                removed = reset(projects, batch)
+            elif already_seeded(projects):
+                raise CommandError(ALREADY_SEEDED)
+            seeds = []
+            for spec, project in zip(PROJECTS, projects, strict=True):
+                seed = ProjectSeed(
+                    spec, project, timeline, scale=scale, batch=batch, user=user
+                )
+                if every:
+                    writer = demo_spans.every_for(seed, prompt_ids(projects[0]))
                     if writer is not None:
-                        written.append(writer.finish())
-                    seeds.append(seed)
-                support = seeds[0]
-                prompt = seed_prompt(support)
-                explained = [
-                    read_explanation_live(
-                        support.project, seed_explanation(support, prompt)
-                    )
-                ]
-                steady = seed_steady_explanation(support, explained[0])
-                if steady is not None:
-                    explained.append(steady)
-                run = seed_report(support)
-                compared = seed_compare(support, run, prompt)
-                # Committed with the Topics rows, before ClickHouse is written:
-                # a later --reset then finds whatever this run leaves there.
-                demo_spans.note_run(seeds)
-        finally:
-            if client is not None:
-                client.close()
+                        writers.append(writer)
+                    seed.picker = writer
+                else:
+                    seed.picker = demo_spans.picker_for(seed, span_units)
+                seed.map_units = map_units
+                seed.run()
+                seeds.append(seed)
+            support = seeds[0]
+            prompt = seed_prompt(support)
+            explained = [
+                read_explanation_live(
+                    support.project, seed_explanation(support, prompt)
+                )
+            ]
+            steady = seed_steady_explanation(support, explained[0])
+            if steady is not None:
+                explained.append(steady)
+            run = seed_report(support)
+            compared = seed_compare(support, run, prompt)
+            # Committed with the Topics rows, before ClickHouse is written: a
+            # later --reset then finds whatever this run leaves there.
+            demo_spans.note_run(seeds)
 
         if removed is not None:
             self.stdout.write(f"Removed {removed:,} rows of an earlier run.")
@@ -4711,7 +4709,10 @@ class Command(BaseCommand):
             self.stdout.write("ClickHouse: nothing written (--span-units 0).")
             self._stories(seeds)
             return
-        published = written if every else demo_spans.publish(plans, timeline)
+        if every:
+            published = demo_spans.write_every(writers, timeline)
+        else:
+            published = demo_spans.publish(plans, timeline)
         for done in published:
             self.stdout.write(done.summary())
         if not every and not span_units:

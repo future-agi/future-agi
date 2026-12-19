@@ -47,6 +47,10 @@ vi.mock("src/utils/axios", () => ({
 vi.mock("src/sections/projects/runPermission", () => ({
   useCanStartRuns: () => true,
 }));
+// An environment can replay a topic's cases: the cards offer Simulate fix.
+vi.mock("../../topic/loop/useLoopSteps", () => ({
+  useSimulateReady: () => true,
+}));
 vi.mock("src/sections/projects/Insights/insightsApi", () => ({
   useInsightsConfigs: () => ({ data: [], isSuccess: true }),
 }));
