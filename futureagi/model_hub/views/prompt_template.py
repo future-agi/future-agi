@@ -200,7 +200,10 @@ from tfc.utils.base_viewset import (
 from tfc.utils.db_deadlock import DEADLOCK_PARTIAL_RETRY_MESSAGE, is_deadlock
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
-from tfc.utils.pagination import ExtendedPageNumberPagination
+from tfc.utils.pagination import (
+    ExtendedPageNumberPagination,
+    StableCursorPagination,
+)
 from tfc.utils.parse_errors import parse_serialized_errors
 from tfc.utils.storage import (
     MediaToolUnavailable,
@@ -1046,6 +1049,19 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             workspace=getattr(self.request, "workspace", None),
             created_by=self.request.user,
         )
+
+    @property
+    def paginator(self):
+        if not hasattr(self, "_paginator"):
+            if (
+                getattr(self, "action", None) == "list"
+                and self.request is not None
+                and "cursor" in self.request.query_params
+            ):
+                self._paginator = StableCursorPagination()
+            else:
+                self._paginator = self.pagination_class()
+        return self._paginator
 
     @validated_request(query_serializer=PromptTemplateListQuerySerializer)
     def list(self, request, *args, **kwargs):

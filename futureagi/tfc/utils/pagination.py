@@ -1,5 +1,7 @@
+from urllib.parse import parse_qs, urlparse
+
 from rest_framework.exceptions import APIException
-from rest_framework.pagination import PageNumberPagination
+from rest_framework.pagination import CursorPagination, PageNumberPagination
 from rest_framework.response import Response
 
 from common.utils.page_limits import API_MAX_PAGE_SIZE
@@ -34,4 +36,35 @@ class ExtendedPageNumberPagination(PageNumberPagination):
         if total_queries:
             response.data["total_queries"] = total_queries
 
+        return response
+
+
+class StableCursorPagination(CursorPagination):
+    """Opt-in cursor pagination with stable ``(created_at, id)`` tie-breaking."""
+
+    page_size = 10
+    page_size_query_param = "limit"
+    max_page_size = API_MAX_PAGE_SIZE
+    cursor_query_param = "cursor"
+    ordering: tuple[str, ...] = ("-created_at", "-id")
+
+    def get_ordering(self, request, queryset, view):
+        requested = (request.query_params.get("ordering") or "").strip()
+        if requested == "created_at":
+            return ("created_at", "id")
+        return ("-created_at", "-id")
+
+    @staticmethod
+    def _extract_cursor(link: str | None) -> str | None:
+        if not link:
+            return None
+        values = parse_qs(urlparse(link).query).get("cursor")
+        return values[0] if values else None
+
+    def get_paginated_response(self, data) -> Response:
+        response = super().get_paginated_response(data)
+        response.data["next_cursor"] = self._extract_cursor(response.data.get("next"))
+        response.data["previous_cursor"] = self._extract_cursor(
+            response.data.get("previous")
+        )
         return response
