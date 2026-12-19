@@ -8023,10 +8023,10 @@ class HostedHarnessGateway:
                 connector_error or assembly_error or seed_error or install_egress_error
             ):
                 try:
-                    source = payload.get("source")
+                    certify_source = payload.get("source")
                     source_kind = (
-                        str(source.get("kind") or "").strip().lower()
-                        if isinstance(source, Mapping)
+                        str(certify_source.get("kind") or "").strip().lower()
+                        if isinstance(certify_source, Mapping)
                         else ""
                     )
                     allowed_domains = _with_certify_egress(
