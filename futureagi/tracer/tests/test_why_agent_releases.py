@@ -8,7 +8,7 @@ import pytest
 from tracer.models.why import ChangeMarker
 from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
 from tracer.services.clickhouse.v2.query_builders import why_events as sql
-from tracer.services.why import lanes
+from tracer.services.why import events, lanes
 from tracer.services.why.collectors import agent
 
 START = datetime(2026, 11, 24, tzinfo=UTC)
@@ -105,6 +105,24 @@ def test_a_spans_read_that_cannot_answer_leaves_the_markers(observe_project):
     # With no marker either, the lane is not connected.
     recorded.delete()
     assert agent.collect(observe_project, START, END, busy) == ("", [])
+
+
+@pytest.mark.django_db
+def test_too_many_release_markers_read_unavailable_not_a_partial_list(
+    observe_project,
+):
+    # One release more than a lane lists in its window: the strip says the
+    # lane could not be read, never shows part of the list.
+    for i in range(lanes.MAX_NEW_KEYS + 1):
+        marker(observe_project, f"Agent 2.{i}", START + i * timedelta(minutes=10))
+    with pytest.raises(lanes.TooManyKeys):
+        agent.collect(observe_project, START, END, lambda *_: [])
+    found = events.collect(
+        observe_project, START, END, kinds=("agent",), run=lambda *_: []
+    )
+    states = {row["source"]: row["state"] for row in found["sources"]}
+    assert states == {"agent": lanes.UNAVAILABLE}
+    assert found["events"] == []
 
 
 @pytest.mark.django_db

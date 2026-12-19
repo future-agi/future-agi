@@ -57,9 +57,11 @@ from tracer.services.why.lanes import utc
 
 MAX_PAIRS = pairs.MAX_PAIRS
 MIN_PAIRS = pairs.MIN_PAIRS
-# Worse pairs whose units are looked up for spans, and of those whose two
-# transcripts are read for the example, at most.
-MAX_PROBED = 100
+# The example's candidate sessions looked up for spans, at most, in reads
+# of this many ids; and of the pairs whose units have them, those whose two
+# transcripts are read, at most.
+MAX_PROBED_IDS = 2000
+MAX_PROBE_BATCH = 500
 MAX_TRIES = 5
 # Rows read for the pairing: every day, other-lane value and side holds at
 # most MAX_PAIRS ranked sessions, and the read stops here whatever the
@@ -161,6 +163,16 @@ def _hash(unit_id: str) -> str:
     return hashlib.md5(str(unit_id).encode(), usedforsecurity=False).hexdigest()
 
 
+def _order(row: dict) -> tuple[str, str]:
+    """A session's place in the pairs' order: the hash of its id."""
+    return _hash(row["unit_id"]), str(row["unit_id"])
+
+
+def _failed(row: dict, good: bool) -> bool:
+    """Whether the session's reading is the bad one (``outcome_of``)."""
+    return (float(row["reading"]) >= 0.5) != good
+
+
 def matched(rows: list[dict], good: bool) -> list[dict]:
     """The pairs: ``{day, a, b, flip}``, ``a`` the session without the change
     and ``b`` the one with it, the first MAX_PAIRS by the hash of ``b``."""
@@ -172,8 +184,7 @@ def matched(rows: list[dict], good: bool) -> list[dict]:
         if 0 not in sides or 1 not in sides:
             continue
         a, b = sides[0], sides[1]
-        a_failed = (float(a["reading"]) >= 0.5) != good
-        b_failed = (float(b["reading"]) >= 0.5) != good
+        a_failed, b_failed = _failed(a, good), _failed(b, good)
         flip = pairs.SAME
         if a_failed != b_failed:
             flip = pairs.WORSE if b_failed else pairs.BETTER
@@ -300,36 +311,68 @@ def _label(level, word: str) -> str:
     return " · ".join(part for part in (name, word) if part)
 
 
-def _present(project, unit: str, worse: list[dict], run) -> list[dict]:
-    """The first MAX_TRIES of ``worse`` whose two units both still have
-    spans: only some sessions keep theirs, so the ids are looked up first,
-    from one read of ids alone over the pairs' days and the two after."""
-    probed = worse[:MAX_PROBED]
-    if not probed:
+def _readable_pairs(project, unit: str, rows: list[dict], good: bool, run):
+    """Up to MAX_TRIES pairs that went worse whose two units still have
+    spans, each ``{day, a, b}``: a session with the change that failed and
+    one on the same day and other-lane value without it that did not, as
+    the matched pairs pair them, the failing ones in the pairs' hash order.
+    Only some units may keep their spans (a retention cutoff, a sample), so
+    their ids are looked up first, MAX_PROBE_BATCH at a time and at most
+    MAX_PROBED_IDS, from reads of ids alone, stopping once enough pairs are
+    found."""
+    failing = [r for r in rows if int(r["side"]) == 1 and _failed(r, good)]
+    passing = [r for r in rows if int(r["side"]) == 0 and not _failed(r, good)]
+    failing.sort(key=_order)
+    passing.sort(key=_order)
+    # Both sides in turn, so each batch can hold pairs.
+    queue = [row for pair in zip(failing, passing, strict=False) for row in pair]
+    queue += failing[len(passing) :] + passing[len(failing) :]
+    queue = queue[:MAX_PROBED_IDS]
+    if not queue:
         return []
-    ids = sorted({str(pair[side]["unit_id"]) for pair in probed for side in "ab"})
-    since = min(pair["day"] for pair in probed)
-    until = max(pair["day"] for pair in probed) + pairs.TRANSCRIPT_SPAN
-    statement = why_behaviour.units_present_query(
-        project.id, since, until, ids, sessions=unit != "traces"
-    )
-    found = {
-        transcript.canonical_unit_id(unit, row["unit"]) for row in run(*statement)
-    }
-    kept = [
-        pair
-        for pair in probed
-        if str(pair["a"]["unit_id"]) in found and str(pair["b"]["unit_id"]) in found
-    ]
-    return kept[:MAX_TRIES]
+    since = min(utc(r["day"]) for r in queue)
+    until = max(utc(r["day"]) for r in queue) + pairs.TRANSCRIPT_SPAN
+    present: set[str] = set()
+    found: list[dict] = []
+    for start in range(0, len(queue), MAX_PROBE_BATCH):
+        ids = [str(r["unit_id"]) for r in queue[start : start + MAX_PROBE_BATCH]]
+        statement = why_behaviour.units_present_query(
+            project.id, since, until, ids, sessions=unit != "traces"
+        )
+        present |= {
+            transcript.canonical_unit_id(unit, row["unit"]) for row in run(*statement)
+        }
+        found = _pair_up(
+            [r for r in failing if str(r["unit_id"]) in present],
+            [r for r in passing if str(r["unit_id"]) in present],
+        )
+        if len(found) >= MAX_TRIES:
+            break
+    return found[:MAX_TRIES]
 
 
-def _example(project, metric: dict, worse: list[dict], run) -> dict | None:
-    """The first of ``worse`` whose two transcripts can both be shown, of
-    the first MAX_TRIES whose units still have spans; None with none."""
+def _pair_up(failing: list[dict], passing: list[dict]) -> list[dict]:
+    """Each failing session with the change, in order, with the first
+    passing session without it on the same day and other-lane value not
+    taken yet."""
+    spare: dict[tuple, list[dict]] = defaultdict(list)
+    for row in passing:
+        spare[(row["day"], row["peer"])].append(row)
+    found = []
+    for row in failing:
+        others = spare.get((row["day"], row["peer"]))
+        if others:
+            found.append({"day": utc(row["day"]), "a": others.pop(0), "b": row})
+    return found
+
+
+def _example(project, metric: dict, rows: list[dict], good: bool, run):
+    """The first pair that went worse whose two transcripts can both be
+    shown, of the first MAX_TRIES whose units still have spans; None with
+    none."""
     unit = str(metric.get("unit") or "sessions")
     try:
-        tries = _present(project, unit, worse, run)
+        tries = _readable_pairs(project, unit, rows, good, run)
         ids = [str(pair[side]["unit_id"]) for pair in tries for side in ("a", "b")]
         texts = _texts(project, unit, ids) if ids else {}
     except events.NotConnected:
@@ -416,7 +459,6 @@ def compare(
         pairs.SAME: flips.count(pairs.SAME),
         "matched_on": MATCHED_ON[values[0]] if values else "",
     }
-    if worse_change:
-        worse = [pair for pair in found if pair["flip"] == pairs.WORSE]
-        result["example_pair"] = _example(project, metric, worse, run)
+    if worse_change and result["flips"][pairs.WORSE]:
+        result["example_pair"] = _example(project, metric, rows, good, run)
     return result
