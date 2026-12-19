@@ -155,6 +155,7 @@ class TestAPIKeyBulkPayload:
             expires_at=None,
             organization_id=org_id,
             user_id=user_id,
+            is_platform_key=False,
         )
 
         assert set(BulkKeyRow.__slots__) == set(BULK_KEY_VALUE_FIELDS)
